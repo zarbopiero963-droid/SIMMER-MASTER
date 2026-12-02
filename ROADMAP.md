@@ -15,21 +15,37 @@
 | Fase 5 | Dutching parziale, order types, batch assente | ✅ |
 | Fase 5a | Market inventory: 580 mercati totali | ✅ |
 | Fase 5A BIS + 5B | Riconciliazione inventario (137 soccer reali) + analisi Correct Score | ✅ |
+| Fase 0A — GitHub | Repository privato SIMMER-MASTER creato e pushato | ✅ |
 
 ### Fase Attuale
 
 | Fase | Descrizione | Stato |
 |------|-------------|-------|
-| Fase 0A — GitHub | Salvare tutto il codice su GitHub privato SIMMER-MASTER | 🔄 IN CORSO |
+| Fase 0B — Google Drive | Setup repository documentale permanente su Google Drive | 🔄 IN CORSO |
 
-### Prossimi Passi (Opzionali)
+### Fasi Future (Mandato Permanente)
 
-1. Reset portfolio a esattamente 10.000 SIM
-2. Completare inventario mercato oltre 580 (paginazione oltre 500)
-3. Implementare logica SL/TP locale (monitoraggio Python + sell manuale)
-4. Custom Simmer MCP (ufficiale + Python SDK + REST API)
-5. Verifica Over/Under, BTTS, Handicap, Corners, Cards su catalogo completo
-6. Trasferimento progetto su Google Drive
+| Fase | Descrizione | Stato | Note |
+|------|-------------|-------|------|
+| Fase 0C | Documentazione Ufficiale Simmer | ⏸️ Bloccata | Attende approvazione |
+| Fase 0D | Traduzione Documentazione Italiana | ⏸️ Bloccata | Attende approvazione |
+| Fase 1-5 | Audit Completati | ✅ Completato | Già effettuati |
+| Fase 6 | MCP Universale - Sviluppo | ⏸️ Da iniziare | Dopo completamento Fase 0 |
+| Fase 7 | PrimeClaws Deployment | ⏸️ Da iniziare | Installazione riproducibile da GitHub |
+| Fase 8 | Sicurezza MCP Remoto | ⏸️ Da implementare | HTTPS, Auth, Rate limit, Kill switch |
+| Fase 9 | CI/CD Pipeline | ⏸️ Da implementare | Test, Security scan, Build release |
+
+### Regole Permanenti
+
+- ✅ Modalità SIM-only (nessun denaro reale)
+- ✅ Nessun wallet, deposito, upgrade
+- ✅ Nessuna integrazione Telegram
+- ✅ Nessun motore di pronostici
+- ✅ Single concurrent operation
+- ✅ Rispondere sempre in italiano
+- ❌ Non iniziare Fase 6 prima di completare Fase 0
+- ❌ Non acquisire documentazione ufficiale prima di Fase 0C
+- ❌ Non tradurre prima di Fase 0D
 
 ### Credenziali e Sicurezza
 

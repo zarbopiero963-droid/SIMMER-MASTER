@@ -1,8 +1,51 @@
 # PROJECT_STATE.md — SIMMER MASTER
 
-**Ultimo aggiornamento:** 2026-12-02 18:00 UTC  
-**Stato:** GitHub Repository CREATO — In fase di push  
+**Ultimo aggiornamento:** 2026-12-02 18:07 UTC  
+**Stato:** Fase 0B — Google Drive Setup in corso  
 **Sessione:** webchat | canale: diretto | modello: primeclaws/minimax-m2.5
+
+---
+
+## 0. MANDATO AGGIUNTIVO PERMANENTE
+
+### Obiettivo: MCP Universale SIMMER MASTER
+
+Il progetto SIMMER MASTER evolve in un server MCP personalizzato, universale e indipendente.
+
+| Campo | Valore |
+|-------|--------|
+| **Repository Ufficiale** | https://github.com/zarbopiero963-droid/SIMMER-MASTER |
+| **Architettura** | MCP STDIO + Streamable HTTP + REST API + WebSocket |
+| **Client Supportati** | ChatGPT, Claude, Codex, Cursor, VS Code, OpenClaw, Hermes, ... |
+| **Protocolli** | MCP, REST, WebSocket, SDK Python |
+| **Funzionalità MCP** | Ricerca mercati, inventario, trading YES/NO, cashout, dutching, batch, SL/TP, portafoglio, P&L, ... |
+| **Deployment** | PrimeClaws VPS → GitHub → Riproducibile su qualsiasi ambiente |
+
+### Roadmap Mandato
+
+| Fase | Descrizione | Stato |
+|------|-------------|-------|
+| 0A | GitHub Repository Setup | ✅ Completato |
+| 0B | Google Drive Setup | 🔄 In corso |
+| 0C | Documentazione Ufficiale Simmer | ⏸️ Bloccata (attende approvazione) |
+| 0D | Traduzione Documentazione Italiana | ⏸️ Bloccata (attende approvazione) |
+| 1-5 | Audit Completati | ✅ Completato |
+| 6 | MCP Universale - Sviluppo | ⏸️ Da iniziare dopo Fase 0 |
+| 7 | PrimeClaws Deployment | ⏸️ Da iniziare |
+| 8 | Sicurezza MCP Remoto | ⏸️ Da implementare |
+| 9 | CI/CD Pipeline | ⏸️ Da implementare |
+
+### Regole Permanenti
+
+- ✅ Modalità SIM-only (nessun denaro reale)
+- ✅ Nessun wallet, deposito, upgrade
+- ✅ Nessuna integrazione Telegram
+- ✅ Nessun motore di pronostici
+- ✅ Single concurrent operation
+- ✅ Rispondere sempre in italiano
+- ❌ Non iniziare Fase 6 prima di completare Fase 0
+- ❌ Non acquisire documentazione ufficiale prima di Fase 0C
+- ❌ Non tradurre prima di Fase 0D
 
 ---
 
@@ -157,7 +200,7 @@ Spread e liquidità non disponibili via SDK 0.27.3.
 
 ---
 
-## 6. STATO PROCESSI E POSIZIONI SIM
+## 7. STATO PROCESSI E POSIZIONI SIM
 
 **Verifica richiesta: nessun processo attivo, tutte le posizioni SIM chiuse.**
 
@@ -167,8 +210,6 @@ Spread e liquidità non disponibili via SDK 0.27.3.
 - `SIMMER_MCP_ALLOW_LIVE=false` enforced
 - Trading Paused=true (postura di sicurezza mantenuta)
 
-*(Verifica runtime eseguita su richiesta dell'utente — nessun nuovo test avviato)*
-
 ---
 
 ## 7. GITHUB — SIMMER MASTER
@@ -177,10 +218,10 @@ Spread e liquidità non disponibili via SDK 0.27.3.
 
 | Campo | Valore |
 |-------|--------|
-| URL | https://github.com/zarbopiero963-droid/SIMMER-MASTER |
-| Visibilità | Privato |
-| Branch | master |
-| Stato | In fase di push |
+| **URL** | https://github.com/zarbopiero963-droid/SIMMER-MASTER |
+| **Visibilità** | Privato |
+| **Branch** | master |
+| **Stato** | COMPLETATO — Push riuscito |
 
 ### Struttura
 
@@ -208,8 +249,7 @@ SIMMER-MASTER/
 - `audit/phase-4/`, `audit/phase-4-bis/`, `audit/phase-5/`, `audit/phase-5a/`, `audit/phase-5b/`
 - `docs/` — llms-full.txt, skill.md, workspace files
 - `config/set-simmer-key.sh`, `config/simmer-mcp-wrapper.sh`
-
----
+- `~/.simmer/secrets.env` (600 perms) — **MAI** nel repo pubblico
 
 ## 8. NOTA SICUREZZA
 
@@ -220,12 +260,80 @@ SIMMER-MASTER/
 
 ---
 
-## 9. MEMORIA PERSISTENTE (MEMORY.md)
+## 8. MEMORIA PERSISTENTE (MEMORY.md)
 
 I risultati sono registrati in:
 - `MEMORY.md` (workspace principale)
 - `memory/2026-12-02.md` (log giornaliero)
 - `PROJECT_STATE.md` (questo file)
+
+---
+
+## 9. FASE 0B — GOOGLE DRIVE
+
+### Stato: IN CORSO
+
+**Obiettivo:** Creare repository documentale permanente su Google Drive con struttura organizzata per fasi.
+
+#### Struttura Richiesta
+
+```
+SIMMER MASTER DOCUMENTATION/
+├── 00_MASTER_INDEX/           # Indice generale
+├── 01_OFFICIAL_DOCUMENTATION/ # Doc ufficiale Simmer
+├── 02_DOCUMENTAZIONE_ITALIANA/# Traduzioni italiane
+├── 03_MCP/                    # Configurazione MCP
+├── 04_SDK_PYTHON/             # SDK e script Python
+├── 05_REST_API/               # API REST
+├── 06_MARKETS/                # Inventario mercati
+├── 07_TRADING/                # Log e risultati trading
+├── 08_RISK_MANAGEMENT/        # Gestione rischio
+├── 09_SECURITY/               # Sicurezza
+├── 10_BENCHMARK/              # Benchmark
+├── 11_AUDIT_REPORTS/          # Report audit
+├── 12_CHECKPOINTS/            # Checkpoint
+└── 13_MANIFEST/               # Manifest SHA-256
+```
+
+#### Script di Setup
+
+- `google_drive_setup.py` — Script Python per autenticazione e upload
+- `GOOGLE_DRIVE_SETUP_GUIDE.md` — Guida completa per l'utente
+- `SETUP_GOOGLE_DRIVE.md` — Guida semplificata
+
+#### Cosa Fare
+
+1. **Utente:** Configurare Google Cloud Console + OAuth 2.0
+2. **Utente:** Autorizzare l'applicazione tramite browser
+3. **Script:** Creare struttura cartelle su Google Drive
+4. **Script:** Calcolare SHA-256 per ogni file
+5. **Script:** Caricare file di documentazione
+6. **Script:** Generare MANIFEST.md con hash e dimensioni
+7. **Script:** Verificare rilettura remota dei file caricati
+
+#### Output Atteso
+
+| Output | Descrizione |
+|--------|-------------|
+| URL cartella Google Drive | URL del root folder "SIMMER MASTER DOCUMENTATION" |
+| Numero sottocartelle | 14 cartelle (00-13) |
+| Numero file caricati | X file di documentazione |
+| Dimensione totale | Somma byte di tutti i file |
+| Manifest SHA-256 | Hash del file MANIFEST.md |
+| Verifica rilettura | Conferma lettura remota dei file |
+
+#### Sicurezza
+
+- Nessuna credenziale esposta su GitHub
+- Nessuna chiave API nel MANIFEST.md
+- Tutti i file rimangono locali sulla VPS
+- Autenticazione tramite OAuth 2.0 standard Google
+
+#### Prossimi Passi
+
+- **Fase 0C:** Acquisizione documentazione ufficiale Simmer
+- **Fase 0D:** Traduzione documentazione in italiano
+- **Fase 0E:** Implementazione MCP personalizzato
 
 ---
 
@@ -239,11 +347,10 @@ Motivi:
 - `MEMORY.md` e `memory/2026-12-02.md` contengono la continuità operativa
 - Nessun processo in esecuzione da preservare
 - Chiave API in `~/.simmer/secrets.env` (persistente, 600 perms)
-- Configurazione OpenClaw già applicata (MCP simmer, SIMMER_MCP_ALLOW_LIVE=false)
-- **Repository GitHub SIMMER-MASTER created (in push)**
+- **Repository GitHub SIMMER-MASTER creato e pushato**
 
 ### Prima azione consigliata in nuova sessione
-Leggere `PROJECT_STATE.md` e `MEMORY.md` per ripristinare il contesto, poi eventualmente procedere con le funzionalità opzionali da collaudare (sezione 5).
+Leggere `PROJECT_STATE.md` e `MEMORY.md` per ripristinare il contesto, poi eventualmente procedere con le funzionalità opzionali da collaudare (sezione 7).
 
 ---
-*Stato aggiornato: 2026-12-02 18:00 UTC. Repository GitHub in fase di push.*
+*Stato aggiornato: 2026-12-02 18:00 UTC. Repository GitHub completato e pushato.*
