@@ -1,15 +1,14 @@
-# SIMMER MASTER · Matrice V1 verificabile
+# SIMMER MASTER · Matrice V2 e destinazione integrale
 
-La matrice di riferimento è [MCP_EXTENSION_MATRIX.csv](MCP_EXTENSION_MATRIX.csv). Ogni riga è identificata senza ambiguità da superficie e operazione; per i concetti trasversali si usano ID di capacità indipendenti. La [matrice piani](PLAN_REQUIREMENTS_MATRIX.csv) separa l'entitlement dalla capacità documentata. I [riscontri di parità](EVIDENCE_PARITY.md) decidono conflitti e modalità. La matrice Atlas resta consultabile nella [base fissata](https://github.com/zarbopiero963-droid/SIMMER-MASTER/blob/36eb9e487d5d57803a9992f663820072ce5fc231/MATRIX_MASTER.md).
+Il registro [FULL_COVERAGE_MATRIX.csv](FULL_COVERAGE_MATRIX.csv) assegna **367/367 voci della baseline** a una PR e a una destinazione esplicita, anche se condizionata. Include anche **92 righe fonte, 82 schemi OpenAPI e 4 requisiti V2**: 545 righe totali, non 545 funzionalità indipendenti. Le righe di schema puntano alle operazioni e alle PR consumatrici. Il [catalogo originale](API_INVENTORY.json), i digest e [la riconciliazione V1](DOCUMENTATION_AUDIT.md) rimangono verificabili senza modifiche.
 
-| Vista | Identificatore | Dove leggere il contratto |
-|---|---|---|
-| REST | metodo + path | [JSON inventario](API_INVENTORY.json), puntatori per input e output, componenti riutilizzabili, originale OpenAPI già archiviato. |
-| SDK Python 0.27.3 | file : classe.metodo o funzione | Firme, posizioni, link alle release e route letterali; un match diretto non equivale a parità integrale. |
-| Simmer MCP 3.5.13 | nome puntuale del tool | 19 fissi + 5 da skill del pacchetto. Il registro statico non equivale a tool list dell'account. |
-| Webhook/WS | capacità, evento, provenienza | Webhook nativo esplicito, feed interno proposto, nessuna prova di un WebSocket pubblico nativo. |
-| Capacità componibili | codice semantico | Mapping roadmap, modalità, dipendenze e criteri di prova. |
+| Vista | Contenuto |
+|---|---|
+| [Copertura completa](FULL_COVERAGE_MATRIX.csv) | Fonte, superficie provider, tool candidato, PR proprietaria, piani, costi e quote, contratto, prove, modalità ed eventuali gate. |
+| [Estensioni MCP](MCP_EXTENSION_MATRIX.csv) | Contratti e destinazioni della baseline: nativo, composto, interno, condizionale o futuro. |
+| [Piani](PLAN_REQUIREMENTS_MATRIX.csv) | Limiti documentati e requisiti; separa l’eventuale blocco account/piano dal contratto provider e dall’autorizzazione. |
+| [Roadmap](MASTER_ROADMAP.md) · [Test](TEST_MASTER_PLAN.md) | Gate progressivi, perimetri e prove da produrre. |
 
-La vista CSV registra fonte, descrizione, REST, SDK, MCP, WS, webhook, parametri, schema risposta, piani, costi, quote, autorizzazioni, SIM/dry-run/live, estensione, dipendenze, prove e stato. Le strutture locali/future non sono azioni già abilitate e lo status «documentato» non è un PASS. Le route sorgente prive di contratto e le risposte prive di schema non sono completate per analogia. Le future PR non potranno esporre trading reale, pagamenti, firma o ordini fuori dallo scope approvato.
+I nomi `sm_*` sono proposte, non tool registrati. REST, SDK e MCP possono concorrere alla stessa capacità: preferire un tool canonico e non esporre firme interne, primitive crittografiche, runner o altri helper grezzi. Una riga di fonte/schema è un riferimento, non un endpoint. Una capacità condizionata resta in roadmap con prerequisiti; un ramo target LIVE non conferisce accesso né autorizzazione. Nessun risultato HARD autentico è dichiarato in V2.
 
-Per dettaglio dei numeri e divergenze: [DOCUMENTATION_AUDIT.md](DOCUMENTATION_AUDIT.md).
+Le 57 risposte 200 senza schema vincolante restano candidate a evidenze autentiche nelle PR proprietarie. Una risposta osservata va versionata con modalità e permessi; non modifica retroattivamente il documento OpenAPI ufficiale. Le quattro metriche di avanzamento della roadmap si misurano separatamente.
