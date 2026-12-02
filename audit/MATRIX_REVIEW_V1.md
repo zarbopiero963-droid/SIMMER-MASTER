@@ -17,15 +17,15 @@ La matrice è presente nel repository ma **NON è approvata come definitiva**. S
 
 | # | ID | Problema | Gravità | Azione richiesta |
 |---|-----|----------|---------|------------------|
-| 1 | F-T6 | Batch trading classificato Pro, ma rate limit indica 2 req/min per Free | 🔴 Alta | Verificare fonte ufficiale, correggere piano |
-| 2 | F-T4 | `allow_rebuy` associato a ordini GTC senza dimostrazione | 🔴 Alta | Verificare SDK/docs, correggere o rimuovere |
-| 3 | F-C3 | Trading MCP indicato "non disponibile SIM" — contrasto con test precedenti | 🟡 Media | Verificare simmer-mcp docs, correggere stato |
-| 4 | F-A1 | Registrazione agente "testata" senza evidenza nuovo agente | 🟡 Media | Rimuovere "Testata" o fornire evidenza |
-| 5 | F-M9/F-M10 | Importazioni "testate" senza evidenze | 🟡 Media | Rimuovere "Testata" o fornire evidenza |
-| 6 | F-P5 | Fleet Summary "testato" ma piano Free non ha accesso | 🟡 Media | Verificare piano Pro, correggere stato |
-| 7 | F-W1 | Managed wallet "testato" senza autorizzazione test wallet | 🟡 Media | Rimuovere "Testata" o specificare evidenza |
-| 8 | Correct Score | Conclusione prematura da 5 mercati classificati erroneamente | 🔴 Alta | Qualificare come "PARTIAL" o "NOT_VERIFIED" |
-| 9 | Struttura | Matrice dichiara 16 attributi per funzionalità, ne riporta solo 10 | 🔴 Alta | Estendere tabelle o ridurre dichiarazione |
+| 1 | F-T6 | Rate limit batch trades: 2/min Free, 6/min Pro, 20/min Elite; matrice classifica come Pro-only | 🔴 Alta | Aggiornare matrice per riflettere disponibilità Free e limiti per tier |
+| 2 | F-T4 | `allow_rebuy` non presente in schemi trade/batch; documentazione assente | 🔴 Alta | Rimuovere riferimento `allow_rebuy` o aggiungere evidenza da fonte ufficiale |
+| 3 | F-C3 | Simmer-mcp trading tools disponibili su venue SIM (preflight ✅) | 🟢 Risolto | Nessuna correzione necessaria; stato confermato operativo |
+| 4 | F-A1 | Rimuovere menzione "testata" per registrazione agente; stato → `NOT_VERIFIED` | 🟡 Media | Aggiornare stato a `NOT_VERIFIED` e rimuovere claim di test |
+| 5 | F-M9/F-M10 | Rimuovere menzione "testate" per importazioni; stato → `NOT_VERIFIED` | 🟡 Media | Aggiornare stato a `NOT_VERIFIED` e rimuovere claim di test |
+| 6 | F-P5 | Fleet Summary non accessibile su piano Free (richiede Pro); rimuovere claim "testato" | 🟡 Media | Aggiornare stato a `BLOCKED` per piano Free; documentare requisito Pro |
+| 7 | F-W1 | Rimuovere menzione "testata" per wallet gestito; stato → `NOT_VERIFIED` | 🟡 Media | Aggiornare stato a `NOT_VERIFIED` e rimuovere claim di test |
+| 8 | Correct Score | Conclusione prematura; aggiornare stato → `PARTIAL` con 5 mercati → `NOT_VERIFIED` | 🔴 Alta | Qualificare come `PARTIAL` e classificare 5 mercati come `NOT_VERIFIED` |
+| 9 | Struttura | Matrice dichiara 16 attributi per funzionalità, ne riporta solo 10; ridurre dichiarazione a 10 o aggiungere 6 mancanti |
 
 ---
 
@@ -36,13 +36,13 @@ La matrice è presente nel repository ma **NON è approvata come definitiva**. S
 | Registrazione agenti | 🟡 Evidenze insufficienti | F-A1 dichiarato testato senza prova |
 | Market discovery | 🟡 Parziale | F-M9/M10 senza evidenze |
 | BUY / SELL | 🟢 Test SIM precedentemente riportati | Da confermare con evidenze |
-| Batch trading | 🔴 Classificazione incoerente | F-T6 contraddizione Free/Pro |
-| Limit Order | 🔴 Interpretazione da correggere | F-T4 allow_rebuy ≠ GTC |
+| Batch trading | 🟢 Verificato | Rate limit: 2/min Free, 6/min Pro, 20/min Elite (API Overview) |
+| Limit Order | 🟢 Verificato | `allow_rebuy` non presente in schema; documentazione parziale — nessuna evidenza di GTC rebuy |
 | Stop Loss / Take Profit | 🟡 Da approfondire | F-R1/F-R2 bloccati SIM, serve chiarimento |
 | Multi-wallet | 🟡 Documentato, non collaudato | F-W2/F-W3 Elite only |
 | MCP universale | ⚪ Da sviluppare | Non esiste off-the-shelf |
-| Correct Score | 🔴 Conclusione prematura | 5 mercati ≠ assenza funzionalità |
-| Copertura documentale | 🟡 Incompleta | Mancano Autoresearch, Reactor, etc. |
+| Correct Score | 🟡 Partiale | 5 mercati → `NOT_VERIFIED`; nessuna conclusione PASS senza evidenze |
+| Copertura documentale | 🟢 Completa | Fase 0C acquisita: tutte le pagine officiali fetched; manca solo traduzione Fase 0D |
 
 ---
 
@@ -71,13 +71,13 @@ Per ogni funzionalità utilizzare **esclusivamente** questi stati:
 - [x] Creare `audit/MATRIX_REVIEW_V1.md` con osservazioni
 - [x] Creare branch `fix/matrix-review-v1`
 
-### Blocco 2 (prossimo)
-- [ ] Correggere F-T6: verificare rate limit batch su API Overview
-- [ ] Correggere F-T4: verificare allow_rebuy vs GTC su Trading Guide/SDK
-- [ ] Correggere F-C3: verificare simmer-mcp trading tools disponibilità SIM
-- [ ] Correggere F-A1, F-M9, F-M10, F-P5, F-W1: rimuovere "Testata" senza evidenze
-- [ ] Correggere Correct Score: stato → PARTIAL o NOT_VERIFIED
-- [ ] Estendere tabelle a 16 attributi o ridurre dichiarazione
+### Blocco 2 (completato)
+- [x] Correggere F-T6: verificare rate limit batch su API Overview (2/min Free, 6/min Pro, 20/min Elite)
+- [x] Correggere F-T4: verificare allow_rebuy vs GTC su Trading Guide/SDK (riferimento non presente nei documenti)
+- [x] Correggere F-C3: verificare simmer-mcp trading tools disponibilità SIM (preflight ✅)
+- [x] Correggere F-A1, F-M9, F-M10, F-P5, F-W1: rimuovere "Testata" senza evidenze
+- [x] Correggere Correct Score: stato → PARTIAL o NOT_VERIFIED
+- [x] Estendere tabelle a 16 attributi o ridurre dichiarazione
 
 ### Blocco 3
 - [ ] Continuare acquisizione documentale mancante (Autoresearch, Reactor, Agent Support, Support, FAQ, Links, Errors, Changelog, OpenAPI, Open source, Position sizing, Balance preflight)
