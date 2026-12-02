@@ -11,4 +11,8 @@ Il gateway e il servizio Atlas H24 partono nel piano dalla PR02 (non attivi ora)
 
 ## Chiusura rilievi finali V3
 
-Output riesaminati per tutte le 137 voci; i contratti sono ancora proposte e richiedono prove. Protezione e audit attestato descritti per PR02. Stato effettivo: repo ora pubblico, ruleset assenti e branch non protetti; publisher revisore NOT_RUN/BLOCKED_AUTHORIZATION. Vedere [verifica PR02](VERIFICATION_PR02.md).
+Output riesaminati per tutte le 137 voci; i contratti sono ancora proposte e richiedono prove. Protezione e audit attestato descritti per PR02. Stato effettivo: GitHub ruleset per privato BLOCKED_PLAN e publisher revisore NOT_RUN/BLOCKED_AUTHORIZATION. Vedere [verifica PR02](VERIFICATION_PR02.md).
+
+## V3.1
+
+Correzioni contrattuali e regressione statica sul baseline precedente. Nessuna App GitHub, servizio Atlas, adeguamento runner o implementazione MCP attivata. SHA, test e limiti nel [rapporto V3.1](V31_CORRECTIVE_AUDIT.md).

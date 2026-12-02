@@ -18,4 +18,8 @@
 
 ## Dipendenza da protezione GitHub verificata
 
-I [controlli PR02](../MERGE_PROTECTION_PR02.md) e il [passaggio a revisore distinto](../tests/openclaw/INDEPENDENT_AUDIT_HANDOFF.md) sono obbligatori per l'autonomia di merge. [Verifica attuale](../VERIFICATION_PR02.md): repository ora pubblico senza protezioni osservate e senza ruleset configurati; audit automatico non certificato. Nessuna approvazione iniziale rende lecito un bypass tecnico o un merge manuale sostitutivo. Dot può unire il commit con gate validi dopo l'approvazione iniziale, non può produrre il check indipendente.
+I [controlli PR02](../MERGE_PROTECTION_PR02.md) e il [passaggio a revisore distinto](../tests/openclaw/INDEPENDENT_AUDIT_HANDOFF.md) sono obbligatori per l'autonomia di merge. [Verifica attuale](../VERIFICATION_PR02.md): repository privato senza protezioni osservate, ruleset con entitlement bloccato; audit automatico non certificato. Nessuna approvazione iniziale rende lecito un bypass tecnico o un merge manuale sostitutivo. Dot può unire il commit con gate validi dopo l'approvazione iniziale, non può produrre il check indipendente.
+
+## V3.1: assenza di scorciatoie
+
+Un JSON Schema corretto non autorizza chiamate. Il futuro gateway deve separare identità tecnica, provider SIM, autorizzazione, scope di risorsa, intent key, journal e ricevuta. La matrice dei check è immutata; nessun merge con protezione o identità audit non collaudati.

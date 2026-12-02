@@ -1,0 +1,1 @@
+{"cards": 26, "checks": {"negative_schema_cases": 108, "payload_examples": 411, "policy_denials": 28, "policy_transitions": 4, "result_envelopes": 274, "schemas": 274, "semantic_positive": 1, "typed_semantic_negative": 6, "wire_negative": 960}, "contracts": 137, "edges": 102, "findings": {}, "inventory": 367, "protocol": "2025-11-25", "runtime": "NOT_RUN"}

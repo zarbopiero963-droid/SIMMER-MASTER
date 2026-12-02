@@ -15,3 +15,9 @@
 ## Test e versionamento
 
 Per cambio contratto, diff degli schemi e dei campi, versione, sorgente e decisione di compatibilità; i client non devono interpretare un nuovo stato sconosciuto come consenso, successo o SIM. FAST: schemas, mapping ed errori previsti, omissione credenziali, rifiuto campi e handle inattesi. HARD: richieste/risposte replayabili, auth per operazione e tenant, quote, idempotenza dove pertinente, arresto/recovery, rollback dello schema e smoke per client. Una cattura autentica è verificabile per versione, SHA e ruolo; fixture non attestano supporto, autorizzazioni o restituzione nativa. Nessuna esposizione o release automatica.
+
+## V3.1: enforcement progettato, separato da schema e annotazioni
+
+Default DENY. Decisione runtime dal profilo verificato fuori dal payload: identity, tenant, proprietà target, venue effettiva SIM verificata prima della rete, contratto provider e entitlement, quota/budget, consenso operazione, writer fence, intent duraturo e isolamenti rete/credenziali. Nessun fallback verso venue reali, parametri sconosciuti o endpoint importati. Deny per qualsiasi fatto assente. PR02 è sola lettura con discovery esplicita; diagnostica locale PR14.
+    
+Le scritture SIM richiedono venue esplicita, dry_run esplicito e chiave idempotente legata all’intento e al digest dei parametri. Scrivere journal prima di inviare; duplicato identico restituisce ricevuta; chiave diversa per contenuto diverso o commit incerto non implica retry. In caso ambiguo bloccare altre scritture per lo scope e riconciliare in sola lettura. Non promettere quantità eseguite, prezzi o atomicità per ack, dry-run, batch incompleto o valore del tipo errato. Import, webhook, lifecycle e altre mutazioni non sono invocabili fino ai gate dedicati; vietato pass-through. Esiti provenienza provider/fixture/derived assegnati dal server su evidenza, non dal client.

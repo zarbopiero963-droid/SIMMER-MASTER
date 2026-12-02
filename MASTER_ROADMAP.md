@@ -69,5 +69,9 @@ Ogni futura PR aggiorna la matrice, il registro canonico, i contratti e le evide
 ## Chiusura audit documentale V3
 
 - I [137 riesami output](contracts/mcp/OUTPUT_REVIEW.csv) distinguono payload in linea, proiezioni e recupero tipizzato. I contratti con schema remoto non accertato sono bloccati per l’esposizione, non completati per analogia.
-- La PR02 deve qualificare [otto check e regole GitHub](MERGE_PROTECTION_PR02.md) e il [revisore H24 indipendente](tests/openclaw/INDEPENDENT_AUDIT_HANDOFF.md). [Situazione effettiva](VERIFICATION_PR02.md): repo pubblico dopo il cambio del proprietario, ruleset leggibili ma assenti, branch non protetti; pubblicazione check del revisore non dimostrata.
+- La PR02 deve qualificare [otto check e regole GitHub](MERGE_PROTECTION_PR02.md) e il [revisore H24 indipendente](tests/openclaw/INDEPENDENT_AUDIT_HANDOFF.md). [Situazione effettiva](VERIFICATION_PR02.md): branch non protetti, ruleset privato con entitlement bloccato; pubblicazione check del revisore non dimostrata.
 - Nessun merge autonomo se GitHub non applica i gate o manca l’attestazione indipendente sullo SHA/merge ref esatto. Nessun acquisto e nessuna modifica alle impostazioni durante la revisione.
+
+## Correzione documentale V3.1
+
+Le 26 PR e le 102 dipendenze restano invariate. Il gateway PR02 è read-only e la diagnostica senza rete è ricondotta a PR14. I suggerimenti TIF PR09 sono contributi separati: PR06 resta owner del contratto SIM di base, non supporta TIF/CLOB nativo per analogia. Il [rapporto prima/dopo](V31_CORRECTIVE_AUDIT.md) distingue correzioni documentali, cronologia pubblica e gate operativi ancora non attivi.

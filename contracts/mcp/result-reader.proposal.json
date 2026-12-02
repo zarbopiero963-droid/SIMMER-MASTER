@@ -35,275 +35,313 @@
   },
   "outputSchema": {
     "type": "object",
-    "additionalProperties": false,
-    "properties": {
-      "schema_id": {
-        "type": "string",
-        "minLength": 1
-      },
-      "columns": {
-        "type": "array",
-        "items": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "field_id": {
-              "type": "string",
-              "minLength": 1
-            },
-            "kind": {
-              "type": "string",
-              "enum": [
-                "string",
-                "boolean",
-                "integer",
-                "decimal",
-                "timestamp",
-                "null"
-              ]
-            },
-            "unit": {
-              "type": [
-                "string",
-                "null"
-              ]
-            }
-          },
-          "required": [
-            "field_id",
-            "kind",
-            "unit"
-          ]
-        },
-        "maxItems": 128
-      },
-      "records": {
-        "type": "array",
-        "items": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "record_id": {
-              "type": "string",
-              "minLength": 1
-            },
-            "fields": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "properties": {
-                  "field_id": {
-                    "type": "string",
-                    "minLength": 1
-                  },
-                  "kind": {
-                    "type": "string",
-                    "enum": [
-                      "string",
-                      "boolean",
-                      "integer",
-                      "decimal",
-                      "timestamp",
-                      "null"
-                    ]
-                  },
-                  "value": {
-                    "type": [
-                      "string",
-                      "number",
-                      "boolean",
-                      "null"
-                    ]
-                  },
-                  "unit": {
-                    "type": [
-                      "string",
-                      "null"
-                    ]
-                  }
-                },
-                "required": [
-                  "field_id",
-                  "kind",
-                  "value",
-                  "unit"
-                ],
-                "allOf": [
-                  {
-                    "if": {
-                      "properties": {
-                        "kind": {
-                          "const": "string"
-                        }
-                      }
-                    },
-                    "then": {
-                      "properties": {
-                        "value": {
-                          "type": "string"
-                        }
-                      }
-                    }
-                  },
-                  {
-                    "if": {
-                      "properties": {
-                        "kind": {
-                          "const": "boolean"
-                        }
-                      }
-                    },
-                    "then": {
-                      "properties": {
-                        "value": {
-                          "type": "boolean"
-                        }
-                      }
-                    }
-                  },
-                  {
-                    "if": {
-                      "properties": {
-                        "kind": {
-                          "const": "integer"
-                        }
-                      }
-                    },
-                    "then": {
-                      "properties": {
-                        "value": {
-                          "type": "integer"
-                        }
-                      }
-                    }
-                  },
-                  {
-                    "if": {
-                      "properties": {
-                        "kind": {
-                          "const": "decimal"
-                        }
-                      }
-                    },
-                    "then": {
-                      "properties": {
-                        "value": {
-                          "type": "string",
-                          "pattern": "^-?[0-9]+(?:\\.[0-9]+)?$"
-                        }
-                      }
-                    }
-                  },
-                  {
-                    "if": {
-                      "properties": {
-                        "kind": {
-                          "const": "timestamp"
-                        }
-                      }
-                    },
-                    "then": {
-                      "properties": {
-                        "value": {
-                          "type": "string",
-                          "format": "date-time"
-                        }
-                      }
-                    }
-                  },
-                  {
-                    "if": {
-                      "properties": {
-                        "kind": {
-                          "const": "null"
-                        }
-                      }
-                    },
-                    "then": {
-                      "properties": {
-                        "value": {
-                          "type": "null"
-                        }
-                      }
-                    }
-                  }
-                ]
-              },
-              "maxItems": 128
-            }
-          },
-          "required": [
-            "record_id",
-            "fields"
-          ]
-        },
-        "maxItems": 200
-      },
-      "page": {
+    "oneOf": [
+      {
         "type": "object",
         "additionalProperties": false,
         "properties": {
-          "mode": {
+          "schema_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "columns": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "field_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "string",
+                    "boolean",
+                    "integer",
+                    "decimal",
+                    "timestamp",
+                    "null"
+                  ]
+                },
+                "unit": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "field_id",
+                "kind",
+                "unit"
+              ]
+            },
+            "maxItems": 128
+          },
+          "records": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "record_id": {
+                  "type": "string",
+                  "minLength": 1
+                },
+                "fields": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                      "field_id": {
+                        "type": "string",
+                        "minLength": 1
+                      },
+                      "kind": {
+                        "type": "string",
+                        "enum": [
+                          "string",
+                          "boolean",
+                          "integer",
+                          "decimal",
+                          "timestamp",
+                          "null"
+                        ]
+                      },
+                      "value": {
+                        "type": [
+                          "string",
+                          "number",
+                          "boolean",
+                          "null"
+                        ]
+                      },
+                      "unit": {
+                        "type": [
+                          "string",
+                          "null"
+                        ]
+                      }
+                    },
+                    "required": [
+                      "field_id",
+                      "kind",
+                      "value",
+                      "unit"
+                    ],
+                    "allOf": [
+                      {
+                        "if": {
+                          "properties": {
+                            "kind": {
+                              "const": "string"
+                            }
+                          }
+                        },
+                        "then": {
+                          "properties": {
+                            "value": {
+                              "type": "string"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "if": {
+                          "properties": {
+                            "kind": {
+                              "const": "boolean"
+                            }
+                          }
+                        },
+                        "then": {
+                          "properties": {
+                            "value": {
+                              "type": "boolean"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "if": {
+                          "properties": {
+                            "kind": {
+                              "const": "integer"
+                            }
+                          }
+                        },
+                        "then": {
+                          "properties": {
+                            "value": {
+                              "type": "integer"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "if": {
+                          "properties": {
+                            "kind": {
+                              "const": "decimal"
+                            }
+                          }
+                        },
+                        "then": {
+                          "properties": {
+                            "value": {
+                              "type": "string",
+                              "pattern": "^-?[0-9]+(?:\\.[0-9]+)?$"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "if": {
+                          "properties": {
+                            "kind": {
+                              "const": "timestamp"
+                            }
+                          }
+                        },
+                        "then": {
+                          "properties": {
+                            "value": {
+                              "type": "string",
+                              "format": "date-time"
+                            }
+                          }
+                        }
+                      },
+                      {
+                        "if": {
+                          "properties": {
+                            "kind": {
+                              "const": "null"
+                            }
+                          }
+                        },
+                        "then": {
+                          "properties": {
+                            "value": {
+                              "type": "null"
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "maxItems": 128
+                }
+              },
+              "required": [
+                "record_id",
+                "fields"
+              ]
+            },
+            "maxItems": 200
+          },
+          "page": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "mode": {
+                "type": "string",
+                "enum": [
+                  "none",
+                  "offset",
+                  "opaque_cursor"
+                ]
+              },
+              "limit": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "offset": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "next_cursor": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "total": {
+                "type": [
+                  "integer",
+                  "null"
+                ],
+                "minimum": 0
+              },
+              "truncated": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "mode",
+              "limit",
+              "offset",
+              "next_cursor",
+              "total",
+              "truncated"
+            ]
+          },
+          "provenance": {
             "type": "string",
             "enum": [
-              "none",
-              "offset",
-              "opaque_cursor"
+              "provider",
+              "fixture",
+              "derived"
             ]
-          },
-          "limit": {
-            "type": "integer",
-            "minimum": 0
-          },
-          "offset": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "minimum": 0
-          },
-          "next_cursor": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "total": {
-            "type": [
-              "integer",
-              "null"
-            ],
-            "minimum": 0
-          },
-          "truncated": {
-            "type": "boolean"
           }
         },
         "required": [
-          "mode",
-          "limit",
-          "offset",
-          "next_cursor",
-          "total",
-          "truncated"
+          "schema_id",
+          "columns",
+          "records",
+          "page",
+          "provenance"
         ]
       },
-      "provenance": {
-        "type": "string",
-        "enum": [
-          "provider",
-          "fixture",
-          "derived"
+      {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "error": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "HANDLE_EXPIRED",
+                  "SCHEMA_MISMATCH",
+                  "BLOCKED_AUTHORIZATION",
+                  "BLOCKED_PROVIDER_CONTRACT",
+                  "CURSOR_INVALID"
+                ]
+              },
+              "message": {
+                "type": "string",
+                "minLength": 1
+              }
+            },
+            "required": [
+              "code",
+              "message"
+            ]
+          }
+        },
+        "required": [
+          "error"
         ]
       }
-    },
-    "required": [
-      "schema_id",
-      "columns",
-      "records",
-      "page",
-      "provenance"
     ]
   },
   "examples": {
@@ -344,12 +382,85 @@
         "truncated": false
       },
       "provenance": "fixture"
+    },
+    "error": {
+      "error": {
+        "code": "HANDLE_EXPIRED",
+        "message": "Fixture: handle scaduto."
+      }
+    },
+    "wire_output": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "Fixture tipizzata"
+          }
+        ],
+        "structuredContent": {
+          "schema_id": "briefing.sim.v1",
+          "columns": [
+            {
+              "field_id": "balance",
+              "kind": "decimal",
+              "unit": "SIM"
+            }
+          ],
+          "records": [
+            {
+              "record_id": "fixture-1",
+              "fields": [
+                {
+                  "field_id": "balance",
+                  "kind": "decimal",
+                  "value": "12.500",
+                  "unit": "SIM"
+                }
+              ]
+            }
+          ],
+          "page": {
+            "mode": "none",
+            "limit": 50,
+            "offset": null,
+            "next_cursor": null,
+            "total": 1,
+            "truncated": false
+          },
+          "provenance": "fixture"
+        },
+        "isError": false
+      }
+    },
+    "wire_error": {
+      "jsonrpc": "2.0",
+      "id": 1,
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "Fixture scaduta"
+          }
+        ],
+        "structuredContent": {
+          "error": {
+            "code": "HANDLE_EXPIRED",
+            "message": "Fixture: handle scaduto."
+          }
+        },
+        "isError": true
+      }
     }
   },
   "checks": [
     "Bind to principal, tenant, capability, invocation SHA/schema and expiry; repeat authorization prior to every page.",
     "Field allowlist versioned from official or observed redacted contract; never access raw filesystem/URL/JSONPath; forbid unrelated or unknown fields.",
     "Error HANDLE_EXPIRED / SCHEMA_MISMATCH / BLOCKED_AUTHORIZATION / BLOCKED_PROVIDER_CONTRACT; pausing never makes a write retry.",
-    "Records include stable scoped opaque IDs. Pagination local, cursor bound to same result snapshot. Missing source data stays null only if schema permits; no invented default."
+    "Records include stable scoped opaque IDs. Pagination local, cursor bound to same result snapshot. Missing source data stays null only if schema permits; no invented default.",
+    "Ogni field_id esiste nelle colonne verificate e non è duplicato per record; stesso tipo e unità; nessun cursor se mode=none.",
+    "Scope, principal, repository/commit, schema, capability, argomenti, snapshot e digest artefatto immutabili; nuovo controllo autorizzazioni e TTL per ogni pagina.",
+    "Nessun output provider solo perché lo schema fixture passa; usare attester indipendente del runtime."
   ]
 }

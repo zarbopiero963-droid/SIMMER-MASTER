@@ -7,3 +7,7 @@ La [matrice completa](FULL_COVERAGE_MATRIX.csv) e il [registro canonico](CANONIC
 - [Piani](PLAN_REQUIREMENTS_MATRIX.csv) · [Estensioni MCP](MCP_EXTENSION_MATRIX.csv) · [Schede](roadmap/pr_specs/README.md) · [Contratti](contracts/mcp/README.md).
 
 Ogni PR aggiorna le matrici e i contratti sullo stesso commit. Conservare separatamente: documenti verificati, destinazioni delle voci, funzionalità realmente esposte e funzioni certificate HARD. Un tool condizionato non è attivo. Un contratto proposto o una fixture non sono una risposta Simmer osservata.
+
+## V3.1: owner e fasce operative
+
+Aggiunta execution_class_v31 a ogni riga. I ruoli READ_ONLY, SIM_WRITE_AUTH_GATED, LOCAL_NO_EGRESS, REVIEW_NOT_EXECUTABLE e INTERNAL_NON_INVOKABLE non sono etichette sufficienti a registrare un tool. Owner allineati tra schede, matrice e contratti; contributi PR09/PR15 non sono doppia responsabilità.

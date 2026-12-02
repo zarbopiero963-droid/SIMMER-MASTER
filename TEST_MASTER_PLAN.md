@@ -64,3 +64,7 @@ Per import, monitor o webhook con side effect si usa un account SIM con permessi
 ## V3: evidenza Atlas e merge
 
 [PR02 Handoff](tests/openclaw/GITHUB_HANDOFF_SPEC.md) e [schema evidenze](tests/openclaw/atlas-evidence.schema.json) definiscono la coda H24, i casi autentici e la prova SHA-bound; esito attuale NOT_RUN. Le [26 schede](roadmap/pr_specs/README.md) fissano casi, N/A e gate. [Governance](roadmap/GOVERNANCE.md): dopo la sola approvazione iniziale, merge ordinario autonomo con gate verificati e audit indipendente. Nessun merge ora.
+
+## Regressione V3.1
+
+Usare lo stesso [verificatore](audit/verify_v31.py) su V3 congelata con flag --expect-defects e sul candidato senza flag. Validare 26 schede e DAG, 137 contratti, 411 payload, richieste/risposte MCP, output parziali, casi negativi di precisione, scope e fallback, e simulare la decisione fail-closed su predicati verificati o assenti. Questi sono controlli progettuali/di documenti; non certificano server, provider, OpenClaw, finalità delle ricevute o enforcement GitHub.
