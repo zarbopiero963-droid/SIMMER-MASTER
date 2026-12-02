@@ -1,163 +1,38 @@
-# ARCHITECTURE.md — SIMMER MASTER MCP Universale
+# SIMMER MASTER · Architettura MCP universale (proposta)
 
-## Obiettivo Architetturale
+**Stato:** disegno e criteri per la revisione indipendente di ChatGPT. Nessun servizio, installazione, account o capacità operativa è certificato da questo documento. Nessun ambiente FUTODDS o BETWATCH.
 
-Realizzare un server MCP personalizzato, universale, completo e indipendente da OpenClaw.
+## Confini e porte applicative
 
-## Requisiti Principali
+`Client MCP → trasporto stdio o Streamable HTTP → catalogo tool con schemi chiusi → servizi di dominio con policy comune → adattatori REST/SDK in sola lettura + ledger locale SIM + store dei replay`. Il gateway WebSocket **interno** (se implementato dopo approvazione) legge gli stessi eventi versionati; non è il trasporto MCP e non implica una WebSocket ufficiale Simmer. L'adattatore nativo resta `BLOCKED_PROVIDER_CONTRACT` finché schema, URL, auth, quote e permessi non hanno evidenza primaria e prova autorizzata. Webhook autentici sono un'integrazione separata e opzionale, non un feed lossless.
 
-### Client Supportati
+Un registro di capability governa tutti i trasporti con medesimi nomi semantici, versioni, policy, account e risultati. Per ogni operazione registrare ID, origine, schema, supporto nativo/simulato/documentale, piano e quota per trasporto, scope, prova e timestamp. Nessun proxy generico, opzione arbitraria di routing, override della venue né fallback silenzioso fra REST e SDK. Un dato storico Polymarket/Kalshi non autorizza mai a usare quella venue per operazioni. Nessun wallet reale, firma, claim, deposito, upgrade, x402, integrazione Telegram, pronostici, o passaggio automatico da SIM a reale.
 
-| Client | Protocollo | Stato |
-|--------|-----------|-------|
-| ChatGPT | MCP STDIO | Da testare |
-| ChatGPT Work | MCP STDIO | Da testare |
-| Codex | MCP STDIO | Da testare |
-| Claude | MCP STDIO | Da testare |
-| Claude Code | MCP STDIO | Da testare |
-| OpenClaw | MCP STDIO | Da testare |
-| Hermes Agent | MCP STDIO | Da testare |
-| Cursor | MCP STDIO | Da testare |
-| VS Code | MCP STDIO | Da testare |
+## Modello, autenticazione e resilienza
 
-### Protocolli di Comunicazione
+- Modello canonico: `source`, `source_market_id`, `event_id`, condizioni e outcome distinti, `data_venue`, `execution_mode`, valori e unità originarie, importi decimali, timestamp UTC evento e ricezione, provenienza, scadenza, stato qualità e revisione. Conservare differenze LMSR/CLOB, storico vs libro e dati effettivi vs proxy. Mapping non verificato resta non disponibile.
+- Adattatori: host, metodo e percorso in allowlist; nessuna chiave nei log o in base URL, nessun invio di token con redirect verso altri host. Separare token MCP dal token upstream per audience; HTTPS, verifica origine/host e di scope, isolamento account/tenant. Solo connessioni e scope autorizzati. SDK bloccato per versione e in sola lettura: l'[SDK ufficiale](https://github.com/SpartanLabsXyz/simmer-sdk) segnala possibili esecuzioni implicite all'inizializzazione di client live; nessuna variabile wallet e nessuna importazione dinamica di skill.
+- Quota per chiave, endpoint e finestra; usare limiti documentati conservativi e registrare il valore `rate_limits` autenticato solo se autorizzato. Timeout e retry limitati con jitter per letture idempotenti, `Retry-After` quando presente, circuit breaker e metriche. Nessun retry cieco di una scrittura. Distinguere 401, 403, 429, aggiornamenti di piano e servizi indisponibili; nessun pagamento di overflow anche davanti a link del provider.
+- Ledger locale SIM separato dal provider: seed di fondi virtuali, transazioni atomiche, chiavi idempotenti, revisioni e rollback; non presentare una riga di ledger come prova Simmer. Le operazioni autentiche SIM, se documentate e autorizzate in futuro, usano un adattatore separato e un account SIM dedicato, con guardia fail-closed sulla venue; senza autorizzazione non si invia nulla.
+- Event log append-only con versioni, cursor e deduplica; replay deterministico da snapshot/checkpoint, indicazione di dati stantii e gap; arrestare una simulazione che richiede dati mancanti. Limiti su buffer e cursori, backpressure, riconnessione con snapshot quando impossibile riprendere; registrare l'origine `fixture`, `poll` o nativa. Snapshot consistenti e rollback provato con checksum.
 
-| Protocollo | Utilizzo | Stato |
-|------------|----------|-------|
-| MCP STDIO | Utilizzo locale | Da implementare |
-| MCP Streamable HTTP | Connessioni remote | Da implementare |
-| SSE | Legacy, solo se necessario | Opzionale |
-| REST API | Proprietaria | Da implementare |
-| WebSocket | Aggiornamenti ed eventi | Da implementare |
-| SDK Python | Proprietario | Da implementare |
+## Semantica funzionale e limiti
 
-### Integrazione Simmer
+- Correct Score: verificare match, orario, regola di settlement e copertura degli esiti (incluso Altro/Other quando previsto); il NO di un outcome non è automaticamente il SELL di un altro. Dutching: quote, liquidità, esiti disgiunti, commissioni e arrotondamento espliciti. Niente risultato o profitto garantito per copertura incompleta. Cashout totale/parziale è un'uscita SIM misurata contro esposizione residua e fill; mai equivarrebbe automaticamente a payout nativo.
+- Ordini SIM: BUY/SELL distinti da YES/NO; quantità/importo/valuta espliciti, divieto di saldo negativo e overfill. FOK/FAK/GTC/GTD e stop/target sono simulazioni locali se non esiste prova nativa; SL/TP usa eventi timestampati, deduplicati, non una promessa di fill. Batch locale con semantica dichiarata (atomico oppure best-effort) e risultati per riga; non attribuire atomicità upstream da uno schema o claim commerciale. Nessuna certificazione di CLOB nativo in SIM.
+- Multi-agente/strategia: account, agent ID, quote, fondi virtuali e attributi segregati. Multi-wallet reale è escluso anche se documentato Elite. Settlement in simulazione riconcilia status e payout, incluse invalidazioni, annulli e risultati discordanti; riscatto reale, firma e wallet esclusi. Backtest/replay H24 è ricerca su dati storici/eventi, senza motore di pronostici; nessuna attivazione schedulata nel presente mandato.
 
-| Componente | Stato |
-|------------|-------|
-| MCP ufficiale Simmer | Disponibile (non ancora integrato) |
-| SDK Python ufficiale | Disponibile (0.27.3) |
-| REST API ufficiale | Da integrare |
-| WebSocket ufficiali | Da verificare |
-| Funzionalità proprietarie | Da sviluppare |
+## Contratti client
 
-### Funzionalità del MCP Personalizzato
+[Specifiche/SDK MCP](https://ts.sdk.modelcontextprotocol.io/client): stdio per processi locali, Streamable HTTP via HTTPS per remoto; verificare negoziazione di versione e metodo di discovery invece di presumere uno schema universale. SSE legacy solo se una versione client effettivamente lo richiede e dopo prova; WS non equivale a MCP.
 
-| Funzionalità | Tipo | Stato |
-|-------------|------|-------|
-| Ricerca partite e mercati | Nativa/Propietaria | Da implementare |
-| Inventario completo | Nativa | Da implementare |
-| Nazioni e campionati | Nativa | Da implementare |
-| PRE-MATCH / LIVE | Nativa | Da implementare |
-| Correct Score | Nativa | Da implementare |
-| Acquisto YES/NO | Nativa | Da implementare |
-| Vendita parziale/totale | Nativa | Da implementare |
-| Stake personalizzato | Nativa | Da implementare |
-| Cashout parziale/totale | Nativa | Da implementare |
-| Dutching | Nativa | Da implementare |
-| Posizioni multiple | Nativa | Da implementare |
-| Batch trading | Nativa | Da implementare |
-| Market Order | Nativa | Da implementare |
-| Limit Order | Nativa | Da implementare |
-| FAK, FOK, GTC, GTD | Nativa | Da implementare |
-| Stop Loss | Nativa | Da implementare |
-| Take Profit | Nativa | Da implementare |
-| Gestione ordini | Nativa | Da implementare |
-| Cancellazione ordini | Nativa | Da implementare |
-| Gestione esposizione | Nativa | Da implementare |
-| Monitoraggio portafoglio | Nativa | Da implementare |
-| P&L | Nativa | Da implementare |
-| Commissioni | Nativa | Da implementare |
-| Slippage | Nativa | Da implementare |
-| Gestione liquidità | Nativa | Da implementare |
-| Monitoraggio latenza | Nativa | Da implementare |
-| Automazioni personalizzate | Nativa | Da implementare |
-| Recovery dopo interruzioni | Nativa | Da implementare |
+| Client | Riferimento | Gate prima di dichiarare compatibilità |
+|---|---|---|
+| ChatGPT | [Guida connessioni MCP](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt) | HTTPS/tunnel autorizzato, scansione, auth e tool read; supporto completo documentato per workspace Business/Enterprise/Edu web, Plus/mobile non provati |
+| Codex | [Configurazione](https://learn.chatgpt.com/docs/extend/mcp?surface=cli) | Avvio stdio, configurazione remota e test da CLI/versione esatta |
+| Claude | [Claude Code](https://code.claude.com/docs/en/mcp) | Versione Claude Code, locale e remoto; Claude Desktop/web sono distinti e da verificare separatamente |
+| OpenClaw | [Configurazione](https://docs.openclaw.ai/tools/mcp) | Verifica transport, whitelist tool e probe su versione fissata |
+| Hermes | [Configurazione](https://hermes-agent.nousresearch.com/docs/user-guide/features/mcp) | Prove stdio/HTTP, autenticazione e allowlist su versione fissata |
+| Altri | Specifica e documentazione del client | Nessun claim senza evidenza per versione, trasporto e auth |
 
-### Archiviazione Ufficiale Documentazione
-
-> **Aggiornamento permanente:** Google Drive **NON** è più un requisito obbligatorio. Il repository privato GitHub `zarbopiero963-droid/SIMMER-MASTER` è l'**archivio ufficiale unico** per:
-
-- Documentazione originale Simmer
-- Traduzione integrale italiana
-- API Reference
-- Python SDK
-- MCP Reference
-- Schemi JSON e OpenAPI
-- Matrice MASTER
-- Manifest SHA-256
-- Report di audit
-- Codice sorgente, test e benchmark
-- Roadmap, Issue e Pull Request
-
-> **Regola:** La documentazione originale è conservata rispettando le licenze applicabili. PrimeClaws rimane l'ambiente di sviluppo ed esecuzione.
-
----
-
-## Deployment su PrimeClaws
-
-| Componente | Descrizione |
-|------------|-------------|
-| Installazione | Riproducibile da repository GitHub |
-| Ambiente Python | Isolato (venv) |
-| Dipendenze | Versioni bloccate (requirements.txt) |
-| Script installazione | Da creare |
-| Script aggiornamento | Da creare |
-| Configurazione persistente | Da creare |
-| Servizio systemd | Da creare |
-| Avvio automatico | Dopo riavvio |
-| Health check | Da implementare |
-| Watchdog | Da implementare |
-| Log persistenti | Da implementare |
-| Backup | Da implementare |
-| Recovery | Da implementare |
-| Rollback | Alla versione precedente |
-
-### Sicurezza MCP Remoto
-
-| Componente | Descrizione |
-|------------|-------------|
-| HTTPS | Endpoint sicuro |
-| Autenticazione | Conforme ai client supportati |
-| Autorizzazioni | Granulari |
-| Separazione | Lettura / Simulazione / Esecuzione |
-| Rate limiting | Da implementare |
-| Audit log | Da implementare |
-| Idempotenza | Da implementare |
-| Protezione ordini duplicati | Da implementare |
-| Kill switch | Da implementare |
-| Gestione segrete | Chiavi sul server, non trasmesse ai client |
-| Revoca accessi | Da implementare |
-| Fail-closed | Sempre attivo |
-
-### CI/CD Pipeline
-
-| Componente | Descrizione |
-|------------|-------------|
-| Test unitari | Da implementare |
-| Test integrazione | Da implementare |
-| Test MCP | Da implementare |
-| Test SDK | Da implementare |
-| Test REST | Da implementare |
-| Test sicurezza | Da implementare |
-| Scansione segreti | Da implementare |
-| Scansione dipendenze | Da implementare |
-| Test regressione | Da implementare |
-| Test portabilità | Da implementare |
-| Benchmark | Da implementare |
-| Validazione configurazioni | Da implementare |
-| Build release | Da implementare |
-
-### Regole Permanenti
-
-- Nessuna chiave API nel repository GitHub
-- Nessuna credenziale nei report o checkpoint
-- Credenziali Simmer solo sul server
-- Nessun denaro reale (modalità SIM-only)
-- Nessun wallet
-- Nessun deposito
-- Nessun reset portafoglio
-- Nessun upgrade non collaudato
-
----
-*Architettura definita per SIMMER MASTER - Fase 0B*
+Per ogni riga: SHA, orario UTC, client/versione, trasporto e versione protocollo, discovery/list, tool di lettura autorizzata o fixture, errori negativi e log redatti. Stato corrente: documentato o non verificato, mai dichiarato PASS sulla base di questa tabella.
