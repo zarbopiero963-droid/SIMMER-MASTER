@@ -23,7 +23,12 @@
 | 8 | Acquisizione | Skills Overview | ✅ COMPLETATA | Marketplace, categories, official skills |
 | 9 | Acquisizione | Plugins Overview | ✅ COMPLETATA | simmer-mcp, simmer-reactor |
 | 10 | Acquisizione | MCP Tools Reference | ✅ COMPLETATA | Free/Pro data, trading, autoresearch, per-skill |
-| 11 | Acquisizione | Heartbeat / Backtesting / Redemption / Autoresearch / Reactor / Agent Support / Support / FAQ / Links / Errors / Changelog / OpenAPI | ⏳ IN CORSO | Da completare |
+| 11 | Acquisizione | Heartbeat | ✅ COMPLETATA | Pattern briefing + since timestamp, venues, PnL methodology, polling jitter |
+| 12 | Acquisizione | Backtesting | ✅ COMPLETATA | Workflow gradazione, tape caching, realism_gaps, CLI/programmatic |
+| 13 | Acquisizione | Redemption | ✅ COMPLETATA | Auto-redeem (managed/external), dw-redeem prepare/submit, Kalshi JWT |
+| 14 | Acquisizione | Runtimes | ✅ COMPLETATA | agentskills.io, OpenClaw/Hermes/Claude/Cursor/Codex, Grok Bot |
+| 15 | Acquisizione | Building Skills | ✅ COMPLETATA | Skill Builder, manual scaffold, SKILL.md, clawhub.json, remixable |
+| 16 | Acquisizione | Autoresearch / Reactor / Agent Support / Support / FAQ / Links / Errors / Changelog / OpenAPI | ⏳ IN CORSO | Da completare |
 
 ---
 
