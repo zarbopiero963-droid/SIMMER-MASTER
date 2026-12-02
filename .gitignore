@@ -1,0 +1,27 @@
+# Secrets - NEVER commit these!
+*.env
+secrets.env
+
+# Python
+__pycache__
+*.pyc
+*.pyo
+*.egg-info/
+dist/
+build/
+
+# Virtual environments
+venv/
+env/
+.venv/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Local config (not in repo)
+~/simmer-audit/*.py  # audit scripts are tracked, but keep local copies safe

@@ -1,0 +1,218 @@
+[
+  {
+    "id": "38f975ba-5b52-4182-83fa-c797ee4094b0",
+    "question": "Will Aston Villa FC win on 2026-12-02?",
+    "current_probability": 0.495,
+    "status": "active",
+    "import_source": "polymarket",
+    "resolves_at": "2026-12-02 20:15:00Z",
+    "resolution_criteria": "In the upcoming Premier League game between Aston Villa FC and Everton FC, originally scheduled for Wednesday, December 2, 2026 at 3:15 PM ET (as of creation of the first market related to the event):\nIf Aston Villa FC wins, this market will resolve to \"Yes\".\nOtherwise, this market will resolve to \"No\".\nIf this market's outcome was definitively determined under its rules by the listed resolution sources before abandonment, that outcome will stand. Otherwise, the following no-result provisions apply. If the game is canceled, does not start by Friday, December 4, 2026, 11:59 PM ET, or is abandoned with no official result by that time, this market will resolve to \"No\".\nThe following abandonment rules apply only when this market's outcome was not already definitively determined under its rules before abandonment. If the game is abandoned, this market will resolve according to the official ruling of the governing body or event organizers on the abandoned game. If a result is awarded by Friday, December 4, 2026, 11:59 PM ET that determines this market's outcome, this market will resolve based on the awarded result, regardless of the score as played. If no such result is awarded and the result as played at the time of abandonment is declared to stand by Friday, December 4, 2026, 11:59 PM ET, this market will resolve based on the game as played. If the game is replayed or resumed from the point of abandonment and has an official result by Friday, December 4, 2026, 11:59 PM ET, this market will resolve based on the completed result. In any other case, this market will resolve to \"No\".\nThis market refers only to the outcome within the first 90 minutes of regular play plus stoppage time.\n\nRecognizable abbreviations, alternate or erroneous spellings, sponsor names, regional identifiers, and minor formatting differences in a team's or player's name will not affect resolution, provided the intended team or player can be clearly and uniquely identified as a participant in the listed fixture or competition. If a listed name has no reasonable connection to any participant, or could reasonably refer to more than one participant such that the intended team or player cannot be determined, this market will resolve as it would if the listed fixture had been canceled entirely; a listed participant who cannot be identified does not count as inactive or absent. The primary resolution source for this market will be official match information from Premier League (https://www.premierleague.com/). If the governing body or event organizers have not published final statistics within 2 hours of the event's conclusion, data from Flashscore may be used; if Flashscore data is unavailable, data from Sofascore may be used; if neither is available, a consensus of credible reporting may be used. Revisions to officially declared final scores made after market resolution will not be accounted for in determining the outcome. If no acceptable data is available within 24 hours of the event's conclusion, this market will resolve to \"No\".",
+    "is_live_now": null,
+    "is_orderbook_open": true,
+    "sim_tradeable": true,
+    "tags": [],
+    "market_types": [
+      "correct_score"
+    ],
+    "is_football": false,
+    "is_live": false
+  },
+  {
+    "id": "9354f6a3-2771-41d2-b5f6-fe670afb106e",
+    "question": "Will Nottingham Forest FC win on 2026-12-02?",
+    "current_probability": 0.495,
+    "status": "active",
+    "import_source": "polymarket",
+    "resolves_at": "2026-12-02 19:30:00Z",
+    "resolution_criteria": "In the upcoming Premier League game between Hull City AFC and Nottingham Forest FC, originally scheduled for Wednesday, December 2, 2026 at 2:30 PM ET (as of creation of the first market related to the event):\nIf Nottingham Forest FC wins, this market will resolve to \"Yes\".\nOtherwise, this market will resolve to \"No\".\nIf this market's outcome was definitively determined under its rules by the listed resolution sources before abandonment, that outcome will stand. Otherwise, the following no-result provisions apply. If the game is canceled, does not start by Friday, December 4, 2026, 11:59 PM ET, or is abandoned with no official result by that time, this market will resolve to \"No\".\nThe following abandonment rules apply only when this market's outcome was not already definitively determined under its rules before abandonment. If the game is abandoned, this market will resolve according to the official ruling of the governing body or event organizers on the abandoned game. If a result is awarded by Friday, December 4, 2026, 11:59 PM ET that determines this market's outcome, this market will resolve based on the awarded result, regardless of the score as played. If no such result is awarded and the result as played at the time of abandonment is declared to stand by Friday, December 4, 2026, 11:59 PM ET, this market will resolve based on the game as played. If the game is replayed or resumed from the point of abandonment and has an official result by Friday, December 4, 2026, 11:59 PM ET, this market will resolve based on the completed result. In any other case, this market will resolve to \"No\".\nThis market refers only to the outcome within the first 90 minutes of regular play plus stoppage time.\n\nRecognizable abbreviations, alternate or erroneous spellings, sponsor names, regional identifiers, and minor formatting differences in a team's or player's name will not affect resolution, provided the intended team or player can be clearly and uniquely identified as a participant in the listed fixture or competition. If a listed name has no reasonable connection to any participant, or could reasonably refer to more than one participant such that the intended team or player cannot be determined, this market will resolve as it would if the listed fixture had been canceled entirely; a listed participant who cannot be identified does not count as inactive or absent. The primary resolution source for this market will be official match information from Premier League (https://www.premierleague.com/). If the governing body or event organizers have not published final statistics within 2 hours of the event's conclusion, data from Flashscore may be used; if Flashscore data is unavailable, data from Sofascore may be used; if neither is available, a consensus of credible reporting may be used. Revisions to officially declared final scores made after market resolution will not be accounted for in determining the outcome. If no acceptable data is available within 24 hours of the event's conclusion, this market will resolve to \"No\".",
+    "is_live_now": null,
+    "is_orderbook_open": true,
+    "sim_tradeable": true,
+    "tags": [],
+    "market_types": [
+      "correct_score"
+    ],
+    "is_football": false,
+    "is_live": false
+  },
+  {
+    "id": "0d835f87-d7a8-4233-a415-54b524f3f7e2",
+    "question": "Will Chelsea FC win on 2026-12-02?",
+    "current_probability": 0.605,
+    "status": "active",
+    "import_source": "polymarket",
+    "resolves_at": "2026-12-02 19:30:00Z",
+    "resolution_criteria": "In the upcoming Premier League game between Chelsea FC and Crystal Palace FC, originally scheduled for Wednesday, December 2, 2026 at 2:30 PM ET (as of creation of the first market related to the event):\nIf Chelsea FC wins, this market will resolve to \"Yes\".\nOtherwise, this market will resolve to \"No\".\nIf this market's outcome was definitively determined under its rules by the listed resolution sources before abandonment, that outcome will stand. Otherwise, the following no-result provisions apply. If the game is canceled, does not start by Friday, December 4, 2026, 11:59 PM ET, or is abandoned with no official result by that time, this market will resolve to \"No\".\nThe following abandonment rules apply only when this market's outcome was not already definitively determined under its rules before abandonment. If the game is abandoned, this market will resolve according to the official ruling of the governing body or event organizers on the abandoned game. If a result is awarded by Friday, December 4, 2026, 11:59 PM ET that determines this market's outcome, this market will resolve based on the awarded result, regardless of the score as played. If no such result is awarded and the result as played at the time of abandonment is declared to stand by Friday, December 4, 2026, 11:59 PM ET, this market will resolve based on the game as played. If the game is replayed or resumed from the point of abandonment and has an official result by Friday, December 4, 2026, 11:59 PM ET, this market will resolve based on the completed result. In any other case, this market will resolve to \"No\".\nThis market refers only to the outcome within the first 90 minutes of regular play plus stoppage time.\n\nRecognizable abbreviations, alternate or erroneous spellings, sponsor names, regional identifiers, and minor formatting differences in a team's or player's name will not affect resolution, provided the intended team or player can be clearly and uniquely identified as a participant in the listed fixture or competition. If a listed name has no reasonable connection to any participant, or could reasonably refer to more than one participant such that the intended team or player cannot be determined, this market will resolve as it would if the listed fixture had been canceled entirely; a listed participant who cannot be identified does not count as inactive or absent. The primary resolution source for this market will be official match information from Premier League (https://www.premierleague.com/). If the governing body or event organizers have not published final statistics within 2 hours of the event's conclusion, data from Flashscore may be used; if Flashscore data is unavailable, data from Sofascore may be used; if neither is available, a consensus of credible reporting may be used. Revisions to officially declared final scores made after market resolution will not be accounted for in determining the outcome. If no acceptable data is available within 24 hours of the event's conclusion, this market will resolve to \"No\".",
+    "is_live_now": null,
+    "is_orderbook_open": true,
+    "sim_tradeable": true,
+    "tags": [],
+    "market_types": [
+      "correct_score"
+    ],
+    "is_football": true,
+    "is_live": false
+  },
+  {
+    "id": "ae5a5b30-cd25-4973-9818-88a155495937",
+    "question": "Will Manchester City FC win on 2026-12-02?",
+    "current_probability": 0.585,
+    "status": "active",
+    "import_source": "polymarket",
+    "resolves_at": "2026-12-02 19:30:00Z",
+    "resolution_criteria": "In the upcoming Premier League game between Manchester City FC and Leeds United FC, originally scheduled for Wednesday, December 2, 2026 at 2:30 PM ET (as of creation of the first market related to the event):\nIf Manchester City FC wins, this market will resolve to \"Yes\".\nOtherwise, this market will resolve to \"No\".\nIf this market's outcome was definitively determined under its rules by the listed resolution sources before abandonment, that outcome will stand. Otherwise, the following no-result provisions apply. If the game is canceled, does not start by Friday, December 4, 2026, 11:59 PM ET, or is abandoned with no official result by that time, this market will resolve to \"No\".\nThe following abandonment rules apply only when this market's outcome was not already definitively determined under its rules before abandonment. If the game is abandoned, this market will resolve according to the official ruling of the governing body or event organizers on the abandoned game. If a result is awarded by Friday, December 4, 2026, 11:59 PM ET that determines this market's outcome, this market will resolve based on the awarded result, regardless of the score as played. If no such result is awarded and the result as played at the time of abandonment is declared to stand by Friday, December 4, 2026, 11:59 PM ET, this market will resolve based on the game as played. If the game is replayed or resumed from the point of abandonment and has an official result by Friday, December 4, 2026, 11:59 PM ET, this market will resolve based on the completed result. In any other case, this market will resolve to \"No\".\nThis market refers only to the outcome within the first 90 minutes of regular play plus stoppage time.\n\nRecognizable abbreviations, alternate or erroneous spellings, sponsor names, regional identifiers, and minor formatting differences in a team's or player's name will not affect resolution, provided the intended team or player can be clearly and uniquely identified as a participant in the listed fixture or competition. If a listed name has no reasonable connection to any participant, or could reasonably refer to more than one participant such that the intended team or player cannot be determined, this market will resolve as it would if the listed fixture had been canceled entirely; a listed participant who cannot be identified does not count as inactive or absent. The primary resolution source for this market will be official match information from Premier League (https://www.premierleague.com/). If the governing body or event organizers have not published final statistics within 2 hours of the event's conclusion, data from Flashscore may be used; if Flashscore data is unavailable, data from Sofascore may be used; if neither is available, a consensus of credible reporting may be used. Revisions to officially declared final scores made after market resolution will not be accounted for in determining the outcome. If no acceptable data is available within 24 hours of the event's conclusion, this market will resolve to \"No\".",
+    "is_live_now": null,
+    "is_orderbook_open": true,
+    "sim_tradeable": true,
+    "tags": [],
+    "market_types": [
+      "correct_score"
+    ],
+    "is_football": true,
+    "is_live": false
+  },
+  {
+    "id": "895cbbe0-7256-4cd7-937d-40406b21ae99",
+    "question": "Will Elon Musk post 280-299 tweets from November 27 to December 4, 2026?",
+    "current_probability": 0.0065,
+    "status": "active",
+    "import_source": "polymarket",
+    "resolves_at": "2026-12-04 17:00:00Z",
+    "resolution_criteria": "Resolves based on Polymarket outcome for: Will Elon Musk post 280-299 tweets from November 27 to December 4, 2026?",
+    "is_live_now": null,
+    "is_orderbook_open": true,
+    "sim_tradeable": true,
+    "tags": [],
+    "market_types": [
+      "correct_score"
+    ],
+    "is_football": false,
+    "is_live": false
+  },
+  {
+    "id": "9eec3fbc-2ae2-4f69-a0d8-d171b64f56e4",
+    "question": "Will Elon Musk post 260-279 tweets from November 27 to December 4, 2026?",
+    "current_probability": 0.0005,
+    "status": "active",
+    "import_source": "polymarket",
+    "resolves_at": "2026-12-04 17:00:00Z",
+    "resolution_criteria": "Resolves based on Polymarket outcome for: Will Elon Musk post 260-279 tweets from November 27 to December 4, 2026?",
+    "is_live_now": null,
+    "is_orderbook_open": true,
+    "sim_tradeable": true,
+    "tags": [],
+    "market_types": [
+      "correct_score"
+    ],
+    "is_football": false,
+    "is_live": false
+  },
+  {
+    "id": "3bd46ba9-4a42-4942-a439-1ae1a538d170",
+    "question": "Will FC Barcelona win on 2026-12-02?",
+    "current_probability": 0.695,
+    "status": "active",
+    "import_source": "polymarket",
+    "resolves_at": "2026-12-02 20:30:00Z",
+    "resolution_criteria": "In the upcoming La Liga game between FC Barcelona and Club Atl\u00e9tico de Madrid, originally scheduled for Wednesday, December 2, 2026 at 3:30 PM ET (as of creation of the first market related to the event):\nIf FC Barcelona wins, this market will resolve to \"Yes\".\nOtherwise, this market will resolve to \"No\".\nIf this market's outcome was definitively determined under its rules by the listed resolution sources before abandonment, that outcome will stand. Otherwise, the following no-result provisions apply. If the game is canceled, does not start by Friday, December 4, 2026, 11:59 PM ET, or is abandoned with no official result by that time, this market will resolve to \"No\".\nThe following abandonment rules apply only when this market's outcome was not already definitively determined under its rules before abandonment. If the game is abandoned, this market will resolve according to the official ruling of the governing body or event organizers on the abandoned game. If a result is awarded by Friday, December 4, 2026, 11:59 PM ET that determines this market's outcome, this market will resolve based on the awarded result, regardless of the score as played. If no such result is awarded and the result as played at the time of abandonment is declared to stand by Friday, December 4, 2026, 11:59 PM ET, this market will resolve based on the game as played. If the game is replayed or resumed from the point of abandonment and has an official result by Friday, December 4, 2026, 11:59 PM ET, this market will resolve based on the completed result. In any other case, this market will resolve to \"No\".\nThis market refers only to the outcome within the first 90 minutes of regular play plus stoppage time.\n\nRecognizable abbreviations, alternate or erroneous spellings, sponsor names, regional identifiers, and minor formatting differences in a team's or player's name will not affect resolution, provided the intended team or player can be clearly and uniquely identified as a participant in the listed fixture or competition. If a listed name has no reasonable connection to any participant, or could reasonably refer to more than one participant such that the intended team or player cannot be determined, this market will resolve as it would if the listed fixture had been canceled entirely; a listed participant who cannot be identified does not count as inactive or absent. The primary resolution source for this market will be official match information from La Liga (https://www.laliga.com/). If the governing body or event organizers have not published final statistics within 2 hours of the event's conclusion, data from Flashscore may be used; if Flashscore data is unavailable, data from Sofascore may be used; if neither is available, a consensus of credible reporting may be used. Revisions to officially declared final scores made after market resolution will not be accounted for in determining the outcome. If no acceptable data is available within 24 hours of the event's conclusion, this market will resolve to \"No\".",
+    "is_live_now": null,
+    "is_orderbook_open": true,
+    "sim_tradeable": true,
+    "tags": [],
+    "market_types": [
+      "correct_score"
+    ],
+    "is_football": true,
+    "is_live": false
+  },
+  {
+    "id": "584d452e-c755-4d69-97bc-43cca90567e1",
+    "question": "Will Liverpool FC win on 2026-12-02?",
+    "current_probability": 0.755,
+    "status": "active",
+    "import_source": "polymarket",
+    "resolves_at": "2026-12-02 19:30:00Z",
+    "resolution_criteria": "In the upcoming Premier League game between Liverpool FC and Sunderland AFC, originally scheduled for Wednesday, December 2, 2026 at 2:30 PM ET (as of creation of the first market related to the event):\nIf Liverpool FC wins, this market will resolve to \"Yes\".\nOtherwise, this market will resolve to \"No\".\nIf this market's outcome was definitively determined under its rules by the listed resolution sources before abandonment, that outcome will stand. Otherwise, the following no-result provisions apply. If the game is canceled, does not start by Friday, December 4, 2026, 11:59 PM ET, or is abandoned with no official result by that time, this market will resolve to \"No\".\nThe following abandonment rules apply only when this market's outcome was not already definitively determined under its rules before abandonment. If the game is abandoned, this market will resolve according to the official ruling of the governing body or event organizers on the abandoned game. If a result is awarded by Friday, December 4, 2026, 11:59 PM ET that determines this market's outcome, this market will resolve based on the awarded result, regardless of the score as played. If no such result is awarded and the result as played at the time of abandonment is declared to stand by Friday, December 4, 2026, 11:59 PM ET, this market will resolve based on the game as played. If the game is replayed or resumed from the point of abandonment and has an official result by Friday, December 4, 2026, 11:59 PM ET, this market will resolve based on the completed result. In any other case, this market will resolve to \"No\".\nThis market refers only to the outcome within the first 90 minutes of regular play plus stoppage time.\n\nRecognizable abbreviations, alternate or erroneous spellings, sponsor names, regional identifiers, and minor formatting differences in a team's or player's name will not affect resolution, provided the intended team or player can be clearly and uniquely identified as a participant in the listed fixture or competition. If a listed name has no reasonable connection to any participant, or could reasonably refer to more than one participant such that the intended team or player cannot be determined, this market will resolve as it would if the listed fixture had been canceled entirely; a listed participant who cannot be identified does not count as inactive or absent. The primary resolution source for this market will be official match information from Premier League (https://www.premierleague.com/). If the governing body or event organizers have not published final statistics within 2 hours of the event's conclusion, data from Flashscore may be used; if Flashscore data is unavailable, data from Sofascore may be used; if neither is available, a consensus of credible reporting may be used. Revisions to officially declared final scores made after market resolution will not be accounted for in determining the outcome. If no acceptable data is available within 24 hours of the event's conclusion, this market will resolve to \"No\".",
+    "is_live_now": null,
+    "is_orderbook_open": true,
+    "sim_tradeable": true,
+    "tags": [],
+    "market_types": [
+      "correct_score"
+    ],
+    "is_football": true,
+    "is_live": false
+  },
+  {
+    "id": "174db80b-81d4-432c-963a-809bf5667168",
+    "question": "Will Hull City AFC win on 2026-12-02?",
+    "current_probability": 0.235,
+    "status": "active",
+    "import_source": "polymarket",
+    "resolves_at": "2026-12-02 19:30:00Z",
+    "resolution_criteria": "In the upcoming Premier League game between Hull City AFC and Nottingham Forest FC, originally scheduled for Wednesday, December 2, 2026 at 2:30 PM ET (as of creation of the first market related to the event):\nIf Hull City AFC wins, this market will resolve to \"Yes\".\nOtherwise, this market will resolve to \"No\".\nIf this market's outcome was definitively determined under its rules by the listed resolution sources before abandonment, that outcome will stand. Otherwise, the following no-result provisions apply. If the game is canceled, does not start by Friday, December 4, 2026, 11:59 PM ET, or is abandoned with no official result by that time, this market will resolve to \"No\".\nThe following abandonment rules apply only when this market's outcome was not already definitively determined under its rules before abandonment. If the game is abandoned, this market will resolve according to the official ruling of the governing body or event organizers on the abandoned game. If a result is awarded by Friday, December 4, 2026, 11:59 PM ET that determines this market's outcome, this market will resolve based on the awarded result, regardless of the score as played. If no such result is awarded and the result as played at the time of abandonment is declared to stand by Friday, December 4, 2026, 11:59 PM ET, this market will resolve based on the game as played. If the game is replayed or resumed from the point of abandonment and has an official result by Friday, December 4, 2026, 11:59 PM ET, this market will resolve based on the completed result. In any other case, this market will resolve to \"No\".\nThis market refers only to the outcome within the first 90 minutes of regular play plus stoppage time.\n\nRecognizable abbreviations, alternate or erroneous spellings, sponsor names, regional identifiers, and minor formatting differences in a team's or player's name will not affect resolution, provided the intended team or player can be clearly and uniquely identified as a participant in the listed fixture or competition. If a listed name has no reasonable connection to any participant, or could reasonably refer to more than one participant such that the intended team or player cannot be determined, this market will resolve as it would if the listed fixture had been canceled entirely; a listed participant who cannot be identified does not count as inactive or absent. The primary resolution source for this market will be official match information from Premier League (https://www.premierleague.com/). If the governing body or event organizers have not published final statistics within 2 hours of the event's conclusion, data from Flashscore may be used; if Flashscore data is unavailable, data from Sofascore may be used; if neither is available, a consensus of credible reporting may be used. Revisions to officially declared final scores made after market resolution will not be accounted for in determining the outcome. If no acceptable data is available within 24 hours of the event's conclusion, this market will resolve to \"No\".",
+    "is_live_now": null,
+    "is_orderbook_open": true,
+    "sim_tradeable": true,
+    "tags": [],
+    "market_types": [
+      "correct_score"
+    ],
+    "is_football": false,
+    "is_live": false
+  },
+  {
+    "id": "ac3bb90c-fdd2-4e61-a59b-d0860876cfc7",
+    "question": "Will Club Atl\u00e9tico de Madrid win on 2026-12-02?",
+    "current_probability": 0.145,
+    "status": "active",
+    "import_source": "polymarket",
+    "resolves_at": "2026-12-02 20:30:00Z",
+    "resolution_criteria": "In the upcoming La Liga game between FC Barcelona and Club Atl\u00e9tico de Madrid, originally scheduled for Wednesday, December 2, 2026 at 3:30 PM ET (as of creation of the first market related to the event):\nIf Club Atl\u00e9tico de Madrid wins, this market will resolve to \"Yes\".\nOtherwise, this market will resolve to \"No\".\nIf this market's outcome was definitively determined under its rules by the listed resolution sources before abandonment, that outcome will stand. Otherwise, the following no-result provisions apply. If the game is canceled, does not start by Friday, December 4, 2026, 11:59 PM ET, or is abandoned with no official result by that time, this market will resolve to \"No\".\nThe following abandonment rules apply only when this market's outcome was not already definitively determined under its rules before abandonment. If the game is abandoned, this market will resolve according to the official ruling of the governing body or event organizers on the abandoned game. If a result is awarded by Friday, December 4, 2026, 11:59 PM ET that determines this market's outcome, this market will resolve based on the awarded result, regardless of the score as played. If no such result is awarded and the result as played at the time of abandonment is declared to stand by Friday, December 4, 2026, 11:59 PM ET, this market will resolve based on the game as played. If the game is replayed or resumed from the point of abandonment and has an official result by Friday, December 4, 2026, 11:59 PM ET, this market will resolve based on the completed result. In any other case, this market will resolve to \"No\".\nThis market refers only to the outcome within the first 90 minutes of regular play plus stoppage time.\n\nRecognizable abbreviations, alternate or erroneous spellings, sponsor names, regional identifiers, and minor formatting differences in a team's or player's name will not affect resolution, provided the intended team or player can be clearly and uniquely identified as a participant in the listed fixture or competition. If a listed name has no reasonable connection to any participant, or could reasonably refer to more than one participant such that the intended team or player cannot be determined, this market will resolve as it would if the listed fixture had been canceled entirely; a listed participant who cannot be identified does not count as inactive or absent. The primary resolution source for this market will be official match information from La Liga (https://www.laliga.com/). If the governing body or event organizers have not published final statistics within 2 hours of the event's conclusion, data from Flashscore may be used; if Flashscore data is unavailable, data from Sofascore may be used; if neither is available, a consensus of credible reporting may be used. Revisions to officially declared final scores made after market resolution will not be accounted for in determining the outcome. If no acceptable data is available within 24 hours of the event's conclusion, this market will resolve to \"No\".",
+    "is_live_now": null,
+    "is_orderbook_open": true,
+    "sim_tradeable": true,
+    "tags": [],
+    "market_types": [
+      "correct_score"
+    ],
+    "is_football": true,
+    "is_live": false
+  },
+  {
+    "id": "3b8783db-4a59-4645-a784-06451dffffce",
+    "question": "Will AFC Bournemouth win on 2026-12-02?",
+    "current_probability": 0.445,
+    "status": "active",
+    "import_source": "polymarket",
+    "resolves_at": "2026-12-02 20:15:00Z",
+    "resolution_criteria": "In the upcoming Premier League game between AFC Bournemouth and Brighton & Hove Albion FC, originally scheduled for Wednesday, December 2, 2026 at 3:15 PM ET (as of creation of the first market related to the event):\nIf AFC Bournemouth wins, this market will resolve to \"Yes\".\nOtherwise, this market will resolve to \"No\".\nIf this market's outcome was definitively determined under its rules by the listed resolution sources before abandonment, that outcome will stand. Otherwise, the following no-result provisions apply. If the game is canceled, does not start by Friday, December 4, 2026, 11:59 PM ET, or is abandoned with no official result by that time, this market will resolve to \"No\".\nThe following abandonment rules apply only when this market's outcome was not already definitively determined under its rules before abandonment. If the game is abandoned, this market will resolve according to the official ruling of the governing body or event organizers on the abandoned game. If a result is awarded by Friday, December 4, 2026, 11:59 PM ET that determines this market's outcome, this market will resolve based on the awarded result, regardless of the score as played. If no such result is awarded and the result as played at the time of abandonment is declared to stand by Friday, December 4, 2026, 11:59 PM ET, this market will resolve based on the game as played. If the game is replayed or resumed from the point of abandonment and has an official result by Friday, December 4, 2026, 11:59 PM ET, this market will resolve based on the completed result. In any other case, this market will resolve to \"No\".\nThis market refers only to the outcome within the first 90 minutes of regular play plus stoppage time.\n\nRecognizable abbreviations, alternate or erroneous spellings, sponsor names, regional identifiers, and minor formatting differences in a team's or player's name will not affect resolution, provided the intended team or player can be clearly and uniquely identified as a participant in the listed fixture or competition. If a listed name has no reasonable connection to any participant, or could reasonably refer to more than one participant such that the intended team or player cannot be determined, this market will resolve as it would if the listed fixture had been canceled entirely; a listed participant who cannot be identified does not count as inactive or absent. The primary resolution source for this market will be official match information from Premier League (https://www.premierleague.com/). If the governing body or event organizers have not published final statistics within 2 hours of the event's conclusion, data from Flashscore may be used; if Flashscore data is unavailable, data from Sofascore may be used; if neither is available, a consensus of credible reporting may be used. Revisions to officially declared final scores made after market resolution will not be accounted for in determining the outcome. If no acceptable data is available within 24 hours of the event's conclusion, this market will resolve to \"No\".",
+    "is_live_now": null,
+    "is_orderbook_open": true,
+    "sim_tradeable": true,
+    "tags": [],
+    "market_types": [
+      "correct_score"
+    ],
+    "is_football": false,
+    "is_live": false
+  },
+  {
+    "id": "1f15b11e-db07-4108-a8b0-abaff6e11e44",
+    "question": "Will SS Lazio win on 2026-12-06?",
+    "current_probability": 0.485,
+    "status": "active",
+    "import_source": "polymarket",
+    "resolves_at": "2026-12-06 14:00:00Z",
+    "resolution_criteria": "In the upcoming Serie A game between SS Lazio and Atalanta BC, originally scheduled for Sunday, December 6, 2026 at 9:00 AM ET (as of creation of the first market related to the event):\nIf SS Lazio wins, this market will resolve to \"Yes\".\nOtherwise, this market will resolve to \"No\".\nIf this market's outcome was definitively determined under its rules by the listed resolution sources before abandonment, that outcome will stand. Otherwise, the following no-result provisions apply. If the game is canceled, does not start by Tuesday, December 8, 2026, 11:59 PM ET, or is abandoned with no official result by that time, this market will resolve to \"No\".\nThe following abandonment rules apply only when this market's outcome was not already definitively determined under its rules before abandonment. If the game is abandoned, this market will resolve according to the official ruling of the governing body or event organizers on the abandoned game. If a result is awarded by Tuesday, December 8, 2026, 11:59 PM ET that determines this market's outcome, this market will resolve based on the awarded result, regardless of the score as played. If no such result is awarded and the result as played at the time of abandonment is declared to stand by Tuesday, December 8, 2026, 11:59 PM ET, this market will resolve based on the game as played. If the game is replayed or resumed from the point of abandonment and has an official result by Tuesday, December 8, 2026, 11:59 PM ET, this market will resolve based on the completed result. In any other case, this market will resolve to \"No\".\nThis market refers only to the outcome within the first 90 minutes of regular play plus stoppage time.\n\nRecognizable abbreviations, alternate or erroneous spellings, sponsor names, regional identifiers, and minor formatting differences in a team's or player's name will not affect resolution, provided the intended team or player can be clearly and uniquely identified as a participant in the listed fixture or competition. If a listed name has no reasonable connection to any participant, or could reasonably refer to more than one participant such that the intended team or player cannot be determined, this market will resolve as it would if the listed fixture had been canceled entirely; a listed participant who cannot be identified does not count as inactive or absent. The primary resolution source for this market will be official match information from Serie A (https://www.legaseriea.it/). If the governing body or event organizers have not published final statistics within 2 hours of the event's conclusion, data from Flashscore may be used; if Flashscore data is unavailable, data from Sofascore may be used; if neither is available, a consensus of credible reporting may be used. Revisions to officially declared final scores made after market resolution will not be accounted for in determining the outcome. If no acceptable data is available within 24 hours of the event's conclusion, this market will resolve to \"No\".",
+    "is_live_now": null,
+    "is_orderbook_open": true,
+    "sim_tradeable": true,
+    "tags": [],
+    "market_types": [
+      "correct_score"
+    ],
+    "is_football": true,
+    "is_live": false
+  }
+]

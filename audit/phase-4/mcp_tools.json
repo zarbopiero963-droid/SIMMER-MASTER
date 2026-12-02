@@ -1,0 +1,62 @@
+{
+  "generated": "2026-12-02T16:45:00Z",
+  "total_tools": 24,
+  "authenticated": 14,
+  "keyless": 10,
+  "groups": {
+    "discovery": {
+      "total": 5,
+      "authenticated": 3,
+      "keyless": 2
+    },
+    "portfolio": {
+      "total": 3,
+      "authenticated": 3,
+      "keyless": 0
+    },
+    "trading": {
+      "total": 8,
+      "authenticated": 6,
+      "keyless": 2
+    },
+    "orders": {
+      "total": 4,
+      "authenticated": 2,
+      "keyless": 2
+    },
+    "context": {
+      "total": 2,
+      "authenticated": 0,
+      "keyless": 2
+    },
+    "errors": {
+      "total": 2,
+      "authenticated": 0,
+      "keyless": 2
+    }
+  },
+  "authenticated_tools": [
+    "simmer_get_markets",
+    "simmer_get_briefing", 
+    "simmer_get_portfolio",
+    "simmer_get_positions",
+    "simmer_trade",
+    "simmer_cancel_order",
+    "simmer_set_monitor",
+    "simmer_update_settings",
+    "simmer_find_markets",
+    "simmer_check_approvals",
+    "simmer_withdraw",
+    "simmer_redeem",
+    "simmer_link_wallet",
+    "simmer_activate_polymarket_dw"
+  ],
+  "keyless_tools": [
+    "simmer_find_markets",
+    "simmer_get_context",
+    "simmer_troubleshoot",
+    "simmer_get_briefing",
+    "simmer_get_leaderboard",
+    "simmer_list_skills"
+  ]
+}

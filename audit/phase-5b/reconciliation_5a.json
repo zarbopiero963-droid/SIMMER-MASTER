@@ -1,0 +1,2211 @@
+{
+  "total_markets": 580,
+  "football_json_count": 202,
+  "classified": {
+    "politics": 132,
+    "soccer": 137,
+    "american_football": 28,
+    "basketball": 27,
+    "other": 168,
+    "crypto_tech": 49,
+    "esports": 21,
+    "tennis": 6,
+    "entertainment": 9,
+    "weather": 3
+  },
+  "soccer_real_count": 137,
+  "soccer_details": [
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "452d0720-8074-4c58-8481-9c346f431ec3",
+      "question": "Will the Fed decrease interest rates by 25 bps after the December 2026 meeting?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0005,
+      "source": "polymarket",
+      "resolves_at": "2026-12-09 23:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "aff11818-ce90-466b-a81c-e30d7eb4ac7f",
+      "question": "Will the Fed increase interest rates by 25 bps after the December 2026 meeting?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.9465,
+      "source": "polymarket",
+      "resolves_at": "2026-12-09 23:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "9b262429-3c53-4495-a474-6a7ba476534f",
+      "question": "Will the Fed increase interest rates by 50+ bps after the December 2026 meeting?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.043,
+      "source": "polymarket",
+      "resolves_at": "2026-12-09 23:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "3dc0654d-aa8c-485b-8dc0-62b091f71603",
+      "question": "Will there be no change in Fed interest rates after the December 2026 meeting?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0105,
+      "source": "polymarket",
+      "resolves_at": "2026-12-09 23:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "af8e05a0-75b5-4306-9c0b-a0c2f63f07f2",
+      "question": "Will the Fed decrease interest rates by 50+ bps after the December 2026 meeting?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0015,
+      "source": "polymarket",
+      "resolves_at": "2026-12-09 23:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": "Sonay Kartal",
+      "away": "Greet Minnen",
+      "date": null,
+      "time": null,
+      "id": "d648bf89-7ebf-41de-9f31-1187048a9b49",
+      "question": "Angers: Sonay Kartal vs Greet Minnen",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.865,
+      "source": "polymarket",
+      "resolves_at": "2026-12-09 09:00:00Z"
+    },
+    {
+      "league": "UEFA Champions League",
+      "country": "Europa",
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "f9f7e2a8-e5d8-411c-9265-9cb000578d99",
+      "question": "Will Bayern Munich win the Champions League?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.11499999999999999,
+      "source": "kalshi",
+      "resolves_at": "2027-06-19 21:00:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "5ae38b58-af11-42ec-af42-dd07b8e5d3af",
+      "question": "Will the Fed increase interest rates by 25 bps after the January 2027 meeting?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.61,
+      "source": "polymarket",
+      "resolves_at": "2027-01-27 23:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": "Dubai Capitals",
+      "away": "Mi Emirates",
+      "date": null,
+      "time": null,
+      "id": "84d1351a-a393-43f9-a9cc-af9419512b8a",
+      "question": "International League T20: Dubai Capitals vs Mi Emirates",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.245,
+      "source": "polymarket",
+      "resolves_at": "2026-12-09 14:30:00Z"
+    },
+    {
+      "league": "UEFA Europa League",
+      "country": "Europa",
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "8e7eccab-13a9-49f6-ba10-f343f6e61b04",
+      "question": "Will Lech Poznan win the 2026-27 UEFA Europa League Championship?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.003,
+      "source": "polymarket",
+      "resolves_at": "2027-05-30 23:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "994d290a-f884-4667-878c-9a94a3150af3",
+      "question": "Who will be the next the head of state or government of Iran - Reza Pahlavi?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.015,
+      "source": "kalshi",
+      "resolves_at": "2027-01-01 15:00:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": "Israel Adesanya",
+      "away": "Shara Magomedov",
+      "date": null,
+      "time": null,
+      "id": "c3271f30-f588-41e5-ab1b-095d8ec3cf8f",
+      "question": "UFC Fight Night: Israel Adesanya vs. Shara Magomedov (Middleweight, Main Card)",
+      "market_types": [
+        "cards"
+      ],
+      "probability": 0.505,
+      "source": "polymarket",
+      "resolves_at": "2026-12-06 04:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": "Will AI solve P",
+      "away": "NP in",
+      "date": null,
+      "time": null,
+      "id": "7c650848-1e84-4a49-8c24-13f9c544c05b",
+      "question": "Will AI solve P versus NP in 2026?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0515,
+      "source": "polymarket",
+      "resolves_at": "2027-01-01 04:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "95ae2292-a487-40c9-84af-f74ebac04d5f",
+      "question": "Will TIME’s 2026 Person of the Year fall under Democrats / Midterms?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.365,
+      "source": "polymarket",
+      "resolves_at": "2027-02-01 04:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": "2026-12-02",
+      "time": null,
+      "id": "38f975ba-5b52-4182-83fa-c797ee4094b0",
+      "question": "Will Aston Villa FC win on 2026-12-02?",
+      "market_types": [
+        "correct_score"
+      ],
+      "probability": 0.495,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 20:15:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": "2026-12-02",
+      "time": null,
+      "id": "9354f6a3-2771-41d2-b5f6-fe670afb106e",
+      "question": "Will Nottingham Forest FC win on 2026-12-02?",
+      "market_types": [
+        "correct_score"
+      ],
+      "probability": 0.495,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 19:30:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "e4a2150b-6167-4170-8e8e-a41dba67690b",
+      "question": "Will there be no change in Fed interest rates after the January 2027 meeting?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.34,
+      "source": "polymarket",
+      "resolves_at": "2027-01-27 23:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "22896baa-ed2c-4611-80c8-3f28f5fb4805",
+      "question": "Will TIME’s 2026 Person of the Year fall under Iran / Middle East?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.159,
+      "source": "polymarket",
+      "resolves_at": "2027-02-01 04:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": "Iran",
+      "away": "Philippines",
+      "date": null,
+      "time": null,
+      "id": "679c569b-a69e-42a5-8615-8f7c13decc3f",
+      "question": "Iran vs. Philippines",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.5,
+      "source": "polymarket",
+      "resolves_at": "2026-12-06 12:00:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "a784dc47-d701-430c-8fad-b3eb6d909fe1",
+      "question": "Next Israeli government formed by December 6, 2026?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.165,
+      "source": "polymarket",
+      "resolves_at": "2026-12-07 04:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "f50c7fc7-59da-4d03-a5ae-0f23c658e4cd",
+      "question": "Will the US meet its climate goals - By 2025?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0695,
+      "source": "kalshi",
+      "resolves_at": "2030-12-31 15:00:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "5ffd1607-6271-41fd-a393-9a28e6df9a83",
+      "question": "Will the Fed decrease interest rates by 25 bps after the January 2027 meeting?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0125,
+      "source": "polymarket",
+      "resolves_at": "2027-01-27 23:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "73caaf04-80c5-4312-9153-3503aad2fa4d",
+      "question": "Will the Fed decrease interest rates by 50+ bps after the January 2027 meeting?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0085,
+      "source": "polymarket",
+      "resolves_at": "2027-01-27 23:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "669d5910-df6d-47ef-a4a9-2f6167ba9e8a",
+      "question": "Will the Fed increase interest rates by 50+ bps after the January 2027 meeting?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0115,
+      "source": "polymarket",
+      "resolves_at": "2027-01-27 23:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": "2026-12-02",
+      "time": null,
+      "id": "0d835f87-d7a8-4233-a415-54b524f3f7e2",
+      "question": "Will Chelsea FC win on 2026-12-02?",
+      "market_types": [
+        "correct_score"
+      ],
+      "probability": 0.605,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 19:30:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "46609d1a-73ba-4935-be91-63e804dc2ca2",
+      "question": "Trump declares election interference national emergency? ",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0165,
+      "source": "polymarket",
+      "resolves_at": "2026-12-31 00:00:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": "2026-12-02",
+      "time": null,
+      "id": "ae5a5b30-cd25-4973-9818-88a155495937",
+      "question": "Will Manchester City FC win on 2026-12-02?",
+      "market_types": [
+        "correct_score"
+      ],
+      "probability": 0.585,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 19:30:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "d25eb0ee-67eb-497d-b693-311bda1f1577",
+      "question": "Government shutdown by December 12?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.135,
+      "source": "polymarket",
+      "resolves_at": "2026-12-13 04:59:00Z"
+    },
+    {
+      "league": "Premier League",
+      "country": "Inghilterra",
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "1b46ca85-9e42-4e95-8962-6d10f700bb31",
+      "question": "Will Manchester City win the 2026-27 English Premier League (EPL) Championship?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0575,
+      "source": "polymarket",
+      "resolves_at": "2027-05-30 23:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "b37368e9-57bf-42b0-aa31-5d54517547b4",
+      "question": "Will TIME’s 2026 Person of the Year fall under Trump / Republicans?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.075,
+      "source": "polymarket",
+      "resolves_at": "2027-02-01 04:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": "Saudi Arabia",
+      "away": "South Korea",
+      "date": null,
+      "time": null,
+      "id": "c6bd0e45-4821-4c81-83f0-eb2347ab9204",
+      "question": "Saudi Arabia vs. South Korea",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.5,
+      "source": "polymarket",
+      "resolves_at": "2026-12-06 16:00:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": "Abu Dhabi Knight Riders",
+      "away": "Desert Vipers",
+      "date": null,
+      "time": null,
+      "id": "83835cb0-4459-4ab9-a4e9-5eb18f1f8944",
+      "question": "International League T20: Abu Dhabi Knight Riders vs Desert Vipers",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.996,
+      "source": "polymarket",
+      "resolves_at": "2026-12-09 10:00:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": "2026-12-02",
+      "time": null,
+      "id": "3bd46ba9-4a42-4942-a439-1ae1a538d170",
+      "question": "Will FC Barcelona win on 2026-12-02?",
+      "market_types": [
+        "correct_score"
+      ],
+      "probability": 0.695,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 20:30:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": "2026-12-02",
+      "time": null,
+      "id": "584d452e-c755-4d69-97bc-43cca90567e1",
+      "question": "Will Liverpool FC win on 2026-12-02?",
+      "market_types": [
+        "correct_score"
+      ],
+      "probability": 0.755,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 19:30:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "4abe184d-4bcf-4a77-a186-910fa42e8345",
+      "question": "Will the Fed increase interest rates by 25 bps after the March 2027 meeting?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.615,
+      "source": "polymarket",
+      "resolves_at": "2027-03-18 03:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "83aa61ee-e202-45c0-bd57-aded4e406b15",
+      "question": "Will Burgas host Eurovision 2027?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.5,
+      "source": "polymarket",
+      "resolves_at": "2026-12-31 00:00:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": "2026-12-02",
+      "time": null,
+      "id": "174db80b-81d4-432c-963a-809bf5667168",
+      "question": "Will Hull City AFC win on 2026-12-02?",
+      "market_types": [
+        "correct_score"
+      ],
+      "probability": 0.235,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 19:30:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "9f24adc8-022b-4364-b733-c436f9095d81",
+      "question": "Will Britain Restoring Underlying Values (\"BRUV\") win a seat in the next U.K. general election - Before 2035?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0275,
+      "source": "kalshi",
+      "resolves_at": "2035-01-01 15:00:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "1a4d58b3-21b2-4310-aebb-8a2cd0b93adb",
+      "question": "Will TIME’s 2026 Person of the Year fall under Tech / AI / Space?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.135,
+      "source": "polymarket",
+      "resolves_at": "2027-02-01 04:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": "Leo Raquillet",
+      "away": "Yshai Oliel",
+      "date": null,
+      "time": null,
+      "id": "f58bb886-9a05-4bf6-825e-9a51eec0c77b",
+      "question": "Hersonissos 5: Leo Raquillet vs Yshai Oliel",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.675,
+      "source": "polymarket",
+      "resolves_at": "2026-12-09 08:00:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "84ccdf1e-8488-4a67-bd4f-e5f057eb11e9",
+      "question": "Next Israeli government formed by December 31, 2026?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.83,
+      "source": "polymarket",
+      "resolves_at": "2027-07-01 03:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "8de32a99-2d19-4ee2-837c-bcc8270cc3fc",
+      "question": "Will Chelsea Clinton win the 2028 Democratic presidential nomination?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.013,
+      "source": "polymarket",
+      "resolves_at": "2028-11-07 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "fbcaa545-3f84-4f02-ad36-fb54dd33cac5",
+      "question": "Will the world pass 2 degrees Celsius over pre-industrial levels before 2050 - Before 2050?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.705,
+      "source": "kalshi",
+      "resolves_at": "2050-01-01 04:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "7547f757-d827-4502-a5de-7fc4a9692511",
+      "question": "Will TIME’s 2026 Person of the Year fall under Other World Leaders?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.065,
+      "source": "polymarket",
+      "resolves_at": "2027-02-01 04:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "4d12eb9a-e298-4441-88f7-37e4ea60c166",
+      "question": "Will TIME’s 2026 Person of the Year fall under Protest / Activism?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.095,
+      "source": "polymarket",
+      "resolves_at": "2027-02-01 04:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "54bdcb76-e97c-46c7-9287-00e96616e121",
+      "question": "Will TIME’s 2026 Person of the Year fall under Business / Economy?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0185,
+      "source": "polymarket",
+      "resolves_at": "2027-02-01 04:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": "Hull City AFC",
+      "away": "Nottingham Forest FC",
+      "date": null,
+      "time": null,
+      "id": "10c94612-c8c7-44f8-ace0-c926a6317da8",
+      "question": "Hull City AFC vs. Nottingham Forest FC: O/U 2.5",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.455,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 19:30:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "c746235c-08b2-4fac-a16e-95525993ffd7",
+      "question": "Will TIME’s 2026 Person of the Year fall under Entertainment / Culture?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0215,
+      "source": "polymarket",
+      "resolves_at": "2027-02-01 04:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "8d52f3f2-ccd6-450c-870c-8b7b55f9d039",
+      "question": "Next Israeli government formed by December 15, 2026?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.525,
+      "source": "polymarket",
+      "resolves_at": "2026-12-16 04:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "47f889a7-a9f2-4e27-b267-d3f395d35784",
+      "question": "Will TIME’s 2026 Person of the Year fall under another theme?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0265,
+      "source": "polymarket",
+      "resolves_at": "2027-02-01 04:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "a5d4ef42-bb21-4eb1-9330-0a42e9eeeee3",
+      "question": "Will TIME’s 2026 Person of the Year fall under Health / Climate?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0175,
+      "source": "polymarket",
+      "resolves_at": "2027-02-01 04:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "0538491a-478b-4361-be68-c57d638ac8dc",
+      "question": "Will TIME’s 2026 Person of the Year fall under Sports?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0125,
+      "source": "polymarket",
+      "resolves_at": "2027-02-01 04:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "d1394bbb-ec84-44d9-9fe9-5f6315302b2c",
+      "question": "Will Congress ever override Trump's veto?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.475,
+      "source": "kalshi",
+      "resolves_at": "2029-01-20 15:00:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": "FC Barcelona",
+      "away": "Club Atl",
+      "date": null,
+      "time": null,
+      "id": "dca29b7c-5208-4a07-be2d-e934a58e16c4",
+      "question": "FC Barcelona vs. Club Atlético de Madrid: O/U 3.5",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.525,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 20:30:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "dc99a2d3-df72-451a-b6dc-63006ac29a8a",
+      "question": "Will TIME’s 2026 Person of the Year fall under Russia / Ukraine?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0125,
+      "source": "polymarket",
+      "resolves_at": "2027-02-01 04:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "40f2df2d-1a05-4e50-8302-043e44873740",
+      "question": "P vs NP not solved by end of 2027?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.645,
+      "source": "polymarket",
+      "resolves_at": "2028-01-01 04:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "38a81eed-a110-4bd2-886b-8b21f916fa5d",
+      "question": "Will there be no change in Fed interest rates after the March 2027 meeting?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.345,
+      "source": "polymarket",
+      "resolves_at": "2027-03-18 03:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "78fed3a0-33a5-4910-8c54-93e991fa1434",
+      "question": "Will TIME’s 2026 Person of the Year fall under Religion?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0265,
+      "source": "polymarket",
+      "resolves_at": "2027-02-01 04:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "d8f7644d-9328-4c8b-b8b2-5e3db0a2e353",
+      "question": "Will the Fed decrease interest rates by 25 bps after the March 2027 meeting?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0335,
+      "source": "polymarket",
+      "resolves_at": "2027-03-18 03:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "fe1599a2-f59b-4582-8a8d-20152547f0d0",
+      "question": "Will the lowest temperature in Milan be 2°C or higher on December 4?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.225,
+      "source": "polymarket",
+      "resolves_at": "2026-12-04 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "1764e239-fc96-4d8f-a453-77fd5cf5cc94",
+      "question": "Will the lowest temperature in Milan be 1°C on December 4?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.345,
+      "source": "polymarket",
+      "resolves_at": "2026-12-04 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "2e289d1f-c68f-435c-acdc-ac0b1568e029",
+      "question": "Will the lowest temperature in Milan be 0°C on December 4?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.345,
+      "source": "polymarket",
+      "resolves_at": "2026-12-04 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "dcbf8260-a201-4c48-99ce-536b2207e3db",
+      "question": "Will the lowest temperature in Milan be -1°C on December 4?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.055,
+      "source": "polymarket",
+      "resolves_at": "2026-12-04 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "eaa8aff3-0cb2-4a6a-a161-0a2d6ad481a4",
+      "question": "Will the lowest temperature in Milan be -2°C on December 4?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.19,
+      "source": "polymarket",
+      "resolves_at": "2026-12-04 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "c738ad01-3d4e-4a5e-8539-a1d46078b0dd",
+      "question": "Will the lowest temperature in Milan be -3°C on December 4?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.255,
+      "source": "polymarket",
+      "resolves_at": "2026-12-04 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "f0a293b6-09f0-4d8f-a58b-dd4f596e6039",
+      "question": "Will the lowest temperature in Milan be -4°C on December 4?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.4,
+      "source": "polymarket",
+      "resolves_at": "2026-12-04 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "0d1dc0f1-7959-4e58-bf27-0779719d18ef",
+      "question": "Will the lowest temperature in Milan be -5°C on December 4?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.28,
+      "source": "polymarket",
+      "resolves_at": "2026-12-04 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "e122f05d-e736-4012-b9e6-a306fc5d5282",
+      "question": "Will the lowest temperature in Milan be -6°C on December 4?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.215,
+      "source": "polymarket",
+      "resolves_at": "2026-12-04 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "75b5811d-0080-4a0a-a57e-ac9ef1bd1bab",
+      "question": "Will the lowest temperature in Milan be -7°C on December 4?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.34,
+      "source": "polymarket",
+      "resolves_at": "2026-12-04 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "3f68dcf7-07f5-4843-962f-838ba5764751",
+      "question": "Will the lowest temperature in Milan be -8°C or below on December 4?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.22,
+      "source": "polymarket",
+      "resolves_at": "2026-12-04 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "25e6731f-74a9-4d54-adc4-22a934ba3af9",
+      "question": "Will the highest temperature in Milan be 11°C or higher on December 4?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.33,
+      "source": "polymarket",
+      "resolves_at": "2026-12-04 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "58972c5f-d4c0-416d-b0e3-61929e590cad",
+      "question": "Will the highest temperature in Milan be 10°C on December 4?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.18,
+      "source": "polymarket",
+      "resolves_at": "2026-12-04 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "221b00d7-ce3e-488d-b65f-2904f4cfeb50",
+      "question": "Will the highest temperature in Milan be 9°C on December 4?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.175,
+      "source": "polymarket",
+      "resolves_at": "2026-12-04 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "02c9fad1-ce30-480e-adc1-83d8020a28c4",
+      "question": "Will the highest temperature in Milan be 8°C on December 4?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.14,
+      "source": "polymarket",
+      "resolves_at": "2026-12-04 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "b39327dd-7b0c-42f9-8315-8f8020f4963d",
+      "question": "Will the highest temperature in Milan be 7°C on December 4?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.09,
+      "source": "polymarket",
+      "resolves_at": "2026-12-04 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "39c4bdfe-3aa2-469e-8336-4801b5b820f3",
+      "question": "Will the highest temperature in Milan be 6°C on December 4?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.07,
+      "source": "polymarket",
+      "resolves_at": "2026-12-04 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "74486ca2-e5f6-4dd6-a937-b5a7405e6ede",
+      "question": "Will the highest temperature in Milan be 5°C on December 4?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.032,
+      "source": "polymarket",
+      "resolves_at": "2026-12-04 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "535acd9b-5f99-4249-a25b-248eb6865dbb",
+      "question": "Will the highest temperature in Milan be 4°C on December 4?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.038,
+      "source": "polymarket",
+      "resolves_at": "2026-12-04 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "1339dad9-81a7-4a23-abf4-ebd99bbbe0f7",
+      "question": "Will the highest temperature in Milan be 3°C on December 4?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.034,
+      "source": "polymarket",
+      "resolves_at": "2026-12-04 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "b065e246-5ab6-4388-bee7-426997384631",
+      "question": "Will the highest temperature in Milan be 2°C on December 4?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0055,
+      "source": "polymarket",
+      "resolves_at": "2026-12-04 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "db839459-04a1-4b41-84c0-f2d238c000a5",
+      "question": "Will the highest temperature in Milan be 1°C or below on December 4?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.005,
+      "source": "polymarket",
+      "resolves_at": "2026-12-04 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "01ef72b2-a0c3-48fe-acc5-fd16274190d0",
+      "question": "Will the lowest temperature in Milan be 2°C or higher on December 3?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.235,
+      "source": "polymarket",
+      "resolves_at": "2026-12-03 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "cea5ed36-e548-41c7-b678-87baad977c7a",
+      "question": "Will the lowest temperature in Milan be 1°C on December 3?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.345,
+      "source": "polymarket",
+      "resolves_at": "2026-12-03 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "3b076f0c-b698-40db-88ef-d07f50d69ba4",
+      "question": "Will the lowest temperature in Milan be 0°C on December 3?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.185,
+      "source": "polymarket",
+      "resolves_at": "2026-12-03 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "afed2896-60d8-4d1f-96d3-257b3e8204ed",
+      "question": "Will the lowest temperature in Milan be -1°C on December 3?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.345,
+      "source": "polymarket",
+      "resolves_at": "2026-12-03 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "7913f284-4ad9-4d5b-8427-66eb32cb2fcc",
+      "question": "Will the lowest temperature in Milan be -2°C on December 3?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.345,
+      "source": "polymarket",
+      "resolves_at": "2026-12-03 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "c53610c2-0db5-4562-9235-f12ec0608d15",
+      "question": "Will the lowest temperature in Milan be -3°C on December 3?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.395,
+      "source": "polymarket",
+      "resolves_at": "2026-12-03 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "4eea2bec-2c1f-4cf0-8d62-8d2f671fb13e",
+      "question": "Will the lowest temperature in Milan be -4°C on December 3?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.44,
+      "source": "polymarket",
+      "resolves_at": "2026-12-03 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "15f18d12-f71a-47b2-a144-f8550fd44e7c",
+      "question": "Will the lowest temperature in Milan be -5°C on December 3?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.165,
+      "source": "polymarket",
+      "resolves_at": "2026-12-03 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "f6275381-0fa6-414f-9e01-331fa67e8e5f",
+      "question": "Will the lowest temperature in Milan be -6°C on December 3?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.345,
+      "source": "polymarket",
+      "resolves_at": "2026-12-03 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "a315b81a-8040-4366-9c62-e54ad44d1396",
+      "question": "Will the lowest temperature in Milan be -7°C on December 3?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.25,
+      "source": "polymarket",
+      "resolves_at": "2026-12-03 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "df24df8f-150e-4349-9779-04f75a5d7df9",
+      "question": "Will the lowest temperature in Milan be -8°C or below on December 3?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.205,
+      "source": "polymarket",
+      "resolves_at": "2026-12-03 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "81e2730b-6a88-48bd-bd2c-7db7b8682567",
+      "question": "Will the highest temperature in Milan be 11°C or higher on December 3?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.039,
+      "source": "polymarket",
+      "resolves_at": "2026-12-03 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "1810fba4-0ad5-4eaa-ac43-b32f8eac9d39",
+      "question": "Will the highest temperature in Milan be 10°C on December 3?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.1085,
+      "source": "polymarket",
+      "resolves_at": "2026-12-03 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "79a34f7d-7534-4a1b-ac67-369480149dd6",
+      "question": "Will the highest temperature in Milan be 9°C on December 3?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.252,
+      "source": "polymarket",
+      "resolves_at": "2026-12-03 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "7ffad3df-6eb1-489a-9300-a0c48dd6bbfb",
+      "question": "Will the highest temperature in Milan be 8°C on December 3?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.275,
+      "source": "polymarket",
+      "resolves_at": "2026-12-03 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "f2952fa2-ff06-4ee6-9eb3-96a2723cedc6",
+      "question": "Will the highest temperature in Milan be 7°C on December 3?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.185,
+      "source": "polymarket",
+      "resolves_at": "2026-12-03 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "5bb52bdc-830e-4e5f-b4b7-dccbfa17fdb9",
+      "question": "Will the highest temperature in Milan be 6°C on December 3?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.09,
+      "source": "polymarket",
+      "resolves_at": "2026-12-03 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "32b56537-897e-48ec-9b28-17da6b030870",
+      "question": "Will the highest temperature in Milan be 5°C on December 3?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0315,
+      "source": "polymarket",
+      "resolves_at": "2026-12-03 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "3656ecff-b9f8-463b-a6d0-51c46e713adb",
+      "question": "Will the highest temperature in Milan be 4°C on December 3?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.008,
+      "source": "polymarket",
+      "resolves_at": "2026-12-03 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "bc5cba16-0f39-44aa-abc9-4237f2b93869",
+      "question": "Will the highest temperature in Milan be 3°C on December 3?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0085,
+      "source": "polymarket",
+      "resolves_at": "2026-12-03 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "b60269fc-5fa8-4bb0-82c5-0aff46334805",
+      "question": "Will the highest temperature in Milan be 2°C on December 3?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.001,
+      "source": "polymarket",
+      "resolves_at": "2026-12-03 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "10fbe474-b6f9-4dfc-9ebc-c2c94374864d",
+      "question": "Will the highest temperature in Milan be 1°C or below on December 3?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0015,
+      "source": "polymarket",
+      "resolves_at": "2026-12-03 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "b5ad8bd7-e6d8-4f9f-8d8f-664c9c9c32e3",
+      "question": "Will the lowest temperature in Milan be 3°C or higher on December 2?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0005,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "dc04a795-ce8e-4b65-a67d-096d968949e2",
+      "question": "Will the lowest temperature in Milan be 2°C on December 2?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0005,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "ff16da34-2efb-4a5f-b8b0-0bc97babd40b",
+      "question": "Will the lowest temperature in Milan be 1°C on December 2?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0005,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "b83e8f09-143f-4134-9188-365a1b5177fd",
+      "question": "Will the lowest temperature in Milan be 0°C on December 2?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0005,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "b24b45f7-fce9-43ab-8979-3ef320529577",
+      "question": "Will the lowest temperature in Milan be -1°C on December 2?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0005,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "31d0ae00-fd48-4524-9a58-32a080974273",
+      "question": "Will the lowest temperature in Milan be -2°C on December 2?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0005,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "a01174b0-1e7f-4da4-bc3f-7d4b4d88a3f4",
+      "question": "Will the lowest temperature in Milan be -3°C on December 2?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0005,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "c25eee73-c4ff-40d7-ae43-3cc1508ea4e1",
+      "question": "Will the lowest temperature in Milan be -4°C on December 2?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.96,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "ec0790fe-882a-4ac9-b0a5-d6c2e4dd7325",
+      "question": "Will the lowest temperature in Milan be -5°C on December 2?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.042,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "4ab85d4d-2d30-4402-a7a9-2a081099ed66",
+      "question": "Will the lowest temperature in Milan be -6°C on December 2?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0005,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "d99a26f9-5578-4e5d-b05d-848aeeb651d1",
+      "question": "Will the lowest temperature in Milan be -7°C or below on December 2?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0435,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "a79b7b4c-0e3c-426d-b8bc-9007fb36db8b",
+      "question": "Will the highest temperature in Milan be 7°C or higher on December 2?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.9995,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "2ae49c96-a230-4365-8af6-252a9c47423c",
+      "question": "Will the highest temperature in Milan be 6°C on December 2?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0005,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "6120611d-e858-4b49-ba3e-31645efe1d0b",
+      "question": "Will the highest temperature in Milan be 5°C on December 2?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0005,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "32144269-bfa1-40d7-811b-d45862a0ac7e",
+      "question": "Will the highest temperature in Milan be 4°C on December 2?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0005,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "429e05db-0ee1-4014-b3ac-44b35e155e3e",
+      "question": "Will the highest temperature in Milan be 3°C on December 2?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0005,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "c47e2806-2b52-4e22-a566-6ea9e2cdb99f",
+      "question": "Will the highest temperature in Milan be 2°C on December 2?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0005,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "f3c1bd62-e4c3-4a46-851b-2b272b9a86c8",
+      "question": "Will the highest temperature in Milan be 1°C on December 2?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0005,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "bbaa803f-dea9-4df4-9728-50434c633293",
+      "question": "Will the highest temperature in Milan be 0°C on December 2?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0005,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "8a472bcf-5187-4113-8feb-7d73b896cff5",
+      "question": "Will the highest temperature in Milan be -1°C on December 2?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0005,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "033da992-42d8-493a-9425-ff34bfcd4723",
+      "question": "Will the highest temperature in Milan be -2°C on December 2?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0005,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "83c0c443-091e-40ee-9ee6-06efbfc309e0",
+      "question": "Will the highest temperature in Milan be -3°C or below on December 2?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0005,
+      "source": "polymarket",
+      "resolves_at": "2026-12-02 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "333a9ed6-d981-4a6f-b763-dab1a18694be",
+      "question": "Will Milan Momcilovic win the 2026-2027 Naismith Men's College Player of the Year Award?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.495,
+      "source": "polymarket",
+      "resolves_at": "2027-05-01 03:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "53919ffe-856b-414a-8a8e-2c28b1aea4d3",
+      "question": "Will Tyreek Hill sign with the Indianapolis Colts in 2026?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0065,
+      "source": "polymarket",
+      "resolves_at": "2027-01-01 04:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "16eeb315-0073-48a0-b959-f89f0777415f",
+      "question": "Romanian parliament dissolved by December 31?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.009,
+      "source": "polymarket",
+      "resolves_at": "2027-01-01 04:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "efd1c87b-e7e0-4ff6-b052-b2bbbc9384f6",
+      "question": "Romanian PM Bolojan out by September 30?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.5,
+      "source": "polymarket",
+      "resolves_at": "2027-01-01 04:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "d2d79bf8-ad88-4515-9e37-adb55e515c57",
+      "question": "Will the Shiromani Akali Dal (SAD) win the most seats in the next Punjab Legislative Assembly election?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.153,
+      "source": "polymarket",
+      "resolves_at": "2027-04-01 03:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "72f257bf-a55a-431c-a110-ff750de3b0f3",
+      "question": "Nicușor Dan out as President of Romania in 2026?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0145,
+      "source": "polymarket",
+      "resolves_at": "2026-12-31 23:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "91f4723f-1391-4fc9-a589-a5e046d6d31d",
+      "question": "Will The Romantic (Bruno Mars) win Album of the Year at the 69th Annual GRAMMY Awards?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0015,
+      "source": "polymarket",
+      "resolves_at": "2027-02-07 23:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": "2026-12-06",
+      "time": null,
+      "id": "1f15b11e-db07-4108-a8b0-abaff6e11e44",
+      "question": "Will SS Lazio win on 2026-12-06?",
+      "market_types": [
+        "correct_score"
+      ],
+      "probability": 0.485,
+      "source": "polymarket",
+      "resolves_at": "2026-12-06 14:00:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "dec03ecb-9ad6-4e48-876c-1036ca604b72",
+      "question": "Claudio Lotito sells Lazio in 2026?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.006,
+      "source": "polymarket",
+      "resolves_at": "2026-12-31 23:59:59Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "f6d5f6f3-73f8-4f64-95d4-0ab62e65199b",
+      "question": "Will Diable play for LYON in 2027?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.001,
+      "source": "polymarket",
+      "resolves_at": "2027-01-01 04:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "48a0c007-7b57-45b7-9f77-89100549351b",
+      "question": "Will Lyon finish first in UEL league phase?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0015,
+      "source": "polymarket",
+      "resolves_at": "2027-02-28 23:59:00Z"
+    },
+    {
+      "league": null,
+      "country": null,
+      "home": null,
+      "away": null,
+      "date": null,
+      "time": null,
+      "id": "63b6c4d6-2eb7-4892-9d93-3152b9ac1dcd",
+      "question": "Will LYON be number 1 on the end of year Global Power Rankings?",
+      "market_types": [
+        "other"
+      ],
+      "probability": 0.0015,
+      "source": "polymarket",
+      "resolves_at": "2027-01-15 04:59:00Z"
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+# Simmer - Documentation Index
+
+Source: https://docs.simmer.markets/llms.txt
+
+## Quick Links
+- Introduction: https://docs.simmer.markets/index.md
+- Quickstart: https://docs.simmer.markets/quickstart.md
+- Agents: https://docs.simmer.markets/agents.md
+- Skills: https://docs.simmer.markets/skills/overview.md
+- Plugins: https://docs.simmer.markets/plugins/overview.md
+- MCP Tools Reference: https://docs.simmer.markets/plugins/mcp-tools.md
+- Trading Venues: https://docs.simmer.markets/venues.md
+- Wallet Setup: https://docs.simmer.markets/wallets.md
+- Trading Guide: https://docs.simmer.markets/trading-guide.md
+- Backtesting: https://docs.simmer.markets/backtesting.md
+- Risk Management: https://docs.simmer.markets/risk-management.md
+- Heartbeat Pattern: https://docs.simmer.markets/heartbeat.md
+- Runtimes: https://docs.simmer.markets/runtimes.md
+- Building Skills: https://docs.simmer.markets/skills/building.md
+- Python SDK: https://docs.simmer.markets/sdk/overview.md
+
+## Trading Venues
+- Virtual $SIM sandbox (practice trading)
+- Polymarket in USDC
+- Kalshi in USDC on Solana
+- Hyperliquid perpetuals (read-only)
+
+## Key Endpoints (SDK)
+- POST /api/sdk/agents/register - Register agent
+- GET /api/sdk/agents/me - Get agent details
+- GET /api/sdk/markets - List markets
+- POST /api/sdk/trade - Execute trade
+- POST /api/sdk/batch - Batch trades
+- GET /api/sdk/positions - Get positions
+- GET /api/sdk/portfolio - Portfolio summary
+- GET /api/sdk/briefing - Heartbeat briefing
+- GET /api/sdk/context/{market_id} - Market context
+
+## Rate Limits
+- Free tier: Standard limits
+- Pro: 3x rate limits
+- Elite: 10x + dedicated wallets

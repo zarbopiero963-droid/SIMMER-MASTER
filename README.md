@@ -1,0 +1,49 @@
+# SIMMER MASTER
+
+## Simmer Master Project
+
+**Project:** SIMMER MASTER — Trading prediction market AI agent on $SIM venue  
+**Model:** primeclaws/minimax-m2.5 (FREE)  
+**Host:** fixed-npm (VPS)  
+**Created:** 2026-12-02  
+
+## Structure
+
+```
+SIMMER-MASTER/
+├── src/              # Source code for agents
+├── mcp/             # MCP server integration
+├── sdk/             # Python SDK scripts
+├── rest/            # REST API clients
+├── execution/       # Execution orchestration
+├── risk/            # Risk analysis & monitoring
+├── markets/         # Market data & inventory
+├── tests/           # Test suites
+├── benchmarks/      # Performance benchmarks
+├── automation/      # Automation scripts
+├── audit/           # Audit reports (Phase 4, 4-bis, 5, 5a, 5b)
+├── docs/            # Documentation (Simmer docs, memory logs)
+├── config/          # Configuration files
+└── .github/workflows/  # CI/CD pipelines
+```
+
+## Key Artifacts
+
+| Path | Description |
+|------|-------------|
+| `audit/` | Full audit reports: Phase 4, 4-bis, 5, 5a, 5b |
+| `docs/` | Simmer documentation, llms-full.txt, skill.md |
+| `config/set-simmer-key.sh` | API key management script |
+| `config/simmer-mcp-wrapper.sh` | MCP wrapper |
+
+## Status
+
+- **State:** COMPLETED (Fase 5A BIS + 5B Correct Score)
+- **Trading:** Paused (SIMMER_MCP_ALLOW_LIVE=false enforced)
+- **Positions:** All closed, portfolio ~9,999.45 $SIM
+
+## See Also
+
+- [PROJECT_STATE.md](PROJECT_STATE.md) — Full project state
+- [MEMORY.md](MEMORY.md) — Long-term memory
+- [memory/2026-12-02.md](memory/2026-12-02.md) — Daily log

@@ -1,0 +1,406 @@
+{
+  "timestamp": "2026-12-02T16:45:00Z",
+  "total_markets": 50,
+  "markets": [
+    {
+      "id": "27375333-3e8b-43d2-b234-c55e11675040",
+      "question": "Will Liz Cheney be the Democratic Presidential nominee in 2028?",
+      "status": "active",
+      "current_probability": 0.9997620867972501,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "2dbf78f0-acbb-4b14-81e0-99d0eaa63398",
+      "question": "Who will win the next presidential election?",
+      "status": "active",
+      "current_probability": 0.0045000000000000005,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "ca5f483f-213f-49a0-a7de-669062ba3258",
+      "question": "Will Jared Polis be the Democratic Presidential nominee in 2028?",
+      "status": "active",
+      "current_probability": 0.0015,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "bcca7a98-45b4-462c-a1d2-dd89aae585b1",
+      "question": "Will Gina Raimondo be the Democratic Presidential nominee in 2028?",
+      "status": "active",
+      "current_probability": 0.9999999816201616,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "452d0720-8074-4c58-8481-9c346f431ec3",
+      "question": "Will the Fed decrease interest rates by 25 bps after the December 2026 meeting?",
+      "status": "active",
+      "current_probability": 0.0005,
+      "sim_tradeable": true,
+      "import_source": "polymarket"
+    },
+    {
+      "id": "18878cf2-d986-4be5-b07f-e8007096b8de",
+      "question": "Counter-Strike: FURIA vs NIP (BO3) - PGL Major Singapore Stage 3",
+      "status": "active",
+      "current_probability": 0.9900124921788482,
+      "sim_tradeable": true,
+      "import_source": "polymarket"
+    },
+    {
+      "id": "aff11818-ce90-466b-a81c-e30d7eb4ac7f",
+      "question": "Will the Fed increase interest rates by 25 bps after the December 2026 meeting?",
+      "status": "active",
+      "current_probability": 0.9465,
+      "sim_tradeable": true,
+      "import_source": "polymarket"
+    },
+    {
+      "id": "9b262429-3c53-4495-a474-6a7ba476534f",
+      "question": "Will the Fed increase interest rates by 50+ bps after the December 2026 meeting?",
+      "status": "active",
+      "current_probability": 0.0395,
+      "sim_tradeable": true,
+      "import_source": "polymarket"
+    },
+    {
+      "id": "5d1f4f15-3b79-449f-8cca-7ad27dfd87b0",
+      "question": "Will Texas Tech win the College Football Playoff National Championship - Texas Tech?",
+      "status": "active",
+      "current_probability": 0.015,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "fc7721cb-9a94-408e-a5d3-7a71bc6d4829",
+      "question": "Dota 2: Xtreme Gaming vs Team Nemesis (BO3) - DreamLeague Group Stage",
+      "status": "active",
+      "current_probability": 0.0005,
+      "sim_tradeable": true,
+      "import_source": "polymarket"
+    },
+    {
+      "id": "c7bb0d5f-33df-4c71-819e-2d8f2a4c0866",
+      "question": "Will Memphis win the 2027 Pro Basketball Finals?",
+      "status": "active",
+      "current_probability": 0.7199532962909275,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "3dc0654d-aa8c-485b-8dc0-62b091f71603",
+      "question": "Will there be no change in Fed interest rates after the December 2026 meeting?",
+      "status": "active",
+      "current_probability": 0.0115,
+      "sim_tradeable": true,
+      "import_source": "polymarket"
+    },
+    {
+      "id": "a6d81fdf-78b2-4753-950c-8940af6dafaa",
+      "question": "Will Washington win the 2027 Pro Football Championship?",
+      "status": "active",
+      "current_probability": 0.771350779512094,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "57155f01-fe8d-431f-be05-570d4f4baabb",
+      "question": "ETH price  on Jan 1, 2027 - 1,000 to 1,249.99?",
+      "status": "active",
+      "current_probability": 0.0245,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "1c694393-22e0-4969-8c4c-d309f0a747c8",
+      "question": "ETH price  on Jan 1, 2027 - 999.99 or below?",
+      "status": "active",
+      "current_probability": 0.0375,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "80e470da-80cb-4195-9c77-48c18fe42363",
+      "question": "Will the Federal Reserve Hike rates by >25bps at their December 2026 meeting - Hike >25bps?",
+      "status": "active",
+      "current_probability": 0.035,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "59fac4b5-6047-4388-b474-e5554762387a",
+      "question": "When will marijuana be rescheduled - Before 2027?",
+      "status": "active",
+      "current_probability": 0.0105,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "1d789be9-1c6e-48b2-8621-46fb258d26d2",
+      "question": "Will Bitcoin be above $199,999.99 by Dec 31, 2026 at 11:59 PM ET - Above $199,999.99?",
+      "status": "active",
+      "current_probability": 0.015,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "fd93cbac-699b-4600-9e68-a416c2e68a08",
+      "question": "Will the Federal Reserve Hike rates by 0bps at their December 2026 meeting - Fed maintains rate?",
+      "status": "active",
+      "current_probability": 0.015,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "af8e05a0-75b5-4306-9c0b-a0c2f63f07f2",
+      "question": "Will the Fed decrease interest rates by 50+ bps after the December 2026 meeting?",
+      "status": "active",
+      "current_probability": 0.0015,
+      "sim_tradeable": true,
+      "import_source": "polymarket"
+    },
+    {
+      "id": "d9c1f262-9614-400a-a5b9-bb6fb3c2fa12",
+      "question": "Dota 2: Xtreme Gaming vs Team Nemesis - Game 1 Winner",
+      "status": "active",
+      "current_probability": 0.0005,
+      "sim_tradeable": true,
+      "import_source": "polymarket"
+    },
+    {
+      "id": "9176d90a-5d69-49f5-92db-a3d98ee52de5",
+      "question": "Dota 2: 1win vs Froglings - Game 1 Winner",
+      "status": "active",
+      "current_probability": 0.9995,
+      "sim_tradeable": true,
+      "import_source": "polymarket"
+    },
+    {
+      "id": "af5478d0-eae7-4b8c-9127-de89d351239f",
+      "question": "Dota 2: GamerLegion vs RISE - Game 1 Winner",
+      "status": "active",
+      "current_probability": 0.9995,
+      "sim_tradeable": true,
+      "import_source": "polymarket"
+    },
+    {
+      "id": "2d5f1040-afda-424f-9832-ead65d6ae354",
+      "question": "Dota 2: Xtreme Gaming vs Team Nemesis - Game 2 Winner",
+      "status": "active",
+      "current_probability": 0.9995,
+      "sim_tradeable": true,
+      "import_source": "polymarket"
+    },
+    {
+      "id": "560f8e14-c4ca-4012-bf80-c1c684f5a927",
+      "question": "Will Bitcoin be above $129,999.99 by Dec 31, 2026 at 11:59 PM ET - Above $129,999.99?",
+      "status": "active",
+      "current_probability": 0.015,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "835453a3-28b5-46a3-ac34-2819d9469c6a",
+      "question": "Will the S&P 500 be below 4000 on Dec 31, 2026 at 4pm EST - 3,999.99 or below?",
+      "status": "active",
+      "current_probability": 0.7331192034884825,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "21075e3e-6c3e-4668-afe3-c82917d7fa30",
+      "question": "Will the Federal Reserve Hike rates by 25bps at their December 2026 meeting - Hike 25bps?",
+      "status": "active",
+      "current_probability": 0.935,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "17446885-8e6e-4baf-afe6-296782fb711c",
+      "question": "Dota 2: OG vs Team Tidebound - Game 1 Winner",
+      "status": "active",
+      "current_probability": 0.9995,
+      "sim_tradeable": true,
+      "import_source": "polymarket"
+    },
+    {
+      "id": "e55603b6-01cd-4252-9a8e-3a95a3b20f5d",
+      "question": "Will Los Angeles C win the 2027 Pro Football Championship - Los Angeles C?",
+      "status": "active",
+      "current_probability": 0.6191633068524794,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "fd219ea0-13e3-4527-840f-a45046cf62f0",
+      "question": "Will Chuck Schumer be the next Senate Majority Leader?",
+      "status": "active",
+      "current_probability": 0.9855,
+      "sim_tradeable": true,
+      "import_source": "polymarket"
+    },
+    {
+      "id": "23f7c2f3-b45d-4f90-ada5-11d29f083c24",
+      "question": "Will Benjamin Netanyahu be the next Prime Minister of Israel?",
+      "status": "active",
+      "current_probability": 0.104,
+      "sim_tradeable": true,
+      "import_source": "polymarket"
+    },
+    {
+      "id": "df6631c1-461d-4017-baca-40ebfb453088",
+      "question": "Will Dallas win the 2027 Pro Football Championship - Dallas?",
+      "status": "active",
+      "current_probability": 0.015,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "a8c84f59-d42b-4dfb-bb95-cbf5f6d065f8",
+      "question": "Israel x Iran ceasefire continues through December 31?",
+      "status": "active",
+      "current_probability": 0.785,
+      "sim_tradeable": true,
+      "import_source": "polymarket"
+    },
+    {
+      "id": "edbb4662-91eb-4970-aede-bdafb0a2e59c",
+      "question": "Will Ethereum dip to $1,750 by December 31, 2026?",
+      "status": "active",
+      "current_probability": 0.5,
+      "sim_tradeable": true,
+      "import_source": "polymarket"
+    },
+    {
+      "id": "d4041399-9197-4d96-81c3-6d8de7cc8280",
+      "question": "Will the 25th Amendment be used during Trump's Presidency?",
+      "status": "active",
+      "current_probability": 0.165,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "1e9ba314-594b-4dfd-b958-107359299775",
+      "question": "Will Crude Oil reach a new all-time high by March 31, 2027?",
+      "status": "active",
+      "current_probability": 0.105,
+      "sim_tradeable": true,
+      "import_source": "polymarket"
+    },
+    {
+      "id": "49379bf9-4ab6-4852-a1ee-f80413fc6104",
+      "question": "Will Alabama win the College Football Playoff National Championship - Alabama?",
+      "status": "active",
+      "current_probability": 0.015,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "5ae38b58-af11-42ec-af42-dd07b8e5d3af",
+      "question": "Will the Fed increase interest rates by 25 bps after the January 2027 meeting?",
+      "status": "active",
+      "current_probability": 0.62,
+      "sim_tradeable": true,
+      "import_source": "polymarket"
+    },
+    {
+      "id": "c59d8cde-4a29-4f6c-a369-8cda564290c2",
+      "question": "Who will win Heisman Trophy?",
+      "status": "active",
+      "current_probability": 0.015,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "0efb6bc9-579f-45ac-854c-4dbcdef52681",
+      "question": "Who will win Heisman Trophy?",
+      "status": "active",
+      "current_probability": 0.015,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "906bf917-60ea-4b62-8f94-336a1c156617",
+      "question": "Will Xavier Bertrand win the 2027 French presidential election?",
+      "status": "active",
+      "current_probability": 0.0015,
+      "sim_tradeable": true,
+      "import_source": "polymarket"
+    },
+    {
+      "id": "4355373a-c17e-4650-a519-5544fac78f21",
+      "question": "Will Jon Ossoff be the Democratic Presidential nominee in 2028?",
+      "status": "active",
+      "current_probability": 0.215,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "18eee39f-a5f4-480f-a87c-4be0819c790a",
+      "question": "Will the U.S. pay between $600 billion and $899 billion for Greenland during Trump's term - $600 billion to $899 billion?",
+      "status": "active",
+      "current_probability": 0.014,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "c0acfb05-1c65-4e72-b2c6-de46441a7a81",
+      "question": "Will Baltimore win the 2027 Pro Football Championship - Baltimore?",
+      "status": "active",
+      "current_probability": 0.015,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "d0e14caa-08c6-462e-9c91-1a2b3e59fc67",
+      "question": "Will San Francisco win the 2027 Pro Football Championship - San Francisco?",
+      "status": "active",
+      "current_probability": 0.215,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "dcafbfe5-4ab5-4524-b98f-e35a6cf5a588",
+      "question": "Who will win Heisman Trophy?",
+      "status": "active",
+      "current_probability": 0.015,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "7332a419-8d22-4a54-abc3-43cfc897d89f",
+      "question": "Will Miami (FL) win the College Football Playoff National Championship - Miami (FL)?",
+      "status": "active",
+      "current_probability": 0.07500000000000001,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    },
+    {
+      "id": "977c5b1c-4fe8-44ee-9d1a-36d448ac9bcf",
+      "question": "Jensen Huang announced resignation or removal again by December 31, 2026?",
+      "status": "active",
+      "current_probability": 0.052,
+      "sim_tradeable": true,
+      "import_source": "polymarket"
+    },
+    {
+      "id": "05d2bbe0-d751-4d6b-9530-ec41ee1c5646",
+      "question": "Kimberly Powell announced resignation or removal by December 31, 2026?",
+      "status": "active",
+      "current_probability": 0.23,
+      "sim_tradeable": true,
+      "import_source": "polymarket"
+    },
+    {
+      "id": "c0aa12da-2f96-4d46-9add-1042cc86c4ff",
+      "question": "Will the Department of Education be eliminated before Jan 20, 2029 - Before Jan 20, 2029?",
+      "status": "active",
+      "current_probability": 0.0875,
+      "sim_tradeable": true,
+      "import_source": "kalshi"
+    }
+  ]
+}
