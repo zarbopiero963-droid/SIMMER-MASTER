@@ -74,7 +74,27 @@ Realizzare un server MCP personalizzato, universale, completo e indipendente da 
 | Automazioni personalizzate | Nativa | Da implementare |
 | Recovery dopo interruzioni | Nativa | Da implementare |
 
-### Deployment su PrimeClaws
+### Archiviazione Ufficiale Documentazione
+
+> **Aggiornamento permanente:** Google Drive **NON** è più un requisito obbligatorio. Il repository privato GitHub `zarbopiero963-droid/SIMMER-MASTER` è l'**archivio ufficiale unico** per:
+
+- Documentazione originale Simmer
+- Traduzione integrale italiana
+- API Reference
+- Python SDK
+- MCP Reference
+- Schemi JSON e OpenAPI
+- Matrice MASTER
+- Manifest SHA-256
+- Report di audit
+- Codice sorgente, test e benchmark
+- Roadmap, Issue e Pull Request
+
+> **Regola:** La documentazione originale è conservata rispettando le licenze applicabili. PrimeClaws rimane l'ambiente di sviluppo ed esecuzione.
+
+---
+
+## Deployment su PrimeClaws
 
 | Componente | Descrizione |
 |------------|-------------|
