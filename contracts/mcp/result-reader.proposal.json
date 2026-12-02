@@ -1,0 +1,355 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "name": "sm_result_read",
+  "kind": "proposed_read_only_support_tool",
+  "description": "Legge dati autorizzati di un risultato a partire da un handle opaco e una versione di schema; nessuna rotta provider generica.",
+  "inputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "uri": {
+        "type": "string",
+        "pattern": "^simmer-result:[A-Za-z0-9_-]+$"
+      },
+      "schema_id": {
+        "type": "string",
+        "minLength": 1
+      },
+      "cursor": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "limit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 200,
+        "default": 50
+      }
+    },
+    "required": [
+      "uri",
+      "schema_id"
+    ]
+  },
+  "outputSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "schema_id": {
+        "type": "string",
+        "minLength": 1
+      },
+      "columns": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "field_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "kind": {
+              "type": "string",
+              "enum": [
+                "string",
+                "boolean",
+                "integer",
+                "decimal",
+                "timestamp",
+                "null"
+              ]
+            },
+            "unit": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "field_id",
+            "kind",
+            "unit"
+          ]
+        },
+        "maxItems": 128
+      },
+      "records": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "record_id": {
+              "type": "string",
+              "minLength": 1
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "field_id": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "string",
+                      "boolean",
+                      "integer",
+                      "decimal",
+                      "timestamp",
+                      "null"
+                    ]
+                  },
+                  "value": {
+                    "type": [
+                      "string",
+                      "number",
+                      "boolean",
+                      "null"
+                    ]
+                  },
+                  "unit": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "field_id",
+                  "kind",
+                  "value",
+                  "unit"
+                ],
+                "allOf": [
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "string"
+                        }
+                      }
+                    },
+                    "then": {
+                      "properties": {
+                        "value": {
+                          "type": "string"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "boolean"
+                        }
+                      }
+                    },
+                    "then": {
+                      "properties": {
+                        "value": {
+                          "type": "boolean"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "integer"
+                        }
+                      }
+                    },
+                    "then": {
+                      "properties": {
+                        "value": {
+                          "type": "integer"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "decimal"
+                        }
+                      }
+                    },
+                    "then": {
+                      "properties": {
+                        "value": {
+                          "type": "string",
+                          "pattern": "^-?[0-9]+(?:\\.[0-9]+)?$"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "timestamp"
+                        }
+                      }
+                    },
+                    "then": {
+                      "properties": {
+                        "value": {
+                          "type": "string",
+                          "format": "date-time"
+                        }
+                      }
+                    }
+                  },
+                  {
+                    "if": {
+                      "properties": {
+                        "kind": {
+                          "const": "null"
+                        }
+                      }
+                    },
+                    "then": {
+                      "properties": {
+                        "value": {
+                          "type": "null"
+                        }
+                      }
+                    }
+                  }
+                ]
+              },
+              "maxItems": 128
+            }
+          },
+          "required": [
+            "record_id",
+            "fields"
+          ]
+        },
+        "maxItems": 200
+      },
+      "page": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "none",
+              "offset",
+              "opaque_cursor"
+            ]
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "offset": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "next_cursor": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "total": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "mode",
+          "limit",
+          "offset",
+          "next_cursor",
+          "total",
+          "truncated"
+        ]
+      },
+      "provenance": {
+        "type": "string",
+        "enum": [
+          "provider",
+          "fixture",
+          "derived"
+        ]
+      }
+    },
+    "required": [
+      "schema_id",
+      "columns",
+      "records",
+      "page",
+      "provenance"
+    ]
+  },
+  "examples": {
+    "note": "Fittizio, non osservato",
+    "input": {
+      "uri": "simmer-result:fixture_001",
+      "schema_id": "briefing.sim.v1",
+      "limit": 50
+    },
+    "output": {
+      "schema_id": "briefing.sim.v1",
+      "columns": [
+        {
+          "field_id": "balance",
+          "kind": "decimal",
+          "unit": "SIM"
+        }
+      ],
+      "records": [
+        {
+          "record_id": "fixture-1",
+          "fields": [
+            {
+              "field_id": "balance",
+              "kind": "decimal",
+              "value": "12.500",
+              "unit": "SIM"
+            }
+          ]
+        }
+      ],
+      "page": {
+        "mode": "none",
+        "limit": 50,
+        "offset": null,
+        "next_cursor": null,
+        "total": 1,
+        "truncated": false
+      },
+      "provenance": "fixture"
+    }
+  },
+  "checks": [
+    "Bind to principal, tenant, capability, invocation SHA/schema and expiry; repeat authorization prior to every page.",
+    "Field allowlist versioned from official or observed redacted contract; never access raw filesystem/URL/JSONPath; forbid unrelated or unknown fields.",
+    "Error HANDLE_EXPIRED / SCHEMA_MISMATCH / BLOCKED_AUTHORIZATION / BLOCKED_PROVIDER_CONTRACT; pausing never makes a write retry.",
+    "Records include stable scoped opaque IDs. Pagination local, cursor bound to same result snapshot. Missing source data stays null only if schema permits; no invented default."
+  ]
+}

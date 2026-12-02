@@ -65,3 +65,9 @@ Il report PR18 pubblica **quattro metriche indipendenti**, ciascuna con conteggi
 Ogni futura PR aggiorna la matrice, il registro canonico, i contratti e le evidenze versionate in GitHub; i quattro indicatori sono ricalcolati sullo stesso snapshot. Dopo l’approvazione iniziale, Dot unisce autonomamente soltanto gli SHA con tutti i gate obbligatori PASS e procede alle successive PR. In presenza di un blocco, prosegue sulle PR indipendenti quando consentito.
 
 [Governance autonoma](roadmap/GOVERNANCE.md) · [Handoff automatico Dot–Atlas (PR02)](tests/openclaw/GITHUB_HANDOFF_SPEC.md). Nessuna attività o merge prima dell’approvazione iniziale.
+
+## Chiusura audit documentale V3
+
+- I [137 riesami output](contracts/mcp/OUTPUT_REVIEW.csv) distinguono payload in linea, proiezioni e recupero tipizzato. I contratti con schema remoto non accertato sono bloccati per l’esposizione, non completati per analogia.
+- La PR02 deve qualificare [otto check e regole GitHub](MERGE_PROTECTION_PR02.md) e il [revisore H24 indipendente](tests/openclaw/INDEPENDENT_AUDIT_HANDOFF.md). [Situazione effettiva](VERIFICATION_PR02.md): repo pubblico dopo il cambio del proprietario, ruleset leggibili ma assenti, branch non protetti; pubblicazione check del revisore non dimostrata.
+- Nessun merge autonomo se GitHub non applica i gate o manca l’attestazione indipendente sullo SHA/merge ref esatto. Nessun acquisto e nessuna modifica alle impostazioni durante la revisione.

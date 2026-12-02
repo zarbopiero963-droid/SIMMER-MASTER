@@ -8,3 +8,7 @@ La V3 è un piano in attesa di audit indipendente e approvazione iniziale. Il br
 - Copertura HARD certificata: nessun nuovo HARD autentico. Le risposte osservate, versioni installate, l’automazione Atlas e le relative latenze sono tutte NOT_RUN.
 
 Il gateway e il servizio Atlas H24 partono nel piano dalla PR02 (non attivi ora). Dopo approvazione iniziale, merge ordinari autonomi solo con prove GitHub, CI, Atlas ove pertinente e audit indipendente sullo SHA corrente, senza riduzione dei gate. Nessuna transazione reale, spesa, upgrade, installazione o merge autorizzati nella revisione documentale.
+
+## Chiusura rilievi finali V3
+
+Output riesaminati per tutte le 137 voci; i contratti sono ancora proposte e richiedono prove. Protezione e audit attestato descritti per PR02. Stato effettivo: repo ora pubblico, ruleset assenti e branch non protetti; publisher revisore NOT_RUN/BLOCKED_AUTHORIZATION. Vedere [verifica PR02](VERIFICATION_PR02.md).

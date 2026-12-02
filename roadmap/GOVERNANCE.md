@@ -15,3 +15,7 @@
 - `BLOCKED_PLAN`, `BLOCKED_AUTHORIZATION` e `BLOCKED_PROVIDER_CONTRACT` non sono PASS. Correggere ciò che è reversibile, richiudere le prove e far avanzare il ramo indipendente consentito.
 - Coinvolgere il proprietario per acquisti/upgrade/spese, attività finanziarie reali o wallet reali, cambio sostanziale di obiettivi e blocchi non risolvibili. Operazioni regolamentate riservate restano a cura del proprietario. Non attivare operazioni reali, pagamenti, wallet, deploy o test fuori scope per implicazione.
 - L'audit indipendente è un gate; l'approvazione manuale del proprietario **per ogni** merge ordinario non lo è dopo la V3 iniziale. Se l'audit non è disponibile o non è collegabile allo SHA, registrare il blocco: nessun merge.
+
+## Dipendenza da protezione GitHub verificata
+
+I [controlli PR02](../MERGE_PROTECTION_PR02.md) e il [passaggio a revisore distinto](../tests/openclaw/INDEPENDENT_AUDIT_HANDOFF.md) sono obbligatori per l'autonomia di merge. [Verifica attuale](../VERIFICATION_PR02.md): repository ora pubblico senza protezioni osservate e senza ruleset configurati; audit automatico non certificato. Nessuna approvazione iniziale rende lecito un bypass tecnico o un merge manuale sostitutivo. Dot può unire il commit con gate validi dopo l'approvazione iniziale, non può produrre il check indipendente.
