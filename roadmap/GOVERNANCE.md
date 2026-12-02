@@ -1,0 +1,17 @@
+# Governance V3 · autonomia dopo l'approvazione iniziale
+
+**Stato attuale: revisione documentale.** L'autorizzazione ordinaria scatta soltanto dopo l'approvazione iniziale di questa roadmap e non autorizza alcuna operazione finanziaria, installazione attuale o bypass di branch protection. Non serve un nuovo sì del proprietario per ogni PR o merge di routine dopo il gate iniziale.
+
+## Ciclo obbligatorio per PR
+
+1. Dot legge la scheda, sviluppa l'intero perimetro approvato e pubblica il commit; FAST, HARD, regressione, sicurezza, recovery/rollback e GitHub Actions sono riferiti all'HEAD da approvare.
+2. Dot crea la richiesta di test vincolata allo SHA su GitHub. Atlas/OpenClaw su PrimeClaws la rileva, installa solo l'artefatto isolato ammesso e chiama il nostro MCP con il client reale. Pubblica evidenze verificabili sullo stesso SHA. Il canale automatico è una deliverable PR02, non una capacità corrente.
+3. ChatGPT/revisore indipendente verifica le evidenze e registra un verdetto documentato, distinto dalla produzione delle prove. Dot corregge le anomalie, invalida le evidenze interessate a ogni commit diverso e ripete i test. La FAIRNESS del ruolo non si ottiene etichettando come indipendente un’autovalutazione.
+4. Dot aggiorna matrice, registro e contratti. Effettua il merge autonomamente solo dopo rilettura dell'HEAD esatto, check Actions richiesti, nessuna regressione o vulnerabilità critica irrisolta, copertura integrale del perimetro, collaudo autentico pertinente positivo, audit indipendente positivo, evidenze riproducibili, recovery e rollback verificati. Non usare override amministrativi o disattivare branch protection.
+5. Dot avanza alla successiva PR indipendente o dipendente i cui prerequisiti siano soddisfatti. Se un gate è obbligatorio e bloccato, la PR resta aperta: un perimetro indipendente non eredita PASS. Il merge di un sottoinsieme non è un'opzione per aggirare un gate; ridefinire esplicitamente scope e dipendenze nell'audit.
+
+## Blocchi e decisioni straordinarie
+
+- `BLOCKED_PLAN`, `BLOCKED_AUTHORIZATION` e `BLOCKED_PROVIDER_CONTRACT` non sono PASS. Correggere ciò che è reversibile, richiudere le prove e far avanzare il ramo indipendente consentito.
+- Coinvolgere il proprietario per acquisti/upgrade/spese, attività finanziarie reali o wallet reali, cambio sostanziale di obiettivi e blocchi non risolvibili. Operazioni regolamentate riservate restano a cura del proprietario. Non attivare operazioni reali, pagamenti, wallet, deploy o test fuori scope per implicazione.
+- L'audit indipendente è un gate; l'approvazione manuale del proprietario **per ogni** merge ordinario non lo è dopo la V3 iniziale. Se l'audit non è disponibile o non è collegabile allo SHA, registrare il blocco: nessun merge.

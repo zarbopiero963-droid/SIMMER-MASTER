@@ -1,14 +1,10 @@
-# SIMMER MASTER · Stato revisione documentale V2
+# SIMMER MASTER · Stato revisione documentale V3
 
-**In attesa di audit indipendente e approvazione.** La revisione della PR #1 non avvia moduli o PR di sviluppo. La baseline immutabile V1 è `f3561cb2fea561485d1e3494ffd57fe1b2c83336`.
+La V3 è un piano in attesa di audit indipendente e approvazione iniziale. Il branch e la PR documentale non sono una release né una prova di rete, setup, collaudo, trading o copertura implementata.
 
-| Indicatore | Verifica attuale | Obiettivo finale |
-|---|---|---|
-| Copertura documentazione ufficiale | 92/92 su indice congelato; 99 fonti pubbliche verificate in V1. La ridistribuzione di due testi non è stata effettuata. | 100% del corpus ufficiale versionato, con deriva tracciata |
-| Voci riconciliate nella roadmap | 367/367 voci base assegnate, più 92 pagine, 82 schemi e 4 requisiti di progetto. | 100% ad ogni baseline |
-| Capacità tecnicamente esponibili implementate nel MCP | Nessuna implementazione V2; denominatore canonico operativo da certificare, non dedotto da 367. | 100% |
-| Capacità collaudabili certificate HARD | Nessun nuovo test HARD di servizio eseguito; denominatore di collaudabilità da accertare per capacità. | 100% |
+- Fonti ufficiali: 92/92 rispetto all’indice congelato di V1, 99 fonti verificate allora. Le fonti mutabili verranno ricontrollate in PR18.
+- Tracciabilità: 367/367 ID baseline, 545 record con fonti, schemi e requisiti; 115 ex PR13 in otto tranche, 94 precedentemente locali riesaminate.
+- Copertura MCP implementata: nessun modulo sviluppato in V3. Il registro deduplica 137 gruppi provvisori; 116 candidati funzionali, 16 di supporto e 5 gruppi di piattaforma. Non è il denominatore definitivo delle capacità tecnicamente esponibili.
+- Copertura HARD certificata: nessun nuovo HARD autentico. Le risposte osservate, versioni installate, l’automazione Atlas e le relative latenze sono tutte NOT_RUN.
 
-Percorso principale: Simmer autentico autorizzato; prime letture in PR02, scritture SIM isolate in PR06. Piano, provider e autorizzazioni hanno gate distinti. Wallet, firma e LIVE sono pianificati come capacità future soggette ad approvazioni separate, non abilitate o provate. VPS, Docker e H24 sono disegno futuro; non sono stati attivati o modificati sistemi. Nessun ordine, acquisto, upgrade o merge.
-
-GitHub privato è l’unico archivio. [Roadmap](MASTER_ROADMAP.md) · [Copertura](FULL_COVERAGE_MATRIX.csv) · [Criteri di prova](TEST_MASTER_PLAN.md) · [Guida italiana: integrazione autentica](docs_it/01-integrazione-simmer.md).
+Il gateway e il servizio Atlas H24 partono nel piano dalla PR02 (non attivi ora). Dopo approvazione iniziale, merge ordinari autonomi solo con prove GitHub, CI, Atlas ove pertinente e audit indipendente sullo SHA corrente, senza riduzione dei gate. Nessuna transazione reale, spesa, upgrade, installazione o merge autorizzati nella revisione documentale.

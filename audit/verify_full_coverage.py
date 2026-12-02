@@ -40,10 +40,10 @@ def main():
     assert {x['id'] for x in inventory['operations']} <= keys
     assert {f"SDK-{x['id']}" for prop in ['methods','top_level_functions'] for x in inventory['sdk'][prop]} <= keys
     assert {f"MCP-{x['tool']}" for x in inventory['mcp']['tools']} <= keys
-    groups = {f'PR{i:02}' for i in range(1,19)}
+    groups = {f'PR{i:02}' for i in range(1,27)}
     roadmap = (ROOT / 'MASTER_ROADMAP.md').read_text(encoding='utf-8')
     assert set(re.findall(r'^\| (PR\d\d) ·',roadmap,re.M)) == groups
-    assert {r['roadmap_pr'] for r in full.values()} == groups
+    assert {r['roadmap_pr'] for r in full.values()} == groups-{'PR13'}
     for k,r in full.items():
         required = ('fonte','descrizione','tool_simmer_master','roadmap_pr','piano_minimo',
                     'costi','rate_limits','parametri','schema_risposta','test_FAST','test_HARD',

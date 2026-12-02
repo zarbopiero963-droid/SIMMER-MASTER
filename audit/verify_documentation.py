@@ -103,10 +103,10 @@ def main():
     assert len(matrix) == len({x['id'] for x in matrix}) == 367
     assert len(plans) == len(matrix) and {x['id'] for x in plans} == {x['id'] for x in matrix}
     roadmap = (ROOT / 'MASTER_ROADMAP.md').read_text(encoding='utf-8')
-    assert re.findall(r'^\| PR(\d{2}) ·', roadmap, re.M) == [f'{n:02d}' for n in range(1, 19)]
+    assert re.findall(r'^\| PR(\d{2}) ·', roadmap, re.M) == [f'{n:02d}' for n in range(1, 27)]
     print(f'PASS local: {len(mapped)} mapped sources, {len(atlas)} historical blob records, '
           f'{len(ops)} OpenAPI operations, {len(refs)} resolved refs, '
-          f'{len(matrix)} capability rows, 18 roadmap steps.')
+          f'{len(matrix)} capability rows, 26 roadmap steps.')
     if args.upstream:
         with ThreadPoolExecutor(max_workers=8) as pool:
             result = dict(pool.map(verify_upstream, dr))

@@ -1,4 +1,4 @@
-# SIMMER MASTER — Piano di verifica V2
+# SIMMER MASTER — Piano di verifica V3
 
 Questo documento definisce i test da eseguire **dopo l'approvazione della roadmap**, non risultati ottenuti. Nessun test può accedere a wallet reale, porre ordini reali, comprare upgrade o attivare pagamenti x402. Un PR non eredita PASS da Atlas o da una PR diversa: può riutilizzare soltanto artefatti applicabili marcati con SHA, versione, modalità e descrizione riproducibile.
 
@@ -30,7 +30,7 @@ Ogni caso registra identificativo, PR, URL/commit e timestamp UTC, versione poli
 
 ## Matrice dei casi per PR
 
-Per import, monitor o webhook con side effect si usa un account SIM con permessi temporanei e budget separato; nessun dispositivo remoto o servizio terzo è attivato automaticamente. Il piano usato nel test deve essere ammesso dalla matrice piani della funzione; prezzo e rate limit documentati non sostituiscono il risultato vero per l'account. Il primo HARD provider è nella PR02, non nella release.
+Per import, monitor o webhook con side effect si usa un account SIM con permessi temporanei e budget separato; nessun dispositivo remoto o servizio terzo è attivato automaticamente. Il piano usato nel test deve essere ammesso dalla matrice piani della funzione; prezzo e rate limit documentati non sostituiscono il risultato vero per l'account. Il primo HARD provider è nella PR02 anche attraverso OpenClaw/Atlas su PrimeClaws, non nella release. Le schede V3 aggiungono le PR19–26 con gate condizionati.
 
 | PR | FAST | HARD autentico pertinente | SIM effettivo / criteri negativi e recovery |
 |---|---|---|---|
@@ -60,3 +60,7 @@ Per import, monitor o webhook con side effect si usa un account SIM con permessi
 - Per provider: limite iniziale una chiamata alla volta, rate massimo 50% del limite più basso documentato/verificato per il gruppo di route, tetto e finestra registrati; niente 429 intenzionali sul servizio, throttling esercitato su fixture. Discordanza, Retry-After o quota incerta → stop/backoff con jitter, nessun x402. Distribuire il campione su finestre distinte; se n<1000 non usare p99 per sostenere un SLO, riportare mediana, n, timeout ed eventualmente p95 con incertezza e disclaimer. Niente benchmark live reale.
 - Budget candidati da confermare in baseline, non SLA del provider: sullo stesso host warm per operazioni locali p95 ≤ 100 ms e p99 ≤ 250 ms senza I/O remoto; handshakes p95 ≤ 1 s; overhead lato gateway su lettura (differenza app e provider) p95 ≤ 150 ms; recovery da kill locale ≤ 60 s con zero duplicati; RSS dei processi aggregati ≤ 512 MiB nell'esercizio locale. Per chiamate autentiche usare timeout configurato e separare misura da responsabilità provider; budget operativo applicato solo a deployment misurato e approvato. In regressione omogenea, incremento p95 >20% con intervallo non sovrapposto o aumento errori/duplicati richiede indagine prima di PASS.
 - Evidenza: hardware/OS/versioni/clock e dataset, date UTC, configurazione quota, sample size, risultati per serie, artefatti JSON/CSV riproducibili, hash e log sanitizzati. Non far passare boot con nessuna prova di connessione. CI hard provider solo opt-in in ambiente protetto, no segreti per PR non fidate; se non eseguibile, stato e motivazione espliciti.
+
+## V3: evidenza Atlas e merge
+
+[PR02 Handoff](tests/openclaw/GITHUB_HANDOFF_SPEC.md) e [schema evidenze](tests/openclaw/atlas-evidence.schema.json) definiscono la coda H24, i casi autentici e la prova SHA-bound; esito attuale NOT_RUN. Le [26 schede](roadmap/pr_specs/README.md) fissano casi, N/A e gate. [Governance](roadmap/GOVERNANCE.md): dopo la sola approvazione iniziale, merge ordinario autonomo con gate verificati e audit indipendente. Nessun merge ora.

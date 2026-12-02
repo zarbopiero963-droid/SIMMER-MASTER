@@ -1,0 +1,50 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Atlas QA evidence proposal, PR02",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["repository","pull_request","head_sha","base_sha","request_id","run_id","artifact_sha256","openclaw_version","mcp_version","environment","tests","verdict"],
+  "properties": {
+    "repository": {"const":"zarbopiero963-droid/SIMMER-MASTER"},
+    "pull_request":{"type":"integer","minimum":1},
+    "head_sha":{"$ref":"#/$defs/sha"},
+    "base_sha":{"$ref":"#/$defs/sha"},
+    "request_id":{"type":"string","minLength":1},
+    "run_id":{"type":"string","minLength":1},
+    "artifact_sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+    "openclaw_version":{"type":"string","minLength":1},
+    "mcp_version":{"type":"string","minLength":1},
+    "environment":{"type":"object","additionalProperties":false,"required":["profile","os","concurrency"],"properties":{"profile":{"type":"string"},"os":{"type":"string"},"concurrency":{"const":1},"ram_mib":{"type":"integer","minimum":1},"vcpus":{"type":"integer","minimum":1},"disk_free_mib":{"type":"integer","minimum":0}}},
+    "tests":{"type":"array","minItems":1,"items":{"$ref":"#/$defs/test"}},
+    "verdict":{"enum":["PASS","FAIL","BLOCKED","NOT_RUN"]}
+  },
+  "$defs":{
+    "sha":{"type":"string","pattern":"^[a-f0-9]{40}$"},
+    "test":{
+      "type":"object","additionalProperties":false,
+      "required":["case_id","class","status","expected_redacted","observed_redacted","latency_ms","artifacts"],
+      "properties":{
+        "case_id":{"type":"string","minLength":1},
+        "class":{"enum":["FAST","HARD","REST","SDK","MCP","OPENCLAW","AUTHENTIC_SIM","NEGATIVE","RECOVERY","REGRESSION","PERFORMANCE","VPS_RESOURCES"]},
+        "status":{"enum":["PASS","FAIL","BLOCKED_PLAN","BLOCKED_AUTHORIZATION","BLOCKED_PROVIDER_CONTRACT","NOT_RUN","NOT_APPLICABLE"]},
+        "tool":{"type":"string","pattern":"^sm_[a-z0-9_]+$"},
+        "client_trace_sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"},
+        "params_redacted":{"type":"object"},
+        "expected_redacted":{"type":["string","object","null"]},
+        "observed_redacted":{"type":["string","object","null"]},
+        "latency_ms":{"type":["number","null"],"minimum":0},
+        "comparison":{"type":"string"},
+        "anomalies":{"type":"array","items":{"type":"string"}},
+        "artifacts":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["path","sha256"],"properties":{"path":{"type":"string","minLength":1},"sha256":{"type":"string","pattern":"^[a-f0-9]{64}$"}}}},
+        "reconciliation_ref":{"type":"string"},
+        "reason":{"type":"string","minLength":1}
+      },
+      "allOf":[
+        {"if":{"properties":{"status":{"const":"PASS"}}},"then":{"properties":{"observed_redacted":{"type":["string","object"]},"latency_ms":{"type":"number"},"artifacts":{"minItems":1}}}},
+        {"if":{"properties":{"status":{"const":"PASS"},"class":{"const":"OPENCLAW"}}},"then":{"required":["tool","params_redacted","client_trace_sha256"]}},
+        {"if":{"properties":{"status":{"const":"PASS"},"class":{"const":"AUTHENTIC_SIM"}}},"then":{"required":["reconciliation_ref"]}},
+        {"if":{"properties":{"status":{"enum":["BLOCKED_PLAN","BLOCKED_AUTHORIZATION","BLOCKED_PROVIDER_CONTRACT","NOT_APPLICABLE"]}}},"then":{"required":["reason"]}}
+      ]
+    }
+  }
+}

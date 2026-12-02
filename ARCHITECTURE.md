@@ -50,3 +50,7 @@ La [FULL_COVERAGE_MATRIX.csv](FULL_COVERAGE_MATRIX.csv) collega ciascuna capacit
 Trattare il contratto provider come input versionato. L’eventuale confronto periodico è solo una futura proposta: due manifest immutabili, diff e impatto su capability, autorizzazioni e prove HARD; la variazione non modifica automaticamente attività operative, rate budget o configurazioni. La roadmap definisce quattro denominatori distinti (documenti, capacità eleggibili, capacità tecnicamente esponibili, capacità testabili); non presentare una percentuale aggregata e indicare separatamente i denominatori ignoti.
 
 Per il futuro collaudo operativo: [piano VPS, systemd, watchdog e rollback](DEPLOYMENT_PLAN.md).
+
+## V3: prima fetta end-to-end
+
+PR02 introduce gateway STDIO minimale e [servizio Atlas H24 con scambio GitHub](tests/openclaw/GITHUB_HANDOFF_SPEC.md) sullo SHA esatto. PR15 lo consolida, PR16 qualifica Streamable HTTP. Separare [policy dei contratti](contracts/mcp/CONTRACT_POLICY.md), osservazioni autentiche e fixture. Le capacità wallet/venue sono divise in [PR19–26](FUTURE_IMPLEMENTATION_PLAN.md), con gate espliciti e non attivi. [Governance V3](roadmap/GOVERNANCE.md).
