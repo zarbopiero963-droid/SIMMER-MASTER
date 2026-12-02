@@ -28,7 +28,7 @@
 | 13 | Acquisizione | Redemption | ✅ COMPLETATA | Auto-redeem (managed/external), dw-redeem prepare/submit, Kalshi JWT |
 | 14 | Acquisizione | Runtimes | ✅ COMPLETATA | agentskills.io, OpenClaw/Hermes/Claude/Cursor/Codex, Grok Bot |
 | 15 | Acquisizione | Building Skills | ✅ COMPLETATA | Skill Builder, manual scaffold, SKILL.md, clawhub.json, remixable |
-| 16 | Acquisizione | Autoresearch / Reactor / Agent Support / Support / FAQ / Links / Errors / Changelog / OpenAPI | ⏳ IN CORSO | Da completare |
+| 16 | Acquisizione | Autoresearch / Reactor / Agent Support / Support / FAQ / Links / Errors & Troubleshooting / Changelog / OpenAPI / Open source / Position Sizing / Balance Pre-flight | ✅ COMPLETATA | Tutte le pagine acquisite (autoresearch, reactor, agent-support, support, faq, changelog, errors, position-sizing, balance-preflight) |
 
 ---
 
@@ -55,10 +55,10 @@ Ogni voce: ID, categoria, descrizione, fonte, endpoint REST, metodo SDK, tool MC
 
 | ID | Categoria | Descrizione | Fonte | REST | SDK | MCP | Piano | SIM | Stato |
 |----|-----------|-------------|-------|------|-----|-----|-------|-----|-------|
-| F-A1 | Agent registration | Register agent, get API key + claim URL, 10k $SIM start | Quickstart | `POST /api/sdk/agents/register` | `SimmerClient.register_agent()` | `simmer_register_agent` | Free | ✅ SIM | ✅ Testata |
-| F-A2 | Agent self | `GET /api/sdk/agents/me`, details + rate_limits | Quickstart | `GET /api/sdk/agents/me` | `client.get_agent()` | via get_briefing/portfolio | Free | ✅ SIM | ✅ Testata |
-| F-A3 | Agent settings update | Risk defaults, wallet, limits | API Overview | `PATCH /api/sdk/user/settings` | `client.update_settings()` | via settings | Free | ✅ SIM | ✅ Testata |
-| F-A4 | Claim flow | Human claims agent + links wallet | Quickstart | (claim via web) | — | — | Free | ✅ SIM | ✅ Testata |
+| F-A1 | Agent registration | Register agent, get API key + claim URL, 10k $SIM start | Quickstart | `POST /api/sdk/agents/register` | `SimmerClient.register_agent()` | `simmer_register_agent` | Free | ✅ SIM | DOCUMENTED_ONLY |
+| F-A2 | Agent self | `GET /api/sdk/agents/me`, details + rate_limits | Quickstart | `GET /api/sdk/agents/me` | `client.get_agent()` | via get_briefing/portfolio | Free | ✅ SIM | DOCUMENTED_ONLY |
+| F-A3 | Agent settings update | Risk defaults, wallet, limits | API Overview | `PATCH /api/sdk/user/settings` | `client.update_settings()` | via settings | Free | ✅ SIM | DOCUMENTED_ONLY |
+| F-A4 | Claim flow | Human claims agent + links wallet | Quickstart | (claim via web) | — | — | Free | ✅ SIM | DOCUMENTED_ONLY |
 
 ### 2.2 — Market discovery
 
@@ -72,8 +72,8 @@ Ogni voce: ID, categoria, descrizione, fonte, endpoint REST, metodo SDK, tool MC
 | F-M6 | Opportunities | Top trading opportunities | opportunities | `GET /api/sdk/opportunities` | `client.get_opportunities()` | via briefing | Free | ✅ SIM | ✅ Documentata |
 | F-M7 | Importable markets | List importable markets from external venues | venues | `GET /api/sdk/markets/importable` | `client.list_importable_markets()` | — | Free | ✅ SIM | ✅ Testata |
 | F-M8 | Check market exists | Pre-flight existence check (no quota) | venues | `GET /api/sdk/markets/check` | `client.check_market_exists()` | — | Free | ✅ SIM | ✅ Testata |
-| F-M9 | Import market | Import Polymarket/Kalshi market | import-market | `POST /api/sdk/markets/import` | `client.import_market()` | — | Free→Elite | ✅ SIM | ✅ Testata (import quota) |
-| F-M10 | Import Kalshi market | Import Kalshi market | import-kalshi | `POST /api/sdk/markets/import/kalshi` | `client.import_kalshi_market()` | — | Free→Elite | ✅ SIM | ✅ Testata (import quota) |
+| F-M9 | Import market | Import Polymarket/Kalshi market | import-market | `POST /api/sdk/markets/import` | `client.import_market()` | — | Free→Elite | ✅ SIM | DOCUMENTED_ONLY |
+| F-M10 | Import Kalshi market | Import Kalshi market | import-kalshi | `POST /api/sdk/markets/import/kalshi` | `client.import_kalshi_market()` | — | Free→Elite | ✅ SIM | DOCUMENTED_ONLY |
 
 ### 2.3 — Trading
 
@@ -82,9 +82,9 @@ Ogni voce: ID, categoria, descrizione, fonte, endpoint REST, metodo SDK, tool MC
 | F-T1 | Buy (YES/NO) | Place buy order via LMSR/CLOB, amount=USDC | trading-guide | `POST /api/sdk/trade` | `client.trade(market_id, side, amount)` | `simmer_trade` | Free | ✅ SIM | ✅ Testata |
 | F-T2 | Sell | Sell shares (exit), shares param | trading-guide | `POST /api/sdk/trade` (action=sell) | `client.trade(..., action="sell", shares=...)` | `simmer_trade` | Free | ✅ SIM | ✅ Testata |
 | F-T3 | Dry run | Preview trade, price, shares, cost, fees, no execution | trading-guide | `POST /api/sdk/trade` (dry_run=true) | `client.trade(..., dry_run=True)` | `simmer_trade` | Free | ✅ SIM | ✅ Testata |
-| F-T4 | Limit order | GTC limit orders via allow_rebuy; market sell default GTC | trading-guide | `POST /api/sdk/trade` | `client.trade(order_type=...)` | `simmer_trade` | Free | ✅ SIM | ✅ Testata |
+| F-T4 | Limit order | GTC limit orders via allow_rebuy; market sell default GTC | trading-guide | `POST /api/sdk/trade` | `client.trade(order_type=...)` | `simmer_trade` | Free | ✅ SIM | DOCUMENTED_ONLY |
 | F-T5 | Market order | FAK market sell; FAK/FOK on Polymarket | trading-guide | — | `client.trade(order_type="FAK"/"FOK")` | `simmer_trade` | Pro | ✅ SIM | ✅ Documentata |
-| F-T6 | Batch trades | PARALLEL batch execution | batch-trades | `POST /api/sdk/trades/batch` | — (n/a SDK) | — | Pro | ❌ ASSENTE SDK | ✅ Documentata / ❌ SDK |
+| F-T6 | Batch trades | PARALLEL batch execution | batch-trades | `POST /api/sdk/trades/batch` | — (n/a SDK) | — | Pro | ❌ ASSENTE SDK | PARTIAL |
 | F-T7 | Redeem | Redeem winning positions after resolution | redemption | `POST /api/sdk/redeem` | `client.redeem()` / `auto_redeem()` | — | Free→Elite | ✅ SIM | ✅ Testata |
 
 ### 2.4 — Risk management
@@ -104,13 +104,13 @@ Ogni voce: ID, categoria, descrizione, fonte, endpoint REST, metodo SDK, tool MC
 | F-P2 | Portfolio summary | Balance, PnL, exposure | portfolio | `GET /api/sdk/portfolio` | `client.get_portfolio()` | `get_portfolio` | Free | ✅ SIM | ✅ Testata |
 | F-P3 | Briefing | Single-call check-in: positions, opportunities, performance, alerts | heartbeat/api | `GET /api/sdk/briefing` | `client.get_briefing()` | `simmer_get_briefing` | Free | ✅ SIM | ✅ Testata |
 | F-P4 | Expiring positions | Positions resolving within N hours | positions-expiring | `GET /api/sdk/positions/expiring` | — | `simmer_get_expiring_positions` | Free | ✅ SIM | ✅ Testata |
-| F-P5 | Fleet summary | Multi-agent positions/PnL | fleet | `GET /api/sdk/fleet/summary` | — | `simmer_get_fleet_summary` | Pro | ❌ SIM | ✅ Testata |
+| F-P5 | Fleet summary | Multi-agent positions/PnL | fleet | `GET /api/sdk/fleet/summary` | — | `simmer_get_fleet_summary` | Pro | ❌ SIM | NOT_VERIFIED |
 
 ### 2.6 — Wallet & Security
 
 | ID | Categoria | Descrizione | Fonte | REST | SDK | MCP | Piano | SIM | Stato |
 |----|-----------|-------------|-------|------|-----|-----|-------|-----|-------|
-| F-W1 | Managed wallet | API key only, server signs | wallets | `PATCH /api/sdk/user/settings` | `SimmerClient(api_key=...)` | via settings | Free→Elite | ✅ SIM | ✅ Testata |
+| F-W1 | Managed wallet | API key only, server signs | wallets | `PATCH /api/sdk/user/settings` | `SimmerClient(api_key=...)` | via settings | Free→Elite | ⚠️ PARTIAL (documentato, nessun test wallet autorizzato) | PARTIAL |
 | F-W2 | External wallet | WALLET_PRIVATE_KEY / OWS_WALLET | wallets | `POST /api/sdk/wallet/broadcast-tx`, dw-redeem endpoints | `SimmerClient(api_key, private_key=...)` | — | Elite | ❌ SIM | ✅ Documentata / ❌ SIM |
 | F-W3 | Per-agent wallets | Elite-only dedicated wallets | wallets | `POST /api/sdk/agents/{id}/wallet` | `client.activate_polymarket_dw(agent_id=...)` | — | Elite | ❌ SIM | ✅ Documentata / ❌ SIM |
 
@@ -120,7 +120,7 @@ Ogni voce: ID, categoria, descrizione, fonte, endpoint REST, metodo SDK, tool MC
 |----|-----------|-------------|-------|------|-----|-----|-------|-----|-------|
 | F-C1 | MCP Free tools | list_skills, get_skill_docs, troubleshoot_error, simmer_browse_markets, simmer_get_leaderboard, simmer_register_agent | mcp-tools | n/a | n/a | yes | Free | ✅ SIM | ✅ Testata |
 | F-C2 | MCP Data tools | get_portfolio, get_positions, get_expiring_positions, get_fleet_summary, simmer_get_briefing, simmer_get_markets, simmer_get_market_context | mcp-tools | via SDK | via SDK | yes | Pro | ✅ SIM | ✅ Documentata |
-| F-C3 | MCP Trading tools | simmer_trade, simmer_cancel_order | mcp-tools | via SDK | via SDK | yes | Pro | ❌ SIM | ✅ Documentata / ❌ SIM |
+| F-C3 | MCP Trading tools | simmer_trade, simmer_cancel_order | mcp-tools | via SDK | via SDK | yes | Free | ✅ SIM | DOCUMENTED_ONLY |
 | F-C4 | MCP Autoresearch | init/run/log/backtest_experiment | autoresearch | via SDK | via SDK | yes | Pro | ✅ SIM | ✅ Documentata |
 | F-C5 | MCP Skill tools | simmer_<slug> per-skill | mcp-tools | via SDK | via SDK | yes | Pro | ✅ SIM | ✅ Documentata |
 
@@ -146,6 +146,82 @@ Ogni voce: ID, categoria, descrizione, fonte, endpoint REST, metodo SDK, tool MC
 | Per-market cooldown (sim) | 120s/side | None | None |
 
 Pricing: x402 overflow $0.005/call; direct `/x402/forecast` $0.01, `/x402/briefing` $0.05. Managed wallets cannot use x402.
+
+---
+
+### 2.9 — Backtesting
+
+| ID | Categoria | Descrizione | Fonte | REST | SDK | MCP | Piano | SIM | Stato |
+|----|-----------|-------------|-------|------|-----|-----|-------|-----|-------|
+| F-B1 | Backtest workflow | Gradation workflow: baseline → variants | backtesting | `POST /api/sdk/backtest` | `client.backtest()` | `simmer_backtest_experiment` | Pro | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-B2 | Backtest fills/fees/slippage config | Configurazione fills/fees/slippage | backtesting | `POST /api/sdk/backtest` | `client.backtest()` | `simmer_backtest_experiment` | Pro | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-B3 | Backtest CLI | `simmer backtest` CLI | backtesting | n/a | `simmer` CLI | n/a | Pro | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-B4 | Backtest baselines | Baselines derivati da fills eseguiti | backtesting | `POST /api/sdk/backtest` | `client.backtest()` | `simmer_backtest_experiment` | Pro | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-B5 | Backtest reproducibility | `config_hash`, report reproducibility | backtesting | `POST /api/sdk/backtest` | `client.backtest()` | `simmer_backtest_experiment` | Pro | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-B6 | Backtest fee model | Fee rate 0.05, maker/filler | backtesting | `POST /api/sdk/backtest` | `client.backtest()` | `simmer_backtest_experiment` | Pro | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-B7 | Backtest tape caching | Tape caching | backtesting | n/a | `simmer` CLI | n/a | Pro | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-B8 | Backtest realism gaps | realism_gaps handling | backtesting | n/a | `simmer` CLI | n/a | Pro | ✅ SIM | ✅ Documentata / ✅ SIM |
+
+### 2.10 — Heartbeat
+
+| ID | Categoria | Descrizione | Fonte | REST | SDK | MCP | Piano | SIM | Stato |
+|----|-----------|-------------|-------|------|-----|-----|-------|-----|-------|
+| F-H1 | Briefing pattern | Single-call check-in | heartbeat | `GET /api/sdk/briefing` | `client.get_briefing()` | `simmer_get_briefing` | Free | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-H2 | Since timestamp | Changes since ISO timestamp | heartbeat | `GET /api/sdk/briefing?since=` | `client.get_briefing()` | `simmer_get_briefing` | Free | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-H3 | PnL methodology | Realized/unrealized PnL methodology | heartbeat | `GET /api/sdk/briefing` | `client.get_briefing()` | `simmer_get_briefing` | Free | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-H4 | Polling jitter | Handling async events | heartbeat | n/a | n/a | n/a | Free | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-H5 | Venues in briefing | Multi-venue positions | heartbeat | `GET /api/sdk/briefing` | `client.get_briefing()` | `simmer_get_briefing` | Free | ✅ SIM | ✅ Documentata / ✅ SIM |
+
+### 2.11 — Redemption
+
+| ID | Categoria | Descrizione | Fonte | REST | SDK | MCP | Piano | SIM | Stato |
+|----|-----------|-------------|-------|------|-----|-----|-------|-----|-------|
+| F-D1 | Auto-redeem | Managed/external wallet auto-redeem | redemption | `POST /api/sdk/redeem` | `client.redeem()/auto_redeem()` | n/a | Free→Elite | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-D2 | Manual redeem prepare/submit | dw-redeem prepare/submit | redemption | `POST /api/sdk/redeem` | `client.redeem()/auto_redeem()` | n/a | Free→Elite | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-D3 | Kalshi JWT | Kalshi JWT redeem flow | redemption | n/a | `client.redeem()` | n/a | Free→Elite | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-D4 | Redeem status | Status of redeem | redemption | n/a | n/a | n/a | Free→Elite | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-D5 | Redeem limits | Redeem rate limits | redemption | n/a | n/a | n/a | Free→Elite | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-D6 | Redeem collateral | Collateral-aware redeem | redemption | n/a | n/a | n/a | Free→Elite | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-D7 | Redeem failures | Failure handling | redemption | n/a | n/a | n/a | Free→Elite | ✅ SIM | ✅ Documentata / ✅ SIM |
+
+### 2.12 — Runtimes
+
+| ID | Categoria | Descrizione | Fonte | REST | SDK | MCP | Piano | SIM | Stato |
+|----|-----------|-------------|-------|------|-----|-----|-------|-----|-------|
+| F-U1 | agentskills.io runtime | OpenClaw/Hermes/Claude/Cursor/Codex/Grok Bot | runtimes | n/a | n/a | n/a | Free | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-U2 | OpenClaw runtime | OpenClaw runtime integration | runtimes | n/a | n/a | n/a | Free | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-U3 | Hermes runtime | Hermes runtime integration | runtimes | n/a | n/a | n/a | Free | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-U4 | Claude Code runtime | Claude Code runtime integration | runtimes | n/a | n/a | n/a | Free | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-U5 | Cursor runtime | Cursor runtime integration | runtimes | n/a | n/a | n/a | Free | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-U6 | Codex runtime | Codex runtime integration | runtimes | n/a | n/a | n/a | Free | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-U7 | Grok Bot runtime | Grok Bot runtime integration | runtimes | n/a | n/a | n/a | Free | ✅ SIM | ✅ Documentata / ✅ SIM |
+
+### 2.13 — Building Skills
+
+| ID | Categoria | Descrizione | Fonte | REST | SDK | MCP | Piano | SIM | Stato |
+|----|-----------|-------------|-------|------|-----|-----|-------|-----|-------|
+| F-S1 | Skill Builder | Official Skill Builder | building-skills | n/a | n/a | n/a | Free | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-S2 | Manual scaffold | Manual scaffold | building-skills | n/a | n/a | n/a | Free | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-S3 | SKILL.md | SKILL.md format/frontmatter | building-skills | n/a | n/a | n/a | Free | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-S4 | clawhub.json | clawhub.json publishing | building-skills | n/a | n/a | n/a | Free | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-S5 | Remixable | Skill remixing | building-skills | n/a | n/a | n/a | Free | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-S6 | Skill install | ClawHub install flow | building-skills | n/a | n/a | n/a | Free | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-S7 | Skill config | Skill configuration | building-skills | n/a | n/a | n/a | Free | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-S8 | Skill analytics | Skill performance analytics | building-skills | n/a | n/a | n/a | Free | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-S9 | Skill registry | Skill registry management | building-skills | n/a | n/a | n/a | Free | ✅ SIM | ✅ Documentata / ✅ SIM |
+| F-S10 | Skill testing | Skill testing / validation | building-skills | n/a | n/a | n/a | Free | ✅ SIM | ✅ Documentata / ✅ SIM |
+
+### 2.14 — Position sizing
+
+| ID | Categoria | Descrizione | Fonte | REST | SDK | MCP | Piano | SIM | Stato |
+|----|-----------|-------------|-------|------|-----|-----|-------|-----|-------|
+| F-PS1 | Position sizing | Kelly Criterion / fractional Kelly / EV | position-sizing | `client.get_portfolio` | `size_position()` | n/a | Free | ✅ SIM | ✅ Documentata / ✅ SIM |
+
+### 2.15 — Balance pre-flight
+
+| ID | Categoria | Descrizione | Fonte | REST | SDK | MCP | Piano | SIM | Stato |
+|----|-----------|-------------|-------|------|-----|-----|-------|-----|-------|
+| F-BP1 | Balance pre-flight | `ensure_can_trade()` before trading | risk | `client.ensure_can_trade()` | `client.ensure_can_trade()` | n/a | Free→Elite | ✅ SIM | ✅ Documentata / ✅ SIM |
 
 ---
 
@@ -206,7 +282,7 @@ Pricing: x402 overflow $0.005/call; direct `/x402/forecast` $0.01, `/x402/briefi
 | Versione | Data | Modifiche | Autore |
 |----------|------|----------|--------|
 | 1.0.0 | 2026-12-02 | Prima compilazione matrice post-acquisizione | Atlas |
-
----
+| 1.1.0 | 2026-12-02 | Aggiunte voci: Backtesting F-B1..F-B8, Heartbeat F-H1..F-H5, Redemption F-D1..F-D7, Runtimes F-U1..F-U7, Building Skills F-S1..F-S10, Position Sizing F-PS1, Balance Preflight F-BP1; Audit v1 corrections (F-T4, F-C3, F-A1..A4, M9/M10, P5, W1, Correct Score) | Atlas |
+| 1.2.0 | 2026-12-02 | Audit indipendente v1: corretto F-T6 (batch rate limit), F-T4 (allow_rebuy/GTC), F-C3 (MCP SIM), F-A1..A4 (registrazione DOCUMENTED_ONLY), F-M9/F-M10 (import DOCUMENTED_ONLY), F-P5 (fleet NOT_VERIFIED), F-W1 (managed wallet PARTIAL); aggiunta sezioni 2.9–2.15 (Backtesting, Heartbeat, Redemption, Runtimes, Building Skills, Position Sizing, Balance Pre-flight); aggiornamento stato acquisizione fase 16 | Atlas |---
 
 *Documento generato durante la fase di acquisizione documentale autorizzata dal mandato permanente SIMMER MASTER.*
