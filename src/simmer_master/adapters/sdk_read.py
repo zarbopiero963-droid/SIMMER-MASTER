@@ -1,0 +1,293 @@
+"""PR03 pinned SDK parity: source fixtures and an explicitly guarded SDK read."""
+from __future__ import annotations
+
+import ast
+from copy import deepcopy
+from dataclasses import dataclass
+import hashlib
+import io
+import json
+from pathlib import Path
+import tarfile
+from types import MappingProxyType, SimpleNamespace
+from typing import Optional
+
+SDK_VERSION = "0.27.3"
+SDIST_SHA256 = "28890f7244afed4444f98fe05822924d00483b0d1a91591953334305bbaefdf0"
+SDIST_SOURCE = f"simmer_sdk-{SDK_VERSION}/simmer_sdk/client.py"
+ORIGIN = "https://api.simmer.markets"
+MAX_ARCHIVE_BYTES = 2 * 1024 * 1024
+MAX_SOURCE_BYTES = 1024 * 1024
+_FIXTURE_KEY = "local-parity-fixture-only"
+_ALLOWED_PARAMS = frozenset({"since"})
+
+
+class SDKGuardError(ValueError):
+    """Unverified capability, source drift, or write/mode/egress denial."""
+
+
+@dataclass(frozen=True)
+class SDKSource:
+    module: ast.Module
+    digest: str
+    client_digest: str
+
+
+def load_pinned_sdk_source(sdist: Path) -> SDKSource:
+    """Verify the release bytes, then read one exact archive member, never extract."""
+    with Path(sdist).open("rb") as f:
+        blob = f.read(MAX_ARCHIVE_BYTES + 1)
+    digest = hashlib.sha256(blob).hexdigest()
+    if len(blob) > MAX_ARCHIVE_BYTES or digest != SDIST_SHA256:
+        raise SDKGuardError("SDK release archive does not match the pinned SHA-256.")
+    with tarfile.open(fileobj=io.BytesIO(blob), mode="r:gz") as archive:
+        members = [x for x in archive if x.name == SDIST_SOURCE]
+        if len(members) != 1 or not members[0].isfile() or members[0].size > MAX_SOURCE_BYTES:
+            raise SDKGuardError("Expected one regular pinned SDK source member.")
+        member = archive.extractfile(members[0])
+        if member is None:
+            raise SDKGuardError("Pinned SDK source member is unreadable.")
+        source = member.read(MAX_SOURCE_BYTES + 1)
+    if len(source) > MAX_SOURCE_BYTES:
+        raise SDKGuardError("Pinned SDK source exceeds size budget.")
+    return SDKSource(ast.parse(source, filename=SDIST_SOURCE), digest, hashlib.sha256(source).hexdigest())
+
+
+def _members(source: SDKSource) -> dict[str, ast.FunctionDef]:
+    classes = [n for n in source.module.body if isinstance(n, ast.ClassDef) and n.name == "SimmerClient"]
+    if len(classes) != 1:
+        raise SDKGuardError("Expected one pinned SDK client class.")
+    return {n.name: n for n in classes[0].body if isinstance(n, ast.FunctionDef)}
+
+
+def verify_pinned_contract(sdist: Path) -> dict[str, object]:
+    """Fail closed on unexpected upstream constructor or briefing wiring."""
+    source = load_pinned_sdk_source(sdist)
+    methods = _members(source)
+    if not {"__init__", "readonly", "get_briefing", "import_market"} <= set(methods):
+        raise SDKGuardError("Pinned SDK capability members are unavailable.")
+    snippets = {name: ast.unparse(methods[name]) for name in (
+        "__init__", "readonly", "get_briefing", "import_market"
+    )}
+    required = {
+        "__init__": (
+            "not self._readonly and process_risk_alerts and self.live",
+            "if venue != 'sim':",
+        ),
+        "readonly": ("kwargs['_readonly'] = True", "kwargs.setdefault('live', True)"),
+        "get_briefing": (
+            "self._request('GET', '/api/sdk/briefing', params=params)",
+            "if process_risk_alerts and triggered:",
+        ),
+        "import_market": ("self._request('POST', '/api/sdk/markets/import'",),
+    }
+    for method, strings in required.items():
+        if not all(s in snippets[method] for s in strings):
+            raise SDKGuardError("SDK wiring differs from documented PR03 assumptions.")
+    return {
+        "sdk_version": SDK_VERSION, "sdist_sha256": source.digest,
+        "constructor_full_sdk": "NOT_RUN",
+        "credentialed_provider_sdk": "BLOCKED_AUTHORIZATION",
+        "standalone_sdk_readonly_is_mutation_fence": False,
+        "upstream_sdk_method": "SimmerClient.get_briefing",
+        "rest_path": "GET /api/sdk/briefing", "new_mcp_tools": 0,
+    }
+
+
+def _unavailable(_: str) -> str:
+    raise SDKGuardError("Ambient SDK environment reads are denied.")
+
+
+def _no_logs(*args, **kwargs) -> None:
+    pass
+
+
+def _imports_exact(name: str, *args, **kwargs):
+    if name != "json":
+        raise SDKGuardError("SDK fixture module import is not allowlisted.")
+    return json
+
+
+def _compile_fixture_methods(sdist: Path):
+    # Reopen by hash on every construction: never execute caller-supplied AST.
+    source = load_pinned_sdk_source(sdist)
+    nodes = _members(source)
+    extracted = []
+    for name in ("readonly", "get_briefing"):
+        if name not in nodes:
+            raise SDKGuardError("Pinned SDK method not found.")
+        method = deepcopy(nodes[name])
+        method.decorator_list = []
+        extracted.append(method)
+    namespace = {
+        "__builtins__": {
+            "__import__": _imports_exact, "str": str, "dict": dict,
+            "RuntimeError": RuntimeError, "print": _no_logs,
+        },
+        "Optional": Optional,
+        "os": SimpleNamespace(environ=SimpleNamespace(get=_unavailable)),
+        "logger": SimpleNamespace(info=_no_logs),
+    }
+    exec(compile(ast.Module(extracted, type_ignores=[]), SDIST_SOURCE, "exec"), namespace)
+    return namespace["readonly"], namespace["get_briefing"]
+
+
+class OfflineSdkReadGuard:
+    """Exercise exact pinned wrapper/read methods with a fixed, in-memory fixture."""
+
+    def __init__(self, sdist: Path, fixture: dict):
+        if type(fixture) is not dict:
+            raise SDKGuardError("Briefing fixture must be an object.")
+        self._fixture = deepcopy(fixture)
+        self._calls: list[tuple[str, str, dict]] = []
+        readonly, self._get_briefing = _compile_fixture_methods(sdist)
+
+        def shim_constructor(**kwargs):
+            expected = {
+                "api_key": _FIXTURE_KEY, "base_url": ORIGIN, "venue": "sim",
+                "_ignore_env_wallets": True, "_readonly": True, "live": True,
+                "process_risk_alerts": False,
+            }
+            if kwargs != expected:
+                raise SDKGuardError("Read-only SDK constructor guard was not preserved.")
+            return SimpleNamespace(
+                _request=self._dispatch, _readonly=True, live=True,
+                _live_explicit=False, _private_key=None, _ows_wallet=None,
+                _skill_slug=None, _skill_version=None,
+                _process_risk_alerts=self._deny_risk,
+            )
+
+        self._client = readonly(
+            shim_constructor, api_key=_FIXTURE_KEY, base_url=ORIGIN, venue="sim",
+            _ignore_env_wallets=True, process_risk_alerts=False,
+        )
+
+    @staticmethod
+    def _deny_risk(*args, **kwargs):
+        raise SDKGuardError("Processing risk exits is denied.")
+
+    def _dispatch(self, method: str, path: str, *, params: dict | None = None, **kwargs) -> dict:
+        if (
+            method != "GET" or path != "/api/sdk/briefing" or kwargs
+            or (params is not None and type(params) is not dict)
+            or not set(params or ()) <= _ALLOWED_PARAMS
+        ):
+            raise SDKGuardError("SDK parity lane denied method, route or query before transport.")
+        from simmer_master.rest_reads import _timestamp
+        query = deepcopy(params or {})
+        if "since" in query:
+            try:
+                _timestamp(query["since"])
+            except ValueError:
+                raise SDKGuardError("Invalid briefing timestamp.") from None
+        self._calls.append((method, path, query))
+        return deepcopy(self._fixture)
+
+    @property
+    def calls(self) -> tuple:
+        return tuple((method, path, MappingProxyType(dict(query))) for method, path, query in self._calls)
+
+    def briefing(self, *, since: str | None = None) -> dict:
+        if since is not None:
+            from simmer_master.rest_reads import _timestamp
+            try:
+                _timestamp(since)
+            except ValueError:
+                raise SDKGuardError("Invalid briefing timestamp.") from None
+        return self._get_briefing(
+            self._client, since=since, process_risk_alerts=False, skill_versions={},
+        )
+
+
+def _installed_client(sdist: Path):
+    """Ensure the installed SDK client is the exact hash-verified source."""
+    from importlib.metadata import PackageNotFoundError, distribution
+
+    source = load_pinned_sdk_source(sdist)
+    try:
+        dist = distribution("simmer-sdk")
+    except PackageNotFoundError:
+        raise SDKGuardError("Pinned SDK package is not installed.") from None
+    if dist.version != SDK_VERSION:
+        raise SDKGuardError("Installed SDK version differs from the pin.")
+    expected = Path(dist.locate_file("simmer_sdk/client.py")).resolve()
+    # Read a bounded number of bytes and compare to the pinned release.
+    try:
+        with expected.open("rb") as f:
+            installed = f.read(MAX_SOURCE_BYTES + 1)
+    except OSError:
+        raise SDKGuardError("Pinned SDK client is unreadable.") from None
+    if len(installed) > MAX_SOURCE_BYTES or hashlib.sha256(installed).hexdigest() != source.client_digest:
+        raise SDKGuardError("Installed SDK client differs from the pin.")
+    from importlib.util import find_spec
+    spec = find_spec("simmer_sdk")
+    if not spec or not spec.origin or Path(spec.origin).resolve().parent != expected.parent:
+        raise SDKGuardError("Pinned SDK package is shadowed.")
+    from simmer_sdk import client
+    if Path(client.__file__).resolve() != expected:
+        raise SDKGuardError("Loaded SDK client differs from the pinned path.")
+    return client.SimmerClient
+
+
+class GuardedSdkBriefing:
+    """One explicit SDK read with PR02 identity, egress and output policy.
+
+    Only the internal briefing capability is exposed, not the SDK client or
+    the provider response. The SDK never receives actual provider credentials.
+    """
+
+    def __init__(self, sdist: Path, reads):
+        from simmer_master.rest_reads import SimmerRestReads
+        if not isinstance(reads, SimmerRestReads):
+            raise SDKGuardError("The PR02 read transport is required.")
+        upstream = _installed_client(sdist)
+        self._reads = reads
+        dispatch = self._dispatch
+
+        class Guarded(upstream):
+            def _request(self, method, path, *, params=None, **kwargs):
+                return dispatch(method, path, params, kwargs)
+
+            def _process_risk_alerts(self, *args, **kwargs):
+                raise SDKGuardError("SDK risk execution is forbidden.")
+
+            def _verify_skill_integrity(self, *args, **kwargs):
+                # No caller-skill lookup or provider check in this lane.
+                return None
+
+        client = Guarded.readonly(
+            api_key=_FIXTURE_KEY, base_url=ORIGIN, venue="sim",
+            _ignore_env_wallets=True, process_risk_alerts=False, live=True,
+        )
+        client._session.close()
+        client._session = None  # SDK transport is never used; fail closed.
+        client._skill_slug = client._skill_version = None
+        if not client._readonly or client.venue != "sim" or client._private_key or client._ows_wallet:
+            raise SDKGuardError("SDK constructor violated the read-only boundary.")
+        self.__client = client
+
+    def _dispatch(self, method, path, params, overrides):
+        from simmer_master.rest_reads import _json_object, _timestamp
+        if method != "GET" or path != "/api/sdk/briefing" or overrides or type(params) is not dict:
+            raise SDKGuardError("SDK read outside the configured method or route.")
+        if not params.keys() <= _ALLOWED_PARAMS:
+            raise SDKGuardError("SDK read outside the configured query.")
+        query = dict(params)
+        if "since" in query:
+            _timestamp(query["since"])
+        payload = _json_object(self._reads._get(path, query))
+        # Upstream skill-update messages can print externally supplied strings.
+        # They are not projected in the PR02 contract and cannot reach STDIO.
+        return {key: value for key, value in payload.items() if key != "skill_updates"}
+
+    def briefing(self, *, since: str | None = None) -> dict:
+        from simmer_master.rest_reads import ProviderError, _briefing_projection, _timestamp
+        if since is not None:
+            try:
+                _timestamp(since)
+            except ValueError:
+                raise ProviderError("VALIDATION_ERROR", "Invalid briefing timestamp.") from None
+        self._reads._verify_sim_identity()
+        return _briefing_projection(self.__client.get_briefing(
+            since=since, process_risk_alerts=False, skill_versions={},
+        ))
