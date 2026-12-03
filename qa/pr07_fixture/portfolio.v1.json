@@ -1,0 +1,26 @@
+{
+  "fixture_id": "fixture-portfolio-pr07-v1",
+  "source": "local_fixture",
+  "currency": "SIM",
+  "before": {
+    "account_ref": "fixture-account",
+    "balance": "10.00000001",
+    "positions": [
+      {"position_ref":"fixture-a","quantity":"4.00000000"},
+      {"position_ref":"fixture-b","quantity":"2.75000000"},
+      {"position_ref":"fixture-c","quantity":"1.05000000"}
+    ]
+  },
+  "evidence": [
+    {"receipt_ref":"fixture-cashout-part","position_ref":"fixture-a","kind":"cashout","quantity":"1.12500001","gross_sim":"0.75000001","fee_sim":"0.00000001","outcome":"observed_fill"},
+    {"receipt_ref":"fixture-win","position_ref":"fixture-b","kind":"settlement","quantity":"2.75000000","gross_sim":"2.75000000","fee_sim":"0","outcome":"won"},
+    {"receipt_ref":"fixture-cashout-full","position_ref":"fixture-c","kind":"cashout","quantity":"1.05000000","gross_sim":"0.40000000","fee_sim":"0.05000000","outcome":"observed_fill"}
+  ],
+  "after": {
+    "account_ref": "fixture-account",
+    "balance": "13.85000001",
+    "positions": [
+      {"position_ref":"fixture-a","quantity":"2.87499999"}
+    ]
+  }
+}
