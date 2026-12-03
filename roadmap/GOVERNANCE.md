@@ -1,5 +1,7 @@
 # Governance V3 · autonomia dopo l'approvazione iniziale
 
+> **Profilo operativo vincolante: [SM-DEC-0001](../MASTER_DECISIONI_DEL_PROPRIETARIO.md#sm-dec-0001--simmer-pro-e-wallet-gestito)**. Pro + wallet gestito condiviso come default progettuale, SIM attivo, LIVE e capacità wallet/Elite riservate OFF; nessuna spesa. Le fasi di collaudo e i merge di sviluppo seguono il mandato successivo registrato nella [MASTER ISSUE #2](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/2#issuecomment-7388126481). La contabilizzazione separata per agente e strategia non equivale a wallet distinti. I gate di produzione e autorizzazione esplicita non sono revocati.
+
 **Stato attuale: revisione documentale.** L'autorizzazione ordinaria scatta soltanto dopo l'approvazione iniziale di questa roadmap e non autorizza alcuna operazione finanziaria, installazione attuale o bypass di branch protection. Non serve un nuovo sì del proprietario per ogni PR o merge di routine dopo il gate iniziale.
 
 ## Ciclo obbligatorio per PR
