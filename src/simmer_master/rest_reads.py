@@ -1,0 +1,367 @@
+"""Narrow REST adapter for the four PR02 read capabilities."""
+from collections import defaultdict, deque
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from decimal import Decimal
+from email.utils import parsedate_to_datetime
+import hashlib
+import hmac
+import http.client
+import json
+import math
+import re
+import threading
+import time
+from typing import Callable, Mapping
+from urllib.parse import urlsplit
+
+import anyio
+import httpx
+
+from .policy import PROVIDER_ORIGIN, PolicyViolation, provider_url, require_read
+
+_MAX_BODY = 1024 * 1024
+_SIM_CURRENCIES = frozenset({"SIM", "$SIM"})
+_DATE_TIME = re.compile(
+    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})\Z",
+    re.ASCII,
+)
+_SDK_VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}\Z", re.ASCII)
+
+
+class ProviderError(RuntimeError):
+    """A safe, bounded failure. The upstream body is never relayed."""
+
+    def __init__(
+        self, code: str, message: str, *, status: int | None = None,
+        retry_after_ms: int | None = None,
+    ):
+        super().__init__(message)
+        self.code = code
+        self.status = status
+        self.retry_after_ms = retry_after_ms
+        self.retry_after = retry_after_ms
+
+
+@dataclass(frozen=True)
+class HttpResponse:
+    status: int
+    headers: Mapping[str, str]
+    body: bytes
+
+
+Transport = Callable[[str, str, Mapping[str, str], float], HttpResponse]
+
+
+def _provider_https(
+    method: str, url: str, headers: Mapping[str, str], timeout: float,
+    *, public_health_proxy: str | None = None,
+) -> HttpResponse:
+    """TLS to the fixed provider; optional explicit CONNECT for keyless health only."""
+    target = urlsplit(url)
+    route = require_read(method, target.path, {})
+    if f"{target.scheme}://{target.netloc}" != PROVIDER_ORIGIN or target.fragment:
+        raise PolicyViolation("Provider origin denied.")
+    # Query construction and validation take place before this transport is called.
+    if not route.authenticated and "Authorization" in headers:
+        raise PolicyViolation("Authorization on public route denied.")
+    proxy = urlsplit(public_health_proxy) if public_health_proxy and target.path == "/api/sdk/health" else None
+    if proxy and (target.query or any(k.lower() in {"authorization", "cookie"} for k in headers)):
+        raise PolicyViolation("The health proxy is restricted to public unauthenticated reads.")
+    return anyio.run(
+        _read_with_deadline, method, url, headers, timeout,
+        public_health_proxy if proxy else None, target.path == "/api/sdk/health",
+        backend="asyncio",
+    )
+
+
+async def _read_with_deadline(method, url, headers, timeout, proxy, status_only):
+    # The deadline covers connect, TLS, headers and the full bounded body.
+    # An async transport can cancel the active stream, not just abandon a
+    # synchronous reader. No ambient proxy, cookies, redirect, or retry.
+    try:
+        with anyio.fail_after(timeout):
+            async with httpx.AsyncClient(
+                proxy=proxy, trust_env=False, follow_redirects=False,
+                timeout=httpx.Timeout(timeout, connect=min(3.0, timeout)),
+            ) as client:
+                request_headers = {**headers, "Accept-Encoding": "identity"}
+                async with client.stream(method, url, headers=request_headers) as response:
+                    body = bytearray()
+                    if response.status_code == 200 and not status_only:
+                        async for chunk in response.aiter_raw():
+                            body.extend(chunk[:_MAX_BODY + 1 - len(body)])
+                            if len(body) > _MAX_BODY:
+                                break
+                    return HttpResponse(response.status_code, dict(response.headers), bytes(body))
+    except httpx.TimeoutException:
+        raise TimeoutError("Provider read deadline exceeded.") from None
+    except httpx.RequestError:
+        raise OSError("Provider transport unavailable.") from None
+
+
+def _status_error(response: HttpResponse) -> ProviderError:
+    status = response.status
+    if status in {401, 403}:
+        return ProviderError(
+            "BLOCKED_AUTHORIZATION", "Provider denied the read; check scope and entitlement.",
+            status=status,
+        )
+    if status == 429:
+        retry_after = next((
+            value for name, value in response.headers.items() if name.lower() == "retry-after"
+        ), "")
+        return ProviderError(
+            "RATE_LIMITED", "Provider read quota reached; retry only after backoff.",
+            status=status, retry_after_ms=_retry_after_ms(retry_after),
+        )
+    if 300 <= status <= 399:
+        return ProviderError("POLICY_DENIED", "Provider redirect was not followed.", status=status)
+    if status >= 500 or status == 408:
+        return ProviderError(
+            "UPSTREAM_UNAVAILABLE", "Provider is temporarily unavailable.", status=status,
+        )
+    return ProviderError(
+        "BLOCKED_PROVIDER_CONTRACT", "Unexpected HTTP status for this read.", status=status,
+    )
+
+
+def _retry_after_ms(value: str) -> int | None:
+    if re.fullmatch(r"[0-9]{1,10}", value):
+        return int(value) * 1000
+    if len(value) > 80:
+        return None
+    try:
+        retry = parsedate_to_datetime(value)
+        if retry.tzinfo is None:
+            return None
+        return max(0, math.ceil((retry - datetime.now(timezone.utc)).total_seconds() * 1000))
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def _unique_pairs(pairs: list[tuple]) -> dict:
+    obj = {}
+    for key, value in pairs:
+        if key in obj:
+            raise ValueError("Duplicate object key.")
+        obj[key] = value
+    return obj
+
+
+def _reject_json_constant(_: str) -> None:
+    raise ValueError("Not a JSON number.")
+
+
+def _json_object(response: HttpResponse) -> dict:
+    content_type = next((
+        value.split(";", 1)[0].strip().lower()
+        for name, value in response.headers.items() if name.lower() == "content-type"
+    ), "")
+    if content_type != "application/json" or len(response.body) > _MAX_BODY:
+        raise ProviderError("SCHEMA_MISMATCH", "Expected a bounded JSON provider response.")
+    try:
+        payload = json.loads(
+            response.body.decode("utf-8"), parse_float=Decimal,
+            object_pairs_hook=_unique_pairs, parse_constant=_reject_json_constant,
+        )
+    except (ValueError, RecursionError, ArithmeticError):
+        raise ProviderError("SCHEMA_MISMATCH", "Provider returned invalid JSON.") from None
+    if not isinstance(payload, dict):
+        raise ProviderError("SCHEMA_MISMATCH", "Provider response must be an object.")
+    return payload
+
+
+def _timestamp(value: str) -> str:
+    if type(value) is not str or not _DATE_TIME.fullmatch(value):
+        raise ValueError("Expected RFC 3339 timestamp with offset.")
+    datetime.fromisoformat(value.replace("Z", "+00:00"))
+    return value
+
+
+def _decimal(value: int | Decimal | None) -> str | None:
+    if value is None:
+        return value
+    if type(value) not in {int, Decimal}:
+        raise ValueError("SIM amount expected to be a JSON number.")
+    number = Decimal(value)
+    if not number.is_finite() or abs(number.adjusted()) > 90 or abs(number.as_tuple().exponent) > 90:
+        raise ValueError("SIM amount exceeds projection bounds.")
+    result = format(number, "f")
+    if len(result) > 100:
+        raise ValueError("SIM amount exceeds projection bounds.")
+    return result
+
+
+def _typed_block(schema_id: str, records: list | None = None) -> dict:
+    return {
+        "schema_id": schema_id, "records": records or [], "result": None,
+        "page": {
+            "mode": "none", "limit": 0, "offset": None,
+            "next_cursor": None, "total": None, "truncated": False,
+        },
+        "status": "available" if records else "unverified",
+    }
+
+
+class SimmerRestReads:
+    """Public probes work without a key; scoped reads require an explicit SIM pin.
+
+    Configuration is trusted operator input, not an MCP parameter. An injected
+    transport is an offline test seam and must not be used by production config.
+    """
+
+    def __init__(
+        self, api_key: str | None = None, *, authorised_sim_agent_id: str | None = None,
+        timeout: float = 10.0, transport: Transport | None = None,
+        public_health_proxy: str | None = None,
+    ):
+        if (type(timeout) not in {int, float} or not math.isfinite(timeout)
+                or not 0 < timeout <= 20):
+            raise ValueError("Timeout must be finite and at most 20 seconds.")
+        if api_key is not None and not (
+            type(api_key) is str and re.fullmatch(r"[A-Za-z0-9._~+/-]{1,512}", api_key)
+        ):
+            raise ValueError("Configured API key format is invalid.")
+        if authorised_sim_agent_id is not None and not (
+            type(authorised_sim_agent_id) is str
+            and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", authorised_sim_agent_id)
+        ):
+            raise ValueError("Configured SIM account pin is invalid.")
+        if public_health_proxy:
+            proxy = urlsplit(public_health_proxy)
+            if (proxy.scheme != "http" or not proxy.hostname or not proxy.port
+                    or proxy.username or proxy.password or proxy.path not in ("", "/")
+                    or proxy.query or proxy.fragment or transport is not None):
+                raise ValueError("Invalid explicit health CONNECT proxy.")
+        self._public_health_proxy = public_health_proxy
+        self._api_key = api_key
+        self._sim_pin = authorised_sim_agent_id
+        self._timeout = timeout
+        self._transport = _provider_https if transport is None else transport
+        self._requests = defaultdict(deque)
+        self._lock = threading.Lock()
+
+    @property
+    def fixture_mode(self) -> bool:
+        return self._transport is not _provider_https
+
+    def _budget(self, path: str, per_minute: int | None) -> None:
+        if per_minute is None:
+            return
+        with self._lock:
+            now = time.monotonic()
+            recent = self._requests[path]
+            while recent and now - recent[0] >= 60:
+                recent.popleft()
+            if len(recent) >= per_minute:
+                raise ProviderError(
+                    "RATE_LIMITED", "Local provider read budget reached.",
+                    retry_after_ms=max(1, math.ceil((recent[0] + 60 - now) * 1000)),
+                )
+            recent.append(now)
+
+    def _get(self, path: str, query: dict[str, str] | None = None) -> HttpResponse:
+        query = {} if query is None else query
+        try:
+            route = require_read("GET", path, query)
+            url = provider_url(path, query)
+        except PolicyViolation:
+            raise ProviderError("POLICY_DENIED", "Read outside the PR02 allowlist.") from None
+        headers = {"Accept": "application/json", "User-Agent": "SIMMER-MASTER/PR02"}
+        if route.authenticated:
+            if self._api_key is None or self._sim_pin is None:
+                raise ProviderError(
+                    "BLOCKED_AUTHORIZATION", "A scoped key and a SIM account pin are required.",
+                )
+            headers["Authorization"] = "Bearer " + self._api_key
+        self._budget(path, route.requests_per_minute)
+        try:
+            if self._public_health_proxy is not None and path == "/api/sdk/health":
+                response = _provider_https("GET", url, headers, self._timeout,
+                                           public_health_proxy=self._public_health_proxy)
+            else:
+                response = self._transport("GET", url, headers, self._timeout)
+        except TimeoutError:
+            raise ProviderError("TIMEOUT", "Provider read timed out.") from None
+        except PolicyViolation:
+            raise ProviderError("POLICY_DENIED", "Transport denied the read.") from None
+        except (OSError, http.client.HTTPException):
+            raise ProviderError("UPSTREAM_UNAVAILABLE", "Provider read is unavailable.") from None
+        if response.status != 200:
+            raise _status_error(response)
+        return response
+
+    def health(self) -> dict:
+        response = self._get("/api/sdk/health")
+        return {"up": True, "http_status": response.status}
+
+    def version_check(self, *, sdk_version: str = "") -> dict:
+        if type(sdk_version) is not str or (sdk_version and not _SDK_VERSION.fullmatch(sdk_version)):
+            raise ProviderError("VALIDATION_ERROR", "Invalid SDK version filter.")
+        payload = _json_object(self._get(
+            "/api/sdk/version-check", {"sdk_version": sdk_version} if sdk_version else {},
+        ))
+        status = payload.get("status")
+        if type(status) is not str or status not in {"ok", "deprecated", "blocked"}:
+            raise ProviderError("SCHEMA_MISMATCH", "Undocumented provider version status.")
+        return _typed_block("version-check.documented-1", [{
+            "record_id": "sdk-version-status",
+            "fields": [{"field_id": "status", "kind": "string", "value": status, "unit": None}],
+        }])
+
+    def _verify_sim_identity(self) -> str:
+        payload = _json_object(self._get("/api/sdk/agents/me"))
+        actual = payload.get("agent_id")
+        if (
+            type(actual) is not str or self._sim_pin is None
+            or not hmac.compare_digest(actual.encode(), self._sim_pin.encode())
+            or payload.get("real_trading_enabled") is not False
+        ):
+            raise ProviderError("SCOPE_DENIED", "Provider identity is not the scoped SIM account.")
+        return actual
+
+    def agent_identity(self, *, include: str | None = None) -> dict:
+        if include is not None:
+            raise ProviderError("POLICY_DENIED", "Expanded account fields are not enabled in PR02.")
+        actual = self._verify_sim_identity()
+        return {
+            "account_ref": "agent-sha256:" + hashlib.sha256(actual.encode()).hexdigest(),
+            "tier": "unknown", "quota_evidence_ref": None,
+        }
+
+    def briefing(self, *, since: str | None = None) -> dict:
+        if since is not None:
+            try:
+                _timestamp(since)
+            except ValueError:
+                raise ProviderError("VALIDATION_ERROR", "Invalid briefing timestamp.") from None
+        self._verify_sim_identity()
+        payload = _json_object(self._get(
+            "/api/sdk/briefing", {"since": since} if since is not None else {},
+        ))
+        try:
+            checked_at = _timestamp(payload["checked_at"])
+            if not all(isinstance(payload.get(key), dict) for key in ("venues", "performance", "opportunities")):
+                raise ValueError("Missing or invalid briefing object.")
+            sim = payload["venues"].get("sim")
+            if sim is not None:
+                if not isinstance(sim, dict) or type(sim.get("currency")) is not str or sim["currency"] not in _SIM_CURRENCIES:
+                    raise ValueError("Invalid SIM venue currency.")
+                count = sim.get("positions_count")
+                if count is not None and (type(count) is not int or count < 0):
+                    raise ValueError("Invalid SIM positions count.")
+                sim = {
+                    "balance": _decimal(sim.get("balance")),
+                    "pnl": _decimal(sim.get("pnl")),
+                    "positions_count": count,
+                    # VenueBlock does not guarantee this property.
+                    "total_exposure": None,
+                }
+        except (KeyError, ValueError, ArithmeticError):
+            raise ProviderError("SCHEMA_MISMATCH", "Provider briefing has an unsupported shape.") from None
+        return {
+            "checked_at": checked_at, "sim": sim, "performance_seen": True,
+            "opportunities": _typed_block("briefing.open-blocks.review-1"),
+            "risk": _typed_block("briefing.open-blocks.review-1"),
+        }

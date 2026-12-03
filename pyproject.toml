@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "simmer-master"
+version = "0.2.0"
+description = "SIMMER MASTER PR02 read-only MCP gateway"
+requires-python = ">=3.11"
+dependencies = ["mcp==1.29.0", "jsonschema==4.26.0", "httpx==0.28.1"]
+
+[project.scripts]
+simmer-master-mcp = "simmer_master.mcp_stdio:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+simmer_master = ["pr02_tools.json"]
