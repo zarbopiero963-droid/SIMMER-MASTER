@@ -149,3 +149,17 @@
 | Evidenze | Collaudi software ordinari sul ramo di sviluppo. SIM autentico/OPENCLAW e audit fine ciclo non equivalgono a fixture. Nessun acquisto, pagamento per superare una quota, deposito o distribuzione in produzione. |
 
 **Riferimenti provider:** [FAQ Simmer](https://docs.simmer.markets/faq) e [API overview](https://docs.simmer.markets/api/overview). La FAQ documenta Pro a 19 USD/mese con 10 agenti e cita wallet per agente nel livello Elite; non prova portata e permessi effettivi del wallet gestito per uno specifico account/venue. Separazione contabile interna ≠ segregazione dei fondi. Non trasferire al profilo iniziale dati, quote o capacità di una venue non verificata.
+
+### Verifica di compatibilità iniziale delle PR già integrate
+
+Verifica documentale e statica sul [ramo di sviluppo a PR08](https://github.com/zarbopiero963-droid/SIMMER-MASTER/tree/f2409df43247651882333a31856d48571b29b5d4); non è un collaudo con un account Pro.
+
+| PR | Riscontro | Azione prevista |
+| --- | --- | --- |
+| PR01–PR04 | Baseline e integrazioni di lettura non richiedono wallet esterni; non provano quota, permessi o capacità di un account Pro. | Conservare i controlli; aggiungere l'evidenza distinta per piano e modalità lungo le PR pertinenti e nel collaudo finale. |
+| PR05 | Il journal separa scope e idempotenza, ma **non** prenota un saldo centrale tra agenti. Uno scope locale non è un wallet separato. | Riutilizzare il journal; introdurre un ledger comune con riserva transazionale e concorrenza verificata in PR10/12/19–22. |
+| PR06 | Il percorso ordini è SIM-only e la rete di scrittura non è attivabile via CLI. Il permesso corrente di un singolo intento non è un gestore multi-agent. | Preservare il limite durante lo sviluppo; applicare prenotazione e riconciliazione centralizzate prima di ogni percorso condiviso, senza rendere obbligatorio un wallet esterno. |
+| PR07 | Portafoglio e cashout sono circoscritti a SIM; letture aggregate senza contratto di proprietà/credenziale osservato restano bloccate. | Non usare totali aggregati per attribuire fondi o P&L a singoli agenti. PR12/19–23 aggiungono attribuzione, ripartizione e riconciliazione, con scope provider espliciti. |
+| PR08 | Correct Score e Dutching sono anteprime locali senza invio. La spesa stimata non è un impegno di capitale. | Riservare il budget solo in un percorso esplicitamente autorizzato; riconciliare ogni gamba e non inferire atomicità o riuso del saldo dopo timeout. |
+
+**Conclusione:** nessun obbligo precedente di usare wallet privati/dedicati è stato rilevato nei flussi integrati. Il profilo Pro con budget condiviso gestito non è ancora implementato né certificato. Le lacune sopra rimangono condizioni di accettazione delle successive PR e del collaudo finale; non riducono le 26 PR e non cambiano la sequenza.
