@@ -1,0 +1,231 @@
+"""Exact Simmer SIM request adapter; not configured for live use by the gateway."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+from decimal import Decimal
+import hashlib
+import hmac
+import json
+import re
+
+import anyio
+import httpx
+
+from ..policy import PROVIDER_ORIGIN
+from ..rest_reads import HttpResponse, ProviderError, SimmerRestReads, _MAX_BODY, _json_object, _status_error
+from ..storage.journal import JournalDenied
+from .sim_preview import _positive_quantity
+
+_ROUTE = PROVIDER_ORIGIN + "/api/sdk/trade"
+_BASE = {"market_id", "action", "side", "venue", "dry_run", "idempotency_key"}
+
+
+def deny(code):
+    raise ProviderError(code, "SIM order was not authorized or verified.")
+
+
+class AmbiguousOrder(ProviderError):
+    def __init__(self, operation_id):
+        super().__init__("AMBIGUOUS_COMMIT","No repeat SIM write; use the local operation status.")
+        self.operation_id = operation_id
+
+
+def ref(value):
+    return "sha256:" + hashlib.sha256(value).hexdigest()
+
+
+@dataclass(frozen=True)
+class Order:
+    market: str
+    side: str
+    action: str
+    quantity: str
+    key: str
+    dry_run: bool
+
+    @classmethod
+    def parse(cls, args):
+        if type(args) is not dict or not _BASE <= args.keys():
+            deny("VALIDATION_ERROR")
+        if args["venue"] != "sim" or type(args["dry_run"]) is not bool:
+            deny("POLICY_DENIED")
+        action, side = args["action"], args["side"]
+        if action not in ("buy", "sell") or side not in ("yes", "no"):
+            deny("VALIDATION_ERROR")
+        quantity_field = "amount" if action == "buy" else "shares"
+        if set(args) != _BASE | {quantity_field}:
+            deny("VALIDATION_ERROR")
+        market, key = args["market_id"], args["idempotency_key"]
+        if (type(market) is not str or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", market)
+                or type(key) is not str or not re.fullmatch(r"[A-Za-z0-9_-]{16,128}", key)):
+            deny("VALIDATION_ERROR")
+        try:
+            qty = _positive_quantity(args[quantity_field])
+        except ValueError:
+            deny("VALIDATION_ERROR")
+        if Decimal(qty) > 500 or len(qty.partition(".")[2]) > 6:
+            deny("VALIDATION_ERROR")
+        return cls(market, side, action, qty, key, args["dry_run"])
+
+    def wire_key(self):
+        # Separate preview deduplication from an actual execution.
+        prefix = "sm-preview-" if self.dry_run else "sm-order-"
+        return prefix + hashlib.sha256(self.key.encode("ascii")).hexdigest()
+
+    def wire(self):
+        fields = {"market_id": self.market, "side": self.side, "action": self.action,
+                  "venue": "sim", "dry_run": self.dry_run, "idempotency_key": self.wire_key()}
+        name = "amount" if self.action == "buy" else "shares"
+        # Provider schema uses a JSON number. Render an exactly validated decimal
+        # rather than rounding through float or passing an upstream string.
+        return (json.dumps(fields, sort_keys=True, separators=(",", ":"), ensure_ascii=True)[:-1]
+                + ',"' + name + '":' + self.quantity + "}").encode("ascii")
+
+
+class SimPost:
+    """Fixed HTTPS endpoint, bounded response, no redirects or ambient credentials.
+
+    'transport' is a test seam; no caller-provided base URL, endpoint, or verb.
+    """
+    def __init__(self, *, timeout=10, transport=None):
+        if type(timeout) not in (int,float) or not 0 < timeout <= 20:
+            raise ValueError("Invalid SIM order timeout")
+        self.timeout, self.transport = timeout, transport
+
+    def send(self, order, key):
+        if type(order) is not Order or not re.fullmatch(r"[A-Za-z0-9._~+/-]{1,512}", key):
+            deny("BLOCKED_AUTHORIZATION")
+        quantity = {"amount" if order.action == "buy" else "shares": order.quantity}
+        if order != Order.parse(dict(market_id=order.market, side=order.side, action=order.action,
+                            idempotency_key=order.key, dry_run=order.dry_run, venue="sim", **quantity)):
+            deny("VALIDATION_ERROR")
+        return anyio.run(self._post, order.wire(), key)
+
+    async def _post(self, wire, key):
+        try:
+            with anyio.fail_after(self.timeout):
+                async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
+                      timeout=httpx.Timeout(self.timeout, connect=min(3.0,self.timeout)),
+                      transport=self.transport) as client:
+                    async with client.stream("POST", _ROUTE, content=wire, headers={
+                            "Authorization": "Bearer " + key, "Content-Type": "application/json",
+                            "Accept": "application/json", "Accept-Encoding": "identity"}) as response:
+                        data = bytearray()
+                        if response.status_code == 200:
+                            if response.headers.get("content-encoding", "identity").lower() != "identity":
+                                deny("BLOCKED_PROVIDER_CONTRACT")
+                            async for chunk in response.aiter_bytes(chunk_size=4096):
+                                data.extend(chunk)
+                                if len(data) > _MAX_BODY:
+                                    break
+                        return HttpResponse(response.status_code, dict(response.headers), bytes(data))
+        except (TimeoutError, httpx.TimeoutException):
+            deny("TIMEOUT")
+        except httpx.RequestError:
+            deny("UPSTREAM_UNAVAILABLE")
+
+
+def _number(value, *, min_value=Decimal(0), max_value=Decimal(1_000_000)):
+    if type(value) not in (int, Decimal):
+        deny("BLOCKED_PROVIDER_CONTRACT")
+    n = Decimal(value)
+    if not n.is_finite() or not min_value <= n <= max_value or abs(n.as_tuple().exponent) > 18:
+        deny("BLOCKED_PROVIDER_CONTRACT")
+    s = format(n, "f")
+    return s.rstrip("0").rstrip(".") if "." in s else s
+
+
+def project(response, request):
+    if response.status != 200:
+        raise _status_error(response)
+    row = _json_object(response)
+    # SDK defaults missing identity fields from the caller. Never assume that
+    # fallback proves the provider acknowledged this exact SIM operation.
+    if (row.get("success") is not True or row.get("market_id") != request.market
+            or row.get("side") != request.side or row.get("venue") != "sim"
+            or row.get("action") != request.action):
+        deny("BLOCKED_PROVIDER_CONTRACT")
+    if request.dry_run:
+        if row.get("dry_run") is not True or row.get("trade_id") is not None:
+            deny("BLOCKED_PROVIDER_CONTRACT")
+        return None, None, None
+    trade_id = row.get("trade_id")
+    if (row.get("dry_run") is not False or type(trade_id) is not str
+            or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", trade_id)):
+        deny("BLOCKED_PROVIDER_CONTRACT")
+    field = "shares_bought" if request.action == "buy" else "shares_sold"
+    quantity = _number(row.get(field), min_value=Decimal("0.000000000000000001"))
+    # Do not call post-trade market price an execution price.
+    _number(row.get("new_price"), max_value=Decimal(1))
+    full = row.get("fill_status") == "filled"
+    if request.action == "sell":
+        full = full and Decimal(quantity) == Decimal(request.quantity)
+    else:
+        spend = Decimal(_number(row.get("cost"), max_value=Decimal(request.quantity)))
+        full = full and spend > 0
+    return trade_id, quantity if full else None, None
+
+
+class SimOrders:
+    """Application boundary. No network adapter is constructed by CLI config.
+
+    'attest' is a separately scoped read-only observer. Its optional returned
+    digest must attest corroborating SIM trade/ledger evidence, not the POST.
+    """
+    def __init__(self, *, journal, pin, api_key, identity, permit, post, attest=None):
+        self.journal, self.pin, self.api_key = journal, pin, api_key
+        self.identity, self.permit, self.post, self.attest = identity, permit, post, attest
+
+    def call(self, **args):
+        request = Order.parse(args)
+        if not (type(self.pin) is str and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", self.pin)
+                and type(self.api_key) is str and re.fullmatch(r"[A-Za-z0-9._~+/-]{1,512}", self.api_key)
+                and type(self.post) is SimPost and request == self.permit):
+            deny("BLOCKED_AUTHORIZATION")
+        if self.post.transport is None:
+            # Use the same credential for read proof and POST. An injected
+            # identity callback can only qualify the mock-transport lane.
+            SimmerRestReads(api_key=self.api_key, authorised_sim_agent_id=self.pin)._verify_sim_identity()
+        else:
+            account = self.identity()
+            if (type(account) is not dict or type(account.get("agent_id")) is not str
+                    or not hmac.compare_digest(account["agent_id"].encode(), self.pin.encode())
+                    or account.get("real_trading_enabled") is not False):
+                deny("SCOPE_DENIED")
+        if request.dry_run:
+            response = self.post.send(request, self.api_key)
+            project(response, request)
+            return self._result(request, "preview", None, None, None, None, False)
+        intent = hashlib.sha256(request.wire()).hexdigest()
+        try:
+            op = self.journal.prepare(request.key, intent, venue="sim")
+        except JournalDenied:
+            deny("IDEMPOTENCY_CONFLICT")
+        if not self.journal.claim_sim_attempt(op, intent):
+            raise AmbiguousOrder(op) from None
+        try:
+            response = self.post.send(request, self.api_key)
+            trade_id, quantity, price = project(response, request)
+        except Exception:
+            # Even a timeout, response drift or HTTP error ends this write
+            # attempt. Never propagate an indication that automatic retry is safe.
+            raise AmbiguousOrder(op) from None
+        receipt = ref(("simmer-sim-trade:" + trade_id).encode("ascii"))
+        try:
+            proof = self.attest(request, trade_id) if self.attest else None
+            if quantity is not None and type(proof) is str and re.fullmatch(r"[0-9a-f]{64}", proof):
+                self.journal.reconcile(op, verdict="CONFIRMED", observation_hash=proof)
+                return self._result(request, "filled", op, receipt, quantity, price, True)
+        except Exception:
+            pass  # The journal retains the ambiguous state. No compensation.
+        return self._result(request, "submitted", op, receipt, None, None, False)
+
+    @staticmethod
+    def _result(req, state, op, receipt, quantity, price, confirmed):
+        return {
+            "state": state, "currency": "SIM", "request_key": req.key, "receipt_ref": receipt,
+            "reconciliation": "not_applicable" if req.dry_run else "confirmed" if confirmed else "pending",
+            "legs": [{"leg_ref": op or "sim-preview", "state": state, "receipt_ref": receipt,
+                      "filled_shares": quantity, "fill_price": price}],
+            "atomicity": "not_asserted",
+        }

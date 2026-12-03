@@ -143,6 +143,21 @@ class Journal:
         """Persist before a potentially ambiguous action. This is not a dispatch permit."""
         self._append(op, 1, "AMBIGUOUS", attempt_hash)
 
+    def claim_sim_attempt(self, op, attempt_hash):
+        """Atomically consume the single attempt before any transport call."""
+        match(OP, op)
+        match(HEX, attempt_hash)
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            rows = self._events(conn, op)
+            if not rows:
+                raise JournalDenied("Operation is outside the configured journal")
+            if len(rows) != 1:
+                return False
+            conn.execute("INSERT INTO operation_events VALUES(?,1,'AMBIGUOUS',?)",
+                         (op, attempt_hash))
+        return True
+
     def reconcile(self, op, *, verdict, observation_hash):
         """Commit a caller-verified read observation, never replay the action."""
         if verdict not in ("CONFIRMED", "REJECTED"):
