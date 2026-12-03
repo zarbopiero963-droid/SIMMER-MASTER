@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 import anyio
 import httpx
 
-from .policy import PROVIDER_ORIGIN, PolicyViolation, provider_url, require_read
+from .policy import PROVIDER_ORIGIN, PolicyViolation, budget_key, provider_url, require_read
 
 _MAX_BODY = 1024 * 1024
 _SIM_CURRENCIES = frozenset({"SIM", "$SIM"})
@@ -55,11 +55,11 @@ Transport = Callable[[str, str, Mapping[str, str], float], HttpResponse]
 
 def _provider_https(
     method: str, url: str, headers: Mapping[str, str], timeout: float,
-    *, public_health_proxy: str | None = None,
+    *, public_health_proxy: str | None = None, catalog=False,
 ) -> HttpResponse:
     """TLS to the fixed provider; optional explicit CONNECT for keyless health only."""
     target = urlsplit(url)
-    route = require_read(method, target.path, {})
+    route = require_read(method, target.path, {}, catalog=catalog)
     if f"{target.scheme}://{target.netloc}" != PROVIDER_ORIGIN or target.fragment:
         raise PolicyViolation("Provider origin denied.")
     # Query construction and validation take place before this transport is called.
@@ -214,7 +214,7 @@ class SimmerRestReads:
     def __init__(
         self, api_key: str | None = None, *, authorised_sim_agent_id: str | None = None,
         timeout: float = 10.0, transport: Transport | None = None,
-        public_health_proxy: str | None = None,
+        public_health_proxy: str | None = None, catalog_enabled: bool = False,
     ):
         if (type(timeout) not in {int, float} or not math.isfinite(timeout)
                 or not 0 < timeout <= 20):
@@ -238,6 +238,7 @@ class SimmerRestReads:
         self._api_key = api_key
         self._sim_pin = authorised_sim_agent_id
         self._timeout = timeout
+        self.catalog_enabled = catalog_enabled is True
         self._transport = _provider_https if transport is None else transport
         self._requests = defaultdict(deque)
         self._lock = threading.Lock()
@@ -264,8 +265,8 @@ class SimmerRestReads:
     def _get(self, path: str, query: dict[str, str] | None = None) -> HttpResponse:
         query = {} if query is None else query
         try:
-            route = require_read("GET", path, query)
-            url = provider_url(path, query)
+            route = require_read("GET", path, query, catalog=self.catalog_enabled)
+            url = provider_url(path, query, catalog=self.catalog_enabled)
         except PolicyViolation:
             raise ProviderError("POLICY_DENIED", "Read outside the PR02 allowlist.") from None
         headers = {"Accept": "application/json", "User-Agent": "SIMMER-MASTER/PR02"}
@@ -275,11 +276,13 @@ class SimmerRestReads:
                     "BLOCKED_AUTHORIZATION", "A scoped key and a SIM account pin are required.",
                 )
             headers["Authorization"] = "Bearer " + self._api_key
-        self._budget(path, route.requests_per_minute)
+        self._budget(budget_key(path, catalog=self.catalog_enabled), route.requests_per_minute)
         try:
             if self._public_health_proxy is not None and path == "/api/sdk/health":
                 response = _provider_https("GET", url, headers, self._timeout,
                                            public_health_proxy=self._public_health_proxy)
+            elif self.catalog_enabled and not self.fixture_mode:
+                response = _provider_https("GET", url, headers, self._timeout, catalog=True)
             else:
                 response = self._transport("GET", url, headers, self._timeout)
         except TimeoutError:

@@ -28,17 +28,57 @@ PR02_TOOLS = frozenset({
 })
 
 
-def require_read(method: str, path: str, query: dict[str, str]) -> ReadRoute:
+def require_read(method: str, path: str, query: dict[str, str], *, catalog=False) -> ReadRoute:
     """Authorize exact routes only, with no user-selectable host or verb."""
-    if method not in {"GET", "HEAD"} or path not in _READ_ROUTES:
-        raise PolicyViolation("Route or method is outside the PR02 allowlist.")
-    route = _READ_ROUTES[path]
+    if method not in {"GET", "HEAD"}:
+        raise PolicyViolation("Method outside the read-only allowlist.")
+    if path in _READ_ROUTES:
+        route = _READ_ROUTES[path]
+    elif catalog and method == "GET":
+        route = _catalog_route(path)[0]
+    else:
+        raise PolicyViolation("Route outside the read-only allowlist.")
     if not set(query) <= route.query or any(type(v) is not str for v in query.values()):
         raise PolicyViolation("Query is outside the PR02 allowlist.")
     return route
 
 
-def provider_url(path: str, query: dict[str, str]) -> str:
+def provider_url(path: str, query: dict[str, str], *, catalog=False) -> str:
     """Construct a single fixed-origin GET target from bounded parameters."""
-    require_read("GET", path, query)
+    require_read("GET", path, query, catalog=catalog)
     return PROVIDER_ORIGIN + path + ("?" + urlencode(query) if query else "")
+
+
+def _catalog_route(path):
+    # The catalog policy is a runtime allowlist, not the documentary inventory.
+    import re
+    book = frozenset({"limit"})
+    public = {
+        "/api/leaderboard/all": ReadRoute(False, book, 10),
+        "/api/leaderboard/sdk-agents": ReadRoute(False, book, 10),
+        "/api/leaderboard/kalshi": ReadRoute(False, book | {"trader_type"}, 10),
+        "/api/leaderboard/polymarket": ReadRoute(False, book | {"trader_type"}, 10),
+    }
+    listed = {
+        "/api/sdk/markets": "status import_source venue q ids tags limit offset include_analytics_only sort max_hours_to_resolution include tradeable_only",
+        "/api/sdk/fast-markets": "asset window venue limit sort market_status",
+        "/api/sdk/markets/opportunities": "venue limit min_divergence",
+        "/api/sdk/markets/check": "url condition_id ticker",
+        "/api/sdk/markets/importable": "min_volume limit category venue q",
+    }
+    if path in public:
+        return public[path], "pr04-public"
+    if path in listed:
+        return ReadRoute(True, frozenset(listed[path].split()), 20), "pr04-markets"
+    m = re.fullmatch(r"/api/sdk/markets/([A-Za-z0-9_-]{1,128})(?:/(history|executable-price))?", path)
+    if m and m[1] not in {"check", "opportunities", "importable", "import", "order", "orders", "trade"}:
+        if m[2] == "history":
+            return ReadRoute(True, frozenset({"hours", "interval"}), 15), "pr04-history"
+        if m[2] == "executable-price":
+            return ReadRoute(True, frozenset({"side", "action", "apply_buffer"}), 20), "pr04-markets"
+        return ReadRoute(True, frozenset(), 20), "pr04-markets"
+    raise PolicyViolation("Route outside the catalog allowlist.")
+
+
+def budget_key(path: str, *, catalog=False) -> str:
+    return _catalog_route(path)[1] if catalog and path not in _READ_ROUTES else path

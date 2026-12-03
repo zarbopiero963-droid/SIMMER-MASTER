@@ -16,6 +16,7 @@ from mcp import types
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
+from .catalog import CATALOG_DISPATCH, CatalogReads
 from .rest_reads import ProviderError, SimmerRestReads
 
 DISPATCH = {
@@ -32,8 +33,8 @@ ERRORS = {
     "RATE_LIMITED": "Provider or local read quota is exhausted.",
     "TIMEOUT": "The read timed out.",
     "UPSTREAM_UNAVAILABLE": "The provider is unavailable.",
-    "POLICY_DENIED": "This operation is not enabled in PR02.",
-    "SCOPE_DENIED": "The requested scope is outside PR02.",
+    "POLICY_DENIED": "This operation is not enabled in the configured read scope.",
+    "SCOPE_DENIED": "The requested scope is outside the configured read scope.",
     "SCHEMA_MISMATCH": "The provider projection did not match the frozen contract.",
 }
 
@@ -79,14 +80,20 @@ class EvidenceStore:
         return "sha256:" + digest
 
 
-def build_server(reads, *, evidence=None):
+def build_server(reads, *, evidence=None, catalog=None):
     authentic = isinstance(reads, SimmerRestReads) and not reads.fixture_mode
     if authentic and evidence is None:
         raise ValueError("Authentic reads require a locally resolvable evidence store")
     raw = json.loads(files("simmer_master").joinpath("pr02_tools.json").read_text(encoding="utf-8"))
+    dispatch = dict(DISPATCH)
+    if catalog is not None:
+        if not isinstance(catalog, CatalogReads) or catalog.client is not reads:
+            raise ValueError("Catalog must use the same scoped read transport")
+        raw += json.loads(files("simmer_master").joinpath("pr04_tools.json").read_text(encoding="utf-8"))
+        dispatch.update(CATALOG_DISPATCH)
     contracts = {item["name"]: item for item in raw}
-    if set(contracts) != set(DISPATCH) or len(raw) != len(DISPATCH):
-        raise ValueError("PR02 allowlist mismatch")
+    if set(contracts) != set(dispatch) or len(raw) != len(dispatch):
+        raise ValueError("Runtime allowlist mismatch")
     validators = {}
     for name, tool in contracts.items():
         for key in ("inputSchema", "outputSchema"):
@@ -109,7 +116,7 @@ def build_server(reads, *, evidence=None):
                 details["retry_after_ms"] = retry
             return {"status": "error", "request_id": request_id, "error": details}
 
-        if name not in DISPATCH:
+        if name not in dispatch:
             result = error("POLICY_DENIED")
         elif not validators[name, "inputSchema"].is_valid(arguments):
             result = error("VALIDATION_ERROR")
@@ -117,8 +124,9 @@ def build_server(reads, *, evidence=None):
             try:
                 # Exceptions and validation errors must not include raw args,
                 # credentials, or upstream body (including through SDK errors).
-                data = await anyio.to_thread.run_sync(lambda: getattr(reads, DISPATCH[name])(**arguments))
-                complete = name not in {"sm_briefing", "sm_get_version_check"} and (
+                handler = catalog if name in CATALOG_DISPATCH else reads
+                data = await anyio.to_thread.run_sync(lambda: getattr(handler, dispatch[name])(**arguments))
+                complete = name not in CATALOG_DISPATCH and name not in {"sm_briefing", "sm_get_version_check"} and (
                     name != "sm_agent_status" or data.get("tier") != "unknown"
                 )
                 result = {
@@ -127,7 +135,7 @@ def build_server(reads, *, evidence=None):
                     "source": "local_fixture",
                     "data": data,
                     "complete": complete,
-                    "warnings": [] if complete else ["Some upstream fields are not verified or not exposed in PR02."],
+                    "warnings": [] if complete else ["Some upstream fields or completeness claims are not verified or exposed."],
                     "provenance": "fixture",
                     "schema_revision": "v3.1",
                 }
@@ -167,13 +175,16 @@ def main():
     parser.add_argument("--build-sha", required=True)
     args = parser.parse_args()
     evidence = EvidenceStore(args.evidence_dir, args.build_sha)
+    catalog_enabled = os.environ.get("SIMMER_MASTER_ENABLE_CATALOG") == "1"
     reads = SimmerRestReads(
+        catalog_enabled=catalog_enabled,
         public_health_proxy=os.environ.get("SIMMER_MASTER_PUBLIC_HEALTH_PROXY") or None,
         api_key=os.environ.get("SIMMER_MASTER_READ_API_KEY") or None,
         authorised_sim_agent_id=os.environ.get("SIMMER_MASTER_READ_AGENT_ID") or None,
     )
     try:
-        anyio.run(serve, build_server(reads, evidence=evidence))
+        anyio.run(serve, build_server(reads, evidence=evidence,
+                                  catalog=CatalogReads(reads) if catalog_enabled else None))
     finally:
         close = getattr(reads, "close", None)
         if close:
