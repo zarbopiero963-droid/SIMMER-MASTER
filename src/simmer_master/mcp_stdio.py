@@ -18,7 +18,9 @@ from mcp.server.stdio import stdio_server
 
 from .catalog import CATALOG_DISPATCH, CatalogReads
 from .rest_reads import ProviderError, SimmerRestReads
-from .storage.journal import Journal
+from .storage.journal import Journal, OP
+from .execution.sim_order import AmbiguousOrder, SimOrders
+from .execution.sim_preview import PreviewRejected, preview_fixture_order
 
 DISPATCH = {
     "sm_get_health": "health",
@@ -36,6 +38,8 @@ ERRORS = {
     "UPSTREAM_UNAVAILABLE": "The provider is unavailable.",
     "POLICY_DENIED": "This operation is not enabled in the configured read scope.",
     "SCOPE_DENIED": "The requested scope is outside the configured read scope.",
+    "AMBIGUOUS_COMMIT": "A SIM write attempt cannot be repeated. Check the local operation status.",
+    "IDEMPOTENCY_CONFLICT": "The key is bound to another SIM instruction.",
     "SCHEMA_MISMATCH": "The provider projection did not match the frozen contract.",
 }
 
@@ -82,6 +86,7 @@ class EvidenceStore:
 
 
 STATUS_TOOL = "sm_operation_status"
+SIM_TOOL = "sm_sim_order"
 
 
 def local_status(journal, operation_id):
@@ -95,7 +100,7 @@ def local_status(journal, operation_id):
                      "total": 1, "truncated": False}, "status": "available"}
 
 
-def build_server(reads, *, evidence=None, catalog=None, journal=None):
+def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders=None, sim_fixture=False):
     authentic = isinstance(reads, SimmerRestReads) and not reads.fixture_mode
     if authentic and evidence is None:
         raise ValueError("Authentic reads require a locally resolvable evidence store")
@@ -111,6 +116,14 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None):
             raise ValueError("An exact scoped journal is required")
         raw += json.loads(files("simmer_master").joinpath("pr05_tools.json").read_text(encoding="utf-8"))
         dispatch[STATUS_TOOL] = "operation_status"
+    if sim_fixture and sim_orders is not None:
+        raise ValueError("SIM fixture and provider lanes cannot coexist")
+    if sim_orders is not None and (type(sim_orders) is not SimOrders or evidence is None
+                                  or sim_orders.journal is not journal):
+        raise ValueError("SIM order adapter requires the same scoped journal and evidence")
+    if sim_fixture or sim_orders is not None:
+        raw += json.loads(files("simmer_master").joinpath("pr06_tools.json").read_text(encoding="utf-8"))
+        dispatch[SIM_TOOL] = "sim_order"
     contracts = {item["name"]: item for item in raw}
     if set(contracts) != set(dispatch) or len(raw) != len(dispatch):
         raise ValueError("Runtime allowlist mismatch")
@@ -123,7 +136,8 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None):
 
     @server.list_tools()
     async def list_tools():
-        return [types.Tool(**tool, annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False))
+        return [types.Tool(**tool, annotations=types.ToolAnnotations(readOnlyHint=tool["name"] != SIM_TOOL or sim_fixture,
+                                                               destructiveHint=tool["name"] == SIM_TOOL and not sim_fixture))
                 for tool in contracts.values()]
 
     @server.call_tool(validate_input=False)
@@ -140,6 +154,36 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None):
             result = error("POLICY_DENIED")
         elif not validators[name, "inputSchema"].is_valid(arguments):
             result = error("VALIDATION_ERROR")
+        elif name == SIM_TOOL:
+            try:
+                if sim_fixture:
+                    result = preview_fixture_order(arguments, fixture_scope="fixture-mcp")
+                else:
+                    data = await anyio.to_thread.run_sync(lambda: sim_orders.call(**arguments))
+                    complete = data["state"] == "filled"
+                    status = "preview" if data["state"] == "preview" else "ok" if complete else "pending"
+                    # Injected HTTP transports are fixtures even when they exercise
+                    # the exact provider wire mapping.
+                    is_fixture = sim_orders.post.transport is not None
+                    result = {
+                        "status": status, "request_id": request_id, "data": data,
+                        "source": "local_fixture" if is_fixture else "simmer_rest",
+                        "provenance": "fixture" if is_fixture else "provider",
+                        "complete": complete,
+                        "warnings": [] if complete else ["No independently reconciled fill is asserted."],
+                        "schema_revision": "v3.1",
+                    }
+                    if not is_fixture:
+                        result["evidence_ref"] = evidence.record(name, request_id, data, complete)
+            except AmbiguousOrder as exc:
+                result = error("AMBIGUOUS_COMMIT")
+                if type(exc.operation_id) is str and OP.fullmatch(exc.operation_id):
+                    result["error"]["message"] += " Operation: " + exc.operation_id
+            except (ProviderError, PreviewRejected) as exc:
+                result = error(exc.code if exc.code in ERRORS else "UPSTREAM_UNAVAILABLE",
+                               getattr(exc, "retry_after_ms", None))
+            except Exception:
+                result = error("UPSTREAM_UNAVAILABLE")
         else:
             try:
                 # Exceptions and validation errors must not include raw args,
@@ -203,6 +247,7 @@ def main():
     parser.add_argument("--build-sha", required=True)
     parser.add_argument("--journal-dir", type=Path)
     parser.add_argument("--journal-scope")
+    parser.add_argument("--sim-order-fixture", action="store_true")
     args = parser.parse_args()
     if (args.journal_dir is None) != (args.journal_scope is None):
         parser.error("--journal-dir and --journal-scope must be specified together")
@@ -217,7 +262,8 @@ def main():
     )
     try:
         anyio.run(serve, build_server(reads, evidence=evidence,
-                                  catalog=CatalogReads(reads) if catalog_enabled else None, journal=journal))
+                                  catalog=CatalogReads(reads) if catalog_enabled else None,
+                                  journal=journal, sim_fixture=args.sim_order_fixture))
     finally:
         close = getattr(reads, "close", None)
         if close:

@@ -1,0 +1,7 @@
+id,roadmap_pr,tool,implementation,external_certification
+REST-POST/api/sdk/trade,PR06,sm_sim_order,GUARDED_ADAPTER_NOT_ENABLED,DEFERRED
+MCP-simmer_trade,PR06,sm_sim_order,STDIO_FIXTURE_AND_GUARDED_ADAPTER,DEFERRED
+SDK-simmer_sdk/client.py:SimmerClient.trade,PR06,sm_sim_order,SOURCE_MAPPING_NO_UNSAFE_SDK_FALLBACK,DEFERRED
+SDK-simmer_sdk/client.py:SimmerClient.ensure_can_trade,PR06,sm_sim_order,SCOPED_IDENTITY_AND_EXPLICIT_PERMIT,DEFERRED
+SIM-STAKE,PR06,sm_sim_order,EXACT_DECIMAL_SIM_CAP,DEFERRED
+SIM-CLOB-FAK-FOK-GTC-GTD,PR06,sm_sim_order,NOT_EXPOSED_PR09_OWNS_TIF,DEFERRED
