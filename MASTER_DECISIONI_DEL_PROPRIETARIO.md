@@ -163,3 +163,27 @@ Verifica documentale e statica sul [ramo di sviluppo a PR08](https://github.com/
 | PR08 | Correct Score e Dutching sono anteprime locali senza invio. La spesa stimata non è un impegno di capitale. | Riservare il budget solo in un percorso esplicitamente autorizzato; riconciliare ogni gamba e non inferire atomicità o riuso del saldo dopo timeout. |
 
 **Conclusione:** nessun obbligo precedente di usare wallet privati/dedicati è stato rilevato nei flussi integrati. Il profilo Pro con budget condiviso gestito non è ancora implementato né certificato. Le lacune sopra rimangono condizioni di accettazione delle successive PR e del collaudo finale; non riducono le 26 PR e non cambiano la sequenza.
+
+## Registro delle decisioni operative precedenti
+
+Le autorizzazioni originali sono messaggi diretti del proprietario Piero Zarbo nella conversazione di progetto ChatGPT del 3 dicembre 2026 (UTC+01:00). Sotto sono identificati i messaggi con titolo e citazione; non si pubblicano link a conversazioni private, identificativi interni o dati di account. I riferimenti GitHub sono riscontri pubblici, non un sostituto dell'autorizzazione originale.
+
+### SM-DEC-0002 · Identità GitHub noreply obbligatoria
+
+**SUPERSEDED da SM-DEC-0003.** Origine: messaggi del proprietario «SIMMER MASTER — CHIUSURA V3.1», punto 3, e «Prosegui autonomamente con lo sviluppo di SIMMER MASTER», che chiede di preservare l’identità noreply. L'obbligo riguardava i nuovi commit e non autorizzava riscritture. Era annotato nel corpo storico della [MASTER ISSUE #2](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/2).
+
+### SM-DEC-0003 · Revoca del vincolo noreply
+
+**ACTIVE.** Origine: «SIMMER MASTER — SEMPLIFICAZIONE OPERATIVA DEFINITIVA»: «Revoco il requisito obbligatorio dell'identità GitHub noreply.» Si può pubblicare tramite il connettore GitHub autorizzato. La revoca non autorizza a esporre email personali, chiavi o credenziali, né a riscrivere la cronologia.
+
+### SM-DEC-0004 · Sviluppo autonomo sequenziale
+
+**ACTIVE.** Origine: «SIMMER MASTER — SVILUPPO SEQUENZIALE AUTONOMO»: «Da questo momento lavora su una sola PR alla volta, rispettando l'ordine e le dipendenze della roadmap V3.1.» L’avvio dello sviluppo era stato autorizzato nel precedente messaggio «SIMMER MASTER — AVVIO SVILUPPO», a partire da PR02. Il parallelismo delle ondate resta storico e non operativo. Nessuna conferma ordinaria tra PR; mantenere staging ed evidenze, non aprire PR di sviluppo parallele. I collaudi esterni per PR del mandato sequenziale sono superati limitatamente da SM-DEC-0005.
+
+### SM-DEC-0005 · Integrazione di sviluppo e certificazione esterna finale
+
+**ACTIVE.** Origine: «SIMMER MASTER — NUOVO MANDATO OPERATIVO DEFINITIVO»: «Revoco il precedente obbligo di attendere Atlas, l'audit indipendente e la certificazione esterna prima di avanzare con ogni singola PR.» Le PR PR02–PR26 si integrano soltanto su `develop/simmer-v31` con i necessari controlli software e CI verdi per lo SHA. Il collaudo con OpenClaw/Atlas, l’audit indipendente e la certificazione esterna integrale sono **DEFERRED** fino a PR26; nessuna fixture vale come prova autentica. Produzione e LIVE restano disabilitati; nessuna spesa. [Attuazione iniziale su GitHub](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/2#issuecomment-7388126481).
+
+### SM-DEC-0006 · MASTER ISSUE come stato operativo corrente
+
+**ACTIVE.** Origine: «SIMMER MASTER — ALLINEAMENTO MASTER ISSUE», punti 1–12. La [MASTER ISSUE #2](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/2) espone in testa il mandato vigente, i collegamenti alla baseline V3.1 congelata e una checklist delle 26 schede con stato distinto per sviluppo, integrazione e certificazione. Aggiornare dopo ogni merge verificato; conservare i mandati superati come storico. Nessuna riduzione della roadmap, nessuna pausa e nessun cambio al profilo SM-DEC-0001.
