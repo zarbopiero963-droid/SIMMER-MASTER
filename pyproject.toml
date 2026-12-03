@@ -16,5 +16,5 @@ simmer-master-mcp = "simmer_master.mcp_stdio:main"
 where = ["src"]
 
 [tool.setuptools.package-data]
-simmer_master = ["pr02_tools.json", "pr04_tools.json", "pr05_tools.json", "pr06_tools.json", "pr07_tools.json", "pr08_tools.json"]
+simmer_master = ["pr02_tools.json", "pr04_tools.json", "pr05_tools.json", "pr06_tools.json", "pr07_tools.json", "pr08_tools.json", "pr09_tools.json"]
 "simmer_master.storage" = ["migrations/*.sql"]

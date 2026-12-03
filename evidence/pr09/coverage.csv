@@ -1,0 +1,12 @@
+id,roadmap_pr,tool,development_state,external_certification
+REST-POST/api/sdk/trades/batch,PR09,sm_sim_batch,FIXTURE_WITH_PROVIDER_SCOPE_GATE,DEFERRED
+REST-GET/api/sdk/orders/open,PR09,sm_get_orders_open,FIXTURE_WITH_PROVIDER_SCOPE_GATE,DEFERRED
+REST-DELETE/api/sdk/orders/{order_id},PR09,sm_delete_orders_order_id,FIXTURE_WITH_PROVIDER_SCOPE_GATE,DEFERRED
+REST-DELETE/api/sdk/markets/{market_id}/orders,PR09,sm_delete_markets_market_id_orders,NON_EXECUTABLE,DEFERRED
+REST-DELETE/api/sdk/orders,PR09,sm_delete_orders,NON_EXECUTABLE,DEFERRED
+MCP-simmer_cancel_order,PR09,sm_delete_orders_order_id,FIXTURE_WITH_PROVIDER_SCOPE_GATE,DEFERRED
+SDK-simmer_sdk/client.py:SimmerClient.get_open_orders,PR09,sm_get_orders_open,FIXTURE_WITH_PROVIDER_SCOPE_GATE,DEFERRED
+SDK-simmer_sdk/client.py:SimmerClient.cancel_order,PR09,sm_delete_orders_order_id,FIXTURE_WITH_PROVIDER_SCOPE_GATE,DEFERRED
+SDK-simmer_sdk/client.py:SimmerClient.cancel_market_orders,PR09,sm_delete_markets_market_id_orders,NON_EXECUTABLE,DEFERRED
+SDK-simmer_sdk/client.py:SimmerClient.cancel_all_orders,PR09,sm_delete_orders,NON_EXECUTABLE,DEFERRED
+BATCH-PARALLEL-ATOMIC,PR09,sm_sim_batch,FIXTURE_WITH_PROVIDER_SCOPE_GATE,DEFERRED

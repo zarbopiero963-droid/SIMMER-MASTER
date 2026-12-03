@@ -1,0 +1,86 @@
+"""Exact SIM batch mapping and local preview/recovery. No HTTP dispatcher."""
+import json
+import re
+
+from .orders import _KEY, fail, fingerprint, ident, preview_result
+from .sim_order import Order
+from ..storage.journal import JournalDenied
+
+
+def batch_plan(trades,*,venue,dry_run,idempotency_key):
+    if venue!="sim" or type(dry_run) is not bool:
+        fail("POLICY_DENIED")
+    ident(idempotency_key,_KEY)
+    if type(trades) is not list or not 1<=len(trades)<=20:
+        fail("VALIDATION_ERROR")
+    legs=[]
+    markets=set()
+    for i,raw in enumerate(trades):
+        if type(raw) is not dict or set(raw)-{"market_id","action","side","amount","shares"}:
+            fail("VALIDATION_ERROR")
+        leg_key="batch-leg-"+fingerprint([idempotency_key,i])[:48]
+        order=Order.parse(dict(raw,venue="sim",dry_run=dry_run,idempotency_key=leg_key))
+        if order.market in markets:
+            # No documented upstream opaque per-leg correlation identifier.
+            fail("BLOCKED_PROVIDER_CONTRACT")
+        markets.add(order.market)
+        legs.append((leg_key,order))
+    return legs
+
+
+def batch_wire(legs,*,dry_run):
+    if type(dry_run) is not bool or not legs or len(legs)>20:
+        fail("VALIDATION_ERROR")
+    rows=[]
+    for _,order in legs:
+        if type(order) is not Order or order.dry_run is not dry_run:
+            fail("VALIDATION_ERROR")
+        size={"amount" if order.action=="buy" else "shares":order.quantity}
+        if order != Order.parse(dict(market_id=order.market,action=order.action,side=order.side,
+                                     venue="sim",dry_run=dry_run,idempotency_key=order.key,**size)):
+            fail("VALIDATION_ERROR")
+        row=json.dumps({"market_id":order.market,"action":order.action,"side":order.side},
+                       separators=(",",":"))[:-1]
+        rows.append(row+',"'+next(iter(size))+'":'+order.quantity+'}')
+    tag="true" if dry_run else "false"
+    return ('{"venue":"sim","dry_run":'+tag+',"atomic":false,"trades":['+','.join(rows)+']}').encode()
+
+
+def reconcile_simulated(legs,rows):
+    """Match only explicit unique fixture rows. Acknowledgements aren't fills."""
+    if type(rows) is not list or len(rows)>len(legs):
+        fail("BLOCKED_PROVIDER_CONTRACT")
+    allowed={o.market:(leg,o) for leg,o in legs}
+    by_market={}
+    seen=set()
+    for r in rows:
+        if type(r) is not dict or r.get("venue")!="sim" or r.get("market_id") not in allowed:
+            fail("BLOCKED_PROVIDER_CONTRACT")
+        market=r["market_id"]
+        _,o=allowed[market]
+        if market in by_market or r.get("action")!=o.action or r.get("side")!=o.side:
+            fail("BLOCKED_PROVIDER_CONTRACT")
+        state=r.get("state")
+        if state not in ("ack","rejected","observed_fill"):
+            fail("BLOCKED_PROVIDER_CONTRACT")
+        if state=="observed_fill":
+            receipt=ident(r.get("receipt"))
+            if receipt in seen:
+                fail("BLOCKED_PROVIDER_CONTRACT")
+            seen.add(receipt)
+        elif r.get("receipt") is not None:
+            fail("BLOCKED_PROVIDER_CONTRACT")
+        by_market[market]="unknown" if state=="ack" else state
+    return {leg:by_market.get(o.market,"unknown") for leg,o in legs}
+
+
+def batch_preview(journal,*,trades,venue,dry_run,idempotency_key):
+    if dry_run is not True:
+        fail("BLOCKED_AUTHORIZATION")
+    legs=batch_plan(trades,venue=venue,dry_run=True,idempotency_key=idempotency_key)
+    wire=batch_wire(legs,dry_run=True)
+    try:
+        journal.prepare("batch-preview-"+fingerprint(idempotency_key),fingerprint(wire.decode()),venue="sim")
+    except JournalDenied:
+        fail("IDEMPOTENCY_CONFLICT")
+    return preview_result(idempotency_key,[leg for leg,_ in legs])

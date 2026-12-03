@@ -22,6 +22,8 @@ from .storage.journal import Journal, OP
 from .portfolio import PORTFOLIO_DISPATCH, PortfolioReads
 from .settlement_sim import SimClose
 from .execution.dutching import ScorePreview
+from .execution.orders import FixtureOrders
+from .execution.batches import batch_preview
 from .markets.correct_score import fixture_book
 from .execution.sim_order import AmbiguousOrder, SimOrders
 from .execution.sim_preview import PreviewRejected, preview_fixture_order
@@ -94,6 +96,9 @@ SIM_TOOL = "sm_sim_order"
 SIM_CLOSE = "sm_sim_close_position"
 SCORE_TOOL = "sm_correct_score_catalog"
 DUTCH_TOOL = "sm_sim_dutch_order"
+ORDER_DISPATCH = {"sm_get_orders_open":"open", "sm_delete_orders_order_id":"cancel_preview",
+                  "sm_delete_orders":"review_only", "sm_delete_markets_market_id_orders":"review_only",
+                  "sm_sim_batch":"batch_preview"}
 
 
 def local_status(journal, operation_id):
@@ -108,7 +113,7 @@ def local_status(journal, operation_id):
 
 
 def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders=None, sim_fixture=False,
-                 portfolio=None, sim_close=None, score_preview=None):
+                 portfolio=None, sim_close=None, score_preview=None, fixture_orders=None):
     authentic = isinstance(reads, SimmerRestReads) and not reads.fixture_mode
     if authentic and evidence is None:
         raise ValueError("Authentic reads require a locally resolvable evidence store")
@@ -147,6 +152,11 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
             raise ValueError("Score preview requires the same scoped journal")
         raw += json.loads(files("simmer_master").joinpath("pr08_tools.json").read_text(encoding="utf-8"))
         dispatch.update({SCORE_TOOL:"catalog",DUTCH_TOOL:"preview"})
+    if fixture_orders is not None:
+        if type(fixture_orders) is not FixtureOrders or fixture_orders.journal is not journal:
+            raise ValueError("Order fixtures require the same isolated journal")
+        raw += json.loads(files("simmer_master").joinpath("pr09_tools.json").read_text(encoding="utf-8"))
+        dispatch.update(ORDER_DISPATCH)
     contracts = {item["name"]: item for item in raw}
     if set(contracts) != set(dispatch) or len(raw) != len(dispatch):
         raise ValueError("Runtime allowlist mismatch")
@@ -177,6 +187,21 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
             result = error("POLICY_DENIED")
         elif not validators[name, "inputSchema"].is_valid(arguments):
             result = error("VALIDATION_ERROR")
+        elif name in ORDER_DISPATCH:
+            try:
+                fn = (lambda: batch_preview(journal,**arguments)) if name=="sm_sim_batch" else (
+                    lambda: getattr(fixture_orders,dispatch[name])(**arguments))
+                data = await anyio.to_thread.run_sync(fn)
+                preview = name!="sm_get_orders_open"
+                result = {"status":"preview" if preview else "partial",
+                          "request_id":request_id,"source":"local_fixture",
+                          "data":data,"complete":preview,
+                          "warnings":["SIM fixture only. No provider order or proof of TIF support."],
+                          "provenance":"fixture","schema_revision":"v3.1"}
+            except ProviderError as exc:
+                result = error(exc.code if exc.code in ERRORS else "UPSTREAM_UNAVAILABLE")
+            except Exception:
+                result = error("UPSTREAM_UNAVAILABLE")
         elif name in {SCORE_TOOL,DUTCH_TOOL}:
             try:
                 data = await anyio.to_thread.run_sync(lambda: getattr(score_preview,dispatch[name])(**arguments))
@@ -288,6 +313,7 @@ def main():
     parser.add_argument("--journal-scope")
     parser.add_argument("--sim-order-fixture", action="store_true")
     parser.add_argument("--correct-score-fixture", action="store_true")
+    parser.add_argument("--orders-fixture", action="store_true")
     args = parser.parse_args()
     if (args.journal_dir is None) != (args.journal_scope is None):
         parser.error("--journal-dir and --journal-scope must be specified together")
@@ -295,6 +321,9 @@ def main():
     if args.correct_score_fixture and (journal is None or args.journal_scope != "score-fixture"):
         parser.error("--correct-score-fixture requires an isolated score-fixture journal")
     score_preview = ScorePreview(fixture_book(),journal) if args.correct_score_fixture else None
+    if args.orders_fixture and (journal is None or args.journal_scope != "orders-fixture"):
+        parser.error("--orders-fixture requires an isolated orders-fixture journal")
+    order_book = FixtureOrders(journal) if args.orders_fixture else None
     evidence = EvidenceStore(args.evidence_dir, args.build_sha)
     catalog_enabled = os.environ.get("SIMMER_MASTER_ENABLE_CATALOG") == "1"
     portfolio_enabled = os.environ.get("SIMMER_MASTER_ENABLE_PORTFOLIO") == "1"
@@ -309,7 +338,7 @@ def main():
                                   catalog=CatalogReads(reads) if catalog_enabled else None,
                                   journal=journal, sim_fixture=args.sim_order_fixture,
                                   portfolio=PortfolioReads(reads) if portfolio_enabled else None,
-                                  score_preview=score_preview))
+                                  score_preview=score_preview,fixture_orders=order_book))
     finally:
         close = getattr(reads, "close", None)
         if close:

@@ -1,0 +1,48 @@
+{
+  "scope": "local_sim_batch_mapping_no_http",
+  "series": [
+    {
+      "concurrency": 1,
+      "n": 1000,
+      "p50_ms": 0.268,
+      "p95_ms": 0.407,
+      "p99_ms": 0.794
+    },
+    {
+      "concurrency": 1,
+      "n": 1000,
+      "p50_ms": 0.27,
+      "p95_ms": 0.402,
+      "p99_ms": 0.598
+    },
+    {
+      "concurrency": 1,
+      "n": 1000,
+      "p50_ms": 0.266,
+      "p95_ms": 0.397,
+      "p99_ms": 0.609
+    },
+    {
+      "concurrency": 4,
+      "n": 1000,
+      "p50_ms": 0.279,
+      "p95_ms": 5.474,
+      "p99_ms": 20.051
+    },
+    {
+      "concurrency": 4,
+      "n": 1000,
+      "p50_ms": 0.291,
+      "p95_ms": 5.499,
+      "p99_ms": 30.957
+    },
+    {
+      "concurrency": 4,
+      "n": 1000,
+      "p50_ms": 0.294,
+      "p95_ms": 5.54,
+      "p99_ms": 32.006
+    }
+  ],
+  "max_rss_kib_linux": 24192
+}
