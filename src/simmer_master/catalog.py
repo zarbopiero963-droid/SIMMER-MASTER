@@ -294,11 +294,15 @@ class CatalogReads:
         combined = []
         for group in ("sdk_agents", "native_agents", "polymarket", "kalshi"):
             data = upstream.get(group)
+            # Frozen OpenAPI declares an object per group; the public endpoint
+            # also serves direct arrays. Accept only the two explicit shapes.
+            if type(data) is list:
+                data = {"entries": data}
             if type(data) is not dict:
                 fail()
             for i, record in enumerate(rows(data, "entries", max_items=limit)):
                 # Project only public aggregate metrics, never personal handles.
-                entry = fields(record, ("rank", "total_trades", "total_pnl", "win_rate"))
+                entry = fields(record, ("rank", "total_trades", "trades_count", "total_pnl", "win_rate"))
                 if not entry:
                     fail()
                 combined.append({"record_id": f"{group}:{i+1}", "fields": entry})

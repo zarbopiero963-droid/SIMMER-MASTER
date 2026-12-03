@@ -37,3 +37,9 @@ importable listings are reads, not approval of an import. Real catalog
 coverage and authentic external REST/SDK/OpenClaw tests remain **DEFERRED**;
 context, holders and import remain separately blocked until their scopes and
 contracts are approved and demonstrated. Nothing is deployed.
+
+Public, unauthenticated read on 2026-12-03: `GET /api/leaderboard/all?limit=1`
+returned one direct array row in each of the four leaderboard groups, while
+the frozen OpenAPI describes object-valued sections. PR04 tests both the
+observed array shape and the documented object/entries lane; neither returns
+wallets or provider identities. No account data or credentials were used.

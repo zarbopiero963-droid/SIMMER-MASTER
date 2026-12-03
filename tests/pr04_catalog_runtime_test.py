@@ -204,3 +204,13 @@ class CatalogRuntimeTests(unittest.TestCase):
             finally:
                 sdk._session.close()
         self.assertEqual(calls, ["/api/sdk/markets/m1", "/api/sdk/markets/m1/history"])
+
+    def test_public_leaderboards_accept_observed_array_shape_without_identity(self):
+        actual_shape = [{"trades_count": 1, "total_pnl": .25, "owner_wallet_address": "fixture"}]
+        self.r.payloads["/api/leaderboard/all"] = {group: actual_shape for group in (
+            "sdk_agents", "native_agents", "polymarket", "kalshi")}
+        result = self.c.leaderboards(limit=1)
+        self.assertEqual(len(result["records"]), 4)
+        self.assertIn("trades_count", str(result))
+        self.assertNotIn("owner_wallet_address", str(result))
+        self.assertFalse(self.r.calls[0][2])
