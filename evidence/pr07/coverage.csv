@@ -1,0 +1,32 @@
+id,roadmap_pr,tool,development_state,external_certification
+REST-GET/api/sdk/positions,PR07,sm_positions,SCOPED_READ,DEFERRED
+REST-GET/api/sdk/positions/expiring,PR07,sm_positions_expiring,SIM_DERIVED,DEFERRED
+REST-GET/api/sdk/portfolio,PR07,sm_portfolio,SCOPED_READ,DEFERRED
+REST-GET/api/sdk/user/sim-positions,PR07,sm_get_user_sim_positions,BLOCKED_AUTHORIZATION,DEFERRED
+REST-GET/api/sdk/user/sim-trades,PR07,sm_get_user_sim_trades,BLOCKED_AUTHORIZATION,DEFERRED
+REST-GET/api/sdk/user/sim-resolved,PR07,sm_get_user_sim_resolved,BLOCKED_AUTHORIZATION,DEFERRED
+REST-GET/api/sdk/agents/{agent_id}/sim-positions,PR07,sm_get_agents_agent_id_sim_positions,BLOCKED_AUTHORIZATION,DEFERRED
+REST-GET/api/sdk/agents/{agent_id}/sim-trades,PR07,sm_get_agents_agent_id_sim_trades,BLOCKED_AUTHORIZATION,DEFERRED
+REST-GET/api/sdk/agents/{agent_id}/sim-resolved,PR07,sm_get_agents_agent_id_sim_resolved,BLOCKED_AUTHORIZATION,DEFERRED
+REST-GET/api/sdk/trades,PR07,sm_get_trades,SCOPED_READ,DEFERRED
+REST-GET/api/sdk/outcomes,PR07,sm_get_outcomes,BLOCKED_PROVIDER_CONTRACT,DEFERRED
+MCP-get_expiring_positions,PR07,sm_positions_expiring,SIM_DERIVED,DEFERRED
+MCP-get_portfolio,PR07,sm_portfolio,SCOPED_READ,DEFERRED
+MCP-get_positions,PR07,sm_positions,SCOPED_READ,DEFERRED
+SDK-simmer_sdk/client.py:SimmerClient.get_positions,PR07,sm_positions,SCOPED_READ,DEFERRED
+SDK-simmer_sdk/client.py:SimmerClient.get_held_markets,PR07,sm_positions,SCOPED_READ,DEFERRED
+SDK-simmer_sdk/client.py:SimmerClient.get_total_pnl,PR07,sm_positions,SCOPED_READ,DEFERRED
+SDK-simmer_sdk/client.py:SimmerClient.get_trades,PR07,sm_get_trades,SCOPED_READ,DEFERRED
+SDK-simmer_sdk/client.py:SimmerClient.get_outcomes,PR07,sm_get_outcomes,BLOCKED_PROVIDER_CONTRACT,DEFERRED
+SDK-simmer_sdk/client.py:SimmerClient.get_portfolio,PR07,sm_portfolio,SCOPED_READ,DEFERRED
+SDK-simmer_sdk/polymarket_fees.py:fee_time,PR07,sm_portfolio (componente interno),SOURCE_ONLY_REAL_VENUE,DEFERRED
+SDK-simmer_sdk/polymarket_fees.py:classify_market,PR07,sm_portfolio (componente interno),SOURCE_ONLY_REAL_VENUE,DEFERRED
+SDK-simmer_sdk/polymarket_fees.py:fee_rate,PR07,sm_portfolio (componente interno),SOURCE_ONLY_REAL_VENUE,DEFERRED
+SDK-simmer_sdk/polymarket_fees.py:fee_coefficient_from_clob,PR07,sm_portfolio (componente interno),SOURCE_ONLY_REAL_VENUE,DEFERRED
+SDK-simmer_sdk/polymarket_fees.py:estimate_fee_rate,PR07,sm_portfolio (componente interno),SOURCE_ONLY_REAL_VENUE,DEFERRED
+SDK-simmer_sdk/polymarket_fees.py:taker_rebate_rate,PR07,sm_portfolio (componente interno),SOURCE_ONLY_REAL_VENUE,DEFERRED
+SDK-simmer_sdk/polymarket_fees.py:maker_pool_fraction,PR07,sm_portfolio (componente interno),SOURCE_ONLY_REAL_VENUE,DEFERRED
+SDK-simmer_sdk/polymarket_fees.py:maker_rebate_rate,PR07,sm_portfolio (componente interno),SOURCE_ONLY_REAL_VENUE,DEFERRED
+SDK-simmer_sdk/polymarket_fees.py:weighted_volume,PR07,sm_portfolio (componente interno),SOURCE_ONLY_REAL_VENUE,DEFERRED
+CASHOUT-PARTIAL-FULL,PR07,sm_sim_close_position,SIM_GUARDED_NOT_ENABLED,DEFERRED
+PORT-PNL,PR07,sm_portfolio,SCOPED_READ,DEFERRED

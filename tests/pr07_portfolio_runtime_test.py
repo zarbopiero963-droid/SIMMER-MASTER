@@ -1,0 +1,232 @@
+from dataclasses import replace
+from datetime import datetime, timezone
+from decimal import Decimal
+import json
+from pathlib import Path
+import tempfile
+import sys
+import unittest
+from urllib.parse import parse_qs,urlsplit
+
+import anyio
+import httpx
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+from simmer_master.execution.sim_order import AmbiguousOrder, Order, SimOrders, SimPost
+from simmer_master.policy import PolicyViolation, provider_url
+from simmer_master.portfolio import PORTFOLIO_DISPATCH, PortfolioReads
+from simmer_master.rest_reads import HttpResponse, ProviderError, SimmerRestReads, _provider_https
+from simmer_master.settlement_sim import SettlementObservation, SimClose, reconcile_settlement, safe_position_ref
+from simmer_master.storage.journal import Journal
+
+PIN = "fixture-agent"
+KEY = "fixture-pr07"
+NOW = datetime(2026,1,1,tzinfo=timezone.utc)
+POSITION = dict(market_id="market-a",venue="sim",shares_yes=4.5,shares_no=0,
+                agent_id=PIN,resolves_at="2026-01-01T04:00:00Z",holder_address="not-for-client")
+TRADE = dict(venue="sim",agent_id=PIN,trade_id="trade-1",market_id="market-a",side="yes",
+             action="sell",shares=2.25,cost=1.5,created_at="2026-01-01T00:00:00Z")
+BAL = dict(sim=dict(balance=1500.2,pnl=-0.2,positions_count=1,total_exposure=30),
+           total={"balance":999999},polymarket={"wallet_id":"not-for-client"})
+
+
+class Fixture:
+    def __init__(self):
+        self.payloads = {"/api/sdk/agents/me":{"agent_id":PIN,"real_trading_enabled":False},
+             "/api/sdk/portfolio":BAL, "/api/sdk/positions":{"positions":[POSITION]},
+             "/api/sdk/trades":lambda q: {"trades":[dict(TRADE,trade_id="t-"+q["offset"][0])],
+                                          "total_count":2}}
+        self.calls = []
+        self.reads = SimmerRestReads(api_key=KEY,authorised_sim_agent_id=PIN,
+                                     portfolio_enabled=True,transport=self.get)
+        self.portfolio = PortfolioReads(self.reads,clock=lambda: NOW)
+
+    def get(self, method,url,headers,timeout):
+        u=urlsplit(url)
+        assert method=="GET" and u.netloc=="api.simmer.markets" and headers["Authorization"]=="Bearer "+KEY
+        query=parse_qs(u.query)
+        self.calls.append((u.path,query))
+        p=self.payloads[u.path]
+        if callable(p):
+            p=p(query)
+        if isinstance(p,HttpResponse):
+            return p
+        return HttpResponse(200,{"Content-Type":"application/json"},json.dumps(p).encode())
+
+
+class PortfolioTests(unittest.TestCase):
+    def setUp(self):
+        self.f = Fixture()
+
+    def test_scoped_portfolio_and_normalized_positions(self):
+        p = self.f.portfolio
+        summary = p.portfolio(venue="sim")
+        self.assertEqual(summary["sim"]["balance"],"1500.2")
+        self.assertEqual(summary["sim"]["pnl"],"-0.2")
+        self.assertNotIn("999999",str(summary))
+        pos = p.positions(venue="sim")
+        self.assertEqual(pos["positions"][0]["shares"],"4.5")
+        self.assertEqual(pos["positions"][0]["position_ref"],safe_position_ref(PIN,"market-a","yes"))
+        self.assertNotIn("holder_address",str(pos))
+        self.assertEqual([x[1] for x in self.f.calls[1::2]],
+                         [{"venue":["sim"]},{"venue":["sim"],"status":["active"]}])
+
+    def test_expiring_uses_scoped_positions_and_unknown_is_not_empty(self):
+        p = self.f.portfolio
+        self.assertEqual(len(p.expiring(hours=4)["records"]),1)
+        self.assertEqual(p.expiring(hours=3)["status"],"empty_documented")
+        self.f.payloads["/api/sdk/positions"]={"positions":[dict(POSITION,resolves_at=None)]}
+        unknown = p.expiring()
+        self.assertEqual(unknown["status"],"unverified")
+        self.assertTrue(unknown["page"]["truncated"])
+        self.assertNotIn("/api/sdk/positions/expiring",[x[0] for x in self.f.calls])
+
+    def test_signed_cursor_scope_and_mutation(self):
+        p = self.f.portfolio
+        a = p.trades(venue="sim",page_size=1)
+        cursor=a["page"]["next_cursor"]
+        b=p.trades(venue="sim",page_size=1,cursor=cursor)
+        self.assertEqual([a["records"][0]["record_id"],b["records"][0]["record_id"]],["t-0","t-1"])
+        self.assertFalse(b["page"]["truncated"])
+        self.assertEqual(self.f.calls[-1][1]["agent_id"],[PIN])
+        for bad,size in [(cursor.replace(".1.",".8."),1),(cursor,2)]:
+            with self.assertRaises(ProviderError) as err:
+                p.trades(venue="sim",page_size=size,cursor=bad)
+            self.assertEqual(err.exception.code,"VALIDATION_ERROR")
+
+    def test_venue_provider_shape_jwt_and_scope_fail_closed(self):
+        p = self.f.portfolio
+        with self.assertRaises(PolicyViolation):
+            provider_url("/api/sdk/portfolio", {"venue":"kalshi"},portfolio=True)
+        for query in ("venue=sim&venue=polymarket","venue=sim&%76enue=kalshi","venue=sim&wallet_address=no"):
+            with self.assertRaises(PolicyViolation):
+                _provider_https("GET","https://api.simmer.markets/api/sdk/portfolio?"+query,{},3,portfolio=True)
+        for method,args,code in [(p.positions,{"venue":"kalshi"},"SCOPE_DENIED"),
+             (p.jwt_only,{},"BLOCKED_AUTHORIZATION"),(p.jwt_only,{"agent_id":"other"},"SCOPE_DENIED"),
+             (p.mixed_outcomes,{},"BLOCKED_PROVIDER_CONTRACT")]:
+            with self.assertRaises(ProviderError) as err:
+                method(**args)
+            self.assertEqual(err.exception.code,code)
+        self.assertFalse(self.f.calls)
+        for row in (dict(POSITION,venue="kalshi"),dict(POSITION,agent_id="other"),dict(POSITION,shares_yes=-1)):
+            self.f.payloads["/api/sdk/positions"]={"positions":[row]}
+            with self.assertRaises(ProviderError):
+                p.positions(venue="sim")
+
+    def test_authorization_and_rate_limit_no_fallback(self):
+        p = self.f.portfolio
+        for _ in range(6):
+            p.portfolio(venue="sim")
+        with self.assertRaises(ProviderError) as error:
+            p.portfolio(venue="sim")
+        self.assertEqual(error.exception.code,"RATE_LIMITED")
+        self.assertEqual(sum(r[0]=="/api/sdk/portfolio" for r in self.f.calls),6)
+        for status,expected in [(401,"BLOCKED_AUTHORIZATION"),(403,"BLOCKED_AUTHORIZATION"),(429,"RATE_LIMITED")]:
+            f = Fixture()
+            f.payloads["/api/sdk/positions"]=HttpResponse(status,{"retry-after":"1"},b"")
+            with self.assertRaises(ProviderError) as err:
+                f.portfolio.positions(venue="sim")
+            self.assertEqual(err.exception.code,expected)
+            self.assertEqual(len(f.calls),2)
+
+    def test_partial_and_full_sell_with_independent_snapshot_delta(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            j=Journal(Path(tmp),"fixture",create=True)
+            for close_all,qty,remaining in [(False,"2.25","2.25"),(True,"4.5","0")]:
+                sent=[]
+                key=f"request-test-close-{close_all}"
+                sell=dict(market_id="market-a",side="yes",action="sell",venue="sim",
+                          dry_run=False,shares=qty,idempotency_key=key)
+                def respond(req):
+                    wire=json.loads(req.content,parse_float=Decimal)
+                    sent.append(wire)
+                    return httpx.Response(200,json=dict(TRADE,trade_id="close-fill",dry_run=False,success=True,
+                                   shares_sold=float(wire["shares"]),new_price=.6,fill_status="filled"))
+                def attest(order, trade_id):
+                    self.assertEqual(trade_id,"close-fill")
+                    self.assertEqual(Decimal(POSITION["shares_yes"])-Decimal(remaining),Decimal(order.quantity))
+                    return "a"*64
+                adapter=SimOrders(journal=j,pin=PIN,api_key=KEY,identity=lambda: self.f.payloads["/api/sdk/agents/me"],
+                     permit=Order.parse(sell),post=SimPost(transport=httpx.MockTransport(respond)),attest=attest)
+                close=SimClose(self.f.portfolio,adapter)
+                args = dict(position_ref=safe_position_ref(PIN,"market-a","yes"),venue="sim",dry_run=False,
+                            close_all=close_all,idempotency_key=key,shares=None if close_all else qty)
+                result=close.call(**args)
+                self.assertEqual(result["reconciliation"],"confirmed")
+                self.assertEqual(result["legs"][0]["filled_shares"],qty)
+                with self.assertRaises(AmbiguousOrder):
+                    close.call(**args)
+                self.assertEqual(len(sent),1)
+                with self.assertRaises(ProviderError):
+                    close.call(**dict(args,position_ref=safe_position_ref("other","market-a","yes")))
+
+    def test_settlement_win_loss_void_and_no_double_or_inferred_credit(self):
+        obs=SettlementObservation("scoped","fixture-1","yes","yes","2","0","100","102","2")
+        for item in (obs,replace(obs,resolved_outcome="no",balance_after="100",payout="0"),
+                     replace(obs,resolved_outcome="void",void_basis="1.25",balance_after="101.25",payout="1.25")):
+            self.assertRegex(reconcile_settlement(item,expected_scope="scoped",observed_receipts=set()),r"^[a-f0-9]{64}$")
+        for item,seen in [(obs,{"fixture-1"}),(replace(obs,position_after="1"),set()),
+                          (replace(obs,resolved_outcome="void"),set()),(replace(obs,payout="3"),set())]:
+            with self.assertRaises(ProviderError):
+                reconcile_settlement(item,expected_scope="scoped",observed_receipts=seen)
+
+    def test_mcp_sdk_stdio_and_declared_gates(self):
+        run="""import anyio
+from pr07_portfolio_runtime_test import Fixture
+from simmer_master.mcp_stdio import build_server,serve
+f=Fixture()
+anyio.run(serve,build_server(f.reads,portfolio=f.portfolio))
+"""
+        root=Path(__file__).resolve().parents[1]
+        spec=StdioServerParameters(command=sys.executable,args=["-c",run],
+                        env={"PYTHONPATH":f"{root/'src'}:{root/'tests'}"})
+        async def verify():
+            with anyio.fail_after(15):
+                async with stdio_client(spec) as (read,write):
+                    async with ClientSession(read,write) as client:
+                        await client.initialize()
+                        self.assertTrue(set(PORTFOLIO_DISPATCH)<=set(t.name for t in (await client.list_tools()).tools))
+                        for name,args in [("sm_positions",{"venue":"sim"}),("sm_positions_expiring",{}),
+                                     ("sm_portfolio",{"venue":"sim"}),("sm_get_trades",{"venue":"sim","page_size":1})]:
+                            result=await client.call_tool(name,args)
+                            self.assertFalse(result.isError,(name,result.structuredContent))
+                            self.assertEqual(result.structuredContent["provenance"],"fixture")
+                        for name,args,code in [
+                              ("sm_get_agents_agent_id_sim_positions",{"agent_id":"other"},"SCOPE_DENIED"),
+                              ("sm_get_user_sim_positions",{},"BLOCKED_AUTHORIZATION"),
+                              ("sm_get_outcomes",{"skill":"fixture"},"BLOCKED_PROVIDER_CONTRACT"),
+                              ("sm_sim_close_position",dict(venue="sim",close_all=True,dry_run=False,
+                                position_ref="fixture",idempotency_key="fixture-order-0001"),"BLOCKED_AUTHORIZATION")]:
+                            error=await client.call_tool(name,args)
+                            self.assertTrue(error.isError,error.structuredContent)
+                            self.assertEqual(error.structuredContent["error"]["code"],code)
+        anyio.run(verify)
+
+    @unittest.skipUnless(__import__("os").environ.get("SIMMER_SDK_RUNTIME_TEST")=="1","requires pinned SDK")
+    def test_pinned_sdk_reads_use_same_scoped_rest_routes_in_fixtures(self):
+        from os import environ
+        from socket import socket
+        from unittest.mock import patch
+        from simmer_master.adapters.sdk_read import _installed_client
+        upstream = _installed_client(Path(environ["SIMMER_SDK_SDIST"]))
+        calls=[]
+        def req(client, method, uri, **opts):
+            self.assertEqual(method,"GET")
+            self.assertEqual(opts["params"]["venue"],"sim")
+            calls.append(uri)
+            return self.f.payloads[uri]
+        with patch.object(socket,"connect",side_effect=AssertionError("network forbidden")), \
+                patch.object(upstream,"_request",req), \
+                patch.object(upstream,"_verify_skill_integrity",return_value=None):
+            sdk=upstream.readonly(api_key=KEY,venue="sim",_ignore_env_wallets=True,process_risk_alerts=False)
+            try:
+                self.assertEqual(Decimal(self.f.portfolio.portfolio(venue="sim")["sim"]["balance"]),
+                                 Decimal(str(sdk.get_portfolio(venue="sim")["sim"]["balance"])))
+                sdk_pos=sdk._get_api_positions(venue="sim")[0]
+                our_pos=self.f.portfolio.positions(venue="sim")["positions"][0]
+                self.assertEqual((sdk_pos.market_id,Decimal(str(sdk_pos.shares_yes))),
+                                 (our_pos["market_id"],Decimal(our_pos["shares"])))
+            finally:
+                sdk._session.close()
+        self.assertEqual(calls,["/api/sdk/portfolio","/api/sdk/positions"])
