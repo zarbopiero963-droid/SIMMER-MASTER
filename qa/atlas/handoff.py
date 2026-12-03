@@ -162,9 +162,9 @@ class Queue:
         return row
 
     def ingest(self, envelope, keys):
-        now = self.now()
-        kind, body = authentication(envelope, keys, now)
         with self.transaction():
+            now = self.now()
+            kind, body = authentication(envelope, keys, now)
             if kind == "snapshot":
                 return self.snapshot(body, now)
             if kind == "request":

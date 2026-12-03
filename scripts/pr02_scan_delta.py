@@ -7,7 +7,7 @@ RULE = re.compile(rb"-----BEGIN (?:OPENSSH |RSA |EC |DSA )?PRIVATE KEY-----|"
                   rb"(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|"
                   rb"sk_live_[A-Za-z0-9]{20,}|AKIA[A-Z0-9]{16})")
 paths = subprocess.check_output(
-    ["git", "diff", "--name-only", "--diff-filter=AM", "-z", BASE, "HEAD"]
+    ["git", "diff", "--name-only", "--no-renames", "--diff-filter=AM", "-z", BASE, "HEAD"]
 ).split(b"\0")
 if not any(paths):
     raise SystemExit("PR02 diff was not available")

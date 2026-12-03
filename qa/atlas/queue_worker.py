@@ -53,15 +53,27 @@ def tick(queue, inbox, keys):
     # Lexical name order gives producers an optional staging order. A body can
     # never choose filenames or write paths. Malformed files are dropped with a
     # fixed error label, while signed submissions retain durable metadata.
-    for path in sorted(inbox.glob("*.json"))[:128]:
+    processed = 0
+    for path in sorted(inbox.glob("*.json")):
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,120}\.json", path.name):
             continue
+        try:
+            if not stat.S_ISREG(path.lstat().st_mode):
+                continue
+        except OSError:
+            continue
+        if processed >= 128:
+            break
+        processed += 1
         try:
             state = queue.ingest(parse(regular_bytes(path, MAX_MESSAGE)), keys)
             print(state, flush=True)
         except (Denied, OSError):
             print("REJECTED_ENVELOPE", file=sys.stderr, flush=True)
-        path.unlink(missing_ok=True)
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            print("INBOX_CLEANUP_FAILED", file=sys.stderr, flush=True)
     queue.state()
 
 

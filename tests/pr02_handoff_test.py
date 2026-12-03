@@ -1,3 +1,4 @@
+from contextlib import contextmanager
 import hashlib
 import hmac
 import json
@@ -7,8 +8,10 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from unittest.mock import patch
 
 from qa.atlas.handoff import Denied, Queue, canonical, parse
+from qa.atlas.queue_worker import tick
 
 SCOPE = dict(repository="zarbopiero963-droid/SIMMER-MASTER", pull_request=2,
              installation=7, base_ref="master")
@@ -136,6 +139,56 @@ class AtlasHandoffTests(unittest.TestCase):
             self.send("evidence","runner",self.evidence(claim))
         self.now+=300
         with self.assertRaises(Denied):self.request(nonce="h"*32)
+
+    def test_expired_evidence_not_accepted_after_lock_wait(self):
+        self.snapshot(); self.request()
+        claim = self.q.claim()
+        original = self.q.transaction
+        envelope = signed("evidence", "runner", self.evidence(claim))
+
+        @contextmanager
+        def delayed_transaction():
+            with original():
+                self.now = claim["deadline"] + 1
+                yield
+
+        with patch.object(self.q, "transaction", delayed_transaction):
+            with self.assertRaises(Denied):
+                self.q.ingest(envelope, KEYS)
+        self.assertFalse(self.q.state()[0]["current_atlas_pass"])
+
+    def test_inbox_budget_excludes_invalid_names_and_directories(self):
+        inbox = self.root / "inbox"
+        inbox.mkdir()
+        for i in range(128):
+            (inbox / f"000.{i:03}.json").write_bytes(b"{}")
+        (inbox / "000.json").mkdir()
+        path = inbox / "snapshot.json"
+        body = dict(TARGET, head_repository=SCOPE["repository"], sequence=1, observed_at=NOW)
+        path.write_bytes(canonical(signed("snapshot", "github-source", body)))
+        tick(self.q, inbox, KEYS)
+        self.assertIsNotNone(self.q.current())
+        self.assertFalse(path.exists())
+
+    def test_inbox_cleanup_error_is_reported_without_hiding_next_entry(self):
+        inbox = self.root / "inbox"
+        inbox.mkdir()
+        first = inbox / "000.json"
+        first.write_bytes(b"{}")
+        path = inbox / "snapshot.json"
+        body = dict(TARGET, head_repository=SCOPE["repository"], sequence=1, observed_at=NOW)
+        path.write_bytes(canonical(signed("snapshot", "github-source", body)))
+        original = Path.unlink
+
+        def unlink(candidate, *args, **kwargs):
+            if candidate == first:
+                raise PermissionError("fixture")
+            return original(candidate, *args, **kwargs)
+
+        with patch.object(Path, "unlink", unlink):
+            tick(self.q, inbox, KEYS)
+        self.assertIsNotNone(self.q.current())
+        self.assertFalse(path.exists())
 
     def test_no_pass_without_expected_attestation(self):
         self.snapshot();self.request()

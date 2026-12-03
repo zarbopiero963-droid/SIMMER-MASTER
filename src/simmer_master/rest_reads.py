@@ -1,4 +1,4 @@
-"""Narrow dependency-free REST adapter for the four PR02 read capabilities."""
+"""Narrow REST adapter for the four PR02 read capabilities."""
 from collections import defaultdict, deque
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -10,11 +10,13 @@ import http.client
 import json
 import math
 import re
-import ssl
 import threading
 import time
 from typing import Callable, Mapping
 from urllib.parse import urlsplit
+
+import anyio
+import httpx
 
 from .policy import PROVIDER_ORIGIN, PolicyViolation, provider_url, require_read
 
@@ -66,29 +68,36 @@ def _provider_https(
     proxy = urlsplit(public_health_proxy) if public_health_proxy and target.path == "/api/sdk/health" else None
     if proxy and (target.query or any(k.lower() in {"authorization", "cookie"} for k in headers)):
         raise PolicyViolation("The health proxy is restricted to public unauthenticated reads.")
-    connection = http.client.HTTPSConnection(
-        proxy.hostname if proxy else target.hostname, port=proxy.port if proxy else 443, timeout=min(3.0, timeout),
-        context=ssl.create_default_context(),
+    return anyio.run(
+        _read_with_deadline, method, url, headers, timeout,
+        public_health_proxy if proxy else None, target.path == "/api/sdk/health",
+        backend="asyncio",
     )
-    if proxy:
-        connection.set_tunnel(target.hostname, 443)
+
+
+async def _read_with_deadline(method, url, headers, timeout, proxy, status_only):
+    # The deadline covers connect, TLS, headers and the full bounded body.
+    # An async transport can cancel the active stream, not just abandon a
+    # synchronous reader. No ambient proxy, cookies, redirect, or retry.
     try:
-        connection.connect()
-        if connection.sock is not None:
-            connection.sock.settimeout(timeout)
-        path_query = target.path + ("?" + target.query if target.query else "")
-        connection.request(method, path_query, headers=dict(headers))
-        response = connection.getresponse()
-        # Error bodies can contain secrets or paid alternatives and are not needed.
-        # Health is a status-only contract, not a purported provider JSON schema.
-        body = (
-            response.read(_MAX_BODY + 1)
-            if response.status == 200 and target.path != "/api/sdk/health"
-            else b""
-        )
-        return HttpResponse(response.status, dict(response.getheaders()), body)
-    finally:
-        connection.close()
+        with anyio.fail_after(timeout):
+            async with httpx.AsyncClient(
+                proxy=proxy, trust_env=False, follow_redirects=False,
+                timeout=httpx.Timeout(timeout, connect=min(3.0, timeout)),
+            ) as client:
+                request_headers = {**headers, "Accept-Encoding": "identity"}
+                async with client.stream(method, url, headers=request_headers) as response:
+                    body = bytearray()
+                    if response.status_code == 200 and not status_only:
+                        async for chunk in response.aiter_raw():
+                            body.extend(chunk[:_MAX_BODY + 1 - len(body)])
+                            if len(body) > _MAX_BODY:
+                                break
+                    return HttpResponse(response.status_code, dict(response.headers), bytes(body))
+    except httpx.TimeoutException:
+        raise TimeoutError("Provider read deadline exceeded.") from None
+    except httpx.RequestError:
+        raise OSError("Provider transport unavailable.") from None
 
 
 def _status_error(response: HttpResponse) -> ProviderError:
