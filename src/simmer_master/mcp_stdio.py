@@ -18,6 +18,7 @@ from mcp.server.stdio import stdio_server
 
 from .catalog import CATALOG_DISPATCH, CatalogReads
 from .rest_reads import ProviderError, SimmerRestReads
+from .storage.journal import Journal
 
 DISPATCH = {
     "sm_get_health": "health",
@@ -80,7 +81,21 @@ class EvidenceStore:
         return "sha256:" + digest
 
 
-def build_server(reads, *, evidence=None, catalog=None):
+STATUS_TOOL = "sm_operation_status"
+
+
+def local_status(journal, operation_id):
+    values = journal.operation_status(operation_id)
+    row = {"record_id": operation_id, "fields": [
+        {"field_id": k, "kind": "null" if v is None else "integer" if type(v) is int else "string",
+         "value": v, "unit": None} for k, v in values.items()
+    ]}
+    return {"schema_id": "project-operation-status-v1", "records": [row], "result": None,
+            "page": {"mode": "none", "limit": 1, "offset": None, "next_cursor": None,
+                     "total": 1, "truncated": False}, "status": "available"}
+
+
+def build_server(reads, *, evidence=None, catalog=None, journal=None):
     authentic = isinstance(reads, SimmerRestReads) and not reads.fixture_mode
     if authentic and evidence is None:
         raise ValueError("Authentic reads require a locally resolvable evidence store")
@@ -91,6 +106,11 @@ def build_server(reads, *, evidence=None, catalog=None):
             raise ValueError("Catalog must use the same scoped read transport")
         raw += json.loads(files("simmer_master").joinpath("pr04_tools.json").read_text(encoding="utf-8"))
         dispatch.update(CATALOG_DISPATCH)
+    if journal is not None:
+        if not isinstance(journal, Journal):
+            raise ValueError("An exact scoped journal is required")
+        raw += json.loads(files("simmer_master").joinpath("pr05_tools.json").read_text(encoding="utf-8"))
+        dispatch[STATUS_TOOL] = "operation_status"
     contracts = {item["name"]: item for item in raw}
     if set(contracts) != set(dispatch) or len(raw) != len(dispatch):
         raise ValueError("Runtime allowlist mismatch")
@@ -125,7 +145,11 @@ def build_server(reads, *, evidence=None, catalog=None):
                 # Exceptions and validation errors must not include raw args,
                 # credentials, or upstream body (including through SDK errors).
                 handler = catalog if name in CATALOG_DISPATCH else reads
-                data = await anyio.to_thread.run_sync(lambda: getattr(handler, dispatch[name])(**arguments))
+                is_local = name == STATUS_TOOL
+                data = await anyio.to_thread.run_sync(
+                    lambda: local_status(journal, **arguments) if is_local
+                    else getattr(handler, dispatch[name])(**arguments)
+                )
                 complete = name not in CATALOG_DISPATCH and name not in {"sm_briefing", "sm_get_version_check"} and (
                     name != "sm_agent_status" or data.get("tier") != "unknown"
                 )
@@ -139,10 +163,14 @@ def build_server(reads, *, evidence=None, catalog=None):
                     "provenance": "fixture",
                     "schema_revision": "v3.1",
                 }
+                if is_local:
+                    # This digest identifies the local projection, not a provider receipt.
+                    result.update(source="project", provenance="derived",
+                                  evidence_ref="sha256:" + hashlib.sha256(canonical(data).encode()).hexdigest())
                 # Validate the safe projection before writing provider evidence.
                 if not validators[name, "outputSchema"].is_valid(result):
                     result = error("SCHEMA_MISMATCH")
-                elif authentic:
+                elif authentic and not is_local:
                     result["evidence_ref"] = evidence.record(name, request_id, data, complete)
                     result["source"] = "simmer_rest"
                     result["provenance"] = "provider"
@@ -173,7 +201,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--build-sha", required=True)
+    parser.add_argument("--journal-dir", type=Path)
+    parser.add_argument("--journal-scope")
     args = parser.parse_args()
+    if (args.journal_dir is None) != (args.journal_scope is None):
+        parser.error("--journal-dir and --journal-scope must be specified together")
+    journal = Journal(args.journal_dir, args.journal_scope) if args.journal_dir else None
     evidence = EvidenceStore(args.evidence_dir, args.build_sha)
     catalog_enabled = os.environ.get("SIMMER_MASTER_ENABLE_CATALOG") == "1"
     reads = SimmerRestReads(
@@ -184,7 +217,7 @@ def main():
     )
     try:
         anyio.run(serve, build_server(reads, evidence=evidence,
-                                  catalog=CatalogReads(reads) if catalog_enabled else None))
+                                  catalog=CatalogReads(reads) if catalog_enabled else None, journal=journal))
     finally:
         close = getattr(reads, "close", None)
         if close:
