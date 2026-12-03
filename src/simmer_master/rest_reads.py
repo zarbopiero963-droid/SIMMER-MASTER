@@ -340,28 +340,32 @@ class SimmerRestReads:
         payload = _json_object(self._get(
             "/api/sdk/briefing", {"since": since} if since is not None else {},
         ))
-        try:
-            checked_at = _timestamp(payload["checked_at"])
-            if not all(isinstance(payload.get(key), dict) for key in ("venues", "performance", "opportunities")):
-                raise ValueError("Missing or invalid briefing object.")
-            sim = payload["venues"].get("sim")
-            if sim is not None:
-                if not isinstance(sim, dict) or type(sim.get("currency")) is not str or sim["currency"] not in _SIM_CURRENCIES:
-                    raise ValueError("Invalid SIM venue currency.")
-                count = sim.get("positions_count")
-                if count is not None and (type(count) is not int or count < 0):
-                    raise ValueError("Invalid SIM positions count.")
-                sim = {
-                    "balance": _decimal(sim.get("balance")),
-                    "pnl": _decimal(sim.get("pnl")),
-                    "positions_count": count,
-                    # VenueBlock does not guarantee this property.
-                    "total_exposure": None,
-                }
-        except (KeyError, ValueError, ArithmeticError):
-            raise ProviderError("SCHEMA_MISMATCH", "Provider briefing has an unsupported shape.") from None
-        return {
-            "checked_at": checked_at, "sim": sim, "performance_seen": True,
-            "opportunities": _typed_block("briefing.open-blocks.review-1"),
-            "risk": _typed_block("briefing.open-blocks.review-1"),
-        }
+        return _briefing_projection(payload)
+
+
+def _briefing_projection(payload: dict) -> dict:
+    try:
+        checked_at = _timestamp(payload["checked_at"])
+        if not all(isinstance(payload.get(key), dict) for key in ("venues", "performance", "opportunities")):
+            raise ValueError("Missing or invalid briefing object.")
+        sim = payload["venues"].get("sim")
+        if sim is not None:
+            if not isinstance(sim, dict) or type(sim.get("currency")) is not str or sim["currency"] not in _SIM_CURRENCIES:
+                raise ValueError("Invalid SIM venue currency.")
+            count = sim.get("positions_count")
+            if count is not None and (type(count) is not int or count < 0):
+                raise ValueError("Invalid SIM positions count.")
+            sim = {
+                "balance": _decimal(sim.get("balance")),
+                "pnl": _decimal(sim.get("pnl")),
+                "positions_count": count,
+                # VenueBlock does not guarantee this property.
+                "total_exposure": None,
+            }
+    except (KeyError, ValueError, ArithmeticError):
+        raise ProviderError("SCHEMA_MISMATCH", "Provider briefing has an unsupported shape.") from None
+    return {
+        "checked_at": checked_at, "sim": sim, "performance_seen": True,
+        "opportunities": _typed_block("briefing.open-blocks.review-1"),
+        "risk": _typed_block("briefing.open-blocks.review-1"),
+    }
