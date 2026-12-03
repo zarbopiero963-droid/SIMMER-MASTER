@@ -1,0 +1,152 @@
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
+from decimal import Decimal
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+
+import anyio
+from mcp import ClientSession, StdioServerParameters
+from mcp.client.stdio import stdio_client
+
+from simmer_master.execution.batches import batch_plan, batch_preview, batch_wire, reconcile_simulated
+from simmer_master.execution.orders import FixtureOrders, Limit
+from simmer_master.rest_reads import ProviderError
+from simmer_master.storage.journal import Journal
+
+BASE = Limit("market-a","yes","buy","GTC","3","0.5")
+KEY = "fixture-test-base-0001"
+TRADES = [{"market_id":"market-a","action":"buy","side":"yes","amount":"2.00"},
+          {"market_id":"market-b","action":"sell","side":"no","shares":"3.25"}]
+BATCH = {"trades":TRADES,"venue":"sim","dry_run":True,"idempotency_key":"fixture-batch-0001"}
+
+
+class Orders(unittest.TestCase):
+    def setUp(self):
+        td=tempfile.TemporaryDirectory()
+        self.addCleanup(td.cleanup)
+        self.root=Path(td.name)
+        self.journal=Journal(self.root,"orders-fixture",create=True)
+        self.now=100
+        self.book=FixtureOrders(self.journal,clock=lambda:self.now)
+
+    def test_exact_tif_semantics_and_bounds(self):
+        for i,(tif,state,filled) in enumerate([("FAK","canceled",1),("FOK","canceled",0),
+                                              ("GTC","open",1),("GTD","open",1)]):
+            order=replace(BASE,tif=tif,expires_at=400 if tif=="GTD" else None)
+            f=self.book.submit(f"fixture-order-key-{i:02}",order,available="1",quote="0.5")
+            self.assertEqual((f["state"],f["filled"]),(state,filled*1_000_000))
+        hit=self.book.submit("fixture-order-fok-hit",replace(BASE,tif="FOK"),available="3",quote="0.4")
+        self.assertEqual(hit["state"],"filled")
+        miss=self.book.submit("fixture-order-limit-miss",replace(BASE,tif="FAK"),available="3",quote="0.6")
+        self.assertEqual(miss["filled"],0)
+        self.assertEqual(len(self.book.open()["records"]),2)
+
+    def test_gtd_exact_expiry_and_no_post_expiry_fills(self):
+        order=replace(BASE,tif="GTD",expires_at=101)
+        f=self.book.submit(KEY,order,available="0",quote="0.5")
+        self.now=101
+        with self.assertRaises(ProviderError):
+            self.book.fill("fixture-fill-key-01",f["ref"],0,qty="1",price="0.4")
+        self.assertEqual(self.book.expire(),1)
+        self.assertEqual(self.book.expire(),0)
+        self.assertEqual(self.book.open()["records"],[])
+        self.assertEqual(self.book.submit(KEY,order,available="0",quote="0.5"),f)
+
+    def test_cancel_fill_compare_and_swap(self):
+        f=self.book.submit(KEY,BASE,available="0",quote="0.5")
+        def race(k):
+            try:
+                return (self.book.cancel("fixture-cancel-key-01",f["ref"],0) if k
+                     else self.book.fill("fixture-fill-key-01",f["ref"],0,qty="3",price="0.5"))
+            except ProviderError as e:
+                return e.code
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            result=list(pool.map(race,(False,True)))
+        self.assertEqual(sum(type(x) is dict for x in result),1)
+        self.assertIn("AMBIGUOUS_COMMIT",result)
+        self.assertEqual(self.book.open()["records"],[])
+
+    def test_replace_does_not_increase_remaining_and_rolls_back(self):
+        f=self.book.submit(KEY,BASE,available="1",quote="0.5")
+        for order,quote in ((replace(BASE,quantity="2.01"),"0.5"),(replace(BASE,quantity="2"),"invalid")):
+            with self.assertRaises(ProviderError):
+                self.book.replace("fixture-replace-key-01",f["ref"],0,order,available="1",quote=quote)
+        self.assertEqual(len(self.book.open()["records"]),1)
+        f2=self.book.replace("fixture-replace-key-01",f["ref"],0,replace(BASE,quantity="2"),
+                             available="1",quote="0.5")
+        self.assertEqual(f2["requested"],2_000_000)
+        self.assertNotEqual(f["ref"],f2["ref"])
+        with self.assertRaises(ProviderError):
+            self.book.fill("fixture-fill-key-01",f2["ref"],0,qty="2",price="0.5")
+        distinct=FixtureOrders(Journal(self.root,"different"))
+        self.assertEqual(distinct.open()["records"],[])
+
+    def test_restart_preview_and_no_mutation(self):
+        f=self.book.submit(KEY,BASE,available="0",quote="0.5")
+        reopened=FixtureOrders(Journal(self.root,"orders-fixture"),clock=lambda:self.now)
+        self.assertEqual(reopened.submit(KEY,BASE,available="0",quote="0.5"),f)
+        with self.assertRaises(ProviderError) as err:
+            reopened.submit(KEY,BASE,available="1",quote="0.5")
+        self.assertEqual(err.exception.code,"IDEMPOTENCY_CONFLICT")
+        p=reopened.cancel_preview(order_ref=f["ref"],venue="sim",dry_run=True,idempotency_key=KEY)
+        self.assertEqual(p["state"],"preview")
+        self.assertEqual(len(reopened.open()["records"]),1)
+
+    def test_batch_numeric_exact_attribution_and_preview_idempotency(self):
+        legs=batch_plan(**BATCH)
+        wire=json.loads(batch_wire(legs,dry_run=True),parse_float=Decimal)
+        self.assertTrue(wire["dry_run"])
+        self.assertFalse(wire["atomic"])
+        self.assertEqual(wire["trades"][1]["shares"],Decimal("3.25"))
+        self.assertEqual(wire["trades"][0]["amount"],2)
+        r=batch_preview(self.journal,**BATCH)
+        self.assertEqual(r["atomicity"],"not_asserted")
+        self.assertEqual(r,batch_preview(self.journal,**BATCH))
+        for kw in (dict(BATCH,trades=TRADES[::-1]),dict(BATCH,dry_run=False),
+                   dict(BATCH,trades=TRADES+[TRADES[0]]),dict(BATCH,venue="kalshi")):
+            with self.assertRaises(ProviderError):
+                batch_preview(self.journal,**kw)
+        fixture=dict(market_id="market-a",action="buy",side="yes",venue="sim",state="ack")
+        self.assertEqual(set(reconcile_simulated(legs,[fixture]).values()),{"unknown"})
+        row=dict(fixture,state="observed_fill",receipt="fixture-receipt")
+        self.assertEqual(reconcile_simulated(legs,[row])[legs[0][0]],"observed_fill")
+        for rows in ([row,row],[dict(row,receipt=None)],[dict(row,venue="polymarket")]):
+            with self.assertRaises(ProviderError):
+                reconcile_simulated(legs,rows)
+
+    def test_mcp_sdk_stdio_and_cancellation_gates(self):
+        order=self.book.submit(KEY,BASE,available="0",quote="0.5")
+        root=Path(__file__).resolve().parents[1]
+        spec=StdioServerParameters(command=sys.executable,args=["-m","simmer_master.mcp_stdio",
+          "--evidence-dir",str(self.root),"--build-sha","1"*40,"--journal-dir",str(self.root),
+          "--journal-scope","orders-fixture","--orders-fixture"],
+          env={"PYTHONPATH":str(root/"src")})
+        async def verify():
+            with anyio.fail_after(15):
+                async with stdio_client(spec) as (read,write):
+                    async with ClientSession(read,write) as client:
+                        await client.initialize()
+                        self.assertEqual(len(await self.names(client)),5)
+                        cancel=dict(order_ref=order["ref"],venue="sim",dry_run=True,idempotency_key=KEY)
+                        for name,args in [("sm_get_orders_open",{}),("sm_sim_batch",BATCH),
+                                          ("sm_delete_orders_order_id",cancel)]:
+                            x=await client.call_tool(name,args)
+                            self.assertFalse(x.isError,x.structuredContent)
+                            self.assertEqual(x.structuredContent["provenance"],"fixture")
+                        for name,args,code in [
+                              ("sm_delete_orders",{"review_ref":"fixture"},"POLICY_DENIED"),
+                              ("sm_delete_markets_market_id_orders",{"review_ref":"fixture"},"POLICY_DENIED"),
+                              ("sm_delete_orders_order_id",dict(cancel,dry_run=False),"BLOCKED_PROVIDER_CONTRACT"),
+                              ("sm_sim_batch",dict(BATCH,dry_run=False),"BLOCKED_AUTHORIZATION")]:
+                            x=await client.call_tool(name,args)
+                            self.assertTrue(x.isError,x.structuredContent)
+                            self.assertEqual(x.structuredContent["error"]["code"],code)
+        anyio.run(verify)
+
+    @staticmethod
+    async def names(client):
+        return {t.name for t in (await client.list_tools()).tools if t.name.startswith(
+            ("sm_sim_batch","sm_delete_","sm_get_orders_open"))}
