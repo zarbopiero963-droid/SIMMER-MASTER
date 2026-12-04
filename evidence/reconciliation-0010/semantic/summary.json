@@ -6,12 +6,12 @@
   "hard_real_with_software_precursors": 18,
   "inventory": 367,
   "linked_keys": {
-    "CANONICAL_MCP": 18,
-    "INVENTORY": 18,
+    "CANONICAL_MCP": 24,
+    "INVENTORY": 21,
     "OPERATIONAL_SUPPLEMENT": 1
   },
   "methods_indexed": 258,
-  "reviewed_synthetic": 116,
+  "reviewed_synthetic": 143,
   "supplements": 1,
-  "tests_to_review": 142
+  "tests_to_review": 115
 }
