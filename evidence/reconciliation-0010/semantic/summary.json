@@ -1,0 +1,15 @@
+{
+  "audit_sha": "5f618579e6e2670e592dca27076f9e8cb75700db",
+  "authentic": 0,
+  "canonical": 137,
+  "inventory": 367,
+  "linked_keys": {
+    "CANONICAL_MCP": 8,
+    "INVENTORY": 9,
+    "OPERATIONAL_SUPPLEMENT": 1
+  },
+  "methods_indexed": 258,
+  "reviewed_synthetic": 43,
+  "supplements": 1,
+  "tests_to_review": 215
+}

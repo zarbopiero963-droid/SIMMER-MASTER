@@ -44,3 +44,13 @@ dichiarazioni statiche corrispondono agli ID distinti del job; 283 esecuzioni,
 25 ripetizioni fra suite. Head CI e SHA del perimetro di codice hanno lo stesso
 tree. È una riconciliazione di scoperta ed esecuzione, non di copertura
 semantica: le righe restano da accertare per qualità, scope e provenance.
+
+## Copertura semantica: prima tranche sorgente
+
+[Audit dei test e incrocio](evidence/reconciliation-0010/semantic/README.md):
+258 dichiarazioni indicizzate al sorgente; **43/258** riesaminate
+semanticamente, 215 ancora aperte. Incrocio esplicito, non certificante, per
+9 voci d'inventario, 8 contratti canonici e 1 supplemento. Tutti i 505
+obiettivi rimangono nella coda e nessun collegamento sintetico conclude la
+review di per sé. Nessun cambio al numero delle PR residue, ancora non
+determinato.
