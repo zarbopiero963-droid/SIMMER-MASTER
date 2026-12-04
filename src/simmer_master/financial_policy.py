@@ -20,6 +20,7 @@ FORBIDDEN_ENV = frozenset({
 _FINANCIAL_PREFIXES = (
     "/api/sdk/wallet", "/api/sdk/agent-wallet", "/api/sdk/dw-redeem",
     "/api/sdk/redeem", "/api/sdk/trade/kalshi", "/api/sdk/copytrading",
+    "/api/user/wallet", "/api/user/agent",
 )
 
 
