@@ -1,0 +1,65 @@
+name: Reconciliation 0010 semantic test tranche
+on:
+  push:
+    branches: ['dot/reconciliation-0010-assertion-tranche']
+permissions:
+  contents: read
+jobs:
+  audit:
+    name: ci/reconciliation-0010-assertion-tranche
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Verify the SHA-pinned static census and unchanged runtime
+        run: |
+          set -euo pipefail
+          base=5f618579e6e2670e592dca27076f9e8cb75700db
+          git diff --exit-code "$base" HEAD -- src contracts/mcp
+          python audit/reconciliation_census.py "$base" --out "$RUNNER_TEMP/reconciliation-census"
+          cmp evidence/reconciliation-0010/census_summary.json "$RUNNER_TEMP/reconciliation-census/summary.json"
+          python audit/operational_matrix.py --out "$RUNNER_TEMP/reconciliation-census/OPERATIONAL_MATRIX.csv"
+          cp evidence/parity-priority/operational_matrix.sha256 "$RUNNER_TEMP/reconciliation-census"
+          (cd "$RUNNER_TEMP/reconciliation-census" && sha256sum --check operational_matrix.sha256)
+          test "$(grep -c ',NOT_RUN,' MASTER_CERTIFICATION_MATRIX.csv)" -eq 24
+          test "$(grep -c '^## SM-DEC-0010 ' MASTER_DECISIONI_DEL_PROPRIETARIO.md)" -eq 1
+      - name: Check ledger maps the exact census and partitions the observed runs
+        run: |
+          python - <<'PY2'
+          import csv, json, os
+          from collections import Counter
+          from pathlib import Path
+          ev=Path("evidence/reconciliation-0010/runtime")
+          with (ev/"job-145174156070-methods.csv").open(newline="",encoding="utf-8") as f:
+              rows=list(csv.DictReader(f))
+          with (Path(os.environ["RUNNER_TEMP"])/"reconciliation-census/test_declarations.csv").open(newline="",encoding="utf-8") as f:
+              source=list(csv.DictReader(f))
+          assert {(r["test_path"],r["class_method"],r["source_line"]) for r in rows} == {
+              (r["path"],r["declaration"],r["line"]) for r in source}
+          c=Counter(s for r in rows for s in r["suites"].split(";"))
+          assert c=={"FAST":47,"HARD":62,"ROOT":174}
+          assert len(rows)==258 and sum(c.values())-len(rows)==25
+          assert all(r["coverage_semantics"]=="TO_REVIEW" for r in rows)
+          record=json.loads((ev/"job-145174156070-summary.json").read_text())
+          assert record["provider_certification"]=="NOT_RUN" and record["suite_executions"]==c
+          PY2
+      - name: Reproduce semantic source pointers and explicit crosswalk
+        run: |
+          set -euo pipefail
+          python audit/test_assertion_review.py --out "$RUNNER_TEMP/reconciliation-census"
+          cmp evidence/reconciliation-0010/semantic/summary.json "$RUNNER_TEMP/reconciliation-census/assertion_review_summary.json"
+          cp evidence/reconciliation-0010/semantic/generated.sha256 "$RUNNER_TEMP/reconciliation-census"
+          (cd "$RUNNER_TEMP/reconciliation-census" && sha256sum --check generated.sha256)
+      - name: Publish static audit census only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: audit-census-${{ github.sha }}
+          path: ${{ runner.temp }}/reconciliation-census/*
+          if-no-files-found: error
+          retention-days: 7
