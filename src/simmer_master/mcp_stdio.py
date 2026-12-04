@@ -114,7 +114,8 @@ def local_status(journal, operation_id):
 
 
 def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders=None, sim_fixture=False,
-                 portfolio=None, sim_close=None, score_preview=None, fixture_orders=None, risk=None, events=None, agents=None, replay=None):
+                 portfolio=None, sim_close=None, score_preview=None, fixture_orders=None, risk=None, events=None, agents=None, replay=None,
+                 gateway_transport="stdio"):
     authentic = isinstance(reads, SimmerRestReads) and not reads.fixture_mode
     if authentic and evidence is None:
         raise ValueError("Authentic reads require a locally resolvable evidence store")
@@ -195,7 +196,7 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
     registry = Registry(raw, dispatch, effects=effects)
     dispatch = registry.dispatch
     server = Server("simmer-master", version="0.2.0")
-    register_resources(server, registry)
+    register_resources(server, registry, transport=gateway_transport)
 
     @server.list_tools()
     async def list_tools():
