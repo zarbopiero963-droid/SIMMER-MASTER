@@ -49,6 +49,41 @@ class WireTests(unittest.TestCase):
                             self.assertEqual(list(Path(work).iterdir()), [])
             anyio.run(check)
 
+    def test_stdio_never_checks_identity_for_blocked_briefing(self):
+        code = """
+import runpy
+import simmer_master.rest_reads as reads
+
+def no_network(*args, **kwargs):
+    raise AssertionError("The offline security test must not call the provider")
+
+reads._provider_https = no_network
+runpy.run_module("simmer_master.mcp_stdio", run_name="__main__")
+"""
+        async def check(work):
+            params = StdioServerParameters(
+                command=sys.executable,
+                args=["-c", code, "--build-sha", SHA, "--evidence-dir", work],
+                env={"PYTHONPATH": str(Path(__file__).resolve().parents[2] / "src"),
+                     "SIMMER_MASTER_READ_API_KEY": "synthetic-key",
+                     "SIMMER_MASTER_READ_AGENT_ID": "synthetic-pin"},
+            )
+            with anyio.fail_after(20):
+                async with stdio_client(params) as (reader, writer):
+                    async with ClientSession(reader, writer) as session:
+                        await session.initialize()
+                        tools = {t.name: t for t in (await session.list_tools()).tools}
+                        result = await session.call_tool("sm_briefing", {})
+                        self.assertTrue(result.isError)
+                        self.assertEqual(result.structuredContent["error"]["code"],
+                                         "BLOCKED_PROVIDER_CONTRACT")
+                        self.assertEqual(json.loads(result.content[0].text), result.structuredContent)
+                        Draft202012Validator(tools["sm_briefing"].outputSchema).validate(result.structuredContent)
+                        self.assertNotIn("synthetic-", result.model_dump_json())
+        with tempfile.TemporaryDirectory() as work:
+            anyio.run(check, work)
+            self.assertEqual(list(Path(work).iterdir()), [])
+
     def test_positive_fixture_health_and_provider_evidence_stay_distinct(self):
         root = Path(__file__).resolve().parents[2]
         code = '''

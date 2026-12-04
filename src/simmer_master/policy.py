@@ -76,6 +76,17 @@ def require_read(method: str, path: str, query: dict[str, str], *, catalog=False
     return route
 
 
+# A GET can still trigger account actions upstream. Neither a SIM selector
+# nor the identity response's trading flag is a provider isolation guarantee.
+_EFFECTFUL_READS = frozenset({"/api/sdk/briefing", "/api/sdk/context"})
+
+
+def require_effect_free_read(path: str) -> None:
+    """Fail closed for documented provider-side effects; no runtime override."""
+    if path in _EFFECTFUL_READS:
+        raise PolicyViolation("Provider-side financial effects cannot be ruled out.")
+
+
 def provider_url(path: str, query: dict[str, str], *, catalog=False, portfolio=False, risk=False, events=False, skills=False) -> str:
     """Construct a single fixed-origin GET target from bounded parameters."""
     require_read("GET", path, query, catalog=catalog, portfolio=portfolio, risk=risk, events=events, skills=skills)
