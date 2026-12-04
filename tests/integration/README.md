@@ -1,3 +1,9 @@
-# tests/integration · piano V3
+# Integration evidence
 
-Cartella riservata alle future prove approvate e versionate. Al momento solo documentazione, nessun test o risultato effettivo. Vedere il piano test e la scheda della PR.
+Integration software cases live in the FAST, HARD and cumulative root runs;
+this directory is not a standalone discovery suite. Run the exact commands
+defined in the [PR26 development workflow](../../.github/workflows/pr26-review-gateway.yml).
+Those cases include local/fixture SDK, REST and MCP checks, not authentic
+account tests. Actual provider and multi-client results require separately
+authorized [HARD_REAL_MCP](../../roadmap/HARD_REAL_MCP.md) fixtures-free runs on
+an exact SHA.

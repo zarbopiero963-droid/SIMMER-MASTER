@@ -1,3 +1,6 @@
-# tests/fast · piano V3
+# FAST software
 
-Cartella riservata alle future prove approvate e versionate. Al momento solo documentazione, nessun test o risultato effettivo. Vedere il piano test e la scheda della PR.
+Run `python -m unittest discover -s tests/fast -v` from the repository root
+with the project installed (or `PYTHONPATH=src`). At PR26 the command discovers
+40 cases. It validates policy, input contracts and local behavior. These are not
+authenticated Simmer requests. A zero-test run is not evidence.
