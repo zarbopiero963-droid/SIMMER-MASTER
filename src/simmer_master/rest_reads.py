@@ -345,21 +345,36 @@ class SimmerRestReads:
             "fields": [{"field_id": "status", "kind": "string", "value": status, "unit": None}],
         }])
 
-    def _verify_sim_identity(self) -> str:
+    def _pin_identity(self) -> tuple[str, bool]:
+        # Only the identity route may use this result with a true flag. This
+        # reports identity, not permission to read account-wide data or trade.
+        if self._api_key is None:
+            raise ProviderError("BLOCKED_AUTHORIZATION", "A scoped key is required.")
+        if self._sim_pin is None:
+            raise ProviderError("BLOCKED_AUTHORIZATION", "An explicit account identity pin is required.")
         payload = _json_object(self._get("/api/sdk/agents/me"))
         actual = payload.get("agent_id")
-        if (
-            type(actual) is not str or self._sim_pin is None
-            or not hmac.compare_digest(actual.encode(), self._sim_pin.encode())
-            or payload.get("real_trading_enabled") is not False
-        ):
-            raise ProviderError("SCOPE_DENIED", "Provider identity is not the scoped SIM account.")
+        if type(actual) is not str or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", actual):
+            raise ProviderError("SCOPE_DENIED", "The provider identity is missing or malformed.")
+        if not hmac.compare_digest(actual.encode("ascii"), self._sim_pin.encode("ascii")):
+            raise ProviderError("SCOPE_DENIED", "The provider identity does not match the configured pin.")
+        if "real_trading_enabled" not in payload:
+            raise ProviderError("SCOPE_DENIED", "The provider identity lacks the documented trading flag.")
+        enabled = payload["real_trading_enabled"]
+        if type(enabled) is not bool:
+            raise ProviderError("SCOPE_DENIED", "The provider trading flag does not match its documented type.")
+        return actual, enabled
+
+    def _verify_sim_identity(self) -> str:
+        actual, live_enabled = self._pin_identity()
+        if live_enabled:
+            raise ProviderError("SCOPE_DENIED", "The requested SIM-only operation requires a SIM-only account.")
         return actual
 
     def agent_identity(self, *, include: str | None = None) -> dict:
         if include is not None:
             raise ProviderError("POLICY_DENIED", "Expanded account fields are not enabled in PR02.")
-        actual = self._verify_sim_identity()
+        actual, _ = self._pin_identity()
         return {
             "account_ref": "agent-sha256:" + hashlib.sha256(actual.encode()).hexdigest(),
             "tier": "unknown", "quota_evidence_ref": None,
