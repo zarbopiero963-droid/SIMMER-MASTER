@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from types import MappingProxyType
 from urllib.parse import urlencode
+from .financial_policy import deny_path
 
 PROVIDER_ORIGIN = "https://api.simmer.markets"
 
@@ -43,6 +44,8 @@ PR02_TOOLS = frozenset({
 
 def require_read(method: str, path: str, query: dict[str, str], *, catalog=False, portfolio=False, risk=False, events=False) -> ReadRoute:
     """Authorize exact routes only, with no user-selectable host or verb."""
+    if deny_path(path):
+        raise PolicyViolation("Route outside the SIM financial boundary.")
     if method not in {"GET", "HEAD"}:
         raise PolicyViolation("Method outside the read-only allowlist.")
     if path in _READ_ROUTES:
