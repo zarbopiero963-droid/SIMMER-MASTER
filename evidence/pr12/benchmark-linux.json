@@ -1,0 +1,48 @@
+{
+  "scope": "local_owner_sim_accounting_41_records",
+  "series": [
+    {
+      "concurrency": 1,
+      "n": 1000,
+      "p50_ms": 0.627,
+      "p95_ms": 1.026,
+      "p99_ms": 1.326
+    },
+    {
+      "concurrency": 1,
+      "n": 1000,
+      "p50_ms": 0.619,
+      "p95_ms": 0.856,
+      "p99_ms": 1.127
+    },
+    {
+      "concurrency": 1,
+      "n": 1000,
+      "p50_ms": 0.626,
+      "p95_ms": 0.871,
+      "p99_ms": 1.391
+    },
+    {
+      "concurrency": 4,
+      "n": 1000,
+      "p50_ms": 5.193,
+      "p95_ms": 9.731,
+      "p99_ms": 11.451
+    },
+    {
+      "concurrency": 4,
+      "n": 1000,
+      "p50_ms": 5.022,
+      "p95_ms": 9.111,
+      "p99_ms": 11.309
+    },
+    {
+      "concurrency": 4,
+      "n": 1000,
+      "p50_ms": 5.874,
+      "p95_ms": 10.003,
+      "p99_ms": 11.86
+    }
+  ],
+  "max_rss_kib_linux": 26524
+}

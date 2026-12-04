@@ -93,21 +93,25 @@ class ReserveBook:
         intent, agent, strategy = map(identifier, (intent, agent, strategy))
         amount = cents(amount)
         with self._write() as db:
-            row = db.execute("SELECT agent,strategy,amount,state FROM holds WHERE intent=?", (intent,)).fetchone()
-            if row is not None:
-                if row[:3] != (agent, strategy, amount):
-                    raise RiskRefusal("Conflicting intent reuse")
-                return row[3]
-            cap, halt = db.execute("SELECT cap,halt FROM config").fetchone()
-            if halt:
-                raise RiskRefusal("Kill switch engaged")
-            agent_cap, strategy_cap = self._cap(db, agent), self._cap(db, agent, strategy)
-            if (agent_cap is None or strategy_cap is None or self._used(db)+amount > cap
-                    or self._used(db, agent)+amount > agent_cap
-                    or self._used(db, agent, strategy)+amount > strategy_cap):
-                raise RiskRefusal("Insufficient allocation")
-            db.execute("INSERT INTO holds VALUES(?,?,?,?,'held')", (intent, agent, strategy, amount))
-            return "held"
+            return self._reserve_in(db, intent, agent, strategy, amount)
+
+    def _reserve_in(self, db, intent, agent, strategy, amount):
+        # Caller holds BEGIN IMMEDIATE and validates all arguments.
+        row = db.execute("SELECT agent,strategy,amount,state FROM holds WHERE intent=?", (intent,)).fetchone()
+        if row is not None:
+            if row[:3] != (agent, strategy, amount):
+                raise RiskRefusal("Conflicting intent reuse")
+            return row[3]
+        cap, halt = db.execute("SELECT cap,halt FROM config").fetchone()
+        if halt:
+            raise RiskRefusal("Kill switch engaged")
+        agent_cap, strategy_cap = self._cap(db, agent), self._cap(db, agent, strategy)
+        if (agent_cap is None or strategy_cap is None or self._used(db)+amount > cap
+                or self._used(db, agent)+amount > agent_cap
+                or self._used(db, agent, strategy)+amount > strategy_cap):
+            raise RiskRefusal("Insufficient allocation")
+        db.execute("INSERT INTO holds VALUES(?,?,?,?,'held')", (intent, agent, strategy, amount))
+        return "held"
 
     def record(self, intent, state):
         """Trusted local caller only. Terminal 'rejected' requires proof of zero debit."""

@@ -23,6 +23,7 @@ from .portfolio import PORTFOLIO_DISPATCH, PortfolioReads
 from .risk.reads import RISK_DISPATCH, RiskReads
 from .events.alerts import AlertReads, EVENT_DISPATCH, LOCAL_EVENTS
 from .events.feed import EventFeed
+from .agents import AgentViews, AGENT_DISPATCH, LOCAL_TOOL as LOCAL_AGENT_TOOL
 from .settlement_sim import SimClose
 from .execution.dutching import ScorePreview
 from .execution.orders import FixtureOrders
@@ -116,7 +117,7 @@ def local_status(journal, operation_id):
 
 
 def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders=None, sim_fixture=False,
-                 portfolio=None, sim_close=None, score_preview=None, fixture_orders=None, risk=None, events=None):
+                 portfolio=None, sim_close=None, score_preview=None, fixture_orders=None, risk=None, events=None, agents=None):
     authentic = isinstance(reads, SimmerRestReads) and not reads.fixture_mode
     if authentic and evidence is None:
         raise ValueError("Authentic reads require a locally resolvable evidence store")
@@ -170,6 +171,11 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
             raise ValueError("Events require the same scoped transport")
         raw += json.loads(files("simmer_master").joinpath("pr11_tools.json").read_text(encoding="utf-8"))
         dispatch.update(EVENT_DISPATCH)
+    if agents is not None:
+        if type(agents) is not AgentViews:
+            raise ValueError("Exact local agent views required")
+        raw += json.loads(files("simmer_master").joinpath("pr12_tools.json").read_text(encoding="utf-8"))
+        dispatch.update(AGENT_DISPATCH)
     contracts = {item["name"]: item for item in raw}
     if set(contracts) != set(dispatch) or len(raw) != len(dispatch):
         raise ValueError("Runtime allowlist mismatch")
@@ -266,13 +272,14 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                 # Exceptions and validation errors must not include raw args,
                 # credentials, or upstream body (including through SDK errors).
                 handler = (catalog if name in CATALOG_DISPATCH else portfolio if name in PORTFOLIO_DISPATCH
-                           else risk if name in RISK_DISPATCH else events if name in EVENT_DISPATCH else reads)
+                           else risk if name in RISK_DISPATCH else events if name in EVENT_DISPATCH
+                           else agents if name in AGENT_DISPATCH else reads)
                 is_local = name == STATUS_TOOL
                 data = await anyio.to_thread.run_sync(
                     lambda: local_status(journal, **arguments) if is_local
                     else getattr(handler, dispatch[name])(**arguments)
                 )
-                complete = name not in CATALOG_DISPATCH and name not in PORTFOLIO_DISPATCH and name not in RISK_DISPATCH and name not in EVENT_DISPATCH and name not in {"sm_briefing", "sm_get_version_check"} and (
+                complete = name not in CATALOG_DISPATCH and name not in PORTFOLIO_DISPATCH and name not in RISK_DISPATCH and name not in EVENT_DISPATCH and name not in AGENT_DISPATCH and name not in {"sm_briefing", "sm_get_version_check"} and (
                     name != "sm_agent_status" or data.get("tier") != "unknown"
                 )
                 result = {
@@ -285,6 +292,8 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                     "provenance": "fixture",
                     "schema_revision": "v3.1",
                 }
+                if name == LOCAL_AGENT_TOOL:
+                    result["warnings"] = ["Fixture accounting only; not a balance, entitlement or separate funds."]
                 if name in LOCAL_EVENTS:
                     result["warnings"] = ["Local evidence only; not a provider delivery or trade fill."]
                 if is_local or name == "sm_events_replay":
@@ -294,7 +303,7 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                 # Validate the safe projection before writing provider evidence.
                 if not validators[name, "outputSchema"].is_valid(result):
                     result = error("SCHEMA_MISMATCH")
-                elif authentic and not is_local and name not in LOCAL_EVENTS:
+                elif authentic and not is_local and name not in LOCAL_EVENTS and name != LOCAL_AGENT_TOOL:
                     result["evidence_ref"] = evidence.record(name, request_id, data, complete)
                     result["source"] = "project" if name == "sm_positions_expiring" else "simmer_rest"
                     result["provenance"] = "derived" if name == "sm_positions_expiring" else "provider"
@@ -331,6 +340,7 @@ def main():
     parser.add_argument("--correct-score-fixture", action="store_true")
     parser.add_argument("--orders-fixture", action="store_true")
     parser.add_argument("--event-feed-dir", type=Path)
+    parser.add_argument("--sim-fleet-fixture-dir", type=Path)
     args = parser.parse_args()
     if (args.journal_dir is None) != (args.journal_scope is None):
         parser.error("--journal-dir and --journal-scope must be specified together")
@@ -357,6 +367,16 @@ def main():
         if (folder/"events.sqlite").is_symlink():
             parser.error("Event feed database must not be a symlink")
         event_feed = EventFeed(folder/"events.sqlite")
+    agents_enabled = os.environ.get("SIMMER_MASTER_ENABLE_AGENT_VIEWS") == "1"
+    if args.sim_fleet_fixture_dir is not None and not agents_enabled:
+        parser.error("--sim-fleet-fixture-dir requires explicit owner agent-view opt-in")
+    fleet_file = None
+    if args.sim_fleet_fixture_dir is not None:
+        folder = args.sim_fleet_fixture_dir
+        fleet_file = folder/"sim_fleet_fixture.sqlite"
+        if (folder.is_symlink() or not folder.is_dir() or folder.stat().st_mode & 0o077
+                or fleet_file.is_symlink() or not fleet_file.is_file()):
+            parser.error("Use an existing isolated SIM fixture ledger in a private directory")
     reads = SimmerRestReads(
         catalog_enabled=catalog_enabled, portfolio_enabled=portfolio_enabled, risk_enabled=risk_enabled, events_enabled=events_enabled,
         public_health_proxy=os.environ.get("SIMMER_MASTER_PUBLIC_HEALTH_PROXY") or None,
@@ -370,6 +390,7 @@ def main():
                                   portfolio=PortfolioReads(reads) if portfolio_enabled else None,
                                   risk=RiskReads(reads) if risk_enabled else None,
                                   events=AlertReads(reads,event_feed) if events_enabled else None,
+                                  agents=AgentViews(fleet_file) if agents_enabled else None,
                                   score_preview=score_preview,fixture_orders=order_book))
     finally:
         close = getattr(reads, "close", None)

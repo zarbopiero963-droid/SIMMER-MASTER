@@ -1,0 +1,13 @@
+id,roadmap_pr,tool,development_state,external_certification
+REST-POST/api/sdk/agents/register,PR12,sm_post_agents_register,REVIEW_ONLY,DEFERRED
+REST-PATCH/api/sdk/agents/me/settings,PR12,sm_patch_agents_me_settings,REVIEW_ONLY,DEFERRED
+REST-GET/api/sdk/agents,PR12,sm_get_agents,BLOCKED_AUTHORIZATION,DEFERRED
+REST-POST/api/sdk/agents/{agent_id}/reactivate,PR12,sm_post_agents_agent_id_reactivate,REVIEW_ONLY,DEFERRED
+REST-POST/api/sdk/agents/{agent_id}/release,PR12,sm_post_agents_agent_id_release,REVIEW_ONLY,DEFERRED
+REST-PATCH/api/sdk/agents/{agent_id}/settings,PR12,sm_patch_agents_agent_id_settings,REVIEW_ONLY,DEFERRED
+REST-GET/api/sdk/agents/{agent_id}/cooldowns,PR12,sm_get_agents_agent_id_cooldowns,BLOCKED_AUTHORIZATION,DEFERRED
+REST-POST/api/sdk/copytrading/execute,PR12,sm_post_copytrading_execute,REVIEW_ONLY,DEFERRED
+REST-GET/api/sdk/fleet/summary,PR12,sm_fleet_summary,BLOCKED_AUTHORIZATION,DEFERRED
+MCP-get_fleet_summary,PR12,sm_fleet_summary,BLOCKED_AUTHORIZATION,DEFERRED
+MCP-simmer_register_agent,PR12,sm_post_agents_register,REVIEW_ONLY,DEFERRED
+IDENTITY-FLEET-WALLETS,PR12,sm_fleet_summary,BLOCKED_AUTHORIZATION,DEFERRED
