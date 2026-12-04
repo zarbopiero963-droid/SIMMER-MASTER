@@ -109,13 +109,61 @@ class Orders(unittest.TestCase):
                    dict(BATCH,trades=TRADES+[TRADES[0]]),dict(BATCH,venue="kalshi")):
             with self.assertRaises(ProviderError):
                 batch_preview(self.journal,**kw)
+        legs=batch_plan(**dict(BATCH,dry_run=False))
         fixture=dict(market_id="market-a",action="buy",side="yes",venue="sim",state="ack")
         self.assertEqual(set(reconcile_simulated(legs,[fixture]).values()),{"unknown"})
-        row=dict(fixture,state="observed_fill",receipt="fixture-receipt")
+        row=dict(fixture,state="observed_fill",receipt="fixture-receipt",spent="2",filled_shares="4")
         self.assertEqual(reconcile_simulated(legs,[row])[legs[0][0]],"observed_fill")
         for rows in ([row,row],[dict(row,receipt=None)],[dict(row,venue="polymarket")]):
             with self.assertRaises(ProviderError):
                 reconcile_simulated(legs,rows)
+
+    def test_r08_batch_mixed_partial_rejected_and_missing(self):
+        third = dict(market_id="market-c", action="buy", side="no", amount="1")
+        legs = batch_plan(**dict(BATCH, dry_run=False, trades=[*TRADES, third]))
+        partial = dict(market_id="market-b", action="sell", side="no", venue="sim",
+                       state="observed_partial", receipt="receipt-b", filled_shares="1.25")
+        rejected = dict(market_id="market-a", action="buy", side="yes", venue="sim", state="rejected")
+        self.assertEqual(list(reconcile_simulated(legs, [partial, rejected]).values()),
+                         ["rejected", "observed_partial", "unknown"])
+        for bad in (dict(partial, filled_shares="3.25"), dict(partial, filled_shares="3.26"),
+                    dict(partial, spent="1"), dict(partial, state="observed_fill"),
+                    dict(partial, market_id=[]), dict(partial, state="ack")):
+            with self.subTest(bad=bad), self.assertRaises(ProviderError):
+                reconcile_simulated(legs, [bad])
+
+    def test_r08_batch_rejects_preview_receipts_duplicate_keys_and_receipts(self):
+        preview = batch_plan(**BATCH)
+        with self.assertRaises(ProviderError):
+            reconcile_simulated(preview, [])
+        legs = batch_plan(**dict(BATCH, dry_run=False))
+        with self.assertRaises(ProviderError):
+            batch_wire([legs[0], legs[0]], dry_run=False)
+        with self.assertRaises(ProviderError):
+            batch_wire([(legs[1][0], legs[0][1]), legs[1]], dry_run=False)
+        first = dict(market_id="market-a", action="buy", side="yes", venue="sim",
+                     state="observed_partial", receipt="same", spent="1", filled_shares="2")
+        second = dict(market_id="market-b", action="sell", side="no", venue="sim",
+                      state="observed_partial", receipt="same", filled_shares="1")
+        with self.assertRaises(ProviderError):
+            reconcile_simulated(legs, [first, second])
+        with self.assertRaises(ProviderError):
+            reconcile_simulated(legs, [dict(first, spent="2.01")])
+
+    def test_r08_cancel_remainder_preserves_partial_fill_and_replay(self):
+        order = self.book.submit(KEY, BASE, available="1", quote="0.5")
+        fill_key, cancel_key = "fixture-r08-fill-0001", "fixture-r08-cancel-0001"
+        filled = self.book.fill(fill_key, order["ref"], 0, qty="0.75", price="0.4")
+        with self.assertRaises(ProviderError) as err:
+            self.book.cancel(cancel_key, order["ref"], 0)
+        self.assertEqual(err.exception.code, "AMBIGUOUS_COMMIT")
+        canceled = self.book.cancel(cancel_key, order["ref"], filled["revision"])
+        reopened = FixtureOrders(Journal(self.root, "orders-fixture"))
+        self.assertEqual(reopened.cancel(cancel_key, order["ref"], 1), canceled)
+        self.assertEqual((canceled["state"], canceled["filled"], canceled["revision"]),
+                         ("canceled", 1_750_000, 2))
+        with self.assertRaises(ProviderError):
+            reopened.fill("fixture-r08-fill-0002", order["ref"], 2, qty="1", price="0.4")
 
     def test_mcp_sdk_stdio_and_cancellation_gates(self):
         order=self.book.submit(KEY,BASE,available="0",quote="0.5")

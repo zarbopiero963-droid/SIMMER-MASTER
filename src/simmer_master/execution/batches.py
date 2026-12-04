@@ -1,8 +1,8 @@
 """Exact SIM batch mapping and local preview/recovery. No HTTP dispatcher."""
 import json
-import re
+from decimal import Decimal
 
-from .orders import _KEY, fail, fingerprint, ident, preview_result
+from .orders import _KEY, fail, fingerprint, ident, preview_result, units
 from .sim_order import Order
 from ..storage.journal import JournalDenied
 
@@ -28,50 +28,78 @@ def batch_plan(trades,*,venue,dry_run,idempotency_key):
     return legs
 
 
-def batch_wire(legs,*,dry_run):
-    if type(dry_run) is not bool or not legs or len(legs)>20:
+def _checked_legs(legs, *, dry_run):
+    if type(dry_run) is not bool or type(legs) not in (list, tuple) or not 1 <= len(legs) <= 20:
         fail("VALIDATION_ERROR")
-    rows=[]
-    for _,order in legs:
-        if type(order) is not Order or order.dry_run is not dry_run:
+    keys, markets = set(), set()
+    for leg in legs:
+        if type(leg) is not tuple or len(leg) != 2:
             fail("VALIDATION_ERROR")
-        size={"amount" if order.action=="buy" else "shares":order.quantity}
-        if order != Order.parse(dict(market_id=order.market,action=order.action,side=order.side,
-                                     venue="sim",dry_run=dry_run,idempotency_key=order.key,**size)):
+        key, order = leg
+        ident(key, _KEY)
+        if type(order) is not Order or order.key != key or order.dry_run is not dry_run:
             fail("VALIDATION_ERROR")
-        row=json.dumps({"market_id":order.market,"action":order.action,"side":order.side},
-                       separators=(",",":"))[:-1]
-        rows.append(row+',"'+next(iter(size))+'":'+order.quantity+'}')
-    tag="true" if dry_run else "false"
+        size = {"amount" if order.action == "buy" else "shares": order.quantity}
+        if order != Order.parse(dict(market_id=order.market, action=order.action, side=order.side,
+                                     venue="sim", dry_run=dry_run, idempotency_key=key, **size)):
+            fail("VALIDATION_ERROR")
+        if key in keys or order.market in markets:
+            fail("BLOCKED_PROVIDER_CONTRACT")
+        keys.add(key)
+        markets.add(order.market)
+
+
+def batch_wire(legs, *, dry_run):
+    _checked_legs(legs, dry_run=dry_run)
+    rows = []
+    for _, order in legs:
+        field = "amount" if order.action == "buy" else "shares"
+        row = json.dumps({"market_id": order.market, "action": order.action, "side": order.side},
+                         separators=(",", ":"))[:-1]
+        rows.append(row+',"'+field+'":'+order.quantity+'}')
+    tag = "true" if dry_run else "false"
     return ('{"venue":"sim","dry_run":'+tag+',"atomic":false,"trades":['+','.join(rows)+']}').encode()
 
 
-def reconcile_simulated(legs,rows):
-    """Match only explicit unique fixture rows. Acknowledgements aren't fills."""
-    if type(rows) is not list or len(rows)>len(legs):
+def reconcile_simulated(legs, rows):
+    """Reconcile isolated fixture execution only; never infer fills from acknowledgements."""
+    _checked_legs(legs, dry_run=False)
+    if type(rows) is not list or len(rows) > len(legs):
         fail("BLOCKED_PROVIDER_CONTRACT")
-    allowed={o.market:(leg,o) for leg,o in legs}
-    by_market={}
-    seen=set()
+    allowed = {o.market: (leg, o) for leg, o in legs}
+    by_market, seen = {}, set()
     for r in rows:
-        if type(r) is not dict or r.get("venue")!="sim" or r.get("market_id") not in allowed:
+        if type(r) is not dict or set(r) - {"venue", "market_id", "action", "side", "state",
+                                             "receipt", "spent", "filled_shares"}:
             fail("BLOCKED_PROVIDER_CONTRACT")
-        market=r["market_id"]
-        _,o=allowed[market]
-        if market in by_market or r.get("action")!=o.action or r.get("side")!=o.side:
+        market = r.get("market_id")
+        if r.get("venue") != "sim" or type(market) is not str or market not in allowed:
             fail("BLOCKED_PROVIDER_CONTRACT")
-        state=r.get("state")
-        if state not in ("ack","rejected","observed_fill"):
+        _, order = allowed[market]
+        if market in by_market or r.get("action") != order.action or r.get("side") != order.side:
             fail("BLOCKED_PROVIDER_CONTRACT")
-        if state=="observed_fill":
-            receipt=ident(r.get("receipt"))
+        state = r.get("state")
+        if state not in ("ack", "rejected", "observed_fill", "observed_partial"):
+            fail("BLOCKED_PROVIDER_CONTRACT")
+        if state in ("observed_fill", "observed_partial"):
+            receipt = ident(r.get("receipt"))
             if receipt in seen:
                 fail("BLOCKED_PROVIDER_CONTRACT")
             seen.add(receipt)
-        elif r.get("receipt") is not None:
+            shares = units(r.get("filled_shares"), upper=Decimal(999_999_999))
+            if order.action == "buy":
+                observed = units(r.get("spent"))
+            else:
+                if "spent" in r:
+                    fail("BLOCKED_PROVIDER_CONTRACT")
+                observed = shares
+            expected = units(order.quantity)
+            if observed > expected or (observed == expected) != (state == "observed_fill"):
+                fail("BLOCKED_PROVIDER_CONTRACT")
+        elif any(r.get(k) is not None for k in ("receipt", "spent", "filled_shares")):
             fail("BLOCKED_PROVIDER_CONTRACT")
-        by_market[market]="unknown" if state=="ack" else state
-    return {leg:by_market.get(o.market,"unknown") for leg,o in legs}
+        by_market[market] = "unknown" if state == "ack" else state
+    return {leg: by_market.get(o.market, "unknown") for leg, o in legs}
 
 
 def batch_preview(journal,*,trades,venue,dry_run,idempotency_key):
