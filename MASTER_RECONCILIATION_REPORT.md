@@ -36,3 +36,11 @@ raggiungibilità, completare per chiave la matrice con fonti, limiti,
 piani/wallet/test, verificare discovery per profilo autorizzato e copertura
 effettiva delle suite, quindi chiudere il registro e pubblicare dipendenze/PR.
 LIVE OFF, nessun accesso esterno non autorizzato, nessuna nuova spesa.
+
+## Corrispondenza fra dichiarazioni e CI #36
+
+[Ledger verificabile](evidence/reconciliation-0010/runtime/README.md): 258/258
+dichiarazioni statiche corrispondono agli ID distinti del job; 283 esecuzioni,
+25 ripetizioni fra suite. Head CI e SHA del perimetro di codice hanno lo stesso
+tree. È una riconciliazione di scoperta ed esecuzione, non di copertura
+semantica: le righe restano da accertare per qualità, scope e provenance.
