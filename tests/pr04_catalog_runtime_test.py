@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import json
 import sys
 import unittest
@@ -21,7 +22,8 @@ PAYLOADS = {
     "/api/sdk/markets": {"markets": [MARKET], "total": 1},
     "/api/sdk/markets/m1": {"market": MARKET, "agent_id": "sim-fixture"},
     "/api/sdk/markets/m1/history": {"market_id": "m1", "interval_minutes": 15, "points": [POINT]},
-    "/api/sdk/markets/m1/executable-price": {"success": True, "price": .71},
+    "/api/sdk/markets/m1/executable-price": lambda q: {
+        "success": True, "price": .71, "quote_ts": datetime.now(timezone.utc).isoformat(), "quote_age_seconds": 0},
     "/api/sdk/markets/check": {"exists": True, "market_id": "m1"},
     "/api/sdk/markets/importable": {"markets": [{"question": "Fixture", "ticker": "T1"}]},
     "/api/sdk/fast-markets": {"markets": [MARKET]},
