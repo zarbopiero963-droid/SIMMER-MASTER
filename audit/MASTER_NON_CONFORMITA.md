@@ -28,3 +28,16 @@ I controlli su `CANONICAL_CAPABILITIES.csv`, `contracts/mcp/tools-0*.json`, `src
 ## Cancello di certificazione
 
 Dopo PR26 riesaminare A1–A8 sul commit esatto, correggere e aggiungere i test permanenti ove applicabile. Collegare la matrice operativa e la parità provider a SM-DEC-0007, l'evidenza end-to-end ai [24 HARD_REAL_MCP](../roadmap/HARD_REAL_MCP.md) (SM-DEC-0008) e correttezza matematica/commissioni alle [dieci suite HARD](../roadmap/HARD_MATH_QA.md) (SM-DEC-0009). Nessuna dichiarazione finale prima che i rilievi applicabili siano verificati, con zero lacune tecnicamente risolvibili. PR24–26 proseguono in sequenza. Nessuna spesa, nessuna operazione reale. LIVE OFF.
+
+## Esiti del consolidamento, separati dal rilevamento storico
+
+| ID | Esito corrente e perimetro | Correzione / evidenza |
+| --- | --- | --- |
+| V32-A1 | VERIFIED_FIXED per la registrazione operativa del supplemento locale. Non prova parità provider o discovery esterna. | [PR #29](https://github.com/zarbopiero963-droid/SIMMER-MASTER/pull/29) e [CI](https://github.com/zarbopiero963-droid/SIMMER-MASTER/actions/runs/47358126450), candidato `25b206e0b09ee5bad9714356327378ddbc0d5863`. Verificatore nomi, schemi e profilo locale PR12. |
+| V32-A2 | VERIFIED_FIXED per lo schema operativo già applicato al runtime. Baseline storica invariata. | PR #29, stessa CI, schema operativo e limiti di forma verificati. |
+| V32-A3 | VERIFIED, correzione parziale in riesame. | Matrice generata per 367 ID e 137 contratti; le righe non riesaminate rimangono TO_REVIEW. |
+| V32-A4 | VERIFIED, gate autentico ancora NOT_RUN. | Nessun nuovo PASS esterno. |
+| V32-A5 | VERIFIED_FIXED per comandi e cartelle software attuali. | PR #29, stessa CI; il job esegue FAST, HARD e regressione. |
+| V32-A6 | BLOCKED. La correzione della proiezione identità non prova la causa autentica. | [PR #30](https://github.com/zarbopiero963-droid/SIMMER-MASTER/pull/30), [CI](https://github.com/zarbopiero963-droid/SIMMER-MASTER/actions/runs/47358801220), candidato `efa68fb879c77cb58aeb992fb830448fce95e616`. |
+| V32-A7 | FALSE_POSITIVE sul tracciato, protezione aggiunta. | PR #29 verifica `git ls-files`; cache locali non tracciate. |
+| V32-A8 | TO_REPRODUCE. | Le prove di riavvio di una singola fixture non bastano a chiudere l'intero rilievo. |
