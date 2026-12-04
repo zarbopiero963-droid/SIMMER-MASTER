@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
 from email.utils import parsedate_to_datetime
+from pathlib import Path
 import hashlib
 import hmac
 import http.client
@@ -246,6 +247,7 @@ class SimmerRestReads:
     def __init__(
         self, api_key: str | None = None, *, authorised_sim_agent_id: str | None = None,
         timeout: float = 10.0, transport: Transport | None = None,
+        pinned_sdk_sdist: Path | None = None,
         public_health_proxy: str | None = None, catalog_enabled: bool = False,
         portfolio_enabled: bool = False, risk_enabled: bool = False, events_enabled: bool = False, skills_enabled: bool = False,
     ):
@@ -278,6 +280,8 @@ class SimmerRestReads:
         self.skills_enabled = skills_enabled is True
         self._fixture_mode = transport is not None
         self._transport = _provider_https if transport is None else transport
+        from .adapters.sdk_read import GuardedSdkRouteReads
+        self._sdk_reads = GuardedSdkRouteReads(pinned_sdk_sdist) if pinned_sdk_sdist is not None else None
         self._requests = defaultdict(deque)
         self._lock = threading.Lock()
 
@@ -330,15 +334,19 @@ class SimmerRestReads:
         if route.authenticated:
             headers["Authorization"] = "Bearer " + self._api_key
         self._budget(budget_key(path, catalog=self.catalog_enabled, portfolio=self.portfolio_enabled, risk=self.risk_enabled, events=self.events_enabled, skills=self.skills_enabled), route.requests_per_minute)
-        try:
+        def send():
             if self._public_health_proxy is not None and path == "/api/sdk/health":
-                response = _provider_https("GET", url, headers, self._timeout,
-                                           public_health_proxy=self._public_health_proxy)
-            elif (self.catalog_enabled or self.portfolio_enabled or self.risk_enabled or self.events_enabled or self.skills_enabled) and not self.fixture_mode:
-                response = _provider_https("GET", url, headers, self._timeout,
-                                           catalog=self.catalog_enabled, portfolio=self.portfolio_enabled, risk=self.risk_enabled, events=self.events_enabled, skills=self.skills_enabled)
-            else:
-                response = self._transport("GET", url, headers, self._timeout)
+                return _provider_https("GET", url, headers, self._timeout,
+                                       public_health_proxy=self._public_health_proxy)
+            if (self.catalog_enabled or self.portfolio_enabled or self.risk_enabled or self.events_enabled or self.skills_enabled) and not self.fixture_mode:
+                return _provider_https("GET", url, headers, self._timeout,
+                                       catalog=self.catalog_enabled, portfolio=self.portfolio_enabled, risk=self.risk_enabled, events=self.events_enabled, skills=self.skills_enabled)
+            return self._transport("GET", url, headers, self._timeout)
+        from .adapters.sdk_read import SDKGuardError
+        try:
+            response = send() if self._sdk_reads is None else self._sdk_reads.read(path, query, send)
+        except SDKGuardError:
+            raise ProviderError("BLOCKED_PROVIDER_CONTRACT", "Pinned SDK read did not preserve the scoped contract.") from None
         except TimeoutError:
             raise ProviderError("TIMEOUT", "Provider read timed out.") from None
         except PolicyViolation:

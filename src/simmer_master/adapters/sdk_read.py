@@ -291,3 +291,95 @@ class GuardedSdkBriefing:
         return _briefing_projection(self.__client.get_briefing(
             since=since, process_risk_alerts=False, skill_versions={},
         ))
+
+
+def _route_plan(path, query):
+    """Match only query shapes preserved exactly by the pinned SDK."""
+    import re
+    from decimal import Decimal
+    if not query:
+        name = {"/api/sdk/user/settings": "get_settings", "/api/sdk/webhooks": "list_webhooks"}.get(path)
+        if name:
+            return name, {}
+        match = re.fullmatch(r"/api/sdk/markets/([A-Za-z0-9_-]{1,128})", path)
+        if match and match[1] not in {"check", "opportunities", "importable", "import", "order", "orders", "trade"}:
+            return "get_market_by_id", {"market_id": match[1]}
+    if path == "/api/sdk/portfolio" and query == {"venue": "sim"}:
+        return "get_portfolio", {"venue": "sim"}
+    if path == "/api/sdk/alerts" and query.keys() == {"include_triggered"} and query["include_triggered"] in ("true", "false"):
+        return "get_alerts", {"include_triggered": query["include_triggered"] == "true"}
+    if path == "/api/sdk/alerts/triggered" and query.keys() == {"hours"}:
+        return "get_triggered_alerts", {"hours": int(query["hours"])}
+    if path == "/api/sdk/markets/check" and len(query) == 1 and query.keys() <= {"url", "condition_id", "ticker"}:
+        return "check_market_exists", dict(query)
+    if path == "/api/sdk/fast-markets" and "limit" in query and query.keys() <= {
+        "limit", "asset", "window", "sort", "market_status",
+    }:
+        return "get_fast_markets", {**query, "limit": int(query["limit"])}
+    if path == "/api/sdk/markets/importable" and {"min_volume", "limit"} <= query.keys() <= {
+        "min_volume", "limit", "category", "venue", "q",
+    }:
+        return "list_importable_markets", {**query, "limit": int(query["limit"]),
+                                           "min_volume": Decimal(query["min_volume"])}
+    return None
+
+
+class GuardedSdkRouteReads:
+    """Optional SDK-backed dispatch, after the existing project read policy.
+
+    Only allowlisted pinned methods run on a sessionless receiver. No SDK
+    constructor, ambient wallet or account credentials. The normal project
+    projection consumes the exact response, never the SDK's lossy defaults.
+    """
+
+    def __init__(self, sdist: Path):
+        self._upstream = _installed_client(sdist)
+
+    def read(self, path, query, send):
+        from decimal import Decimal
+        from simmer_master.rest_reads import _json_object, _status_error
+        try:
+            plan = _route_plan(path, query)
+        except (ValueError, ArithmeticError):
+            raise SDKGuardError("Cannot map validated query to the pinned SDK.") from None
+        if plan is None:
+            # This route/parameter set remains an explicit REST-only shape,
+            # not a fallback after SDK rejection or failure.
+            return send()
+        method_name, kwargs = plan
+        attempted = False
+        observed = None
+
+        def request(method, uri, *, params=None, **extra):
+            nonlocal observed, attempted
+            if (attempted or method != "GET" or uri != path or extra
+                    or params is not None and type(params) is not dict):
+                raise SDKGuardError("Pinned SDK did not preserve the exact single GET.")
+            values = {}
+            for key, value in (params or {}).items():
+                if type(value) is bool:
+                    values[key] = "true" if value else "false"
+                elif type(value) is Decimal:
+                    values[key] = format(value, "f")
+                elif type(value) in {int, str}:
+                    values[key] = str(value)
+                else:
+                    raise SDKGuardError("Pinned SDK emitted an unsupported parameter.")
+            if values != query:
+                raise SDKGuardError("Pinned SDK changed the authorized query.")
+            attempted = True
+            response = send()
+            if response.status != 200:
+                raise _status_error(response)
+            decoded = _json_object(response)
+            observed = response
+            return decoded
+
+        receiver = SimpleNamespace(_request=request, _parse_market=self._upstream._parse_market)
+        try:
+            getattr(self._upstream, method_name)(receiver, **kwargs)
+        except (KeyError, TypeError, ArithmeticError, AttributeError):
+            raise SDKGuardError("Pinned SDK could not read the supported response.") from None
+        if observed is None:
+            raise SDKGuardError("Pinned SDK did not produce an exact scoped response.")
+        return observed
