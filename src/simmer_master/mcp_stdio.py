@@ -1,21 +1,20 @@
-"""PR02 STDIO transport. JSON-RPC is implemented by the pinned MCP SDK."""
+"""SIMMER MASTER STDIO gateway; JSON-RPC transport uses the pinned MCP SDK."""
 from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 import os
 import re
-from importlib.resources import files
 from pathlib import Path
 from uuid import uuid4
 
 import anyio
-from jsonschema import Draft202012Validator, FormatChecker
 from mcp import types
 from mcp.server import Server
-from mcp.server.stdio import stdio_server
 
+from .mcp.registry import Registry, canonical, pack
+from .mcp.resources import register as register_resources
+from .mcp.stdio import enabled, serve
 from .catalog import CATALOG_DISPATCH, CatalogReads
 from .rest_reads import ProviderError, SimmerRestReads
 from .storage.journal import Journal, OP
@@ -25,7 +24,7 @@ from .events.alerts import AlertReads, EVENT_DISPATCH, LOCAL_EVENTS
 from .events.feed import EventFeed
 from .agents import AgentViews, AGENT_DISPATCH, LOCAL_TOOL as LOCAL_AGENT_TOOL
 from .replay.tools import ReplayTools, REPLAY_DISPATCH, LOCAL_REPLAY
-from .financial_policy import FinancialBoundaryError, deny_tool, enforce_discovery, require_sim_process
+from .financial_policy import FinancialBoundaryError, deny_tool, require_sim_process
 from .settlement_sim import SimClose
 from .execution.dutching import ScorePreview
 from .execution.orders import FixtureOrders
@@ -54,10 +53,6 @@ ERRORS = {
     "IDEMPOTENCY_CONFLICT": "The key is bound to another SIM instruction.",
     "SCHEMA_MISMATCH": "The provider projection did not match the frozen contract.",
 }
-
-
-def canonical(value):
-    return json.dumps(value, ensure_ascii=True, sort_keys=True, separators=(",", ":"), allow_nan=False)
 
 
 class EvidenceStore:
@@ -123,17 +118,17 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
     authentic = isinstance(reads, SimmerRestReads) and not reads.fixture_mode
     if authentic and evidence is None:
         raise ValueError("Authentic reads require a locally resolvable evidence store")
-    raw = json.loads(files("simmer_master").joinpath("pr02_tools.json").read_text(encoding="utf-8"))
+    raw = pack("pr02")
     dispatch = dict(DISPATCH)
     if catalog is not None:
         if not isinstance(catalog, CatalogReads) or catalog.client is not reads:
             raise ValueError("Catalog must use the same scoped read transport")
-        raw += json.loads(files("simmer_master").joinpath("pr04_tools.json").read_text(encoding="utf-8"))
+        raw += pack("pr04")
         dispatch.update(CATALOG_DISPATCH)
     if journal is not None:
         if not isinstance(journal, Journal):
             raise ValueError("An exact scoped journal is required")
-        raw += json.loads(files("simmer_master").joinpath("pr05_tools.json").read_text(encoding="utf-8"))
+        raw += pack("pr05")
         dispatch[STATUS_TOOL] = "operation_status"
     if sim_fixture and sim_orders is not None:
         raise ValueError("SIM fixture and provider lanes cannot coexist")
@@ -141,7 +136,7 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                                   or sim_orders.journal is not journal):
         raise ValueError("SIM order adapter requires the same scoped journal and evidence")
     if sim_fixture or sim_orders is not None:
-        raw += json.loads(files("simmer_master").joinpath("pr06_tools.json").read_text(encoding="utf-8"))
+        raw += pack("pr06")
         dispatch[SIM_TOOL] = "sim_order"
     if sim_close is not None and (type(sim_close) is not SimClose or portfolio is None
                                   or sim_orders is None or sim_close.portfolio is not portfolio
@@ -150,56 +145,61 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
     if portfolio is not None:
         if type(portfolio) is not PortfolioReads or portfolio.client is not reads:
             raise ValueError("Portfolio must use the same scoped read transport")
-        raw += json.loads(files("simmer_master").joinpath("pr07_tools.json").read_text(encoding="utf-8"))
+        raw += pack("pr07")
         dispatch.update(PORTFOLIO_DISPATCH)
         dispatch[SIM_CLOSE] = "close"
     if score_preview is not None:
         if type(score_preview) is not ScorePreview or score_preview.journal is not journal:
             raise ValueError("Score preview requires the same scoped journal")
-        raw += json.loads(files("simmer_master").joinpath("pr08_tools.json").read_text(encoding="utf-8"))
+        raw += pack("pr08")
         dispatch.update({SCORE_TOOL:"catalog",DUTCH_TOOL:"preview"})
     if fixture_orders is not None:
         if type(fixture_orders) is not FixtureOrders or fixture_orders.journal is not journal:
             raise ValueError("Order fixtures require the same isolated journal")
-        raw += json.loads(files("simmer_master").joinpath("pr09_tools.json").read_text(encoding="utf-8"))
+        raw += pack("pr09")
         dispatch.update(ORDER_DISPATCH)
     if risk is not None:
         if type(risk) is not RiskReads or risk.client is not reads:
             raise ValueError("Risk reads require the same scoped transport")
-        raw += json.loads(files("simmer_master").joinpath("pr10_tools.json").read_text(encoding="utf-8"))
+        raw += pack("pr10")
         dispatch.update(RISK_DISPATCH)
     if events is not None:
         if type(events) is not AlertReads or events.client is not reads:
             raise ValueError("Events require the same scoped transport")
-        raw += json.loads(files("simmer_master").joinpath("pr11_tools.json").read_text(encoding="utf-8"))
+        raw += pack("pr11")
         dispatch.update(EVENT_DISPATCH)
     if agents is not None:
         if type(agents) is not AgentViews:
             raise ValueError("Exact local agent views required")
-        raw += json.loads(files("simmer_master").joinpath("pr12_tools.json").read_text(encoding="utf-8"))
+        raw += pack("pr12")
         dispatch.update(AGENT_DISPATCH)
     if replay is not None:
         if type(replay) is not ReplayTools or replay.client is not reads:
             raise ValueError("Exact replay tools required")
-        raw += json.loads(files("simmer_master").joinpath("pr14_tools.json").read_text(encoding="utf-8"))
+        raw += pack("pr14")
         dispatch.update(REPLAY_DISPATCH)
-    enforce_discovery(item["name"] for item in raw)
-    enforce_discovery(dispatch)
-    contracts = {item["name"]: item for item in raw}
-    if set(contracts) != set(dispatch) or len(raw) != len(dispatch):
-        raise ValueError("Runtime allowlist mismatch")
-    validators = {}
-    for name, tool in contracts.items():
-        for key in ("inputSchema", "outputSchema"):
-            Draft202012Validator.check_schema(tool[key])
-            validators[name, key] = Draft202012Validator(tool[key], format_checker=FormatChecker())
+    effects = {}
+    if sim_fixture:
+        effects[SIM_TOOL] = (True, False, False)  # pure preview
+    elif sim_orders is not None:
+        effects[SIM_TOOL] = (False, True, sim_orders.post.transport is None)
+    if sim_close is not None:
+        effects[SIM_CLOSE] = (False, True, sim_orders.post.transport is None)
+    for name in ({DUTCH_TOOL, "sm_sim_batch", "sm_delete_orders_order_id"} & dispatch.keys()):
+        effects[name] = (False, True, False)  # isolated journal/fixture state
+    if authentic:
+        network = (set(DISPATCH) | set(CATALOG_DISPATCH) | set(PORTFOLIO_DISPATCH) | set(RISK_DISPATCH)
+                   | set(EVENT_DISPATCH) | {"sm_skill_catalog"}) - {SIM_CLOSE} - set(LOCAL_EVENTS)
+        for name in network & dispatch.keys():
+            effects[name] = (True, False, True)  # conservative for blocked reads
+    registry = Registry(raw, dispatch, effects=effects)
+    dispatch = registry.dispatch
     server = Server("simmer-master", version="0.2.0")
+    register_resources(server, registry)
 
     @server.list_tools()
     async def list_tools():
-        return [types.Tool(**tool, annotations=types.ToolAnnotations(readOnlyHint=tool["name"] not in {SIM_TOOL,SIM_CLOSE} or sim_fixture,
-                                                               destructiveHint=tool["name"] in {SIM_TOOL,SIM_CLOSE} and not sim_fixture))
-                for tool in contracts.values()]
+        return registry.tools()
 
     @server.call_tool(validate_input=False)
     async def call(name, arguments):
@@ -213,7 +213,7 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
 
         if deny_tool(name) or name not in dispatch:
             result = error("POLICY_DENIED")
-        elif not validators[name, "inputSchema"].is_valid(arguments):
+        elif not registry.accepts(name, "inputSchema", arguments):
             result = error("VALIDATION_ERROR")
         elif name in ORDER_DISPATCH:
             try:
@@ -312,7 +312,7 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                     result.update(source="project", provenance="derived",
                                   evidence_ref="sha256:" + hashlib.sha256(canonical(data).encode()).hexdigest())
                 # Validate the safe projection before writing provider evidence.
-                if not validators[name, "outputSchema"].is_valid(result):
+                if not registry.accepts(name, "outputSchema", result):
                     result = error("SCHEMA_MISMATCH")
                 elif authentic and not is_local and name not in LOCAL_EVENTS and name != LOCAL_AGENT_TOOL and name not in LOCAL_REPLAY:
                     result["evidence_ref"] = evidence.record(name, request_id, data, complete)
@@ -326,19 +326,17 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                 result = error(code, retry)
             except Exception:
                 result = error("UPSTREAM_UNAVAILABLE")
-        if name in contracts and not validators[name, "outputSchema"].is_valid(result):
+        if name in dispatch and not registry.accepts(name, "outputSchema", result):
             result = error("SCHEMA_MISMATCH")
+            if not registry.accepts(name, "outputSchema", result):
+                from mcp.shared.exceptions import McpError
+                raise McpError(types.ErrorData(code=-32603, message="Tool contract mismatch"))
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=canonical(result))],
             structuredContent=result,
             isError=result["status"] == "error",
         )
     return server
-
-
-async def serve(server):
-    async with stdio_server() as (reader, writer):
-        await server.run(reader, writer, server.create_initialization_options())
 
 
 def main():
@@ -356,24 +354,35 @@ def main():
     args = parser.parse_args()
     try:
         require_sim_process(os.environ)
-    except FinancialBoundaryError as exc:
+        catalog_enabled = enabled(os.environ, "SIMMER_MASTER_ENABLE_CATALOG")
+        portfolio_enabled = enabled(os.environ, "SIMMER_MASTER_ENABLE_PORTFOLIO")
+        risk_enabled = enabled(os.environ, "SIMMER_MASTER_ENABLE_RISK_READS")
+        events_enabled = enabled(os.environ, "SIMMER_MASTER_ENABLE_EVENTS")
+        agents_enabled = enabled(os.environ, "SIMMER_MASTER_ENABLE_AGENT_VIEWS")
+        replay_enabled = enabled(os.environ, "SIMMER_MASTER_ENABLE_REPLAY")
+        skills_enabled = enabled(os.environ, "SIMMER_MASTER_ENABLE_PUBLIC_SKILLS")
+    except (FinancialBoundaryError, ValueError) as exc:
         parser.error(str(exc))
     if (args.journal_dir is None) != (args.journal_scope is None):
         parser.error("--journal-dir and --journal-scope must be specified together")
-    journal = Journal(args.journal_dir, args.journal_scope) if args.journal_dir else None
-    if args.correct_score_fixture and (journal is None or args.journal_scope != "score-fixture"):
+    if args.correct_score_fixture and (args.journal_dir is None or args.journal_scope != "score-fixture"):
         parser.error("--correct-score-fixture requires an isolated score-fixture journal")
-    score_preview = ScorePreview(fixture_book(),journal) if args.correct_score_fixture else None
-    if args.orders_fixture and (journal is None or args.journal_scope != "orders-fixture"):
+    if args.orders_fixture and (args.journal_dir is None or args.journal_scope != "orders-fixture"):
         parser.error("--orders-fixture requires an isolated orders-fixture journal")
-    order_book = FixtureOrders(journal) if args.orders_fixture else None
-    evidence = EvidenceStore(args.evidence_dir, args.build_sha)
-    catalog_enabled = os.environ.get("SIMMER_MASTER_ENABLE_CATALOG") == "1"
-    portfolio_enabled = os.environ.get("SIMMER_MASTER_ENABLE_PORTFOLIO") == "1"
-    risk_enabled = os.environ.get("SIMMER_MASTER_ENABLE_RISK_READS") == "1"
-    events_enabled = os.environ.get("SIMMER_MASTER_ENABLE_EVENTS") == "1"
     if args.event_feed_dir is not None and not events_enabled:
         parser.error("--event-feed-dir requires explicit event opt-in")
+    if args.sim_fleet_fixture_dir is not None and not agents_enabled:
+        parser.error("--sim-fleet-fixture-dir requires explicit owner agent-view opt-in")
+    if skills_enabled and not replay_enabled:
+        parser.error("Public skills requires separate replay opt-in")
+    if args.replay_dir is not None:
+        folder = args.replay_dir
+        if not replay_enabled or folder.is_symlink() or not folder.is_dir() or folder.stat().st_mode & 0o077:
+            parser.error("Replay requires explicit opt-in and an existing private dataset directory")
+    journal = Journal(args.journal_dir, args.journal_scope) if args.journal_dir else None
+    score_preview = ScorePreview(fixture_book(),journal) if args.correct_score_fixture else None
+    order_book = FixtureOrders(journal) if args.orders_fixture else None
+    evidence = EvidenceStore(args.evidence_dir, args.build_sha)
     event_feed = None
     if args.event_feed_dir is not None:
         folder = args.event_feed_dir
@@ -383,9 +392,6 @@ def main():
         if (folder/"events.sqlite").is_symlink():
             parser.error("Event feed database must not be a symlink")
         event_feed = EventFeed(folder/"events.sqlite")
-    agents_enabled = os.environ.get("SIMMER_MASTER_ENABLE_AGENT_VIEWS") == "1"
-    if args.sim_fleet_fixture_dir is not None and not agents_enabled:
-        parser.error("--sim-fleet-fixture-dir requires explicit owner agent-view opt-in")
     fleet_file = None
     if args.sim_fleet_fixture_dir is not None:
         folder = args.sim_fleet_fixture_dir
@@ -393,14 +399,6 @@ def main():
         if (folder.is_symlink() or not folder.is_dir() or folder.stat().st_mode & 0o077
                 or fleet_file.is_symlink() or not fleet_file.is_file()):
             parser.error("Use an existing isolated SIM fixture ledger in a private directory")
-    replay_enabled = os.environ.get("SIMMER_MASTER_ENABLE_REPLAY") == "1"
-    skills_enabled = os.environ.get("SIMMER_MASTER_ENABLE_PUBLIC_SKILLS") == "1"
-    if skills_enabled and not replay_enabled:
-        parser.error("Public skills requires separate replay opt-in")
-    if args.replay_dir is not None:
-        folder=args.replay_dir
-        if not replay_enabled or folder.is_symlink() or not folder.is_dir() or folder.stat().st_mode & 0o077:
-            parser.error("Replay requires explicit opt-in and an existing private dataset directory")
     reads = SimmerRestReads(
         catalog_enabled=catalog_enabled, portfolio_enabled=portfolio_enabled, risk_enabled=risk_enabled, events_enabled=events_enabled, skills_enabled=skills_enabled,
         public_health_proxy=os.environ.get("SIMMER_MASTER_PUBLIC_HEALTH_PROXY") or None,
