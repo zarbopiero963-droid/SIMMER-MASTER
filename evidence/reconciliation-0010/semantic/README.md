@@ -9,14 +9,15 @@ scenari mancanti e prossime prove. Non aggiunge né modifica test applicativi.
   SHA-256 del file, riferimenti sintattici alle asserzioni e menzioni dirette
   di tool. Gli indizi AST non risolvono chiamate indirette, non dimostrano
   semantica e non generano collegamenti dichiarati come verificati.
-- **43/258 riesaminati semanticamente** su sorgente: ordine SIM, anteprima,
+- **77/258 riesaminati semanticamente** su sorgente: ordine SIM, anteprima,
   portafoglio, cashout/settlement, Correct Score, Dutching maximin e ledger
   multi-agent. Per ogni metodo riesaminato c'è una riga di
-  [review curata](../../../audit/test_semantics/priority-01.tsv); 215 rimangono
+  [review curata](../../../audit/test_semantics/priority-01.tsv); 181 rimangono
+  Tranche seguente: [34 casi REST/SDK/catalogo](../../../audit/test_semantics/priority-02.tsv).
   TO_REVIEW. I casi positivi o negativi non distintamente esercitati sono
   indicati come tali o come casi di controllo, non promossi a PASS aggiuntivi.
 - Incrocio di **505 chiavi** (367 inventario, 137 canonici, 1 supplemento):
-  9, 8 e 1 rispettivamente con uno o più collegamenti espliciti a questa
+  17, 17 e 1 rispettivamente con uno o più collegamenti espliciti a questa
   tranche. I collegamenti sono parziali/sintetici, non “funzionalità completa”.
   Le altre chiavi rimangono TO_REVIEW, non automaticamente “senza test”.
 - Nessuna autentica evidenza provider in questa tranche; 24 HARD_REAL_MCP

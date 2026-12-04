@@ -45,12 +45,12 @@ dichiarazioni statiche corrispondono agli ID distinti del job; 283 esecuzioni,
 tree. È una riconciliazione di scoperta ed esecuzione, non di copertura
 semantica: le righe restano da accertare per qualità, scope e provenance.
 
-## Copertura semantica: prima tranche sorgente
+## Copertura semantica: prime due tranche sorgente
 
 [Audit dei test e incrocio](evidence/reconciliation-0010/semantic/README.md):
-258 dichiarazioni indicizzate al sorgente; **43/258** riesaminate
-semanticamente, 215 ancora aperte. Incrocio esplicito, non certificante, per
-9 voci d'inventario, 8 contratti canonici e 1 supplemento. Tutti i 505
+258 dichiarazioni indicizzate al sorgente; **77/258** riesaminate
+semanticamente, 181 ancora aperte. Incrocio esplicito, non certificante, per
+17 voci d’inventario, 17 contratti canonici e 1 supplemento. Tutti i 505
 obiettivi rimangono nella coda e nessun collegamento sintetico conclude la
 review di per sé. Nessun cambio al numero delle PR residue, ancora non
 determinato.
