@@ -1,0 +1,590 @@
+[
+  {
+    "authentic_test": "NOT_RUN",
+    "elite": "public health; no key/rate limit documented",
+    "evidence": "evidence/parity-priority/README.md",
+    "free": "public health; no key/rate limit documented",
+    "implementation_status": "IMPLEMENTED_PROVIDER",
+    "keys": [
+      [
+        "INVENTORY",
+        "REST-GET/api/sdk/health"
+      ],
+      [
+        "CONTRACT",
+        "sm_get_health"
+      ]
+    ],
+    "limitation": "Exact public GET; HTTP status only, no account/plan implication.",
+    "live": "OFF",
+    "next_action": "Confirm provider shape/entitlement with scoped authenticated read when separately authorized",
+    "official_sha256": "58da0c453098a31e0e9782e6c896de535ac2620d96236f3754f151a125e642b4",
+    "official_snapshot": "docs_acquired/Health.md",
+    "pro": "public health; no key/rate limit documented",
+    "sim": "scoped SIM/READ behavior; no authentic assertion",
+    "source_file": "src/simmer_master/rest_reads.py",
+    "symbol": "SimmerRestReads.health",
+    "synthetic_test": "tests/pr02_rest_adapter_test.py",
+    "wallet": "no account or wallet"
+  },
+  {
+    "authentic_test": "NOT_RUN",
+    "elite": "documented public; generic caps not asserted",
+    "evidence": "evidence/parity-priority/README.md",
+    "free": "documented public; generic caps not asserted",
+    "implementation_status": "IMPLEMENTED_PROVIDER",
+    "keys": [
+      [
+        "INVENTORY",
+        "REST-GET/api/sdk/version-check"
+      ],
+      [
+        "CONTRACT",
+        "sm_get_version_check"
+      ]
+    ],
+    "limitation": "Status allowlist only; unknown wire status rejected.",
+    "live": "OFF",
+    "next_action": "Confirm provider shape/entitlement with scoped authenticated read when separately authorized",
+    "official_sha256": "ae38aedafd82c48578d210b003bdbb3fc04c2a8b63bdf7716247e03d533bb4c1",
+    "official_snapshot": "docs_acquired/openapi.md",
+    "pro": "documented public; generic caps not asserted",
+    "sim": "scoped SIM/READ behavior; no authentic assertion",
+    "source_file": "src/simmer_master/rest_reads.py",
+    "symbol": "SimmerRestReads.version_check",
+    "synthetic_test": "tests/pr02_rest_adapter_test.py",
+    "wallet": "no account or wallet"
+  },
+  {
+    "authentic_test": "BLOCKED_AUTHORIZATION",
+    "elite": "300/min per key, documented, runtime entitlement unverified",
+    "evidence": "evidence/parity-priority/README.md",
+    "free": "30/min per key, documented, runtime entitlement unverified",
+    "implementation_status": "PARTIAL",
+    "keys": [
+      [
+        "INVENTORY",
+        "REST-GET/api/sdk/agents/me"
+      ],
+      [
+        "CONTRACT",
+        "sm_agent_status"
+      ]
+    ],
+    "limitation": "Runtime projects redacted identity only, not balance, tier or limits. Documented true flag allowed only for pinned identity.",
+    "live": "OFF",
+    "next_action": "Resolve the stated scope/contract/authorization gap before promotion",
+    "official_sha256": "7ab372d2c92312a401c5c53d4b002beaafa35d3d318e7d917b94b17f3cf988f4",
+    "official_snapshot": "docs_acquired/Get_Agent_Me.md",
+    "pro": "90/min per key, documented, runtime entitlement unverified",
+    "sim": "scoped SIM/READ behavior; no authentic assertion",
+    "source_file": "src/simmer_master/rest_reads.py",
+    "symbol": "SimmerRestReads.agent_identity",
+    "synthetic_test": "tests/pr02_rest_adapter_test.py",
+    "wallet": "pinned account; no wallet fields"
+  },
+  {
+    "authentic_test": "BLOCKED_AUTHORIZATION",
+    "elite": "100/min per key, documented, runtime entitlement unverified",
+    "evidence": "evidence/parity-priority/README.md",
+    "free": "10/min per key, documented, runtime entitlement unverified",
+    "implementation_status": "PARTIAL",
+    "keys": [
+      [
+        "INVENTORY",
+        "REST-GET/api/sdk/briefing"
+      ],
+      [
+        "CONTRACT",
+        "sm_briefing"
+      ]
+    ],
+    "limitation": "Mixed upstream response; only SIM projection. No broadening for dual-capable accounts.",
+    "live": "OFF",
+    "next_action": "Resolve the stated scope/contract/authorization gap before promotion",
+    "official_sha256": "c37644ff29380f75764cc59184c2076882241d600a095061d7248e11a1b17034",
+    "official_snapshot": "docs_acquired/Briefing.md",
+    "pro": "30/min per key, documented, runtime entitlement unverified",
+    "sim": "scoped SIM/READ behavior; no authentic assertion",
+    "source_file": "src/simmer_master/rest_reads.py",
+    "symbol": "SimmerRestReads.briefing",
+    "synthetic_test": "tests/pr02_rest_adapter_test.py",
+    "wallet": "strict SIM-only pin; financial data dropped"
+  },
+  {
+    "authentic_test": "BLOCKED_AUTHORIZATION",
+    "elite": "600/min per key, documented, runtime entitlement unverified",
+    "evidence": "evidence/parity-priority/README.md",
+    "free": "60/min per key, documented, runtime entitlement unverified",
+    "implementation_status": "IMPLEMENTED_PROVIDER",
+    "keys": [
+      [
+        "INVENTORY",
+        "REST-GET/api/sdk/markets"
+      ],
+      [
+        "CONTRACT",
+        "sm_market_catalog"
+      ]
+    ],
+    "limitation": "Only supported filters; bounded discovery max 1000, cannot infer exhaustive event groups.",
+    "live": "OFF",
+    "next_action": "Confirm provider shape/entitlement with scoped authenticated read when separately authorized",
+    "official_sha256": "9773e37c3b9cbbc10138db89e335acaf7b5cdc03083b9bb6cfd783e930d4ba1e",
+    "official_snapshot": "docs_acquired/List_Markets.md",
+    "pro": "180/min per key, documented, runtime entitlement unverified",
+    "sim": "scoped SIM/READ behavior; no authentic assertion",
+    "source_file": "src/simmer_master/catalog.py",
+    "symbol": "CatalogReads.markets",
+    "synthetic_test": "tests/pr04_catalog_runtime_test.py",
+    "wallet": "strict pinned SIM account; wallet not needed in code"
+  },
+  {
+    "authentic_test": "BLOCKED_AUTHORIZATION",
+    "elite": "300/min per key, documented, runtime entitlement unverified",
+    "evidence": "evidence/parity-priority/README.md",
+    "free": "30/min per key, documented, runtime entitlement unverified",
+    "implementation_status": "IMPLEMENTED_PROVIDER",
+    "keys": [
+      [
+        "INVENTORY",
+        "REST-GET/api/sdk/markets/{market_id}"
+      ],
+      [
+        "CONTRACT",
+        "sm_get_markets_market_id"
+      ]
+    ],
+    "limitation": "Recognizes explicit event_id and outcome_name when present; not proof of completeness.",
+    "live": "OFF",
+    "next_action": "Confirm provider shape/entitlement with scoped authenticated read when separately authorized",
+    "official_sha256": "04876543c0ca8bfeffe4201c20c566fbaf233b12bc464cd36fddc9a62cac31e7",
+    "official_snapshot": "docs_acquired/Get_Market.md",
+    "pro": "90/min per key, documented, runtime entitlement unverified",
+    "sim": "scoped SIM/READ behavior; no authentic assertion",
+    "source_file": "src/simmer_master/catalog.py",
+    "symbol": "CatalogReads.detail",
+    "synthetic_test": "tests/pr04_catalog_runtime_test.py",
+    "wallet": "strict pinned SIM account"
+  },
+  {
+    "authentic_test": "BLOCKED_AUTHORIZATION",
+    "elite": "300/min per key, documented, runtime entitlement unverified",
+    "evidence": "evidence/parity-priority/README.md",
+    "free": "30/min per key, documented, runtime entitlement unverified",
+    "implementation_status": "IMPLEMENTED_PROVIDER",
+    "keys": [
+      [
+        "INVENTORY",
+        "REST-GET/api/sdk/markets/{market_id}/history"
+      ],
+      [
+        "CONTRACT",
+        "sm_get_markets_market_id_history"
+      ]
+    ],
+    "limitation": "Bounded timestamp and price projection, no quote freshness guarantee beyond source.",
+    "live": "OFF",
+    "next_action": "Confirm provider shape/entitlement with scoped authenticated read when separately authorized",
+    "official_sha256": "684ae9a547ef4c565d0a3c5c5dbaf65a160023528d03cc6fc1442c1b4df8ca2c",
+    "official_snapshot": "docs_acquired/Price_History.md",
+    "pro": "90/min per key, documented, runtime entitlement unverified",
+    "sim": "scoped SIM/READ behavior; no authentic assertion",
+    "source_file": "src/simmer_master/catalog.py",
+    "symbol": "CatalogReads.history",
+    "synthetic_test": "tests/pr04_catalog_runtime_test.py",
+    "wallet": "strict pinned SIM account"
+  },
+  {
+    "authentic_test": "BLOCKED_AUTHORIZATION",
+    "elite": "300/min per key, documented, runtime entitlement unverified",
+    "evidence": "evidence/parity-priority/README.md",
+    "free": "30/min per key, documented, runtime entitlement unverified",
+    "implementation_status": "IMPLEMENTED_PROVIDER",
+    "keys": [
+      [
+        "INVENTORY",
+        "REST-GET/api/sdk/markets/opportunities"
+      ],
+      [
+        "CONTRACT",
+        "sm_get_markets_opportunities"
+      ]
+    ],
+    "limitation": "Observation only; not executable price or authorized order.",
+    "live": "OFF",
+    "next_action": "Confirm provider shape/entitlement with scoped authenticated read when separately authorized",
+    "official_sha256": "bc979304405da828379196319c26135b49edd287c3428c1c170e213d54314354",
+    "official_snapshot": "docs_acquired/Opportunities.md",
+    "pro": "90/min per key, documented, runtime entitlement unverified",
+    "sim": "scoped SIM/READ behavior; no authentic assertion",
+    "source_file": "src/simmer_master/catalog.py",
+    "symbol": "CatalogReads.opportunities",
+    "synthetic_test": "tests/pr04_catalog_runtime_test.py",
+    "wallet": "strict pinned SIM account"
+  },
+  {
+    "authentic_test": "BLOCKED_AUTHORIZATION",
+    "elite": "300/min per key, documented, runtime entitlement unverified",
+    "evidence": "evidence/parity-priority/README.md",
+    "free": "30/min per key, documented, runtime entitlement unverified",
+    "implementation_status": "IMPLEMENTED_PROVIDER",
+    "keys": [
+      [
+        "INVENTORY",
+        "REST-GET/api/sdk/markets/check"
+      ],
+      [
+        "CONTRACT",
+        "sm_get_markets_check"
+      ]
+    ],
+    "limitation": "Provider-admitted lookup selectors only; no import.",
+    "live": "OFF",
+    "next_action": "Confirm provider shape/entitlement with scoped authenticated read when separately authorized",
+    "official_sha256": "04d84c9c5cf6a4a3f624d7cca0d763c222ba52d108f5c9d0e906e569d161cf89",
+    "official_snapshot": "docs_acquired/Check_Market_Exists.md",
+    "pro": "90/min per key, documented, runtime entitlement unverified",
+    "sim": "scoped SIM/READ behavior; no authentic assertion",
+    "source_file": "src/simmer_master/catalog.py",
+    "symbol": "CatalogReads.check",
+    "synthetic_test": "tests/pr04_catalog_runtime_test.py",
+    "wallet": "strict pinned SIM account"
+  },
+  {
+    "authentic_test": "BLOCKED_AUTHORIZATION",
+    "elite": "60/min per key, documented, runtime entitlement unverified",
+    "evidence": "evidence/parity-priority/README.md",
+    "free": "6/min per key, documented, runtime entitlement unverified",
+    "implementation_status": "IMPLEMENTED_PROVIDER",
+    "keys": [
+      [
+        "INVENTORY",
+        "REST-GET/api/sdk/markets/importable"
+      ],
+      [
+        "CONTRACT",
+        "sm_get_markets_importable"
+      ]
+    ],
+    "limitation": "READ only; use conservative overview quota, route document differs; no import or paid overflow.",
+    "live": "OFF",
+    "next_action": "Confirm provider shape/entitlement with scoped authenticated read when separately authorized",
+    "official_sha256": "dfb8e7ecf463b7b2a1254feca522b2b22504fd86a13940dcd373eff851f8d08a",
+    "official_snapshot": "docs_acquired/List_Importable_Markets.md",
+    "pro": "18/min per key, documented, runtime entitlement unverified",
+    "sim": "scoped SIM/READ behavior; no authentic assertion",
+    "source_file": "src/simmer_master/catalog.py",
+    "symbol": "CatalogReads.importable",
+    "synthetic_test": "tests/pr04_catalog_runtime_test.py",
+    "wallet": "strict pinned SIM account"
+  },
+  {
+    "authentic_test": "BLOCKED_AUTHORIZATION",
+    "elite": "300/min per key, documented, runtime entitlement unverified",
+    "evidence": "evidence/parity-priority/README.md",
+    "free": "30/min per key, documented, runtime entitlement unverified",
+    "implementation_status": "IMPLEMENTED_PROVIDER",
+    "keys": [
+      [
+        "INVENTORY",
+        "REST-GET/api/sdk/fast-markets"
+      ],
+      [
+        "CONTRACT",
+        "sm_get_fast_markets"
+      ]
+    ],
+    "limitation": "No completeness inference or venue fallback.",
+    "live": "OFF",
+    "next_action": "Confirm provider shape/entitlement with scoped authenticated read when separately authorized",
+    "official_sha256": "4e03fcb2472c93041b53eba2ecf6206680562d6ecb9306e79ab5079663c304a2",
+    "official_snapshot": "docs_acquired/Fast_Markets.md",
+    "pro": "90/min per key, documented, runtime entitlement unverified",
+    "sim": "scoped SIM/READ behavior; no authentic assertion",
+    "source_file": "src/simmer_master/catalog.py",
+    "symbol": "CatalogReads.fast",
+    "synthetic_test": "tests/pr04_catalog_runtime_test.py",
+    "wallet": "strict pinned SIM account"
+  },
+  {
+    "authentic_test": "BLOCKED_AUTHORIZATION",
+    "elite": "600/min per key, documented, runtime entitlement unverified",
+    "evidence": "evidence/parity-priority/README.md",
+    "free": "60/min per key, documented, runtime entitlement unverified",
+    "implementation_status": "PARTIAL",
+    "keys": [
+      [
+        "INVENTORY",
+        "REST-POST/api/sdk/trade"
+      ],
+      [
+        "CONTRACT",
+        "sm_sim_order"
+      ]
+    ],
+    "limitation": "Dormant fixed transport; market BUY amount / SELL shares. CLI fixture-only. TIF, real venues and execute=true not admitted.",
+    "live": "OFF",
+    "next_action": "Resolve the stated scope/contract/authorization gap before promotion",
+    "official_sha256": "d04ce697fffa614bdd91c1f009876d3a2a86a2e856a595ed0efbcfb89c4581a7",
+    "official_snapshot": "docs_acquired/Trade.md",
+    "pro": "180/min per key, documented, runtime entitlement unverified",
+    "sim": "scoped SIM/READ behavior; no authentic assertion",
+    "source_file": "src/simmer_master/execution/sim_order.py",
+    "symbol": "SimOrders.call",
+    "synthetic_test": "tests/pr06_sim_order_runtime_test.py",
+    "wallet": "SIM strict pin and permit; no live wallet"
+  },
+  {
+    "authentic_test": "BLOCKED_AUTHORIZATION",
+    "elite": "60/min per key, documented, runtime entitlement unverified",
+    "evidence": "evidence/parity-priority/README.md",
+    "free": "6/min per key, documented, runtime entitlement unverified",
+    "implementation_status": "PARTIAL",
+    "keys": [
+      [
+        "INVENTORY",
+        "REST-GET/api/sdk/portfolio"
+      ],
+      [
+        "CONTRACT",
+        "sm_portfolio"
+      ]
+    ],
+    "limitation": "Local projection narrower than provider book; no combos/live wallet.",
+    "live": "OFF",
+    "next_action": "Resolve the stated scope/contract/authorization gap before promotion",
+    "official_sha256": "a07755c683a6eb5f7a149a5596b1592511749b606945b5253c6097f5038c1ec9",
+    "official_snapshot": "docs_acquired/Portfolio.md",
+    "pro": "18/min per key, documented, runtime entitlement unverified",
+    "sim": "scoped SIM/READ behavior; no authentic assertion",
+    "source_file": "src/simmer_master/portfolio.py",
+    "symbol": "PortfolioReads.portfolio",
+    "synthetic_test": "tests/pr07_portfolio_runtime_test.py",
+    "wallet": "pinned SIM account; no raw real balances"
+  },
+  {
+    "authentic_test": "BLOCKED_AUTHORIZATION",
+    "elite": "120/min per key, documented, runtime entitlement unverified",
+    "evidence": "evidence/parity-priority/README.md",
+    "free": "12/min per key, documented, runtime entitlement unverified",
+    "implementation_status": "PARTIAL",
+    "keys": [
+      [
+        "INVENTORY",
+        "REST-GET/api/sdk/positions"
+      ],
+      [
+        "CONTRACT",
+        "sm_positions"
+      ]
+    ],
+    "limitation": "Bounded position projection; no real positions, no arbitrary account.",
+    "live": "OFF",
+    "next_action": "Resolve the stated scope/contract/authorization gap before promotion",
+    "official_sha256": "59228324fce8623e6053107302b1168d5bc80f65086a055c916f5525b1f3f342",
+    "official_snapshot": "docs_acquired/Positions.md",
+    "pro": "36/min per key, documented, runtime entitlement unverified",
+    "sim": "scoped SIM/READ behavior; no authentic assertion",
+    "source_file": "src/simmer_master/portfolio.py",
+    "symbol": "PortfolioReads.positions",
+    "synthetic_test": "tests/pr07_portfolio_runtime_test.py",
+    "wallet": "strict pinned SIM account"
+  },
+  {
+    "authentic_test": "BLOCKED_AUTHORIZATION",
+    "elite": "120/min per key, documented, runtime entitlement unverified on underlying /positions; not the native expiring endpoint",
+    "evidence": "evidence/parity-priority/README.md",
+    "free": "12/min per key, documented, runtime entitlement unverified on underlying /positions; not the native expiring endpoint",
+    "implementation_status": "IMPLEMENTED_LOCAL",
+    "keys": [
+      [
+        "INVENTORY",
+        "REST-GET/api/sdk/positions/expiring"
+      ],
+      [
+        "CONTRACT",
+        "sm_positions_expiring"
+      ]
+    ],
+    "limitation": "Local expiry filter over scoped /positions; direct dial of /positions/expiring not used.",
+    "live": "OFF",
+    "next_action": "Resolve the stated scope/contract/authorization gap before promotion",
+    "official_sha256": "2e44d9cab168668363aefb05dbc3275d6f5d9ddc19b08dc209483e352c645b33",
+    "official_snapshot": "docs_acquired/Positions_Expiring.md",
+    "pro": "36/min per key, documented, runtime entitlement unverified on underlying /positions; not the native expiring endpoint",
+    "sim": "scoped SIM/READ behavior; no authentic assertion",
+    "source_file": "src/simmer_master/portfolio.py",
+    "symbol": "PortfolioReads.expiring",
+    "synthetic_test": "tests/pr07_portfolio_runtime_test.py",
+    "wallet": "strict pinned SIM account"
+  },
+  {
+    "authentic_test": "BLOCKED_AUTHORIZATION",
+    "elite": "300/min per key, documented, runtime entitlement unverified",
+    "evidence": "evidence/parity-priority/README.md",
+    "free": "30/min per key, documented, runtime entitlement unverified",
+    "implementation_status": "PARTIAL",
+    "keys": [
+      [
+        "INVENTORY",
+        "REST-GET/api/sdk/trades"
+      ],
+      [
+        "CONTRACT",
+        "sm_get_trades"
+      ]
+    ],
+    "limitation": "Scoped SIM history projected, no arbitrary wallet/real positions.",
+    "live": "OFF",
+    "next_action": "Resolve the stated scope/contract/authorization gap before promotion",
+    "official_sha256": "a67d25168b27b3ff8808995b2e396f7466be8fc98afbe99b971c09f19f9a5c38",
+    "official_snapshot": "docs_acquired/Get_Trades.md",
+    "pro": "90/min per key, documented, runtime entitlement unverified",
+    "sim": "scoped SIM/READ behavior; no authentic assertion",
+    "source_file": "src/simmer_master/portfolio.py",
+    "symbol": "PortfolioReads.trades",
+    "synthetic_test": "tests/pr07_portfolio_runtime_test.py",
+    "wallet": "strict pinned SIM account"
+  },
+  {
+    "authentic_test": "BLOCKED_AUTHORIZATION",
+    "elite": "600/min per key, documented, runtime entitlement unverified",
+    "evidence": "evidence/parity-priority/README.md",
+    "free": "60/min per key, documented, runtime entitlement unverified",
+    "implementation_status": "PARTIAL",
+    "keys": [
+      [
+        "INVENTORY",
+        "CASHOUT-PARTIAL-FULL"
+      ],
+      [
+        "CONTRACT",
+        "sm_sim_close_position"
+      ]
+    ],
+    "limitation": "Composition from owned position plus SELL shares; no native cashout contract or authentic fill.",
+    "live": "OFF",
+    "next_action": "Resolve the stated scope/contract/authorization gap before promotion",
+    "official_sha256": "d04ce697fffa614bdd91c1f009876d3a2a86a2e856a595ed0efbcfb89c4581a7",
+    "official_snapshot": "docs_acquired/Trade.md",
+    "pro": "180/min per key, documented, runtime entitlement unverified",
+    "sim": "scoped SIM/READ behavior; no authentic assertion",
+    "source_file": "src/simmer_master/settlement_sim.py",
+    "symbol": "SimClose.call",
+    "synthetic_test": "tests/pr07_portfolio_runtime_test.py",
+    "wallet": "strict SIM permit; no live wallet"
+  },
+  {
+    "authentic_test": "BLOCKED_PROVIDER_CONTRACT",
+    "elite": "no local plan entitlement",
+    "evidence": "evidence/parity-priority/README.md",
+    "free": "no local plan entitlement",
+    "implementation_status": "FIXTURE_ONLY",
+    "keys": [
+      [
+        "INVENTORY",
+        "SPORT-CORRECT-SCORE"
+      ],
+      [
+        "CONTRACT",
+        "sm_correct_score_catalog"
+      ]
+    ],
+    "limitation": "Provider market fields identify events but do not prove exact-score outcomes exhaustive, complement or stake model.",
+    "live": "OFF",
+    "next_action": "Resolve the stated scope/contract/authorization gap before promotion",
+    "official_sha256": "04876543c0ca8bfeffe4201c20c566fbaf233b12bc464cd36fddc9a62cac31e7",
+    "official_snapshot": "docs_acquired/Get_Market.md",
+    "pro": "no local plan entitlement",
+    "sim": "local/synthetic only",
+    "source_file": "src/simmer_master/execution/dutching.py",
+    "symbol": "ScorePreview.catalog",
+    "synthetic_test": "tests/pr08_dutch_test.py",
+    "wallet": "synthetic book; none"
+  },
+  {
+    "authentic_test": "BLOCKED_PROVIDER_CONTRACT",
+    "elite": "no local plan entitlement",
+    "evidence": "evidence/parity-priority/README.md",
+    "free": "no local plan entitlement",
+    "implementation_status": "FIXTURE_ONLY",
+    "keys": [
+      [
+        "INVENTORY",
+        "DUTCHING"
+      ],
+      [
+        "CONTRACT",
+        "sm_sim_dutch_order"
+      ]
+    ],
+    "limitation": "Offline exact-cent allocation; price/fees synthetic, no coupled order or genuine venue quote.",
+    "live": "OFF",
+    "next_action": "Resolve the stated scope/contract/authorization gap before promotion",
+    "official_sha256": "d04ce697fffa614bdd91c1f009876d3a2a86a2e856a595ed0efbcfb89c4581a7",
+    "official_snapshot": "docs_acquired/Trade.md",
+    "pro": "no local plan entitlement",
+    "sim": "local/synthetic only",
+    "source_file": "src/simmer_master/execution/dutching.py",
+    "symbol": "ScorePreview.preview",
+    "synthetic_test": "tests/pr08_dutch_test.py",
+    "wallet": "synthetic journal only"
+  },
+  {
+    "authentic_test": "BLOCKED_AUTHORIZATION",
+    "elite": "20/min per key, documented, runtime entitlement unverified; atomic documented, not certified",
+    "evidence": "evidence/parity-priority/README.md",
+    "free": "2/min per key, documented, runtime entitlement unverified; parallel only per docs",
+    "implementation_status": "FIXTURE_ONLY",
+    "keys": [
+      [
+        "INVENTORY",
+        "REST-POST/api/sdk/trades/batch"
+      ],
+      [
+        "CONTRACT",
+        "sm_sim_batch"
+      ]
+    ],
+    "limitation": "Wire validation only; no adapter invocation. Atomic Elite contractual claim distinct from default parallel batch.",
+    "live": "OFF",
+    "next_action": "Resolve the stated scope/contract/authorization gap before promotion",
+    "official_sha256": "52a535c47496e557825a08e71f4565c879a2901c03228aca58b90f8880fbaa1e",
+    "official_snapshot": "docs_acquired/Batch_Trades.md",
+    "pro": "6/min per key, documented, runtime entitlement unverified; parallel only per docs",
+    "sim": "local/synthetic only",
+    "source_file": "src/simmer_master/execution/batches.py",
+    "symbol": "batch_preview",
+    "synthetic_test": "tests/pr09_orders_test.py",
+    "wallet": "synthetic; no provider write"
+  },
+  {
+    "authentic_test": "BLOCKED_AUTHORIZATION",
+    "elite": "300/min per key, documented, runtime entitlement unverified",
+    "evidence": "evidence/parity-priority/README.md",
+    "free": "30/min per key, documented, runtime entitlement unverified",
+    "implementation_status": "FIXTURE_ONLY",
+    "keys": [
+      [
+        "INVENTORY",
+        "REST-GET/api/sdk/orders/open"
+      ],
+      [
+        "CONTRACT",
+        "sm_get_orders_open"
+      ]
+    ],
+    "limitation": "Local order store; no verified provider SIM support for CLOB order reads.",
+    "live": "OFF",
+    "next_action": "Resolve the stated scope/contract/authorization gap before promotion",
+    "official_sha256": "3860344cd464b50a35cd13872fcb7ab4d8f010cb14d1e20d1662a43e4034e00a",
+    "official_snapshot": "docs_acquired/Get_Open_Orders.md",
+    "pro": "90/min per key, documented, runtime entitlement unverified",
+    "sim": "local/synthetic only",
+    "source_file": "src/simmer_master/execution/orders.py",
+    "symbol": "FixtureOrders.open",
+    "synthetic_test": "tests/pr09_orders_test.py",
+    "wallet": "synthetic order store"
+  }
+]
