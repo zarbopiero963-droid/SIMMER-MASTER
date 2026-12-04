@@ -476,11 +476,11 @@
     "wallet": "strict SIM permit; no live wallet"
   },
   {
-    "authentic_test": "BLOCKED_PROVIDER_CONTRACT",
-    "elite": "no local plan entitlement",
-    "evidence": "evidence/parity-priority/README.md",
-    "free": "no local plan entitlement",
-    "implementation_status": "FIXTURE_ONLY",
+    "authentic_test": "BLOCKED_AUTHORIZATION",
+    "elite": "600/min, documented /markets",
+    "evidence": "evidence/correct-score/README.md",
+    "free": "60/min, documented /markets",
+    "implementation_status": "PARTIAL",
     "keys": [
       [
         "INVENTORY",
@@ -491,17 +491,17 @@
         "sm_correct_score_catalog"
       ]
     ],
-    "limitation": "Provider market fields identify events but do not prove exact-score outcomes exhaustive, complement or stake model.",
+    "limitation": "Provider Python bridge observes selected siblings; MCP remains fixture-only. No group exhaustiveness, fees or simulation price.",
     "live": "OFF",
-    "next_action": "Resolve the stated scope/contract/authorization gap before promotion",
+    "next_action": "Qualify canonical group fields under scoped authorized READ, then design MCP projection without order authority",
     "official_sha256": "04876543c0ca8bfeffe4201c20c566fbaf233b12bc464cd36fddc9a62cac31e7",
     "official_snapshot": "docs_acquired/Get_Market.md",
-    "pro": "no local plan entitlement",
-    "sim": "local/synthetic only",
-    "source_file": "src/simmer_master/execution/dutching.py",
-    "symbol": "ScorePreview.catalog",
-    "synthetic_test": "tests/pr08_dutch_test.py",
-    "wallet": "synthetic book; none"
+    "pro": "180/min, documented /markets",
+    "sim": "scoped diagnostic READ; no inferred SIM tradeability",
+    "source_file": "src/simmer_master/markets/score_provider.py",
+    "symbol": "ScoreCatalogReads.observe_selected",
+    "synthetic_test": "tests/hard/test_score_provider_read.py",
+    "wallet": "pinned SIM account; wallet not needed in code"
   },
   {
     "authentic_test": "BLOCKED_PROVIDER_CONTRACT",
