@@ -24,6 +24,7 @@ from .risk.reads import RISK_DISPATCH, RiskReads
 from .events.alerts import AlertReads, EVENT_DISPATCH, LOCAL_EVENTS
 from .events.feed import EventFeed
 from .agents import AgentViews, AGENT_DISPATCH, LOCAL_TOOL as LOCAL_AGENT_TOOL
+from .replay.tools import ReplayTools, REPLAY_DISPATCH, LOCAL_REPLAY
 from .financial_policy import FinancialBoundaryError, deny_tool, enforce_discovery, require_sim_process
 from .settlement_sim import SimClose
 from .execution.dutching import ScorePreview
@@ -118,7 +119,7 @@ def local_status(journal, operation_id):
 
 
 def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders=None, sim_fixture=False,
-                 portfolio=None, sim_close=None, score_preview=None, fixture_orders=None, risk=None, events=None, agents=None):
+                 portfolio=None, sim_close=None, score_preview=None, fixture_orders=None, risk=None, events=None, agents=None, replay=None):
     authentic = isinstance(reads, SimmerRestReads) and not reads.fixture_mode
     if authentic and evidence is None:
         raise ValueError("Authentic reads require a locally resolvable evidence store")
@@ -177,6 +178,11 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
             raise ValueError("Exact local agent views required")
         raw += json.loads(files("simmer_master").joinpath("pr12_tools.json").read_text(encoding="utf-8"))
         dispatch.update(AGENT_DISPATCH)
+    if replay is not None:
+        if type(replay) is not ReplayTools or replay.client is not reads:
+            raise ValueError("Exact replay tools required")
+        raw += json.loads(files("simmer_master").joinpath("pr14_tools.json").read_text(encoding="utf-8"))
+        dispatch.update(REPLAY_DISPATCH)
     enforce_discovery(item["name"] for item in raw)
     enforce_discovery(dispatch)
     contracts = {item["name"]: item for item in raw}
@@ -276,13 +282,13 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                 # credentials, or upstream body (including through SDK errors).
                 handler = (catalog if name in CATALOG_DISPATCH else portfolio if name in PORTFOLIO_DISPATCH
                            else risk if name in RISK_DISPATCH else events if name in EVENT_DISPATCH
-                           else agents if name in AGENT_DISPATCH else reads)
+                           else agents if name in AGENT_DISPATCH else replay if name in REPLAY_DISPATCH else reads)
                 is_local = name == STATUS_TOOL
                 data = await anyio.to_thread.run_sync(
                     lambda: local_status(journal, **arguments) if is_local
                     else getattr(handler, dispatch[name])(**arguments)
                 )
-                complete = name not in CATALOG_DISPATCH and name not in PORTFOLIO_DISPATCH and name not in RISK_DISPATCH and name not in EVENT_DISPATCH and name not in AGENT_DISPATCH and name not in {"sm_briefing", "sm_get_version_check"} and (
+                complete = name not in CATALOG_DISPATCH and name not in PORTFOLIO_DISPATCH and name not in RISK_DISPATCH and name not in EVENT_DISPATCH and name not in AGENT_DISPATCH and name not in REPLAY_DISPATCH and name not in {"sm_briefing", "sm_get_version_check"} and (
                     name != "sm_agent_status" or data.get("tier") != "unknown"
                 )
                 result = {
@@ -297,16 +303,18 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                 }
                 if name == LOCAL_AGENT_TOOL:
                     result["warnings"] = ["Fixture accounting only; not a balance, entitlement or separate funds."]
+                if name in LOCAL_REPLAY:
+                    result["warnings"] = ["Offline data and virtual fills only; not a forecast or provider outcome."]
                 if name in LOCAL_EVENTS:
                     result["warnings"] = ["Local evidence only; not a provider delivery or trade fill."]
-                if is_local or name == "sm_events_replay":
+                if is_local or name == "sm_events_replay" or (name in LOCAL_REPLAY and name != "sm_capabilities"):
                     # This digest identifies the local projection, not a provider receipt.
                     result.update(source="project", provenance="derived",
                                   evidence_ref="sha256:" + hashlib.sha256(canonical(data).encode()).hexdigest())
                 # Validate the safe projection before writing provider evidence.
                 if not validators[name, "outputSchema"].is_valid(result):
                     result = error("SCHEMA_MISMATCH")
-                elif authentic and not is_local and name not in LOCAL_EVENTS and name != LOCAL_AGENT_TOOL:
+                elif authentic and not is_local and name not in LOCAL_EVENTS and name != LOCAL_AGENT_TOOL and name not in LOCAL_REPLAY:
                     result["evidence_ref"] = evidence.record(name, request_id, data, complete)
                     result["source"] = "project" if name == "sm_positions_expiring" else "simmer_rest"
                     result["provenance"] = "derived" if name == "sm_positions_expiring" else "provider"
@@ -344,6 +352,7 @@ def main():
     parser.add_argument("--orders-fixture", action="store_true")
     parser.add_argument("--event-feed-dir", type=Path)
     parser.add_argument("--sim-fleet-fixture-dir", type=Path)
+    parser.add_argument("--replay-dir", type=Path)
     args = parser.parse_args()
     try:
         require_sim_process(os.environ)
@@ -384,8 +393,16 @@ def main():
         if (folder.is_symlink() or not folder.is_dir() or folder.stat().st_mode & 0o077
                 or fleet_file.is_symlink() or not fleet_file.is_file()):
             parser.error("Use an existing isolated SIM fixture ledger in a private directory")
+    replay_enabled = os.environ.get("SIMMER_MASTER_ENABLE_REPLAY") == "1"
+    skills_enabled = os.environ.get("SIMMER_MASTER_ENABLE_PUBLIC_SKILLS") == "1"
+    if skills_enabled and not replay_enabled:
+        parser.error("Public skills requires separate replay opt-in")
+    if args.replay_dir is not None:
+        folder=args.replay_dir
+        if not replay_enabled or folder.is_symlink() or not folder.is_dir() or folder.stat().st_mode & 0o077:
+            parser.error("Replay requires explicit opt-in and an existing private dataset directory")
     reads = SimmerRestReads(
-        catalog_enabled=catalog_enabled, portfolio_enabled=portfolio_enabled, risk_enabled=risk_enabled, events_enabled=events_enabled,
+        catalog_enabled=catalog_enabled, portfolio_enabled=portfolio_enabled, risk_enabled=risk_enabled, events_enabled=events_enabled, skills_enabled=skills_enabled,
         public_health_proxy=os.environ.get("SIMMER_MASTER_PUBLIC_HEALTH_PROXY") or None,
         api_key=os.environ.get("SIMMER_MASTER_READ_API_KEY") or None,
         authorised_sim_agent_id=os.environ.get("SIMMER_MASTER_READ_AGENT_ID") or None,
@@ -398,6 +415,7 @@ def main():
                                   risk=RiskReads(reads) if risk_enabled else None,
                                   events=AlertReads(reads,event_feed) if events_enabled else None,
                                   agents=AgentViews(fleet_file) if agents_enabled else None,
+                                  replay=ReplayTools(reads,args.replay_dir) if replay_enabled else None,
                                   score_preview=score_preview,fixture_orders=order_book))
     finally:
         close = getattr(reads, "close", None)

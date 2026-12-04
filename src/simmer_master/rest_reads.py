@@ -55,11 +55,17 @@ Transport = Callable[[str, str, Mapping[str, str], float], HttpResponse]
 
 def _provider_https(
     method: str, url: str, headers: Mapping[str, str], timeout: float,
-    *, public_health_proxy: str | None = None, catalog=False, portfolio=False, risk=False, events=False,
+    *, public_health_proxy: str | None = None, catalog=False, portfolio=False, risk=False, events=False, skills=False,
 ) -> HttpResponse:
     """TLS to the fixed provider; optional explicit CONNECT for keyless health only."""
     target = urlsplit(url)
-    route = require_read(method, target.path, {}, catalog=catalog, portfolio=portfolio, risk=risk, events=events)
+    route = require_read(method, target.path, {}, catalog=catalog, portfolio=portfolio, risk=risk, events=events, skills=skills)
+    if skills and target.path=="/api/sdk/skills":
+        try:
+            pairs = parse_qsl(target.query, keep_blank_values=True, strict_parsing=True, max_num_fields=1)
+        except ValueError:
+            raise PolicyViolation("Malformed public skills query.") from None
+        require_read(method,target.path,dict(pairs),skills=True)
     if events and target.path in {"/api/sdk/alerts", "/api/sdk/alerts/triggered", "/api/sdk/webhooks"}:
         try:
             pairs = parse_qsl(target.query, keep_blank_values=True, strict_parsing=True, max_num_fields=1)
@@ -235,7 +241,7 @@ class SimmerRestReads:
         self, api_key: str | None = None, *, authorised_sim_agent_id: str | None = None,
         timeout: float = 10.0, transport: Transport | None = None,
         public_health_proxy: str | None = None, catalog_enabled: bool = False,
-        portfolio_enabled: bool = False, risk_enabled: bool = False, events_enabled: bool = False,
+        portfolio_enabled: bool = False, risk_enabled: bool = False, events_enabled: bool = False, skills_enabled: bool = False,
     ):
         if (type(timeout) not in {int, float} or not math.isfinite(timeout)
                 or not 0 < timeout <= 20):
@@ -263,6 +269,7 @@ class SimmerRestReads:
         self.portfolio_enabled = portfolio_enabled is True
         self.risk_enabled = risk_enabled is True
         self.events_enabled = events_enabled is True
+        self.skills_enabled = skills_enabled is True
         self._transport = _provider_https if transport is None else transport
         self._requests = defaultdict(deque)
         self._lock = threading.Lock()
@@ -289,8 +296,8 @@ class SimmerRestReads:
     def _get(self, path: str, query: dict[str, str] | None = None) -> HttpResponse:
         query = {} if query is None else query
         try:
-            route = require_read("GET", path, query, catalog=self.catalog_enabled, portfolio=self.portfolio_enabled, risk=self.risk_enabled, events=self.events_enabled)
-            url = provider_url(path, query, catalog=self.catalog_enabled, portfolio=self.portfolio_enabled, risk=self.risk_enabled, events=self.events_enabled)
+            route = require_read("GET", path, query, catalog=self.catalog_enabled, portfolio=self.portfolio_enabled, risk=self.risk_enabled, events=self.events_enabled, skills=self.skills_enabled)
+            url = provider_url(path, query, catalog=self.catalog_enabled, portfolio=self.portfolio_enabled, risk=self.risk_enabled, events=self.events_enabled, skills=self.skills_enabled)
         except PolicyViolation:
             raise ProviderError("POLICY_DENIED", "Read outside the PR02 allowlist.") from None
         headers = {"Accept": "application/json", "User-Agent": "SIMMER-MASTER/PR02"}
@@ -300,14 +307,14 @@ class SimmerRestReads:
                     "BLOCKED_AUTHORIZATION", "A scoped key and a SIM account pin are required.",
                 )
             headers["Authorization"] = "Bearer " + self._api_key
-        self._budget(budget_key(path, catalog=self.catalog_enabled, portfolio=self.portfolio_enabled, risk=self.risk_enabled, events=self.events_enabled), route.requests_per_minute)
+        self._budget(budget_key(path, catalog=self.catalog_enabled, portfolio=self.portfolio_enabled, risk=self.risk_enabled, events=self.events_enabled, skills=self.skills_enabled), route.requests_per_minute)
         try:
             if self._public_health_proxy is not None and path == "/api/sdk/health":
                 response = _provider_https("GET", url, headers, self._timeout,
                                            public_health_proxy=self._public_health_proxy)
-            elif (self.catalog_enabled or self.portfolio_enabled or self.risk_enabled or self.events_enabled) and not self.fixture_mode:
+            elif (self.catalog_enabled or self.portfolio_enabled or self.risk_enabled or self.events_enabled or self.skills_enabled) and not self.fixture_mode:
                 response = _provider_https("GET", url, headers, self._timeout,
-                                           catalog=self.catalog_enabled, portfolio=self.portfolio_enabled, risk=self.risk_enabled, events=self.events_enabled)
+                                           catalog=self.catalog_enabled, portfolio=self.portfolio_enabled, risk=self.risk_enabled, events=self.events_enabled, skills=self.skills_enabled)
             else:
                 response = self._transport("GET", url, headers, self._timeout)
         except TimeoutError:

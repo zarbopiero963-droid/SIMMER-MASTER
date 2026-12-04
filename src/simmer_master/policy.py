@@ -42,7 +42,7 @@ PR02_TOOLS = frozenset({
 })
 
 
-def require_read(method: str, path: str, query: dict[str, str], *, catalog=False, portfolio=False, risk=False, events=False) -> ReadRoute:
+def require_read(method: str, path: str, query: dict[str, str], *, catalog=False, portfolio=False, risk=False, events=False, skills=False) -> ReadRoute:
     """Authorize exact routes only, with no user-selectable host or verb."""
     if deny_path(path):
         raise PolicyViolation("Route outside the SIM financial boundary.")
@@ -63,6 +63,10 @@ def require_read(method: str, path: str, query: dict[str, str], *, catalog=False
                     k=="include_triggered" and v not in {"true","false"} or
                     k=="hours" and (not v.isascii() or not v.isdecimal() or len(v)>3 or not 1<=int(v)<=168)):
                 raise PolicyViolation("Invalid alert filter.")
+    elif skills and method == "GET" and path=="/api/sdk/skills":
+        route = ReadRoute(False,frozenset({"category"}),10)
+        if query and query.get("category") not in {"weather","copytrading","news","analytics","trading","utility"}:
+            raise PolicyViolation("Unsupported skill category.")
     elif catalog and method == "GET":
         route = _catalog_route(path)[0]
     else:
@@ -72,9 +76,9 @@ def require_read(method: str, path: str, query: dict[str, str], *, catalog=False
     return route
 
 
-def provider_url(path: str, query: dict[str, str], *, catalog=False, portfolio=False, risk=False, events=False) -> str:
+def provider_url(path: str, query: dict[str, str], *, catalog=False, portfolio=False, risk=False, events=False, skills=False) -> str:
     """Construct a single fixed-origin GET target from bounded parameters."""
-    require_read("GET", path, query, catalog=catalog, portfolio=portfolio, risk=risk, events=events)
+    require_read("GET", path, query, catalog=catalog, portfolio=portfolio, risk=risk, events=events, skills=skills)
     return PROVIDER_ORIGIN + path + ("?" + urlencode(query) if query else "")
 
 
@@ -109,7 +113,7 @@ def _catalog_route(path):
     raise PolicyViolation("Route outside the catalog allowlist.")
 
 
-def budget_key(path: str, *, catalog=False, portfolio=False, risk=False, events=False) -> str:
+def budget_key(path: str, *, catalog=False, portfolio=False, risk=False, events=False, skills=False) -> str:
     return _catalog_route(path)[1] if catalog and path not in _READ_ROUTES and not (
         portfolio and path in _PORTFOLIO_ROUTES or risk and path in _RISK_ROUTES
-        or events and path in _EVENT_ROUTES) else path
+        or events and path in _EVENT_ROUTES or skills and path=="/api/sdk/skills") else path
