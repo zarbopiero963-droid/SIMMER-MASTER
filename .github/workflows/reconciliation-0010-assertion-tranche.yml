@@ -1,7 +1,7 @@
 name: Reconciliation 0010 semantic test tranche
 on:
   push:
-    branches: ['dot/reconciliation-0010-assertion-tranche', 'dot/reconciliation-0010-assertion-tranche-02']
+    branches: ['dot/reconciliation-0010-assertion-tranche', 'dot/reconciliation-0010-assertion-tranche-02', 'dot/reconciliation-0010-assertion-tranche-03']
 permissions:
   contents: read
 jobs:

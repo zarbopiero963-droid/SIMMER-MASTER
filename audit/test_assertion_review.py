@@ -49,6 +49,11 @@ def build(root,target):
     root=root.resolve()
     target.mkdir(parents=True,exist_ok=True)
     expected=linked_keys(root)
+    with (root/"MASTER_CERTIFICATION_MATRIX.csv").open(encoding="utf-8",newline="") as f:
+        authentic_cases={r["id"]:r["status"] for r in csv.DictReader(f)}
+    if set(authentic_cases)!={f"HRM-{n:02}" for n in range(1,25)} or set(authentic_cases.values())!={"NOT_RUN"}:
+        raise ValueError("Update the renderer only with separately verified authentic evidence.")
+    valid_links=set(expected)|{"H:"+case for case in authentic_cases}
     reviewed={}
     fields=("test",*SEM_FIELDS,"links")
     for p in sorted((root/"audit/test_semantics").glob("*.tsv")):
@@ -62,7 +67,7 @@ def build(root,target):
                         or not set(row["provenance"].split("+"))<=PROVENANCE):
                     raise ValueError("Invalid review, duplicate, or unsupported authenticity claim")
                 links=row["links"].split(";")
-                if len(set(links))!=len(links) or not set(links)<=expected.keys():
+                if len(set(links))!=len(links) or not set(links)<=valid_links:
                     raise ValueError(f"Invalid semantic key(s) for {row['test']}")
                 reviewed[row["test"]]=(row,links)
 
@@ -76,7 +81,7 @@ def build(root,target):
         body=source(root,path)
         methods[path]=(hashlib.sha256(body).hexdigest(),dict(test_methods(ast.parse(body,filename=path))))
 
-    joined={key:[] for key in expected}
+    joined={key:[] for key in valid_links}
     claimed=set()
     with (target/"TEST_ASSERTION_REVIEW.csv").open("w",encoding="utf-8",newline="") as f:
         header=("audit_sha","test_path","test","start_line","end_line","source_sha256","observed_ci",
@@ -123,10 +128,17 @@ def build(root,target):
             tests=joined[key]
             w.writerow((BASE,kind,id_,len(tests),";".join(tests),"LINKED_SYNTHETIC_PARTIAL" if tests else "TO_REVIEW","NOT_RUN"))
 
+    with (target/"CERTIFICATION_SOFTWARE_PREREQUISITES.csv").open("w",encoding="utf-8",newline="") as f:
+        w=csv.writer(f,lineterminator="\n")
+        w.writerow(("audit_sha","hard_real_case","software_precursor_count","software_precursors","authentic_state"))
+        for case in sorted(authentic_cases):
+            tests=joined["H:"+case]
+            w.writerow((BASE,case,len(tests),";".join(tests),authentic_cases[case]))
     summary=dict(audit_sha=BASE,methods_indexed=258,reviewed_synthetic=len(claimed),tests_to_review=258-len(claimed),
                  linked_keys={k:sum(bool(joined[j]) for j,v in expected.items() if v[0]==k)
                               for k in ("INVENTORY","CANONICAL_MCP","OPERATIONAL_SUPPLEMENT")},
-                 inventory=367,canonical=137,supplements=1,authentic=0)
+                 inventory=367,canonical=137,supplements=1,authentic=0,
+                 hard_real_total=24,hard_real_with_software_precursors=sum(bool(joined["H:"+c]) for c in authentic_cases))
     (target/"assertion_review_summary.json").write_text(json.dumps(summary,indent=2,sort_keys=True)+"\n",encoding="utf-8")
     print(json.dumps(summary,sort_keys=True))
 
