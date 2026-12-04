@@ -164,3 +164,12 @@ lacune. Il verbo HTTP non garantisce assenza di effetti lato provider:
 l'audit richiede isolamento SIM dimostrato prima di chiamate account
 a briefing/context. Non è stato attivato alcun percorso e il numero
 delle PR resta da determinare.
+
+## Sovrapposizione delle prove SDK
+
+[Tranche prove SDK e componenti](evidence/reconciliation-0010/sdk-test-mapping/README.md):
+63 metodi associati a prove puntuali, ma soltanto due come SDK controllato
+con fixture; gli altri sono legami correlati. Per le 216 voci SDK-helper
+e non REST/SDK, 214 hanno riferimenti a file, non ancora asserzioni
+qualificate, e 2 non hanno un file individuato. La sequenza operativa
+residua non è determinata. Nessun test autentico effettuato.
