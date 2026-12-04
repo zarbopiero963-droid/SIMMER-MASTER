@@ -24,6 +24,7 @@ from .risk.reads import RISK_DISPATCH, RiskReads
 from .events.alerts import AlertReads, EVENT_DISPATCH, LOCAL_EVENTS
 from .events.feed import EventFeed
 from .agents import AgentViews, AGENT_DISPATCH, LOCAL_TOOL as LOCAL_AGENT_TOOL
+from .financial_policy import FinancialBoundaryError, deny_tool, enforce_discovery, require_sim_process
 from .settlement_sim import SimClose
 from .execution.dutching import ScorePreview
 from .execution.orders import FixtureOrders
@@ -176,6 +177,8 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
             raise ValueError("Exact local agent views required")
         raw += json.loads(files("simmer_master").joinpath("pr12_tools.json").read_text(encoding="utf-8"))
         dispatch.update(AGENT_DISPATCH)
+    enforce_discovery(item["name"] for item in raw)
+    enforce_discovery(dispatch)
     contracts = {item["name"]: item for item in raw}
     if set(contracts) != set(dispatch) or len(raw) != len(dispatch):
         raise ValueError("Runtime allowlist mismatch")
@@ -202,7 +205,7 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                 details["retry_after_ms"] = retry
             return {"status": "error", "request_id": request_id, "error": details}
 
-        if name not in dispatch:
+        if deny_tool(name) or name not in dispatch:
             result = error("POLICY_DENIED")
         elif not validators[name, "inputSchema"].is_valid(arguments):
             result = error("VALIDATION_ERROR")
@@ -342,6 +345,10 @@ def main():
     parser.add_argument("--event-feed-dir", type=Path)
     parser.add_argument("--sim-fleet-fixture-dir", type=Path)
     args = parser.parse_args()
+    try:
+        require_sim_process(os.environ)
+    except FinancialBoundaryError as exc:
+        parser.error(str(exc))
     if (args.journal_dir is None) != (args.journal_scope is None):
         parser.error("--journal-dir and --journal-scope must be specified together")
     journal = Journal(args.journal_dir, args.journal_scope) if args.journal_dir else None
