@@ -78,7 +78,31 @@ class PersistentFeed(unittest.TestCase):
         with self.assertRaises(ProviderError):
             second.replay(checkpoint)
         with self.assertRaises(ProviderError):
-            self.feed.replay(checkpoint[:-1]+"9")
+            self.feed.replay(checkpoint[:-1]+("0" if checkpoint[-1] != "0" else "1"))
+
+    def test_r12_resume_detects_gap_before_checkpoint_after_reopen(self):
+        for i in range(1,5):
+            self.assertEqual(deliver(self.feed,BODY.replace(b"demo",f"demo{i}".encode())),(i,True))
+        checkpoint=self.feed.replay(limit=2)["page"]["next_cursor"]
+        with sqlite3.connect(self.db) as db:
+            db.execute("DELETE FROM events WHERE seq=1")
+        reopened=EventFeed(self.db,capacity=4)
+        with self.assertRaises(ProviderError) as err:
+            reopened.replay(checkpoint)
+        self.assertEqual(err.exception.code,"UPSTREAM_UNAVAILABLE")
+
+    def test_r12_same_offset_replacement_refused_and_legacy_restart_explicit(self):
+        deliver(self.feed)
+        checkpoint=self.feed.replay()["page"]["next_cursor"]
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE events SET digest=? WHERE seq=1",("a"*64,))
+        with self.assertRaises(ProviderError) as err:
+            EventFeed(self.db,capacity=4).replay(checkpoint)
+        self.assertEqual(err.exception.code,"UPSTREAM_UNAVAILABLE")
+        with self.assertRaises(ProviderError) as err:
+            self.feed.replay(f"v1.{self.feed.stream}.1")
+        self.assertEqual(err.exception.code,"VALIDATION_ERROR")
+        self.assertEqual(self.feed.replay()["records"][0]["record_id"],"1")
 
     def test_process_exit_and_gap_refusal(self):
         child=("from pathlib import Path;import os,sys;"
