@@ -28,12 +28,15 @@ _PORTFOLIO_ROUTES = MappingProxyType({
     "/api/sdk/portfolio": ReadRoute(True, frozenset({"venue"}), 6),
     "/api/sdk/trades": ReadRoute(True, frozenset({"venue", "agent_id", "limit", "offset"}), 12),
 })
+_RISK_ROUTES = MappingProxyType({
+    "/api/sdk/user/settings": ReadRoute(True, frozenset(), 10),
+})
 PR02_TOOLS = frozenset({
     "sm_get_health", "sm_get_version_check", "sm_agent_status", "sm_briefing",
 })
 
 
-def require_read(method: str, path: str, query: dict[str, str], *, catalog=False, portfolio=False) -> ReadRoute:
+def require_read(method: str, path: str, query: dict[str, str], *, catalog=False, portfolio=False, risk=False) -> ReadRoute:
     """Authorize exact routes only, with no user-selectable host or verb."""
     if method not in {"GET", "HEAD"}:
         raise PolicyViolation("Method outside the read-only allowlist.")
@@ -43,6 +46,8 @@ def require_read(method: str, path: str, query: dict[str, str], *, catalog=False
         route = _PORTFOLIO_ROUTES[path]
         if query and query.get("venue") != "sim":
             raise PolicyViolation("Portfolio read must explicitly select SIM.")
+    elif risk and method == "GET" and path in _RISK_ROUTES:
+        route = _RISK_ROUTES[path]
     elif catalog and method == "GET":
         route = _catalog_route(path)[0]
     else:
@@ -52,9 +57,9 @@ def require_read(method: str, path: str, query: dict[str, str], *, catalog=False
     return route
 
 
-def provider_url(path: str, query: dict[str, str], *, catalog=False, portfolio=False) -> str:
+def provider_url(path: str, query: dict[str, str], *, catalog=False, portfolio=False, risk=False) -> str:
     """Construct a single fixed-origin GET target from bounded parameters."""
-    require_read("GET", path, query, catalog=catalog, portfolio=portfolio)
+    require_read("GET", path, query, catalog=catalog, portfolio=portfolio, risk=risk)
     return PROVIDER_ORIGIN + path + ("?" + urlencode(query) if query else "")
 
 
@@ -89,6 +94,6 @@ def _catalog_route(path):
     raise PolicyViolation("Route outside the catalog allowlist.")
 
 
-def budget_key(path: str, *, catalog=False, portfolio=False) -> str:
+def budget_key(path: str, *, catalog=False, portfolio=False, risk=False) -> str:
     return _catalog_route(path)[1] if catalog and path not in _READ_ROUTES and not (
-        portfolio and path in _PORTFOLIO_ROUTES) else path
+        portfolio and path in _PORTFOLIO_ROUTES or risk and path in _RISK_ROUTES) else path

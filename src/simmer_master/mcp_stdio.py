@@ -20,6 +20,7 @@ from .catalog import CATALOG_DISPATCH, CatalogReads
 from .rest_reads import ProviderError, SimmerRestReads
 from .storage.journal import Journal, OP
 from .portfolio import PORTFOLIO_DISPATCH, PortfolioReads
+from .risk.reads import RISK_DISPATCH, RiskReads
 from .settlement_sim import SimClose
 from .execution.dutching import ScorePreview
 from .execution.orders import FixtureOrders
@@ -113,7 +114,7 @@ def local_status(journal, operation_id):
 
 
 def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders=None, sim_fixture=False,
-                 portfolio=None, sim_close=None, score_preview=None, fixture_orders=None):
+                 portfolio=None, sim_close=None, score_preview=None, fixture_orders=None, risk=None):
     authentic = isinstance(reads, SimmerRestReads) and not reads.fixture_mode
     if authentic and evidence is None:
         raise ValueError("Authentic reads require a locally resolvable evidence store")
@@ -157,6 +158,11 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
             raise ValueError("Order fixtures require the same isolated journal")
         raw += json.loads(files("simmer_master").joinpath("pr09_tools.json").read_text(encoding="utf-8"))
         dispatch.update(ORDER_DISPATCH)
+    if risk is not None:
+        if type(risk) is not RiskReads or risk.client is not reads:
+            raise ValueError("Risk reads require the same scoped transport")
+        raw += json.loads(files("simmer_master").joinpath("pr10_tools.json").read_text(encoding="utf-8"))
+        dispatch.update(RISK_DISPATCH)
     contracts = {item["name"]: item for item in raw}
     if set(contracts) != set(dispatch) or len(raw) != len(dispatch):
         raise ValueError("Runtime allowlist mismatch")
@@ -252,13 +258,14 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
             try:
                 # Exceptions and validation errors must not include raw args,
                 # credentials, or upstream body (including through SDK errors).
-                handler = catalog if name in CATALOG_DISPATCH else portfolio if name in PORTFOLIO_DISPATCH else reads
+                handler = (catalog if name in CATALOG_DISPATCH else portfolio if name in PORTFOLIO_DISPATCH
+                           else risk if name in RISK_DISPATCH else reads)
                 is_local = name == STATUS_TOOL
                 data = await anyio.to_thread.run_sync(
                     lambda: local_status(journal, **arguments) if is_local
                     else getattr(handler, dispatch[name])(**arguments)
                 )
-                complete = name not in CATALOG_DISPATCH and name not in PORTFOLIO_DISPATCH and name not in {"sm_briefing", "sm_get_version_check"} and (
+                complete = name not in CATALOG_DISPATCH and name not in PORTFOLIO_DISPATCH and name not in RISK_DISPATCH and name not in {"sm_briefing", "sm_get_version_check"} and (
                     name != "sm_agent_status" or data.get("tier") != "unknown"
                 )
                 result = {
@@ -327,8 +334,9 @@ def main():
     evidence = EvidenceStore(args.evidence_dir, args.build_sha)
     catalog_enabled = os.environ.get("SIMMER_MASTER_ENABLE_CATALOG") == "1"
     portfolio_enabled = os.environ.get("SIMMER_MASTER_ENABLE_PORTFOLIO") == "1"
+    risk_enabled = os.environ.get("SIMMER_MASTER_ENABLE_RISK_READS") == "1"
     reads = SimmerRestReads(
-        catalog_enabled=catalog_enabled, portfolio_enabled=portfolio_enabled,
+        catalog_enabled=catalog_enabled, portfolio_enabled=portfolio_enabled, risk_enabled=risk_enabled,
         public_health_proxy=os.environ.get("SIMMER_MASTER_PUBLIC_HEALTH_PROXY") or None,
         api_key=os.environ.get("SIMMER_MASTER_READ_API_KEY") or None,
         authorised_sim_agent_id=os.environ.get("SIMMER_MASTER_READ_AGENT_ID") or None,
@@ -338,6 +346,7 @@ def main():
                                   catalog=CatalogReads(reads) if catalog_enabled else None,
                                   journal=journal, sim_fixture=args.sim_order_fixture,
                                   portfolio=PortfolioReads(reads) if portfolio_enabled else None,
+                                  risk=RiskReads(reads) if risk_enabled else None,
                                   score_preview=score_preview,fixture_orders=order_book))
     finally:
         close = getattr(reads, "close", None)
