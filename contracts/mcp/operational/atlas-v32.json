@@ -1,0 +1,36 @@
+{
+  "sm_operation_status": {
+    "canonical_input": {
+      "additionalProperties": false,
+      "properties": {
+        "operation_id": {
+          "maxLength": 35,
+          "minLength": 1,
+          "pattern": "^op_[0-9a-f]{32}$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "operation_id"
+      ],
+      "type": "object"
+    },
+    "kind": "baseline_runtime_override",
+    "pack": "src/simmer_master/pr05_tools.json",
+    "profile": "stdio_journal",
+    "provenance": "local_journal",
+    "schema_pair_sha256": "246320ee11a2e6c2716997c6e532ea7102fc74abcd1936d049e00d07ad8f0118"
+  },
+  "sm_sim_fleet_accounting": {
+    "canonical_input": {
+      "additionalProperties": false,
+      "properties": {},
+      "type": "object"
+    },
+    "kind": "local_supplement",
+    "pack": "src/simmer_master/pr12_tools.json",
+    "profile": "stdio_owner_fixture",
+    "provenance": "local_fixture",
+    "schema_pair_sha256": "bf46a67a79141f236f4b24a16d44314cf5ee682aba7476f2210a6cfa0265bd34"
+  }
+}
