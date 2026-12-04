@@ -1,0 +1,162 @@
+"""Parity of installed SDK and project projections, with offline data only."""
+import json
+import os
+from pathlib import Path
+import socket
+import unittest
+from unittest.mock import patch
+from urllib.parse import parse_qsl, urlsplit
+
+from pr04_catalog_runtime_test import PAYLOADS
+from pr07_portfolio_runtime_test import BAL
+from pr11_events_test import ALERT, STAMP, WEBHOOK
+from simmer_master.catalog import CatalogReads
+from simmer_master.events.alerts import AlertReads
+from simmer_master.portfolio import PortfolioReads
+from simmer_master.rest_reads import HttpResponse, ProviderError, SimmerRestReads
+from simmer_master.risk.reads import RiskReads
+
+PIN = "test-r02"
+KEY = "test-r02-local"
+
+
+@unittest.skipUnless(os.environ.get("SIMMER_SDK_RUNTIME_TEST") == "1", "Requires pinned SDK")
+class ScopedSdkReads(unittest.TestCase):
+    def setUp(self):
+        self.sdist = Path(os.environ["SIMMER_SDK_SDIST"])
+        self.payload = {
+            **PAYLOADS,
+            "/api/sdk/agents/me": {"agent_id": PIN, "real_trading_enabled": False},
+            "/api/sdk/portfolio": BAL,
+            "/api/sdk/user/settings": {"default_stop_loss_pct": 0.125},
+            "/api/sdk/alerts": {"alerts": [ALERT], "count": 1},
+            "/api/sdk/alerts/triggered": {"alerts": [dict(ALERT, triggered_at=STAMP)]},
+            "/api/sdk/webhooks": {"webhooks": [WEBHOOK], "count": 1},
+        }
+        self.calls = []
+        self.socket = patch.object(socket.socket, "connect", side_effect=AssertionError("network denied")).start()
+        self.addCleanup(patch.stopall)
+
+    def transfer(self, method, url, headers, timeout):
+        parts = urlsplit(url)
+        self.assertEqual((method, parts.scheme, parts.netloc), ("GET", "https", "api.simmer.markets"))
+        self.calls.append((parts.path, dict(parse_qsl(parts.query))))
+        value = self.payload[parts.path]
+        return value if isinstance(value, HttpResponse) else HttpResponse(
+            200, {"Content-Type": "application/json"}, json.dumps(value).encode())
+
+    def adapter(self, sdk=True):
+        return SimmerRestReads(KEY, authorised_sim_agent_id=PIN, transport=self.transfer,
+            pinned_sdk_sdist=self.sdist if sdk else None,
+            catalog_enabled=True, portfolio_enabled=True, risk_enabled=True, events_enabled=True)
+
+    def test_exact_scoped_requests_keep_legacy_normalized_output(self):
+        sdk, rest = self.adapter(), self.adapter(False)
+        with patch.object(sdk._sdk_reads._upstream, "__init__", side_effect=AssertionError("SDK constructor")), \
+                patch.dict(os.environ, {"WALLET_PRIVATE_KEY": "test-not-a-key", "OWS_WALLET": "fixture"}):
+            for method, cls, args, route, query in (
+                ("detail", CatalogReads, {"market_id": "m1"}, "/api/sdk/markets/m1", {}),
+                ("check", CatalogReads, {"ticker": "T1"}, "/api/sdk/markets/check", {"ticker": "T1"}),
+                ("fast", CatalogReads, {"asset": "BTC"}, "/api/sdk/fast-markets", {"asset":"BTC", "limit":"50"}),
+                ("importable", CatalogReads, {"category":"sports", "min_volume":185.25},
+                 "/api/sdk/markets/importable", {"category":"sports", "limit":"50", "min_volume":"185.25"}),
+                ("portfolio", PortfolioReads, {"venue":"sim"}, "/api/sdk/portfolio", {"venue":"sim"}),
+                ("user_settings", RiskReads, {}, "/api/sdk/user/settings", {}),
+                ("alerts", AlertReads, {"include_triggered":True}, "/api/sdk/alerts", {"include_triggered":"true"}),
+                ("triggered", AlertReads, {"hours":42}, "/api/sdk/alerts/triggered", {"hours":"42"}),
+                ("webhooks", AlertReads, {}, "/api/sdk/webhooks", {}),
+            ):
+                with self.subTest(method=method):
+                    mapped = {
+                        "detail": "get_market_by_id", "check": "check_market_exists",
+                        "fast": "get_fast_markets", "importable": "list_importable_markets",
+                        "portfolio": "get_portfolio", "user_settings": "get_settings",
+                        "alerts": "get_alerts", "triggered": "get_triggered_alerts",
+                        "webhooks": "list_webhooks",
+                    }[method]
+                    with patch.object(sdk._sdk_reads._upstream, mapped,
+                                      wraps=getattr(sdk._sdk_reads._upstream, mapped)) as invoked:
+                        observed = getattr(cls(sdk), method)(**args)
+                    invoked.assert_called_once()
+                    expected_calls = [("/api/sdk/agents/me", {}), (route, query)]
+                    self.assertEqual(self.calls, expected_calls)
+                    self.calls.clear()
+                    self.assertEqual(observed, getattr(cls(rest), method)(**args))
+                    self.assertEqual(self.calls, expected_calls)
+                    self.calls.clear()
+                    self.assertNotIn("fixture-never-render", str(observed))
+        self.socket.assert_not_called()
+
+    def test_mismatch_refused_without_rest_retry_or_unscoped_dispatch(self):
+        sdk = self.adapter()
+        with patch.object(sdk._sdk_reads._upstream, "get_portfolio",
+            lambda obj, venue: obj._request("GET", "/api/sdk/portfolio", params={"venue":"all"})):
+            with self.assertRaises(ProviderError) as err:
+                PortfolioReads(sdk).portfolio(venue="sim")
+        self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
+        self.assertEqual(self.calls, [("/api/sdk/agents/me", {})])
+
+    def test_auth_and_provider_errors_stay_distinct(self):
+        for status, code in [(401, "BLOCKED_AUTHORIZATION"), (402, "BLOCKED_PROVIDER_CONTRACT"),
+                             (429, "RATE_LIMITED"), (503, "UPSTREAM_UNAVAILABLE")]:
+            with self.subTest(status=status):
+                self.calls.clear()
+                self.payload["/api/sdk/portfolio"] = HttpResponse(status, {"Retry-After":"9"}, b"not echoed")
+                with self.assertRaises(ProviderError) as error:
+                    PortfolioReads(self.adapter()).portfolio(venue="sim")
+                self.assertEqual((error.exception.code, error.exception.status), (code, status))
+                self.assertEqual(len(self.calls), 2)
+        self.calls.clear()
+        self.payload["/api/sdk/agents/me"]["real_trading_enabled"] = True
+        with self.assertRaises(ProviderError) as error:
+            PortfolioReads(self.adapter()).portfolio(venue="sim")
+        self.assertEqual(error.exception.code, "SCOPE_DENIED")
+        self.assertEqual(self.calls, [("/api/sdk/agents/me", {})])
+
+    def test_stdio_flag_runs_scoped_sdk_and_retains_fixture_provenance(self):
+        import sys
+        import tempfile
+        import anyio
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+        code = """
+import socket
+from unittest.mock import patch
+from pr04_catalog_runtime_test import FixtureReads
+from simmer_master import mcp_stdio
+from simmer_master.rest_reads import SimmerRestReads
+
+source = FixtureReads()
+real_init = SimmerRestReads.__init__
+def inject(self, **kwargs):
+    assert kwargs["pinned_sdk_sdist"] is not None
+    real_init(self, **kwargs, transport=source.get)
+
+with patch.object(socket.socket, "connect", side_effect=AssertionError("network denied")):
+    with patch.object(SimmerRestReads, "__init__", inject):
+        mcp_stdio.main()
+"""
+        async def go(work):
+            root = Path(__file__).resolve().parents[1]
+            env = {"PYTHONPATH": os.pathsep.join([str(root/"src"), str(root/"tests"), os.environ.get("PYTHONPATH", "")]),
+                   "SIMMER_MASTER_READ_API_KEY": "test-key", "SIMMER_MASTER_READ_AGENT_ID": "sim-fixture",
+                   "SIMMER_MASTER_ENABLE_CATALOG": "1"}
+            spec = StdioServerParameters(command=sys.executable, args=["-c", code,
+                   "--build-sha", "a"*40, "--evidence-dir", work, "--pinned-sdk-sdist", str(self.sdist)], env=env)
+            with anyio.fail_after(20):
+                async with stdio_client(spec) as (read, write):
+                    async with ClientSession(read, write) as session:
+                        await session.initialize()
+                        result = await session.call_tool("sm_get_markets_market_id", {"market_id":"m1"})
+                        self.assertFalse(result.isError, result.structuredContent)
+                        self.assertEqual(result.structuredContent["provenance"], "fixture")
+                        self.assertEqual(result.structuredContent["data"]["market"]["id"], "m1")
+        with tempfile.TemporaryDirectory() as work:
+            anyio.run(go, work)
+
+    def test_history_filters_stay_explicitly_rest_only(self):
+        sdk = self.adapter()
+        with patch.object(sdk._sdk_reads._upstream, "get_price_history", side_effect=AssertionError("filter loss")):
+            result = CatalogReads(sdk).history(market_id="m1", hours=48, interval=30)
+        self.assertTrue(result["points"])
+        self.assertEqual(self.calls[-1], ("/api/sdk/markets/m1/history", {"hours":"48", "interval":"30"}))

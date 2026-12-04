@@ -353,6 +353,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--build-sha", required=True)
+    parser.add_argument("--pinned-sdk-sdist", type=Path)
     parser.add_argument("--journal-dir", type=Path)
     parser.add_argument("--journal-scope")
     parser.add_argument("--sim-order-fixture", action="store_true")
@@ -414,6 +415,7 @@ def main():
                 or fleet_file.is_symlink() or not fleet_file.is_file()):
             parser.error("Use an existing isolated SIM fixture ledger in a private directory")
     reads = SimmerRestReads(
+        pinned_sdk_sdist=args.pinned_sdk_sdist,
         catalog_enabled=catalog_enabled, portfolio_enabled=portfolio_enabled, risk_enabled=risk_enabled, events_enabled=events_enabled, skills_enabled=skills_enabled,
         public_health_proxy=os.environ.get("SIMMER_MASTER_PUBLIC_HEALTH_PROXY") or None,
         api_key=os.environ.get("SIMMER_MASTER_READ_API_KEY") or None,
