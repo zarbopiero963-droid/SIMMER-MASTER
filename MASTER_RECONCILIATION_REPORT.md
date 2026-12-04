@@ -122,3 +122,13 @@ canoniche, 1 supplemento), a profondità diversa. La presenza dei 223
 simboli nell'archivio SDK non dimostra l'integrazione nel progetto,
 la parità o l'adeguatezza dei test per ognuno. La riconciliazione funzionale
 rimane aperta; non dichiarare 505 obiettivi chiusi.
+
+## Comportamento SDK e riesame Atlas sullo SHA esaminato
+
+[Tranche SDK e Atlas](evidence/reconciliation-0010/sdk-semantics/README.md):
+223/223 simboli con riesame statico del rapporto con il codice effettivo,
+63 metodi SimmerClient e 160 altri simboli. Ricondotti al registro tutti gli
+otto rilievi Atlas con limiti e criteri puntuali; A3, A4, A6 e A8
+rimangono aperti. Resta da chiudere il giudizio combinato su ogni chiave
+(con particolare attenzione ai test e ai piani/wallet), alle lacune e
+alla sequenza delle PR di risoluzione. NOT_RUN non è un PASS.

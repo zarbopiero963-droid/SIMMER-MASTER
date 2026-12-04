@@ -1,0 +1,32 @@
+{
+  "audited_sha": "5f618579e6e2670e592dca27076f9e8cb75700db",
+  "authentic_certification": "NOT_RUN",
+  "authenticated_calls": 0,
+  "other_sdk_rows_not_reviewed_here": 160,
+  "sdk_methods": 63,
+  "sdk_total_inventory_rows": 223,
+  "static_observations": {
+    "CONSTRUCTOR_NOT_EXPOSED": 1,
+    "CONTRACT_DENIAL": 4,
+    "DIFFERENT_LOCAL_RESULT": 1,
+    "DIFFERENT_READ": 1,
+    "DORMANT_PUBLIC_ADAPTER": 1,
+    "FIXTURE_ONLY": 3,
+    "GUARDED_SDK_INTERNAL": 1,
+    "GUARDED_SDK_SCOPED": 1,
+    "NO_EXACT_WRITE": 3,
+    "POLICY_DENIAL": 10,
+    "REAL_PATH_DISABLED": 1,
+    "RELATED_CHECKS_ONLY": 1,
+    "RELATED_DERIVATION_NOT_EXPOSED": 1,
+    "RELATED_FILTER": 1,
+    "RELATED_LOCAL_LEDGER": 2,
+    "RELATED_LOCAL_POLICY": 1,
+    "RELATED_PREFLIGHT_NOT_EXECUTION": 1,
+    "RELATED_PROJECTION": 1,
+    "REST_PROJECTION": 13,
+    "REVIEW_AND_FIXTURE_ONLY": 1,
+    "SCOPED_SIM_DORMANT": 1,
+    "WALLET_PATH_DISABLED": 13
+  }
+}
