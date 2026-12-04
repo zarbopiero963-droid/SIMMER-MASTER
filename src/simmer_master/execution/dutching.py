@@ -9,6 +9,8 @@ import re
 
 from ..markets.correct_score import ScoreBook, deny, positive, ref
 from ..storage.journal import Journal, JournalDenied
+from .dutching_optimal import Leg, SCALE, maximize_worst_payout
+from .fee_review import venue_fee_component
 
 _KEY = re.compile(r"[A-Za-z0-9_-]{16,128}")
 _CENT = Decimal("0.01")
@@ -62,6 +64,60 @@ def quote_plan(book, market_ids, budget_sim, *, now):
             "rows":rows}
 
 
+MAXIMIN_VERSION = "fixture-maximin-v1"
+
+
+def quote_plan_maximin(book, market_ids, budget_sim, *, now):
+    """Same offline market fixture, a conservative upper unit cost and exact maximin.
+
+    The explicit fixture surcharge is not the documented zero SIM LMSR base
+    fee. No live venue, executable price or real commission defaults are used.
+    """
+    exhaustive = book.checked(now=now)
+    if type(market_ids) is not list or not 2 <= len(market_ids) <= 20:
+        deny("VALIDATION_ERROR")
+    ids = sorted(map(ref, market_ids))
+    if len(set(ids)) != len(ids):
+        deny("VALIDATION_ERROR")
+    by_id = {q.market_id:q for q in book.quotes}
+    if not set(ids) <= set(by_id):
+        deny("SCOPE_DENIED")
+    budget = positive(budget_sim, Decimal(".02"), Decimal("500"))
+    if budget != budget.quantize(_CENT):
+        deny("VALIDATION_ERROR")
+    cents = int(budget * 100)
+    legs = []
+    for mid in ids:
+        q = by_id[mid]
+        sim_base = venue_fee_component(venue="simmer_sim", market_ref=mid, maker_taker="lmsr",
+                                       shares="1", price=q.yes_price, market_rate=None)
+        raw_cost = Fraction(q.yes_price) * (1 + Fraction(q.fee_rate)) + sim_base.exact_model_fee
+        scaled = raw_cost * SCALE
+        upper = -((-scaled.numerator) // scaled.denominator)
+        cap = min(cents, int(Fraction(q.depth_shares) * raw_cost * 100))
+        if cap < 1:
+            deny("BLOCKED_PROVIDER_CONTRACT")
+        legs.append(Leg(mid, upper, 1, cap, 0))
+    complete = exhaustive and len(ids) == len(by_id)
+    try:
+        optimum = maximize_worst_payout(legs, remaining_cents=cents, spent_cents=0,
+                                        coverage="exhaustive_fixture" if complete else "uncovered_possible")
+    except ValueError:
+        deny("BLOCKED_PROVIDER_CONTRACT")
+    costs = {leg.outcome:leg.upper_unit_cost_micros for leg in legs}
+    return {"event_id":book.event_id,"budget_sim":format(budget,".2f"),"currency":"SIM",
+            "exhaustive":complete,
+            "outside_selected_max_loss_sim":None if complete else format(budget,".2f"),
+            "partial_fill_possible":True,"algorithm_version":MAXIMIN_VERSION,
+            "assumption":"fixture cost bound and depth; no actual quote, commission or fill",
+            "rows":[{"leg_ref":mid,"outcome":by_id[mid].outcome,
+                "stake_sim":format(Decimal(stake)/100,".2f"),
+                "unit_cost_sim":decimal_text(Decimal(costs[mid])/SCALE),
+                "estimated_gross_sim":format(Decimal(net+cents)/100,".2f"),
+                "estimated_net_sim":format(Decimal(net)/100,".2f")}
+                    for mid,stake,net in optimum.rows]}
+
+
 def reconcile_fixture_legs(plan, observations):
     """Pure synthetic check: only explicit evidence sets a leg's state.
 
@@ -94,10 +150,13 @@ def reconcile_fixture_legs(plan, observations):
 
 
 class ScorePreview:
-    def __init__(self, book, journal, *, clock=lambda:datetime.now(timezone.utc)):
+    def __init__(self, book, journal, *, clock=lambda:datetime.now(timezone.utc), maximin_fixture=False):
         if type(book) is not ScoreBook or type(journal) is not Journal:
             raise ValueError("Verified score book and scoped preview journal required")
+        if type(maximin_fixture) is not bool:
+            raise ValueError("Trusted fixture switch must be boolean")
         self.book,self.journal,self.clock=book,journal,clock
+        self._plan = quote_plan_maximin if maximin_fixture else quote_plan
 
     def catalog(self, *, event_id, only_complete=True):
         if ref(event_id)!=self.book.event_id:
@@ -111,7 +170,7 @@ class ScorePreview:
             deny("BLOCKED_AUTHORIZATION")
         if type(idempotency_key) is not str or not _KEY.fullmatch(idempotency_key):
             deny("VALIDATION_ERROR")
-        plan=quote_plan(self.book,market_ids,budget_sim,now=self.clock())
+        plan=self._plan(self.book,market_ids,budget_sim,now=self.clock())
         # Canonical, separate preview-only key; never consumable by order
         # adapters. Repeated equivalent plans bind to the same journal intent.
         envelope={"plan":plan,"rule_ref":self.book.rule_ref,
