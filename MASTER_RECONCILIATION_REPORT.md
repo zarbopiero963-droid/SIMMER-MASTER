@@ -82,3 +82,15 @@ finale su implementazione, copertura e autenticità. Le 505 chiavi sono
 incrociabili con profili e test senza propagare il risultato del nome MCP
 a funzionalità REST/SDK. Restano 0/24 prove autentiche e nessuna nuova PR
 funzionale. LIVE OFF.
+
+## Traccia delle superfici REST e SDK
+
+[Tranche fonti provider](evidence/reconciliation-0010/provider-source/README.md):
+88/88 operazioni REST corrispondono al metodo/percorso OpenAPI; 21
+hanno una lettura circoscritta collegata alla CLI, 2 lettori Python
+usano rotte non invocate dalla CLI corrispondente e una scrittura SIM
+ha un adattatore ristretto ma solo anteprima CLI. Tutte le
+altre osservazioni distinguono dinieghi, analoghi locali e assenza di una
+mappatura esatta. 223/223 chiavi SDK risolte nel sorgente fissato,
+non parità con il codice di progetto. I due riscontri non rendono chiuse
+311 voci della matrice funzionale. Test autentici sempre 0/24.
