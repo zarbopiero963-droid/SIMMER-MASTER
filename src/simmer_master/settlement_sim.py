@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 import hashlib
 import hmac
+import json
 import re
 
 from .execution.sim_order import Order, SimOrders
@@ -16,15 +17,18 @@ _QTY = re.compile(r"(?:0|[1-9][0-9]{0,11})(?:[.][0-9]{1,8})?")
 
 
 class SimClose:
-    def __init__(self, portfolio, orders):
+    def __init__(self, portfolio, orders, *, observe_close=None):
         if type(portfolio) is not PortfolioReads or type(orders) is not SimOrders:
             raise ValueError("Scoped portfolio and order adapters required")
-        if not (portfolio.client._sim_pin and portfolio.client._api_key
+        orders.post.require_offline()
+        if not (portfolio.client.fixture_mode and portfolio.client._sim_pin and portfolio.client._api_key
                 and portfolio.client._sim_pin == orders.pin
-                and hmac.compare_digest(portfolio.client._api_key, orders.api_key or "")
-                and portfolio.client.fixture_mode == (orders.post.transport is not None)):
+                and type(orders.api_key) is str
+                and hmac.compare_digest(portfolio.client._api_key, orders.api_key)):
             raise ValueError("Portfolio and order identity/lane must match")
-        self.portfolio, self.orders = portfolio, orders
+        if observe_close is not None and not callable(observe_close):
+            raise ValueError("Cashout snapshot observer must be callable")
+        self.portfolio, self.orders, self.observe_close = portfolio, orders, observe_close
 
     def call(self, *, position_ref: str, venue, dry_run, close_all, idempotency_key, shares=None):
         if venue != "sim" or type(dry_run) is not bool:
@@ -45,8 +49,58 @@ class SimClose:
                 wire = dict(market_id=market,side=side,action="sell",shares=qty,venue="sim",
                             dry_run=dry_run,idempotency_key=idempotency_key)
                 Order.parse(wire)
-                return self.orders.call(**wire)
+                def attest(request, receipt):
+                    if self.observe_close is None:
+                        return None
+                    return reconcile_cashout(
+                        self.observe_close(request, receipt),
+                        expected_scope=pin, expected_position=position_ref, expected_receipt=receipt,
+                        expected_before=on_hand, expected_shares=request.quantity,
+                    )
+                # A generic order digest is not evidence that a specific position and
+                # SIM balance were reconciled. Use a separate fixture observer.
+                return SimOrders(
+                    journal=self.orders.journal, pin=pin, api_key=self.orders.api_key,
+                    identity=self.orders.identity, permit=self.orders.permit,
+                    post=self.orders.post, attest=attest,
+                ).call(**wire)
         reject("SCOPE_DENIED")
+
+
+@dataclass(frozen=True)
+class CashoutObservation:
+    scope: str
+    position_ref: str
+    receipt: str
+    position_before: str
+    position_after: str
+    balance_before: str
+    balance_after: str
+    gross_sim: str
+    fee_sim: str
+
+
+def reconcile_cashout(observation, *, expected_scope, expected_position, expected_receipt,
+                      expected_before, expected_shares):
+    """Prove exact position and net SIM balance deltas in paired fixture snapshots."""
+    if (type(observation) is not CashoutObservation
+            or type(expected_scope) is not str or not expected_scope
+            or observation.scope != expected_scope
+            or type(expected_position) is not str or not _POS.fullmatch(expected_position)
+            or observation.position_ref != expected_position
+            or type(expected_receipt) is not str or not _RECEIPT.fullmatch(expected_receipt)
+            or observation.receipt != expected_receipt):
+        reject("BLOCKED_PROVIDER_CONTRACT")
+    before, after = amount(observation.position_before), amount(observation.position_after)
+    shares = amount(expected_shares)
+    gross, fee = amount(observation.gross_sim), amount(observation.fee_sim)
+    opening, closing = amount(observation.balance_before), amount(observation.balance_after)
+    if (before != amount(expected_before) or shares <= 0 or before - after != shares
+            or gross <= 0 or gross > shares or fee > gross or closing - opening != gross - fee):
+        reject("BLOCKED_PROVIDER_CONTRACT")
+    exact = [format(x.normalize(), "f") for x in (before, after, shares, opening, closing, gross, fee)]
+    record = ["fixture-cashout-v1", expected_scope, expected_position, expected_receipt, *exact]
+    return hashlib.sha256(json.dumps(record, separators=(",", ":")).encode()).hexdigest()
 
 
 @dataclass(frozen=True)

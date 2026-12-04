@@ -17,7 +17,10 @@ from simmer_master.execution.sim_order import AmbiguousOrder, Order, SimOrders, 
 from simmer_master.policy import PolicyViolation, provider_url
 from simmer_master.portfolio import PORTFOLIO_DISPATCH, PortfolioReads
 from simmer_master.rest_reads import HttpResponse, ProviderError, SimmerRestReads, _provider_https
-from simmer_master.settlement_sim import SettlementObservation, SimClose, reconcile_settlement, safe_position_ref
+from simmer_master.settlement_sim import (
+    CashoutObservation, SettlementObservation, SimClose, reconcile_cashout,
+    reconcile_settlement, safe_position_ref,
+)
 from simmer_master.storage.journal import Journal
 
 PIN = "fixture-agent"
@@ -146,10 +149,13 @@ class PortfolioTests(unittest.TestCase):
                 def attest(order, trade_id):
                     self.assertEqual(trade_id,"close-fill")
                     self.assertEqual(Decimal(POSITION["shares_yes"])-Decimal(remaining),Decimal(order.quantity))
-                    return "a"*64
+                    return CashoutObservation(
+                        PIN,safe_position_ref(PIN,"market-a","yes"),trade_id,"4.5",remaining,
+                        "100","100.9","1","0.1",
+                    )
                 adapter=SimOrders(journal=j,pin=PIN,api_key=KEY,identity=lambda: self.f.payloads["/api/sdk/agents/me"],
-                     permit=Order.parse(sell),post=SimPost(transport=httpx.MockTransport(respond)),attest=attest)
-                close=SimClose(self.f.portfolio,adapter)
+                     permit=Order.parse(sell),post=SimPost(transport=httpx.MockTransport(respond)))
+                close=SimClose(self.f.portfolio,adapter,observe_close=attest)
                 args = dict(position_ref=safe_position_ref(PIN,"market-a","yes"),venue="sim",dry_run=False,
                             close_all=close_all,idempotency_key=key,shares=None if close_all else qty)
                 result=close.call(**args)
@@ -160,6 +166,47 @@ class PortfolioTests(unittest.TestCase):
                 self.assertEqual(len(sent),1)
                 with self.assertRaises(ProviderError):
                     close.call(**dict(args,position_ref=safe_position_ref("other","market-a","yes")))
+
+    def test_r09_cashout_exact_net_delta_and_ownership(self):
+        ref = safe_position_ref(PIN, "market-a", "yes")
+        obs = CashoutObservation(PIN, ref, "receipt-1", "4.5", "2.25",
+                                 "100", "100.90000001", "1", "0.09999999")
+        proof_args = dict(expected_scope=PIN, expected_position=ref, expected_receipt="receipt-1",
+                          expected_before="4.50", expected_shares="2.25")
+        result = reconcile_cashout(obs, **proof_args)
+        self.assertRegex(result, r"^[a-f0-9]{64}$")
+        self.assertEqual(result, reconcile_cashout(replace(obs,balance_before="100.00"), **proof_args))
+        for bad in (replace(obs,scope="other"), replace(obs,receipt="receipt-2"),
+                    replace(obs,position_after="2.25000001"), replace(obs,balance_after="100.9"),
+                    replace(obs,fee_sim=None), replace(obs,gross_sim="2.26"),
+                    replace(obs,position_before="4.6",position_after="2.35"),
+                    replace(obs,position_ref=safe_position_ref(PIN,"market-a","no"))):
+            with self.subTest(bad=bad), self.assertRaises(ProviderError):
+                reconcile_cashout(bad, **proof_args)
+
+    def test_r09_generic_order_digest_cannot_confirm_cashout(self):
+        ref = safe_position_ref(PIN,"market-a","yes")
+        key = "r09-fixture-close-0001"
+        request = dict(market_id="market-a",side="yes",action="sell",venue="sim",
+                       dry_run=False,shares="1",idempotency_key=key)
+        receipt = dict(TRADE,trade_id="fixture-r09-receipt",dry_run=False,success=True,
+                       shares_sold=1,new_price=.6,fill_status="filled")
+        with tempfile.TemporaryDirectory() as tmp:
+            j=Journal(Path(tmp),"fixture",create=True)
+            sent=[]
+            def respond(req):
+                sent.append(req)
+                return httpx.Response(200,json=receipt)
+            adapter=SimOrders(journal=j,pin=PIN,api_key=KEY,
+                identity=lambda: self.f.payloads["/api/sdk/agents/me"],permit=Order.parse(request),
+                post=SimPost(transport=httpx.MockTransport(respond)),attest=lambda *_: "a"*64)
+            result=SimClose(self.f.portfolio,adapter).call(
+                position_ref=ref,venue="sim",dry_run=False,close_all=False,
+                idempotency_key=key,shares="1")
+            leg=result["legs"][0]
+            self.assertEqual((result["state"],result["reconciliation"]),("submitted","pending"))
+            self.assertEqual(j.operation_status(leg["leg_ref"])["status"],"AMBIGUOUS")
+            self.assertEqual(len(sent),1)
 
     def test_settlement_win_loss_void_and_no_double_or_inferred_credit(self):
         obs=SettlementObservation("scoped","fixture-1","yes","yes","2","0","100","102","2")
