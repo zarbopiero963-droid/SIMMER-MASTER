@@ -30,3 +30,26 @@ Quindi l'assenza del pin locale non spiega, normalmente, un SCOPE_DENIED emesso 
 2. **Letture**: progettare controllo di identità separato, con configurazione fidata; solo GET documentate/allowlistate, proiezione dati minima e namespace/filtri SIM verificati dove pertinenti. Classificare per rotta: keyless, autenticata neutrale e redatta, esplicitamente SIM oppure mista/non verificata. Per le ultime, mantenere il gate esistente finché schema, filtri e provenienza non sono provati; nessun fallback a venue reale. Esporre all'operatore cause fisse e senza dati riservati (configurazione locale, identità assente/non valida, mismatch, flag mancante/non valido/attivo). Non usare il codice generico per attribuire una causa provider.
 3. **SIM e LIVE**: lasciar invariati lato runtime i vincoli. Per la scrittura SIM mantenere la preflight stretta con pin verificato e booleano `false`, allowlist esplicita `venue=sim`, no fallback, idempotenza e conferma della risposta; qualsiasi eventuale futura variante richiede revisione dedicata. Per LIVE, OFF indipendentemente dal flag, dal piano o dal wallet. Nessun aggiornamento account, profilo, wallet o trading in questo riesame.
 4. **Gate certificazione**: test positivi e negativi su separazione read/SIM/LIVE, zero accessi trasversali o mutazioni, prove autentiche redatte e revisione indipendente dopo PR26. Non presentare fixture come prova provider; non chiudere la lacuna finché non è giustificata o risolta per ogni rotta pertinente.
+
+## Consolidamento: separazione limitata alla risposta di identità
+
+[`AgentMeResponse`](https://docs.simmer.markets/openapi.json#/components/schemas/AgentMeResponse)
+dichiara `agent_id` e un flag booleano; il flag attesta abilitazione al trading
+reale, non la validità della risposta di identità. Il sorgente SDK 0.27.3 usa
+questo flag nel controllo della disponibilità del wallet reale. Solo
+`sm_agent_status` (proiezione locale di GET `/api/sdk/agents/me`) usa la
+verifica di corrispondenza senza richiedere flag falso. Non emette il flag,
+indizi finanziari, quote, ID grezzi, saldo o informazioni sul livello del piano.
+Sono obbligatori chiave esplicita, pin, corrispondenza e flag del tipo provato.
+Non segue nessuna seconda chiamata e gli output MCP restano invariati.
+
+Briefing e gli altri accessi protetti conservano il requisito di account
+SIM-only. La scrittura SIM conserva il gate e tutti gli altri controlli.
+Nessuna nuova rotta, autorizzazione, spesa o accesso reale. Diagnostica fissa
+e senza valori: key, pin, identità malformata, identità diversa, flag mancante,
+flag non booleano, flag vero non autorizzato per SIM-only. Il test copre anche
+stringhe anomale e prova il mancato passaggio ad altre rotte.
+
+La causa autentica del precedente diniego Atlas rimane **UNVERIFIED**. Il
+miglioramento è validato offline; non prova la risposta dell'account reale,
+compatibilità completa del piano Pro, né abilita accessi a dati finanziari.
