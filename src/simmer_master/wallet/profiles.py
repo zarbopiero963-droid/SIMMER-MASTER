@@ -53,6 +53,12 @@ class ManagedSIMProfile:
         return "managed"
 
     @property
+    def offline_wallet_rpm_ceiling(self):
+        # Archived trade quotas are an upper bound for configured offline
+        # scheduling, never evidence of this account's runtime entitlement.
+        return {"free": 60, "pro": 180, "elite": 600}[self.plan_target]
+
+    @property
     def provider_entitlement(self):
         return "UNVERIFIED"
 
