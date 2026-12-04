@@ -13,13 +13,13 @@ import anyio
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from simmer_master.ops.replay_worker import ReplayWorker
+from simmer_master.ops.replay_worker import Job, ReplayWorker
 from simmer_master.ops.rollback import snapshot, restore
 
 ART = "1"*64
 NEXT = "2"*64
 PLAN = "3"*64
-JOBS = {"alpha":60,"beta":60}
+JOBS = {"alpha":Job(60,"pr14-synthetic-v1"),"beta":Job(60,"pr17-synthetic-v2")}
 BASE = Path(__file__).absolute().parents[2]
 
 
@@ -40,6 +40,8 @@ class WorkerTests(unittest.TestCase):
                 results = list(pool.map(lambda _: ReplayWorker(root).step(PLAN,JOBS,ART,180),range(12)))
             self.assertEqual(results.count("progress"),1)
             self.assertEqual(worker.status()["total"],2)
+            with worker.connect() as db:
+                self.assertEqual(db.execute("SELECT count(DISTINCT digest) FROM schedule").fetchone(),(2,))
             self.assertEqual(worker.step(PLAN,JOBS,ART,179),"clock-paused")
             self.assertTrue(ReplayWorker(root).status()["paused"])
             with self.assertRaises(ValueError):
@@ -146,7 +148,7 @@ class WorkerTests(unittest.TestCase):
             root = private(d,"local")
             worker = ReplayWorker(root,create=True)
             worker.resume(PLAN,ART)
-            code = ("from simmer_master.ops.replay_worker import ReplayWorker;"
+            code = ("from simmer_master.ops.replay_worker import Job, ReplayWorker;"
                     "import sys,os;"
                     "ctx=ReplayWorker(sys.argv[1]).connect(write=True);db=ctx.__enter__();"
                     "db.execute('PRAGMA cache_size=2');"

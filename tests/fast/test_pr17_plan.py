@@ -2,7 +2,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from simmer_master.ops.replay_worker import manifest
+from simmer_master.ops.replay_worker import Job, manifest
 
 
 class PlanTests(unittest.TestCase):
@@ -10,7 +10,7 @@ class PlanTests(unittest.TestCase):
         plan = Path("ops/replay.example.json")
         sha, jobs = manifest(plan)
         self.assertRegex(sha, r"^[0-9a-f]{64}$")
-        self.assertEqual(jobs, {"alpha":600,"beta":900})
+        self.assertEqual(jobs, {"alpha":Job(600,"pr14-synthetic-v1"),"beta":Job(900,"pr17-synthetic-v2")})
         good = plan.read_text(encoding="utf-8")
         for text in (good.replace("offline_replay","live"),
                      good.replace("beta","alpha"),

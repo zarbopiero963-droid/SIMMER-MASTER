@@ -5,7 +5,7 @@ import resource
 import tempfile
 import time
 
-from simmer_master.ops.replay_worker import ReplayWorker
+from simmer_master.ops.replay_worker import Job, ReplayWorker
 from simmer_master.ops.rollback import snapshot, restore
 
 
@@ -22,7 +22,7 @@ def main():
             sample = []
             for i in range(1050):
                 tick = time.perf_counter_ns()
-                source.step(plan,{"alpha":60,"beta":120},old,180+i)
+                source.step(plan,{"alpha":Job(60,"pr14-synthetic-v1"),"beta":Job(120,"pr17-synthetic-v2")},old,180+i)
                 elapsed = (time.perf_counter_ns()-tick)/1e6
                 if i >= 50:
                     sample.append(elapsed)

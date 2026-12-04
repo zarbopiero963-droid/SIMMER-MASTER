@@ -1,5 +1,7 @@
 """Isolated scheduler and journal for deterministic offline replay."""
 from contextlib import closing, contextmanager
+from dataclasses import dataclass
+from importlib.resources import files
 import hashlib
 import json
 import os
@@ -10,7 +12,7 @@ import stat
 from time import time
 
 from ..replay.backtest import replay
-from ..replay.tapes import load
+from ..replay.tapes import load, parse
 from ..rest_reads import ProviderError
 
 IDENT = re.compile(r"[a-z][a-z0-9_-]{0,31}\Z")
@@ -18,6 +20,23 @@ SHA = re.compile(r"[a-f0-9]{64}\Z")
 DB = "offline-replay.sqlite3"
 MAX_RECORDS = 50_000
 TOOL = "sm_automation_status"
+
+
+FIXTURES = frozenset({"pr14-synthetic-v1", "pr17-synthetic-v2"})
+
+
+@dataclass(frozen=True)
+class Job:
+    interval: int
+    dataset_ref: str
+
+
+def load_replay_fixture(ref):
+    if ref == "pr14-synthetic-v1":
+        return load(ref)
+    if ref == "pr17-synthetic-v2":
+        return parse(files("simmer_master.ops").joinpath("synthetic-v2.json").read_bytes())
+    raise ValueError("Invalid built-in fixture")
 
 
 def scalar(value, regex):
@@ -70,9 +89,9 @@ def manifest(path):
         job = scalar(row["job_id"], IDENT)
         interval = row["interval_sec"]
         if (job in jobs or type(interval) is not int or not 60 <= interval <= 86400
-                or row["dataset_ref"] != "pr14-synthetic-v1"):
+                or type(row["dataset_ref"]) is not str or row["dataset_ref"] not in FIXTURES):
             raise ValueError("Invalid interval, dataset or duplicate job ID")
-        jobs[job] = interval
+        jobs[job] = Job(interval,row["dataset_ref"])
     return hashlib.sha256(raw).hexdigest(), jobs
 
 
@@ -143,15 +162,17 @@ class ReplayWorker:
                 return "clock-paused"
             count = 0
             if not paused:
-                pending = [(job, now - now % interval) for job,interval in sorted(jobs.items())
-                           if db.execute("SELECT 1 FROM schedule WHERE job=? AND slot=?", (job,now-now%interval)).fetchone() is None]
+                pending = [(job, now - now % spec.interval, spec.dataset_ref) for job,spec in sorted(jobs.items())
+                           if db.execute("SELECT 1 FROM schedule WHERE job=? AND slot=?",
+                                         (job,now-now%spec.interval)).fetchone() is None]
                 if db.execute("SELECT count(*) FROM schedule").fetchone()[0] + len(pending) > MAX_RECORDS:
                     db.execute("UPDATE state SET paused=1,heartbeat=? WHERE id=1", (now,))
                     return "capacity-paused"
                 if pending:
-                    report = scalar(replay(load("pr14-synthetic-v1"))["report_sha256"], SHA)
+                    observed = {ref:scalar(replay(load_replay_fixture(ref))["report_sha256"], SHA)
+                                for ref in sorted({item[2] for item in pending})}
                     db.executemany("INSERT INTO schedule VALUES(?,?,?)",
-                                   [(job,slot,report) for job,slot in pending])
+                                   [(job,slot,observed[ref]) for job,slot,ref in pending])
                     count = len(pending)
             db.execute("UPDATE state SET heartbeat=?,watermark=? WHERE id=1", (now, watermark if paused else now))
             return "paused" if paused else "progress" if count else "idle"

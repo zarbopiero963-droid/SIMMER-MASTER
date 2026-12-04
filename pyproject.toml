@@ -22,3 +22,5 @@ simmer_master = ["pr02_tools.json", "pr04_tools.json", "pr05_tools.json", "pr06_
 "simmer_master.storage" = ["migrations/*.sql"]
 
 "simmer_master.replay" = ["synthetic-v1.json"]
+
+"simmer_master.ops" = ["synthetic-v2.json"]
