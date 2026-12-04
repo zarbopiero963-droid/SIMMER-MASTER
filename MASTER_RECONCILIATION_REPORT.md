@@ -68,3 +68,17 @@ lacuna di implementazione. Il numero delle PR residue resta non
 determinato. Due casi autentici (ChatGPT e SIM) non hanno precursori
 assegnati nel registro separato; nessuna delle prove software sostituisce
 la certificazione autentica.
+
+## Discovery verificata per profilo, separata dalla copertura
+
+[Tranche discovery](evidence/reconciliation-0010/discovery/README.md):
+otto profili osservati con un client MCP locale, quattro nomi nel profilo
+STDIO di default e quattro nel profilo HTTP loopback. L'unione contiene
+85/137 contratti canonici e un supplemento locale. Tutti i 52 nomi non
+osservati hanno una prima classificazione motivata della non esposizione:
+40 nel perimetro finanziario intenzionalmente negato e 12 altri casi
+(componenti interni, funzioni assenti o solo correlate). Non è un giudizio
+finale su implementazione, copertura e autenticità. Le 505 chiavi sono
+incrociabili con profili e test senza propagare il risultato del nome MCP
+a funzionalità REST/SDK. Restano 0/24 prove autentiche e nessuna nuova PR
+funzionale. LIVE OFF.
