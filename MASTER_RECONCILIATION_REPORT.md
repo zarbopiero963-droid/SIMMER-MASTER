@@ -154,3 +154,13 @@ test di schema, fixture o diniego a prova funzionale positiva.
 Annotate 12 famiglie iniziali di gap e 24 piani HARD_REAL, ancora
 NOT_RUN; mancano la chiusura del lato inventario, il riesame combinato
 piani/wallet/portabilità, il registro esaustivo e la sequenza finale.
+
+## Accettazione REST e prerequisiti per piano/wallet/host
+
+[Tranche accettazione](evidence/reconciliation-0010/acceptance-planning/README.md):
+88 operazioni REST riesaminate per asserzione e casi residui, vista draft
+505 chiavi, 17 riscontri di piani/infrastruttura, 8 ulteriori famiglie di
+lacune. Il verbo HTTP non garantisce assenza di effetti lato provider:
+l'audit richiede isolamento SIM dimostrato prima di chiamate account
+a briefing/context. Non è stato attivato alcun percorso e il numero
+delle PR resta da determinare.
