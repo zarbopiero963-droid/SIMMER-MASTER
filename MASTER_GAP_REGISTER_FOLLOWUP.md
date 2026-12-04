@@ -1,0 +1,17 @@
+# MASTER GAP REGISTER — seguito operativo R01–R11
+
+Addendum operativo al [registro master congelato](MASTER_GAP_REGISTER.csv) e al dossier SM-DEC-0010. Base della revisione: R11, `806c8b599c9e6bb28c77c8a2d2071affdf0a2967`. Fonte: revisione statica R01–R11 trasmessa dal proprietario. Il registro CSV e la sua mappatura storica non vengono riscritti. Le voci sotto rimangono **APERTE**: i proprietari indicati sono punti di verifica o consolidamento, non dichiarazioni di chiusura.
+
+| ID | Lacuna aperta e stato attuale | Registro / verifica | Criterio di chiusura |
+|---|---|---|---|
+| F01 | Parità REST/SDK/MCP: nove GET con equivalenza controllata; resto PARTIAL. | G-READ-SCOPE, G-TEST-ASSERTIONS, V32-A3; R19–R21 | Matrice per capacità applicabile, routing e schema confrontati ai tre livelli; certificare o documentare le incompatibilità con fonti. |
+| F02 | Journal ripristinato di sola ispezione; recovery operativo PARTIAL. | G-RECOVERY-H24, G-ORDER-SIM; R18–R20 | Nuovo contesto di esecuzione solo dopo riconciliazione verificata delle intenzioni precedenti, crash e restore senza reinvii o doppie scritture; nessuna rimozione della protezione R05. |
+| F03 | Capitale condiviso IMPLEMENTED_LOCAL, riciclo dopo cashout e settlement PARTIAL. | G-SHARED-LEDGER, G-CASHOUT, G-NATIVE-REDEMPTION; R15/R19–R21 | Crediti netti comprovati sbloccano il capitale una sola volta per agente e strategia, anche in concorrenza e dopo crash; riconciliazione con il wallet quando autorizzata. |
+| F04 | Ordini SIM FIXTURE_ONLY, trasporto autentico BLOCKED_AUTHORIZATION. | G-ORDER-SIM, V32-A6; R20/R21 | Perimetro SIM e accesso separatamente autorizzati, prove su ricevute, idempotenza e no LIVE; mantenere il blocco attuale fino all'evidenza. |
+| F05 | Batch e gestione eseguiti parziali FIXTURE_ONLY; parità provider da qualificare. | G-ORDER-BATCH; R19–R21 | Documentare supporto e atomicità per piano; riconciliare esiti per singola gamba con prove SIM autorizzate o registrare limite documentato. |
+| F06 | Cashout totale/parziale FIXTURE_ONLY. | G-CASHOUT; R19–R21 | A parità di proprietario, lato, quantità, ricevuta e saldo netto osservato, verificare sia chiusura totale sia parziale, senza overclose o retry ambiguo. |
+| F07 | Stop-loss e take-profit IMPLEMENTED_LOCAL, collegamento di uscita NON IMPLEMENTATO. | G-RISK-MONITOR, G-CASHOUT; R17/R19–R21 | Percorso integrato in isolamento e poi SIM autorizzato ove supportato; disarmo effettivo, nessuna uscita in assenza di perimetro o prova. |
+| F08 | Dutching e ricalcolo IMPLEMENTED_LOCAL, costi e fill autentici NON CERTIFICATI. | G-DUTCHING, G-ORDER-BATCH; R19–R21 | Dimostrare parità di commissioni, slippage, ricalcolo dopo eseguiti parziali e riconciliazione con evidenza applicabile; non promettere rendimento o atomicità. |
+| F09 | Integrazione dei moduli locali nel gateway e nei client PARTIAL. | G-MCP-REMOTE, V32-A3, V32-A4; R17/R19–R21 | Discovery, invocazione e schema verificati su ogni profilo applicabile, prove autentiche dei client distinti da prove locali; nessuna esposizione non autorizzata. |
+
+Non chiudere una voce sulla sola base di una fixture, una schermata, un titolo di PR o un test correlato. Se R21 non esaurisce le voci tecnicamente risolvibili, pianificare R22 e successive con test e criteri oggettivi, senza allentare i gate. Conservare le dieci suite HARD, i 24 HARD_REAL_MCP e i corpora storici. Nessuna nuova autorizzazione, spesa, deposito o LIVE.
