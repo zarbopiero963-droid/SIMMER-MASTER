@@ -226,3 +226,123 @@ Il semplice merge delle 26 PR non costituisce completamento funzionale. Risolver
 ### 8. Vincoli permanenti
 
 Nessuna riduzione della roadmap; sviluppo integrale autonomo delle 26 PR senza interruzioni ordinarie. Profilo iniziale Simmer Pro (19 USD/mese documentati) con wallet gestito predefinito; wallet privati e dedicati implementati ma inizialmente disabilitati. SIM predefinito, LIVE OFF, nessun denaro reale, nessun deposito, nessuna nuova spesa o upgrade, nessun caricamento di credenziali e nessuna promozione prima dei gate e delle autorizzazioni applicabili. Pubblicare decisione e stato operativo nella [MASTER ISSUE #2](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/2), con evidenze e commit verificabili.
+
+
+## SM-DEC-0008 · MCP remoto e integrazione ChatGPT
+
+**Stato: ACTIVE.** Decisione del proprietario del 4 dicembre 2026 (Europe/Rome), dalla conversazione privata ChatGPT sul progetto. Permanente fino a revoca esplicita; integra SM-DEC-0001, SM-DEC-0005 e SM-DEC-0007. Non autorizza in questo momento accesso a VPS/account, endpoint pubblici, nuovi segreti, upgrade, spese o transazioni reali.
+
+[Criteri di accettazione e casi HRM-01–HRM-24](roadmap/HARD_REAL_MCP.md). I 24 casi sono inizialmente tutti NOT_RUN. La PR26 apre il consolidamento; la certificazione non scatta dal solo merge.
+
+### 1. Obiettivo operativo
+
+SIMMER MASTER dovrà essere installabile sulla VPS Atlas/PrimeClaws e utilizzabile direttamente da ChatGPT tramite MCP remoto, senza necessità di interagire con la chat OpenClaw.
+
+Il software dovrà funzionare autonomamente H24 anche quando ChatGPT è chiuso.
+
+### 2. Compatibilità dei client
+
+Prevedere e verificare la compatibilità con:
+
+- ChatGPT.
+- OpenClaw.
+- Claude.
+- Codex.
+- Client MCP standard.
+- Applicazioni Python esterne.
+
+Verificare la documentazione ufficiale aggiornata, i piani richiesti e le limitazioni effettive di ciascun client.
+
+### 3. Infrastruttura MCP
+
+Implementare e completare:
+
+- MCP STDIO.
+- MCP Streamable HTTP remoto.
+- HTTPS e certificati TLS.
+- Autenticazione sicura compatibile con i client.
+- OAuth dove richiesto.
+- Autorizzazioni granulari per strumento.
+- Separazione READ, SIM e LIVE.
+- Revoca degli accessi.
+- Protezione delle credenziali.
+- Gestione delle connessioni concorrenti.
+- Rate limiting.
+- Logging e audit trail.
+- Persistenza e recovery automatico.
+- Avvio automatico dopo riavvio VPS.
+- Aggiornamento controllato da GitHub e rollback.
+
+Non esporre pubblicamente endpoint privi di autenticazione.
+
+### 4. HARD REAL TEST
+
+Aggiungere una suite permanente HARD_REAL_MCP, distinta dai test sintetici e dalle fixture.
+
+Collaudare realmente:
+
+1. Installazione del software su Atlas.
+2. Avvio del server MCP remoto.
+3. Connessione HTTPS da un client esterno.
+4. Autenticazione e autorizzazioni.
+5. Collegamento autentico da ChatGPT, se supportato dal piano disponibile.
+6. Collegamento autentico da OpenClaw.
+7. Discovery degli strumenti MCP.
+8. Invocazione effettiva degli strumenti autorizzati.
+9. Letture autentiche dal provider Simmer.
+10. Parità MCP, REST API e SDK Python.
+11. Operazioni SIM autentiche, previa autorizzazione specifica.
+12. Accessi concorrenti da client differenti.
+13. Prevenzione delle operazioni duplicate.
+14. Isolamento tra agenti e strategie.
+15. Interruzione improvvisa del processo.
+16. Riavvio e ripristino automatico.
+17. Revoca delle autorizzazioni durante una sessione.
+18. Disconnessione e riconnessione dei client.
+19. Funzionamento autonomo senza ChatGPT connesso.
+20. Collaudo continuativo H24 per almeno 24 ore.
+21. Aggiornamento software e rollback.
+22. Misurazione latenza p50, p95 e p99.
+23. Misurazione CPU, RAM e stabilità.
+24. Verifica dell'impossibilità di effettuare trading LIVE non autorizzato.
+
+### 5. Criteri di certificazione
+
+Ogni test deve riportare:
+
+- Commit SHA esatto.
+- Client e versione.
+- Ambiente di esecuzione.
+- Risultato atteso ed effettivo.
+- Evidenza verificabile.
+- Provenienza autentica o sintetica.
+- Latenza.
+- Stato PASS, FAIL, BLOCKED, NOT_SUPPORTED oppure NOT_RUN.
+
+Nessuna fixture può sostituire un HARD REAL TEST.
+
+Un collegamento MCP simulato non costituisce certificazione del collegamento autentico a ChatGPT.
+
+### 6. Portabilità
+
+Non rendere SIMMER MASTER dipendente esclusivamente da Atlas.
+
+Garantire la possibilità di installazione su Linux, Windows, Docker, VPS e infrastrutture cloud compatibili.
+
+Atlas rappresenta il primo ambiente operativo da collaudare.
+
+### 7. Sequenza operativa
+
+Prosegui autonomamente con PR23–PR26.
+
+Integra questo nuovo requisito nella successiva fase di consolidamento funzionale e nella certificazione finale.
+
+Non alterare la baseline storica congelata: aggiungi un'estensione tracciabile della roadmap e dei relativi criteri di accettazione.
+
+Non dichiarare SIMMER MASTER definitivamente certificato finché i test autentici applicabili non sono superati.
+
+Mantieni tutti i mandati precedenti, incluso SM-DEC-0007.
+
+Nessuna nuova spesa, nessun acquisto di abbonamenti, nessuna esposizione pubblica non autorizzata, nessuna operazione con denaro reale.
+
+LIVE OFF.
