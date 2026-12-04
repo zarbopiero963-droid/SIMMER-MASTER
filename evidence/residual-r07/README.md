@@ -1,0 +1,6 @@
+# R07 — Qualifica locale degli ordini SIM
+Baseline: 8d01df89a4c2271ab9a205e88ecc3f9216908d6f. Prerequisiti R03, R05, R06. Fonti archiviate: docs_acquired/Trade.md (amount per BUY, shares per SELL, dry_run, idempotency_key, limiti account), docs_acquired/FAQ.md (possibili effetti server-side). I limiti locali 0.000001–500 e sei decimali non sono un'attestazione di entitlement.
+- Accetta esclusivamente MockTransport sia nell'adattatore sia prima dell'identità/journal. Vale anche per dry-run; il CLI predefinito non abilita alcun invio.
+- Verifica lato client azione/lato, venue, unità e quantità. Risposta contraddittoria o eccessiva rimane ambigua, senza nuovo invio. La conferma locale richiede esecuzione integrale e prova separata; un BUY con costo inferiore al richiesto resta in attesa, non si interpreta la differenza come fee o rimborso. Il prezzo di mercato dopo il trade non è il prezzo d'esecuzione.
+- Regressioni: quattro combinazioni BUY/SELL × YES/NO, trasporto non ammesso, BUY incompleto, SELL oltre soglia/ricevute contraddittorie. I test già presenti coprono deadline, duplicati, un solo tentativo, riapertura journal e confine STDIO.
+- R21: SIM autentico BLOCKED_AUTHORIZATION; forma effettiva delle ricevute, round-trip e costi provider NOT_RUN. Nessuna chiamata Simmer, ordine autentico, esposizione, spesa o LIVE.
