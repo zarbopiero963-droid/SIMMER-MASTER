@@ -143,3 +143,14 @@ riferimento risolto. Nessuna prova del provider ottenuta tramite processi
 locali. Le condizioni di piano storiche non costituiscono attestazione
 dell'account o del wallet. Il registro finale delle lacune e la roadmap
 rimangono aperti.
+
+## Completamento del riesame delle associazioni mancanti sul lato MCP
+
+[Tranche prove MCP e piano](evidence/reconciliation-0010/closure-plan/README.md):
+75/75 contratti precedentemente senza associazione esaminati. Il registro
+supplementare contiene 32 associazioni a chiamate esatte in locale e
+18 prove esatte di non esposizione/diniego di registry. Non eleva
+test di schema, fixture o diniego a prova funzionale positiva.
+Annotate 12 famiglie iniziali di gap e 24 piani HARD_REAL, ancora
+NOT_RUN; mancano la chiusura del lato inventario, il riesame combinato
+piani/wallet/portabilità, il registro esaustivo e la sequenza finale.

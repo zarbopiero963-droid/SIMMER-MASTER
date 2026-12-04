@@ -1,0 +1,25 @@
+{
+  "atlas_findings": 8,
+  "audited_sha": "5f618579e6e2670e592dca27076f9e8cb75700db",
+  "authentic_case_plans": 24,
+  "authentic_pass": 0,
+  "candidate_gap_families": 12,
+  "new_exact_runtime_call_links": 32,
+  "remaining_pr_count": null,
+  "supplemental_canonical_keys": 75,
+  "test_dispositions": {
+    "EXACT_NON_DISCOVERY_AND_REGISTRY_DENIAL": 18,
+    "EXACT_RUNTIME_DISPATCH_LOOP": 20,
+    "EXACT_RUNTIME_LITERAL": 11,
+    "EXACT_RUNTIME_LITERAL_DENIAL": 1,
+    "GENERIC_SCHEMA_DENIAL_ONLY": 4,
+    "HANDLER_ONLY": 1,
+    "INTERNAL_GUARD_TEST": 1,
+    "INTERNAL_PROMOTION_TEST": 1,
+    "NO_EXACT_ASSERTION_FOUND": 2,
+    "PLATFORM_TRANSPORT_TEST": 3,
+    "RELATED_GUARDED_ADAPTER_ONLY": 1,
+    "SHARED_HANDLER_ONLY": 11,
+    "STATIC_ROUTE_EXCLUSION": 1
+  }
+}
