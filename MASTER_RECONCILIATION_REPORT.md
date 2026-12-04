@@ -94,3 +94,31 @@ altre osservazioni distinguono dinieghi, analoghi locali e assenza di una
 mappatura esatta. 223/223 chiavi SDK risolte nel sorgente fissato,
 non parità con il codice di progetto. I due riscontri non rendono chiuse
 311 voci della matrice funzionale. Test autentici sempre 0/24.
+
+## Divisione dei nomi MCP annunciati per comportamento del handler
+
+[Tranche handler MCP](evidence/reconciliation-0010/mcp-handlers/README.md):
+138 record, 86 nomi annunciati. Tra questi: 21 letture provider circoscritte,
+1 proiezione derivata, 17 risposte locali e 47 percorsi che negano
+l'operazione nel profilo CLI. Il report incrocia anche i 52 nomi assenti e
+i riferimenti ai test software; non dichiara parità o certificazione.
+Nessuna invocazione applicativa, 0/24 prove autentiche. Il numero definitivo
+di PR rimane indeterminato.
+
+## Prima riconciliazione delle dieci suite HARD
+
+I requisiti delle dieci suite sono confrontati con le fonti e gli script
+sullo SHA esaminato: [gap e criteri per suite](evidence/reconciliation-0010/mcp-handlers/HARD_SUITE_REVIEW.tsv).
+Il minimo numerico dei casi generativi è presente offline; sette suite
+hanno copertura parziale, non è stato trovato un harness fuzz separato
+e la parità provider autentica non è stata eseguita. La matrice dei
+collaudi mantiene separati i risultati software e gli esiti autentici.
+
+[Traccia delle 56 voci fuori da REST/SDK](evidence/reconciliation-0010/mcp-handlers/OTHER_INVENTORY_REVIEW.tsv):
+prima classificazione per ID con perimetro di codice e superficie,
+riferimento a evidenze o test correlati, lacuna e criterio. Il censimento
+ha ora una traccia su ogni chiave (88 REST, 223 SDK, 56 altre, 137
+canoniche, 1 supplemento), a profondità diversa. La presenza dei 223
+simboli nell'archivio SDK non dimostra l'integrazione nel progetto,
+la parità o l'adeguatezza dei test per ognuno. La riconciliazione funzionale
+rimane aperta; non dichiarare 505 obiettivi chiusi.
