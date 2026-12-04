@@ -187,3 +187,42 @@ Le autorizzazioni originali sono messaggi diretti del proprietario Piero Zarbo n
 ### SM-DEC-0006 · MASTER ISSUE come stato operativo corrente
 
 **ACTIVE.** Origine: «SIMMER MASTER — ALLINEAMENTO MASTER ISSUE», punti 1–12. La [MASTER ISSUE #2](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/2) espone in testa il mandato vigente, i collegamenti alla baseline V3.1 congelata e una checklist delle 26 schede con stato distinto per sviluppo, integrazione e certificazione. Aggiornare dopo ogni merge verificato; conservare i mandati superati come storico. Nessuna riduzione della roadmap, nessuna pausa e nessun cambio al profilo SM-DEC-0001.
+
+## SM-DEC-0007 · Implementazione basata sulla documentazione ufficiale
+
+- **Stato:** ACTIVE.
+- **Data e provenienza:** 4 dicembre 2026 (UTC+01:00), mandato diretto del proprietario Piero Zarbo nella conversazione di progetto ChatGPT, «SIMMER MASTER — MANDATO AGGIUNTIVO: IMPLEMENTAZIONE BASATA SULLA DOCUMENTAZIONE UFFICIALE».
+- **Validità:** permanente fino a revoca esplicita. Integra SM-DEC-0001, SM-DEC-0004, SM-DEC-0005 e SM-DEC-0006 senza cambiare la baseline V3.1 congelata.
+- **Perimetro:** tutte le 26 schede e il codice PR02–PR26; review retroattiva di tutte le PR integrate e correzioni prima della certificazione finale. GitHub resta l'unico archivio ufficiale del progetto: nessuna dipendenza da Google Drive, nessun trasferimento richiesto a Drive.
+
+### 1. Consultazione obbligatoria
+
+Prima di implementare **ogni funzionalità**, leggere integralmente la documentazione ufficiale pertinente già archiviata in SIMMER MASTER: documentazione Simmer, OpenAPI e REST API; documentazione e codice sorgente ufficiale SDK Python; documentazione e codice sorgente ufficiale MCP disponibile; wallet e autenticazione; piani Free, Pro ed Elite; esempi ufficiali di richieste e risposte; mercati, ordini, posizioni, rischio e settlement. La roadmap interna non sostituisce le fonti originali. Collegare per ogni capacità il riferimento puntuale alla copia archiviata e, quando disponibile, alla fonte ufficiale.
+
+### 2. Integrazione effettiva
+
+Per ogni funzionalità tecnicamente supportata da Simmer, implementare il collegamento effettivo, rispettando endpoint ufficiali, metodi HTTP, parametri obbligatori e facoltativi, schemi di richiesta e risposta, autenticazione e autorizzazioni, rate limit, errori, idempotenza, unità e precisione, compatibilità SIM/LIVE e wallet gestito Simmer. Le fixture sono prove sintetiche, non sostituti permanenti di integrazioni autentiche. L'esistenza dell'adattatore non implica che la capacità sia abilitata sull'account o abbia superato un collaudo autentico. Nessuna autorizzazione a eseguire operazioni finanziarie reali; conservare i blocchi di configurazione e runtime.
+
+### 3. Revisione retroattiva
+
+Riesaminare ogni PR integrata confrontando il codice effettivo con le fonti ufficiali: funzionalità solo fixture, endpoint scollegati, parametri mancanti, risposte statiche, placeholder, funzionalità parziali, blocchi di autorizzazione, divergenze REST/SDK/MCP e capacità documentate non implementate. Registrare ogni lacuna e la correzione pianificata prima della certificazione finale, distinguendo osservazioni verificabili da ipotesi o audit ancora da fare.
+
+### 4. Priorità funzionali
+
+BUY e SELL YES/NO, stake personalizzati, Correct Score, Dutching, cashout parziale e totale, stop-loss e take-profit, ordini singoli e multipli, batch, posizioni, WebSocket ed eventi, strategie personalizzate H24, multi-agent e multi-strategy, capitale condiviso e contabilità individuale, wallet gestito Simmer e compatibilità documentata con il profilo Pro da 19 USD/mese, senza assumere entitlement.
+
+### 5. Matrice di tracciabilità obbligatoria
+
+Per **tutte le 367 voci censite e tutti i 137 contratti MCP progettati**, registrare: fonte ufficiale e riferimento; endpoint o metodo SDK; file, funzione o classe responsabile; tool MCP se applicabile; stato di implementazione; compatibilità Free/Pro/Elite, SIM/LIVE e wallet; test sintetico, test autentico, evidenza verificabile e limitazioni. Rendere esplicita la corrispondenza tra voci e contratti senza sommare duplicati come capacità indipendenti. Usare **IMPLEMENTED_PROVIDER**, **IMPLEMENTED_LOCAL**, **FIXTURE_ONLY**, **PARTIAL**, **BLOCKED_AUTHORIZATION**, **BLOCKED_PLAN**, **BLOCKED_PROVIDER_CONTRACT**, **NOT_SUPPORTED**, **NOT_IMPLEMENTED**, **VERIFIED_AUTHENTIC**. Tenere separati stato del codice e verifica; nessun PASS generico. Non assegnare VERIFIED_AUTHENTIC senza la relativa prova sul commit appropriato.
+
+### 6. Documentazione insufficiente
+
+Se le fonti archiviate sono incomplete, ambigue o obsolete, consultare le fonti ufficiali Simmer aggiornate. Archiviare su GitHub le nuove fonti o i relativi riferimenti consentiti dalla licenza, con data, versione, URL e SHA-256; preservare gli originali. Non inventare endpoint, parametri, risposte o funzionalità. Registrare divergenze e limiti osservati senza dedurre il supporto effettivo del conto.
+
+### 7. Condizioni di completamento
+
+Il semplice merge delle 26 PR non costituisce completamento funzionale. Risolvere prima della certificazione finale tutte le lacune tecnicamente risolvibili: nessuna funzionalità supportata deve restare esclusivamente fixture o placeholder. Documentare le limitazioni effettive del provider con evidenze ufficiali. Il collaudo esterno finale rimane dopo PR26 e non va dichiarato superato da prove sintetiche.
+
+### 8. Vincoli permanenti
+
+Nessuna riduzione della roadmap; sviluppo integrale autonomo delle 26 PR senza interruzioni ordinarie. Profilo iniziale Simmer Pro (19 USD/mese documentati) con wallet gestito predefinito; wallet privati e dedicati implementati ma inizialmente disabilitati. SIM predefinito, LIVE OFF, nessun denaro reale, nessun deposito, nessuna nuova spesa o upgrade, nessun caricamento di credenziali e nessuna promozione prima dei gate e delle autorizzazioni applicabili. Pubblicare decisione e stato operativo nella [MASTER ISSUE #2](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/2), con evidenze e commit verificabili.
