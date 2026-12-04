@@ -173,3 +173,15 @@ con fixture; gli altri sono legami correlati. Per le 216 voci SDK-helper
 e non REST/SDK, 214 hanno riferimenti a file, non ancora asserzioni
 qualificate, e 2 non hanno un file individuato. La sequenza operativa
 residua non è determinata. Nessun test autentico effettuato.
+
+## Dossier di chiusura dell'audit e piano residuo
+
+La [chiusura sullo SHA esaminato](evidence/reconciliation-0010/dossier/README.md)
+riunisce **505/505 chiavi** e chiude le 216 relazioni d'asserzione finora
+ferme a riferimenti di file, senza dedurre parità da fixture. Il
+[registro](MASTER_GAP_REGISTER.csv) è assegnato a **21 PR pianificate**
+ordinate, comprendendo sviluppo, test, recovery, release candidate e
+certificazione. Le prove e i prerequisiti esterni non sono stati
+eseguiti: **0/24 autentici**, LIVE OFF. Nessuna modifica applicativa
+in questa revisione. Prima di aprire R01 consegnare al proprietario
+l'esito con lo SHA della PR documentale integrata e CI verificata.

@@ -1,37 +1,56 @@
-# MASTER · Roadmap definitiva residua
+# MASTER · Roadmap residua della baseline verificata
 
-**Stato: NON DETERMINATA.** SHA del perimetro iniziale:
-5f618579e6e2670e592dca27076f9e8cb75700db.
-Non si applica alcun tetto numerico. La precedente stima 8–12 non è una
-roadmap, né un criterio di completamento. Fino alla pubblicazione
-della [riconciliazione integrale](MASTER_RECONCILIATION_REPORT.md) e del
-rapporto al proprietario, consentiti solo il lavoro di audit e la relativa
-documentazione, non nuove PR funzionali.
+**21 PR pianificate (R01–R21), in sequenza.** Questo è il numero esatto
+del piano per il codice esaminato a `5f618579e6e2670e592dca27076f9e8cb75700db`,
+non un limite né un conteggio di PR già aperte. Nuove prove del provider
+possono cambiare l'applicabilità: registrare e riesaminare esplicitamente
+eventuali nuove lacune, senza abbassare il perimetro.
 
-La sequenza sarà ricavata da [gap](MASTER_GAP_REGISTER.csv),
-[copertura test](MASTER_TEST_COVERAGE.csv), [collaudi autentici](MASTER_CERTIFICATION_MATRIX.csv)
-e matrice operativa. Per ogni tranche futura si indicheranno dipendenze,
-capacità/contratti/moduli, gate, test/retest, evidenze, prerequisiti e
-autorizzazioni, comprese le PR esclusivamente dedicate a sicurezza,
-test, integrazione, recovery, infrastruttura e certificazione.
+Il [dossier](evidence/reconciliation-0010/dossier/README.md) collega
+505 chiavi e 28 voci del registro a un incaricato di lavoro primario;
+i 28 record comprendono anche rilievi storici già corretti/riclassificati.
+Ogni pacchetto contiene modulo, verifica, gate e dipendenze in
+[RESIDUAL_WORK.tsv](evidence/reconciliation-0010/dossier/RESIDUAL_WORK.tsv).
+Ordine sequenziale anche per pacchetti tecnicamente indipendenti.
+La numerazione R non è il numero assegnato da GitHub.
 
-## Vincoli di precedenza già evidenziati, senza numerare PR
+Prima della prima modifica applicativa, pubblicare il dossier con CI e
+consegnarlo al proprietario secondo SM-DEC-0010. Le approvazioni
+ordinarie tra PR non sono necessarie. Non si autorizzano alcun nuovo
+permesso, spesa, messa in produzione o operazione autentica in questa
+roadmap. LIVE OFF.
 
-- Isolamento dei possibili effetti provider e identità/scoping precedono
-  ogni lettura autenticata, così come i limiti di piano precedono ogni
-  prova su un account. La modalità LIVE o l'uso di denaro reale non sono
-  autorizzati.
-- Letture di mercato, regole evento, unità e fee documentate precedono
-  la verifica dei calcoli, delle anteprime e dei residui dopo eseguiti;
-  le azioni SIM eventualmente applicabili seguono un gate separato.
-- Prenotazione, idempotenza e riconciliazione precedono qualsiasi
-  prova SIM con effetti, cashout e lavorazione di batch.
-- Recupero locale e protezioni dei trasporti precedono installazione,
-  H24 e collaudo di client/host autorizzati; i collaudi autentici non
-  sostituiscono le dieci HARD offline.
-- Report indipendente e controllo di completezza vengono prima di
-  qualsiasi successiva richiesta di promozione. I 24 casi rimangono
-  NOT_RUN finché non soddisfano i propri prerequisiti.
+| PR | Dipendenze | Obiettivo |
+| --- | --- | --- |
+| R01 | - | Sicurezza, identità, scope e piani |
+| R02 | R01 | Parità SDK circoscritta |
+| R03 | R01, R02 | Catalogo, prezzi e Correct Score |
+| R04 | R03 | Import nativi e duplicazione |
+| R05 | R01 | Journal e idempotenza |
+| R06 | R01, R05 | Contabilità condivisa e multi-agent |
+| R07 | R03, R05, R06 | Ordini SIM circoscritti |
+| R08 | R07 | Ordini, batch e cancellazioni |
+| R09 | R05, R07 | Portafoglio, cashout e settlement |
+| R10 | R03, R08, R09 | Dutching, commissioni e ricalcolo |
+| R11 | R01, R06, R09 | Rischio e monitor |
+| R12 | R01, R05, R11 | Eventi, webhook e WebSocket |
+| R13 | R02, R03, R05 | Tape, replay, skill e ambiente esperimenti |
+| R14 | R01, R06 | Wallet, firme e autorizzazioni disabilitate |
+| R15 | R09, R14 | Redemption e riconciliazione |
+| R16 | R03, R08, R14 | Combo e adattatori venue |
+| R17 | R01, R02, R05 | MCP remoto e client |
+| R18 | R05, R12, R17 | Portabilità, recovery e rollback |
+| R19 | R04, R10, R11, R13, R15, R16, R18 | Dieci suite HARD e copertura |
+| R20 | R19 | Gate e candidato immutabile |
+| R21 | R20 | Evidenze autentiche e audit indipendente |
 
-Queste sono dipendenze di sicurezza e di prova, **non** una sequenza
-definitiva di implementazioni o una suddivisione in PR.
+### Criterio di completamento
+
+Il collegamento a una PR è responsabilità di implementazione o verifica,
+non obbligo di duplicare un helper SDK o attivare una funzione non
+autorizzata. Denominatori, prove negative e limitazioni del provider
+rimangono tracciati. È obbligatorio mantenere separate simulazioni,
+prove software, prova matematica indipendente, autorizzazioni e attività
+autentica. Un esito NOT_RUN, BLOCKED o NOT_SUPPORTED non è PASS.
+R21 prepara il registro e raccoglie i riscontri autorizzati; non anticipa
+un'autorizzazione, non rimuove gate, non rilascia in produzione.
