@@ -1,0 +1,8 @@
+client,version,transport,verified_call,local_status,external_certification
+MCP Python SDK,1.29.0,Streamable HTTP,sm_get_health (fixture),PASS_LOCAL,DEFERRED
+MCP Python SDK,1.29.0,STDIO,sm_backtest_report (fixture),PASS_LOCAL,DEFERRED
+ChatGPT,unverified,remote Streamable HTTP,none,BLOCKED_NO_PUBLIC_AUTHORIZED_DEPLOYMENT,DEFERRED
+Codex,unverified,Streamable HTTP or STDIO,none,NOT_RUN,DEFERRED
+Claude,unverified,Streamable HTTP or STDIO,none,NOT_RUN,DEFERRED
+OpenClaw,unverified,Streamable HTTP or STDIO,none,NOT_RUN,DEFERRED
+Hermes,unverified,Streamable HTTP or STDIO,none,NOT_RUN,DEFERRED

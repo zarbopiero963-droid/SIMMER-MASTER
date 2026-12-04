@@ -9,7 +9,9 @@ from .registry import canonical
 URI = "simmer-master://gateway/manifest"
 
 
-def register(server, registry):
+def register(server, registry, *, transport):
+    if transport not in {"stdio", "streamable-http"}:
+        raise ValueError("Invalid MCP manifest transport")
     @server.list_resources()
     async def list_resources():
         return [types.Resource(uri=AnyUrl(URI), name="gateway-manifest", mimeType="application/json",
@@ -23,4 +25,4 @@ def register(server, registry):
     async def read_resource(uri):
         if str(uri) != URI:
             raise McpError(types.ErrorData(code=-32002, message="Resource not found"))
-        return [ReadResourceContents(content=canonical(registry.metadata()), mime_type="application/json")]
+        return [ReadResourceContents(content=canonical({**registry.metadata(), "transport": transport}), mime_type="application/json")]

@@ -1,0 +1,183 @@
+"""Loopback-only MCP Streamable HTTP, JSON response mode, no server-side sessions."""
+import argparse
+from contextlib import asynccontextmanager
+import os
+from pathlib import Path
+
+import anyio
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.applications import Starlette
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+import uvicorn
+
+from .oauth import LocalGrant, OAuthGrant, SCOPE, bearer
+from ..financial_policy import require_sim_process
+from ..mcp_stdio import EvidenceStore, build_server
+from ..rest_reads import HttpResponse, ProviderError, SimmerRestReads
+
+HOST = "127.0.0.1"
+PATH = "/mcp"
+WELL_KNOWN = "/.well-known/oauth-protected-resource/mcp"
+MAX_BODY = 65_536
+VERSIONS = {b"2025-03-26", b"2025-06-18", b"2025-11-25"}
+
+
+def _fixture(method, url, headers, timeout):
+    if method == "GET" and url == "https://api.simmer.markets/api/sdk/health":
+        return HttpResponse(200, {"content-type": "application/json"}, b'{"ok":true}')
+    raise ProviderError("BLOCKED_AUTHORIZATION", "Only the isolated local health fixture is available")
+
+
+def application(*, port: int, grant, reads=None, evidence=None):
+    if type(port) is not int or not 1 <= port <= 65535 or type(grant) not in (LocalGrant, OAuthGrant):
+        raise ValueError("The loopback port and an explicit resource verifier are required")
+    host = f"{HOST}:{port}"
+    origin = "http://" + host
+    resource = origin + PATH
+    metadata = origin + WELL_KNOWN if type(grant) is OAuthGrant else None
+    if metadata and grant.resource != resource:
+        raise ValueError("Token audience must exactly match this MCP resource")
+    reads = SimmerRestReads(transport=_fixture) if reads is None else reads
+    if type(reads) is not SimmerRestReads:
+        raise ValueError("A scoped SIM read transport is required")
+    manager = StreamableHTTPSessionManager(
+        build_server(reads, evidence=evidence, gateway_transport="streamable-http"), json_response=True, stateless=True,
+        max_request_body_size=MAX_BODY, security_settings=TransportSecuritySettings(
+            allowed_hosts=[host], allowed_origins=[origin]),
+    )
+    limiter = anyio.CapacityLimiter(8)
+
+    @asynccontextmanager
+    async def lifespan(app):
+        async with manager.run():
+            yield
+
+    async def discovery(request):
+        return JSONResponse({"resource": resource, "authorization_servers": [grant.issuer],
+                             "scopes_supported": [SCOPE], "bearer_methods_supported": ["header"]},
+                            headers={"Cache-Control": "no-store"})
+
+    routes = [Route(WELL_KNOWN, discovery, methods=["GET"])] if metadata else []
+    metadata_app = Starlette(routes=routes, lifespan=lifespan)
+
+    async def app(scope, receive, send):
+        if scope["type"] != "http":
+            await metadata_app(scope, receive, send)
+            return
+        path, method = scope.get("path"), scope["method"]
+        pairs = scope.get("headers", [])
+        get = lambda key: [v for k, v in pairs if k == key]
+        peer = scope.get("client")
+        checked = (peer and peer[0] == HOST and scope.get("scheme") == "http"
+                   and get(b"host") == [host.encode()]
+                   and get(b"origin") in ([], [origin.encode()]))
+        if not checked:
+            await Response(status_code=403)(scope, receive, send)
+            return
+        if scope.get("query_string") or get(b"cookie"):
+            await Response(status_code=400)(scope, receive, send)
+            return
+        if metadata and path == WELL_KNOWN:
+            await metadata_app(scope, receive, send)
+            return
+        if path != PATH or scope.get("raw_path", b"/mcp") != b"/mcp":
+            await Response(status_code=404)(scope, receive, send)
+            return
+        try:
+            limiter.acquire_nowait()
+        except anyio.WouldBlock:
+            await Response(status_code=429, headers={"Retry-After": "1"})(scope, receive, send)
+            return
+        try:
+            auth = get(b"authorization")
+            token = bearer(auth[0]) if len(auth) == 1 else None
+            status = await grant.verify(token) if token is not None else 401
+            shared = {"Cache-Control": "no-store"}
+            if status != 200:
+                challenge = 'Bearer realm="simmer-master"'
+                if metadata:
+                    challenge += f', resource_metadata="{metadata}"'
+                if status == 403:
+                    challenge += f', error="insufficient_scope", scope="{SCOPE}"'
+                await Response(status_code=status, headers={**shared, "WWW-Authenticate": challenge})(scope, receive, send)
+                return
+            versions = get(b"mcp-protocol-version")
+            if get(b"mcp-session-id") or (versions and (len(versions) != 1 or versions[0] not in VERSIONS)):
+                await Response(status_code=400, headers=shared)(scope, receive, send)
+                return
+            if method != "POST":
+                await Response(status_code=405, headers={**shared, "Allow": "POST"})(scope, receive, send)
+                return
+            body = bytearray()
+            with anyio.move_on_after(5) as deadline:
+                while True:
+                    frame = await receive()
+                    if frame["type"] != "http.request":
+                        return
+                    part = frame.get("body", b"")
+                    if len(body) + len(part) > MAX_BODY:
+                        await Response(status_code=413, headers=shared)(scope, receive, send)
+                        return
+                    body.extend(part)
+                    if not frame.get("more_body", False):
+                        break
+            if deadline.cancel_called:
+                await Response(status_code=408, headers=shared)(scope, receive, send)
+                return
+            delivered = False
+
+            async def replay_body():
+                nonlocal delivered
+                if delivered:
+                    return await receive()
+                delivered = True
+                return {"type": "http.request", "body": bytes(body), "more_body": False}
+
+            # The bearer authenticates this resource only. It never enters MCP,
+            # tool calls or the server's independently provisioned SIM adapter.
+            clean = dict(scope, headers=[(k, v) for k, v in pairs
+                                         if k not in {b"authorization", b"proxy-authorization"}])
+
+            async def no_store(msg):
+                if msg["type"] == "http.response.start":
+                    headers = [(k, v) for k, v in msg.get("headers", []) if k != b"cache-control"]
+                    msg = dict(msg, headers=[*headers, (b"cache-control", b"no-store")])
+                await send(msg)
+
+            await manager.handle_request(clean, replay_body, no_store)
+        finally:
+            limiter.release()
+
+    return app
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--build-sha")
+    parser.add_argument("--evidence-dir", type=Path)
+    parser.add_argument("--enable-simmer-reads", action="store_true",
+                        help="Separately authorized read-only provider integration")
+    args = parser.parse_args()
+    try:
+        require_sim_process(os.environ)
+        grant = LocalGrant(os.environ.get("SIMMER_MASTER_HTTP_TOKEN_SHA256", ""),
+                           int(os.environ.get("SIMMER_MASTER_HTTP_EXPIRES_AT", "0")))
+        reads = evidence = None
+        if args.enable_simmer_reads:
+            if args.evidence_dir is None or args.build_sha is None:
+                raise ValueError("Provider evidence directory and build SHA are required")
+            evidence = EvidenceStore(args.evidence_dir, args.build_sha)
+            reads = SimmerRestReads(api_key=os.environ.get("SIMMER_MASTER_READ_API_KEY") or None,
+                                    authorised_sim_agent_id=os.environ.get("SIMMER_MASTER_READ_AGENT_ID") or None)
+        app = application(port=args.port, grant=grant, reads=reads, evidence=evidence)
+    except (ValueError, OSError):
+        parser.error("HTTP configuration rejected; verify loopback port, grant and read-only evidence")
+    uvicorn.run(app, host=HOST, port=args.port, proxy_headers=False, access_log=False,
+                server_header=False, timeout_keep_alive=5, limit_concurrency=20)
+
+
+if __name__ == "__main__":
+    main()

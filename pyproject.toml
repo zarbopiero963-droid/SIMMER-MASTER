@@ -7,10 +7,11 @@ name = "simmer-master"
 version = "0.2.0"
 description = "SIMMER MASTER scoped MCP gateway and local SIM fixtures"
 requires-python = ">=3.11"
-dependencies = ["mcp==1.29.0", "jsonschema==4.26.0", "httpx==0.28.1"]
+dependencies = ["mcp==1.29.0", "jsonschema==4.26.0", "httpx==0.28.1", "starlette==1.6.0", "uvicorn==0.52.1"]
 
 [project.scripts]
 simmer-master-mcp = "simmer_master.mcp_stdio:main"
+simmer-master-http = "simmer_master.mcp.http:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
