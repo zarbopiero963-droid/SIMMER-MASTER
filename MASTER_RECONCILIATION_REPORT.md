@@ -45,16 +45,26 @@ dichiarazioni statiche corrispondono agli ID distinti del job; 283 esecuzioni,
 tree. È una riconciliazione di scoperta ed esecuzione, non di copertura
 semantica: le righe restano da accertare per qualità, scope e provenance.
 
-## Copertura semantica: prime sei tranche sorgente
+## Copertura semantica: 258 dichiarazioni riesaminate
 
 [Audit dei test e incrocio](evidence/reconciliation-0010/semantic/README.md):
-258 dichiarazioni indicizzate al sorgente; **209/258** riesaminate
-semanticamente, 49 ancora aperte. Incrocio esplicito, non certificante, per
-28 voci d’inventario, 58 contratti canonici e 1 supplemento. Tutti i 505
+258 dichiarazioni indicizzate al sorgente; **258/258** riesaminate
+semanticamente, nessuna dichiarazione ancora aperta. Incrocio esplicito, non certificante, per
+28 voci d’inventario, 62 contratti canonici e 1 supplemento. Tutti i 505
 obiettivi rimangono nella coda e nessun collegamento sintetico conclude la
 review di per sé. Nessun cambio al numero delle PR residue, ancora non
 determinato.
 
-La terza tranche collega test software preliminari a 18/24 casi
+Le tranche collegano test software preliminari a 22/24 casi
 HARD_REAL_MCP nel CSV separato generato. Ciò non modifica i casi autentici:
 24/24 restano NOT_RUN, senza qualificazione remota o esecuzione Simmer.
+
+**Questa conclusione riguarda il riesame delle 258 dichiarazioni, non
+l'audit integrale SM-DEC-0010.** Il crosswalk individua prove parziali per
+91/505 chiavi; le altre 414 non hanno un collegamento assegnato in
+questo passaggio. Per ognuna va distinto test mancante, helper/componente
+interno, restrizione intenzionale, evidenza indiretta ed eventuale
+lacuna di implementazione. Il numero delle PR residue resta non
+determinato. Due casi autentici (ChatGPT e SIM) non hanno precursori
+assegnati nel registro separato; nessuna delle prove software sostituisce
+la certificazione autentica.

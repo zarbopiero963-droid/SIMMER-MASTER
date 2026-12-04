@@ -3,15 +3,15 @@
   "authentic": 0,
   "canonical": 137,
   "hard_real_total": 24,
-  "hard_real_with_software_precursors": 18,
+  "hard_real_with_software_precursors": 22,
   "inventory": 367,
   "linked_keys": {
-    "CANONICAL_MCP": 58,
+    "CANONICAL_MCP": 62,
     "INVENTORY": 28,
     "OPERATIONAL_SUPPLEMENT": 1
   },
   "methods_indexed": 258,
-  "reviewed_synthetic": 209,
+  "reviewed_synthetic": 258,
   "supplements": 1,
-  "tests_to_review": 49
+  "tests_to_review": 0
 }
