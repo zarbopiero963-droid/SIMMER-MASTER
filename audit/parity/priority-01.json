@@ -506,7 +506,7 @@
   {
     "authentic_test": "BLOCKED_PROVIDER_CONTRACT",
     "elite": "no local plan entitlement",
-    "evidence": "evidence/parity-priority/README.md",
+    "evidence": "evidence/maximin-mcp/README.md",
     "free": "no local plan entitlement",
     "implementation_status": "FIXTURE_ONLY",
     "keys": [
@@ -519,16 +519,16 @@
         "sm_sim_dutch_order"
       ]
     ],
-    "limitation": "Offline exact-cent allocation; price/fees synthetic, no coupled order or genuine venue quote.",
+    "limitation": "Opt-in maximin fixture MCP with explicit synthetic fee and no provider orders; legacy default preserved.",
     "live": "OFF",
-    "next_action": "Resolve the stated scope/contract/authorization gap before promotion",
+    "next_action": "Qualify economic assumptions and provider parity without inferring cost or fill",
     "official_sha256": "d04ce697fffa614bdd91c1f009876d3a2a86a2e856a595ed0efbcfb89c4581a7",
     "official_snapshot": "docs_acquired/Trade.md",
     "pro": "no local plan entitlement",
-    "sim": "local/synthetic only",
+    "sim": "isolated fixture dry-run; no provider call",
     "source_file": "src/simmer_master/execution/dutching.py",
     "symbol": "ScorePreview.preview",
-    "synthetic_test": "tests/pr08_dutch_test.py",
+    "synthetic_test": "tests/hard/test_dutching_maximin_mcp.py",
     "wallet": "synthetic journal only"
   },
   {

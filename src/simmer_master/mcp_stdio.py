@@ -357,6 +357,7 @@ def main():
     parser.add_argument("--journal-scope")
     parser.add_argument("--sim-order-fixture", action="store_true")
     parser.add_argument("--correct-score-fixture", action="store_true")
+    parser.add_argument("--dutching-maximin-fixture", action="store_true")
     parser.add_argument("--orders-fixture", action="store_true")
     parser.add_argument("--event-feed-dir", type=Path)
     parser.add_argument("--sim-fleet-fixture-dir", type=Path)
@@ -376,6 +377,8 @@ def main():
         parser.error(str(exc))
     if (args.journal_dir is None) != (args.journal_scope is None):
         parser.error("--journal-dir and --journal-scope must be specified together")
+    if args.dutching_maximin_fixture and not args.correct_score_fixture:
+        parser.error("--dutching-maximin-fixture requires --correct-score-fixture")
     if args.correct_score_fixture and (args.journal_dir is None or args.journal_scope != "score-fixture"):
         parser.error("--correct-score-fixture requires an isolated score-fixture journal")
     if args.orders_fixture and (args.journal_dir is None or args.journal_scope != "orders-fixture"):
@@ -391,7 +394,7 @@ def main():
         if not replay_enabled or folder.is_symlink() or not folder.is_dir() or folder.stat().st_mode & 0o077:
             parser.error("Replay requires explicit opt-in and an existing private dataset directory")
     journal = Journal(args.journal_dir, args.journal_scope) if args.journal_dir else None
-    score_preview = ScorePreview(fixture_book(),journal) if args.correct_score_fixture else None
+    score_preview = ScorePreview(fixture_book(),journal,maximin_fixture=args.dutching_maximin_fixture) if args.correct_score_fixture else None
     order_book = FixtureOrders(journal) if args.orders_fixture else None
     evidence = EvidenceStore(args.evidence_dir, args.build_sha)
     event_feed = None

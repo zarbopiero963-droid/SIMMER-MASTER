@@ -21,6 +21,54 @@
     "provenance": "local_journal",
     "schema_pair_sha256": "246320ee11a2e6c2716997c6e532ea7102fc74abcd1936d049e00d07ad8f0118"
   },
+  "sm_sim_dutch_order": {
+    "canonical_input": {
+      "additionalProperties": false,
+      "properties": {
+        "budget_sim": {
+          "maxLength": 100,
+          "pattern": "^(?:[1-9][0-9]*(?:\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*)$",
+          "type": "string"
+        },
+        "dry_run": {
+          "type": "boolean"
+        },
+        "idempotency_key": {
+          "maxLength": 255,
+          "minLength": 1,
+          "type": "string"
+        },
+        "market_ids": {
+          "items": {
+            "maxLength": 255,
+            "minLength": 1,
+            "type": "string"
+          },
+          "maxItems": 20,
+          "minItems": 2,
+          "type": "array",
+          "uniqueItems": true
+        },
+        "venue": {
+          "const": "sim",
+          "type": "string"
+        }
+      },
+      "required": [
+        "market_ids",
+        "budget_sim",
+        "venue",
+        "dry_run",
+        "idempotency_key"
+      ],
+      "type": "object"
+    },
+    "kind": "baseline_runtime_override",
+    "pack": "src/simmer_master/pr08_tools.json",
+    "profile": "stdio_score_fixture_opt_in",
+    "provenance": "local_fixture",
+    "schema_pair_sha256": "b35be9602885d8e65e9d10236bb33db0b22fdd6a3268b83040b16ff525c9ac7b"
+  },
   "sm_sim_fleet_accounting": {
     "canonical_input": {
       "additionalProperties": false,
