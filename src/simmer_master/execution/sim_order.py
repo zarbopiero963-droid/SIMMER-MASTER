@@ -1,4 +1,4 @@
-"""Exact Simmer SIM request adapter; not configured for live use by the gateway."""
+"""Exact Simmer SIM request model, with offline-only dispatch qualification."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -12,7 +12,7 @@ import anyio
 import httpx
 
 from ..policy import PROVIDER_ORIGIN
-from ..rest_reads import HttpResponse, ProviderError, SimmerRestReads, _MAX_BODY, _json_object, _status_error
+from ..rest_reads import HttpResponse, ProviderError, _MAX_BODY, _json_object, _status_error
 from ..storage.journal import JournalDenied
 from .sim_preview import _positive_quantity
 
@@ -85,15 +85,21 @@ class Order:
 class SimPost:
     """Fixed HTTPS endpoint, bounded response, no redirects or ambient credentials.
 
-    'transport' is a test seam; no caller-provided base URL, endpoint, or verb.
+    Until the authentic SIM gate is cleared, only an exact MockTransport is
+    accepted. Dry-run is not assumed to be safe on the provider.
     """
     def __init__(self, *, timeout=10, transport=None):
         if type(timeout) not in (int,float) or not 0 < timeout <= 20:
             raise ValueError("Invalid SIM order timeout")
         self.timeout, self.transport = timeout, transport
 
+    def require_offline(self):
+        if type(self.transport) is not httpx.MockTransport:
+            deny("BLOCKED_AUTHORIZATION")
+
     def send(self, order, key):
-        if type(order) is not Order or not re.fullmatch(r"[A-Za-z0-9._~+/-]{1,512}", key):
+        self.require_offline()
+        if type(order) is not Order or type(key) is not str or not re.fullmatch(r"[A-Za-z0-9._~+/-]{1,512}", key):
             deny("BLOCKED_AUTHORIZATION")
         quantity = {"amount" if order.action == "buy" else "shares": order.quantity}
         if order != Order.parse(dict(market_id=order.market, side=order.side, action=order.action,
@@ -102,6 +108,7 @@ class SimPost:
         return anyio.run(self._post, order.wire(), key)
 
     async def _post(self, wire, key):
+        self.require_offline()
         try:
             with anyio.fail_after(self.timeout):
                 async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
@@ -154,15 +161,20 @@ def project(response, request):
             or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", trade_id)):
         deny("BLOCKED_PROVIDER_CONTRACT")
     field = "shares_bought" if request.action == "buy" else "shares_sold"
-    quantity = _number(row.get(field), min_value=Decimal("0.000000000000000001"))
+    opposite = "shares_sold" if request.action == "buy" else "shares_bought"
+    if opposite in row and _number(row[opposite]) != "0":
+        deny("BLOCKED_PROVIDER_CONTRACT")
+    quantity = _number(row.get(field), min_value=Decimal("0.000000000000000001"),
+                       max_value=Decimal(request.quantity) if request.action == "sell" else Decimal(1_000_000))
     # Do not call post-trade market price an execution price.
     _number(row.get("new_price"), max_value=Decimal(1))
     full = row.get("fill_status") == "filled"
     if request.action == "sell":
         full = full and Decimal(quantity) == Decimal(request.quantity)
     else:
-        spend = Decimal(_number(row.get("cost"), max_value=Decimal(request.quantity)))
-        full = full and spend > 0
+        spend = Decimal(_number(row.get("cost"), min_value=Decimal("0.000000000000000001"),
+                                max_value=Decimal(request.quantity)))
+        full = full and spend == Decimal(request.quantity)
     return trade_id, quantity if full else None, None
 
 
@@ -182,16 +194,13 @@ class SimOrders:
                 and type(self.api_key) is str and re.fullmatch(r"[A-Za-z0-9._~+/-]{1,512}", self.api_key)
                 and type(self.post) is SimPost and request == self.permit):
             deny("BLOCKED_AUTHORIZATION")
-        if self.post.transport is None:
-            # Use the same credential for read proof and POST. An injected
-            # identity callback can only qualify the mock-transport lane.
-            SimmerRestReads(api_key=self.api_key, authorised_sim_agent_id=self.pin)._verify_sim_identity()
-        else:
-            account = self.identity()
-            if (type(account) is not dict or type(account.get("agent_id")) is not str
-                    or not hmac.compare_digest(account["agent_id"].encode(), self.pin.encode())
-                    or account.get("real_trading_enabled") is not False):
-                deny("SCOPE_DENIED")
+        self.post.require_offline()
+        account = self.identity()
+        if (type(account) is not dict or type(account.get("agent_id")) is not str
+                or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", account["agent_id"])
+                or not hmac.compare_digest(account["agent_id"], self.pin)
+                or account.get("real_trading_enabled") is not False):
+            deny("SCOPE_DENIED")
         if request.dry_run:
             response = self.post.send(request, self.api_key)
             project(response, request)

@@ -77,6 +77,7 @@ class SimOrderTests(unittest.TestCase):
         sell = {**BASE,"action":"sell","side":"no","shares":"2.500001"}
         del sell["amount"]
         ack = {**RECEIPT,"action":"sell","side":"no","shares_sold":2.500001}
+        del ack["shares_bought"]
         result = self.make(sell,reply=ack,attest=lambda *_:"b"*64).call(**sell)
         payload = json.loads(self.calls[0].content,parse_float=Decimal)
         self.assertNotIn("amount",payload)
@@ -136,6 +137,68 @@ class SimOrderTests(unittest.TestCase):
             outcomes = list(pool.map(execute,range(16)))
         self.assertEqual(sum(r is not None for r in outcomes),1)
         self.assertEqual(len(self.calls),1)
+
+    def test_residual_r07_blocks_unqualified_transport_before_identity_or_journal(self):
+        for dry_run in (False, True):
+            req = {**BASE, "dry_run": dry_run}
+            for transport in (None, httpx.AsyncHTTPTransport()):
+                with self.subTest(dry_run=dry_run, transport=transport):
+                    post = SimPost(transport=transport)
+                    adapter = SimOrders(journal=self.journal, pin="fixture-agent", api_key="fixture-pr06",
+                                        identity=lambda: self.fail("unexpected identity access"),
+                                        permit=Order.parse(req), post=post)
+                    for fn in (lambda: adapter.call(**req),
+                               lambda: post.send(Order.parse(req), "fixture-pr06")):
+                        with self.assertRaises(ProviderError) as err:
+                            fn()
+                        self.assertEqual(err.exception.code, "BLOCKED_AUTHORIZATION")
+        with self.journal.connect(write=False) as con:
+            self.assertEqual(con.execute("select count(*) from operations").fetchone()[0], 0)
+
+    def test_residual_r07_all_sim_actions_and_sides_keep_wire_units(self):
+        for idx, (action, side, qty) in enumerate((
+            ("buy", "yes", "0.000001"), ("buy", "no", "500"),
+            ("sell", "yes", "500"), ("sell", "no", "0.000001"),
+        )):
+            with self.subTest(action=action, side=side):
+                units = "amount" if action == "buy" else "shares"
+                req = {k: v for k, v in BASE.items() if k != "amount"}
+                req.update(action=action, side=side, idempotency_key=f"fixture-r07-matrix-{idx}")
+                req[units] = qty
+                ack = {k: v for k, v in RECEIPT.items() if k not in ("shares_bought", "cost")}
+                ack.update(action=action, side=side)
+                if action == "buy":
+                    ack.update(shares_bought=1, cost=float(qty))
+                else:
+                    ack.update(shares_sold=float(qty))
+                result = self.make(req, reply=ack, attest=lambda *_: "b"*64).call(**req)
+                body = json.loads(self.calls[-1].content, parse_float=Decimal)
+                self.assertEqual((body["action"], body["side"], body["venue"]), (action, side, "sim"))
+                self.assertEqual(Decimal(body[units]), Decimal(qty))
+                self.assertNotIn("shares" if action == "buy" else "amount", body)
+                self.assertEqual(result["state"], "filled")
+
+    def test_residual_r07_partial_buy_never_promoted_by_callback(self):
+        req = {**BASE}
+        ack = {**RECEIPT, "cost": 1.04}
+        result = self.make(req, reply=ack, attest=lambda *_: "b"*64).call(**req)
+        leg = result["legs"][0]
+        self.assertEqual((result["state"], result["reconciliation"]), ("submitted", "pending"))
+        self.assertIsNone(leg["filled_shares"])
+        self.assertEqual(self.journal.operation_status(leg["leg_ref"])["status"], "AMBIGUOUS")
+
+    def test_residual_r07_overfill_and_cross_side_receipts_are_ambiguous(self):
+        for idx, mismatch in enumerate(({"shares_sold": 3}, {"shares_bought": 1, "shares_sold": 1})):
+            req = {**BASE, "action": "sell", "shares": "2", "idempotency_key": f"fixture-r07-overfill-{idx}"}
+            del req["amount"]
+            ack = {k: v for k, v in RECEIPT.items() if k != "shares_bought"}
+            ack.update(action="sell", **mismatch)
+            adapter = self.make(req, reply=ack, attest=lambda *_: self.fail("invalid receipt reached observer"))
+            with self.assertRaises(AmbiguousOrder):
+                adapter.call(**req)
+            with self.assertRaises(AmbiguousOrder):
+                adapter.call(**req)
+            self.assertEqual(len(self.calls), idx+1)
 
     def test_stdio_fixture_tool_and_real_venue_denial(self):
         root = Path(__file__).resolve().parents[1]
