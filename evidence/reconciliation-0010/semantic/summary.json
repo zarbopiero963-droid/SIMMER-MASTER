@@ -2,14 +2,16 @@
   "audit_sha": "5f618579e6e2670e592dca27076f9e8cb75700db",
   "authentic": 0,
   "canonical": 137,
+  "hard_real_total": 24,
+  "hard_real_with_software_precursors": 18,
   "inventory": 367,
   "linked_keys": {
-    "CANONICAL_MCP": 17,
-    "INVENTORY": 17,
+    "CANONICAL_MCP": 18,
+    "INVENTORY": 18,
     "OPERATIONAL_SUPPLEMENT": 1
   },
   "methods_indexed": 258,
-  "reviewed_synthetic": 77,
+  "reviewed_synthetic": 116,
   "supplements": 1,
-  "tests_to_review": 181
+  "tests_to_review": 142
 }
