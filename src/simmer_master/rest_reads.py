@@ -18,7 +18,7 @@ from urllib.parse import parse_qsl, urlsplit
 import anyio
 import httpx
 
-from .policy import PROVIDER_ORIGIN, PolicyViolation, budget_key, provider_url, require_read
+from .policy import PROVIDER_ORIGIN, PolicyViolation, budget_key, provider_url, require_effect_free_read, require_read
 
 _MAX_BODY = 1024 * 1024
 _SIM_CURRENCIES = frozenset({"SIM", "$SIM"})
@@ -59,6 +59,7 @@ def _provider_https(
 ) -> HttpResponse:
     """TLS to the fixed provider; optional explicit CONNECT for keyless health only."""
     target = urlsplit(url)
+    require_effect_free_read(target.path)
     route = require_read(method, target.path, {}, catalog=catalog, portfolio=portfolio, risk=risk, events=events, skills=skills)
     if skills and target.path=="/api/sdk/skills":
         try:
@@ -89,7 +90,7 @@ def _provider_https(
     if f"{target.scheme}://{target.netloc}" != PROVIDER_ORIGIN or target.fragment:
         raise PolicyViolation("Provider origin denied.")
     # Query construction and validation take place before this transport is called.
-    if not route.authenticated and "Authorization" in headers:
+    if not route.authenticated and any(k.lower() in {"authorization", "cookie"} for k in headers):
         raise PolicyViolation("Authorization on public route denied.")
     proxy = urlsplit(public_health_proxy) if public_health_proxy and target.path == "/api/sdk/health" else None
     if proxy and (target.query or any(k.lower() in {"authorization", "cookie"} for k in headers)):
@@ -131,6 +132,11 @@ def _status_error(response: HttpResponse) -> ProviderError:
     if status in {401, 403}:
         return ProviderError(
             "BLOCKED_AUTHORIZATION", "Provider denied the read; check scope and entitlement.",
+            status=status,
+        )
+    if status == 402:
+        return ProviderError(
+            "BLOCKED_PROVIDER_CONTRACT", "Payment-required reads have no authorized fallback.",
             status=status,
         )
     if status == 429:
@@ -270,13 +276,14 @@ class SimmerRestReads:
         self.risk_enabled = risk_enabled is True
         self.events_enabled = events_enabled is True
         self.skills_enabled = skills_enabled is True
+        self._fixture_mode = transport is not None
         self._transport = _provider_https if transport is None else transport
         self._requests = defaultdict(deque)
         self._lock = threading.Lock()
 
     @property
     def fixture_mode(self) -> bool:
-        return self._transport is not _provider_https
+        return self._fixture_mode
 
     def _budget(self, path: str, per_minute: int | None) -> None:
         if per_minute is None:
@@ -293,6 +300,22 @@ class SimmerRestReads:
                 )
             recent.append(now)
 
+    def _require_scoped_read_config(self) -> None:
+        if self._api_key is None or self._sim_pin is None:
+            raise ProviderError(
+                "BLOCKED_AUTHORIZATION", "A scoped key and a SIM account pin are required.",
+            )
+
+    def _require_effect_free_read(self, path: str) -> None:
+        if not self.fixture_mode:
+            try:
+                require_effect_free_read(path)
+            except PolicyViolation:
+                raise ProviderError(
+                    "BLOCKED_PROVIDER_CONTRACT",
+                    "Provider-side financial effects cannot be ruled out.",
+                ) from None
+
     def _get(self, path: str, query: dict[str, str] | None = None) -> HttpResponse:
         query = {} if query is None else query
         try:
@@ -302,10 +325,9 @@ class SimmerRestReads:
             raise ProviderError("POLICY_DENIED", "Read outside the PR02 allowlist.") from None
         headers = {"Accept": "application/json", "User-Agent": "SIMMER-MASTER/PR02"}
         if route.authenticated:
-            if self._api_key is None or self._sim_pin is None:
-                raise ProviderError(
-                    "BLOCKED_AUTHORIZATION", "A scoped key and a SIM account pin are required.",
-                )
+            self._require_scoped_read_config()
+        self._require_effect_free_read(path)
+        if route.authenticated:
             headers["Authorization"] = "Bearer " + self._api_key
         self._budget(budget_key(path, catalog=self.catalog_enabled, portfolio=self.portfolio_enabled, risk=self.risk_enabled, events=self.events_enabled, skills=self.skills_enabled), route.requests_per_minute)
         try:
@@ -380,13 +402,20 @@ class SimmerRestReads:
             "tier": "unknown", "quota_evidence_ref": None,
         }
 
+    def _require_briefing_scope(self) -> None:
+        # Fence before even fetching identity: a false trading flag does not
+        # attest to the absence of real managed-wallet positions or side effects.
+        self._require_scoped_read_config()
+        self._require_effect_free_read("/api/sdk/briefing")
+        self._verify_sim_identity()
+
     def briefing(self, *, since: str | None = None) -> dict:
         if since is not None:
             try:
                 _timestamp(since)
             except ValueError:
                 raise ProviderError("VALIDATION_ERROR", "Invalid briefing timestamp.") from None
-        self._verify_sim_identity()
+        self._require_briefing_scope()
         payload = _json_object(self._get(
             "/api/sdk/briefing", {"since": since} if since is not None else {},
         ))

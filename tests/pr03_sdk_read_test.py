@@ -146,6 +146,17 @@ class InstalledSdkParity(unittest.TestCase):
         self.assertEqual((error.exception.code, error.exception.retry_after_ms), ("RATE_LIMITED", 9000))
         self.assertEqual(len(self.calls), 2)
 
+    def test_provider_effect_boundary_applies_to_pinned_sdk(self):
+        from simmer_master.rest_reads import ProviderError
+        with patch("simmer_master.rest_reads._provider_https") as outbound:
+            reads = SimmerRestReads("fixture-pr03", authorised_sim_agent_id="test-agent")
+            guard = self.guard(SDIST, reads)
+            for call in (guard.briefing, lambda: guard._dispatch("GET", "/api/sdk/briefing", {}, {})):
+                with self.assertRaises(ProviderError) as error:
+                    call()
+                self.assertEqual(error.exception.code, "BLOCKED_PROVIDER_CONTRACT")
+            outbound.assert_not_called()
+
     def test_no_provider_request_when_identity_not_authorized(self):
         from simmer_master.rest_reads import ProviderError
         with self.assertRaises(ProviderError) as error:

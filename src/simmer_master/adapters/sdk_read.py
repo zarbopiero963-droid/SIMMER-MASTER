@@ -287,7 +287,7 @@ class GuardedSdkBriefing:
                 _timestamp(since)
             except ValueError:
                 raise ProviderError("VALIDATION_ERROR", "Invalid briefing timestamp.") from None
-        self._reads._verify_sim_identity()
+        self._reads._require_briefing_scope()
         return _briefing_projection(self.__client.get_briefing(
             since=since, process_risk_alerts=False, skill_versions={},
         ))
