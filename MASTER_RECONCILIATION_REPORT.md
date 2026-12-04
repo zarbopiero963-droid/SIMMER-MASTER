@@ -132,3 +132,14 @@ otto rilievi Atlas con limiti e criteri puntuali; A3, A4, A6 e A8
 rimangono aperti. Resta da chiudere il giudizio combinato su ogni chiave
 (con particolare attenzione ai test e ai piani/wallet), alle lacune e
 alla sequenza delle PR di risoluzione. NOT_RUN non è un PASS.
+
+## Vista operativa unica per la riconciliazione delle prove
+
+[Vista 505 chiavi](evidence/reconciliation-0010/master-view/README.md):
+incrocio ad ID esatto tra le quattro tracce di inventario, il ledger MCP e
+la revisione degli assert. 91 associazioni software esplicite parziali,
+207 candidati non ancora verificati a livello di asserzione e 207 senza
+riferimento risolto. Nessuna prova del provider ottenuta tramite processi
+locali. Le condizioni di piano storiche non costituiscono attestazione
+dell'account o del wallet. Il registro finale delle lacune e la roadmap
+rimangono aperti.
