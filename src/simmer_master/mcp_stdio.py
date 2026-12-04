@@ -18,6 +18,7 @@ from .mcp.stdio import enabled, serve
 from .catalog import CATALOG_DISPATCH, CatalogReads
 from .rest_reads import ProviderError, SimmerRestReads
 from .storage.journal import Journal, OP
+from .ops.replay_worker import ReplayWorker, TOOL as AUTOMATION_TOOL
 from .portfolio import PORTFOLIO_DISPATCH, PortfolioReads
 from .risk.reads import RISK_DISPATCH, RiskReads
 from .events.alerts import AlertReads, EVENT_DISPATCH, LOCAL_EVENTS
@@ -115,7 +116,7 @@ def local_status(journal, operation_id):
 
 def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders=None, sim_fixture=False,
                  portfolio=None, sim_close=None, score_preview=None, fixture_orders=None, risk=None, events=None, agents=None, replay=None,
-                 gateway_transport="stdio"):
+                 gateway_transport="stdio", automation=None):
     authentic = isinstance(reads, SimmerRestReads) and not reads.fixture_mode
     if authentic and evidence is None:
         raise ValueError("Authentic reads require a locally resolvable evidence store")
@@ -179,6 +180,11 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
             raise ValueError("Exact replay tools required")
         raw += pack("pr14")
         dispatch.update(REPLAY_DISPATCH)
+    if automation is not None:
+        if type(automation) is not ReplayWorker or gateway_transport != "stdio":
+            raise ValueError("Offline replay status requires the isolated STDIO owner lane")
+        raw += pack("pr17")
+        dispatch[AUTOMATION_TOOL] = "projection"
     effects = {}
     if sim_fixture:
         effects[SIM_TOOL] = (True, False, False)  # pure preview
@@ -283,7 +289,8 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                 # credentials, or upstream body (including through SDK errors).
                 handler = (catalog if name in CATALOG_DISPATCH else portfolio if name in PORTFOLIO_DISPATCH
                            else risk if name in RISK_DISPATCH else events if name in EVENT_DISPATCH
-                           else agents if name in AGENT_DISPATCH else replay if name in REPLAY_DISPATCH else reads)
+                           else agents if name in AGENT_DISPATCH else replay if name in REPLAY_DISPATCH
+                           else automation if name == AUTOMATION_TOOL else reads)
                 is_local = name == STATUS_TOOL
                 data = await anyio.to_thread.run_sync(
                     lambda: local_status(journal, **arguments) if is_local
@@ -308,14 +315,16 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                     result["warnings"] = ["Offline data and virtual fills only; not a forecast or provider outcome."]
                 if name in LOCAL_EVENTS:
                     result["warnings"] = ["Local evidence only; not a provider delivery or trade fill."]
-                if is_local or name == "sm_events_replay" or (name in LOCAL_REPLAY and name != "sm_capabilities"):
+                if name == AUTOMATION_TOOL:
+                    result["warnings"] = ["Offline replay state only. No provider activity or attestation."]
+                if is_local or name in {"sm_events_replay", AUTOMATION_TOOL} or (name in LOCAL_REPLAY and name != "sm_capabilities"):
                     # This digest identifies the local projection, not a provider receipt.
                     result.update(source="project", provenance="derived",
                                   evidence_ref="sha256:" + hashlib.sha256(canonical(data).encode()).hexdigest())
                 # Validate the safe projection before writing provider evidence.
                 if not registry.accepts(name, "outputSchema", result):
                     result = error("SCHEMA_MISMATCH")
-                elif authentic and not is_local and name not in LOCAL_EVENTS and name != LOCAL_AGENT_TOOL and name not in LOCAL_REPLAY:
+                elif authentic and not is_local and name != AUTOMATION_TOOL and name not in LOCAL_EVENTS and name != LOCAL_AGENT_TOOL and name not in LOCAL_REPLAY:
                     result["evidence_ref"] = evidence.record(name, request_id, data, complete)
                     result["source"] = "project" if name == "sm_positions_expiring" else "simmer_rest"
                     result["provenance"] = "derived" if name == "sm_positions_expiring" else "provider"
@@ -352,6 +361,7 @@ def main():
     parser.add_argument("--event-feed-dir", type=Path)
     parser.add_argument("--sim-fleet-fixture-dir", type=Path)
     parser.add_argument("--replay-dir", type=Path)
+    parser.add_argument("--offline-status-dir", type=Path)
     args = parser.parse_args()
     try:
         require_sim_process(os.environ)
@@ -415,7 +425,8 @@ def main():
                                   events=AlertReads(reads,event_feed) if events_enabled else None,
                                   agents=AgentViews(fleet_file) if agents_enabled else None,
                                   replay=ReplayTools(reads,args.replay_dir) if replay_enabled else None,
-                                  score_preview=score_preview,fixture_orders=order_book))
+                                  score_preview=score_preview,fixture_orders=order_book,
+                                  automation=ReplayWorker(args.offline_status_dir) if args.offline_status_dir else None))
     finally:
         close = getattr(reads, "close", None)
         if close:

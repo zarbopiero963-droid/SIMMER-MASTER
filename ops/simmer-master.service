@@ -1,0 +1,29 @@
+[Unit]
+Description=SIMMER MASTER offline replay (no provider network)
+StartLimitIntervalSec=120
+StartLimitBurst=3
+
+[Service]
+Type=notify
+NotifyAccess=main
+User=simmer-offline
+Group=simmer-offline
+StateDirectory=simmer-master-offline
+StateDirectoryMode=0700
+EnvironmentFile=/etc/simmer-master-offline/release.env
+ExecStart=/opt/simmer-master-offline/current/venv/bin/python -m simmer_master.ops.cli --state-dir /var/lib/simmer-master-offline run --manifest /etc/simmer-master-offline/replay.json --artifact-sha256 ${SIMMER_OFFLINE_ARTIFACT_SHA256}
+WatchdogSec=30s
+Restart=on-failure
+RestartSec=5s
+TimeoutStopSec=15s
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

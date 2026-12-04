@@ -12,12 +12,13 @@ dependencies = ["mcp==1.29.0", "jsonschema==4.26.0", "httpx==0.28.1", "starlette
 [project.scripts]
 simmer-master-mcp = "simmer_master.mcp_stdio:main"
 simmer-master-http = "simmer_master.mcp.http:main"
+simmer-master-offline = "simmer_master.ops.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
 
 [tool.setuptools.package-data]
-simmer_master = ["pr02_tools.json", "pr04_tools.json", "pr05_tools.json", "pr06_tools.json", "pr07_tools.json", "pr08_tools.json", "pr09_tools.json", "pr10_tools.json", "pr11_tools.json", "pr12_tools.json", "financial-deny-v1.json", "pr14_tools.json"]
+simmer_master = ["pr02_tools.json", "pr04_tools.json", "pr05_tools.json", "pr06_tools.json", "pr07_tools.json", "pr08_tools.json", "pr09_tools.json", "pr10_tools.json", "pr11_tools.json", "pr12_tools.json", "financial-deny-v1.json", "pr14_tools.json", "pr17_tools.json"]
 "simmer_master.storage" = ["migrations/*.sql"]
 
 "simmer_master.replay" = ["synthetic-v1.json"]
