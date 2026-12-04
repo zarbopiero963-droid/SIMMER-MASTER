@@ -1,0 +1,6 @@
+# Conservazione PR documentali #1 e #10
+
+- **[PR #1](https://github.com/zarbopiero963-droid/SIMMER-MASTER/pull/1).** La [baseline V3.1 congelata](https://github.com/zarbopiero963-droid/SIMMER-MASTER/tree/8e0078ab90310c6bcb4ac3f9d722b2bad818f95b) è già antenata di `develop/simmer-v31`. Dal commit documentale `b3eb8605cb35cfd8c5d15f4fabe340cd3cb68e85` sono stati recuperati soltanto registro, ricognizione SM-DEC-0007 e addenda a roadmap/governance. I primi due file sono copie esatte. Il ramo documentale storico resta disponibile al suo SHA originale.
+- **[PR #10](https://github.com/zarbopiero963-droid/SIMMER-MASTER/pull/10).** Il solo file aggiunto originariamente è la rettifica di Atlas. Il testo in [questa copia storica](ATLAS_RETTIFICA_PR02_PR08_STORICO.md) mantiene le evidenze dichiarate ed evita di duplicare l’identificativo di conto. Il ramo originale e la discussione restano conservati. Il bundle esterno citato nel rapporto non è stato verificato, e le affermazioni di Atlas non cambiano la certificazione del progetto.
+
+Nessun codice storico, workflow o file di baseline congelata viene sostituito. Le decisioni operative prevalgono sulle proposte archiviate. Il conteggio delle PR software non cambia.

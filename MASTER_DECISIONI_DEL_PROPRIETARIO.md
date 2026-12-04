@@ -1,0 +1,228 @@
+# MASTER DECISIONI DEL PROPRIETARIO
+
+## SM-DEC-0001 · Simmer Pro e wallet gestito
+
+- **Stato:** ACTIVE fino a esplicita revoca del proprietario.
+- **Data e provenienza:** 3 dicembre 2026, istruzione diretta di Piero Zarbo nella conversazione di progetto ChatGPT (UTC+01:00).
+- **Baseline immutata:** [Roadmap V3.1 congelata](https://github.com/zarbopiero963-droid/SIMMER-MASTER/blob/8e0078ab90310c6bcb4ac3f9d722b2bad818f95b/MASTER_ROADMAP.md). Questa decisione è un addendum, non riscrive il commit congelato né rimuove capacità.
+- **PR interessate:** PR01–PR26; verifiche trasversali Free/Pro/Elite. In particolare PR05–PR10 (idempotenza, ordini, portafoglio, esposizione), PR12 (multi-agent/strategia), PR13 (confine wallet e riscatto reale), PR15–PR18 (gateway, collaudo e operatività), PR19–PR26 (wallet, firma, P&L, settlement, venue e gate finanziari).
+- **Tracciabilità:** [MASTER ISSUE #2](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/2) · [Roadmap](MASTER_ROADMAP.md) · [Governance](roadmap/GOVERNANCE.md) · [Matrice piani](PLAN_REQUIREMENTS_MATRIX.csv) · [Schede esecutive](roadmap/pr_specs).
+
+### Testo della decisione autorizzata
+
+> SIMMER MASTER — CONFIGURAZIONE OPERATIVA INIZIALE
+>
+> Mantieni integralmente lo sviluppo delle 26 PR previste dalla roadmap V3.1, senza eliminare alcuna funzionalità.
+>
+> La configurazione operativa iniziale deve essere compatibile con il piano Simmer Pro da 19 USD/mese.
+>
+> Wallet
+>
+> - Utilizzare come configurazione predefinita il wallet gestito direttamente da Simmer.
+> - Consentire a più agenti e strategie di utilizzare il wallet Simmer condiviso, nei limiti supportati dal provider.
+> - Separare contabilmente operazioni, esposizione, rischio e risultati di ciascun agente.
+> - Gestire il capitale condiviso evitando sovrapposizioni, doppie allocazioni e conflitti tra agenti.
+> - Implementare integralmente le funzionalità wallet delle PR19–PR26, mantenendo disabilitate quelle relative ai wallet privati e ai wallet dedicati per singolo agente.
+> - Rendere queste funzionalità attivabili successivamente tramite configurazione e autorizzazione esplicita, senza riscrivere il software.
+>
+> Compatibilità operativa
+>
+> Verificare tutte le funzionalità rispetto ai piani Free, Pro ed Elite, indicando chiaramente quelle disponibili con il piano Pro.
+>
+> Il software deve supportare SIM e LIVE con il wallet gestito Simmer, senza richiedere obbligatoriamente wallet esterni o dedicati.
+>
+> La modalità LIVE deve rimanere disabilitata fino alla certificazione finale e alla mia esplicita autorizzazione.
+>
+> Non acquistare abbonamenti, non effettuare depositi e non utilizzare denaro reale durante lo sviluppo.
+>
+> Prosegui autonomamente fino alla PR26, senza interrompere il lavoro per questo mandato integrativo.
+>
+> SIMMER MASTER — MASTER DECISIONE DEL PROPRIETARIO
+>
+> Configurazione operativa iniziale: Simmer Pro e wallet gestito
+>
+> Registra integralmente questa decisione nel documento ufficiale MASTER DECISIONI DEL PROPRIETARIO su GitHub, nella MASTER ISSUE e nei riferimenti pertinenti della roadmap V3.1.
+>
+> Questa decisione è permanente e vincolante fino a mia esplicita revoca.
+>
+> 1. Sviluppo integrale
+>
+> - Confermo lo sviluppo completo di tutte le 26 PR.
+> - Nessuna funzionalità deve essere eliminata, ridotta o rinviata a una futura roadmap.
+> - Le PR19–PR26 devono essere sviluppate integralmente.
+>
+> 2. Configurazione operativa predefinita
+>
+> La prima versione operativa di SIMMER MASTER deve utilizzare:
+>
+> - Piano Simmer Pro da 19 USD/mese.
+> - Wallet gestito direttamente da Simmer.
+> - Modalità SIM.
+> - Modalità LIVE, attivabile esclusivamente dopo certificazione e mia autorizzazione.
+> - Più agenti e strategie sul wallet gestito Simmer, nei limiti effettivamente supportati dal provider.
+>
+> 3. Funzionalità inizialmente disabilitate
+>
+> Devono essere implementate, collaudate dove possibile in sicurezza, ma disabilitate per impostazione predefinita:
+>
+> - Wallet privati.
+> - Wallet esterni.
+> - Wallet dedicati per ogni agente.
+> - Gestione autonoma delle chiavi private.
+> - Firma autonoma tramite wallet esterni.
+> - Funzionalità che richiedono obbligatoriamente il piano Elite.
+>
+> La futura attivazione deve essere possibile tramite configurazione e autorizzazione esplicita, senza modifiche strutturali al software.
+>
+> 4. Gestione del capitale condiviso
+>
+> Implementare:
+>
+> - Contabilità separata per agente e strategia.
+> - Budget personalizzati.
+> - Limiti di esposizione individuali e globali.
+> - Profitto e perdita per agente.
+> - Prenotazione del capitale disponibile.
+> - Prevenzione della doppia allocazione.
+> - Gestione della concorrenza tra agenti.
+> - Riconciliazione centralizzata del wallet Simmer.
+>
+> La separazione contabile interna non deve essere presentata come separazione effettiva dei fondi in wallet indipendenti.
+>
+> 5. Compatibilità Simmer Pro
+>
+> Verificare e documentare per ogni funzionalità:
+>
+> - Disponibilità Free, Pro ed Elite.
+> - Compatibilità SIM e LIVE.
+> - Compatibilità con wallet gestito Simmer.
+> - Eventuali limitazioni API.
+> - Rate limit.
+> - Numero di agenti consentiti.
+> - Limiti operativi e finanziari.
+> - Eventuali dipendenze da wallet esterni o dedicati.
+>
+> L'obiettivo è ottenere la massima operatività possibile con il solo piano Pro da 19 USD/mese, senza promettere funzionalità non supportate dal provider.
+>
+> 6. Vincoli permanenti
+>
+> - Nessun acquisto automatico di abbonamenti.
+> - Nessun deposito automatico.
+> - Nessun trading reale durante lo sviluppo.
+> - LIVE disabilitato fino alla certificazione finale e alla mia esplicita autorizzazione.
+> - Nessuna nuova spesa.
+> - Nessuna riduzione della roadmap.
+> - Nessuna interruzione dello sviluppo autonomo.
+>
+> 7. Registrazione ufficiale
+>
+> Assegna a questa decisione un identificativo univoco nel registro MASTER DECISIONI DEL PROPRIETARIO.
+>
+> Registra:
+>
+> - Testo integrale della decisione.
+> - Data e provenienza dell'autorizzazione.
+> - Stato ACTIVE.
+> - PR interessate.
+> - Requisiti di implementazione.
+> - Criteri di collaudo.
+> - Riferimenti incrociati alla roadmap V3.1.
+>
+> Pubblica il commit su GitHub e comunicami il link permanente e lo SHA.
+>
+> Verifica la conformità delle PR già integrate e correggi eventuali incompatibilità nelle successive PR, senza perdere il lavoro completato.
+>
+> Continua autonomamente fino alla PR26, senza attendere ulteriori conferme ordinarie.
+>
+> Questa decisione integra la roadmap V3.1 e prevale sulle precedenti disposizioni incompatibili relative alla configurazione operativa iniziale, senza revocare i vincoli di sicurezza. Appena trascrivi dimmelo ed continua con il lavoro in autonomia
+
+### Requisiti attuativi e collaudo
+
+| Area | Requisito e prova |
+| --- | --- |
+| Profilo iniziale | Pro + wallet gestito come default di progetto; SIM predefinito. Il profilo Pro non è un acquisto né prova di entitlement. Nessuna dipendenza obbligatoria da wallet esterni. |
+| Piano e modalità | Per ciascuna capacità registrare Free/Pro/Elite, SIM/LIVE, gestito/esterno/dedicato, costo, quota, agenti, limiti e sorgente datata. Verificare entitlement osservati senza dedurli da un 403; classificare quanto non accertato. |
+| Capitale | Una fonte centrale per saldo, prenotazioni ed esposizione; attribuzione per coppia agente/strategia e riconciliazione con ricevute del wallet condiviso. Test con richieste concorrenti sullo stesso saldo: zero doppie allocazioni, zero sforamenti individuali o globali, somma delle partizioni riconciliata con il totale. |
+| Recovery | In caso di timeout o esito ambiguo, mantenere la riserva finché l'esito non è riconciliato; riavvio e retry non duplicano riserve, P&L o movimenti. Testare chiusure parziali, rilasci e riconciliazione separata SIM/LIVE. |
+| Wallet e autorizzazione | PR19–PR26 integre. Privati/esterni/dedicati, chiavi/firma autonoma e sole capacità Elite: implementazione e prove sicure, default OFF, con attivazione separata lato server e verifica di autorizzazione ed entitlement. L'assenza del piano non è una ragione per omettere il codice o simulare un PASS. |
+| LIVE | Supporto progettato per wallet gestito dove confermato dal provider; default OFF e fail-closed. Testare il rifiuto senza attestazione della certificazione finale e senza autorizzazione esplicita del proprietario, anche in caso di override client, configurazione incompleta o cambio account. Nessuna prova con denaro reale durante lo sviluppo. |
+| Evidenze | Collaudi software ordinari sul ramo di sviluppo. SIM autentico/OPENCLAW e audit fine ciclo non equivalgono a fixture. Nessun acquisto, pagamento per superare una quota, deposito o distribuzione in produzione. |
+
+**Riferimenti provider:** [FAQ Simmer](https://docs.simmer.markets/faq) e [API overview](https://docs.simmer.markets/api/overview). La FAQ documenta Pro a 19 USD/mese con 10 agenti e cita wallet per agente nel livello Elite; non prova portata e permessi effettivi del wallet gestito per uno specifico account/venue. Separazione contabile interna ≠ segregazione dei fondi. Non trasferire al profilo iniziale dati, quote o capacità di una venue non verificata.
+
+### Verifica di compatibilità iniziale delle PR già integrate
+
+Verifica documentale e statica sul [ramo di sviluppo a PR08](https://github.com/zarbopiero963-droid/SIMMER-MASTER/tree/f2409df43247651882333a31856d48571b29b5d4); non è un collaudo con un account Pro.
+
+| PR | Riscontro | Azione prevista |
+| --- | --- | --- |
+| PR01–PR04 | Baseline e integrazioni di lettura non richiedono wallet esterni; non provano quota, permessi o capacità di un account Pro. | Conservare i controlli; aggiungere l'evidenza distinta per piano e modalità lungo le PR pertinenti e nel collaudo finale. |
+| PR05 | Il journal separa scope e idempotenza, ma **non** prenota un saldo centrale tra agenti. Uno scope locale non è un wallet separato. | Riutilizzare il journal; introdurre un ledger comune con riserva transazionale e concorrenza verificata in PR10/12/19–22. |
+| PR06 | Il percorso ordini è SIM-only e la rete di scrittura non è attivabile via CLI. Il permesso corrente di un singolo intento non è un gestore multi-agent. | Preservare il limite durante lo sviluppo; applicare prenotazione e riconciliazione centralizzate prima di ogni percorso condiviso, senza rendere obbligatorio un wallet esterno. |
+| PR07 | Portafoglio e cashout sono circoscritti a SIM; letture aggregate senza contratto di proprietà/credenziale osservato restano bloccate. | Non usare totali aggregati per attribuire fondi o P&L a singoli agenti. PR12/19–23 aggiungono attribuzione, ripartizione e riconciliazione, con scope provider espliciti. |
+| PR08 | Correct Score e Dutching sono anteprime locali senza invio. La spesa stimata non è un impegno di capitale. | Riservare il budget solo in un percorso esplicitamente autorizzato; riconciliare ogni gamba e non inferire atomicità o riuso del saldo dopo timeout. |
+
+**Conclusione:** nessun obbligo precedente di usare wallet privati/dedicati è stato rilevato nei flussi integrati. Il profilo Pro con budget condiviso gestito non è ancora implementato né certificato. Le lacune sopra rimangono condizioni di accettazione delle successive PR e del collaudo finale; non riducono le 26 PR e non cambiano la sequenza.
+
+## Registro delle decisioni operative precedenti
+
+Le autorizzazioni originali sono messaggi diretti del proprietario Piero Zarbo nella conversazione di progetto ChatGPT del 3 dicembre 2026 (UTC+01:00). Sotto sono identificati i messaggi con titolo e citazione; non si pubblicano link a conversazioni private, identificativi interni o dati di account. I riferimenti GitHub sono riscontri pubblici, non un sostituto dell'autorizzazione originale.
+
+### SM-DEC-0002 · Identità GitHub noreply obbligatoria
+
+**SUPERSEDED da SM-DEC-0003.** Origine: messaggi del proprietario «SIMMER MASTER — CHIUSURA V3.1», punto 3, e «Prosegui autonomamente con lo sviluppo di SIMMER MASTER», che chiede di preservare l’identità noreply. L'obbligo riguardava i nuovi commit e non autorizzava riscritture. Era annotato nel corpo storico della [MASTER ISSUE #2](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/2).
+
+### SM-DEC-0003 · Revoca del vincolo noreply
+
+**ACTIVE.** Origine: «SIMMER MASTER — SEMPLIFICAZIONE OPERATIVA DEFINITIVA»: «Revoco il requisito obbligatorio dell'identità GitHub noreply.» Si può pubblicare tramite il connettore GitHub autorizzato. La revoca non autorizza a esporre email personali, chiavi o credenziali, né a riscrivere la cronologia.
+
+### SM-DEC-0004 · Sviluppo autonomo sequenziale
+
+**ACTIVE.** Origine: «SIMMER MASTER — SVILUPPO SEQUENZIALE AUTONOMO»: «Da questo momento lavora su una sola PR alla volta, rispettando l'ordine e le dipendenze della roadmap V3.1.» L’avvio dello sviluppo era stato autorizzato nel precedente messaggio «SIMMER MASTER — AVVIO SVILUPPO», a partire da PR02. Il parallelismo delle ondate resta storico e non operativo. Nessuna conferma ordinaria tra PR; mantenere staging ed evidenze, non aprire PR di sviluppo parallele. I collaudi esterni per PR del mandato sequenziale sono superati limitatamente da SM-DEC-0005.
+
+### SM-DEC-0005 · Integrazione di sviluppo e certificazione esterna finale
+
+**ACTIVE.** Origine: «SIMMER MASTER — NUOVO MANDATO OPERATIVO DEFINITIVO»: «Revoco il precedente obbligo di attendere Atlas, l'audit indipendente e la certificazione esterna prima di avanzare con ogni singola PR.» Le PR PR02–PR26 si integrano soltanto su `develop/simmer-v31` con i necessari controlli software e CI verdi per lo SHA. Il collaudo con OpenClaw/Atlas, l’audit indipendente e la certificazione esterna integrale sono **DEFERRED** fino a PR26; nessuna fixture vale come prova autentica. Produzione e LIVE restano disabilitati; nessuna spesa. [Attuazione iniziale su GitHub](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/2#issuecomment-7388126481).
+
+### SM-DEC-0006 · MASTER ISSUE come stato operativo corrente
+
+**ACTIVE.** Origine: «SIMMER MASTER — ALLINEAMENTO MASTER ISSUE», punti 1–12. La [MASTER ISSUE #2](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/2) espone in testa il mandato vigente, i collegamenti alla baseline V3.1 congelata e una checklist delle 26 schede con stato distinto per sviluppo, integrazione e certificazione. Aggiornare dopo ogni merge verificato; conservare i mandati superati come storico. Nessuna riduzione della roadmap, nessuna pausa e nessun cambio al profilo SM-DEC-0001.
+
+## SM-DEC-0007 · Implementazione basata sulla documentazione ufficiale
+
+- **Stato:** ACTIVE.
+- **Data e provenienza:** 4 dicembre 2026 (UTC+01:00), mandato diretto del proprietario Piero Zarbo nella conversazione di progetto ChatGPT, «SIMMER MASTER — MANDATO AGGIUNTIVO: IMPLEMENTAZIONE BASATA SULLA DOCUMENTAZIONE UFFICIALE».
+- **Validità:** permanente fino a revoca esplicita. Integra SM-DEC-0001, SM-DEC-0004, SM-DEC-0005 e SM-DEC-0006 senza cambiare la baseline V3.1 congelata.
+- **Perimetro:** tutte le 26 schede e il codice PR02–PR26; review retroattiva di tutte le PR integrate e correzioni prima della certificazione finale. GitHub resta l'unico archivio ufficiale del progetto: nessuna dipendenza da Google Drive, nessun trasferimento richiesto a Drive.
+
+### 1. Consultazione obbligatoria
+
+Prima di implementare **ogni funzionalità**, leggere integralmente la documentazione ufficiale pertinente già archiviata in SIMMER MASTER: documentazione Simmer, OpenAPI e REST API; documentazione e codice sorgente ufficiale SDK Python; documentazione e codice sorgente ufficiale MCP disponibile; wallet e autenticazione; piani Free, Pro ed Elite; esempi ufficiali di richieste e risposte; mercati, ordini, posizioni, rischio e settlement. La roadmap interna non sostituisce le fonti originali. Collegare per ogni capacità il riferimento puntuale alla copia archiviata e, quando disponibile, alla fonte ufficiale.
+
+### 2. Integrazione effettiva
+
+Per ogni funzionalità tecnicamente supportata da Simmer, implementare il collegamento effettivo, rispettando endpoint ufficiali, metodi HTTP, parametri obbligatori e facoltativi, schemi di richiesta e risposta, autenticazione e autorizzazioni, rate limit, errori, idempotenza, unità e precisione, compatibilità SIM/LIVE e wallet gestito Simmer. Le fixture sono prove sintetiche, non sostituti permanenti di integrazioni autentiche. L'esistenza dell'adattatore non implica che la capacità sia abilitata sull'account o abbia superato un collaudo autentico. Nessuna autorizzazione a eseguire operazioni finanziarie reali; conservare i blocchi di configurazione e runtime.
+
+### 3. Revisione retroattiva
+
+Riesaminare ogni PR integrata confrontando il codice effettivo con le fonti ufficiali: funzionalità solo fixture, endpoint scollegati, parametri mancanti, risposte statiche, placeholder, funzionalità parziali, blocchi di autorizzazione, divergenze REST/SDK/MCP e capacità documentate non implementate. Registrare ogni lacuna e la correzione pianificata prima della certificazione finale, distinguendo osservazioni verificabili da ipotesi o audit ancora da fare.
+
+### 4. Priorità funzionali
+
+BUY e SELL YES/NO, stake personalizzati, Correct Score, Dutching, cashout parziale e totale, stop-loss e take-profit, ordini singoli e multipli, batch, posizioni, WebSocket ed eventi, strategie personalizzate H24, multi-agent e multi-strategy, capitale condiviso e contabilità individuale, wallet gestito Simmer e compatibilità documentata con il profilo Pro da 19 USD/mese, senza assumere entitlement.
+
+### 5. Matrice di tracciabilità obbligatoria
+
+Per **tutte le 367 voci censite e tutti i 137 contratti MCP progettati**, registrare: fonte ufficiale e riferimento; endpoint o metodo SDK; file, funzione o classe responsabile; tool MCP se applicabile; stato di implementazione; compatibilità Free/Pro/Elite, SIM/LIVE e wallet; test sintetico, test autentico, evidenza verificabile e limitazioni. Rendere esplicita la corrispondenza tra voci e contratti senza sommare duplicati come capacità indipendenti. Usare **IMPLEMENTED_PROVIDER**, **IMPLEMENTED_LOCAL**, **FIXTURE_ONLY**, **PARTIAL**, **BLOCKED_AUTHORIZATION**, **BLOCKED_PLAN**, **BLOCKED_PROVIDER_CONTRACT**, **NOT_SUPPORTED**, **NOT_IMPLEMENTED**, **VERIFIED_AUTHENTIC**. Tenere separati stato del codice e verifica; nessun PASS generico. Non assegnare VERIFIED_AUTHENTIC senza la relativa prova sul commit appropriato.
+
+### 6. Documentazione insufficiente
+
+Se le fonti archiviate sono incomplete, ambigue o obsolete, consultare le fonti ufficiali Simmer aggiornate. Archiviare su GitHub le nuove fonti o i relativi riferimenti consentiti dalla licenza, con data, versione, URL e SHA-256; preservare gli originali. Non inventare endpoint, parametri, risposte o funzionalità. Registrare divergenze e limiti osservati senza dedurre il supporto effettivo del conto.
+
+### 7. Condizioni di completamento
+
+Il semplice merge delle 26 PR non costituisce completamento funzionale. Risolvere prima della certificazione finale tutte le lacune tecnicamente risolvibili: nessuna funzionalità supportata deve restare esclusivamente fixture o placeholder. Documentare le limitazioni effettive del provider con evidenze ufficiali. Il collaudo esterno finale rimane dopo PR26 e non va dichiarato superato da prove sintetiche.
+
+### 8. Vincoli permanenti
+
+Nessuna riduzione della roadmap; sviluppo integrale autonomo delle 26 PR senza interruzioni ordinarie. Profilo iniziale Simmer Pro (19 USD/mese documentati) con wallet gestito predefinito; wallet privati e dedicati implementati ma inizialmente disabilitati. SIM predefinito, LIVE OFF, nessun denaro reale, nessun deposito, nessuna nuova spesa o upgrade, nessun caricamento di credenziali e nessuna promozione prima dei gate e delle autorizzazioni applicabili. Pubblicare decisione e stato operativo nella [MASTER ISSUE #2](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/2), con evidenze e commit verificabili.
