@@ -54,7 +54,7 @@ def run(out):
     all_gaps=read(ROOT/"MASTER_GAP_REGISTER.csv")
     g={r["gap_id"]:r for r in all_gaps}
     matrix_keys={r["key"] for r in links}
-    if len(headings)!=12 or len(g)!=len(all_gaps) or len(all_gaps)!=20:
+    if len(headings)!=12 or len(g)!=len(all_gaps) or {k for k in g if k.startswith("V32-A")}!={f"V32-A{i}" for i in range(1,9)}:
         raise ValueError("Expected 12 candidate and 8 Atlas entries")
     for r in headings:
         if not all(r.values()) or g[r["gap_id"]]["planned_pr"]!="UNASSIGNED":
@@ -81,7 +81,7 @@ def run(out):
              "test_dispositions":dict(stats),"new_exact_runtime_call_links":
                  sum(stats[s] for s in ("EXACT_RUNTIME_LITERAL","EXACT_RUNTIME_DISPATCH_LOOP","EXACT_RUNTIME_LITERAL_DENIAL")),
              "authentic_case_plans":len(plans),"authentic_pass":0,
-             "candidate_gap_families":len(headings),"atlas_findings":len(all_gaps)-len(headings),
+             "candidate_gap_families":len(headings),"atlas_findings":sum(k.startswith("V32-A") for k in g),
              "remaining_pr_count":None}
     (out/"closure_plan_summary.json").write_text(json.dumps(summary,indent=2,sort_keys=True)+"\n",encoding="utf-8")
 
