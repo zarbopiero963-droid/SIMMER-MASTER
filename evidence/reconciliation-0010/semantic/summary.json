@@ -4,12 +4,12 @@
   "canonical": 137,
   "inventory": 367,
   "linked_keys": {
-    "CANONICAL_MCP": 8,
-    "INVENTORY": 9,
+    "CANONICAL_MCP": 17,
+    "INVENTORY": 17,
     "OPERATIONAL_SUPPLEMENT": 1
   },
   "methods_indexed": 258,
-  "reviewed_synthetic": 43,
+  "reviewed_synthetic": 77,
   "supplements": 1,
-  "tests_to_review": 215
+  "tests_to_review": 181
 }
