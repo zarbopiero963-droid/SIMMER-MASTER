@@ -1,0 +1,63 @@
+from_env|CONSTRUCTOR_NOT_EXPOSED|adapters/sdk_read.py:GuardedSdkBriefing|Project installs a constrained readonly subclass instead; general env constructor not authorized or exposed.
+readonly|GUARDED_SDK_INTERNAL|adapters/sdk_read.py:GuardedSdkBriefing.__init__|Pinned constructor fixture, no session transport, no unrestricted SDK client.
+with_ows_wallet|WALLET_PATH_DISABLED|financial_policy.py:require_sim_process|No OWS signer, credential or custody workflow in SIM.
+get_briefing|GUARDED_SDK_SCOPED|adapters/sdk_read.py:GuardedSdkBriefing.briefing|GET via scoped project transport; excludes SDK risk execution and skill-update print path. Authenticated parity not run.
+preflight|RELATED_CHECKS_ONLY|rest_reads.py:SimmerRestReads._verify_sim_identity; portfolio.py:PortfolioReads.positions|Independent scoped reads, not the SDK compound preflight result.
+place_combo|REVIEW_AND_FIXTURE_ONLY|execution/combo_review.py:preview|Local hypothesis; no requester RFQ placement, no real activation.
+get_markets|REST_PROJECTION|catalog.py:CatalogReads.markets|Bounded normalized REST projection, not the full SDK selection and shape.
+get_candles|DIFFERENT_LOCAL_RESULT|replay/tools.py:ReplayTools.candles|Offline midpoint buckets are not historical OHLCV data-plane candles.
+get_fast_markets|REST_PROJECTION|catalog.py:CatalogReads.fast|Read mapping exists; filters and provider payload exposure bounded.
+trade|SCOPED_SIM_DORMANT|execution/sim_order.py:SimOrders.call; execution/sim_preview.py:preview_fixture_order|Narrow injected SIM adapter; CLI preview only, no venue write or authentic fill proven.
+get_paper_summary|RELATED_LOCAL_LEDGER|agents.py:AgentViews.accounting; replay/tools.py:ReplayTools.report|Internal fixture projections and virtual tape equity not the SDK PaperPortfolio summary.
+prepare_real_trade|REAL_PATH_DISABLED|financial_policy.py:require_sim_process|No provider real preparation or signer path.
+get_positions|REST_PROJECTION|portfolio.py:PortfolioReads.positions|Scoped SIM projection only, not the SDK paper settlement or other venue branches.
+get_held_markets|RELATED_DERIVATION_NOT_EXPOSED|portfolio.py:PortfolioReads.positions|Positions projection not source-tag map or API.
+check_conflict|RELATED_LOCAL_POLICY|strategy_jobs.py:accounting_rows|Budget/accounting scope not SDK conflict check by source ownership.
+get_total_pnl|RELATED_PROJECTION|portfolio.py:PortfolioReads.portfolio|Portfolio P&L not equivalent to exact sum of unrealized P&L over SDK venues.
+get_market_by_id|REST_PROJECTION|catalog.py:CatalogReads.detail|Exact REST family with bounded projection; no installed SDK method parity proof.
+find_markets|RELATED_FILTER|catalog.py:CatalogReads.markets|Keyword filtering projects catalog results; not full SDK search logic.
+get_open_orders|FIXTURE_ONLY|execution/orders.py:FixtureOrders.open|Ledger fixture not upstream on-book orders.
+import_market|NO_EXACT_WRITE|policy.py:require_read|Imports are outside read-only runtime.
+import_kalshi_market|NO_EXACT_WRITE|policy.py:require_read|Importable read is not market import.
+import_kalshi_event|NO_EXACT_WRITE|policy.py:require_read|No event import lane; must not substitute single-market import.
+list_importable_markets|REST_PROJECTION|catalog.py:CatalogReads.importable|Metadata read only; no import.
+check_market_exists|REST_PROJECTION|catalog.py:CatalogReads.check|Scoped exact read, not whole SDK method parity.
+get_top_holders|CONTRACT_DENIAL|catalog.py:CatalogReads.holders|Direct Polymarket wallet-shaped response is not in approved read projection.
+maker_rewards_status|DORMANT_PUBLIC_ADAPTER|wallet/rewards.py:PublicMarketRewards.status|Disarmed opt-in public market rewards, no wallet accrual or SDK facility.
+get_trades|REST_PROJECTION|portfolio.py:PortfolioReads.trades|Agent-scoped SIM pagination; no cross-venue equivalence.
+get_outcomes|CONTRACT_DENIAL|portfolio.py:PortfolioReads.mixed_outcomes|Mixed-source outcomes not projected; fixture settlement does not cover this route.
+get_portfolio|REST_PROJECTION|portfolio.py:PortfolioReads.portfolio|SIM-only projection, not all buckets or authentic fee parity.
+ensure_can_trade|RELATED_PREFLIGHT_NOT_EXECUTION|portfolio.py:PortfolioReads.portfolio; execution/sim_order.py:Order.parse|Upstream venue-specific balance preflight; local input and portfolio checks not equal and not an order.
+get_market_context|CONTRACT_DENIAL|catalog.py:CatalogReads.context|Unverified all-venue positions mixed into scope.
+get_price_history|REST_PROJECTION|catalog.py:CatalogReads.history|Bounded provider read with normalized timestamp/quote shape.
+get_settings|REST_PROJECTION|risk/reads.py:RiskReads.user_settings|Narrow account settings projection; generic settings distinct.
+update_settings|POLICY_DENIAL|risk/reads.py:RiskReads.review|Settings writes denied.
+set_monitor|POLICY_DENIAL|risk/reads.py:RiskReads.review; risk/monitors.py:observe|Local evaluation not remote monitor registration.
+list_monitors|CONTRACT_DENIAL|risk/reads.py:RiskReads.blocked|Monitor list not exposed via authenticated read.
+delete_monitor|POLICY_DENIAL|risk/reads.py:RiskReads.review|No actual deletion.
+cancel_order|FIXTURE_ONLY|execution/orders.py:FixtureOrders.cancel_preview|SIM-only dry-run with no provider dispatch.
+cancel_market_orders|POLICY_DENIAL|execution/orders.py:FixtureOrders.review_only|No aggregate cancellation route.
+cancel_all_orders|POLICY_DENIAL|execution/orders.py:FixtureOrders.review_only|No aggregate cancellation route.
+redeem|WALLET_PATH_DISABLED|settlement/redemption_review.py:SettlementReviewLog|Local review and fixtures no provider redemption.
+auto_redeem|WALLET_PATH_DISABLED|settlement/redemption_review.py:SettlementReviewLog|No active scan/redeem across wallet positions.
+create_alert|POLICY_DENIAL|events/alerts.py:AlertReads.review|No provider alert mutation.
+get_alerts|REST_PROJECTION|events/alerts.py:AlertReads.alerts|Bounded metadata read, not proof of actual delivery.
+delete_alert|POLICY_DENIAL|events/alerts.py:AlertReads.review|No provider alert deletion.
+get_triggered_alerts|REST_PROJECTION|events/alerts.py:AlertReads.triggered|Bounded read, not action on trigger.
+register_webhook|POLICY_DENIAL|events/alerts.py:AlertReads.review|No provider subscription activation or remote callback.
+list_webhooks|REST_PROJECTION|events/alerts.py:AlertReads.webhooks|Redacted metadata read, no proof of provider event delivery.
+delete_webhook|POLICY_DENIAL|events/alerts.py:AlertReads.review|No provider unsubscription.
+test_webhook|POLICY_DENIAL|events/alerts.py:AlertReads.review; events/alerts.py:AlertReads.lifecycle|Local signed fixture is not provider POST or delivery.
+link_wallet|WALLET_PATH_DISABLED|wallet/link_review.py:WalletReviewLog|Review can classify only; no challenge signing or provider link.
+import_polymarket_wallet|WALLET_PATH_DISABLED|wallet/import_review.py:classify|Local classification, no keys or account custody changes.
+check_approvals|WALLET_PATH_DISABLED|wallet/approval_policy.py:review_calls|Fixture review not observed allowance.
+ensure_approvals|WALLET_PATH_DISABLED|wallet/approval_policy.py:review_calls|No real approval transaction preparation.
+set_approvals|WALLET_PATH_DISABLED|wallet/approval_policy.py:review_calls|No wallet mutation or relay.
+activate_polymarket_dw|WALLET_PATH_DISABLED|wallet/import_review.py:classify|No custody activation.
+activate_combo_dw|WALLET_PATH_DISABLED|wallet/import_review.py:classify|No combo approval or activation.
+wrap_on_dw|WALLET_PATH_DISABLED|wallet/import_review.py:classify|No preparation, signing or submission.
+register_agent_wallet|WALLET_PATH_DISABLED|wallet/profiles.py:documented_registration_lane|Classifier only; no registration; upstream documented Elite beta.
+get_agent_wallets|RELATED_LOCAL_LEDGER|wallet/registry.py:ManagedWalletRegistry.list_local|Local registry is not authenticated dedicated-wallet list.
+get_agent_wallet_pnl|FIXTURE_ONLY|wallet/read_views.py:project_managed_fixture|Not dedicated-wallet P&L from provider.
+update_agent_wallet_creds|WALLET_PATH_DISABLED|wallet/import_review.py:classify|No credential derivation or proxy call.
+check_for_updates|DIFFERENT_READ|rest_reads.py:SimmerRestReads.version_check|Project version-check route is not PyPI SDK update check.

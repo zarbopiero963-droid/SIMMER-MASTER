@@ -1,0 +1,36 @@
+name: Reconciliation 0010 SDK semantics and Atlas audit
+on:
+  push:
+    branches: ['dot/reconciliation-0010-sdk-semantics']
+permissions:
+  contents: read
+jobs:
+  audit:
+    name: ci/reconciliation-0010-sdk-semantics
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Check exact SDK review partition and Atlas statuses
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/simmer_sdk-0.27.3.tar.gz"
+          out="$RUNNER_TEMP/0010-sdk-review"
+          curl --fail --silent --show-error --max-time 40 --output "$sdk" https://files.pythonhosted.org/packages/3e/b3/12e2726989d1197adf00376a46155d283fc7097f744376b19649d59e3018/simmer_sdk-0.27.3.tar.gz
+          python audit/reconciliation_sdk_families.py --sdist "$sdk" --out "$out"
+          cp evidence/reconciliation-0010/sdk-semantics/generated.sha256 "$out/"
+          (cd "$out" && sha256sum --check generated.sha256)
+          cmp evidence/reconciliation-0010/sdk-semantics/sdk_review_summary.json "$out/sdk_review_summary.json"
+      - name: Publish audit evidence only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: audit-sdk-semantics-${{ github.sha }}
+          path: ${{ runner.temp }}/0010-sdk-review/*
+          if-no-files-found: error
+          retention-days: 7
