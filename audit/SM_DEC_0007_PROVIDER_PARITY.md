@@ -14,3 +14,7 @@ Questa è una prima ricognizione verificata del ramo sviluppo al commit [bb4617e
 ## Tracciabilità da completare
 
 L'inventario iniziale deve avere chiavi univoche per le 367 righe `INVENTORY` di [FULL_COVERAGE_MATRIX.csv](../FULL_COVERAGE_MATRIX.csv) e i 137 nomi dei contratti nelle cinque raccolte [contracts/mcp](../contracts/mcp/); sono due denominatori, non 504 funzionalità distinte. Per ciascuna chiave compilare fonte ufficiale pin, REST/SDK, simbolo e file implementati, tool, stato, piani Free/Pro/Elite, modalità SIM/LIVE, wallet, test sintetico/autentico, evidenza, blocco e correzione. Non assegnare stato a righe non esaminate; le architetture locali legittime non devono diventare connessioni immaginarie. La matrice e la review completa sono **aperte**; ogni prossima PR contribuisce alla revisione e le correzioni tecnicamente possibili sono necessarie prima della certificazione finale. Nessuna modifica alla V3.1 congelata.
+
+### Scope identità e letture del profilo gestito
+
+[Indagine e prove offline riproducibili](SM_DEC_0007_SIM_IDENTITY.md): la causa Atlas rimane non verificata; distinguiamo configurazione locale, identità, schema e flag provider. Politica locale delle letture più restrittiva del preflight SDK/MCP; separazione per rotta da implementare e verificare prima della certificazione, senza modifiche a sicurezza SIM, LIVE o account in questo riesame.
