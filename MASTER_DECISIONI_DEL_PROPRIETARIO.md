@@ -346,3 +346,161 @@ Mantieni tutti i mandati precedenti, incluso SM-DEC-0007.
 Nessuna nuova spesa, nessun acquisto di abbonamenti, nessuna esposizione pubblica non autorizzata, nessuna operazione con denaro reale.
 
 LIVE OFF.
+
+## SM-DEC-0009 · Certificazione matematica e test avversariali
+
+**Stato: ACTIVE.** Decisione del proprietario del 4 dicembre 2026 (Europe/Rome), dalla conversazione privata ChatGPT sul progetto. Permanente fino a revoca esplicita. Tutti i mandati precedenti restano validi, incluse SM-DEC-0007 e SM-DEC-0008.
+
+[Criteri di accettazione delle dieci suite HARD](roadmap/HARD_MATH_QA.md). Nuovi gate: NOT_RUN. Le suite dovranno essere implementate, eseguite e collegate a GitHub Actions e HARD_REAL_MCP nel consolidamento; la registrazione non equivale a completamento.
+
+### 1. Suite permanenti
+
+Implementare e mantenere:
+
+- HARD_MATHEMATICAL
+- HARD_ADVERSARIAL
+- HARD_REGRESSION
+- HARD_TIMEOUT
+- HARD_CONCURRENCY
+- HARD_RECOVERY
+- HARD_PROVIDER_PARITY
+- HARD_PROPERTY_BASED
+- HARD_FUZZING
+- HARD_STRESS
+
+Distinguere sempre test sintetici, test matematici indipendenti e test autentici del provider.
+
+### 2. Certificazione matematica Dutching
+
+Verificare:
+
+- Dutching da 2 fino al massimo numero di risultati supportati.
+- Correct Score.
+- Profitto netto equo.
+- Stake personalizzati.
+- Budget fisso.
+- Commissioni di acquisto.
+- Commissioni di vendita.
+- Commissioni sul profitto, dove applicabili.
+- Commissioni specifiche per mercato e venue.
+- Costi fissi e variabili.
+- Eventuali commissioni minime.
+- Arrotondamenti degli stake e delle shares.
+- Stake minimo e massimo.
+- Precisione numerica.
+- Slippage.
+- Liquidità disponibile.
+- Variazione dei prezzi.
+- Risultati non coperti.
+- Mercati non mutuamente esclusivi.
+- Mercati non esaustivi.
+- Annullamenti e rimborsi.
+- Esecuzione parziale.
+- Fallimento di una o più posizioni.
+- Ricalcolo dopo esecuzione parziale.
+- Profitto e perdita netti per ogni possibile esito.
+
+Non assumere commissioni universali. Ricavare le formule dalla documentazione ufficiale e verificare la corrispondenza con le risposte autentiche del provider.
+
+Non dichiarare profitto garantito quando esistono esiti non coperti, costi incerti o posizioni non eseguite.
+
+### 3. Test matematici delle altre funzionalità
+
+Verificare integralmente:
+
+- BUY e SELL.
+- Conversione quote, probabilità e shares.
+- P&L realizzato e non realizzato.
+- Cashout parziale e totale.
+- Stop-loss.
+- Take-profit.
+- Esposizione complessiva.
+- Capitale disponibile e riservato.
+- Contabilità multi-agent e multi-strategy.
+- Settlement.
+- Rimborsi.
+- Reward.
+- Commissioni.
+- Riconciliazione del saldo.
+- Prevenzione del doppio conteggio.
+
+Utilizzare un verificatore matematico indipendente dall'implementazione applicativa, con risultati attesi calcolati separatamente.
+
+### 4. Test avversariali
+
+Verificare:
+
+- Input malformati.
+- Valori negativi, nulli, NaN e infiniti.
+- Overflow e perdita di precisione.
+- Risposte provider incomplete o contraddittorie.
+- Quote obsolete.
+- Identificativi duplicati.
+- Eventi fuori sequenza.
+- Timestamp errati.
+- Replay delle richieste.
+- Race condition.
+- Accessi concorrenti.
+- Credenziali revocate.
+- Scope non autorizzati.
+- Manipolazione delle ricevute.
+- Prompt injection attraverso dati esterni.
+- Tentativi di aggiramento del blocco LIVE.
+
+### 5. Timeout e resilienza
+
+Collaudare:
+
+- Timeout di connessione, lettura e scrittura.
+- DNS non disponibile.
+- Errori TLS.
+- HTTP 429 e rate limiting.
+- HTTP 500, 502, 503 e 504.
+- Disconnessione WebSocket.
+- Perdita della risposta dopo una richiesta.
+- Esito di esecuzione ambiguo.
+- Retry controllati.
+- Backoff.
+- Circuit breaker.
+- Arresto forzato.
+- Riavvio VPS.
+- Database bloccato.
+- Spazio disco esaurito.
+- Recovery da checkpoint.
+- Assenza di duplicazioni dopo recovery.
+
+Non ripetere automaticamente operazioni con esito finanziario ambiguo senza riconciliazione.
+
+### 6. Property-based testing e fuzzing
+
+Generare almeno 100.000 combinazioni matematiche sintetiche riproducibili per Dutching e contabilità, con seed registrati.
+
+Verificare invarianti matematiche, casi limite e distribuzioni casuali.
+
+Conservare ogni controesempio trovato come test permanente di regressione.
+
+### 7. Certificazione
+
+Per ogni test registrare:
+
+- Identificativo.
+- Commit SHA.
+- Input.
+- Formula applicata.
+- Risultato atteso.
+- Risultato effettivo.
+- Errore numerico.
+- Tolleranza giustificata.
+- Evidenza.
+- Provenienza.
+- Stato PASS, FAIL, BLOCKED, NOT_SUPPORTED o NOT_RUN.
+
+Non utilizzare fixture come sostituti della certificazione autentica.
+
+Integrare le suite nelle GitHub Actions e nella certificazione finale HARD_REAL_MCP.
+
+Proseguire autonomamente con PR24–PR26 e completare questo mandato durante il consolidamento funzionale.
+
+Nessuna nuova spesa, nessuna operazione con denaro reale. Eventuali operazioni SIM autentiche richiedono autorizzazione specifica.
+
+LIVE OFF.
