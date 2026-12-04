@@ -1,0 +1,22 @@
+audited_sha,suite,coverage_review,starting_evidence,scope_note
+5f618579e6e2670e592dca27076f9e8cb75700db,FAST,TO_REVIEW,evidence/reconciliation-0010/census_summary.json,Seed only; no assertion of semantic coverage
+5f618579e6e2670e592dca27076f9e8cb75700db,HARD software,TO_REVIEW,evidence/reconciliation-0010/census_summary.json,Seed only; no assertion of semantic coverage
+5f618579e6e2670e592dca27076f9e8cb75700db,Integration,TO_REVIEW,evidence/reconciliation-0010/census_summary.json,Seed only; no assertion of semantic coverage
+5f618579e6e2670e592dca27076f9e8cb75700db,Regression,TO_REVIEW,evidence/reconciliation-0010/census_summary.json,Seed only; no assertion of semantic coverage
+5f618579e6e2670e592dca27076f9e8cb75700db,REST,TO_REVIEW,evidence/reconciliation-0010/census_summary.json,Seed only; no assertion of semantic coverage
+5f618579e6e2670e592dca27076f9e8cb75700db,SDK,TO_REVIEW,evidence/reconciliation-0010/census_summary.json,Seed only; no assertion of semantic coverage
+5f618579e6e2670e592dca27076f9e8cb75700db,MCP,TO_REVIEW,evidence/reconciliation-0010/census_summary.json,Seed only; no assertion of semantic coverage
+5f618579e6e2670e592dca27076f9e8cb75700db,Security,TO_REVIEW,evidence/reconciliation-0010/census_summary.json,Seed only; no assertion of semantic coverage
+5f618579e6e2670e592dca27076f9e8cb75700db,HARD_MATHEMATICAL,TO_REVIEW,roadmap/HARD_MATH_QA.md,Seed only; no assertion of semantic coverage
+5f618579e6e2670e592dca27076f9e8cb75700db,HARD_ADVERSARIAL,TO_REVIEW,roadmap/HARD_MATH_QA.md,Seed only; no assertion of semantic coverage
+5f618579e6e2670e592dca27076f9e8cb75700db,HARD_REGRESSION,TO_REVIEW,roadmap/HARD_MATH_QA.md,Seed only; no assertion of semantic coverage
+5f618579e6e2670e592dca27076f9e8cb75700db,HARD_TIMEOUT,TO_REVIEW,roadmap/HARD_MATH_QA.md,Seed only; no assertion of semantic coverage
+5f618579e6e2670e592dca27076f9e8cb75700db,HARD_CONCURRENCY,TO_REVIEW,roadmap/HARD_MATH_QA.md,Seed only; no assertion of semantic coverage
+5f618579e6e2670e592dca27076f9e8cb75700db,HARD_RECOVERY,TO_REVIEW,roadmap/HARD_MATH_QA.md,Seed only; no assertion of semantic coverage
+5f618579e6e2670e592dca27076f9e8cb75700db,HARD_PROVIDER_PARITY,TO_REVIEW,roadmap/HARD_MATH_QA.md,Seed only; no assertion of semantic coverage
+5f618579e6e2670e592dca27076f9e8cb75700db,HARD_PROPERTY_BASED,TO_REVIEW,roadmap/HARD_MATH_QA.md,Seed only; no assertion of semantic coverage
+5f618579e6e2670e592dca27076f9e8cb75700db,HARD_FUZZING,TO_REVIEW,roadmap/HARD_MATH_QA.md,Seed only; no assertion of semantic coverage
+5f618579e6e2670e592dca27076f9e8cb75700db,HARD_STRESS,TO_REVIEW,roadmap/HARD_MATH_QA.md,Seed only; no assertion of semantic coverage
+5f618579e6e2670e592dca27076f9e8cb75700db,HARD_REAL_MCP,NOT_RUN,MASTER_CERTIFICATION_MATRIX.csv,Seed only; no assertion of semantic coverage
+5f618579e6e2670e592dca27076f9e8cb75700db,H24 ≥24h,NOT_RUN,MASTER_CERTIFICATION_MATRIX.csv,Seed only; no assertion of semantic coverage
+5f618579e6e2670e592dca27076f9e8cb75700db,Audit finale indipendente,NOT_RUN,MASTER_CERTIFICATION_MATRIX.csv,Seed only; no assertion of semantic coverage
