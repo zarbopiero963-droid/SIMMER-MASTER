@@ -6,6 +6,7 @@ import re
 import sqlite3
 
 from .risk.policy import ReserveBook,RiskRefusal,cents,identifier
+from .wallet.registry import ManagedWalletRegistry
 
 _DIGEST=re.compile(r"[a-f0-9]{64}")
 
@@ -23,26 +24,58 @@ class StrategyJobs:
     Spent amounts stay allocated even after settlement (no authorized funding
     or rolling capital refresh in this tranche). Holds never imply a fill.
     """
-    def __init__(self, book: ReserveBook, *, wallet_rpm, agent_rpm, strategy_rpm):
+    def __init__(self, book: ReserveBook, *, wallet_rpm, agent_rpm, strategy_rpm, managed_registry=None):
         if type(book) is not ReserveBook or any(type(n) is not int for n in (wallet_rpm,agent_rpm,strategy_rpm)) or not 1<=strategy_rpm<=agent_rpm<=wallet_rpm<=600:
             raise RiskRefusal("Invalid or unbounded allocation limits")
+        if managed_registry is not None and type(managed_registry) is not ManagedWalletRegistry:
+            raise RiskRefusal("Explicit managed-wallet registry required")
         self.__book=book
+        self.__registry=managed_registry
+        self.__scope=None
+        if managed_registry is not None:
+            p=managed_registry.profile
+            if wallet_rpm > p.offline_wallet_rpm_ceiling:
+                raise RiskRefusal("Local quota exceeds the planned profile ceiling")
+            self.__scope=(p.tenant_ref, p.ledger_ref, p.plan_target,
+                          hashlib.sha256(json.dumps(sorted(p.agents), separators=(",",":")).encode()).hexdigest())
         with book._write() as db:
             db.execute("CREATE TABLE IF NOT EXISTS job_policy(id INTEGER PRIMARY KEY CHECK(id=1), wallet_rpm INTEGER NOT NULL, agent_rpm INTEGER NOT NULL,strategy_rpm INTEGER NOT NULL,watermark INTEGER NOT NULL DEFAULT 0)")
             db.execute("CREATE TABLE IF NOT EXISTS actor_flags(agent TEXT PRIMARY KEY, enabled INTEGER NOT NULL CHECK(enabled IN (0,1)))")
             db.execute("CREATE TABLE IF NOT EXISTS strategy_jobs(intent TEXT PRIMARY KEY, agent TEXT NOT NULL,strategy TEXT NOT NULL,submit_sec INTEGER NOT NULL,body TEXT NOT NULL)")
             db.execute("CREATE INDEX IF NOT EXISTS job_time ON strategy_jobs(submit_sec,agent,strategy)")
             db.execute("CREATE TABLE IF NOT EXISTS sim_settlements(intent TEXT PRIMARY KEY, receipt TEXT UNIQUE NOT NULL, returned INTEGER NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS managed_book(id INTEGER PRIMARY KEY CHECK(id=1), tenant TEXT NOT NULL, ledger TEXT NOT NULL, plan TEXT NOT NULL, roster_hash TEXT NOT NULL)")
+            prior=db.execute("SELECT tenant,ledger,plan,roster_hash FROM managed_book WHERE id=1").fetchone()
+            if self.__scope is not None and prior is None:
+                if any(db.execute(f"SELECT 1 FROM {table} LIMIT 1").fetchone()
+                       for table in ("holds","strategy_jobs","sim_settlements","actor_flags")):
+                    raise RiskRefusal("Existing unscoped history cannot be adopted as managed accounting")
+                db.execute("INSERT INTO managed_book VALUES(1,?,?,?,?)",self.__scope)
+            self._managed_guard(db)
             db.execute("INSERT OR IGNORE INTO job_policy(id,wallet_rpm,agent_rpm,strategy_rpm) VALUES(1,?,?,?)",
                        (wallet_rpm,agent_rpm,strategy_rpm))
             if db.execute("SELECT wallet_rpm,agent_rpm,strategy_rpm FROM job_policy").fetchone()!=(wallet_rpm,agent_rpm,strategy_rpm):
                 raise RiskRefusal("Existing quota policy mismatch")
+
+    def _managed_guard(self, db, agent=None):
+        bound=db.execute("SELECT tenant,ledger,plan,roster_hash FROM managed_book WHERE id=1").fetchone()
+        if bound != self.__scope:
+            raise RiskRefusal("Managed accounting scope mismatch")
+        if bound is None:
+            return
+        profile=self.__registry.profile
+        if any(a not in profile.agents for (a,) in db.execute(
+                "SELECT agent FROM budgets UNION SELECT agent FROM holds UNION SELECT agent FROM actor_flags UNION SELECT agent FROM strategy_jobs").fetchall()):
+            raise RiskRefusal("Unattributed agent outside the managed ledger roster")
+        if agent is not None and agent not in {row.agent_ref for row in self.__registry.list_local()}:
+            raise RiskRefusal("Agent is not bound to this local shared ledger")
 
     def enable_actor(self, agent, enabled):
         agent=identifier(agent)
         if type(enabled) is not bool:
             raise RiskRefusal("Invalid actor flag")
         with self.__book._write() as db:
+            self._managed_guard(db, agent)
             if self.__book._cap(db,agent) is None:
                 raise RiskRefusal("Actor budget was not configured")
             db.execute("INSERT INTO actor_flags VALUES(?,?) ON CONFLICT(agent) DO UPDATE SET enabled=excluded.enabled",
@@ -60,6 +93,7 @@ class StrategyJobs:
         op=self._intent(agent,strategy,request)
         book=self.__book
         with book._write() as db:
+            self._managed_guard(db, agent)
             prior=db.execute("SELECT body FROM strategy_jobs WHERE intent=?",(op,)).fetchone()
             if prior:
                 if prior!=(body_digest,) or db.execute("SELECT 1 FROM holds WHERE intent=?",(op,)).fetchone() is None:
@@ -92,6 +126,7 @@ class StrategyJobs:
         if type(returned) is not int or not 0<=returned<=10**12:
             raise RiskRefusal("Invalid receipt amount")
         with self.__book._write() as db:
+            self._managed_guard(db, agent)
             if db.execute("""SELECT holds.state FROM holds JOIN strategy_jobs USING(intent)
                             WHERE holds.intent=? AND holds.agent=? AND holds.strategy=?""",
                           (op,agent,strategy)).fetchone()!=("debited",):
@@ -111,6 +146,7 @@ class StrategyJobs:
         if type(observed_cash) is not int or not 0<=observed_cash<=10**15:
             raise RiskRefusal("Invalid observed SIM balance")
         with self.__book._write() as db:
+            self._managed_guard(db)
             starting,=db.execute("SELECT cap FROM config").fetchone()
             debited,ambiguous=db.execute("""SELECT coalesce(sum(CASE WHEN state='debited' THEN amount ELSE 0 END),0),
                 coalesce(sum(state='ambiguous'),0) FROM holds""").fetchone()
@@ -124,10 +160,29 @@ class StrategyJobs:
                         unattributed=foreign,provenance="local_fixture")
 
     def owner_report(self):
-        return accounting_rows(self.__book.path)
+        with self.__book._write() as db:
+            self._managed_guard(db)
+            return accounting_rows(self.__book.path, scope=self.__scope)
+
+    def agent_report(self, *, tenant_ref, principal):
+        """Trusted local principal only; no global balances or other agents."""
+        agent=identifier(principal)
+        if self.__scope is None or tenant_ref != self.__scope[0]:
+            raise RiskRefusal("Managed accounting scope mismatch")
+        with self.__book._write() as db:
+            self._managed_guard(db, agent)
+            _,_,_,rows=accounting_rows(self.__book.path, agent=agent, scope=self.__scope)
+        return {
+            "provenance":"local_fixture",
+            "entitlement":"UNVERIFIED",
+            "separate_wallet":False,
+            "scopes":[dict(strategy_ref=s or None, budget_cents=b, reserved_cents=r,
+                           open_cost_basis_cents=e, realized_pnl_cents=p)
+                      for _,s,b,r,e,p in rows],
+        }
 
 
-def accounting_rows(path):
+def accounting_rows(path, *, agent=None, scope=None):
     """Existing SQLite file, read-only snapshot, at most 200 namespaces."""
     with closing(sqlite3.connect(path.resolve().as_uri()+"?mode=ro",uri=True,timeout=5)) as db:
         with db:
@@ -135,6 +190,10 @@ def accounting_rows(path):
             cfg=db.execute("SELECT cap,halt FROM config").fetchone()
             if cfg is None or db.execute("SELECT id FROM job_policy").fetchone()!=(1,):
                 raise RiskRefusal("No initialized fixture ledger")
+            managed_table=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='managed_book'").fetchone()
+            bound=db.execute("SELECT tenant,ledger,plan,roster_hash FROM managed_book WHERE id=1").fetchone() if managed_table else None
+            if bound != scope:
+                raise RiskRefusal("Managed accounting scope mismatch")
             def select(parent):
                 selector=("b.agent=h.agent" if parent else "b.agent=h.agent AND b.strategy=h.strategy")
                 condition=("b.strategy=''" if parent else "b.strategy<>''")
@@ -144,7 +203,9 @@ def accounting_rows(path):
                     coalesce(sum(CASE WHEN s.returned IS NOT NULL THEN s.returned-h.amount ELSE 0 END),0)
                     FROM budgets b LEFT JOIN holds h ON {selector}
                     LEFT JOIN sim_settlements s ON s.intent=h.intent
-                    WHERE {condition} GROUP BY b.agent,b.strategy,b.cap ORDER BY b.agent,b.strategy LIMIT 200""").fetchall()
+                    WHERE {condition} AND (? IS NULL OR b.agent=?)
+                    GROUP BY b.agent,b.strategy,b.cap ORDER BY b.agent,b.strategy LIMIT 200""",
+                                  (agent,agent)).fetchall()
             rows=select(True)+select(False)
             used,=db.execute("SELECT coalesce(sum(amount),0) FROM holds WHERE state<>'rejected'").fetchone()
             if len(rows)>=200:

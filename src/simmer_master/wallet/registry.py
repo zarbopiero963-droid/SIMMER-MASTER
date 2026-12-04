@@ -54,6 +54,10 @@ class ManagedWalletRegistry:
                     conn.execute("PRAGMA foreign_key_check").fetchone() is not None):
                 raise WalletProfileError("Invalid local wallet registry")
 
+    @property
+    def profile(self):
+        return self._profile
+
     @contextmanager
     def _connect(self, *, read_only=False):
         verify_files(self._root, _DB)
