@@ -357,3 +357,12 @@ Proseguire autonomamente con PR24–PR26 e completare questo mandato durante il 
 Nessuna nuova spesa, nessuna operazione con denaro reale. Eventuali operazioni SIM autentiche richiedono autorizzazione specifica.
 
 LIVE OFF.
+
+## Estensione operativa SM-DEC-0010 · Riconciliazione integrale
+
+[Decisione permanente del proprietario](MASTER_DECISIONI_DEL_PROPRIETARIO.md#sm-dec-0010--riconciliazione-integrale-e-roadmap-definitiva-residua).
+Completata la #36, non pianificare né aprire nuove PR funzionali prima della
+riconciliazione integrale e del rapporto al proprietario. Il conteggio
+precedente di 8–12 PR non è un vincolo. Baseline V3.1 conservata.
+[Rapporto in corso](MASTER_RECONCILIATION_REPORT.md) ·
+[Roadmap residua non ancora determinata](MASTER_REMAINING_PR_ROADMAP.md).

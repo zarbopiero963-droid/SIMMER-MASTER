@@ -504,3 +504,111 @@ Proseguire autonomamente con PR24–PR26 e completare questo mandato durante il 
 Nessuna nuova spesa, nessuna operazione con denaro reale. Eventuali operazioni SIM autentiche richiedono autorizzazione specifica.
 
 LIVE OFF.
+
+## SM-DEC-0010 · Riconciliazione integrale e roadmap definitiva residua
+
+**Stato: ACTIVE.** Decisione del proprietario Piero Zarbo, autorizzata nella
+conversazione diretta ChatGPT del 4 dicembre 2026 (Europe/Rome). Permanente
+fino a revoca esplicita; mantiene integralmente validi i mandati precedenti.
+La precedente stima di 8–12 PR è provvisoria e non limita il perimetro.
+Completare #36 secondo i criteri già stabiliti. Da quel momento, nessuna
+ulteriore PR funzionale prima di completare, pubblicare e comunicare questa
+riconciliazione e la roadmap residua. Non modificare la baseline storica.
+
+### 1. Riconciliazione integrale del codice
+
+Analizzare il 100% del repository aggiornato su uno SHA esatto: 25 PR
+software iniziali, tutti i consolidamenti, moduli Python, adattatori REST,
+SDK e MCP, contratti/schemi/registri runtime, collegamenti, test e CI,
+servizi/scheduler/infrastruttura, dipendenze/configurazioni, anomalie Atlas
+e decisioni permanenti. Verificare che ogni componente sia effettivamente
+collegato, raggiungibile, utilizzabile e correttamente integrato; la mera
+presenza di codice non basta.
+
+### 2. Riconciliazione completa dell'inventario
+
+Completare 367/367 voci, 137/137 contratti canonici, tutti i supplementari
+e tutti gli strumenti runtime effettivamente esposti. Per singola voce
+indicare funzionalità prevista, fonte ufficiale, file/classe/funzione,
+collegamenti REST/SDK/MCP, stato reale, Free/Pro/Elite documentati,
+SIM/LIVE, wallet gestito/privato/dedicato, test presenti e mancanti,
+lacune, dipendenze, limiti provider, intervento e PR futura assegnata.
+Matrice operativa e baseline storica rimangono separate.
+
+### 3. Classificazione obbligatoria
+
+Usare IMPLEMENTED_PROVIDER, IMPLEMENTED_LOCAL, FIXTURE_ONLY, PARTIAL,
+NOT_IMPLEMENTED, BLOCKED_AUTHORIZATION, BLOCKED_PLAN,
+BLOCKED_PROVIDER_CONTRACT, NOT_SUPPORTED, VERIFIED_AUTHENTIC secondo
+evidenze. Non equiparare fixture, file, schema o test sintetico alla
+completezza. Per NOT_SUPPORTED citare evidenze ufficiali; non inventare
+endpoint, capacità, commissioni o modalità.
+
+### 4. Riconciliazione funzionale completa
+
+Verificare, senza limitarsi alla lista: BUY/SELL YES e NO e stake, Correct
+Score e Dutching/maximin, commissioni/arrotondamenti/slippage/liquidità e
+limiti, cashout totale e parziale, SL/TP, entrate e uscite automatiche,
+ordini singoli e multipli, batch, eseguiti parziali e ricalcolo, settlement
+e rimborsi, prezzi/eventi/polling/WebSocket, strategie automatiche,
+multi-agent/multi-strategy, contabilità condivisa e separazione dei capitali,
+saldi/esposizioni/riserve/P&L, wallet gestiti/privati/dedicati,
+sicurezza/autorizzazioni/revoche, persistenza/idempotenza/recovery,
+MCP STDIO/Streamable HTTP, accesso ChatGPT/OpenClaw e altri client, H24,
+Linux/Windows/Docker/VPS/cloud. Per ciascuna distinguere codice,
+integrazione, infrastruttura e certificazione.
+
+### 5. Riconciliazione integrale dei test
+
+Inventariare FAST, HARD software, integration, regression, REST, SDK, MCP,
+security; HARD_MATHEMATICAL, HARD_ADVERSARIAL, HARD_REGRESSION,
+HARD_TIMEOUT, HARD_CONCURRENCY, HARD_RECOVERY, HARD_PROVIDER_PARITY,
+HARD_PROPERTY_BASED, HARD_FUZZING, HARD_STRESS; tutti i 24 HARD_REAL_MCP,
+esecuzione autonoma di almeno 24 ore consecutive e audit indipendente finale.
+Verificare copertura effettiva oltre al conteggio esecuzioni; distinguere
+duplicati, mancanti, incompleti, skip, non applicabili e fixture. Riprodurre
+i corpus storici preservandoli e aggiungere corpus sul motore definitivo,
+con oracoli separati, controesempi permanenti e prove riproducibili.
+
+### 6. Registro completo delle lacune
+
+Unificare tutte le lacune e le otto segnalazioni Atlas V32, con ID, descrizione,
+gravità, priorità, funzionalità/contratti/moduli, dipendenze, correzione, test,
+criterio oggettivo di chiusura, blocchi esterni e PR assegnata. Non escludere
+lacune risolvibili per rispettare una stima precedente.
+
+### 7. Roadmap definitiva delle PR residue
+
+Solo dopo il riesame integrale, incluse tutte le voci canoniche,
+supplementari e runtime, determinare numero e sequenza delle PR senza tetto.
+Per ciascuna: numero progressivo, titolo, obiettivo, funzionalità, lacune,
+inventario e contratti interessati, moduli, dipendenze, test nuovi e da
+rieseguire, collaudi autentici, accettazione, evidenze, autorizzazioni.
+Includere PR soltanto di test, sicurezza, integrazione, infrastruttura,
+recovery e certificazione dove necessarie.
+
+### 8. Documentazione permanente GitHub
+
+Pubblicare e mantenere `MASTER_RECONCILIATION_REPORT.md`,
+`MASTER_OPERATIONAL_MATRIX.csv`, `MASTER_GAP_REGISTER.csv`,
+`MASTER_TEST_COVERAGE.csv`, `MASTER_REMAINING_PR_ROADMAP.md`,
+`MASTER_CERTIFICATION_MATRIX.csv` o estensioni equivalenti senza
+duplicazioni incoerenti. Collegare MASTER ISSUE #2 e questo registro.
+Ogni documento indica SHA esatto, evidenze e stato verificabile.
+
+### 9. Rapporto prima di riprendere PR funzionali
+
+Comunicare conteggi delle funzionalità complete, parziali, mancanti,
+fixture, bloccate e non supportate, lacune risolvibili, test implementati e
+mancanti, stato delle dieci HARD e 24 HARD_REAL_MCP, numero e sequenza
+completa delle PR e criteri finali. Nessuna percentuale senza denominatore
+verificabile.
+
+### 10. Autorizzazione operativa e vincoli
+
+Dopo pubblicazione e rapporto, proseguire autonomamente una PR alla volta,
+senza conferma ordinaria. Conservare autorizzazioni specifiche per operazioni
+SIM autentiche, installazioni esterne, esposizione remota e ogni nuovo
+permesso o risorsa. Nessun rilascio, nuova spesa, deposito o denaro reale.
+LIVE OFF. Obiettivo: zero lacune tecnicamente risolvibili e limitazioni
+esterne tutte documentate, non un numero prestabilito di PR.

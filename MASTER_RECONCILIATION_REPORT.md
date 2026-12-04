@@ -1,0 +1,38 @@
+# MASTER · Riconciliazione integrale (in corso)
+
+Decisione [SM-DEC-0010](MASTER_DECISIONI_DEL_PROPRIETARIO.md#sm-dec-0010--riconciliazione-integrale-e-roadmap-definitiva-residua).
+**SHA del perimetro di codice:** 5f618579e6e2670e592dca27076f9e8cb75700db
+(merge #36, tree aab31d3fd65d7315f6370b9931fe857bbfc3f36d).
+Avvio audit, non rapporto conclusivo. **Nessuna nuova PR funzionale fino al
+rapporto e alla roadmap definitiva.**
+
+- [Censimento](evidence/reconciliation-0010/census_summary.json) statico:
+  559 voci Git tracciate, 172 file Python e 258 dichiarazioni di test
+  UNREVIEWED. I conteggi non sono percentuali di implementazione, discovery
+  runtime, numero di test unici eseguiti o certificazione. Rigenerazione:
+  `python audit/reconciliation_census.py 5f618579e6e2670e592dca27076f9e8cb75700db --out /tmp/0010-census`.
+- Matrice operativa equivalente a MASTER_OPERATIONAL_MATRIX.csv: sorgenti
+  versionate [audit/parity](audit/parity) e
+  [generatore](audit/operational_matrix.py), 21/367 voci e 21/137 canonici
+  con revisione statica; 462 ancora TO_REVIEW. La baseline resta intatta.
+  Il pacchetto statico precedente: 85 corrispondenze, 52 canonici assenti e
+  un supplemento locale esplicito, non 85 prove di funzionamento.
+- [Gap in avvio](MASTER_GAP_REGISTER.csv) e [Atlas V32](audit/MASTER_NON_CONFORMITA.md)
+  da riconciliare su ogni funzione. [Copertura collaudi](MASTER_TEST_COVERAGE.csv)
+  e [casi autentici](MASTER_CERTIFICATION_MATRIX.csv) sono registri iniziali,
+  non valutazioni conclusive. 24/24 HARD_REAL_MCP NOT_RUN.
+- [Roadmap residua](MASTER_REMAINING_PR_ROADMAP.md): numero non determinato.
+  Deve includere codice, integrazioni, sicurezza, test, infrastruttura,
+  rollback, recovery e certificazione. Non assegnare PR mancanti prima
+  della review semantica integrale.
+- [CI #36](https://github.com/zarbopiero963-droid/SIMMER-MASTER/actions/runs/47371176233)
+  ha riprodotto i due corpus sintetici senza riscrivere il primo.
+  Il nuovo maximin è opt-in nel MCP locale di anteprima; prezzi, costi e
+  ricevute autentiche non sono certificati. SHA, codifica e NOT_RUN per ogni
+  prova esterna restano separati.
+
+Prossimi riscontri di audit: associare a ogni file e PR evidenze di
+raggiungibilità, completare per chiave la matrice con fonti, limiti,
+piani/wallet/test, verificare discovery per profilo autorizzato e copertura
+effettiva delle suite, quindi chiudere il registro e pubblicare dipendenze/PR.
+LIVE OFF, nessun accesso esterno non autorizzato, nessuna nuova spesa.
