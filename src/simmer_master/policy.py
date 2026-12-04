@@ -31,12 +31,17 @@ _PORTFOLIO_ROUTES = MappingProxyType({
 _RISK_ROUTES = MappingProxyType({
     "/api/sdk/user/settings": ReadRoute(True, frozenset(), 10),
 })
+_EVENT_ROUTES = MappingProxyType({
+    "/api/sdk/alerts": ReadRoute(True, frozenset({"include_triggered"}), 10),
+    "/api/sdk/alerts/triggered": ReadRoute(True, frozenset({"hours"}), 10),
+    "/api/sdk/webhooks": ReadRoute(True, frozenset(), 10),
+})
 PR02_TOOLS = frozenset({
     "sm_get_health", "sm_get_version_check", "sm_agent_status", "sm_briefing",
 })
 
 
-def require_read(method: str, path: str, query: dict[str, str], *, catalog=False, portfolio=False, risk=False) -> ReadRoute:
+def require_read(method: str, path: str, query: dict[str, str], *, catalog=False, portfolio=False, risk=False, events=False) -> ReadRoute:
     """Authorize exact routes only, with no user-selectable host or verb."""
     if method not in {"GET", "HEAD"}:
         raise PolicyViolation("Method outside the read-only allowlist.")
@@ -48,6 +53,13 @@ def require_read(method: str, path: str, query: dict[str, str], *, catalog=False
             raise PolicyViolation("Portfolio read must explicitly select SIM.")
     elif risk and method == "GET" and path in _RISK_ROUTES:
         route = _RISK_ROUTES[path]
+    elif events and method == "GET" and path in _EVENT_ROUTES:
+        route = _EVENT_ROUTES[path]
+        for k, v in query.items():
+            if (type(v) is not str or
+                    k=="include_triggered" and v not in {"true","false"} or
+                    k=="hours" and (not v.isascii() or not v.isdecimal() or len(v)>3 or not 1<=int(v)<=168)):
+                raise PolicyViolation("Invalid alert filter.")
     elif catalog and method == "GET":
         route = _catalog_route(path)[0]
     else:
@@ -57,9 +69,9 @@ def require_read(method: str, path: str, query: dict[str, str], *, catalog=False
     return route
 
 
-def provider_url(path: str, query: dict[str, str], *, catalog=False, portfolio=False, risk=False) -> str:
+def provider_url(path: str, query: dict[str, str], *, catalog=False, portfolio=False, risk=False, events=False) -> str:
     """Construct a single fixed-origin GET target from bounded parameters."""
-    require_read("GET", path, query, catalog=catalog, portfolio=portfolio, risk=risk)
+    require_read("GET", path, query, catalog=catalog, portfolio=portfolio, risk=risk, events=events)
     return PROVIDER_ORIGIN + path + ("?" + urlencode(query) if query else "")
 
 
@@ -94,6 +106,7 @@ def _catalog_route(path):
     raise PolicyViolation("Route outside the catalog allowlist.")
 
 
-def budget_key(path: str, *, catalog=False, portfolio=False, risk=False) -> str:
+def budget_key(path: str, *, catalog=False, portfolio=False, risk=False, events=False) -> str:
     return _catalog_route(path)[1] if catalog and path not in _READ_ROUTES and not (
-        portfolio and path in _PORTFOLIO_ROUTES or risk and path in _RISK_ROUTES) else path
+        portfolio and path in _PORTFOLIO_ROUTES or risk and path in _RISK_ROUTES
+        or events and path in _EVENT_ROUTES) else path
