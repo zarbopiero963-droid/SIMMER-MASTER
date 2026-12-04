@@ -57,7 +57,7 @@ def run(out):
     if len(headings)!=12 or len(g)!=len(all_gaps) or {k for k in g if k.startswith("V32-A")}!={f"V32-A{i}" for i in range(1,9)}:
         raise ValueError("Expected 12 candidate and 8 Atlas entries")
     for r in headings:
-        if not all(r.values()) or g[r["gap_id"]]["planned_pr"]!="UNASSIGNED":
+        if not all(r.values()) or (g[r["gap_id"]]["planned_pr"]!="UNASSIGNED" and not re.fullmatch(r"R[0-9]{2}",g[r["gap_id"]]["planned_pr"])):
             raise ValueError("Empty or premature implementation planning record")
         for affected in r["affected_keys"].split(";"):
             if affected not in matrix_keys and affected!="MASTER_OPERATIONAL_RECONCILIATION.csv":
