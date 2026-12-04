@@ -133,5 +133,5 @@ class ScopedImportReview:
         # Separate namespace: safety/audit dedup, not mutation idempotency at
         # the provider. Scope and canonical intent both contribute to the key.
         binding = hashlib.sha256((self._scope + draft.intent_digest).encode("ascii")).hexdigest()
-        op = self.journal.prepare(binding, binding, venue="sim")
+        op = self.journal.prepare_review(binding, binding)
         return {"status": status, "review_ref": op, "execution_permitted": False}

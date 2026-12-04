@@ -12,9 +12,11 @@ from uuid import uuid4
 
 HEX = re.compile(r"[0-9a-f]{64}")
 OP = re.compile(r"op_[0-9a-f]{32}")
+RECORD = re.compile(r"(?:op_|review_)[0-9a-f]{32}")
 KEY = re.compile(r"[A-Za-z0-9_-]{16,128}")
 SCOPE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 DB = "operations.sqlite3"
+RESTORED_INSPECTION = 0x534D5235
 
 
 class JournalDenied(ValueError):
@@ -45,7 +47,15 @@ def verify_files(root, name=DB):
             raise JournalDenied("Unsafe journal file")
 
 
+def inspection_only(conn):
+    value = conn.execute("PRAGMA application_id").fetchone()
+    if value not in {(0,), (RESTORED_INSPECTION,)}:
+        raise JournalDenied("Unrecognized journal application identifier")
+    return value == (RESTORED_INSPECTION,)
+
+
 def verify_state(conn):
+    inspection_only(conn)
     if (conn.execute("PRAGMA user_version").fetchone()[0] != 1
             or conn.execute("PRAGMA integrity_check").fetchall() != [("ok",)]
             or conn.execute("PRAGMA foreign_key_check").fetchone() is not None
@@ -56,12 +66,13 @@ def verify_state(conn):
             """).fetchone() is not None
             or conn.execute("""
               SELECT 1 FROM operation_events e JOIN operations o ON o.id=e.id
-              WHERE e.seq=0 AND e.evidence_hash != o.intent_hash
+              WHERE (e.seq IN (0, 1) AND e.evidence_hash != o.intent_hash)
+               OR (substr(o.id, 1, 7) = 'review_' AND e.seq != 0)
             """).fetchone() is not None):
         raise JournalDenied("Invalid journal state")
     for op, scope, request_hash, intent_hash in conn.execute(
             "SELECT id,scope,request_hash,intent_hash FROM operations"):
-        match(OP, op)
+        match(RECORD, op)
         for value in (scope, request_hash, intent_hash):
             match(HEX, value)
     for (digest,) in conn.execute("SELECT evidence_hash FROM operation_events"):
@@ -81,7 +92,7 @@ class Journal:
             with self.connect() as conn:
                 conn.executescript(files("simmer_master.storage").joinpath("migrations/v1.sql").read_text())
                 conn.execute("PRAGMA journal_mode=WAL")
-        with self.connect() as conn:
+        with self.connect(write=False) as conn:
             verify_state(conn)
 
     @contextmanager
@@ -93,6 +104,8 @@ class Journal:
             conn.execute("PRAGMA trusted_schema=OFF")
             conn.execute("PRAGMA foreign_keys=ON")
             if write:
+                if inspection_only(conn):
+                    raise JournalDenied("Restored journals are for inspection only")
                 conn.execute("PRAGMA synchronous=FULL")
             with conn:
                 yield conn
@@ -102,17 +115,32 @@ class Journal:
     def prepare(self, request_key, intent_hash, *, venue):
         if venue != "sim":
             raise JournalDenied("Non-SIM operation denied")
+        return self._prepare(request_key, intent_hash, prefix="op_")
+
+    def prepare_review(self, request_key, intent_hash):
+        """Persist a local review that can never be claimed for dispatch."""
+        return self._prepare(request_key, intent_hash, prefix="review_")
+
+    def _prepare(self, request_key, intent_hash, *, prefix):
         key = hashlib.sha256(match(KEY, request_key).encode("ascii")).hexdigest()
         match(HEX, intent_hash)
+        with self.connect(write=False) as read:
+            if inspection_only(read):
+                row = read.execute("SELECT id,intent_hash FROM operations WHERE scope=? AND request_hash=?",
+                                   (self.scope, key)).fetchone()
+                if not row or row[1] != intent_hash or not row[0].startswith(prefix):
+                    raise JournalDenied("Restored journals cannot prepare operations")
+                self._events(read, row[0])
+                return row[0]
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             row = conn.execute("SELECT id,intent_hash FROM operations WHERE scope=? AND request_hash=?",
                                (self.scope, key)).fetchone()
             if row:
-                if row[1] != intent_hash:
+                if row[1] != intent_hash or not row[0].startswith(prefix):
                     raise JournalDenied("Idempotency conflict")
                 return row[0]
-            op = "op_" + uuid4().hex
+            op = prefix + uuid4().hex
             conn.execute("INSERT INTO operations VALUES(?,?,?,?)", (op, self.scope, key, intent_hash))
             conn.execute("INSERT INTO operation_events VALUES(?,0,'PREPARED',?)", (op, intent_hash))
             return op
@@ -122,8 +150,17 @@ class Journal:
             SELECT e.seq,e.state,e.evidence_hash,o.intent_hash
             FROM operations o JOIN operation_events e ON o.id=e.id
             WHERE o.id=? AND o.scope=? ORDER BY e.seq""", (op, self.scope)).fetchall()
-        if rows and ([r[0] for r in rows] != list(range(len(rows))) or rows[0][2] != rows[0][3]):
+        if rows and ([r[0] for r in rows] != list(range(len(rows))) or
+                     tuple(r[1] for r in rows) not in {
+                         ("PREPARED",), ("PREPARED", "AMBIGUOUS"),
+                         ("PREPARED", "AMBIGUOUS", "CONFIRMED"),
+                         ("PREPARED", "AMBIGUOUS", "REJECTED"),
+                     } or any(r[2] != r[3] for r in rows[:2])):
             raise JournalDenied("Invalid journal state")
+        if op.startswith("review_") and len(rows) > 1:
+            raise JournalDenied("Review record cannot contain a dispatch checkpoint")
+        for row in rows:
+            match(HEX, row[2])
         return rows
 
     def _append(self, op, seq, state, digest):
@@ -134,6 +171,8 @@ class Journal:
             rows = self._events(conn, op)
             if seq > len(rows) or not rows:
                 raise JournalDenied("Missing previous operation checkpoint")
+            if seq == 1 and rows[0][3] != digest:
+                raise JournalDenied("Attempt digest must match the prepared operation")
             if seq == len(rows):
                 conn.execute("INSERT INTO operation_events VALUES(?,?,?,?)", (op, seq, state, digest))
             elif tuple(rows[seq][:3]) != (seq, state, digest):
@@ -152,6 +191,8 @@ class Journal:
             rows = self._events(conn, op)
             if not rows:
                 raise JournalDenied("Operation is outside the configured journal")
+            if rows[0][3] != attempt_hash:
+                raise JournalDenied("Attempt digest must match the prepared operation")
             if len(rows) != 1:
                 return False
             conn.execute("INSERT INTO operation_events VALUES(?,1,'AMBIGUOUS',?)",
@@ -165,7 +206,7 @@ class Journal:
         self._append(op, 2, verdict, observation_hash)
 
     def operation_status(self, operation_id):
-        match(OP, operation_id)
+        match(RECORD, operation_id)
         with self.connect(write=False) as conn:
             events = self._events(conn, operation_id)
         state, seq = "NOT_FOUND", None

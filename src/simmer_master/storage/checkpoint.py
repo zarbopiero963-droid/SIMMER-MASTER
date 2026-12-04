@@ -6,7 +6,7 @@ import sqlite3
 from pathlib import Path
 from uuid import uuid4
 
-from .journal import DB, HEX, Journal, JournalDenied, match, private_dir, verify_state
+from .journal import DB, HEX, Journal, JournalDenied, RESTORED_INSPECTION, match, private_dir, verify_state
 
 
 def digest(path):
@@ -59,6 +59,13 @@ def restore(snapshot_file: Path, sha256, directory, scope):
             raise JournalDenied("Snapshot checksum mismatch")
         with closing(sqlite3.connect(tmp.as_uri() + "?mode=ro&immutable=1", uri=True)) as conn:
             conn.execute("PRAGMA trusted_schema=OFF")
+            verify_state(conn)
+        # A digest proves byte integrity, not freshness. Persist the inspection
+        # fence in SQLite itself before publishing; a stale PREPARED snapshot
+        # can never re-arm a consumed send attempt through the supported API.
+        with closing(sqlite3.connect(tmp.as_uri() + "?mode=rw", uri=True)) as conn:
+            conn.execute("PRAGMA synchronous=FULL")
+            conn.execute(f"PRAGMA application_id={RESTORED_INSPECTION}")
             verify_state(conn)
         publish_verified(tmp, root / DB)
         return Journal(root, scope)
