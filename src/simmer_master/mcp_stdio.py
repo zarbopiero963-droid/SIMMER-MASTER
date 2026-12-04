@@ -31,6 +31,7 @@ from .execution.dutching import ScorePreview
 from .execution.orders import FixtureOrders
 from .execution.batches import batch_preview
 from .markets.correct_score import fixture_book
+from .markets.score_provider import ScoreCatalogReads
 from .execution.sim_order import AmbiguousOrder, SimOrders
 from .execution.sim_preview import PreviewRejected, preview_fixture_order
 
@@ -116,7 +117,7 @@ def local_status(journal, operation_id):
 
 def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders=None, sim_fixture=False,
                  portfolio=None, sim_close=None, score_preview=None, fixture_orders=None, risk=None, events=None, agents=None, replay=None,
-                 gateway_transport="stdio", automation=None):
+                 gateway_transport="stdio", automation=None, score_catalog=None):
     authentic = isinstance(reads, SimmerRestReads) and not reads.fixture_mode
     if authentic and evidence is None:
         raise ValueError("Authentic reads require a locally resolvable evidence store")
@@ -155,6 +156,19 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
             raise ValueError("Score preview requires the same scoped journal")
         raw += pack("pr08")
         dispatch.update({SCORE_TOOL:"catalog",DUTCH_TOOL:"preview"})
+    if score_catalog is not None:
+        if type(score_catalog) is not ScoreCatalogReads or score_catalog.base is not catalog or score_preview is not None:
+            raise ValueError("Selected Score reads require the same catalog and no fixture preview.")
+        spec = next(tool for tool in pack("pr08") if tool["name"] == SCORE_TOOL)
+        spec["description"] = "Read a bounded list of explicit score candidates; no event discovery, payout proof, quote or order."
+        spec["inputSchema"]["properties"].update({
+            "market_ids": {"type": "array", "minItems": 2, "maxItems": 20, "uniqueItems": True,
+                           "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$"}},
+            "venue": {"enum": ["polymarket", "kalshi"]},
+        })
+        spec["inputSchema"]["required"].append("market_ids")
+        raw.append(spec)
+        dispatch[SCORE_TOOL] = "catalog"
     if fixture_orders is not None:
         if type(fixture_orders) is not FixtureOrders or fixture_orders.journal is not journal:
             raise ValueError("Order fixtures require the same isolated journal")
@@ -239,13 +253,23 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                 result = error("UPSTREAM_UNAVAILABLE")
         elif name in {SCORE_TOOL,DUTCH_TOOL}:
             try:
-                data = await anyio.to_thread.run_sync(lambda: getattr(score_preview,dispatch[name])(**arguments))
-                complete = name == DUTCH_TOOL and data["plan"]["exhaustive"]
-                result = {"status":"preview" if name==DUTCH_TOOL else "partial",
-                          "request_id":request_id,"source":"local_fixture",
-                          "data":data,"complete":complete,
-                          "warnings":["SIM preview only; no order, fill or guaranteed return."],
-                          "provenance":"fixture","schema_revision":"v3.1"}
+                if score_catalog is not None:
+                    data = await anyio.to_thread.run_sync(lambda: score_catalog.catalog(**arguments))
+                    result = {"status":"partial","request_id":request_id,
+                              "source":"local_fixture","data":data,"complete":False,
+                              "warnings":["Selected metadata only. No completeness, settlement rules or executable quote."],
+                              "provenance":"fixture","schema_revision":"v3.1"}
+                    if authentic and registry.accepts(name, "outputSchema", result):
+                        result.update(source="simmer_rest", provenance="provider",
+                                      evidence_ref=evidence.record(name, request_id, data, False))
+                else:
+                    data = await anyio.to_thread.run_sync(lambda: getattr(score_preview,dispatch[name])(**arguments))
+                    complete = name == DUTCH_TOOL and data["plan"]["exhaustive"]
+                    result = {"status":"preview" if name==DUTCH_TOOL else "partial",
+                              "request_id":request_id,"source":"local_fixture",
+                              "data":data,"complete":complete,
+                              "warnings":["SIM preview only; no order, fill or guaranteed return."],
+                              "provenance":"fixture","schema_revision":"v3.1"}
             except ProviderError as exc:
                 result = error(exc.code if exc.code in ERRORS else "UPSTREAM_UNAVAILABLE")
             except Exception:
@@ -358,6 +382,7 @@ def main():
     parser.add_argument("--journal-scope")
     parser.add_argument("--sim-order-fixture", action="store_true")
     parser.add_argument("--correct-score-fixture", action="store_true")
+    parser.add_argument("--selected-score-read", action="store_true")
     parser.add_argument("--dutching-maximin-fixture", action="store_true")
     parser.add_argument("--orders-fixture", action="store_true")
     parser.add_argument("--event-feed-dir", type=Path)
@@ -378,6 +403,8 @@ def main():
         parser.error(str(exc))
     if (args.journal_dir is None) != (args.journal_scope is None):
         parser.error("--journal-dir and --journal-scope must be specified together")
+    if args.selected_score_read and (not catalog_enabled or args.correct_score_fixture):
+        parser.error("--selected-score-read requires the scoped catalog without SIM fixtures")
     if args.dutching_maximin_fixture and not args.correct_score_fixture:
         parser.error("--dutching-maximin-fixture requires --correct-score-fixture")
     if args.correct_score_fixture and (args.journal_dir is None or args.journal_scope != "score-fixture"):
@@ -421,9 +448,10 @@ def main():
         api_key=os.environ.get("SIMMER_MASTER_READ_API_KEY") or None,
         authorised_sim_agent_id=os.environ.get("SIMMER_MASTER_READ_AGENT_ID") or None,
     )
+    catalog = CatalogReads(reads) if catalog_enabled else None
     try:
-        anyio.run(serve, build_server(reads, evidence=evidence,
-                                  catalog=CatalogReads(reads) if catalog_enabled else None,
+        anyio.run(serve, build_server(reads, evidence=evidence, catalog=catalog,
+                                  score_catalog=ScoreCatalogReads(catalog) if args.selected_score_read else None,
                                   journal=journal, sim_fixture=args.sim_order_fixture,
                                   portfolio=PortfolioReads(reads) if portfolio_enabled else None,
                                   risk=RiskReads(reads) if risk_enabled else None,

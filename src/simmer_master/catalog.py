@@ -1,4 +1,5 @@
 """PR04: scoped market-data reads. No imports, trading or provider fallback."""
+from datetime import datetime, timezone
 from decimal import Decimal
 import re
 from types import MappingProxyType
@@ -132,10 +133,10 @@ def encode_query(query):
 
 
 class CatalogReads:
-    def __init__(self, client: SimmerRestReads):
+    def __init__(self, client: SimmerRestReads, *, clock=lambda: datetime.now(timezone.utc)):
         if not isinstance(client, SimmerRestReads) or not client.catalog_enabled:
             fail("POLICY_DENIED")
-        self.client = client
+        self.client, self._clock = client, clock
 
     def _read(self, path, **params):
         query = encode_query(params)
@@ -222,9 +223,26 @@ class CatalogReads:
         if data.get("success") is not True:
             fail("BLOCKED_PROVIDER_CONTRACT")
         probability(data.get("price"))
-        return block("polymarket-executable-quote", [{"record_id": market_id,
-                     "fields": fields({"price": Decimal(data["price"])}, ("price",),
-                                      {"price": "unit_fraction"})}])
+        stamp = data.get("quote_ts")
+        age = data.get("quote_age_seconds")
+        if type(age) not in {int, Decimal} or not 0 <= age <= 30:
+            fail("BLOCKED_PROVIDER_CONTRACT")
+        try:
+            checked = datetime.fromisoformat(_timestamp(stamp).replace("Z", "+00:00"))
+            seconds = (self._clock() - checked).total_seconds()
+        except (ValueError, TypeError, OverflowError):
+            fail("BLOCKED_PROVIDER_CONTRACT")
+        if not 0 <= seconds <= 30 or abs(Decimal(str(seconds)) - age) > 5:
+            fail("BLOCKED_PROVIDER_CONTRACT")
+        for field, expected in (("market_id", market_id), ("side", side), ("action", action)):
+            if field in data and data[field] != expected:
+                fail("SCOPE_DENIED")
+        items = fields({"price": Decimal(data["price"])}, ("price",), {"price": "unit_fraction"})
+        items.extend([
+            {"field_id": "quote_ts", "kind": "timestamp", "value": stamp, "unit": None},
+            {"field_id": "quote_age_seconds", "kind": "decimal", "value": _decimal(age), "unit": "seconds"},
+        ])
+        return block("polymarket-executable-quote", [{"record_id": market_id, "fields": items}])
 
     def check(self, *, url=None, condition_id=None, ticker=None):
         if sum(x is not None for x in (url, condition_id, ticker)) != 1:
