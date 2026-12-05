@@ -1,0 +1,907 @@
+{
+  "blocked_by_lab_category": {
+    "INPUT_OR_SCOPE_REQUIRED": 2,
+    "METHOD_NON_GET": 36,
+    "PROVIDER_SIDE_EFFECT_RISK": 3,
+    "READ_ALLOWLIST": 5,
+    "SCHEMA_NOT_AVAILABLE": 4,
+    "SENSITIVE_LAB_GUARD": 31
+  },
+  "hard_real_mcp_promoted": 0,
+  "identity_gate": "MATCHED_IDENTITY_SCHEMA_VALIDATED",
+  "live_enabled": false,
+  "notebook_commit": "d9ba0a0944d53fb22a08f94740e55eb07123b173",
+  "openapi_sha256": "ae38aedafd82c48578d210b003bdbb3fc04c2a8b63bdf7716247e03d533bb4c1",
+  "operations": [
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "DELETE",
+      "path_template": "/api/sdk/alerts/{alert_id}",
+      "reason": "DELETE_CHANGES_STATE",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "DELETE",
+      "path_template": "/api/sdk/markets/{market_id}/orders",
+      "reason": "DELETE_CHANGES_STATE",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "DELETE",
+      "path_template": "/api/sdk/orders",
+      "reason": "DELETE_CHANGES_STATE",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "DELETE",
+      "path_template": "/api/sdk/orders/{order_id}",
+      "reason": "DELETE_CHANGES_STATE",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "DELETE",
+      "path_template": "/api/sdk/positions/{market_id}/monitor",
+      "reason": "DELETE_CHANGES_STATE",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "DELETE",
+      "path_template": "/api/sdk/risk-alerts/{market_id}/{side}",
+      "reason": "DELETE_CHANGES_STATE",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "DELETE",
+      "path_template": "/api/sdk/webhooks/{webhook_id}",
+      "reason": "DELETE_CHANGES_STATE",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "READ_ALLOWLIST",
+      "method": "GET",
+      "path_template": "/api/leaderboard/all",
+      "reason": "OFFICIAL_RESPONSE_SCHEMA_VALIDATED",
+      "samples": [
+        {
+          "attempts": 1,
+          "http_status": 200,
+          "reason": "OFFICIAL_RESPONSE_SCHEMA_VALIDATED",
+          "status": "PASS"
+        }
+      ],
+      "status": "PASS"
+    },
+    {
+      "laboratory_category": "READ_ALLOWLIST",
+      "method": "GET",
+      "path_template": "/api/leaderboard/sdk-agents",
+      "reason": "OFFICIAL_RESPONSE_SCHEMA_VALIDATED",
+      "samples": [
+        {
+          "attempts": 1,
+          "http_status": 200,
+          "reason": "OFFICIAL_RESPONSE_SCHEMA_VALIDATED",
+          "status": "PASS"
+        }
+      ],
+      "status": "PASS"
+    },
+    {
+      "laboratory_category": "READ_ALLOWLIST",
+      "method": "GET",
+      "path_template": "/api/leaderboard/{venue}",
+      "reason": "OFFICIAL_RESPONSE_SCHEMA_VALIDATED",
+      "status": "PASS"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/agent-wallet/{agent_id}/pnl",
+      "reason": "PER_AGENT_WALLET_FINANCIAL_DATA",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/agent-wallets",
+      "reason": "ACCOUNT_WALLET_ADDRESSES",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/agents",
+      "reason": "LISTS_OTHER_AGENTS_IN_ACCOUNT",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "READ_ALLOWLIST",
+      "method": "GET",
+      "path_template": "/api/sdk/agents/me",
+      "reason": "OFFICIAL_RESPONSE_SCHEMA_VALIDATED",
+      "status": "PASS"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/agents/{agent_id}/cooldowns",
+      "reason": "AGENT_SCOPE_AND_COOLDOWN_DATA",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/agents/{agent_id}/sim-positions",
+      "reason": "PINNED_AGENT_AND_VENUE_PROJECTION_NOT_QUALIFIED",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/agents/{agent_id}/sim-resolved",
+      "reason": "PINNED_AGENT_AND_SETTLEMENT_SCOPE_NOT_QUALIFIED",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/agents/{agent_id}/sim-trades",
+      "reason": "PINNED_AGENT_AND_TRADE_HISTORY_NOT_QUALIFIED",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/alerts",
+      "reason": "PRIVATE_ACCOUNT_ALERTS",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/alerts/triggered",
+      "reason": "PRIVATE_TRIGGERED_ACCOUNT_ALERTS",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "PROVIDER_SIDE_EFFECT_RISK",
+      "method": "GET",
+      "path_template": "/api/sdk/briefing",
+      "reason": "READ_MAY_TRIGGER_PROVIDER_REDEMPTION",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "PROVIDER_SIDE_EFFECT_RISK",
+      "method": "GET",
+      "path_template": "/api/sdk/context/{market_id}",
+      "reason": "READ_EFFECTS_NOT_RULED_OUT",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SCHEMA_NOT_AVAILABLE",
+      "method": "GET",
+      "path_template": "/api/sdk/fast-markets",
+      "reason": "EMPTY_RESPONSE_SCHEMA_NO_FULL_PASS",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/fleet/summary",
+      "reason": "AGGREGATES_MULTIPLE_AGENTS",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SCHEMA_NOT_AVAILABLE",
+      "method": "GET",
+      "path_template": "/api/sdk/health",
+      "reason": "EMPTY_RESPONSE_SCHEMA_NO_FULL_PASS",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "READ_ALLOWLIST",
+      "method": "GET",
+      "path_template": "/api/sdk/markets",
+      "reason": "HISTORICAL_OBSERVATION_NOT_FULL_SCHEMA_VALIDATION",
+      "status": "NOT_RUN"
+    },
+    {
+      "laboratory_category": "INPUT_OR_SCOPE_REQUIRED",
+      "method": "GET",
+      "path_template": "/api/sdk/markets/check",
+      "reason": "NEEDS_VERIFIED_CONDITION_ID_OR_TICKER",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "READ_ALLOWLIST",
+      "method": "GET",
+      "path_template": "/api/sdk/markets/importable",
+      "reason": "RESPONSE_PROJECTION_ONLY_NO_OFFICIAL_SCHEMA",
+      "samples": [
+        {
+          "attempts": 2,
+          "http_status": 200,
+          "reason": "RESPONSE_PROJECTION_ONLY_NO_OFFICIAL_SCHEMA",
+          "status": "BLOCKED"
+        }
+      ],
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SCHEMA_NOT_AVAILABLE",
+      "method": "GET",
+      "path_template": "/api/sdk/markets/opportunities",
+      "reason": "EMPTY_RESPONSE_SCHEMA_NO_FULL_PASS",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "READ_ALLOWLIST",
+      "method": "GET",
+      "path_template": "/api/sdk/markets/{market_id}",
+      "reason": "NO_SAFE_SAMPLE_FROM_CATALOG",
+      "samples": [
+        {
+          "attempts": 0,
+          "reason": "NO_SAFE_SAMPLE_FROM_CATALOG",
+          "status": "BLOCKED"
+        }
+      ],
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "INPUT_OR_SCOPE_REQUIRED",
+      "method": "GET",
+      "path_template": "/api/sdk/markets/{market_id}/executable-price",
+      "reason": "NEEDS_REAL_VENUE_MARKET_AND_REVIEWED_QUOTE_SCOPE",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "READ_ALLOWLIST",
+      "method": "GET",
+      "path_template": "/api/sdk/markets/{market_id}/history",
+      "reason": "NO_SAFE_SAMPLE_FROM_CATALOG",
+      "samples": [
+        {
+          "attempts": 0,
+          "reason": "NO_SAFE_SAMPLE_FROM_CATALOG",
+          "status": "BLOCKED"
+        }
+      ],
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/orders/open",
+      "reason": "ORDER_SCOPE_MAY_INCLUDE_REAL_VENUES",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/outcomes",
+      "reason": "OUTCOME_FINANCIAL_SCOPE_AND_SKILL_SLUG",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/portfolio",
+      "reason": "MIXED_VENUE_BUCKETS_AND_LEGACY_TOTALS",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/positions",
+      "reason": "PORTFOLIO_VENUE_AND_OWNERSHIP_NOT_QUALIFIED",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/positions/expiring",
+      "reason": "POSITIVE_VENUE_SCOPE_NOT_DOCUMENTED",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/positions/monitors",
+      "reason": "RISK_MONITOR_ACCOUNT_SCOPE",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/risk-alerts",
+      "reason": "RISK_ALERT_ACCOUNT_SCOPE_NOT_SDK_INIT",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/settings",
+      "reason": "ACCOUNT_TRADING_WALLET_AND_LIMITS",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "READ_ALLOWLIST",
+      "method": "GET",
+      "path_template": "/api/sdk/skill-leaderboard",
+      "reason": "TIMEOUT",
+      "samples": [
+        {
+          "attempts": 2,
+          "http_status": null,
+          "reason": "TIMEOUT",
+          "status": "FAIL"
+        }
+      ],
+      "status": "FAIL"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/skill-rewards",
+      "reason": "PRIVATE_CREATOR_PAYOUT_HISTORY",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "READ_ALLOWLIST",
+      "method": "GET",
+      "path_template": "/api/sdk/skills",
+      "reason": "OFFICIAL_RESPONSE_SCHEMA_VALIDATED",
+      "samples": [
+        {
+          "attempts": 1,
+          "http_status": 200,
+          "reason": "OFFICIAL_RESPONSE_SCHEMA_VALIDATED",
+          "status": "PASS"
+        },
+        {
+          "attempts": 1,
+          "http_status": 200,
+          "reason": "OFFICIAL_RESPONSE_SCHEMA_VALIDATED",
+          "status": "PASS"
+        },
+        {
+          "attempts": 1,
+          "http_status": 200,
+          "reason": "OFFICIAL_RESPONSE_SCHEMA_VALIDATED",
+          "status": "PASS"
+        }
+      ],
+      "status": "PASS"
+    },
+    {
+      "laboratory_category": "READ_ALLOWLIST",
+      "method": "GET",
+      "path_template": "/api/sdk/skills/featured",
+      "reason": "NO_OFFICIAL_RESPONSE_SCHEMA",
+      "samples": [
+        {
+          "attempts": 1,
+          "http_status": 200,
+          "reason": "NO_OFFICIAL_RESPONSE_SCHEMA",
+          "status": "BLOCKED"
+        }
+      ],
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/skills/mine",
+      "reason": "PRIVATE_CREATOR_SCOPE",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/skills/mine/metrics",
+      "reason": "PRIVATE_CREATOR_METRICS",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/skills/mine/metrics/{slug}/insights",
+      "reason": "PRIVATE_CREATOR_METRICS_AND_SKILL_SLUG",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/skills/mine/metrics/{slug}/trend",
+      "reason": "PRIVATE_CREATOR_METRICS_AND_SKILL_SLUG",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "READ_ALLOWLIST",
+      "method": "GET",
+      "path_template": "/api/sdk/skills/{slug}",
+      "reason": "NO_OFFICIAL_RESPONSE_SCHEMA",
+      "samples": [
+        {
+          "attempts": 1,
+          "http_status": 200,
+          "reason": "NO_OFFICIAL_RESPONSE_SCHEMA",
+          "status": "BLOCKED"
+        }
+      ],
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/trades",
+      "reason": "TRADE_HISTORY_OWNERSHIP_AND_VENUE_NOT_QUALIFIED",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/user/settings",
+      "reason": "ACCOUNT_TRADING_AND_RISK_SETTINGS",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/user/sim-positions",
+      "reason": "POOLED_WALLET_MULTI_AGENT_SCOPE",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/user/sim-resolved",
+      "reason": "POOLED_SETTLEMENT_MULTI_AGENT_SCOPE",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/user/sim-trades",
+      "reason": "POOLED_WALLET_MULTI_AGENT_SCOPE",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SCHEMA_NOT_AVAILABLE",
+      "method": "GET",
+      "path_template": "/api/sdk/version-check",
+      "reason": "EMPTY_RESPONSE_SCHEMA_NO_FULL_PASS",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/wallet/credentials/check",
+      "reason": "WALLET_CREDENTIAL_SCOPE",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "PROVIDER_SIDE_EFFECT_RISK",
+      "method": "GET",
+      "path_template": "/api/sdk/wallet/link/challenge",
+      "reason": "ISSUES_WALLET_LINK_NONCE_NOT_A_PURE_READ",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/wallet/{wallet_address}/positions",
+      "reason": "THIRD_PARTY_WALLET_SCOPE",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "SENSITIVE_LAB_GUARD",
+      "method": "GET",
+      "path_template": "/api/sdk/webhooks",
+      "reason": "PRIVATE_SUBSCRIPTION_CONFIGURATION",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "PATCH",
+      "path_template": "/api/sdk/agents/me/settings",
+      "reason": "PATCH_CHANGES_STATE",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "PATCH",
+      "path_template": "/api/sdk/agents/{agent_id}/settings",
+      "reason": "PATCH_CHANGES_STATE",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "PATCH",
+      "path_template": "/api/sdk/user/settings",
+      "reason": "PATCH_CHANGES_STATE",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/agent-wallet/register",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/agents/register",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/agents/{agent_id}/reactivate",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/agents/{agent_id}/release",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/alerts",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/copytrading/execute",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/dw-redeem/prepare",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/dw-redeem/submit",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/markets/import",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/markets/import/kalshi",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/positions/{market_id}/monitor",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/redeem",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/redeem/report",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/settings",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/skills",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/trade",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/trade/kalshi/quote",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/trade/kalshi/submit",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/trades/batch",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/troubleshoot",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/wallet/broadcast-tx",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/wallet/credentials/derive-via-proxy",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/wallet/link",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/wallet/unlink",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/webhooks",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    },
+    {
+      "laboratory_category": "METHOD_NON_GET",
+      "method": "POST",
+      "path_template": "/api/sdk/webhooks/test",
+      "reason": "POST_OUTSIDE_READ_ONLY_ALLOWLIST",
+      "status": "BLOCKED"
+    }
+  ],
+  "plan_denial_established": false,
+  "private_read_phase_design": {
+    "review_required": [
+      "documented route with no provider side effects",
+      "confirmed credential scope",
+      "isolated ownership before and after each request",
+      "applicable venue check",
+      "redacted outcome only",
+      "agent pin derived from secrets; no arbitrary IDs or paths"
+    ],
+    "route_review": [
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/agent-wallet/{agent_id}/pnl",
+        "reason": "PER_AGENT_WALLET_FINANCIAL_DATA"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/agent-wallets",
+        "reason": "ACCOUNT_WALLET_ADDRESSES"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/agents",
+        "reason": "LISTS_OTHER_AGENTS_IN_ACCOUNT"
+      },
+      {
+        "design_status": "AGENT_BOUND_CANDIDATE_NOT_AUTHORIZED",
+        "path_template": "/api/sdk/agents/{agent_id}/cooldowns",
+        "reason": "AGENT_SCOPE_AND_COOLDOWN_DATA"
+      },
+      {
+        "design_status": "AGENT_BOUND_CANDIDATE_NOT_AUTHORIZED",
+        "path_template": "/api/sdk/agents/{agent_id}/sim-positions",
+        "reason": "PINNED_AGENT_AND_VENUE_PROJECTION_NOT_QUALIFIED"
+      },
+      {
+        "design_status": "AGENT_BOUND_CANDIDATE_NOT_AUTHORIZED",
+        "path_template": "/api/sdk/agents/{agent_id}/sim-resolved",
+        "reason": "PINNED_AGENT_AND_SETTLEMENT_SCOPE_NOT_QUALIFIED"
+      },
+      {
+        "design_status": "AGENT_BOUND_CANDIDATE_NOT_AUTHORIZED",
+        "path_template": "/api/sdk/agents/{agent_id}/sim-trades",
+        "reason": "PINNED_AGENT_AND_TRADE_HISTORY_NOT_QUALIFIED"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/alerts",
+        "reason": "PRIVATE_ACCOUNT_ALERTS"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/alerts/triggered",
+        "reason": "PRIVATE_TRIGGERED_ACCOUNT_ALERTS"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/fleet/summary",
+        "reason": "AGGREGATES_MULTIPLE_AGENTS"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/orders/open",
+        "reason": "ORDER_SCOPE_MAY_INCLUDE_REAL_VENUES"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/outcomes",
+        "reason": "OUTCOME_FINANCIAL_SCOPE_AND_SKILL_SLUG"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/portfolio",
+        "reason": "MIXED_VENUE_BUCKETS_AND_LEGACY_TOTALS"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/positions",
+        "reason": "PORTFOLIO_VENUE_AND_OWNERSHIP_NOT_QUALIFIED"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/positions/expiring",
+        "reason": "POSITIVE_VENUE_SCOPE_NOT_DOCUMENTED"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/positions/monitors",
+        "reason": "RISK_MONITOR_ACCOUNT_SCOPE"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/risk-alerts",
+        "reason": "RISK_ALERT_ACCOUNT_SCOPE_NOT_SDK_INIT"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/settings",
+        "reason": "ACCOUNT_TRADING_WALLET_AND_LIMITS"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/skill-rewards",
+        "reason": "PRIVATE_CREATOR_PAYOUT_HISTORY"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/skills/mine",
+        "reason": "PRIVATE_CREATOR_SCOPE"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/skills/mine/metrics",
+        "reason": "PRIVATE_CREATOR_METRICS"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/skills/mine/metrics/{slug}/insights",
+        "reason": "PRIVATE_CREATOR_METRICS_AND_SKILL_SLUG"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/skills/mine/metrics/{slug}/trend",
+        "reason": "PRIVATE_CREATOR_METRICS_AND_SKILL_SLUG"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/trades",
+        "reason": "TRADE_HISTORY_OWNERSHIP_AND_VENUE_NOT_QUALIFIED"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/user/settings",
+        "reason": "ACCOUNT_TRADING_AND_RISK_SETTINGS"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/user/sim-positions",
+        "reason": "POOLED_WALLET_MULTI_AGENT_SCOPE"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/user/sim-resolved",
+        "reason": "POOLED_SETTLEMENT_MULTI_AGENT_SCOPE"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/user/sim-trades",
+        "reason": "POOLED_WALLET_MULTI_AGENT_SCOPE"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/wallet/credentials/check",
+        "reason": "WALLET_CREDENTIAL_SCOPE"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/wallet/{wallet_address}/positions",
+        "reason": "THIRD_PARTY_WALLET_SCOPE"
+      },
+      {
+        "design_status": "GUARD_REMAINS_CLOSED",
+        "path_template": "/api/sdk/webhooks",
+        "reason": "PRIVATE_SUBSCRIPTION_CONFIGURATION"
+      }
+    ],
+    "status": "OFFLINE_DESIGN_NOT_DISPATCHABLE"
+  },
+  "raw_report_sha256": "2956c09cc9b2a5c1ffc1608d0b0b884f3050d150ef4798e8af0d9bb7e79636db",
+  "reported_distinct_operations_attempted_cumulative": 16,
+  "requests_this_session_including_identity": 12,
+  "runner_fingerprint_sha256": "d8566a1d628e9cff8986d70d698c6e8f674b9dd46436e960eeeb565ef24fd28e",
+  "sim_mutations_enabled": false,
+  "sim_phase_design": {
+    "network_dispatch_added": false,
+    "requirements": [
+      "explicit owner authorization for each scoped test",
+      "proof of SIM-only venue and no fallback",
+      "separate credential scope",
+      "reconciliation before any retry",
+      "redacted evidence and no live tests"
+    ],
+    "status": "NOT_AUTHORIZED_NOT_RUN"
+  },
+  "source": "OWNER_RUN_COLAB_REDACTED_PROJECTION",
+  "status_counts": {
+    "BLOCKED": 81,
+    "FAIL": 1,
+    "NOT_RUN": 1,
+    "PASS": 5
+  }
+}

@@ -28,6 +28,11 @@ CATALOG = "/api/sdk/markets"
 SKILLS = "/api/sdk/skills"
 # id, archived path template, fixed concrete path, exact query, uses bearer
 STEPS = (
+    ("markets_page_1", CATALOG, CATALOG, {"venue": "sim", "status": "active", "limit": "1", "offset": "0"}, True),
+    ("markets_page_2", CATALOG, CATALOG, {"venue": "sim", "status": "active", "limit": "1", "offset": "1"}, True),
+    ("market_detail_schema", CATALOG + "/{market_id}", CATALOG + "/{market_id}", {}, True),
+    ("market_history_schema", CATALOG + "/{market_id}/history", CATALOG + "/{market_id}/history",
+     {"hours": "1", "interval": "15"}, True),
     ("skills_weather", SKILLS, SKILLS, {"category": "weather", "q": "weather"}, False),
     ("skills_trading", SKILLS, SKILLS, {"category": "trading", "q": "market"}, False),
     ("skills_query", SKILLS, SKILLS, {"q": "weather"}, False),
@@ -38,11 +43,6 @@ STEPS = (
     ("all_leaderboards_schema", "/api/leaderboard/all", "/api/leaderboard/all", {"limit": "1"}, False),
     ("sdk_leaderboard_schema", "/api/leaderboard/sdk-agents", "/api/leaderboard/sdk-agents", {"limit": "1"}, False),
     ("public_skill_leaderboard", "/api/sdk/skill-leaderboard", "/api/sdk/skill-leaderboard", {"limit": "1"}, False),
-    ("markets_page_1", CATALOG, CATALOG, {"venue": "sim", "status": "active", "limit": "10", "offset": "0"}, True),
-    ("markets_page_2", CATALOG, CATALOG, {"venue": "sim", "status": "active", "limit": "10", "offset": "10"}, True),
-    ("market_detail_schema", CATALOG + "/{market_id}", CATALOG + "/{market_id}", {}, True),
-    ("market_history_schema", CATALOG + "/{market_id}/history", CATALOG + "/{market_id}/history",
-     {"hours": "1", "interval": "15"}, True),
 )
 MARKET_ID = r"[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}"
 SLUG = r"[a-z0-9][a-z0-9-]{0,62}"
@@ -51,6 +51,48 @@ MAX_REQUESTS = 28
 BATCH_SECONDS = 100
 MAX_RATE_WAIT = 15
 STATUSES = ("PASS", "FAIL", "BLOCKED", "NOT_RUN")
+READINESS_PHASES = {
+    "private-readiness": "BLOCKED_SCOPE_OWNERSHIP_OR_PROVIDER_CONTRACT",
+    "sim-readiness": "BLOCKED_EXPLICIT_AUTHORIZATION_AND_ISOLATED_VENUE",
+    "websocket-readiness": "BLOCKED_PROVIDER_CONTRACT",
+    "sdk-inventory": "INVENTORY_ONLY_NO_PROVIDER_PARITY",
+    "mcp-inventory": "INVENTORY_ONLY_NO_PROVIDER_CERTIFICATION",
+}
+SKILL_LEADERBOARD_PATH = "/api/sdk/skill-leaderboard"
+
+
+def round_3_rows(config):
+    return {(r["method"], r["path_template"]): r for r in config.get("history_3", {}).get("operations", ())}
+
+
+def readiness_report(config, phase):
+    """Report review status without loading credentials, checkpoint or transport."""
+    if phase not in READINESS_PHASES:
+        raise ValueError("Unrecognised readiness phase")
+    result = report(config, {"steps": {}, "hold_until": 0}, "NOT_ATTEMPTED_READINESS_ONLY", 0)
+    result["mode"] = phase
+    readiness = {"status": READINESS_PHASES[phase], "network_attempts": 0,
+                 "authentic_evidence": False}
+    history = config.get("history_3", {})
+    if phase == "private-readiness":
+        rows = history.get("private_read_phase_design", {}).get("route_review", [])
+        readiness["operations"] = [
+            {"method": "GET", "path_template": r["path_template"], "status": "BLOCKED",
+             "reason": r["reason"], "design_status": r["design_status"]}
+            for r in rows
+        ]
+        readiness["review_required"] = history.get("private_read_phase_design", {}).get("review_required", [])
+    elif phase == "sim-readiness":
+        readiness["method_guard"] = "NO_MUTATING_TRANSPORT_IN_THIS_NOTEBOOK"
+        readiness["review_required"] = history.get("sim_phase_design", {}).get("requirements", [])
+    elif phase == "websocket-readiness":
+        readiness["method_guard"] = "NO_UNVERIFIED_WEBSOCKET_DIAL"
+    else:
+        lane = "sdk" if phase == "sdk-inventory" else "mcp"
+        readiness.update(config["inventory_lanes"][lane])
+        readiness["method_guard"] = "STATIC_INVENTORY_NO_DISPATCH"
+    result["readiness"] = readiness
+    return result
 
 
 class RefuseRedirect(HTTPRedirectHandler):
@@ -241,6 +283,7 @@ def report(config, data, gate, attempts):
     historic = {(x["method"], x["path_template"]): x for x in config["history"]["operations"]}
     previous = {(x["method"], x["path_template"]): x for x in config["history_2"]["operations"]}
     audit = {(x["method"], x["path_template"]): x for x in config["review"]}
+    third_round = round_3_rows(config)
     steps = {}
     for name, template, *_ in STEPS:
         if name in data["steps"]:
@@ -259,18 +302,25 @@ def report(config, data, gate, attempts):
         prior = previous.get((method, path))
         if prior:
             status, reason = prior["prior_status"], prior["prior_reason"]
+        observed = third_round.get((method, path))
+        if observed:
+            status, reason = observed["status"], observed["reason"]
         if method == "GET" and path == IDENTITY and "identity_schema_valid" in data:
             status, reason = (("PASS", "OFFICIAL_RESPONSE_SCHEMA_VALIDATED") if data["identity_schema_valid"] is True
                               else ("FAIL", "OFFICIAL_RESPONSE_SCHEMA_MISMATCH"))
-        if items:
-            chosen = next((r for r in items if r["status"] == "FAIL"), None)
-            chosen = chosen or next((r for r in items if r["status"] == "PASS"), items[-1])
+        actual_items = [r for r in items if r["attempts"] > 0]
+        if actual_items:
+            chosen = next((r for r in actual_items if r["status"] == "FAIL"), None)
+            chosen = chosen or next((r for r in actual_items if r["status"] == "PASS"), actual_items[-1])
             status, reason = chosen["status"], chosen["reason"]
+        elif items and not observed:
+            status, reason = items[-1]["status"], items[-1]["reason"]
         plan = plan_note(method, path, config["rates"])
         if any(s.get("http_status") == 403 for s in items):
             plan["observed_access"] = "HTTP_403_CAUSE_NOT_CONFIRMED"
         rows.append({"method": method, "path_template": path, "status": status, "reason": reason,
-                     "historical_observation": history, "previous_lab_observation": prior, "samples": items,
+                     "historical_observation": history, "previous_lab_observation": prior,
+                     "round_3_observation": observed, "samples": items,
                      "review_category": review["review_category"], "required_parameters": review["required_parameters"],
                      "openapi_pointer": review["openapi_pointer"], "plan": plan})
     counts = Counter(x["status"] for x in rows)
@@ -280,9 +330,14 @@ def report(config, data, gate, attempts):
             "attempts_this_run_including_gate": attempts, "resume_not_before_utc_epoch": data["hold_until"],
             "distinct_operations_attempted_cumulative":sum(
                 r["historical_observation"] is not None or r["previous_lab_observation"] is not None
-                or any(x.get("attempts",0) > 0 for x in r["samples"]) for r in rows),
+                or any(x.get("attempts",0) > 0 for lane in (
+                    r["samples"], (r["round_3_observation"] or {}).get("samples", ())) for x in lane)
+                for r in rows),
             "status_counts": {k: counts[k] for k in STATUSES},
             "historical_observation_source": config["history"]["source"],
+            "round_3_evidence": {k: config["history_3"][k] for k in (
+                "source", "notebook_commit", "runner_fingerprint_sha256", "raw_report_sha256"
+            )} if "history_3" in config else None,
             "lanes": {"REST": "THIS_REPORT", "MCP": "SEPARATE_NOTEBOOK_SECTION",
                       "SDK": "SEPARATE_PINNED_LANE_SIM_GATES_REQUIRED",
                       "WEBSOCKET": "BLOCKED_PROVIDER_CONTRACT",
@@ -311,11 +366,28 @@ def run(config, key, pin, checkpoint, *, restore=None, paginate=True, opener=Non
     if data["hold_until"] > clock():
         return report(config, data, "PAUSED_RATE_LIMIT", 0)
 
-    def pending(name):
-        prev = data["steps"].get(name)
-        return not prev or (prev["reason"] in RETRYABLE and prev["attempts"] < 2)
+    observations = round_3_rows(config)
 
-    todo = [step for step in STEPS if pending(step[0])
+    def max_attempts(name):
+        # Both previous leaderboard requests timed out. Schedule at most one
+        # additional, explicit diagnostic with this notebook version/checkpoint.
+        return 1 if name == "public_skill_leaderboard" and observations else 2
+
+    def pending(name, template):
+        if name == "markets_page_2":
+            first = data["steps"].get("markets_page_1")
+            if data.get("sample_public_market") or (first and not first.get("full_page")
+                    and not pending("markets_page_1", CATALOG)):
+                return False
+        prev = data["steps"].get(name)
+        if prev is not None:
+            return prev["reason"] in RETRYABLE and prev["attempts"] < max_attempts(name)
+        old = observations.get(("GET", template), {})
+        if old.get("status") == "PASS":
+            return False
+        return not any(x.get("http_status") == 200 for x in old.get("samples", ()))
+
+    todo = [step for step in STEPS if pending(step[0], step[1])
             and (paginate or not step[0].startswith("markets_page"))]
     if not todo:
         return report(config, data, "NOT_NEEDED_NO_PENDING_STEP", 0)
@@ -338,7 +410,9 @@ def run(config, key, pin, checkpoint, *, restore=None, paginate=True, opener=Non
     identity_schema = schema_check(config["schemas"][IDENTITY], body)
     data["identity_schema_valid"] = identity_schema
     write_checkpoint(checkpoint, key, pin, fingerprint, data)
-    gate = "MATCHED_IDENTITY_SCHEMA_VALIDATED" if identity_schema else "MATCHED_IDENTITY_SCHEMA_MISMATCH"
+    if not identity_schema:
+        return report(config, data, "MATCHED_IDENTITY_SCHEMA_MISMATCH", 1)
+    gate = "MATCHED_IDENTITY_SCHEMA_VALIDATED"
     market, slug = data.get('sample_public_market'), data.get('sample_public_skill')
     attempts = 1
     stop = False
@@ -347,7 +421,7 @@ def run(config, key, pin, checkpoint, *, restore=None, paginate=True, opener=Non
             break
         if name == "markets_page_2":
             previous = data["steps"].get("markets_page_1", {})
-            if previous.get("full_page") is not True:
+            if market is not None or previous.get("full_page") is not True:
                 continue
         if (("{market_id}" in path and market is None) or ("{slug}" in path and slug is None)):
             # An exact public catalog dependency may become available in a later version.
@@ -368,7 +442,7 @@ def run(config, key, pin, checkpoint, *, restore=None, paginate=True, opener=Non
             if name.startswith("markets_page") and type(payload) is dict and type(payload.get("markets")) is list:
                 rows = payload["markets"]
                 if name == "markets_page_1":
-                    row["full_page"] = len(rows) == 10
+                    row["full_page"] = len(rows) == 1
                 market = market or next((x["id"] for x in rows if type(x) is dict
                                          and type(x.get("id")) is str and re.fullmatch(MARKET_ID,x["id"])),None)
             if path == SKILLS and result == "PASS":
@@ -388,7 +462,7 @@ def run(config, key, pin, checkpoint, *, restore=None, paginate=True, opener=Non
                 stop = True
                 break
             wait = max(0, data["hold_until"] - clock()) if status == 429 else 1
-            retry_allowed = (reason in RETRYABLE and row["attempts"] < 2 and attempts < MAX_REQUESTS
+            retry_allowed = (reason in RETRYABLE and row["attempts"] < max_attempts(name) and attempts < MAX_REQUESTS
                              and wait <= MAX_RATE_WAIT and clock()-started+wait+8 < BATCH_SECONDS)
             if not retry_allowed:
                 stop = status == 429
