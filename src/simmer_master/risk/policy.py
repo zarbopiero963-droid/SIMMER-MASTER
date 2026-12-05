@@ -4,6 +4,8 @@ from pathlib import Path
 import re
 import sqlite3
 
+from .writer_fence import FenceDenied, require_writer
+
 _ID = re.compile(r"[A-Za-z0-9_-]{1,96}")
 _MAX = 10**12  # integer hundredths of SIM; no implicit currency conversion
 
@@ -32,14 +34,18 @@ class ReserveBook:
     this component; a confirmed debit stays allocated. No deadline releases an
     ambiguous debit. Never use a fixture book as an upstream authorization.
     """
-    def __init__(self, path: Path, cap: int):
+    def __init__(self, path: Path, cap: int, *, writer=None):
+        self._writer = writer
         self.path = Path(path).resolve()
+        self._initialize(cap)
+
+    def _initialize(self, cap):
         cents(cap)
         with self._write() as db:
-            db.execute("CREATE TABLE IF NOT EXISTS config(id INTEGER PRIMARY KEY CHECK(id=1),cap INTEGER NOT NULL,halt INTEGER NOT NULL)")
-            db.execute("CREATE TABLE IF NOT EXISTS budgets(agent TEXT NOT NULL,strategy TEXT NOT NULL,cap INTEGER NOT NULL,PRIMARY KEY(agent,strategy))")
-            db.execute("CREATE TABLE IF NOT EXISTS holds(intent TEXT PRIMARY KEY,agent TEXT NOT NULL,strategy TEXT NOT NULL,amount INTEGER NOT NULL,state TEXT NOT NULL CHECK(state IN ('held','ambiguous','debited','rejected')))")
-            db.execute("INSERT OR IGNORE INTO config VALUES(1,?,1)", (cap,))
+            db.execute("CREATE TABLE IF NOT EXISTS config(id INTEGER PRIMARY KEY CHECK(id=1),cap BIGINT NOT NULL,halt INTEGER NOT NULL)")
+            db.execute("CREATE TABLE IF NOT EXISTS budgets(agent TEXT NOT NULL,strategy TEXT NOT NULL,cap BIGINT NOT NULL,PRIMARY KEY(agent,strategy))")
+            db.execute("CREATE TABLE IF NOT EXISTS holds(intent TEXT PRIMARY KEY,agent TEXT NOT NULL,strategy TEXT NOT NULL,amount BIGINT NOT NULL,state TEXT NOT NULL CHECK(state IN ('held','ambiguous','debited','rejected')))")
+            db.execute("INSERT INTO config VALUES(1,?,1) ON CONFLICT(id) DO NOTHING", (cap,))
             if db.execute("SELECT cap FROM config").fetchone() != (cap,):
                 raise RiskRefusal("Existing global cap mismatch")
 
@@ -50,6 +56,10 @@ class ReserveBook:
             db.execute("PRAGMA synchronous=FULL")
             with db:
                 db.execute("BEGIN IMMEDIATE")
+                try:
+                    require_writer(db, self._writer)
+                except FenceDenied:
+                    raise RiskRefusal("No active ledger writer credential") from None
                 yield db
 
     def halt(self, enabled: bool):
