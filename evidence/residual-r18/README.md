@@ -34,3 +34,11 @@ rollback come prove separate salvo protocollo che preservi e attesti la finestra
 completa. Conservare journal e ricevute, confrontare digest e checkpoint prima
 di ogni ripartenza; non riarmare operazioni ambigue e non usare l'esito del
 replay come certificazione del provider o del client remoto. LIVE resta OFF.
+
+### Regressione Windows rilevata dalla prima CI
+
+Il checkout Windows ha convertito in CRLF il tape PR14 protetto da SHA-256;
+il runner ha correttamente rifiutato il file. I due tape distribuiti sono
+ora marcati `-text`: i byte immutabili vanno preservati, non normalizzati
+dal loader o accettati ignorando il digest. Il test esegue entrambe le
+fixture anche dal pacchetto installato su Windows.
