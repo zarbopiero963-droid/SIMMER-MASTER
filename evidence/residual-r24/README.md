@@ -22,8 +22,13 @@ gli ID JSON-RPC del client non vengono sovrascritti. Per tool/call lo stesso
 ID alimenta il risultato e, solo se esiste un provider attivo autorizzato,
 la ricevuta già prevista. Nessun bearer nel contesto o nella ricevuta.
 
-I test R24 esercitano realmente HTTP loopback e concorrenza con dati fittizi.
-Terminazione TLS, identità dell'operatore, revoca da un issuer reale, profili
+I test R24 esercitano HTTP e TLS su loopback, con certificato effimero
+validato dal client, rifiuto di certificato non fidato e nessuna fiducia
+negli header proxy. L'ASGI richiede HTTPS in modalità diretta e continua
+a non configurare né avviare un listener pubblico. Il burst autenticato
+di 24 mantiene compatibili tre cicli MCP ravvicinati: il primo tentativo
+CI, con burst di 12, aveva restituito 429 nel test R20 preservato.
+TLS distribuito, identità dell'operatore, revoca da un issuer reale, profili
 dei client, connettori/tunnel, no-dispatch sotto provider autentico e privacy
 dell'hosting richiedono qualifica separata. Questo non è un deploy e non
 certifica ChatGPT o OpenClaw. F09 resta aperta, HRM-05 OPEN/NOT_RUN,

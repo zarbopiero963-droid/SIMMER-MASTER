@@ -1,5 +1,9 @@
 """Private canonical fixture; no real token, provider, or external network."""
 import re
+import ssl
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 import anyio
@@ -98,6 +102,46 @@ class PrivateGatewayTests(unittest.TestCase):
                     self.assertIn("retry-after", response.headers)
 
         anyio.run(run)
+
+    def test_private_tls_authentication_and_verified_certificate_on_loopback(self):
+        async def run(cert, key):
+            async def introspect(_):
+                return info()
+
+            def factory(port):
+                return app(port, introspect, direct_loopback_tls=True)
+
+            ctx = ssl.create_default_context(cafile=str(cert))
+            tls = {"ssl_certfile": str(cert), "ssl_keyfile": str(key)}
+            async with running(factory, tls=tls) as base:
+                async with httpx.AsyncClient(trust_env=False) as untrusted:
+                    with self.assertRaises(httpx.ConnectError):
+                        await untrusted.post(base + "/mcp", headers=HEADERS, json=init())
+                async with httpx.AsyncClient(verify=ctx, trust_env=False) as verified:
+                    absent = await verified.post(base + "/mcp", json=init())
+                    self.assertEqual(absent.status_code, 401)
+                    self.assertIn(RESOURCE.replace("/mcp", "/.well-known/oauth-protected-resource/mcp"),
+                                  absent.headers["www-authenticate"])
+                    self.assertEqual((await verified.post(base + "/mcp", headers=HEADERS, json=init())).status_code, 200)
+                    reply = await verified.post(base + "/mcp", headers=HEADERS, json=body(
+                        "tools/call", params={"name": "sm_get_health", "arguments": {}}
+                    ))
+                    result = reply.json()["result"]["structuredContent"]
+                    self.assertEqual(result["request_id"], reply.headers["x-request-id"])
+                    self.assertEqual(result["provenance"], "fixture")
+            async with running(factory) as clear, httpx.AsyncClient(trust_env=False) as raw:
+                spoof = await raw.post(clear + "/mcp", json=init(), headers={**HEADERS, "X-Forwarded-Proto": "https"})
+                self.assertEqual(spoof.status_code, 403)
+
+        with TemporaryDirectory() as working:
+            cert, key = Path(working) / "cert.pem", Path(working) / "key.pem"
+            subprocess.run(
+                ["openssl", "req", "-x509", "-nodes", "-newkey", "rsa:2048", "-days", "1",
+                 "-subj", "/CN=localhost", "-addext", "subjectAltName=IP:127.0.0.1",
+                 "-out", str(cert), "-keyout", str(key)],
+                check=True, capture_output=True, timeout=15,
+            )
+            anyio.run(run, cert, key)
 
     def test_capacity_refill_and_backward_clock(self):
         now = [10.0]

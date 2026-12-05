@@ -48,14 +48,17 @@ def external_origin(resource):
 
 
 def application(*, port: int, grant, reads=None, evidence=None, canonical_https_resource=None,
-                private_limits=(24, 120, 12, 60)):
+                private_limits=(36, 120, 24, 60), direct_loopback_tls=False):
     if type(private_limits) is not tuple or len(private_limits) != 4:
         raise ValueError("Expected bounded listener and grant allowances")
     preauth, authorised = RateBucket(*private_limits[:2]), RateBucket(*private_limits[2:])
     if type(port) is not int or not 1 <= port <= 65535 or type(grant) not in (LocalGrant, OAuthGrant):
         raise ValueError("The loopback port and an explicit resource verifier are required")
+    if type(direct_loopback_tls) is not bool or (direct_loopback_tls and canonical_https_resource is None):
+        raise ValueError("Direct TLS is limited to the explicit private OAuth profile")
+    scheme = "https" if direct_loopback_tls else "http"
     host = f"{HOST}:{port}"
-    origin = "http://" + host
+    origin = f"{scheme}://" + host
     resource = origin + PATH
     metadata = origin + WELL_KNOWN if type(grant) is OAuthGrant else None
     if canonical_https_resource is not None:
@@ -63,8 +66,8 @@ def application(*, port: int, grant, reads=None, evidence=None, canonical_https_
             raise ValueError("Private ingress requires the OAuth health-only profile")
         metadata = external_origin(canonical_https_resource) + WELL_KNOWN
         resource = canonical_https_resource
-        # The ASGI ingress is still loopback only, with the original Host and
-        # origin guard; trust no proxy headers and do not start a listener here.
+        # Both modes remain loopback only; trusted operator-supplied TLS
+        # termination is optional, never inferred from forwarded headers.
     if metadata and grant.resource != resource:
         raise ValueError("Token audience must exactly match this MCP resource")
     reads = SimmerRestReads(transport=_fixture) if reads is None else reads
@@ -99,7 +102,7 @@ def application(*, port: int, grant, reads=None, evidence=None, canonical_https_
         pairs = scope.get("headers", [])
         get = lambda key: [v for k, v in pairs if k == key]
         peer = scope.get("client")
-        checked = (peer and peer[0] == HOST and scope.get("scheme") == "http"
+        checked = (peer and peer[0] == HOST and scope.get("scheme") == scheme
                    and get(b"host") == [host.encode()]
                    and get(b"origin") in ([], [origin.encode()]))
         if not checked:

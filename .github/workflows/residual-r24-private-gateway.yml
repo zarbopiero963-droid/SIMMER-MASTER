@@ -36,7 +36,7 @@ jobs:
           mkdir "$out"
           git rev-parse HEAD > "$out/commit.txt"
           python -m unittest discover -s tests/hard -p test_r24_private_gateway.py -v 2>&1 | tee "$out/private-gateway.log"
-          grep -q '^Ran 4 tests' "$out/private-gateway.log"
+          grep -q '^Ran 5 tests' "$out/private-gateway.log"
           grep -qx 'OK' "$out/private-gateway.log"
           python -m unittest discover -s tests/fast -v 2>&1 | tee "$out/fast.log"
           python -m unittest discover -s tests/hard -v 2>&1 | tee "$out/hard.log"
