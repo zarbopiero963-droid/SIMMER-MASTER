@@ -83,3 +83,29 @@ provider flag separately (including missing, null and wrong types), never infers
 SIM or LIVE, and never opens a second route. The Test Center's `provider-read` is restricted to public health and pinned
 identity. `provider-read-sdk` retains strict SIM portfolio checks.
 See the [mode separation plan](../../docs/OPERATING_MODE_BOUNDARIES.md).
+
+### Collaudo REST automatico, separato da MCP
+
+`SIMMER_SWEEP_REST.ipynb` è autonomo (solo libreria standard). Incorpora
+l'inventario di 88 operazioni dall'OpenAPI ufficiale archiviato. Il confronto
+del 5 dicembre 2026 con l'[OpenAPI pubblicato](https://docs.simmer.markets/openapi.json)
+ha trovato gli stessi 88 abbinamenti metodo/percorso; questo non prova
+che siano tutti consentiti dall'account, né che gli schemi siano invariati.
+
+Dopo il confronto dell'identità fissata, il notebook tenta al massimo 11
+GET su una lista fissa: identità, salute, versione, catalogo SIM, dettaglio
+e storico di un ID UUID campionato dal catalogo, Fast Markets, opportunità,
+catalogo skill e due leaderboard pubbliche. Il dettaglio e lo storico non
+partono se il catalogo non fornisce un ID valido. Nessun inventario dinamico
+può autorizzare una richiesta. Le rotte pubbliche non ricevono la chiave.
+Per i mercati le letture non implicano alcuna facoltà di trading.
+
+Il report distingue proiezioni minime verificate da HTTP 200 senza schema,
+risposte vuote, limiti, rifiuti e chiamate bloccate/non eseguite. Nessuna
+scrittura né lettura finanziaria dell'account (portafogli, ordini, wallet):
+briefing e context restano esclusi per possibili effetti lato provider.
+Si interrompe su mancata corrispondenza dell'identità, 401, 402 o 429;
+nessun retry, redirect o cambio provider. Il report non contiene payload,
+chiavi, Agent ID o ID di mercato. Una prova REST non certifica MCP, SDK,
+WebSocket o i casi HRM. Per riprodurre il notebook eseguire
+`python labs/colab/build_rest_sweep_notebook.py` a partire dallo stesso commit.
