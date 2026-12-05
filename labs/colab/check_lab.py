@@ -186,8 +186,13 @@ runpy.run_module("simmer_master.mcp_stdio", run_name="__main__")
     try:
         if key is not None:
             check_sdk(sdk)
-            validate_read_preflight(SimmerRestReads(api_key=key, authorised_sim_agent_id=pin))
-            status("SIM_IDENTITY_PREFLIGHT", "PASS_PROVIDER_READ")
+            reader = SimmerRestReads(api_key=key, authorised_sim_agent_id=pin)
+            if sdk is not None:
+                validate_read_preflight(reader)
+                status("SIM_IDENTITY_PREFLIGHT", "PASS_PROVIDER_READ")
+            else:
+                reader.agent_identity()
+                status("READ_IDENTITY_PREFLIGHT", "PASS_PROVIDER_READ")
         anyio.run(drive)
     except ProviderError as exc:
         status("READ_EXECUTION", "BLOCKED_OR_FAILED", code=exc.code)

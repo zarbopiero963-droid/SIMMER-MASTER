@@ -1,0 +1,74 @@
+{
+  "source": "OWNER_RUN_COLAB_REDACTED",
+  "observed_at_utc": "2026-12-05T18:24:38.875008+00:00",
+  "inventory_sha256": "ae38aedafd82c48578d210b003bdbb3fc04c2a8b63bdf7716247e03d533bb4c1",
+  "runner_source_sha256": "5bbfee55d8636983e830a8fde397669d1819caff8ec64098fdca9035d9e44646",
+  "operations": [
+    {
+      "method": "GET",
+      "path_template": "/api/leaderboard/all",
+      "http_status": 200,
+      "prior_status": "HTTP_200_JSON_OBJECT_UNTYPED"
+    },
+    {
+      "method": "GET",
+      "path_template": "/api/leaderboard/sdk-agents",
+      "http_status": 200,
+      "prior_status": "HTTP_200_JSON_OBJECT_UNTYPED"
+    },
+    {
+      "method": "GET",
+      "path_template": "/api/sdk/agents/me",
+      "http_status": 200,
+      "prior_status": "READ_OBSERVED_CHECKED_PROJECTION"
+    },
+    {
+      "method": "GET",
+      "path_template": "/api/sdk/fast-markets",
+      "http_status": 200,
+      "prior_status": "READ_OBSERVED_CHECKED_PROJECTION"
+    },
+    {
+      "method": "GET",
+      "path_template": "/api/sdk/health",
+      "http_status": 200,
+      "prior_status": "HTTP_200_JSON_OBJECT_UNTYPED"
+    },
+    {
+      "method": "GET",
+      "path_template": "/api/sdk/markets",
+      "http_status": 200,
+      "prior_status": "READ_OBSERVED_CHECKED_PROJECTION"
+    },
+    {
+      "method": "GET",
+      "path_template": "/api/sdk/markets/opportunities",
+      "http_status": 200,
+      "prior_status": "READ_OBSERVED_CHECKED_PROJECTION"
+    },
+    {
+      "method": "GET",
+      "path_template": "/api/sdk/markets/{market_id}",
+      "http_status": 200,
+      "prior_status": "READ_OBSERVED_CHECKED_PROJECTION"
+    },
+    {
+      "method": "GET",
+      "path_template": "/api/sdk/markets/{market_id}/history",
+      "http_status": 200,
+      "prior_status": "READ_OBSERVED_CHECKED_PROJECTION"
+    },
+    {
+      "method": "GET",
+      "path_template": "/api/sdk/skills",
+      "http_status": 200,
+      "prior_status": "RESPONSE_TOO_LARGE"
+    },
+    {
+      "method": "GET",
+      "path_template": "/api/sdk/version-check",
+      "http_status": 200,
+      "prior_status": "READ_OBSERVED_CHECKED_PROJECTION"
+    }
+  ]
+}

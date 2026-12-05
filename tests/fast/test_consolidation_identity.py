@@ -34,9 +34,6 @@ class IdentityPolicy(unittest.TestCase):
         for payload, reason in [
             ({"agent_id":"\ud800","real_trading_enabled":False},"missing or malformed"),
             ({"agent_id":"other","real_trading_enabled":False},"does not match"),
-            ({"agent_id":PIN},"lacks the documented trading flag"),
-            ({"agent_id":PIN,"real_trading_enabled":0},"does not match its documented type"),
-            ({"agent_id":PIN,"real_trading_enabled":"false"},"does not match its documented type"),
         ]:
             with self.subTest(reason=reason):
                 reader,calls=self.make_reader(payload)
@@ -45,6 +42,22 @@ class IdentityPolicy(unittest.TestCase):
                 self.assertEqual(err.exception.code,"SCOPE_DENIED")
                 self.assertNotIn(PIN,str(err.exception))
                 self.assertEqual(calls,[("GET",PATH)])
+
+    def test_flag_is_independent_of_identity_but_required_for_strict_reads(self):
+        for payload, reason in [
+            ({"agent_id":PIN},"lacks the documented trading flag"),
+            ({"agent_id":PIN,"real_trading_enabled":None},"does not match its documented type"),
+            ({"agent_id":PIN,"real_trading_enabled":0},"does not match its documented type"),
+            ({"agent_id":PIN,"real_trading_enabled":"false"},"does not match its documented type"),
+        ]:
+            with self.subTest(reason=reason):
+                reader,calls=self.make_reader(payload)
+                self.assertTrue(reader.agent_identity()["account_ref"].startswith("agent-sha256:"))
+                with self.assertRaisesRegex(ProviderError,reason) as err:
+                    reader._verify_sim_identity()
+                self.assertEqual(err.exception.code,"SCOPE_DENIED")
+                self.assertNotIn(PIN,str(err.exception))
+                self.assertEqual(calls,[("GET",PATH)]*2)
 
     def test_configuration_rejected_without_transport(self):
         for opts, reason in [({"pin":None},"identity pin"),({"key":None},"scoped key")]:

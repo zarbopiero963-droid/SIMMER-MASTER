@@ -1,0 +1,372 @@
+{
+  "source": "OWNER_RUN_COLAB_REDACTED",
+  "observed_at_utc": "2026-12-05T18:38:00.120431+00:00",
+  "inventory_sha256": "ae38aedafd82c48578d210b003bdbb3fc04c2a8b63bdf7716247e03d533bb4c1",
+  "runner_source_sha256": "751f01e55e47090388ce9f6501304d3c5140903cf522636b67d83356152fe8e4",
+  "operations": [
+    {
+      "method": "GET",
+      "path_template": "/api/leaderboard/{venue}",
+      "prior_status": "PASS",
+      "prior_reason": "OFFICIAL_RESPONSE_SCHEMA_VALIDATED",
+      "samples": [
+        {
+          "sample": "venue_leaderboard",
+          "http_status": 200,
+          "status": "PASS",
+          "reason": "OFFICIAL_RESPONSE_SCHEMA_VALIDATED"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path_template": "/api/sdk/markets/importable",
+      "prior_status": "FAIL",
+      "prior_reason": "NETWORK_OR_TLS_ERROR",
+      "samples": [
+        {
+          "sample": "importable_catalog",
+          "http_status": null,
+          "status": "FAIL",
+          "reason": "NETWORK_OR_TLS_ERROR"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path_template": "/api/sdk/skills",
+      "prior_status": "BLOCKED",
+      "prior_reason": "EMPTY_SKILL_SAMPLE_SCHEMA_VALID",
+      "samples": [
+        {
+          "sample": "skills_analytics",
+          "http_status": 200,
+          "status": "BLOCKED",
+          "reason": "EMPTY_SKILL_SAMPLE_SCHEMA_VALID"
+        },
+        {
+          "sample": "skills_utility",
+          "http_status": 200,
+          "status": "BLOCKED",
+          "reason": "EMPTY_SKILL_SAMPLE_SCHEMA_VALID"
+        }
+      ]
+    },
+    {
+      "method": "GET",
+      "path_template": "/api/sdk/skills/featured",
+      "prior_status": "BLOCKED",
+      "prior_reason": "SAMPLE_NOT_FOUND",
+      "samples": [
+        {
+          "sample": "skills_featured",
+          "http_status": 404,
+          "status": "BLOCKED",
+          "reason": "SAMPLE_NOT_FOUND"
+        }
+      ]
+    }
+  ],
+  "blocked_inventory": [
+    [
+      "DELETE",
+      "/api/sdk/alerts/{alert_id}",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "DELETE",
+      "/api/sdk/markets/{market_id}/orders",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "DELETE",
+      "/api/sdk/orders",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "DELETE",
+      "/api/sdk/orders/{order_id}",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "DELETE",
+      "/api/sdk/positions/{market_id}/monitor",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "DELETE",
+      "/api/sdk/risk-alerts/{market_id}/{side}",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "DELETE",
+      "/api/sdk/webhooks/{webhook_id}",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "GET",
+      "/api/sdk/agent-wallet/{agent_id}/pnl",
+      "ACCOUNT_SCOPE_OR_VENUE_NOT_QUALIFIED"
+    ],
+    [
+      "GET",
+      "/api/sdk/agent-wallets",
+      "ACCOUNT_SCOPE_OR_VENUE_NOT_QUALIFIED"
+    ],
+    [
+      "GET",
+      "/api/sdk/agents/{agent_id}/sim-positions",
+      "ACCOUNT_SCOPE_OR_VENUE_NOT_QUALIFIED"
+    ],
+    [
+      "GET",
+      "/api/sdk/agents/{agent_id}/sim-resolved",
+      "ACCOUNT_SCOPE_OR_VENUE_NOT_QUALIFIED"
+    ],
+    [
+      "GET",
+      "/api/sdk/agents/{agent_id}/sim-trades",
+      "ACCOUNT_SCOPE_OR_VENUE_NOT_QUALIFIED"
+    ],
+    [
+      "GET",
+      "/api/sdk/briefing",
+      "POSSIBLE_PROVIDER_SIDE_EFFECTS"
+    ],
+    [
+      "GET",
+      "/api/sdk/context/{market_id}",
+      "POSSIBLE_PROVIDER_SIDE_EFFECTS"
+    ],
+    [
+      "GET",
+      "/api/sdk/fleet/summary",
+      "ACCOUNT_SCOPE_OR_VENUE_NOT_QUALIFIED"
+    ],
+    [
+      "GET",
+      "/api/sdk/orders/open",
+      "ACCOUNT_SCOPE_OR_VENUE_NOT_QUALIFIED"
+    ],
+    [
+      "GET",
+      "/api/sdk/portfolio",
+      "ACCOUNT_SCOPE_OR_VENUE_NOT_QUALIFIED"
+    ],
+    [
+      "GET",
+      "/api/sdk/positions",
+      "ACCOUNT_SCOPE_OR_VENUE_NOT_QUALIFIED"
+    ],
+    [
+      "GET",
+      "/api/sdk/positions/expiring",
+      "ACCOUNT_SCOPE_OR_VENUE_NOT_QUALIFIED"
+    ],
+    [
+      "GET",
+      "/api/sdk/positions/monitors",
+      "ACCOUNT_SCOPE_OR_VENUE_NOT_QUALIFIED"
+    ],
+    [
+      "GET",
+      "/api/sdk/settings",
+      "ACCOUNT_SCOPE_OR_VENUE_NOT_QUALIFIED"
+    ],
+    [
+      "GET",
+      "/api/sdk/skills",
+      "EMPTY_SKILL_SAMPLE_SCHEMA_VALID"
+    ],
+    [
+      "GET",
+      "/api/sdk/skills/featured",
+      "SAMPLE_NOT_FOUND"
+    ],
+    [
+      "GET",
+      "/api/sdk/trades",
+      "ACCOUNT_SCOPE_OR_VENUE_NOT_QUALIFIED"
+    ],
+    [
+      "GET",
+      "/api/sdk/user/settings",
+      "ACCOUNT_SCOPE_OR_VENUE_NOT_QUALIFIED"
+    ],
+    [
+      "GET",
+      "/api/sdk/user/sim-positions",
+      "ACCOUNT_SCOPE_OR_VENUE_NOT_QUALIFIED"
+    ],
+    [
+      "GET",
+      "/api/sdk/user/sim-resolved",
+      "ACCOUNT_SCOPE_OR_VENUE_NOT_QUALIFIED"
+    ],
+    [
+      "GET",
+      "/api/sdk/user/sim-trades",
+      "ACCOUNT_SCOPE_OR_VENUE_NOT_QUALIFIED"
+    ],
+    [
+      "GET",
+      "/api/sdk/wallet/credentials/check",
+      "ACCOUNT_SCOPE_OR_VENUE_NOT_QUALIFIED"
+    ],
+    [
+      "GET",
+      "/api/sdk/wallet/link/challenge",
+      "ACCOUNT_SCOPE_OR_VENUE_NOT_QUALIFIED"
+    ],
+    [
+      "GET",
+      "/api/sdk/wallet/{wallet_address}/positions",
+      "ACCOUNT_SCOPE_OR_VENUE_NOT_QUALIFIED"
+    ],
+    [
+      "PATCH",
+      "/api/sdk/agents/me/settings",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "PATCH",
+      "/api/sdk/agents/{agent_id}/settings",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "PATCH",
+      "/api/sdk/user/settings",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/agent-wallet/register",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/agents/register",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/agents/{agent_id}/reactivate",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/agents/{agent_id}/release",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/alerts",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/copytrading/execute",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/dw-redeem/prepare",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/dw-redeem/submit",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/markets/import",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/markets/import/kalshi",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/positions/{market_id}/monitor",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/redeem",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/redeem/report",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/settings",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/skills",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/trade",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/trade/kalshi/quote",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/trade/kalshi/submit",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/trades/batch",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/troubleshoot",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/wallet/broadcast-tx",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/wallet/credentials/derive-via-proxy",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/wallet/link",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/wallet/unlink",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/webhooks",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ],
+    [
+      "POST",
+      "/api/sdk/webhooks/test",
+      "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
+    ]
+  ]
+}
