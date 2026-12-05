@@ -25,12 +25,13 @@ HEADERS = {"Authorization": f"Bearer {TOKEN}", "Accept": "application/json, text
 
 
 @asynccontextmanager
-async def running(factory, *, budget=15):
+async def running(factory, *, budget=15, tls=None):
     sock = socket.socket()
     sock.bind((HOST, 0))
     port = sock.getsockname()[1]
     server = uvicorn.Server(uvicorn.Config(factory(port), log_level="error", access_log=False,
-                                            host=HOST, port=port, proxy_headers=False))
+                                            host=HOST, port=port, proxy_headers=False,
+                                            **(tls or {})))
     try:
         async with anyio.create_task_group() as tasks:
             tasks.start_soon(lambda: server.serve(sockets=[sock]))
@@ -38,7 +39,7 @@ async def running(factory, *, budget=15):
                 with anyio.fail_after(budget):
                     while not server.started:
                         await anyio.sleep(.01)
-                    yield f"http://{HOST}:{port}"
+                    yield f"{'https' if tls else 'http'}://{HOST}:{port}"
             finally:
                 server.should_exit = True
     finally:
