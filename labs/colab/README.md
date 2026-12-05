@@ -51,3 +51,15 @@ contratti sono eseguibili, né vanno invocati indiscriminatamente.
 Prova CLI equivalente, su checkout pulito e Python con pacchetto installato:
 `python -I labs/colab/check_lab.py --sha SHA --report /percorso/nuovo.json`.
 Il report non prevede caricamento automatico e non include outputs o credenziali.
+
+### Compatibilità Python 3.13
+
+Il bootstrap non usa `ensurepip` né richiede un `pip` nel Python del
+runtime. Crea un ambiente isolato con `venv --without-pip`, verifica il wheel
+[pip 25.3](https://pypi.org/project/pip/25.3/#files) tramite SHA-256 e lo
+installa solo nell'ambiente nuovo. Nessun pacchetto di sistema viene
+modificato. Se il bootstrap fallisce, il notebook mostra la fase, il codice
+di uscita e la coda di stdout/stderr prima di qualunque accesso ai segreti.
+Lo SHA del runner, la modalità predefinita offline e i gate finanziari sono
+invariati. "Offline" riguarda le richieste a Simmer; il bootstrap scarica
+codice e dipendenze pubbliche.
