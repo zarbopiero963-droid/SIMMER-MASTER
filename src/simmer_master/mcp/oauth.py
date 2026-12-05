@@ -12,6 +12,15 @@ import anyio
 import httpx
 
 SCOPE = "simmer:read"
+HTTP_READ_TOOLS = frozenset({"sm_agent_status", "sm_briefing", "sm_get_health", "sm_get_version_check"})
+HEALTH_ONLY = frozenset({"sm_get_health"})
+
+
+def _check_tool_scope(value):
+    if (type(value) is not frozenset or not value or any(type(name) is not str for name in value)
+            or not value <= HTTP_READ_TOOLS):
+        raise ValueError("An explicit bounded MCP read allowlist is required")
+
 TOKEN = re.compile(rb"[A-Za-z0-9._~+/-]{1,2048}={0,2}\Z")
 DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 
@@ -32,8 +41,10 @@ class LocalGrant:
     """One loopback development credential, never an upstream/API token."""
     digest: str
     expires_at: int
+    tools: frozenset[str] = HTTP_READ_TOOLS
 
     def __post_init__(self):
+        _check_tool_scope(self.tools)
         now = time()
         if (type(self.digest) is not str or not DIGEST.fullmatch(self.digest)
                 or type(self.expires_at) is not int or not now < self.expires_at <= now + 3600):
@@ -58,8 +69,10 @@ class OAuthGrant:
     subject: str = field(repr=False)
     introspect: object = field(repr=False)
     clock: object = time
+    tools: frozenset[str] = HEALTH_ONLY
 
     def __post_init__(self):
+        _check_tool_scope(self.tools)
         uri = urlsplit(self.issuer)
         if (uri.scheme != "https" or not uri.hostname or uri.username or uri.password
                 or uri.query or uri.fragment or not callable(self.introspect)
