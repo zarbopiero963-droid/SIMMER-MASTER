@@ -612,3 +612,14 @@ SIM autentiche, installazioni esterne, esposizione remota e ogni nuovo
 permesso o risorsa. Nessun rilascio, nuova spesa, deposito o denaro reale.
 LIVE OFF. Obiettivo: zero lacune tecnicamente risolvibili e limitazioni
 esterne tutte documentate, non un numero prestabilito di PR.
+
+## SM-DEC-0011 · Completamento e portabilità universale
+
+Stato: **ACTIVE**. Fonte: mandato del proprietario del 5 dicembre 2026,
+[MASTER ISSUE #2](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/2#issuecomment-7434501709).
+La sequenza prosegue oltre R21 senza tetto. Un solo motore e ledger Python,
+adattatore JS per Sites/preparazione plugin privato, profili client e hosting
+intercambiabili, SQLite/PostgreSQL con migrazione lossless e writer esclusivo.
+Far riferimento al [piano operativo](roadmap/UNIVERSAL_PORTABILITY.md), senza
+allentare autorizzazioni, riscrivere baseline o promuovere prove locali.
+Nessuna spesa, esposizione o deployment esterno; LIVE OFF e HRM-05 aperto.
