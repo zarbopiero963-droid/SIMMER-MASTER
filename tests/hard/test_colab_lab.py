@@ -23,7 +23,7 @@ class ColabLab(unittest.TestCase):
         with self.assertRaises(lab.LabError):
             lab.run_lab("a" * 40, key="read-key", pin=None)
 
-    def test_wrong_identity_or_live_flag_blocks_before_mcp(self):
+    def test_sdk_portfolio_wrong_identity_or_live_flag_blocks_before_mcp(self):
         for identity in ({"agent_id": "other", "real_trading_enabled": False},
                          {"agent_id": "synthetic-pin", "real_trading_enabled": True},
                          {"agent_id": "synthetic-pin"},
@@ -35,8 +35,10 @@ class ColabLab(unittest.TestCase):
                     return HttpResponse(200, {"Content-Type": "application/json"}, json.dumps(identity).encode())
                 reads = SimmerRestReads(api_key="read-key", authorised_sim_agent_id="synthetic-pin",
                                          transport=send)
-                with patch.object(lab, "SimmerRestReads", return_value=reads), patch.object(lab.anyio, "run") as client:
-                    result = lab.run_lab("b"*40, key="read-key", pin="synthetic-pin")
+                with (patch.object(lab, "SimmerRestReads", return_value=reads),
+                      patch.object(lab, "check_sdk"),
+                      patch.object(lab.anyio, "run") as client):
+                    result = lab.run_lab("b"*40, key="read-key", pin="synthetic-pin", sdk=Path("fixture"))
                 client.assert_not_called()
                 self.assertEqual(len(calls), 1)
                 self.assertEqual(calls[0][0], "GET")
@@ -46,6 +48,29 @@ class ColabLab(unittest.TestCase):
                 self.assertNotIn("synthetic-pin", json.dumps(result))
                 self.assertNotIn("read-key", json.dumps(result))
                 self.assertFalse(result["sim_mutations_enabled"])
+
+    def test_provider_read_preflight_accepts_matching_identity_independent_of_flag(self):
+        for identity in ({"agent_id": "synthetic-pin", "real_trading_enabled": True},
+                         {"agent_id": "synthetic-pin"},
+                         {"agent_id": "other", "real_trading_enabled": True}):
+            with self.subTest(identity=identity):
+                calls = []
+                def send(method, url, headers, timeout):
+                    calls.append((method, url))
+                    return HttpResponse(200, {"Content-Type": "application/json"}, json.dumps(identity).encode())
+                reads = SimmerRestReads(api_key="read-key", authorised_sim_agent_id="synthetic-pin",
+                                         transport=send)
+                with (patch.object(lab, "SimmerRestReads", return_value=reads),
+                      patch.object(lab.anyio, "run") as client):
+                    result = lab.run_lab("b"*40, key="read-key", pin="synthetic-pin")
+                same = identity["agent_id"] == "synthetic-pin"
+                self.assertEqual(client.call_count, int(same))
+                self.assertEqual(result["checks"][0]["check"],
+                                 "READ_IDENTITY_PREFLIGHT" if same else "READ_EXECUTION")
+                self.assertEqual(calls, [("GET", "https://api.simmer.markets/api/sdk/agents/me")])
+                self.assertFalse(result["live_enabled"])
+                self.assertFalse(result["sim_mutations_enabled"])
+                self.assertTrue(all(c["status"] == "NOT_RUN" for c in result["cases"]))
 
     def test_real_client_and_real_stdio_server_offline(self):
         result = lab.run_lab("c"*40)
@@ -112,7 +137,7 @@ class ColabLab(unittest.TestCase):
                 ns["present_report"](source, folder, 0, "a" * 40, "offline")
             self.assertFalse(json.loads(target.read_bytes())["live_enabled"])
 
-    def test_agent_id_diagnostic_only_allows_a_single_sim_identity_read(self):
+    def test_agent_id_diagnostic_only_allows_a_single_identity_read(self):
         import io
         from types import SimpleNamespace
         from urllib.error import HTTPError
@@ -153,11 +178,14 @@ class ColabLab(unittest.TestCase):
                  (0, "TIPO_NON_BOOLEANO")]
         for flag, expected in cases:
             report, agent = run(agent_id="sample-agent", real_trading_enabled=flag)
-            self.assertIsNone(agent)
+            self.assertEqual(agent, "sample-agent")
+            self.assertEqual(report["Esito"], "ID_DISPONIBILE_SOLO_LETTURA")
             self.assertEqual(report["Trading reale (real_trading_enabled)"], expected)
             self.assertEqual(report["Identificativo agente"], "PRESENTE_VALIDO")
         report, agent = run(agent_id="sample-agent", sim_pnl=0)
         self.assertEqual(report["Trading reale (real_trading_enabled)"], "CAMPO_ASSENTE")
+        self.assertEqual(agent, "sample-agent")
+        report, agent = run(agent_id="sample-agent", data={"agent_id": "other"})
         self.assertIsNone(agent)
         report, agent = run(data={"agent_id": "sample-agent", "real_trading_enabled": False})
         self.assertEqual(report["Struttura risposta"], "CAMPI_IN_INVOLUCRO_NON_DOCUMENTATO")

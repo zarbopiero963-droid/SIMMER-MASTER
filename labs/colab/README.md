@@ -11,13 +11,15 @@ della V3.1, non sostituisce le 26 schede e non cambia alcuna protezione.
   Il runtime ospita un vero client MCP Python e il vero STDIO locale, non
   un client ChatGPT o OpenClaw e non un endpoint su VPS.
 - Le modalità `provider-read` e `provider-read-sdk` richiedono un
-  account/ID agente SIM verificato e le due voci indicate nel notebook.
+  ID agente atteso e le due voci indicate nel notebook.
   Il codice non conserva le chiavi. Il REPORT non include saldo, posizioni,
   account ID, payload, output raw o segreti. Non salvare gli output del
   notebook pubblico. Non configurare un secret LIVE, wallet o privilegi di
   trading. Il laboratorio non ha percorso per mutazioni o HTTPS in ascolto.
-- Un preflight REST limita le letture ad agente atteso con flag LIVE false.
-  Il secondo profilo aggiunge confronto del solo bucket SIM tra REST,
+- Il preflight `provider-read` verifica l'identità attesa senza dedurre il modo
+  dal flag. Restano consentiti soltanto salute e identità. Il profilo
+  `provider-read-sdk` richiede il flag `false` esplicito e aggiunge il
+  confronto del solo bucket SIM tra REST,
   SDK 0.27.3 fissato con SHA-256 e MCP. Dati non confrontabili o diversi
   tra le tre istantanee sono inconcludenti, non PASS. Il portafoglio va
   letto solo col filtro SIM. Briefing/context sono esclusi per possibili
@@ -74,14 +76,10 @@ non offre il download di un report precedente.
 
 ### Diagnose the Agent ID lookup
 
-The [Get Agent Me specification](https://docs.simmer.markets/api-reference/get-agent-me.md)
-requires a top-level string `agent_id` and boolean `real_trading_enabled`.
-The [venues guide](https://docs.simmer.markets/venues.md) documents `sim`
-as a virtual venue selected per operation, not a setting proven by an
-identity response. `sim_pnl` being present is a diagnostic hint only.
-An HTTP 200, valid ID, SIM metric, or dashboard greeting by itself is not
-evidence that real trading is disabled. The Colab lookup retains the
-explicit `false` guard and never uses a nested flag or an inferred value.
-Its redacted diagnostic separates HTTP/authentication, payload shape, ID
-validity, SIM indicators, and absent/null/non-boolean/true/false flag.
-No production endpoint besides the single read is available in this notebook.
+The [Get Agent Me specification](https://docs.simmer.markets/api-reference/get-agent-me)
+documents a top-level string `agent_id` and boolean `real_trading_enabled`.
+The lookup uses the ID independently for identity only. It displays the
+provider flag separately (including missing, null and wrong types), never infers
+SIM or LIVE, and never opens a second route. The Test Center's `provider-read` is restricted to public health and pinned
+identity. `provider-read-sdk` retains strict SIM portfolio checks.
+See the [mode separation plan](../../docs/OPERATING_MODE_BOUNDARIES.md).
