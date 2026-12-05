@@ -109,3 +109,44 @@ nessun retry, redirect o cambio provider. Il report non contiene payload,
 chiavi, Agent ID o ID di mercato. Una prova REST non certifica MCP, SDK,
 WebSocket o i casi HRM. Per riprodurre il notebook eseguire
 `python labs/colab/build_rest_sweep_notebook.py` a partire dallo stesso commit.
+
+### Laboratorio unico: ripresa e verifica
+
+Aprire `SIMMER_LAB_UNICO.ipynb`. Il primo blocco conserva le
+[11 osservazioni storiche redatte](../../evidence/colab/REST_FIRST_11_REDACTED.json)
+separatamente dagli esiti del nuovo lotto. Dopo un controllo dell'identità,
+tenta il catalogo skill filtrato (analytics e utility), skill in evidenza,
+catalogo importabile e una leaderboard pubblica. La lettura di due pagine
+SIM da 10 record è facoltativa, prevede una seconda pagina soltanto se la
+prima è piena e non segue link o cursori del server. I test su una singola
+categoria, venue o pagina non certificano la disponibilità per ogni input.
+
+Il limite è otto GET per lotto, incluso il controllo identità, con una
+richiesta alla volta. Un 429 conserva Retry-After e sospende il lotto
+fino all'orario indicato sul successivo avvio; al massimo un secondo
+tentativo per lo step limitato. Un 402 blocca la ripresa senza alcun
+flusso di pagamento. Nessun fallback, redirect, mutazione o accesso a
+wallet/posizioni/ordini. I test di account e tutti i POST/PATCH/DELETE
+restano separati. I GET briefing/context restano esclusi.
+
+Il JSON cumulativo contiene PASS, FAIL, BLOCKED o NOT_RUN per 88 operazioni.
+PASS richiede il controllo rispetto al corrispondente schema 200 OpenAPI
+archiviato quando presente; un 200 senza schema, un esito storico
+proiettato o un campione vuoto non diventano PASS. I limiti documentali per
+Free/Pro/Elite sono riportati quando la [tabella ufficiale](https://docs.simmer.markets/api/overview#rate-limits)
+specifica la rotta, nell'ordine Free, Pro, Elite. Non inferiamo dal limite
+l'abilitazione del piano dell'account.
+
+Il checkpoint è locale, atomico e autenticato con i segreti correnti e
+l'impronta del programma. Nessuna chiave, ID o risposta grezza viene
+salvata. Il runtime Colab è effimero: per una nuova sessione si scarica e
+reimporta esplicitamente il checkpoint privato, senza collegare Drive.
+Non condividere il checkpoint. Le richieste completate non vengono
+rinviate; un'interruzione fra risposta e salvataggio può richiedere
+la ripetizione del singolo GET.
+
+La sezione MCP/SDK usa le celle del Test Center già pinato. Verifica
+strutturale dei 137 contratti e discovery locale non equivalgono a prove
+autentiche di tutti gli strumenti. SDK portafoglio SIM mantiene i suoi
+gate. WebSocket è bloccato finché manca un contratto verificato.
+Nessuno dei 24 HRM viene promosso dal report REST.

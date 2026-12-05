@@ -1,0 +1,156 @@
+"""Unified notebook tests against fixtures: no credentials or provider requests."""
+import importlib.util
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, ROOT / "labs" / "colab" / (name + ".py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+u = load("unified_lab")
+generator = load("build_unified_lab")
+KEY, PIN = "fixture-secret", "fixture-agent"
+
+
+def notebook():
+    return json.loads(generator.OUT.read_bytes())
+
+
+def fixture_config():
+    ns = {}
+    with patch("builtins.print"):
+        exec(compile("".join(notebook()["cells"][1]["source"]), "notebook", "exec"), ns)
+    return ns["CONFIG"]
+
+
+class MockHTTP:
+    def __init__(self, fail_at=None, code=429, identity=PIN, full=True, invalid_venue=False):
+        self.calls = []
+        self.fail_at, self.code, self.identity = fail_at, code, identity
+        self.full, self.invalid_venue = full, invalid_venue
+
+    def open(self, request, timeout):
+        parsed = urlsplit(request.full_url)
+        self.calls.append(request)
+        if self.fail_at == len(self.calls):
+            raise HTTPError(request.full_url, self.code, KEY, {"Retry-After": "75"}, None)
+        if parsed.path == u.IDENTITY:
+            body = {"agent_id": self.identity, "real_trading_enabled": True, "secret": KEY}
+        elif parsed.path == u.SKILLS:
+            body = {"skills": [], "total": 0}
+        elif parsed.path == "/api/leaderboard/kalshi":
+            body = {"venue": "kalshi" if not self.invalid_venue else "polymarket",
+                    "trader_type": "agent", "entries": [], "total_count": 0}
+        elif parsed.path == u.CATALOG or parsed.path.endswith("/importable"):
+            body = {"markets": [{}] * (10 if self.full else 1)}
+        else:
+            body = {}
+        response = io.BytesIO(json.dumps(body).encode())
+        response.status = 200
+        return response
+
+
+class UnifiedLabTests(unittest.TestCase):
+    def setUp(self):
+        self.config = fixture_config()
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "checkpoint.json"
+
+    def run_lab(self, mock=None, **kwargs):
+        return u.run(self.config, KEY, PIN, self.path, opener=mock or MockHTTP(), **kwargs)
+
+    def test_inert_notebook_is_reproducible_and_prior_evidence_separate(self):
+        self.assertEqual(generator.OUT.read_text(), generator.make())
+        cells = notebook()["cells"]
+        self.assertGreaterEqual(len(cells), 4)
+        with patch("builtins.print") as log, patch("urllib.request.build_opener",
+                                                   side_effect=AssertionError("unexpected network")):
+            exec(compile("".join(cells[1]["source"]), "notebook", "exec"), {})
+        self.assertIn("Nessuna chiamata", log.call_args.args[0])
+        report = self.run_lab()
+        self.assertEqual(sum(report["status_counts"].values()), 88)
+        self.assertEqual(sum(r["historical_observation"] is not None for r in report["operations"]), 11)
+        self.assertEqual(report["lanes"]["HRM"], "NOT_PROMOTED_BY_THIS_REPORT")
+        auth = next(r for r in report["operations"] if r["path_template"] == u.IDENTITY)
+        self.assertEqual(auth["status"], "NOT_RUN")
+        self.assertFalse(report["live_enabled"] or report["sim_mutations_enabled"])
+        output = json.dumps(report)
+        self.assertNotIn(KEY, output)
+        self.assertNotIn(PIN, output)
+        self.assertNotIn(KEY, self.path.read_text())
+        self.assertNotIn(PIN, self.path.read_text())
+
+    def test_only_fixed_gets_public_routes_no_key_and_bounded_pagination(self):
+        mock = MockHTTP()
+        report = self.run_lab(mock, paginate=True)
+        self.assertEqual(len(mock.calls), u.MAX_REQUESTS)
+        self.assertEqual(report["attempts_this_run_including_gate"], len(mock.calls))
+        self.assertTrue(all(x.method == "GET" and x.data is None for x in mock.calls))
+        self.assertTrue(all(urlsplit(x.full_url).netloc == "api.simmer.markets" for x in mock.calls))
+        markets = [x.full_url for x in mock.calls if urlsplit(x.full_url).path == u.CATALOG]
+        self.assertEqual(len(markets), 2)
+        self.assertTrue(markets[0].endswith("offset=0"))
+        self.assertTrue(markets[1].endswith("offset=10"))
+        self.assertIsNone(next(x for x in mock.calls if urlsplit(x.full_url).path == u.SKILLS).get_header("Authorization"))
+        self.assertEqual(report["status_counts"]["PASS"], 1)
+        self.assertEqual(self.run_lab(paginate=True)["attempts_this_run_including_gate"], 0)
+
+    def test_short_page_does_not_fetch_second(self):
+        mock = MockHTTP(full=False)
+        self.run_lab(mock, paginate=True)
+        self.assertFalse(any("offset=10" in x.full_url for x in mock.calls))
+
+    def test_rate_limit_is_checkpointed_and_skips_completed_calls(self):
+        stopped = MockHTTP(fail_at=3)
+        r = self.run_lab(stopped, clock=lambda: 1000)
+        self.assertEqual(r["resume_not_before_utc_epoch"], 1076)
+        self.assertEqual(len(stopped.calls), 3)
+        pause = MockHTTP()
+        self.assertEqual(self.run_lab(pause, clock=lambda: 1020)["identity_gate"], "PAUSED_RATE_LIMIT")
+        self.assertEqual(len(pause.calls), 0)
+        next_run = MockHTTP()
+        self.run_lab(next_run, clock=lambda: 1076)
+        self.assertFalse(any("category=analytics" in x.full_url for x in next_run.calls
+                             if urlsplit(x.full_url).path == u.SKILLS))
+
+    def test_checkpoint_round_trip_and_tamper_are_rejected(self):
+        self.run_lab()
+        raw = self.path.read_bytes()
+        new = self.path.with_name("new.json")
+        mock = MockHTTP()
+        u.run(self.config, KEY, PIN, new, restore=raw, opener=mock)
+        self.assertEqual(len(mock.calls), 0)
+        for key, pin, saved in ((KEY, "different-agent", raw), ("other-secret", PIN, raw),
+                                (KEY, PIN, raw.replace(b"steps", b"sneak"))):
+            with self.assertRaises(ValueError):
+                u.run(self.config, key, pin, self.path.with_name("manual.json"), restore=saved, opener=mock)
+        self.assertEqual(len(mock.calls), 0)
+
+    def test_bad_identity_and_payment_fail_closed_and_wrong_venue_fails_schema_lane(self):
+        self.assertEqual(self.run_lab(MockHTTP(identity="wrong"))["attempts_this_run_including_gate"], 1)
+        r = self.run_lab(MockHTTP(invalid_venue=True))
+        self.assertEqual(next(x for x in r["operations"] if x["path_template"] == "/api/leaderboard/{venue}")["reason"],
+                         "WRONG_VENUE_IN_RESPONSE")
+
+    def test_payment_rejection_cannot_trigger_retry_in_later_batches(self):
+        for fail_at in (1, 3):
+            with self.subTest(fail_at=fail_at):
+                self.path = self.path.with_name(f"payment-{fail_at}.json")
+                self.assertEqual(self.run_lab(MockHTTP(fail_at=fail_at, code=402))["identity_gate"],
+                                 "BLOCKED_PAYMENT_NO_RETRY")
+                mock = MockHTTP()
+                self.assertEqual(self.run_lab(mock)["attempts_this_run_including_gate"], 0)
+                self.assertEqual(mock.calls, [])

@@ -1,0 +1,163 @@
+"""Generate one Colab notebook with separate REST and pinned MCP/SDK sections."""
+import hashlib
+import json
+from pathlib import Path
+
+HERE = Path(__file__).parent
+ROOT = HERE.parents[1]
+OUT = HERE / "SIMMER_LAB_UNICO.ipynb"
+
+
+def make():
+    source = (HERE / "unified_lab.py").read_text(encoding="utf-8")
+    index = json.loads((ROOT / "API_INVENTORY.json").read_bytes())
+    original = (ROOT / index["exact_original_repo_path"]).read_bytes()
+    if hashlib.sha256(original).hexdigest() != index["sha256"]:
+        raise ValueError("Archived schema digest changed")
+    old = json.loads((ROOT / "evidence/colab/REST_FIRST_11_REDACTED.json").read_bytes())
+    if old["inventory_sha256"] != index["sha256"] or len(old["operations"]) != 11:
+        raise ValueError("Historical observation set changed")
+    all_openapi = json.loads(original)
+    paths = all_openapi["paths"]
+    components = all_openapi["components"]["schemas"]
+
+    def document(path):
+        schema = paths[path]["get"]["responses"]["200"]["content"]["application/json"]["schema"]
+        if not schema:
+            return None
+        local = {}
+        def include(node):
+            if isinstance(node, dict):
+                if "$ref" in node:
+                    prefix = "#/components/schemas/"
+                    ref = node["$ref"]
+                    if not ref.startswith(prefix) or ref[len(prefix):] not in components:
+                        raise ValueError("Unexpected schema reference")
+                    key = ref[len(prefix):]
+                    if key not in local:
+                        local[key] = components[key]
+                        include(components[key])
+                for child in node.values():
+                    include(child)
+            elif isinstance(node, list):
+                for child in node:
+                    include(child)
+        include(schema)
+        return {"$schema": "https://json-schema.org/draft/2020-12/schema",
+                "components": {"schemas": local}, "allOf": [schema]}
+
+    public_reads = ("/api/sdk/skills", "/api/sdk/skills/featured", "/api/leaderboard/{venue}",
+                    "/api/sdk/markets/importable", "/api/sdk/markets")
+    rates = {"/api/sdk/markets":[60,180,600], "/api/sdk/markets/importable":[6,18,60],
+             "/api/sdk/markets/import":[6,18,60], "/api/sdk/context":[20,60,200],
+             "/api/sdk/trade":[60,180,600], "/api/sdk/trades/batch":[2,6,20],
+             "/api/sdk/trades":[30,90,300], "/api/sdk/positions":[12,36,120],
+             "/api/sdk/portfolio":[6,18,60], "/api/sdk/briefing":[10,30,100],
+             "/api/sdk/redeem":[20,60,200], "/api/sdk/skills":[300,300,300]}
+    config = {"inventory_sha256":index["sha256"], "history":old, "rates":rates,
+              "inventory": sorted((x["method"], x["path"]) for x in index["operations"]),
+              "schemas": {k:v for k in public_reads if (v := document(k))}}
+    config["fingerprint"] = hashlib.sha256((source+json.dumps(config,sort_keys=True)).encode()).hexdigest()
+
+    intro = """# SIMMER MASTER · Laboratorio unico
+Per proseguire le letture REST, usa **solo la prima cella**, spunta la conferma e premi ▶.
+Non hai bisogno di nuove chiavi. Se Colab chiede accesso, abilita per questo
+notebook gli stessi due Segreti: SIMMER_MASTER_READ_API_KEY e SIMMER_MASTER_READ_AGENT_ID.
+
+Il report REST riprende le 11 osservazioni storiche senza rirun. L'identità viene
+ricontrollata come protezione prima di ogni lotto. Le letture di catalogo proseguono
+con query fisse. La paginazione limitata è facoltativa. Il report non contiene
+chiavi, identificativi o risposte grezze. Conservalo separato dal checkpoint privato.
+
+Per riprendere **nello stesso runtime** basta rieseguire la cella. In un runtime nuovo
+puoi ripristinare il checkpoint privato scaricato (non caricarlo in chat o su GitHub).
+Nessun caricamento su Drive, ordine, modifica account o trading LIVE.
+"""
+    rest = '''# @title Prosegui il collaudo REST
+conferma_letture = False # @param {type:"boolean"}
+pagine_catalogo = False # @param {type:"boolean"}
+ripristina_checkpoint = False # @param {type:"boolean"}
+scarica_checkpoint_privato = False # @param {type:"boolean"}
+
+'''
+    entry = '''
+def colab_rest():
+    if not conferma_letture:
+        print("Nessuna chiamata. Spunta conferma_letture e premi ▶.")
+        return
+    try:
+        from google.colab import files, userdata
+        key = userdata.get("SIMMER_MASTER_READ_API_KEY")
+        pin = userdata.get("SIMMER_MASTER_READ_AGENT_ID")
+    except Exception:
+        print("Consenti l'accesso ai due Segreti già configurati.")
+        return
+    import fcntl
+    folder = Path("/content/simmer-lab-private")
+    folder.mkdir(mode=0o700, exist_ok=True)
+    checkpoint = folder / "simmer-checkpoint-privato.json"
+    try:
+        with (folder / "run.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            restore = None
+            if ripristina_checkpoint:
+                if checkpoint.exists():
+                    print("Il runtime contiene già il checkpoint. Deseleziona il ripristino.")
+                    return
+                uploads = files.upload()
+                if len(uploads) != 1:
+                    print("Seleziona un solo checkpoint privato.")
+                    return
+                restore = next(iter(uploads.values()))
+            output = run(CONFIG, key, pin, checkpoint, restore=restore, paginate=pagine_catalogo)
+    except BlockingIOError:
+        print("C'è già una prova in corso.")
+        return
+    except ImportError:
+        print("Il runtime non dispone di jsonschema. Non sono state inviate richieste Simmer.")
+        return
+    except (ValueError, RecursionError):
+        print("Segreti o checkpoint incompatibili. Non sostituire i segreti.")
+        return
+    finally:
+        del key, pin
+    with tempfile.NamedTemporaryFile("wb", dir="/content", prefix="simmer-lab-redacted-",
+                                     suffix=".json", delete=False) as report_file:
+        report_file.write(encode(output))
+    print("REST —", output["status_counts"])
+    print("Richieste del lotto, identità inclusa:", output["attempts_this_run_including_gate"])
+    print("Identità:", output["identity_gate"])
+    if output["resume_not_before_utc_epoch"] > time.time():
+        print("Rate limit: riprendi dopo", datetime.fromtimestamp(
+            output["resume_not_before_utc_epoch"], tz=timezone.utc).isoformat())
+    print("JSON da condividere:", Path(report_file.name).name)
+    print("LIVE OFF. Nessuna mutazione. Checkpoint privato nei File di Colab.")
+    try:
+        files.download(report_file.name)
+        if scarica_checkpoint_privato:
+            files.download(str(checkpoint))
+    except Exception:
+        print("Download automatico non disponibile: usa il pannello File di Colab.")
+
+colab_rest()
+'''
+    mcp = json.loads((HERE / "SIMMER_MASTER_MCP_TEST_CENTER.ipynb").read_bytes())
+    mcp_help = """## Sezione separata: MCP / SDK
+L'esecuzione di queste celle è indipendente dal REST. Lascia disattivata la
+conferma se stai facendo il lotto REST. La scelta `offline` controlla i
+137 schemi canonici e la discovery locale, non 137 invocazioni autentiche.
+`provider-read` è il precedente test di salute e identità, già osservato.
+`provider-read-sdk` ha i gate SIM originari e non va usato per aggirarli.
+WebSocket resta BLOCKED_PROVIDER_CONTRACT; i 24 HRM non si promuovono qui.
+"""
+    cells = [{"cell_type":"markdown","metadata":{},"source":intro.splitlines(True)},
+             {"cell_type":"code","execution_count":None,"metadata":{},"outputs":[],
+              "source":(rest+source+"\nCONFIG = "+repr(config)+"\n"+entry).splitlines(True)},
+             {"cell_type":"markdown","metadata":{},"source":mcp_help.splitlines(True)},
+             *mcp["cells"][1:]]
+    return json.dumps({"cells":cells,"metadata":mcp["metadata"],"nbformat":4,"nbformat_minor":0},
+                      ensure_ascii=False,indent=2)+"\n"
+
+
+if __name__ == "__main__":
+    OUT.write_text(make(),encoding="utf-8")
