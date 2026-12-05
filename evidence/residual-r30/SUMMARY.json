@@ -1,0 +1,72 @@
+{
+  "audited_base_sha": "b0c205a02758ab60b5ce2bfd714e033e38184f68",
+  "hrm": {
+    "not_run": 24,
+    "pass": 0
+  },
+  "live_enabled": false,
+  "mcp": {
+    "canonical_contracts": 137,
+    "canonical_packaged": 85,
+    "explicit_archive_links": 88,
+    "formal_certificates": 0,
+    "owner_direct_observed_tools": 2,
+    "owner_scope": "Python MCP 1.29.0 / local STDIO",
+    "packaged_total": 86,
+    "supplement": 1
+  },
+  "rest": {
+    "formal_certificates": 0,
+    "historical_block_reasons": {
+      "METHOD_NON_GET": 36,
+      "PROVIDER_SIDE_EFFECT_RISK": 3,
+      "READ_ALLOWLIST": 2,
+      "SENSITIVE_LAB_GUARD": 19
+    },
+    "observed_owner_distinct": 14,
+    "operations": 88,
+    "owner_round_1": {
+      "HTTP_200_JSON_OBJECT_UNTYPED": 3,
+      "READ_OBSERVED_CHECKED_PROJECTION": 7,
+      "RESPONSE_TOO_LARGE": 1
+    },
+    "owner_round_2": {
+      "BLOCKED": 2,
+      "FAIL": 1,
+      "PASS": 1
+    },
+    "owner_schema_sample_pass": 1
+  },
+  "sdk": {
+    "authentic_parity": "NOT_PROVEN"
+  },
+  "sim_mutations_enabled": false,
+  "source_sha256": {
+    "API_INVENTORY.json": "de3f1c6e90857488b576f5102726254f6c86cc26657dced7e63fe9b64eca319c",
+    "contracts/mcp/tools-01.json": "8d857f7277d838ac00d339f0794378c77884373632edbfafe3d21236e4fc99fd",
+    "contracts/mcp/tools-02.json": "e25f197d2e0747ae73faf541dc8d84358ee0bd012dae6042c625f9586269cb97",
+    "contracts/mcp/tools-03.json": "42dbed61d2e132c2d7a99d5a179fac9477fa9523bef2981103fb2d87794c8528",
+    "contracts/mcp/tools-04.json": "03eaed2ba7b13c284c65f2f648c4a3cbf8f9f30ff2bcf75c2846b8b16f9d360d",
+    "contracts/mcp/tools-05.json": "d977082808334564c15174d772512931a613522820bd1d09b7efb2f80eb812ec",
+    "docs_acquired/openapi.md": "ae38aedafd82c48578d210b003bdbb3fc04c2a8b63bdf7716247e03d533bb4c1",
+    "evidence/colab/REST_FIRST_11_REDACTED.json": "525267dfef11d5063e8166da9fc2cd3c0fa042ad961ce81a53d8657dc3ffbaba",
+    "evidence/colab/REST_LAB_ROUND_2_REDACTED.json": "05cf8ff7d4be62a5a581c63161a3c3f96478366523b3a32052d03e16f4a98acd",
+    "evidence/colab/REST_OPERATION_REVIEW.csv": "8525ea102537e94c6d0ca565c66531aeb953a07666ba74b9e3baa0f836e0f91b",
+    "evidence/residual-r30/OWNER_MCP_READ_OBSERVATION.json": "a2d69f0cd3fbc85a917c6678ff6d94c6b513d531b83eebe5bd2777f99df503bb",
+    "src/simmer_master/pr02_tools.json": "844f81b9f711074e6442b2235dbdb6a2b93c058221a0791f86026aab358a3c2a",
+    "src/simmer_master/pr04_tools.json": "22cd2f81ef9064aa1b14ee3b327b30546cb76e1d08eb4a939283456c01b06982",
+    "src/simmer_master/pr05_tools.json": "2bfeb8adae89daa0bcad1343f4673dce4f4cd36f12970b514450f5cf7422175b",
+    "src/simmer_master/pr06_tools.json": "e8800ff978791f79f61626c3401e3b2f95cb183f63c6cdf7f8fac9ea5a8d6802",
+    "src/simmer_master/pr07_tools.json": "659e690f64846df11c5a2931b9b7fd9491d51a29ef05f3543f61a18476511daf",
+    "src/simmer_master/pr08_tools.json": "5295e8355a2603c3f54a662b43e496ef0c3fdaecad35d2cd5ec4b4dc978c5778",
+    "src/simmer_master/pr09_tools.json": "9002c730d11a304ded170eb55e0069d260ab93b0b9ac968625485bf28e66725f",
+    "src/simmer_master/pr10_tools.json": "6da04391d78ef48e201521e0bce312e23e9945beb3fce56e90498b012471fcaa",
+    "src/simmer_master/pr11_tools.json": "6d70e4a5edf50288e67bcadd8dcbc71caa521bd0c2088cf75d3afa56542d00b9",
+    "src/simmer_master/pr12_tools.json": "98e48d4f2f254dcaf61a69e64dca1d93bcb6ece9ad7286b7c15b102a78985380",
+    "src/simmer_master/pr14_tools.json": "17d053e3bf593d77dd98f5f2a8b64154337c3e14e8718759589efad11f87a6b1",
+    "src/simmer_master/pr17_tools.json": "a606f841f30f9092fc41e054b74ced717e5706a684c0035cfcae7fe514469ea6"
+  },
+  "websocket": {
+    "native": "BLOCKED_PROVIDER_CONTRACT"
+  }
+}
