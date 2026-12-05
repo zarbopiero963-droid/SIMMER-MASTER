@@ -3,7 +3,8 @@ import unittest
 from unittest.mock import patch
 
 from simmer_master.wallet.profiles import ManagedSIMProfile, WalletProfileError
-from simmer_master.wallet.scope_review import classify_wallet_lane, review_approval_evidence
+from simmer_master.wallet.scope_review import (classify_wallet_lane, prepare_approval_review,
+                                               review_approval_evidence)
 from simmer_master.wallet.typed_review import DOMAINS, DOMAIN_FIELDS, review_envelope
 
 AGENT = "agent_" + "1" * 32
@@ -21,8 +22,10 @@ def fixture(operation="approval"):
     ] if operation == "approval" else {"side": "yes", "price": "0.12", "tick": "0.01", "quantity": 1}
     env = {"domain": dict(zip(DOMAIN_FIELDS, DOMAINS[operation], strict=True)), "operation": operation,
            "owner_ref": AGENT, "request_ref": REQUEST, "issued_at": 1000, "deadline": 1050, "intent": intent}
-    typed = review_envelope(env, tenant_ref=PROFILE.tenant_ref, expected_owner=AGENT,
-                            expected_request=REQUEST, now=1001)
+    typed = (prepare_approval_review(PROFILE, agent=AGENT, request=REQUEST, wallet="managed",
+                                     venue="sim", envelope=env, now=1001) if operation == "approval"
+             else review_envelope(env, tenant_ref=PROFILE.tenant_ref, expected_owner=AGENT,
+                                  expected_request=REQUEST, now=1001))
     return env, [{"review_digest": typed.digest, "index": i, "status": "observed_fixture"}
                  for i in range(typed.effect_count)]
 
@@ -64,17 +67,26 @@ class ScopeReviewTests(unittest.TestCase):
         for value in (AGENT, REQUEST, PROFILE.tenant_ref, PROFILE.ledger_ref, "fictional"):
             self.assertNotIn(value, repr(asdict(observed)))
         other = replace(PROFILE, ledger_ref="ledger_" + "6" * 32)
-        self.assertNotEqual(review(other).digest, observed.digest)
+        with self.assertRaises(WalletProfileError):
+            review(other)
+        scoped = prepare_approval_review(other, agent=AGENT, request=REQUEST, wallet="managed",
+                                         venue="sim", envelope=env, now=1001)
+        self.assertNotEqual(scoped.digest, observed.digest)
+        self.assertEqual(review(other, receipts=[r | {"review_digest": scoped.digest}
+                                                for r in receipts]).digest, scoped.digest)
         env["intent"][0]["units"] = 101
         with self.assertRaises(WalletProfileError):
             review(envelope=env, receipts=receipts)
 
     def test_rejects_nonfixture_before_envelope_access(self):
+        env, receipts = fixture()
+        args = dict(agent=AGENT, request=REQUEST, wallet="managed", venue="sim",
+                    envelope=env, receipts=receipts, now=1001)
         with patch("simmer_master.wallet.scope_review.review_envelope") as parse:
             for changes in ({"agent": OTHER}, {"venue":"polymarket"}, {"wallet": "external"},
                             {"wallet":"dedicated"}, {"venue":"live"}, {"wallet":False}):
                 with self.assertRaises(WalletProfileError):
-                    review(**changes)
+                    review_approval_evidence(PROFILE, **(args | changes))
             parse.assert_not_called()
 
     def test_missing_duplicate_wrong_scope_expired_or_order_not_approval(self):

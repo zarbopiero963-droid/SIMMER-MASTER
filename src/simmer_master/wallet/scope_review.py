@@ -1,5 +1,5 @@
 """Non-routed wallet review; classifies documented lanes, never grants authority."""
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import hashlib
 import json
 
@@ -50,8 +50,8 @@ class ApprovalEvidence:
     provider_verified: bool = field(default=False, init=False)
 
 
-def review_approval_evidence(profile, *, agent, request, wallet, venue, envelope, receipts, now):
-    """Bind a complete synthetic approval review to tenant, ledger and agent."""
+def prepare_approval_review(profile, *, agent, request, wallet, venue, envelope, now):
+    """Produce a scoped audit reference for expected synthetic observations."""
     lane = classify_wallet_lane(profile, agent=agent, wallet=wallet, venue=venue)
     if lane.status != "FIXTURE_ONLY":
         raise WalletProfileError("Wallet lane is not an allowed fixture")
@@ -59,11 +59,19 @@ def review_approval_evidence(profile, *, agent, request, wallet, venue, envelope
                             expected_request=request, now=now)
     if typed.operation != "approval":
         raise WalletProfileError("Only fixture approval evidence is accepted")
-    observed = reconcile_review_receipts(typed, receipts)
-    # This digest links local observations; it cannot be signed or submitted by this module.
-    binding = ("r14-approval-evidence-v1", profile.tenant_ref, profile.ledger_ref,
+    # Bind the receipt reference itself to the ledger. A receipt over only the
+    # typed envelope would otherwise be reusable in a second ledger.
+    binding = ("r14-approval-review-v1", profile.tenant_ref, profile.ledger_ref,
                profile.plan_target, agent, request, wallet, venue,
-               typed.digest, typed.deadline, observed)
+               typed.digest, typed.deadline, typed.effect_count)
     digest = hashlib.sha256(json.dumps(binding, separators=(",", ":"), ensure_ascii=True)
                             .encode("ascii")).hexdigest()
-    return ApprovalEvidence(digest, observed, typed.deadline)
+    return replace(typed, digest=digest)
+
+
+def review_approval_evidence(profile, *, agent, request, wallet, venue, envelope, receipts, now):
+    """Recompute the trusted scope and require every synthetic receipt to match."""
+    prepared = prepare_approval_review(profile, agent=agent, request=request, wallet=wallet,
+                                       venue=venue, envelope=envelope, now=now)
+    observed = reconcile_review_receipts(prepared, receipts)
+    return ApprovalEvidence(prepared.digest, observed, prepared.deadline)
