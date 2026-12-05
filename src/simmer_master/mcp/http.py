@@ -3,6 +3,7 @@ import argparse
 from contextlib import asynccontextmanager
 import os
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import anyio
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
@@ -12,7 +13,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 import uvicorn
 
-from .oauth import HTTP_READ_TOOLS, LocalGrant, OAuthGrant, SCOPE, bearer
+from .oauth import HEALTH_ONLY, HTTP_READ_TOOLS, LocalGrant, OAuthGrant, SCOPE, bearer
 from ..financial_policy import require_sim_process
 from ..mcp_stdio import EvidenceStore, build_server
 from ..rest_reads import HttpResponse, ProviderError, SimmerRestReads
@@ -30,13 +31,34 @@ def _fixture(method, url, headers, timeout):
     raise ProviderError("BLOCKED_AUTHORIZATION", "Only the isolated local health fixture is available")
 
 
-def application(*, port: int, grant, reads=None, evidence=None):
+def external_origin(resource):
+    """Deployment configuration only. Never derive an audience from request headers."""
+    if type(resource) is not str or len(resource) > 512 or not resource.isascii():
+        raise ValueError("Invalid canonical HTTPS MCP resource")
+    url = urlsplit(resource)
+    if (url.scheme != "https" or not url.hostname or url.username or url.password or
+            url.netloc != url.hostname or "." not in url.hostname or
+            not all(part and part[0] != "-" and part[-1] != "-" and
+                    all(ch.isalnum() or ch == "-" for ch in part)
+                    for part in url.hostname.split(".")) or resource != f"https://{url.hostname}{PATH}"):
+        raise ValueError("Invalid canonical HTTPS MCP resource")
+    return "https://" + url.hostname
+
+
+def application(*, port: int, grant, reads=None, evidence=None, canonical_https_resource=None):
     if type(port) is not int or not 1 <= port <= 65535 or type(grant) not in (LocalGrant, OAuthGrant):
         raise ValueError("The loopback port and an explicit resource verifier are required")
     host = f"{HOST}:{port}"
     origin = "http://" + host
     resource = origin + PATH
     metadata = origin + WELL_KNOWN if type(grant) is OAuthGrant else None
+    if canonical_https_resource is not None:
+        if type(grant) is not OAuthGrant or grant.tools != HEALTH_ONLY:
+            raise ValueError("Private ingress requires the OAuth health-only profile")
+        metadata = external_origin(canonical_https_resource) + WELL_KNOWN
+        resource = canonical_https_resource
+        # The ASGI ingress is still loopback only, with the original Host and
+        # origin guard; trust no proxy headers and do not start a listener here.
     if metadata and grant.resource != resource:
         raise ValueError("Token audience must exactly match this MCP resource")
     reads = SimmerRestReads(transport=_fixture) if reads is None else reads
