@@ -12,7 +12,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 import uvicorn
 
-from .oauth import LocalGrant, OAuthGrant, SCOPE, bearer
+from .oauth import HTTP_READ_TOOLS, LocalGrant, OAuthGrant, SCOPE, bearer
 from ..financial_policy import require_sim_process
 from ..mcp_stdio import EvidenceStore, build_server
 from ..rest_reads import HttpResponse, ProviderError, SimmerRestReads
@@ -43,7 +43,8 @@ def application(*, port: int, grant, reads=None, evidence=None):
     if type(reads) is not SimmerRestReads:
         raise ValueError("A scoped SIM read transport is required")
     manager = StreamableHTTPSessionManager(
-        build_server(reads, evidence=evidence, gateway_transport="streamable-http"), json_response=True, stateless=True,
+        build_server(reads, evidence=evidence, gateway_transport="streamable-http", tool_scope=grant.tools),
+        json_response=True, stateless=True,
         max_request_body_size=MAX_BODY, security_settings=TransportSecuritySettings(
             allowed_hosts=[host], allowed_origins=[origin]),
     )
@@ -156,6 +157,8 @@ def application(*, port: int, grant, reads=None, evidence=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--allow-tool", action="append", choices=sorted(HTTP_READ_TOOLS),
+                        help="Restrict the local grant to the selected read tools (repeatable)")
     parser.add_argument("--build-sha")
     parser.add_argument("--evidence-dir", type=Path)
     parser.add_argument("--enable-simmer-reads", action="store_true",
@@ -164,7 +167,8 @@ def main():
     try:
         require_sim_process(os.environ)
         grant = LocalGrant(os.environ.get("SIMMER_MASTER_HTTP_TOKEN_SHA256", ""),
-                           int(os.environ.get("SIMMER_MASTER_HTTP_EXPIRES_AT", "0")))
+                           int(os.environ.get("SIMMER_MASTER_HTTP_EXPIRES_AT", "0")),
+                           tools=frozenset(args.allow_tool) if args.allow_tool else HTTP_READ_TOOLS)
         reads = evidence = None
         if args.enable_simmer_reads:
             if args.evidence_dir is None or args.build_sha is None:

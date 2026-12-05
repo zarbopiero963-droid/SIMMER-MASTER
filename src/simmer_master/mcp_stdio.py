@@ -117,7 +117,7 @@ def local_status(journal, operation_id):
 
 def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders=None, sim_fixture=False,
                  portfolio=None, sim_close=None, score_preview=None, fixture_orders=None, risk=None, events=None, agents=None, replay=None,
-                 gateway_transport="stdio", automation=None, score_catalog=None):
+                 gateway_transport="stdio", automation=None, score_catalog=None, tool_scope=None):
     authentic = isinstance(reads, SimmerRestReads) and not reads.fixture_mode
     if authentic and evidence is None:
         raise ValueError("Authentic reads require a locally resolvable evidence store")
@@ -213,6 +213,13 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                    | set(EVENT_DISPATCH) | {"sm_skill_catalog"}) - {SIM_CLOSE} - set(LOCAL_EVENTS)
         for name in network & dispatch.keys():
             effects[name] = (True, False, True)  # conservative for blocked reads
+    if tool_scope is not None:
+        if (type(tool_scope) is not frozenset or not tool_scope or
+                gateway_transport != "streamable-http" or not tool_scope <= dispatch.keys()):
+            raise ValueError("Invalid trusted transport tool scope")
+        raw = [tool for tool in raw if tool["name"] in tool_scope]
+        dispatch = {name: fn for name, fn in dispatch.items() if name in tool_scope}
+        effects = {name: spec for name, spec in effects.items() if name in tool_scope}
     registry = Registry(raw, dispatch, effects=effects)
     dispatch = registry.dispatch
     server = Server("simmer-master", version="0.2.0")
