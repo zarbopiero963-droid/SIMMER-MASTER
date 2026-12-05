@@ -11,6 +11,11 @@ class Surface:
 
 
 SURFACES = MappingProxyType({
+    ("polymarket", "READ", "combo_catalog"): Surface(
+        "public_read", "GET /v1/rfq/combo-markets", "IMPLEMENTED_PROVIDER"),
+    ("polymarket", "SIM", "combo_model"): Surface("offline_fixture", "", "IMPLEMENTED_LOCAL"),
+    ("polymarket", "READ", "combo_rfq"): Surface("denied", "", "BLOCKED_PROVIDER_CONTRACT"),
+    ("polymarket", "LIVE", "combo_submit"): Surface("denied", "", "BLOCKED_AUTHORIZATION"),
     ("kalshi", "READ", "quote"): Surface("offline_fixture", "POST /api/sdk/trade/kalshi/quote", "BLOCKED_AUTHORIZATION"),
     ("kalshi", "SIM", "submit"): Surface("denied", "POST /api/sdk/trade/kalshi/submit", "NOT_SUPPORTED"),
     ("kalshi", "LIVE", "submit"): Surface("denied", "POST /api/sdk/trade/kalshi/submit", "BLOCKED_AUTHORIZATION"),
