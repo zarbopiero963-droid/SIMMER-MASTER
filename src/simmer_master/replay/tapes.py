@@ -18,6 +18,7 @@ _REF=re.compile(r"[0-9a-f]{64}")
 _ID=re.compile(r"[a-z0-9_-]{1,64}")
 _MAX=1024*1024
 PRICE=1_000_000
+_SAMPLE_SHA256="e7c81510c2d75494ea42057eb5b09274ebe9e8db3a6b56c766fd2982c1ba370a"
 
 
 def ident(value):
@@ -111,7 +112,13 @@ def parse(raw):
 
 def load(dataset_ref,folder=None):
     if dataset_ref=="pr14-synthetic-v1":
-        return parse(files("simmer_master.replay").joinpath("synthetic-v1.json").read_bytes())
+        try:
+            raw=files("simmer_master.replay").joinpath("synthetic-v1.json").read_bytes()
+        except OSError:
+            raise TapeError("Bundled tape unavailable") from None
+        if hashlib.sha256(raw).hexdigest()!=_SAMPLE_SHA256:
+            raise TapeError("Bundled tape digest mismatch")
+        return parse(raw)
     if type(dataset_ref) is not str or not _REF.fullmatch(dataset_ref) or folder is None:
         raise TapeError("Unknown dataset reference")
     # Open a bounded regular file from the owner-approved private directory.
