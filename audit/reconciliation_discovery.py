@@ -35,7 +35,7 @@ def digest(tool):
                              separators=(",", ":")).encode("ascii")).hexdigest()
 
 
-async def collect(session):
+async def collect(session, *, expected=BASE_TOOLS):
     info = await session.initialize()
     if info.serverInfo.name != "simmer-master":
         raise ValueError("Unexpected server identity")
@@ -44,7 +44,7 @@ async def collect(session):
         raise ValueError("Unexpected pagination; census would be incomplete")
     items = [t.model_dump(mode="json", by_alias=True, exclude_none=True) for t in page.tools]
     names = {t["name"] for t in items}
-    if len(names) != len(items) or not BASE_TOOLS <= names:
+    if len(names) != len(items) or not expected <= names:
         raise ValueError("Duplicate or missing baseline tool")
     return {t["name"]: digest(t) for t in items}
 
