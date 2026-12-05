@@ -64,3 +64,50 @@ class ColabLab(unittest.TestCase):
         with patch("builtins.print") as log:
             exec(compile("".join(cell["source"]), "notebook", "exec"), {})
         self.assertTrue(log.call_args.args[0].startswith("Nessuna esecuzione"))
+
+    def test_notebook_renders_all_cases_and_exports_current_report(self):
+        import tempfile
+        from types import ModuleType, SimpleNamespace
+
+        notebook = json.loads((ROOT / "labs/colab/SIMMER_MASTER_MCP_TEST_CENTER.ipynb").read_bytes())
+        ns = {}
+        with patch("builtins.print"):
+            exec(compile("".join(notebook["cells"][1]["source"]), "notebook", "exec"), ns)
+        result = {
+            "sha": "a" * 40, "mode": "offline", "live_enabled": False, "sim_mutations_enabled": False,
+            "canonical_schemas_checked": 137, "cases": lab.plans(),
+            "checks": [{"check": "MCP_STDIO_DISCOVERY", "status": "PASS_LOCAL", "discovered": 4},
+                       {"check": "sm_get_health", "status": "PASS_LOCAL_NEGATIVE", "code": "VALIDATION_ERROR"},
+                       {"check": "sm_agent_status", "status": "PASS_LOCAL_NEGATIVE", "code": "BLOCKED_AUTHORIZATION"}],
+        }
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work)
+            source = folder / "raw.json"
+            source.write_text(json.dumps(result), encoding="utf-8")
+            with patch("builtins.print") as log:
+                target = ns["present_report"](source, folder, 0, "a" * 40, "offline")
+                output = "\n".join(" ".join(map(str, c.args)) for c in log.call_args_list)
+            self.assertEqual(target.name, "simmer-colab-redacted.json")
+            self.assertEqual(target.read_bytes(), source.read_bytes())
+            self.assertIn("Esito prove offline: PASS", output)
+            self.assertIn("4 strumenti esposti", output)
+            self.assertIn("Collaudi autentici: 0/24", output)
+            self.assertEqual(sum(f"HRM-{n:02}" in output for n in range(1, 25)), 24)
+
+            google, colab = ModuleType("google"), ModuleType("google.colab")
+            google.colab = colab
+            seen = []
+            colab.files = SimpleNamespace(download=seen.append)
+            with patch.dict("sys.modules", {"google": google, "google.colab": colab}):
+                ns["_report_ready"] = target
+                exec(compile("".join(notebook["cells"][2]["source"]), "download", "exec"), ns)
+            self.assertEqual(seen, [str(target)])
+
+            with patch("builtins.print") as log:
+                ns["present_report"](source, folder, 1, "a" * 40, "offline")
+                self.assertIn(("Esito prove offline:", "FAIL"), [c.args for c in log.call_args_list])
+            result["live_enabled"] = True
+            source.write_text(json.dumps(result), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                ns["present_report"](source, folder, 0, "a" * 40, "offline")
+            self.assertFalse(json.loads(target.read_bytes())["live_enabled"])

@@ -63,3 +63,11 @@ di uscita e la coda di stdout/stderr prima di qualunque accesso ai segreti.
 Lo SHA del runner, la modalità predefinita offline e i gate finanziari sono
 invariati. "Offline" riguarda le richieste a Simmer; il bootstrap scarica
 codice e dipendenze pubbliche.
+
+Il notebook mostra i risultati delle prove locali e l'esito di tutti i
+24 casi autentici separatamente. Il report redatto viene pubblicato in
+`/content/simmer-colab-redacted.json` al termine dell'esecuzione corrente
+e scaricato con `google.colab.files.download`. La seconda cella ritenta
+solo il download. Su GitHub Actions, che non ha /content né l'interfaccia
+Colab, resta il percorso temporaneo privato. Un'esecuzione interrotta
+non offre il download di un report precedente.
