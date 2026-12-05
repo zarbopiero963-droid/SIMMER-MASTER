@@ -95,7 +95,11 @@ class SettlementReviewLog:
                 return ()
             return self._rows(conn, agent, position)
 
-    def record_fixture(self, agent, evidence):
+    def record_fixture(self, agent, evidence, *, pending_sha256=None):
+        """Advance an ambiguous observation only with its exact scoped anchor."""
+        if pending_sha256 is not None and (type(pending_sha256) is not str
+                or not re.fullmatch(r"[a-f0-9]{64}", pending_sha256)):
+            raise WalletProfileError("Invalid local settlement anchor")
         receipt = classify_receipt(self.profile, agent, evidence)
         p = self.profile
         with self._connect() as conn:
@@ -103,11 +107,18 @@ class SettlementReviewLog:
             if not self._tenant(conn):
                 conn.execute("INSERT INTO tenant VALUES(?,?)", (p.tenant_ref, p.ledger_ref))
             rows = self._rows(conn, agent, receipt.position_ref)
+            pending = rows[0] if rows and rows[0].state == "AMBIGUOUS" else None
+            if pending_sha256 is not None and (
+                    pending is None or pending.evidence_sha256 != pending_sha256
+                    or receipt.state == "AMBIGUOUS"):
+                raise WalletProfileError("Local settlement anchor not in scope")
             if receipt in rows:
-                # Replay of an old pending observation never rolls back the latest result.
+                # A reread never rewrites existing history, even after restart.
                 return rows[-1]
             if rows and (rows[-1].state != "AMBIGUOUS" or receipt.state == "AMBIGUOUS"):
                 raise WalletProfileError("Local settlement conflict or attempted repeat")
+            if pending is not None and pending_sha256 is None:
+                raise WalletProfileError("Paired local settlement requires the pending anchor")
             conn.execute("INSERT INTO receipt VALUES(?,?,?,?,?,?,?)",
                          (p.tenant_ref, receipt.position_ref, agent, len(rows)+1,
                           receipt.receipt_ref, receipt.state, receipt.evidence_sha256))
