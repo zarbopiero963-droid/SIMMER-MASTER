@@ -1,7 +1,7 @@
 name: SIMMER Colab laboratory offline
 on:
   push:
-    branches: ['dot/residual-r27-colab-lab']
+    branches: ['dot/residual-r27-colab-lab', 'dot/simmer-agent-diagnostic']
   pull_request:
     branches: ['develop/simmer-v31']
     types: [opened, synchronize, reopened]
@@ -13,7 +13,7 @@ permissions:
   contents: read
 jobs:
   laboratory:
-    if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'dot/residual-r27-colab-lab')
+    if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'dot/residual-r27-colab-lab' || github.head_ref == 'dot/simmer-agent-diagnostic'))
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -54,7 +54,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   python313-bootstrap:
-    if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'dot/residual-r27-colab-lab')
+    if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'dot/residual-r27-colab-lab' || github.head_ref == 'dot/simmer-agent-diagnostic'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:

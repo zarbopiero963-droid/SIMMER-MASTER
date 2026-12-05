@@ -71,3 +71,17 @@ e scaricato con `google.colab.files.download`. La seconda cella ritenta
 solo il download. Su GitHub Actions, che non ha /content né l'interfaccia
 Colab, resta il percorso temporaneo privato. Un'esecuzione interrotta
 non offre il download di un report precedente.
+
+### Diagnose the Agent ID lookup
+
+The [Get Agent Me specification](https://docs.simmer.markets/api-reference/get-agent-me.md)
+requires a top-level string `agent_id` and boolean `real_trading_enabled`.
+The [venues guide](https://docs.simmer.markets/venues.md) documents `sim`
+as a virtual venue selected per operation, not a setting proven by an
+identity response. `sim_pnl` being present is a diagnostic hint only.
+An HTTP 200, valid ID, SIM metric, or dashboard greeting by itself is not
+evidence that real trading is disabled. The Colab lookup retains the
+explicit `false` guard and never uses a nested flag or an inferred value.
+Its redacted diagnostic separates HTTP/authentication, payload shape, ID
+validity, SIM indicators, and absent/null/non-boolean/true/false flag.
+No production endpoint besides the single read is available in this notebook.
