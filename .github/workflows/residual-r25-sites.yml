@@ -2,16 +2,25 @@ name: R25 Sites adapter (offline qualification)
 on:
   push:
     branches: ['dot/residual-r25-sites']
+  pull_request:
+    branches: ['develop/simmer-v31']
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'adapters/sites/**'
+      - 'tests/hard/test_r25_sites_worker.py'
+      - '.github/workflows/residual-r25-sites.yml'
 permissions:
   contents: read
 jobs:
   qualification:
+    if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'dot/residual-r25-sites')
     name: ci/residual-r25-sites
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
           fetch-depth: 0
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
@@ -46,7 +55,7 @@ jobs:
           (cd "$out" && sha256sum commit.txt *.log > SHA256SUMS)
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: residual-r25-sites-${{ github.sha }}
+          name: residual-r25-sites-${{ github.event.pull_request.head.sha || github.sha }}
           path: ${{ runner.temp }}/r25/
           if-no-files-found: error
           retention-days: 7
