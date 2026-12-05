@@ -1,0 +1,79 @@
+# R26 · Installazione portabile in modalità offline
+
+**Perimetro:** replay sintetico, non gateway remoto né installazione di
+produzione. Nessuna credenziale, rete del container disabilitata, nessuna
+porta esposta, LIVE OFF. Il rilascio, l'hosting e la certificazione reale
+restano separati. Linux e Windows usano la stessa CLI Python (3.12 nelle
+Actions). Non modificare la baseline V3.1.
+
+## Preparare la wheelhouse di collaudo
+
+Usare un checkout pulito di un commit approvato. Creare una wheelhouse
+separata per il sistema operativo e la versione Python. Questa fase scarica
+dipendenze pubbliche; l'installazione successiva non le scarica. Salvare SHA
+del checkout, inventario dei wheel e hash del manifest. Questa è
+riproducibilità **dell'installazione da input fissati**, non identità binaria
+di nuove risoluzioni delle dipendenze o attestazione della filiera.
+
+```text
+python -m pip wheel . --wheel-dir BUNDLE/wheels
+python ops/portable/seal.py BUNDLE
+python ops/portable/install.py BUNDLE SHA256_MANIFEST_ATTESO
+python ops/portable/install.py BUNDLE SHA256_MANIFEST_ATTESO NUOVA_DIRECTORY_RELEASE
+```
+
+Ottenere lo SHA atteso da evidenze CI indipendenti dal pacchetto consegnato.
+Non usare un hash calcolato a posteriori dallo stesso pacchetto non fidato
+come prova di provenienza. Il verificatore rifiuta file extra, mancanti,
+alterati e link; Python installa tutti i wheel in un venv senza indici né
+risoluzione delle dipendenze. Non attiva un servizio e non cambia la
+release precedente. Usare un parent privato e uno spazio nuovo; su Windows
+impostare ACL private per l'utente di esecuzione. Una directory nata da
+installazione fallita non è pronta e non viene riutilizzata.
+
+## Linux / Windows: avvio, stop, readiness e backup
+
+Usare il Python del venv: `release/venv/bin/python` su Linux, oppure
+`release\venv\Scripts\python.exe` su Windows. Tenere stato e backup
+fuori dalla release. Creare directory private separate per stato e
+backup. Per l'ordine esatto dei comandi verificati, vedere
+[`prove.py`](prove.py) (ambiente temporaneo, nessuna rete provider).
+
+1. Inizializzare con `-m simmer_master.ops.cli --state-dir STATE init`.
+2. Fare `resume` con `--manifest ops/replay.example.json` e
+   `--artifact-sha256 SHA256_MANIFEST_ATTESO`. Avviare separatamente con
+   `run` e gli stessi parametri; per smoke test passare `--once`.
+3. `status` legge il checkpoint; `health.py STATE` emette JSON con
+   readiness/heartbeat e spazio libero. CPU e RAM si leggono dai contatori
+   del supervisore locale (Gestione attività su Windows o monitor Linux);
+   non esiste un agente remoto automatico in R26.
+4. Mettere in `pause` e arrestare con SIGINT o Ctrl+C prima del backup.
+   `snapshot --destination BACKUP` restituisce nome e SHA-256. Per
+   `restore`, servono lo snapshot corrispondente al checkpoint corrente
+   intatto, l'hash, una nuova directory vuota e lo SHA della release
+   destinazione. Il ripristino resta in pausa. Nessun ripristino su stato
+   originale, nessuna perdita di ricevute, nessun failover finanziario.
+5. Rollback del codice: mantenere la precedente cartella immutata. Avviare
+   la release precedente soltanto sulla copia privata compatibile,
+   preservando quella corrente per audit. Una directory può essere rimossa
+   solo dopo aver verificato che non sia selezionata né contenga stato.
+
+## Docker Compose isolato
+
+Copiare solo `BUNDLE` come `bundle/`, `ops/replay.example.json` e
+`ops/portable/{install.py,health.py,Dockerfile}` nelle stesse posizioni
+in uno staging dedicato, senza repository/dati/credenziali. Usare
+`docker build --network none` con `BASE_IMAGE` fissata a un digest
+approvato e già disponibile localmente, `MANIFEST_SHA` all'hash atteso,
+`-t simmer-master-r26-local:offline -f ops/portable/Dockerfile`.
+Il file [Compose](compose.yml) non scarica immagini e non avvia il
+replay implicitamente: il comando predefinito è `status`. La CI esegue
+esplicitamente `init → resume → run --once → readiness → pause` su un
+volume isolato. Non usare `down -v` su un volume da conservare.
+
+## Gate separati
+
+La prova locale e la CI verificano solo fixture isolate. Restano aperti:
+installazione reale su VPS, lunga autonomia, trasferimento inter-host,
+accessi provider, HRM-05 e 24 HARD_REAL_MCP. Nessuna spesa, nessun deploy
+e nessuna chiamata Simmer sono autorizzati da questa procedura.

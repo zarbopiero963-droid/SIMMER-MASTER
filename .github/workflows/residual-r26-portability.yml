@@ -1,0 +1,98 @@
+name: R26 offline portability
+on:
+  push:
+    branches: ['dot/residual-r26-portability']
+  pull_request:
+    branches: ['develop/simmer-v31']
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'ops/portable/**'
+      - 'tests/hard/test_r26_portable_install.py'
+      - '.github/workflows/residual-r26-portability.yml'
+permissions:
+  contents: read
+jobs:
+  qualification:
+    if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'dot/residual-r26-portability')
+    name: portability (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Seal wheelhouse and run native offline install
+        shell: pwsh
+        run: |
+          $env:SIMMER_MCP_ALLOW_LIVE = "false"
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $out = Join-Path $env:RUNNER_TEMP 'r26'
+          New-Item -ItemType Directory -Path "$out/bundle/wheels" | Out-Null
+          (git rev-parse HEAD).Trim() | Set-Content -Encoding utf8 "$out/commit.txt"
+          python -m pip wheel . --wheel-dir "$out/bundle/wheels"
+          $sha = (python ops/portable/seal.py "$out/bundle").Trim()
+          $sha | Set-Content -Encoding utf8 "$out/wheelhouse-sha.txt"
+          python ops/portable/prove.py "$out/bundle" $sha | Tee-Object "$out/native.log"
+          python -m unittest discover -s tests/hard -p test_r26_portable_install.py -v
+      - name: Offline container build and Compose replay
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/r26"
+          sha="$(cat "$out/wheelhouse-sha.txt")"
+          stage="$(mktemp -d)"
+          mkdir -p "$stage/ops/portable"
+          cp ops/portable/{install.py,health.py,Dockerfile} "$stage/ops/portable/"
+          cp ops/replay.example.json "$stage/ops/"
+          cp -a "$out/bundle" "$stage/"
+          docker pull python:3.12-slim
+          base="$(docker image inspect python:3.12-slim --format '{{index .RepoDigests 0}}')"
+          echo "$base" > "$out/base-digest.txt"
+          docker build --network none --build-arg "BASE_IMAGE=$base" --build-arg "MANIFEST_SHA=$sha" \
+            -t simmer-master-r26-local:offline -f "$stage/ops/portable/Dockerfile" "$stage"
+          compose=(docker compose --project-name r26isolated -f ops/portable/compose.yml)
+          trap '"${compose[@]}" down -v' EXIT
+          "${compose[@]}" config --quiet
+          "${compose[@]}" run --rm replay init
+          "${compose[@]}" run --rm replay resume --manifest /opt/simmer/replay.example.json --artifact-sha256 "$sha"
+          "${compose[@]}" run --rm replay run --once --manifest /opt/simmer/replay.example.json --artifact-sha256 "$sha"
+          "${compose[@]}" run --rm --entrypoint /opt/simmer/release/venv/bin/python replay /opt/simmer/health.py /state | tee "$out/container.log"
+          "${compose[@]}" run --rm replay pause
+      - name: Preserve FAST, HARD and regression gates
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          set -euo pipefail
+          unset SIMMER_API_KEY WALLET_PRIVATE_KEY SIMMER_PRIVATE_KEY SOLANA_PRIVATE_KEY OWS_WALLET
+          python -m pip install . 'requests>=2.32.4,<3'
+          sdk="$RUNNER_TEMP/simmer_sdk-0.27.3.tar.gz"
+          curl --fail --silent --show-error --max-time 40 --output "$sdk" https://files.pythonhosted.org/packages/3e/b3/12e2726989d1197adf00376a46155d283fc7097f744376b19649d59e3018/simmer_sdk-0.27.3.tar.gz
+          echo "28890f7244afed4444f98fe05822924d00483b0d1a91591953334305bbaefdf0  $sdk" | sha256sum --check
+          python -m pip install --no-deps "$sdk"
+          export PYTHONPATH="$PWD/src:$PWD/tests" SIMMER_SDK_SDIST="$sdk"
+          export SIMMER_SDK_RUNTIME_TEST=1 SIMMER_PR17_REQUIRE_NOTIFY=1 SIMMER_REQUIRE_NODE=1
+          out="$RUNNER_TEMP/r26"
+          python -m unittest discover -s tests/fast -v 2>&1 | tee "$out/fast.log"
+          python -m unittest discover -s tests/hard -v 2>&1 | tee "$out/hard.log"
+          python -m unittest discover -s tests -p '*_test.py' -v 2>&1 | tee "$out/regression.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: r26-${{ matrix.os }}-${{ github.event.pull_request.head.sha || github.sha }}
+          path: |
+            ${{ runner.temp }}/r26/*.log
+            ${{ runner.temp }}/r26/*.txt
+            ${{ runner.temp }}/r26/bundle/manifest.json
+          if-no-files-found: error
+          retention-days: 7
