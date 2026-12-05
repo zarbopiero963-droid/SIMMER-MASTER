@@ -6,7 +6,7 @@ import hashlib
 import os
 import re
 from pathlib import Path
-from uuid import uuid4
+from .mcp.request_context import correlation_id
 
 import anyio
 from mcp import types
@@ -231,7 +231,7 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
 
     @server.call_tool(validate_input=False)
     async def call(name, arguments):
-        request_id = uuid4().hex
+        request_id = correlation_id()
 
         def error(code, retry=None):
             details = {"code": code, "message": ERRORS[code]}

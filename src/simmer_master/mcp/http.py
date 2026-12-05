@@ -4,6 +4,7 @@ from contextlib import asynccontextmanager
 import os
 from pathlib import Path
 from urllib.parse import urlsplit
+from uuid import uuid4
 
 import anyio
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
@@ -13,6 +14,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 import uvicorn
 
+from .request_context import RateBucket, http_request_id
 from .oauth import HEALTH_ONLY, HTTP_READ_TOOLS, LocalGrant, OAuthGrant, SCOPE, bearer
 from ..financial_policy import require_sim_process
 from ..mcp_stdio import EvidenceStore, build_server
@@ -45,7 +47,11 @@ def external_origin(resource):
     return "https://" + url.hostname
 
 
-def application(*, port: int, grant, reads=None, evidence=None, canonical_https_resource=None):
+def application(*, port: int, grant, reads=None, evidence=None, canonical_https_resource=None,
+                private_limits=(24, 120, 12, 60)):
+    if type(private_limits) is not tuple or len(private_limits) != 4:
+        raise ValueError("Expected bounded listener and grant allowances")
+    preauth, authorised = RateBucket(*private_limits[:2]), RateBucket(*private_limits[2:])
     if type(port) is not int or not 1 <= port <= 65535 or type(grant) not in (LocalGrant, OAuthGrant):
         raise ValueError("The loopback port and an explicit resource verifier are required")
     host = f"{HOST}:{port}"
@@ -85,7 +91,7 @@ def application(*, port: int, grant, reads=None, evidence=None, canonical_https_
     routes = [Route(WELL_KNOWN, discovery, methods=["GET"])] if metadata else []
     metadata_app = Starlette(routes=routes, lifespan=lifespan)
 
-    async def app(scope, receive, send):
+    async def dispatch(scope, receive, send):
         if scope["type"] != "http":
             await metadata_app(scope, receive, send)
             return
@@ -108,6 +114,9 @@ def application(*, port: int, grant, reads=None, evidence=None, canonical_https_
         if path != PATH or scope.get("raw_path", b"/mcp") != b"/mcp":
             await Response(status_code=404)(scope, receive, send)
             return
+        if canonical_https_resource is not None and (retry := preauth.retry_after()) is not None:
+            await Response(status_code=429, headers={"Retry-After": str(retry)})(scope, receive, send)
+            return
         try:
             limiter.acquire_nowait()
         except anyio.WouldBlock:
@@ -125,6 +134,9 @@ def application(*, port: int, grant, reads=None, evidence=None, canonical_https_
                 if status == 403:
                     challenge += f', error="insufficient_scope", scope="{SCOPE}"'
                 await Response(status_code=status, headers={**shared, "WWW-Authenticate": challenge})(scope, receive, send)
+                return
+            if canonical_https_resource is not None and (retry := authorised.retry_after()) is not None:
+                await Response(status_code=429, headers={**shared, "Retry-After": str(retry)})(scope, receive, send)
                 return
             versions = get(b"mcp-protocol-version")
             if get(b"mcp-session-id") or (versions and (len(versions) != 1 or versions[0] not in VERSIONS)):
@@ -161,7 +173,7 @@ def application(*, port: int, grant, reads=None, evidence=None, canonical_https_
             # The bearer authenticates this resource only. It never enters MCP,
             # tool calls or the server's independently provisioned SIM adapter.
             clean = dict(scope, headers=[(k, v) for k, v in pairs
-                                         if k not in {b"authorization", b"proxy-authorization"}])
+                                         if k not in {b"authorization", b"proxy-authorization", b"x-request-id"}])
 
             async def no_store(msg):
                 if msg["type"] == "http.response.start":
@@ -172,6 +184,26 @@ def application(*, port: int, grant, reads=None, evidence=None, canonical_https_
             await manager.handle_request(clean, replay_body, no_store)
         finally:
             limiter.release()
+
+    async def app(scope, receive, send):
+        if canonical_https_resource is None or scope["type"] != "http":
+            await dispatch(scope, receive, send)
+            return
+        request_id = uuid4().hex
+        marker = http_request_id.set(request_id)
+
+        async def correlate(msg):
+            if msg["type"] == "http.response.start":
+                clean = [(k, v) for k, v in msg.get("headers", [])
+                         if k not in {b"x-request-id", b"cache-control"}]
+                msg = dict(msg, headers=[*clean, (b"x-request-id", request_id.encode("ascii")),
+                                         (b"cache-control", b"no-store")])
+            await send(msg)
+
+        try:
+            await dispatch(scope, receive, correlate)
+        finally:
+            http_request_id.reset(marker)
 
     return app
 
