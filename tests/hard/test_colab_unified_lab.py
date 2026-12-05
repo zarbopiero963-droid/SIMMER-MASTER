@@ -59,7 +59,7 @@ class MockHTTP:
             body = {"venue": "kalshi" if not self.invalid_venue else "polymarket",
                     "trader_type": "agent", "entries": [], "total_count": 0}
         elif parsed.path == u.CATALOG or parsed.path.endswith("/importable"):
-            body = {"markets": [{}] * (10 if self.full else 1)}
+            body = {"markets": [{}] * (1 if self.full else 0)}
         else:
             body = {}
         response = io.BytesIO(json.dumps(body).encode())
@@ -70,6 +70,8 @@ class MockHTTP:
 class UnifiedLabTests(unittest.TestCase):
     def setUp(self):
         self.config = fixture_config()
+        # Existing safety tests exercise every branch without inherited results.
+        self.config.pop("history_3")
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.path = Path(self.tmp.name) / "checkpoint.json"
@@ -111,7 +113,7 @@ class UnifiedLabTests(unittest.TestCase):
         markets = [x.full_url for x in mock.calls if urlsplit(x.full_url).path == u.CATALOG]
         self.assertEqual(len(markets), 2)
         self.assertTrue(markets[0].endswith("offset=0"))
-        self.assertTrue(markets[1].endswith("offset=10"))
+        self.assertTrue(markets[1].endswith("offset=1"))
         self.assertIsNone(next(x for x in mock.calls if urlsplit(x.full_url).path == u.SKILLS).get_header("Authorization"))
         self.assertEqual(report["status_counts"]["PASS"], 2)
         self.assertEqual(self.run_lab(paginate=True)["attempts_this_run_including_gate"], 0)
@@ -119,7 +121,7 @@ class UnifiedLabTests(unittest.TestCase):
     def test_short_page_does_not_fetch_second(self):
         mock = MockHTTP(full=False)
         self.run_lab(mock, paginate=True)
-        self.assertFalse(any("offset=10" in x.full_url for x in mock.calls))
+        self.assertFalse(any("offset=1" in x.full_url for x in mock.calls))
 
     def test_rate_limit_is_checkpointed_and_skips_completed_calls(self):
         stopped = MockHTTP(fail_at=3)
@@ -170,7 +172,7 @@ class UnifiedLabTests(unittest.TestCase):
                              (ssl.SSLError(), "TLS_ERROR"), (ConnectionResetError(), "NETWORK_ERROR")):
             self.assertEqual(u.network_error(URLError(exc)), verdict)
         mock = MockHTTP(fail_at=2, code=503)
-        report = self.run_lab(mock, sleep=lambda _:None)
+        report = self.run_lab(mock, paginate=False, sleep=lambda _:None)
         calls = next(x for x in report["operations"] if x["path_template"] == u.SKILLS)["samples"]
         self.assertEqual(calls[0]["attempts"], 2)
         self.assertEqual([x["http_status"] for x in calls[0]["attempt_diagnostics"]], [503,200])
@@ -217,3 +219,79 @@ class UnifiedLabTests(unittest.TestCase):
 
     def test_review_csv_is_reproducible(self):
         self.assertEqual(generator.REVIEW.read_text(), generator.make(csv_output=True))
+
+
+    def test_round_three_phase_entry_is_zero_network_and_no_secrets(self):
+        env = {}
+        cell = notebook()["cells"][1]
+        with patch("builtins.print"):
+            exec(compile("".join(cell["source"]), "notebook", "exec"), env)
+        got = []
+        env["export_report"] = got.append
+        env["conferma_letture"] = True
+        blocked = AssertionError("Readiness phases must not gain network or secrets")
+        with patch("builtins.print"), patch.dict("sys.modules", {"google.colab": None}):
+            env["transport"] = lambda: (_ for _ in ()).throw(blocked)
+            for phase in env["READINESS_PHASES"]:
+                env["fase"] = phase
+                env["colab_rest"]()
+        self.assertEqual(len(got), 3)
+        for report in got:
+            self.assertEqual(report["status_counts"], {"PASS": 5, "FAIL": 1, "BLOCKED": 81, "NOT_RUN": 1})
+            self.assertEqual(report["distinct_operations_attempted_cumulative"], 16)
+            self.assertEqual(report["readiness"]["network_attempts"], 0)
+            self.assertFalse(report["live_enabled"] or report["sim_mutations_enabled"])
+        self.assertEqual(len(got[0]["readiness"]["operations"]), 31)
+        self.assertEqual(sum(r["design_status"] == "AGENT_BOUND_CANDIDATE_NOT_AUTHORIZED"
+                             for r in got[0]["readiness"]["operations"]), 4)
+
+    def test_round_three_fetch_prioritises_small_catalogue_without_replaying_passes(self):
+        self.config = fixture_config()
+        market = "53d3eb99-b223-400f-a2ec-b4fa2630b552"
+
+        class R(MockHTTP):
+            def open(self, request, timeout):
+                path = urlsplit(request.full_url).path
+                if path == u.SKILL_LEADERBOARD_PATH:
+                    self.calls.append(request)
+                    raise TimeoutError()
+                if path == u.CATALOG or path.startswith(u.CATALOG + "/" + market):
+                    self.calls.append(request)
+                    if path == u.CATALOG:
+                        body = {"markets": [{"id": market}]}
+                    elif path.endswith("/history"):
+                        body = {"market_id": market, "interval_minutes": 15, "points": []}
+                    else:
+                        body = {"agent_id": PIN, "market": {"id": market}}
+                    response = io.BytesIO(json.dumps(body).encode())
+                    response.status = 200
+                    return response
+                return super().open(request, timeout)
+
+        mock = R()
+        result = self.run_lab(mock, sleep=lambda _: None)
+        self.assertEqual([urlsplit(r.full_url).path for r in mock.calls],
+                         [u.IDENTITY, u.CATALOG, u.CATALOG + "/" + market,
+                          u.CATALOG + "/" + market + "/history", u.SKILL_LEADERBOARD_PATH])
+        self.assertIn("limit=1", mock.calls[1].full_url)
+        self.assertTrue(all(x.get_method() == "GET" and x.data is None for x in mock.calls))
+        self.assertIsNone(mock.calls[-1].get_header("Authorization"))
+        rows = {r["path_template"]:r for r in result["operations"] if r["method"] == "GET"}
+        self.assertEqual(rows["/api/leaderboard/all"]["status"], "PASS")
+        self.assertEqual(rows[u.CATALOG+"/{market_id}/history"]["status"], "PASS")
+        self.assertEqual(rows[u.SKILL_LEADERBOARD_PATH]["samples"][0]["attempts"], 1)
+        self.assertNotIn(market, json.dumps(result))
+        second = R()
+        self.assertEqual(self.run_lab(second)["attempts_this_run_including_gate"], 0)
+
+    def test_scope_identity_schema_mismatch_stops_before_scoped_samples(self):
+        class R(MockHTTP):
+            def open(self, request, timeout):
+                self.calls.append(request)
+                response = io.BytesIO(json.dumps({"agent_id": PIN}).encode())
+                response.status = 200
+                return response
+        mock = R()
+        result = self.run_lab(mock)
+        self.assertEqual(result["identity_gate"], "MATCHED_IDENTITY_SCHEMA_MISMATCH")
+        self.assertEqual(len(mock.calls), 1)

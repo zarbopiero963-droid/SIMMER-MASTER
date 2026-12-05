@@ -25,6 +25,17 @@ def make(*, csv_output=False):
     blocked = {(m,p): reason for m,p,reason in prev["blocked_inventory"]}
     if prev["inventory_sha256"] != index["sha256"] or len(blocked) != 60:
         raise ValueError("Second historical observation set changed")
+    third_raw = (ROOT / "evidence/colab/REST_LAB_ROUND_3_REDACTED.json").read_bytes()
+    if hashlib.sha256(third_raw).hexdigest() != "91f94dbffcda01db5dea67b15e20268d7c66d405c4e4516a29c3079d94a45e7f":
+        raise ValueError("Pinned third round digest changed")
+    third = json.loads(third_raw)
+    expected = {(x["method"], x["path"]) for x in index["operations"]}
+    round_3 = {(x["method"], x["path_template"]) for x in third["operations"]}
+    if (third["openapi_sha256"] != index["sha256"] or round_3 != expected
+            or len(third["operations"]) != len(expected)
+            or third["live_enabled"] is not False or third["sim_mutations_enabled"] is not False
+            or third["hard_real_mcp_promoted"] != 0):
+        raise ValueError("Unexpected third round evidence")
     steps = runpy.run_path(str(HERE/"unified_lab.py"))["STEPS"]
     entry = runpy.run_path(str(HERE/"route_review.py"))["entry"]
     allowed = {template:"FIXED_SAFE_SAMPLE_OR_DOCUMENTED_DEPENDENCY" for _,template,*_ in steps}
@@ -77,27 +88,33 @@ def make(*, csv_output=False):
              "/api/sdk/trades":[30,90,300], "/api/sdk/positions":[12,36,120],
              "/api/sdk/portfolio":[6,18,60], "/api/sdk/briefing":[10,30,100],
              "/api/sdk/redeem":[20,60,200], "/api/sdk/skills":[300,300,300]}
-    config = {"inventory_sha256":index["sha256"], "history":old, "history_2":prev, "rates":rates, "review": review,
+    config = {"inventory_sha256":index["sha256"], "history":old, "history_2":prev, "history_3":third, "rates":rates, "review": review,
               "inventory": sorted((x["method"], x["path"]) for x in index["operations"]),
               "schemas": {k:v for k in public_reads if (v := document(k))}}
     config["fingerprint"] = hashlib.sha256((source+json.dumps(config,sort_keys=True)).encode()).hexdigest()
 
     intro = """# SIMMER MASTER · Laboratorio unico
-Per proseguire le letture REST, usa **solo la prima cella**, spunta la conferma e premi ▶.
-Non hai bisogno di nuove chiavi. Se Colab chiede accesso, abilita per questo
-notebook gli stessi due Segreti: SIMMER_MASTER_READ_API_KEY e SIMMER_MASTER_READ_AGENT_ID.
+Nella prima cella scegli la fase, spunta conferma_letture e premi ▶.
+Per REST in sola lettura abilita, se Colab lo chiede, i due Segreti già
+configurati: SIMMER_MASTER_READ_API_KEY e SIMMER_MASTER_READ_AGENT_ID.
+Le altre tre fasi della prima cella esportano **solo** gli impedimenti
+di verifica: non accedono alla rete, ai Segreti o al checkpoint.
 
-Il report REST conserva i due lotti precedenti. Il nuovo giro copre in una
-sessione il perimetro sicuro e prova gli schemi disponibili; non ripete la
-leaderboard già validata. L'identità viene verificata prima del nuovo giro.
-La paginazione è di due pagine al massimo e si può deselezionare. Il report non contiene
-chiavi, identificativi o risposte grezze. Conservalo separato dal checkpoint privato.
+Il report REST include i tre lotti redatti precedenti. Il nuovo giro non ripete
+i campioni pubblici con esito già acquisito. L'identità è un controllo di
+sicurezza per la sessione e va verificata. Il catalogo mirato chiede al massimo
+un mercato per pagina, prima della leaderboard skill: deselezionando le pagine
+si salta l'acquisizione di nuovi identificativi dal catalogo. Il report resta
+separato dal checkpoint privato; non include chiavi o risposte grezze.
 
-Per riprendere **nello stesso runtime** basta rieseguire la cella. In un runtime nuovo
-puoi ripristinare il checkpoint privato scaricato (non caricarlo in chat o su GitHub).
+Per riprendere nello stesso runtime riesegui la cella. In un runtime nuovo
+puoi ripristinare il checkpoint privato **di questa versione** (non caricarlo
+in chat o su GitHub). Le evidenze redatte delle versioni precedenti sono
+già incluse; un vecchio checkpoint non è compatibile.
 Nessun caricamento su Drive, ordine, modifica account o trading LIVE.
 """
-    rest = '''# @title Prosegui il collaudo REST
+    rest = '''# @title Seleziona fase REST o stato dei collaudi
+fase = "rest-letture" # @param ["rest-letture", "private-readiness", "sim-readiness", "websocket-readiness"]
 conferma_letture = False # @param {type:"boolean"}
 pagine_catalogo = True # @param {type:"boolean"}
 ripristina_checkpoint = False # @param {type:"boolean"}
@@ -108,6 +125,14 @@ scarica_checkpoint_privato = False # @param {type:"boolean"}
 def colab_rest():
     if not conferma_letture:
         print("Nessuna chiamata. Spunta conferma_letture e premi ▶.")
+        return
+    if fase in READINESS_PHASES:
+        output = readiness_report(CONFIG, fase)
+        print(fase, output["readiness"]["status"], "| 0 chiamate | LIVE OFF")
+        export_report(output)
+        return
+    if fase != "rest-letture":
+        print("Fase non riconosciuta. Nessuna chiamata.")
         return
     try:
         from google.colab import files, userdata
@@ -145,23 +170,29 @@ def colab_rest():
         return
     finally:
         del key, pin
-    with tempfile.NamedTemporaryFile("wb", dir="/content", prefix="simmer-lab-redacted-",
-                                     suffix=".json", delete=False) as report_file:
-        report_file.write(encode(output))
     print("REST —", output["status_counts"])
     print("Richieste del lotto, identità inclusa:", output["attempts_this_run_including_gate"])
     print("Identità:", output["identity_gate"])
     if output["resume_not_before_utc_epoch"] > time.time():
         print("Rate limit: riprendi dopo", datetime.fromtimestamp(
             output["resume_not_before_utc_epoch"], tz=timezone.utc).isoformat())
-    print("JSON da condividere:", Path(report_file.name).name)
     print("LIVE OFF. Nessuna mutazione. Checkpoint privato nei File di Colab.")
+    export_report(output, checkpoint if scarica_checkpoint_privato else None)
+
+
+def export_report(output, checkpoint=None):
+    with tempfile.NamedTemporaryFile("wb", dir="/content", prefix="simmer-lab-redacted-",
+                                     suffix=".json", delete=False) as report_file:
+        report_file.write(encode(output))
+    print("JSON da condividere:", Path(report_file.name).name)
     try:
+        from google.colab import files
         files.download(report_file.name)
-        if scarica_checkpoint_privato:
+        if checkpoint is not None:
             files.download(str(checkpoint))
     except Exception:
         print("Download automatico non disponibile: usa il pannello File di Colab.")
+
 
 colab_rest()
 '''

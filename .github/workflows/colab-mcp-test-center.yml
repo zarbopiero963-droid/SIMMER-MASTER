@@ -1,13 +1,15 @@
 name: SIMMER Colab laboratory offline
 on:
   push:
-    branches: ['dot/residual-r27-colab-lab', 'dot/simmer-agent-diagnostic', 'dot/residual-r30-transport-evidence']
+    branches: ['dot/residual-r27-colab-lab', 'dot/simmer-agent-diagnostic', 'dot/residual-r30-transport-evidence', 'dot/residual-r31-colab-phases']
   pull_request:
     branches: ['develop/simmer-v31']
     types: [opened, synchronize, reopened]
     paths:
       - 'labs/colab/**'
       - 'tests/hard/test_colab_lab.py'
+      - 'tests/hard/test_colab_unified_lab.py'
+      - 'evidence/colab/**'
       - 'tests/fast/test_r30_transport_evidence.py'
       - 'evidence/residual-r30/**'
       - 'audit/r30_transport_evidence.py'
@@ -16,7 +18,7 @@ permissions:
   contents: read
 jobs:
   laboratory:
-    if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'dot/residual-r27-colab-lab' || github.head_ref == 'dot/simmer-agent-diagnostic' || github.head_ref == 'dot/residual-r30-transport-evidence'))
+    if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'dot/residual-r27-colab-lab' || github.head_ref == 'dot/simmer-agent-diagnostic' || github.head_ref == 'dot/residual-r30-transport-evidence' || github.head_ref == 'dot/residual-r31-colab-phases'))
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
@@ -57,7 +59,7 @@ jobs:
           if-no-files-found: error
           retention-days: 7
   python313-bootstrap:
-    if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'dot/residual-r27-colab-lab' || github.head_ref == 'dot/simmer-agent-diagnostic' || github.head_ref == 'dot/residual-r30-transport-evidence'))
+    if: github.event_name == 'push' || (github.event.pull_request.head.repo.full_name == github.repository && (github.head_ref == 'dot/residual-r27-colab-lab' || github.head_ref == 'dot/simmer-agent-diagnostic' || github.head_ref == 'dot/residual-r30-transport-evidence' || github.head_ref == 'dot/residual-r31-colab-phases'))
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
