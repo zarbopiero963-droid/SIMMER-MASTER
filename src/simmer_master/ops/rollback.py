@@ -54,6 +54,8 @@ def snapshot(worker, directory):
             src.backup(dst)
             if dst.execute("PRAGMA quick_check").fetchall() != [("ok",)]:
                 raise ValueError("Snapshot integrity check failed")
+        if not 0 < temp.stat().st_size <= MAX_SNAPSHOT:
+            raise ValueError("Snapshot exceeds limit")
         sha = digest(temp)
         publish(temp, final)
         return final, sha
