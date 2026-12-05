@@ -50,7 +50,7 @@ class Result(unittest.TextTestResult):
 
 
 def unit(selection):
-    sys.path[:0] = [str(ROOT / "tests"), str(ROOT / "src")]
+    sys.path[:0] = [str(ROOT / path) for path in ("tests", "tests/hard", "tests/fast", "src")]
     tests = unittest.defaultTestLoader.loadTestsFromNames(selection)
     result = unittest.TextTestRunner(resultclass=Result, verbosity=2).run(tests)
     print("R19_CASES=" + json.dumps(result.outcomes, sort_keys=True))
