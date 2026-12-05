@@ -111,3 +111,37 @@ class ColabLab(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ns["present_report"](source, folder, 0, "a" * 40, "offline")
             self.assertFalse(json.loads(target.read_bytes())["live_enabled"])
+
+    def test_agent_id_notebook_only_allows_a_single_sim_identity_read(self):
+        notebook = json.loads((ROOT / "labs/colab/SIMMER_TROVA_AGENT_ID.ipynb").read_bytes())
+        ns = {}
+        with patch("builtins.print") as log:
+            exec(compile("".join(notebook["cells"][1]["source"]), "notebook", "exec"), ns)
+        self.assertIn("Nessuna chiamata", log.call_args.args[0])
+
+        import io
+        from types import SimpleNamespace
+        calls = []
+
+        def fixture(**body):
+            def send(request, timeout):
+                calls.append((request, timeout))
+                response = io.BytesIO(json.dumps(body).encode())
+                response.status = 200
+                return response
+            return SimpleNamespace(open=send)
+
+        lookup = ns["leggi_identita_sim"]
+        self.assertEqual(lookup("fixture-only-key", opener=fixture(agent_id="sample-agent",
+                         real_trading_enabled=False)), ("SIM_CONFERMATO", "sample-agent"))
+        self.assertEqual(len(calls), 1)
+        request, timeout = calls[0]
+        self.assertEqual(request.get_method(), "GET")
+        self.assertIsNone(request.data)
+        self.assertEqual(request.full_url, "https://api.simmer.markets/api/sdk/agents/me")
+        self.assertEqual(timeout, 15)
+        for flag in (True, None, "false"):
+            self.assertEqual(lookup("fixture-only-key", opener=fixture(agent_id="sample-agent",
+                             real_trading_enabled=flag)), ("SIM_NON_CONFERMATO", None))
+        self.assertEqual(lookup("fixture-only-key", opener=fixture(agent_id="fixture-only-key",
+                         real_trading_enabled=False)), ("ID_NON_VALIDO", None))
