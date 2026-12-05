@@ -54,3 +54,11 @@ prove software, prova matematica indipendente, autorizzazioni e attività
 autentica. Un esito NOT_RUN, BLOCKED o NOT_SUPPORTED non è PASS.
 R21 prepara il registro e raccoglie i riscontri autorizzati; non anticipa
 un'autorizzazione, non rimuove gate, non rilascia in produzione.
+
+### Estensione: confini operativi SIM/LIVE
+
+R29 separa la lettura dell'identità dal flag provider, senza abilitare
+portafogli o operazioni che richiedono ulteriori prove. Il
+[piano di isolamento](docs/OPERATING_MODE_BOUNDARIES.md) traccia
+selezione esplicita, prove di sola lettura per venue, namespace contabili
+e gate indipendenti. La baseline R01–R21 sopra resta storica. LIVE OFF.

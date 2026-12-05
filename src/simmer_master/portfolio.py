@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import re
 
+from .operating_mode import require_current_sim_read
 from .rest_reads import ProviderError, SimmerRestReads, _decimal, _json_object, _timestamp
 
 PORTFOLIO_DISPATCH = {
@@ -87,7 +88,9 @@ class PortfolioReads:
 
     @staticmethod
     def _venue(venue):
-        if venue != "sim":
+        try:
+            require_current_sim_read(venue)
+        except ValueError:
             reject("SCOPE_DENIED")
 
     def portfolio(self, *, venue):

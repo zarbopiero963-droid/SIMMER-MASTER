@@ -307,7 +307,7 @@ class SimmerRestReads:
     def _require_scoped_read_config(self) -> None:
         if self._api_key is None or self._sim_pin is None:
             raise ProviderError(
-                "BLOCKED_AUTHORIZATION", "A scoped key and a SIM account pin are required.",
+                "BLOCKED_AUTHORIZATION", "A scoped key and an account identity pin are required.",
             )
 
     def _require_effect_free_read(self, path: str) -> None:
@@ -375,9 +375,8 @@ class SimmerRestReads:
             "fields": [{"field_id": "status", "kind": "string", "value": status, "unit": None}],
         }])
 
-    def _pin_identity(self) -> tuple[str, bool]:
-        # Only the identity route may use this result with a true flag. This
-        # reports identity, not permission to read account-wide data or trade.
+    def _pin_identity(self) -> tuple[str, dict]:
+        # Pin a single identity read. This alone grants no venue, portfolio or order access.
         if self._api_key is None:
             raise ProviderError("BLOCKED_AUTHORIZATION", "A scoped key is required.")
         if self._sim_pin is None:
@@ -388,16 +387,16 @@ class SimmerRestReads:
             raise ProviderError("SCOPE_DENIED", "The provider identity is missing or malformed.")
         if not hmac.compare_digest(actual.encode("ascii"), self._sim_pin.encode("ascii")):
             raise ProviderError("SCOPE_DENIED", "The provider identity does not match the configured pin.")
+        return actual, payload
+
+    def _verify_sim_identity(self) -> str:
+        actual, payload = self._pin_identity()
         if "real_trading_enabled" not in payload:
             raise ProviderError("SCOPE_DENIED", "The provider identity lacks the documented trading flag.")
         enabled = payload["real_trading_enabled"]
         if type(enabled) is not bool:
             raise ProviderError("SCOPE_DENIED", "The provider trading flag does not match its documented type.")
-        return actual, enabled
-
-    def _verify_sim_identity(self) -> str:
-        actual, live_enabled = self._pin_identity()
-        if live_enabled:
+        if enabled:
             raise ProviderError("SCOPE_DENIED", "The requested SIM-only operation requires a SIM-only account.")
         return actual
 
