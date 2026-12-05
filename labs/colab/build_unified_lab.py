@@ -1,14 +1,18 @@
 """Generate one Colab notebook with separate REST and pinned MCP/SDK sections."""
+import csv
 import hashlib
+import io
+import runpy
 import json
 from pathlib import Path
 
 HERE = Path(__file__).parent
 ROOT = HERE.parents[1]
 OUT = HERE / "SIMMER_LAB_UNICO.ipynb"
+REVIEW = ROOT / "evidence/colab/REST_OPERATION_REVIEW.csv"
 
 
-def make():
+def make(*, csv_output=False):
     source = (HERE / "unified_lab.py").read_text(encoding="utf-8")
     index = json.loads((ROOT / "API_INVENTORY.json").read_bytes())
     original = (ROOT / index["exact_original_repo_path"]).read_bytes()
@@ -17,6 +21,23 @@ def make():
     old = json.loads((ROOT / "evidence/colab/REST_FIRST_11_REDACTED.json").read_bytes())
     if old["inventory_sha256"] != index["sha256"] or len(old["operations"]) != 11:
         raise ValueError("Historical observation set changed")
+    prev = json.loads((ROOT / "evidence/colab/REST_LAB_ROUND_2_REDACTED.json").read_bytes())
+    blocked = {(m,p): reason for m,p,reason in prev["blocked_inventory"]}
+    if prev["inventory_sha256"] != index["sha256"] or len(blocked) != 60:
+        raise ValueError("Second historical observation set changed")
+    steps = runpy.run_path(str(HERE/"unified_lab.py"))["STEPS"]
+    entry = runpy.run_path(str(HERE/"route_review.py"))["entry"]
+    allowed = {template:"FIXED_SAFE_SAMPLE_OR_DOCUMENTED_DEPENDENCY" for _,template,*_ in steps}
+    allowed["/api/sdk/agents/me"] = "IDENTITY_GATE_AND_FULL_SCHEMA_CHECK"
+    allowed["/api/leaderboard/{venue}"] = "HISTORICAL_FULL_SCHEMA_PASS_NO_REPLAY"
+    review = [entry(op, blocked.get((op["method"],op["path"])), allowed)
+              for op in index["operations"]]
+    if csv_output:
+        buffer = io.StringIO(newline="")
+        writer = csv.DictWriter(buffer, fieldnames=list(review[0]), lineterminator="\n")
+        writer.writeheader()
+        writer.writerows(review)
+        return buffer.getvalue()
     all_openapi = json.loads(original)
     paths = all_openapi["paths"]
     components = all_openapi["components"]["schemas"]
@@ -47,14 +68,16 @@ def make():
                 "components": {"schemas": local}, "allOf": [schema]}
 
     public_reads = ("/api/sdk/skills", "/api/sdk/skills/featured", "/api/leaderboard/{venue}",
-                    "/api/sdk/markets/importable", "/api/sdk/markets")
+                    "/api/sdk/markets/importable", "/api/sdk/markets", "/api/sdk/agents/me",
+                    "/api/leaderboard/all", "/api/leaderboard/sdk-agents",
+                    "/api/sdk/markets/{market_id}", "/api/sdk/markets/{market_id}/history")
     rates = {"/api/sdk/markets":[60,180,600], "/api/sdk/markets/importable":[6,18,60],
              "/api/sdk/markets/import":[6,18,60], "/api/sdk/context":[20,60,200],
              "/api/sdk/trade":[60,180,600], "/api/sdk/trades/batch":[2,6,20],
              "/api/sdk/trades":[30,90,300], "/api/sdk/positions":[12,36,120],
              "/api/sdk/portfolio":[6,18,60], "/api/sdk/briefing":[10,30,100],
              "/api/sdk/redeem":[20,60,200], "/api/sdk/skills":[300,300,300]}
-    config = {"inventory_sha256":index["sha256"], "history":old, "rates":rates,
+    config = {"inventory_sha256":index["sha256"], "history":old, "history_2":prev, "rates":rates, "review": review,
               "inventory": sorted((x["method"], x["path"]) for x in index["operations"]),
               "schemas": {k:v for k in public_reads if (v := document(k))}}
     config["fingerprint"] = hashlib.sha256((source+json.dumps(config,sort_keys=True)).encode()).hexdigest()
@@ -64,9 +87,10 @@ Per proseguire le letture REST, usa **solo la prima cella**, spunta la conferma 
 Non hai bisogno di nuove chiavi. Se Colab chiede accesso, abilita per questo
 notebook gli stessi due Segreti: SIMMER_MASTER_READ_API_KEY e SIMMER_MASTER_READ_AGENT_ID.
 
-Il report REST riprende le 11 osservazioni storiche senza rirun. L'identità viene
-ricontrollata come protezione prima di ogni lotto. Le letture di catalogo proseguono
-con query fisse. La paginazione limitata è facoltativa. Il report non contiene
+Il report REST conserva i due lotti precedenti. Il nuovo giro copre in una
+sessione il perimetro sicuro e prova gli schemi disponibili; non ripete la
+leaderboard già validata. L'identità viene verificata prima del nuovo giro.
+La paginazione è di due pagine al massimo e si può deselezionare. Il report non contiene
 chiavi, identificativi o risposte grezze. Conservalo separato dal checkpoint privato.
 
 Per riprendere **nello stesso runtime** basta rieseguire la cella. In un runtime nuovo
@@ -75,7 +99,7 @@ Nessun caricamento su Drive, ordine, modifica account o trading LIVE.
 """
     rest = '''# @title Prosegui il collaudo REST
 conferma_letture = False # @param {type:"boolean"}
-pagine_catalogo = False # @param {type:"boolean"}
+pagine_catalogo = True # @param {type:"boolean"}
 ripristina_checkpoint = False # @param {type:"boolean"}
 scarica_checkpoint_privato = False # @param {type:"boolean"}
 
@@ -93,7 +117,7 @@ def colab_rest():
         print("Consenti l'accesso ai due Segreti già configurati.")
         return
     import fcntl
-    folder = Path("/content/simmer-lab-private")
+    folder = Path("/content/simmer-lab-private-" + CONFIG["fingerprint"][:12])
     folder.mkdir(mode=0o700, exist_ok=True)
     checkpoint = folder / "simmer-checkpoint-privato.json"
     try:
@@ -161,3 +185,4 @@ WebSocket resta BLOCKED_PROVIDER_CONTRACT; i 24 HRM non si promuovono qui.
 
 if __name__ == "__main__":
     OUT.write_text(make(),encoding="utf-8")
+    REVIEW.write_text(make(csv_output=True),encoding="utf-8")

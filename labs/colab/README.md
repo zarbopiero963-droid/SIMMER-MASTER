@@ -110,7 +110,7 @@ chiavi, Agent ID o ID di mercato. Una prova REST non certifica MCP, SDK,
 WebSocket o i casi HRM. Per riprodurre il notebook eseguire
 `python labs/colab/build_rest_sweep_notebook.py` a partire dallo stesso commit.
 
-### Laboratorio unico: ripresa e verifica
+### Laboratorio unico: primo lotto storico (v1)
 
 Aprire `SIMMER_LAB_UNICO.ipynb`. Il primo blocco conserva le
 [11 osservazioni storiche redatte](../../evidence/colab/REST_FIRST_11_REDACTED.json)
@@ -150,3 +150,42 @@ strutturale dei 137 contratti e discovery locale non equivalgono a prove
 autentiche di tutti gli strumenti. SDK portafoglio SIM mantiene i suoi
 gate. WebSocket è bloccato finché manca un contratto verificato.
 Nessuno dei 24 HRM viene promosso dal report REST.
+
+### Laboratorio unico v2: giro automatico e motivazioni per rotta
+
+La [matrice 88 operazioni](../../evidence/colab/REST_OPERATION_REVIEW.csv)
+riporta metodo, percorso, puntatore OpenAPI, parametri obbligatori, motivo
+del blocco e stato precedente per ogni riga. Delle 60 righe già bloccate:
+36 metodi non GET sono esclusi, 19 GET sono sensibili, 3 GET hanno
+possibili effetti lato provider (compresa l'emissione del nonce wallet),
+2 avevano solo campioni skill vuoti/assenti. Nessuna di queste osservazioni
+dimostra un diniego Free/Pro/Elite. Un eventuale 403 è un diniego osservato
+con causa non verificata, non una deduzione sul piano.
+
+Il report conserva i [due lotti precedenti](../../evidence/colab/REST_LAB_ROUND_2_REDACTED.json)
+senza riprovare la leaderboard di venue già validata. Tra le sette
+osservazioni precedenti con proiezione, identità, dettaglio e storico
+prevedono schema ufficiale verificabile. Catalogo, Fast Markets, opportunità
+e versione hanno schema 200 vuoto nell'archivio: niente PASS inventati.
+Le due leaderboard generali prima solo HTTP/JSON hanno invece uno
+schema nell'OpenAPI e vengono ricontrollate. La salute resta non tipizzata.
+
+Una conferma avvia un giro seriale unico: query skill documentate per
+weather/trading, ricerca per testo e skill in evidenza; dettaglio skill
+solo se l'API fornisce uno slug pubblico valido. Per dettaglio/storico
+mercati, l'UUID viene dal catalogo SIM. I campioni pubblici di dipendenza
+sono conservati solo nel checkpoint privato autenticato, mai nel report.
+Le due pagine da 10 del catalogo sono attive di default, disattivabili
+nella stessa cella. Nessuna paginazione oltre la seconda pagina,
+autorizzazione implicita o ripetizione indiscriminata dei primi lotti.
+
+Diagnostica separata timeout, DNS, rete, TLS/certificato e HTTP. Al massimo
+un nuovo tentativo per GET idempotente su rete, timeout, DNS, HTTP 500/502/503/504
+o 429 con attesa compatibile. Attese lunghe o budget esaurito si fermano
+e lasciano il checkpoint. Budget: fino a 28 richieste e 100 secondi per
+avviare nuove richieste, con timeout per richiesta di 8 secondi. Nessun
+retry su TLS, pagamento, autenticazione, schema non conforme o 404.
+Il checkpoint v2 ha un'impronta distinta: i lotti precedenti sono incorporati
+come osservazioni, non richiedono l'import del checkpoint v1.
+
+REST, MCP, SDK e WebSocket restano separati. LIVE OFF.

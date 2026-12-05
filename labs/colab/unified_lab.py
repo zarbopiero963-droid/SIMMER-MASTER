@@ -10,9 +10,11 @@ import math
 from pathlib import Path
 import os
 import re
+import socket
+import ssl
 import tempfile
 import time
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
@@ -26,17 +28,28 @@ CATALOG = "/api/sdk/markets"
 SKILLS = "/api/sdk/skills"
 # id, archived path template, fixed concrete path, exact query, uses bearer
 STEPS = (
-    ("skills_analytics", SKILLS, SKILLS, {"category": "analytics"}, False),
-    ("skills_utility", SKILLS, SKILLS, {"category": "utility"}, False),
-    ("skills_featured", SKILLS + "/featured", SKILLS + "/featured", {"category": "analytics"}, False),
+    ("skills_weather", SKILLS, SKILLS, {"category": "weather", "q": "weather"}, False),
+    ("skills_trading", SKILLS, SKILLS, {"category": "trading", "q": "market"}, False),
+    ("skills_query", SKILLS, SKILLS, {"q": "weather"}, False),
+    ("skills_featured_weather", SKILLS + "/featured", SKILLS + "/featured", {"category": "weather"}, False),
+    ("skill_detail", SKILLS + "/{slug}", SKILLS + "/{slug}", {}, False),
     ("importable_catalog", CATALOG + "/importable", CATALOG + "/importable",
      {"venue": "polymarket", "category": "sports", "limit": "1"}, True),
-    ("venue_leaderboard", "/api/leaderboard/{venue}", "/api/leaderboard/kalshi",
-     {"trader_type": "agent", "limit": "1"}, False),
+    ("all_leaderboards_schema", "/api/leaderboard/all", "/api/leaderboard/all", {"limit": "1"}, False),
+    ("sdk_leaderboard_schema", "/api/leaderboard/sdk-agents", "/api/leaderboard/sdk-agents", {"limit": "1"}, False),
+    ("public_skill_leaderboard", "/api/sdk/skill-leaderboard", "/api/sdk/skill-leaderboard", {"limit": "1"}, False),
     ("markets_page_1", CATALOG, CATALOG, {"venue": "sim", "status": "active", "limit": "10", "offset": "0"}, True),
     ("markets_page_2", CATALOG, CATALOG, {"venue": "sim", "status": "active", "limit": "10", "offset": "10"}, True),
+    ("market_detail_schema", CATALOG + "/{market_id}", CATALOG + "/{market_id}", {}, True),
+    ("market_history_schema", CATALOG + "/{market_id}/history", CATALOG + "/{market_id}/history",
+     {"hours": "1", "interval": "15"}, True),
 )
-MAX_REQUESTS = 8  # including identity gate; no loops over provider URLs
+MARKET_ID = r"[0-9A-Fa-f]{8}-(?:[0-9A-Fa-f]{4}-){3}[0-9A-Fa-f]{12}"
+SLUG = r"[a-z0-9][a-z0-9-]{0,62}"
+RETRYABLE = frozenset({"TIMEOUT", "DNS_ERROR", "NETWORK_ERROR", "HTTP_TRANSIENT", "RATE_LIMITED"})
+MAX_REQUESTS = 28
+BATCH_SECONDS = 100
+MAX_RATE_WAIT = 15
 STATUSES = ("PASS", "FAIL", "BLOCKED", "NOT_RUN")
 
 
@@ -77,12 +90,34 @@ def encode(value):
     return json.dumps(value, sort_keys=True, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode()
 
 
-def request_step(name, key, opener):
+def network_error(exc):
+    cause = exc.reason if isinstance(exc, URLError) else exc
+    if isinstance(cause, (TimeoutError, socket.timeout)):
+        return "TIMEOUT"
+    if isinstance(cause, ssl.SSLCertVerificationError):
+        return "TLS_CERTIFICATE_ERROR"
+    if isinstance(cause, ssl.SSLError):
+        return "TLS_ERROR"
+    if isinstance(cause, socket.gaierror):
+        return "DNS_ERROR"
+    return "NETWORK_ERROR"
+
+
+def request_step(name, key, opener, *, market=None, slug=None):
     # The inventory, checkpoint and consumer cannot select arbitrary paths.
     if name == "identity_gate":
         path, query, auth = IDENTITY, {}, True
     else:
         _, _, path, query, auth = next(x for x in STEPS if x[0] == name)
+    if "{market_id}" in path:
+        if not isinstance(market, str) or not re.fullmatch(MARKET_ID, market):
+            raise ValueError("Missing or invalid market dependency")
+        path = path.replace("{market_id}", market)
+    if "{slug}" in path:
+        if (not isinstance(slug, str) or not re.fullmatch(SLUG, slug)
+                or slug in {"mine", "featured"}):
+            raise ValueError("Missing or invalid public skill slug")
+        path = path.replace("{slug}", slug)
     req = Request(ORIGIN + path + ("?" + urlencode(query) if query else ""), method="GET",
                   headers={"Accept": "application/json", "Cache-Control": "no-store"})
     if auth:
@@ -97,8 +132,8 @@ def request_step(name, key, opener):
             return exc.code, None, None, exc.headers.get("Retry-After") if exc.headers else None
         finally:
             exc.close()
-    except (OSError, ValueError, HTTPException):
-        return None, None, "NETWORK_OR_TLS_ERROR", None
+    except (OSError, ValueError, HTTPException) as exc:
+        return None, None, network_error(exc), None
     if len(raw) > MAX_BODY:
         return 200, None, "RESPONSE_TOO_LARGE", None
     try:
@@ -118,7 +153,7 @@ def cooldown(value, now):
             wait = 60
     else:
         wait = 60
-    return int(now) + max(30, wait + 1)
+    return int(now) + max(2, wait + 1)
 
 
 def _tag(key, pin, fingerprint, data):
@@ -164,13 +199,14 @@ def schema_check(document, body):
     return Draft202012Validator(document).is_valid(body)
 
 
-def classify(path, status, body, error, schemas, step):
+def classify(path, status, body, error, schemas, step, *, market=None, pin=None):
     if error:
         return ("BLOCKED" if error == "RESPONSE_TOO_LARGE" else "FAIL"), error
     if status != 200:
         return ("BLOCKED" if status in {401, 402, 403, 404, 429} else "FAIL",
                 {401:"AUTHENTICATION_DENIED", 402:"PAYMENT_REQUIRED_NO_RETRY", 403:"ACCESS_DENIED",
-                 404:"SAMPLE_NOT_FOUND", 429:"RATE_LIMITED"}.get(status, "UNEXPECTED_HTTP_STATUS"))
+                 404:"SAMPLE_NOT_FOUND", 429:"RATE_LIMITED"}.get(status,
+                     "HTTP_TRANSIENT" if status in {500, 502, 503, 504} else "UNEXPECTED_HTTP_STATUS"))
     if type(body) is not dict:
         return "FAIL", "EXPECTED_JSON_OBJECT"
     if path == CATALOG or path == CATALOG + "/importable":
@@ -179,22 +215,15 @@ def classify(path, status, body, error, schemas, step):
         return "BLOCKED", "NO_OFFICIAL_RESPONSE_SCHEMA"
     if not schema_check(schemas[path], body):
         return "FAIL", "OFFICIAL_RESPONSE_SCHEMA_MISMATCH"
-    if path == "/api/leaderboard/{venue}" and body.get("venue") != "kalshi":
-        return "FAIL", "WRONG_VENUE_IN_RESPONSE"
+    if step == "market_detail_schema" and (body.get("agent_id") != pin or
+                                             type(body.get("market")) is not dict or
+                                             body["market"].get("id") != market):
+        return "FAIL", "MARKET_OR_OWNER_MISMATCH"
+    if step == "market_history_schema" and body.get("market_id") != market:
+        return "FAIL", "MARKET_MISMATCH"
     if step.startswith("skills_") and path == SKILLS and not body.get("skills"):
         return "BLOCKED", "EMPTY_SKILL_SAMPLE_SCHEMA_VALID"
     return "PASS", "OFFICIAL_RESPONSE_SCHEMA_VALIDATED"
-
-
-def _blocked(method, path):
-    if method != "GET":
-        return "WRITES_DISABLED_SEPARATE_AUTHORIZATION"
-    if path == "/api/sdk/briefing" or path.startswith("/api/sdk/context"):
-        return "POSSIBLE_PROVIDER_SIDE_EFFECTS"
-    if any(x in path for x in ("/wallet", "/agent-wallet", "/positions", "/portfolio",
-                               "/orders", "/settings", "/sim-", "/trades", "/fleet")):
-        return "ACCOUNT_SCOPE_OR_VENUE_NOT_QUALIFIED"
-    return None
 
 
 def plan_note(method, path, rates):
@@ -210,6 +239,8 @@ def plan_note(method, path, rates):
 
 def report(config, data, gate, attempts):
     historic = {(x["method"], x["path_template"]): x for x in config["history"]["operations"]}
+    previous = {(x["method"], x["path_template"]): x for x in config["history_2"]["operations"]}
+    audit = {(x["method"], x["path_template"]): x for x in config["review"]}
     steps = {}
     for name, template, *_ in STEPS:
         if name in data["steps"]:
@@ -218,22 +249,38 @@ def report(config, data, gate, attempts):
     for method, path in config["inventory"]:
         history = historic.get((method, path))
         items = steps.get(path, []) if method == "GET" else []
-        blocked = _blocked(method, path)
-        status, reason = ("BLOCKED", blocked) if blocked else ("NOT_RUN", "NOT_YET_VALIDATED")
-        if history:
+        review = audit[method, path]
+        blocked = review["review_category"] in {"METHOD_NON_GET", "PROVIDER_SIDE_EFFECT_RISK",
+                                              "SENSITIVE_LAB_GUARD", "INPUT_OR_SCOPE_REQUIRED",
+                                              "SCHEMA_NOT_AVAILABLE"}
+        status, reason = ("BLOCKED", review["reason"]) if blocked else ("NOT_RUN", "NOT_YET_VALIDATED")
+        if history and not blocked:
             reason = "HISTORICAL_OBSERVATION_NOT_FULL_SCHEMA_VALIDATION"
+        prior = previous.get((method, path))
+        if prior:
+            status, reason = prior["prior_status"], prior["prior_reason"]
+        if method == "GET" and path == IDENTITY and "identity_schema_valid" in data:
+            status, reason = (("PASS", "OFFICIAL_RESPONSE_SCHEMA_VALIDATED") if data["identity_schema_valid"] is True
+                              else ("FAIL", "OFFICIAL_RESPONSE_SCHEMA_MISMATCH"))
         if items:
             chosen = next((r for r in items if r["status"] == "FAIL"), None)
             chosen = chosen or next((r for r in items if r["status"] == "PASS"), items[-1])
             status, reason = chosen["status"], chosen["reason"]
+        plan = plan_note(method, path, config["rates"])
+        if any(s.get("http_status") == 403 for s in items):
+            plan["observed_access"] = "HTTP_403_CAUSE_NOT_CONFIRMED"
         rows.append({"method": method, "path_template": path, "status": status, "reason": reason,
-                     "historical_observation": history, "samples": items,
-                     "plan": plan_note(method, path, config["rates"])})
+                     "historical_observation": history, "previous_lab_observation": prior, "samples": items,
+                     "review_category": review["review_category"], "required_parameters": review["required_parameters"],
+                     "openapi_pointer": review["openapi_pointer"], "plan": plan})
     counts = Counter(x["status"] for x in rows)
     return {"mode": "progressive_rest_read", "inventory_sha256": config["inventory_sha256"],
             "runner_sha256": config["fingerprint"], "live_enabled": False, "sim_mutations_enabled": False,
             "at_utc": datetime.now(timezone.utc).isoformat(), "identity_gate": gate,
             "attempts_this_run_including_gate": attempts, "resume_not_before_utc_epoch": data["hold_until"],
+            "distinct_operations_attempted_cumulative":sum(
+                r["historical_observation"] is not None or r["previous_lab_observation"] is not None
+                or any(x.get("attempts",0) > 0 for x in r["samples"]) for r in rows),
             "status_counts": {k: counts[k] for k in STATUSES},
             "historical_observation_source": config["history"]["source"],
             "lanes": {"REST": "THIS_REPORT", "MCP": "SEPARATE_NOTEBOOK_SECTION",
@@ -243,7 +290,7 @@ def report(config, data, gate, attempts):
             "operations": rows}
 
 
-def run(config, key, pin, checkpoint, *, restore=None, paginate=False, opener=None, clock=time.time):
+def run(config, key, pin, checkpoint, *, restore=None, paginate=True, opener=None, clock=time.time, sleep=time.sleep):
     if (type(key) is not str or not re.fullmatch(KEY_LIMIT, key) or type(pin) is not str
             or not re.fullmatch(PIN_LIMIT, pin) or key == pin):
         raise ValueError("Missing or invalid read secrets")
@@ -266,17 +313,15 @@ def run(config, key, pin, checkpoint, *, restore=None, paginate=False, opener=No
 
     def pending(name):
         prev = data["steps"].get(name)
-        return (not prev or (prev["reason"] == "RATE_LIMITED" and prev["attempts"] < 2))
+        return not prev or (prev["reason"] in RETRYABLE and prev["attempts"] < 2)
 
-    prior_page = data["steps"].get("markets_page_1", {})
     todo = [step for step in STEPS if pending(step[0])
-            and (paginate or not step[0].startswith("markets_page"))
-            and not (step[0] == "markets_page_2" and prior_page
-                     and prior_page["reason"] != "RATE_LIMITED" and not prior_page.get("full_page"))]
+            and (paginate or not step[0].startswith("markets_page"))]
     if not todo:
         return report(config, data, "NOT_NEEDED_NO_PENDING_STEP", 0)
 
     opener = opener if opener is not None else transport()
+    started = clock()
     status, body, error, retry = request_step("identity_gate", key, opener)
     if status == 402:
         data["payment_blocked"] = True
@@ -289,31 +334,64 @@ def run(config, key, pin, checkpoint, *, restore=None, paginate=False, opener=No
     actual = body.get("agent_id") if type(body) is dict else None
     if (status != 200 or error or type(actual) is not str or not re.fullmatch(PIN_LIMIT, actual)
             or not hmac.compare_digest(actual, pin)):
-        return report(config, data, f"NOT_CONFIRMED_HTTP_{status}" if type(status) is int else "NOT_CONFIRMED", 1)
+        return report(config, data, error or (f"NOT_CONFIRMED_HTTP_{status}" if type(status) is int else "NOT_CONFIRMED"), 1)
+    identity_schema = schema_check(config["schemas"][IDENTITY], body)
+    data["identity_schema_valid"] = identity_schema
+    write_checkpoint(checkpoint, key, pin, fingerprint, data)
+    gate = "MATCHED_IDENTITY_SCHEMA_VALIDATED" if identity_schema else "MATCHED_IDENTITY_SCHEMA_MISMATCH"
+    market, slug = data.get('sample_public_market'), data.get('sample_public_skill')
     attempts = 1
+    stop = False
     for name, path, *_ in todo:
-        if attempts >= MAX_REQUESTS:
+        if stop or attempts >= MAX_REQUESTS or clock() - started >= BATCH_SECONDS:
             break
         if name == "markets_page_2":
             previous = data["steps"].get("markets_page_1", {})
             if previous.get("full_page") is not True:
                 continue
-        before = time.monotonic()
-        status, payload, error, retry = request_step(name, key, opener)
-        attempts += 1
-        result, reason = classify(path, status, payload, error, config["schemas"], name)
-        row = {"status": result, "reason": reason, "http_status": status,
-               "latency_ms": round(1000 * (time.monotonic() - before)),
-               "attempts": data["steps"].get(name, {}).get("attempts", 0) + 1}
-        if name == "markets_page_1":
-            row["full_page"] = type(payload) is dict and type(payload.get("markets")) is list and len(payload["markets"]) == 10
-        data["steps"][name] = row
-        if status == 402:
-            data["payment_blocked"] = True
-        if status == 429:
-            data["hold_until"] = cooldown(retry, clock())
-        write_checkpoint(checkpoint, key, pin, fingerprint, data)
-        if status in (401, 402, 429):
-            break
-    return report(config, data, "BLOCKED_PAYMENT_NO_RETRY" if data.get("payment_blocked")
-                  else "MATCHED_IDENTITY_NO_MODE_INFERENCE", attempts)
+        if (("{market_id}" in path and market is None) or ("{slug}" in path and slug is None)):
+            # An exact public catalog dependency may become available in a later version.
+            data["steps"][name] = {"status":"BLOCKED","reason":"NO_SAFE_SAMPLE_FROM_CATALOG","attempts":0}
+            write_checkpoint(checkpoint, key, pin, fingerprint, data)
+            continue
+        while attempts < MAX_REQUESTS and clock() - started < BATCH_SECONDS:
+            before = time.monotonic()
+            status, payload, error, retry = request_step(name, key, opener, market=market, slug=slug)
+            attempts += 1
+            result, reason = classify(path, status, payload, error, config["schemas"], name,
+                                      market=market, pin=pin)
+            prev = data["steps"].get(name, {})
+            row = {"status": result, "reason": reason, "http_status": status,
+                   "attempt_diagnostics": prev.get("attempt_diagnostics", [])+[
+                       {"reason":reason, "http_status":status, "latency_ms":round(1000 * (time.monotonic()-before))}],
+                   "attempts": prev.get("attempts", 0) + 1}
+            if name.startswith("markets_page") and type(payload) is dict and type(payload.get("markets")) is list:
+                rows = payload["markets"]
+                if name == "markets_page_1":
+                    row["full_page"] = len(rows) == 10
+                market = market or next((x["id"] for x in rows if type(x) is dict
+                                         and type(x.get("id")) is str and re.fullmatch(MARKET_ID,x["id"])),None)
+            if path == SKILLS and result == "PASS":
+                slug = slug or next((x["slug"] for x in payload["skills"] if type(x.get("slug")) is str
+                                     and re.fullmatch(SLUG,x["slug"]) and x["slug"] not in {"mine","featured"}),None)
+            if market is not None:
+                data["sample_public_market"] = market
+            if slug is not None:
+                data["sample_public_skill"] = slug
+            data["steps"][name] = row
+            if status == 402:
+                data["payment_blocked"] = True
+            if status == 429:
+                data["hold_until"] = cooldown(retry, clock())
+            write_checkpoint(checkpoint, key, pin, fingerprint, data)
+            if status in (401, 402) or reason in {"TLS_CERTIFICATE_ERROR","TLS_ERROR"}:
+                stop = True
+                break
+            wait = max(0, data["hold_until"] - clock()) if status == 429 else 1
+            retry_allowed = (reason in RETRYABLE and row["attempts"] < 2 and attempts < MAX_REQUESTS
+                             and wait <= MAX_RATE_WAIT and clock()-started+wait+8 < BATCH_SECONDS)
+            if not retry_allowed:
+                stop = status == 429
+                break
+            sleep(wait)
+    return report(config, data, "BLOCKED_PAYMENT_NO_RETRY" if data.get("payment_blocked") else gate, attempts)
