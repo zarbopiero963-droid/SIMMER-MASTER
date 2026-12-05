@@ -235,7 +235,7 @@ class UnifiedLabTests(unittest.TestCase):
             for phase in env["READINESS_PHASES"]:
                 env["fase"] = phase
                 env["colab_rest"]()
-        self.assertEqual(len(got), 3)
+        self.assertEqual(len(got), 5)
         for report in got:
             self.assertEqual(report["status_counts"], {"PASS": 5, "FAIL": 1, "BLOCKED": 81, "NOT_RUN": 1})
             self.assertEqual(report["distinct_operations_attempted_cumulative"], 16)
@@ -244,6 +244,12 @@ class UnifiedLabTests(unittest.TestCase):
         self.assertEqual(len(got[0]["readiness"]["operations"]), 31)
         self.assertEqual(sum(r["design_status"] == "AGENT_BOUND_CANDIDATE_NOT_AUTHORIZED"
                              for r in got[0]["readiness"]["operations"]), 4)
+        self.assertEqual(got[3]["readiness"]["top_level_function_count"], 88)
+        self.assertTrue(all(x["authentic_status"] == "NOT_RUN"
+                            for x in got[3]["readiness"]["top_level_functions"]))
+        self.assertEqual(got[4]["readiness"]["canonical_contract_count"], 137)
+        self.assertTrue(all(x["hrm"] == "NOT_PROMOTED"
+                            for x in got[4]["readiness"]["canonical_contracts"]))
 
     def test_round_three_fetch_prioritises_small_catalogue_without_replaying_passes(self):
         self.config = fixture_config()

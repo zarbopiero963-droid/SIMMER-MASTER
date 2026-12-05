@@ -11,6 +11,8 @@ e non usare il tasto *Esegui tutto* per mescolare fasi.
 | `private-readiness` | Elenca le 31 letture sensibili, incluse quattro candidate legate al pin, con blocco motivato | Non eseguibile; ownership, contratto e perimetro da qualificare |
 | `sim-readiness` | Riporta prerequisiti; non carica credenziali, non dispone di trasporto mutante | Non eseguibile; autorizzazione esplicita e isolamento della venue necessari |
 | `websocket-readiness` | Riporta lo stato senza connessione | Contratto provider non verificato |
+| `sdk-inventory` | Riporta le 88 funzioni di primo livello del sorgente SDK fissato, con classificazione statica; esito autentico NOT_RUN | Nessuna invocazione automatica di funzioni interne, di firma o di scrittura |
+| `mcp-inventory` | Riporta tutti i 137 contratti canonici e la distinzione tra package, osservazione diretta e parità | Nessuna connessione MCP o promozione HRM |
 | Celle MCP/SDK | Modalità separate, con report indipendente | Validazione locale, scope e gate esistenti invariati |
 
 L'evidenza cumulativa precedente al nuovo lotto comprende 16 operazioni

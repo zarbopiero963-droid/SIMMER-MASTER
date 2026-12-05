@@ -55,6 +55,8 @@ READINESS_PHASES = {
     "private-readiness": "BLOCKED_SCOPE_OWNERSHIP_OR_PROVIDER_CONTRACT",
     "sim-readiness": "BLOCKED_EXPLICIT_AUTHORIZATION_AND_ISOLATED_VENUE",
     "websocket-readiness": "BLOCKED_PROVIDER_CONTRACT",
+    "sdk-inventory": "INVENTORY_ONLY_NO_PROVIDER_PARITY",
+    "mcp-inventory": "INVENTORY_ONLY_NO_PROVIDER_CERTIFICATION",
 }
 SKILL_LEADERBOARD_PATH = "/api/sdk/skill-leaderboard"
 
@@ -83,8 +85,12 @@ def readiness_report(config, phase):
     elif phase == "sim-readiness":
         readiness["method_guard"] = "NO_MUTATING_TRANSPORT_IN_THIS_NOTEBOOK"
         readiness["review_required"] = history.get("sim_phase_design", {}).get("requirements", [])
-    else:
+    elif phase == "websocket-readiness":
         readiness["method_guard"] = "NO_UNVERIFIED_WEBSOCKET_DIAL"
+    else:
+        lane = "sdk" if phase == "sdk-inventory" else "mcp"
+        readiness.update(config["inventory_lanes"][lane])
+        readiness["method_guard"] = "STATIC_INVENTORY_NO_DISPATCH"
     result["readiness"] = readiness
     return result
 
