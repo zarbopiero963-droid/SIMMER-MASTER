@@ -8,6 +8,7 @@ on:
       - 'src/simmer_master/catalog.py'
       - 'src/simmer_master/rest_reads.py'
       - 'tests/hard/test_pr16_http.py'
+      - 'tests/pr02_review_regression_test.py'
       - 'tests/fast/test_pr16_oauth.py'
 permissions:
   contents: read
@@ -24,4 +25,4 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install .
-      - run: PYTHONPATH=tests python -m unittest hard.test_pr16_http fast.test_pr16_oauth -v
+      - run: PYTHONPATH=tests python -m unittest hard.test_pr16_http fast.test_pr16_oauth pr02_review_regression_test -v

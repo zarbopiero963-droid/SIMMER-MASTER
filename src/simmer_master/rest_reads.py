@@ -11,6 +11,8 @@ import http.client
 import json
 import math
 import re
+import socket
+import ssl
 import threading
 import time
 from typing import Callable, Mapping
@@ -35,13 +37,14 @@ class ProviderError(RuntimeError):
 
     def __init__(
         self, code: str, message: str, *, status: int | None = None,
-        retry_after_ms: int | None = None,
+        retry_after_ms: int | None = None, phase: str | None = None,
     ):
         super().__init__(message)
         self.code = code
         self.status = status
         self.retry_after_ms = retry_after_ms
         self.retry_after = retry_after_ms
+        self.phase = phase
 
 
 @dataclass(frozen=True)
@@ -103,10 +106,46 @@ def _provider_https(
     )
 
 
+class _TransportUnavailable(OSError):
+    def __init__(self, phase):
+        super().__init__("Provider transport unavailable.")
+        self.phase = phase
+
+
+def _connection_phase(event, exc):
+    """Report a fixed category only; never stringify an exception or trace data."""
+    if event == "connection.start_tls":
+        return "TLS"
+    seen = set()
+    while exc is not None and len(seen) < 8 and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, socket.gaierror):
+            return "DNS"
+        if isinstance(exc, ssl.SSLError):
+            return "TLS"
+        if isinstance(exc, ConnectionError):
+            return "TCP"
+        exc = exc.__cause__ or exc.__context__
+    if event == "connection.connect_tcp":
+        return "DNS_OR_TCP"
+    if event in {"http11.receive_response_headers", "http2.receive_response_headers"}:
+        return "HTTP_HEADERS"
+    if event in {"http11.receive_response_body", "http2.receive_response_body"}:
+        return "HTTP_BODY"
+    return "TRANSPORT"
+
+
 async def _read_with_deadline(method, url, headers, timeout, proxy, status_only):
     # The deadline covers connect, TLS, headers and the full bounded body.
     # An async transport can cancel the active stream, not just abandon a
     # synchronous reader. No ambient proxy, cookies, redirect, or retry.
+    last_event = None
+
+    async def trace(event, _):
+        nonlocal last_event
+        if event.endswith(".started"):
+            last_event = event.removesuffix(".started")
+
     try:
         with anyio.fail_after(timeout):
             async with httpx.AsyncClient(
@@ -114,7 +153,8 @@ async def _read_with_deadline(method, url, headers, timeout, proxy, status_only)
                 timeout=httpx.Timeout(timeout, connect=min(3.0, timeout)),
             ) as client:
                 request_headers = {**headers, "Accept-Encoding": "identity"}
-                async with client.stream(method, url, headers=request_headers) as response:
+                async with client.stream(method, url, headers=request_headers,
+                                         extensions={"trace": trace}) as response:
                     body = bytearray()
                     if response.status_code == 200 and not status_only:
                         async for chunk in response.aiter_raw():
@@ -122,10 +162,10 @@ async def _read_with_deadline(method, url, headers, timeout, proxy, status_only)
                             if len(body) > _MAX_BODY:
                                 break
                     return HttpResponse(response.status_code, dict(response.headers), bytes(body))
-    except httpx.TimeoutException:
+    except (TimeoutError, httpx.TimeoutException):
         raise TimeoutError("Provider read deadline exceeded.") from None
-    except httpx.RequestError:
-        raise OSError("Provider transport unavailable.") from None
+    except httpx.RequestError as exc:
+        raise _TransportUnavailable(_connection_phase(last_event, exc)) from None
 
 
 def _status_error(response: HttpResponse) -> ProviderError:
@@ -348,7 +388,9 @@ class SimmerRestReads:
         except SDKGuardError:
             raise ProviderError("BLOCKED_PROVIDER_CONTRACT", "Pinned SDK read did not preserve the scoped contract.") from None
         except TimeoutError:
-            raise ProviderError("TIMEOUT", "Provider read timed out.") from None
+            raise ProviderError("TIMEOUT", "Provider read timed out.", phase="DEADLINE") from None
+        except _TransportUnavailable as exc:
+            raise ProviderError("UPSTREAM_UNAVAILABLE", "Provider read is unavailable.", phase=exc.phase) from None
         except PolicyViolation:
             raise ProviderError("POLICY_DENIED", "Transport denied the read.") from None
         except (OSError, http.client.HTTPException):

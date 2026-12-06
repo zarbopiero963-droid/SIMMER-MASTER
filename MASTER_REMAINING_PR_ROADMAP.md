@@ -78,3 +78,13 @@ loopback con grant e attivazione provider espliciti. Mantiene il set
 predefinito e il perimetro OAuth esterno invariati. Il proxy non inoltra
 chiavi provider per questa lettura pubblica e restituisce soltanto la
 proiezione tipizzata. Un'osservazione locale non certifica ChatGPT remoto.
+
+Diagnostica R32: la lettura keyless del catalogo, dal runtime cloud e con
+il trasporto nativo invariato, si è fermata al DNS prima di HTTP.
+Un GET pubblico separato con la configurazione di rete ordinaria del
+computer ha restituito HTTP 200: non è una prova del gateway MCP.
+Il trasporto ora conserva la fase interna senza diffondere errori grezzi,
+host, payload o credenziali. Il suo contratto MCP e la policy di rete
+sono invariati; nessun fallback automatico. La prova applicativa
+positiva resta da eseguire in un ambiente autorizzato con risoluzione
+DNS funzionante; non accredita un caso HARD_REAL_MCP.
