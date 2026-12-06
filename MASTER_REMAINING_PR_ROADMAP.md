@@ -62,3 +62,19 @@ portafogli o operazioni che richiedono ulteriori prove. Il
 [piano di isolamento](docs/OPERATING_MODE_BOUNDARIES.md) traccia
 selezione esplicita, prove di sola lettura per venue, namespace contabili
 e gate indipendenti. La baseline R01–R21 sopra resta storica. LIVE OFF.
+
+## Completamento operativo dopo R31
+
+La baseline e i suoi 21 pacchetti restano tracciati. Non sono un tetto.
+Priorità: prima dimostrare invocazioni MCP che attraversano realmente il
+gateway e il provider; poi estendere la parità REST/SDK per singola
+operazione, le letture private a privilegio minimo e i percorsi SIM
+autorizzati. Non abilitare LIVE. Per ChatGPT, OpenClaw e H24 restano
+necessarie prove autonome nell'ambiente previsto; non si azzera HRM
+con fixtures o dal solo laboratorio Colab.
+
+La prima estensione espone `sm_leaderboards` sulla sola Streamable HTTP
+loopback con grant e attivazione provider espliciti. Mantiene il set
+predefinito e il perimetro OAuth esterno invariati. Il proxy non inoltra
+chiavi provider per questa lettura pubblica e restituisce soltanto la
+proiezione tipizzata. Un'osservazione locale non certifica ChatGPT remoto.

@@ -15,7 +15,9 @@ from starlette.routing import Route
 import uvicorn
 
 from .request_context import RateBucket, http_request_id
-from .oauth import HEALTH_ONLY, HTTP_READ_TOOLS, LocalGrant, OAuthGrant, SCOPE, bearer
+from .oauth import (HEALTH_ONLY, HTTP_EXPLICIT_READ_TOOLS, HTTP_PUBLIC_CATALOG_TOOLS,
+                    HTTP_READ_TOOLS, LocalGrant, OAuthGrant, SCOPE, bearer)
+from ..catalog import CatalogReads
 from ..financial_policy import require_sim_process
 from ..mcp_stdio import EvidenceStore, build_server
 from ..rest_reads import HttpResponse, ProviderError, SimmerRestReads
@@ -73,8 +75,14 @@ def application(*, port: int, grant, reads=None, evidence=None, canonical_https_
     reads = SimmerRestReads(transport=_fixture) if reads is None else reads
     if type(reads) is not SimmerRestReads:
         raise ValueError("A scoped SIM read transport is required")
+    catalog = None
+    if grant.tools & HTTP_PUBLIC_CATALOG_TOOLS:
+        if type(grant) is not LocalGrant or not reads.catalog_enabled:
+            raise ValueError("Public catalog needs an explicit loopback grant and catalog transport")
+        catalog = CatalogReads(reads)
     manager = StreamableHTTPSessionManager(
-        build_server(reads, evidence=evidence, gateway_transport="streamable-http", tool_scope=grant.tools),
+        build_server(reads, evidence=evidence, catalog=catalog,
+                     gateway_transport="streamable-http", tool_scope=grant.tools),
         json_response=True, stateless=True,
         max_request_body_size=MAX_BODY, security_settings=TransportSecuritySettings(
             allowed_hosts=[host], allowed_origins=[origin]),
@@ -214,7 +222,7 @@ def application(*, port: int, grant, reads=None, evidence=None, canonical_https_
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--allow-tool", action="append", choices=sorted(HTTP_READ_TOOLS),
+    parser.add_argument("--allow-tool", action="append", choices=sorted(HTTP_EXPLICIT_READ_TOOLS),
                         help="Restrict the local grant to the selected read tools (repeatable)")
     parser.add_argument("--build-sha")
     parser.add_argument("--evidence-dir", type=Path)
@@ -227,12 +235,16 @@ def main():
                            int(os.environ.get("SIMMER_MASTER_HTTP_EXPIRES_AT", "0")),
                            tools=frozenset(args.allow_tool) if args.allow_tool else HTTP_READ_TOOLS)
         reads = evidence = None
+        catalog_enabled = bool(grant.tools & HTTP_PUBLIC_CATALOG_TOOLS)
+        if catalog_enabled and not args.enable_simmer_reads:
+            raise ValueError("Explicit Simmer provider opt-in is required for public catalog")
         if args.enable_simmer_reads:
             if args.evidence_dir is None or args.build_sha is None:
                 raise ValueError("Provider evidence directory and build SHA are required")
             evidence = EvidenceStore(args.evidence_dir, args.build_sha)
             reads = SimmerRestReads(api_key=os.environ.get("SIMMER_MASTER_READ_API_KEY") or None,
-                                    authorised_sim_agent_id=os.environ.get("SIMMER_MASTER_READ_AGENT_ID") or None)
+                                    authorised_sim_agent_id=os.environ.get("SIMMER_MASTER_READ_AGENT_ID") or None,
+                                    catalog_enabled=catalog_enabled)
         app = application(port=args.port, grant=grant, reads=reads, evidence=evidence)
     except (ValueError, OSError):
         parser.error("HTTP configuration rejected; verify loopback port, grant and read-only evidence")
