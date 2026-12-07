@@ -121,6 +121,8 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
     authentic = isinstance(reads, SimmerRestReads) and not reads.fixture_mode
     if authentic and evidence is None:
         raise ValueError("Authentic reads require a locally resolvable evidence store")
+    venue_tool = "sm_public_venue_leaderboard"
+    catalog_names = set(CATALOG_DISPATCH)
     raw = pack("pr02")
     dispatch = dict(DISPATCH)
     if catalog is not None:
@@ -128,6 +130,14 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
             raise ValueError("Catalog must use the same scoped read transport")
         raw += pack("pr04")
         dispatch.update(CATALOG_DISPATCH)
+        if gateway_transport == "streamable-http" and tool_scope and venue_tool in tool_scope:
+            template = next(tool for tool in raw if tool["name"] == "sm_leaderboards")
+            raw.append(dict(template, name=venue_tool, description="Public venue leaderboard metrics (agent entries only).",
+                            inputSchema={"type":"object", "additionalProperties":False, "required":["venue"],
+                                         "properties":{"venue":{"enum":["polymarket","kalshi"]},
+                                                       "limit":{"type":"integer","minimum":1,"maximum":50}}}))
+            dispatch[venue_tool] = "venue_leaderboard"
+            catalog_names.add(venue_tool)
     if journal is not None:
         if not isinstance(journal, Journal):
             raise ValueError("An exact scoped journal is required")
@@ -209,7 +219,7 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
     for name in ({DUTCH_TOOL, "sm_sim_batch", "sm_delete_orders_order_id"} & dispatch.keys()):
         effects[name] = (False, True, False)  # isolated journal/fixture state
     if authentic:
-        network = (set(DISPATCH) | set(CATALOG_DISPATCH) | set(PORTFOLIO_DISPATCH) | set(RISK_DISPATCH)
+        network = (set(DISPATCH) | catalog_names | set(PORTFOLIO_DISPATCH) | set(RISK_DISPATCH)
                    | set(EVENT_DISPATCH) | {"sm_skill_catalog"}) - {SIM_CLOSE} - set(LOCAL_EVENTS)
         for name in network & dispatch.keys():
             effects[name] = (True, False, True)  # conservative for blocked reads
@@ -318,7 +328,7 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
             try:
                 # Exceptions and validation errors must not include raw args,
                 # credentials, or upstream body (including through SDK errors).
-                handler = (catalog if name in CATALOG_DISPATCH else portfolio if name in PORTFOLIO_DISPATCH
+                handler = (catalog if name in catalog_names else portfolio if name in PORTFOLIO_DISPATCH
                            else risk if name in RISK_DISPATCH else events if name in EVENT_DISPATCH
                            else agents if name in AGENT_DISPATCH else replay if name in REPLAY_DISPATCH
                            else automation if name == AUTOMATION_TOOL else reads)
@@ -327,7 +337,7 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                     lambda: local_status(journal, **arguments) if is_local
                     else getattr(handler, dispatch[name])(**arguments)
                 )
-                complete = name not in CATALOG_DISPATCH and name not in PORTFOLIO_DISPATCH and name not in RISK_DISPATCH and name not in EVENT_DISPATCH and name not in AGENT_DISPATCH and name not in REPLAY_DISPATCH and name not in {"sm_briefing", "sm_get_version_check"} and (
+                complete = name not in catalog_names and name not in PORTFOLIO_DISPATCH and name not in RISK_DISPATCH and name not in EVENT_DISPATCH and name not in AGENT_DISPATCH and name not in REPLAY_DISPATCH and name not in {"sm_briefing", "sm_get_version_check"} and (
                     name != "sm_agent_status" or data.get("tier") != "unknown"
                 )
                 result = {

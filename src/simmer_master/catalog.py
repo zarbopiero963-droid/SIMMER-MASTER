@@ -340,6 +340,27 @@ class CatalogReads:
                    for i, row in enumerate(rows(data, "entries", max_items=limit))]
         return block("public-leaderboard", entries, limit=limit)
 
+    def venue_leaderboard(self, *, venue, limit=1):
+        """Supplemental public projection. Never return names or wallet IDs."""
+        integer(limit, 1, 50)
+        if venue not in ("polymarket", "kalshi"):
+            fail("VALIDATION_ERROR")
+        data = self._read("/api/leaderboard/" + venue, limit=limit, trader_type="agent")
+        if data.get("venue") != venue or data.get("trader_type") != "agent":
+            fail()
+        entries = []
+        for i, row in enumerate(rows(data, "entries", max_items=limit)):
+            for key in ("total_trades", "markets_traded"):
+                if key in row and (type(row[key]) is not int or row[key] < 0):
+                    fail()
+            if "total_pnl" in row and type(row["total_pnl"]) not in {int, Decimal}:
+                fail()
+            metrics = fields(row, ("total_trades", "total_pnl", "markets_traded"))
+            if not metrics:
+                fail()
+            entries.append({"record_id": f"{venue}:{i+1}", "fields": metrics})
+        return block("public-venue-leaderboard-v1", entries, limit=limit)
+
     def context(self, **_):
         # The provider documents all-venue positions even with a venue filter.
         fail("BLOCKED_PROVIDER_CONTRACT")

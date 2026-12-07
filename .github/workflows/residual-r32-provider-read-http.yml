@@ -5,6 +5,7 @@ on:
     paths:
       - '.github/workflows/residual-r32-provider-read-http.yml'
       - 'src/simmer_master/mcp/**'
+      - 'src/simmer_master/mcp_stdio.py'
       - 'src/simmer_master/catalog.py'
       - 'src/simmer_master/rest_reads.py'
       - 'tests/hard/test_pr16_http.py'
@@ -51,8 +52,8 @@ jobs:
         name: Admit only the reviewed one-shot revision
         shell: bash
         run: |
-          if [ "$(git rev-parse HEAD^)" = 0fc530df37607a3fd685c743b591ac69e0d3a8ac ] &&
-             [ "$(git log -1 --format=%s)" = 'Bind public skill metadata to the scoped HTTP gateway' ]; then
+          if [ "$(git rev-parse HEAD^)" = 4f08cced38f8c481fd7c92dc70c7b6f589d75ecc ] &&
+             [ "$(git log -1 --format=%s)" = 'Add scoped public venue leaderboard supplement' ]; then
             echo 'admitted=true' >> "$GITHUB_OUTPUT"
           fi
       - if: steps.reviewed.outputs.admitted == 'true'
@@ -70,7 +71,7 @@ jobs:
           trap 'rm -rf -- "$tmp"' EXIT
           rc=0
           env -i "PATH=$PATH" "HOME=$tmp" \
-            python labs/colab/check_public_http.py --repo "$PWD" --sha "$sha" --report "$tmp/report.json" --profile skills-weather || rc=$?
+            python labs/colab/check_public_http.py --repo "$PWD" --sha "$sha" --report "$tmp/report.json" --profile venue-polymarket || rc=$?
           if [ -f "$tmp/report.json" ]; then
             cat "$tmp/report.json"
           fi

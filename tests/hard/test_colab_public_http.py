@@ -106,6 +106,29 @@ class PublicProbeTests(unittest.TestCase):
         self.assertNotIn("not-retained",json.dumps(result))
         self.assertEqual(result["hard_real_mcp_promoted"],0)
 
+    def test_supplemental_venue_has_exact_keyless_path_and_redacted_projection(self):
+        from simmer_master.rest_reads import HttpResponse
+        helper = runpy.run_path(str(RUNNER))
+        verify = runpy.run_path(str(RUNNER.with_name("check_lab.py")))["verify_response"]
+        seen = []
+
+        def upstream(method, url, headers, timeout, **_):
+            self.assertNotIn("authorization", {k.lower() for k in headers})
+            seen.append((method,url))
+            return HttpResponse(200, {"content-type":"application/json"},
+                b'{"venue":"polymarket","trader_type":"agent","entries":[{"total_trades":4,"wallet_address":"never-keep"}]}')
+
+        def check(result, tool, evidence, sha):
+            body = verify(result, tool, evidence, sha)
+            self.assertNotIn("never-keep", json.dumps(body))
+            return body
+
+        with patch("simmer_master.rest_reads._provider_https", side_effect=upstream):
+            result = helper["run_public_http"]("a"*40, check, "venue-polymarket")
+        self.assertEqual(seen,[("GET","https://api.simmer.markets/api/leaderboard/polymarket?limit=1&trader_type=agent")])
+        self.assertEqual(result["status"],"PROVIDER_READ_OBSERVED")
+        self.assertEqual(result["observations"][0]["tool"],"sm_public_venue_leaderboard")
+
     def test_http_skills_rejects_default_transport_and_external_oauth(self):
         from hashlib import sha256
         from time import time
