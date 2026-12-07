@@ -122,6 +122,7 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
     if authentic and evidence is None:
         raise ValueError("Authentic reads require a locally resolvable evidence store")
     venue_tool = "sm_public_venue_leaderboard"
+    sdk_agent_tool = "sm_public_sdk_agent_leaderboard"
     catalog_names = set(CATALOG_DISPATCH)
     raw = pack("pr02")
     dispatch = dict(DISPATCH)
@@ -138,6 +139,13 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                                                        "limit":{"type":"integer","minimum":1,"maximum":50}}}))
             dispatch[venue_tool] = "venue_leaderboard"
             catalog_names.add(venue_tool)
+        if gateway_transport == "streamable-http" and tool_scope and sdk_agent_tool in tool_scope:
+            template = next(tool for tool in raw if tool["name"] == "sm_leaderboards")
+            raw.append(dict(template, name=sdk_agent_tool, description="Public simulated SDK-agent leaderboard metrics. No identities.",
+                            inputSchema={"type":"object", "additionalProperties":False,
+                                         "properties":{"limit":{"type":"integer","minimum":1,"maximum":50}}}))
+            dispatch[sdk_agent_tool] = "sdk_agent_leaderboard"
+            catalog_names.add(sdk_agent_tool)
     if journal is not None:
         if not isinstance(journal, Journal):
             raise ValueError("An exact scoped journal is required")

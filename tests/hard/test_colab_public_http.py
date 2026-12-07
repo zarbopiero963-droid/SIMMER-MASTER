@@ -133,6 +133,31 @@ class PublicProbeTests(unittest.TestCase):
         self.assertEqual(result["status"],"PROVIDER_READ_OBSERVED")
         self.assertEqual(result["observations"][0]["tool"],"sm_public_venue_leaderboard")
 
+    def test_supplemental_sdk_leaderboard_validates_and_redacts(self):
+        from simmer_master.rest_reads import HttpResponse
+        helper = runpy.run_path(str(RUNNER))
+        verify = runpy.run_path(str(RUNNER.with_name("check_lab.py")))["verify_response"]
+        seen = []
+
+        def upstream(method, url, headers, timeout, **_):
+            self.assertNotIn("authorization", {k.lower() for k in headers})
+            seen.append((method,url))
+            return HttpResponse(200, {"content-type": "application/json"},
+                b'{"total_agents":1,"entries":[{"id":"private-id","name":"private-name","status":"active","owner_wallet_address":"private-wallet","trades_count":2,"total_pnl":null}]}')
+
+        def check(result, tool, evidence, sha):
+            body = verify(result, tool, evidence, sha)
+            self.assertNotIn("private-", json.dumps(body))
+            metrics = {row["field_id"]: (row["kind"], row["value"]) for row in body["data"]["records"][0]["fields"]}
+            self.assertEqual(metrics, {"trades_count": ("integer", 2), "total_pnl": ("null", None)})
+            return body
+
+        with patch("simmer_master.rest_reads._provider_https", side_effect=upstream):
+            result = helper["run_public_http"]("a"*40, check, "sdk-agents")
+        self.assertEqual(seen, [("GET", "https://api.simmer.markets/api/leaderboard/sdk-agents?limit=1")])
+        self.assertEqual(result["status"], "PROVIDER_READ_OBSERVED")
+        self.assertEqual(result["observations"][0]["tool"], "sm_public_sdk_agent_leaderboard")
+
     def test_http_skills_rejects_default_transport_and_external_oauth(self):
         from hashlib import sha256
         from time import time

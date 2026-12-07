@@ -340,6 +340,35 @@ class CatalogReads:
                    for i, row in enumerate(rows(data, "entries", max_items=limit))]
         return block("public-leaderboard", entries, limit=limit)
 
+    def sdk_agent_leaderboard(self, *, limit=1):
+        """Public simulated leaderboard; project aggregate metrics only."""
+        integer(limit, 1, 50)
+        response = self._read("/api/leaderboard/sdk-agents", limit=limit)
+        seq = rows(response, "entries", max_items=limit)
+        count = response.get("total_agents")
+        if type(count) is not int or count < len(seq):
+            fail()
+        entries = []
+        counts = ("trades_count", "win_count", "loss_count")
+        numbers = ("total_pnl", "pnl_percent", "win_rate")
+        for i, row in enumerate(seq):
+            # Contract requires these text fields; none are returned to clients.
+            if any(type(row.get(key)) is not str for key in ("id", "name", "status")):
+                fail()
+            for key in counts:
+                value = row.get(key)
+                if value is not None and (type(value) is not int or value < 0):
+                    fail()
+            for key in numbers:
+                value = row.get(key)
+                if value is not None and type(value) not in (int, Decimal):
+                    fail()
+            metrics = fields(row, (*counts, *numbers))
+            if not metrics:
+                fail()
+            entries.append({"record_id": f"sdk-agents:{i+1}", "fields": metrics})
+        return block("public-sdk-agent-leaderboard-v1", entries, limit=limit)
+
     def venue_leaderboard(self, *, venue, limit=1):
         """Supplemental public projection. Never return names or wallet IDs."""
         integer(limit, 1, 50)
