@@ -29,3 +29,14 @@ compatibile tra revisioni. Non caricarlo in chat o su GitHub. Condividere
 solo il JSON redatto. Queste fasi non accedono a Drive né eseguono
 ordini o mutazioni: gli ambienti SIM, permanenza H24, client remoti e
 ripresa VPS non sono certificati da questo pacchetto.
+
+## Tranche R32: MCP HTTP pubblico
+
+Nello stesso notebook, l'ultima cella parte solo su conferma separata.
+Installa il candidato R32 esatto e avvia per il test un server nativo
+Streamable HTTP su loopback, con un token locale effimero e scope
+`sm_leaderboards`. Fa una sola richiesta pubblica con `limit=1`,
+valida la proiezione e la ricevuta, e offre un JSON redatto. Non legge
+Colab Secrets, non ripete gli altri lotti REST, non pubblica dati e
+non certifica ChatGPT remoto o i 24 collaudi HRM. La compatibilità con
+rete e runtime Colab va provata separatamente.
