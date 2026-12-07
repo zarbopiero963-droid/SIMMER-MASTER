@@ -175,3 +175,26 @@ class PublicProbeTests(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 check(wrong,"skills-weather",sha)
+
+
+    def test_notebook_venue_uses_separately_qualified_exact_sha(self):
+        cell = "".join(json.loads(NOTEBOOK.read_bytes())["cells"][-1]["source"])
+        env = {}
+        with patch("subprocess.run", side_effect=AssertionError("unexpected execution")):
+            exec(compile(cell, "colab-public", "exec"), env)
+        sha = "70acb0e2adf805c1790d570aee723718c542609d"
+        self.assertEqual(env["VENUE_SHA"], sha)
+        record = {"tool": "sm_public_venue_leaderboard", "status": "PROVIDER_READ_OBSERVED",
+                  "receipt_sha256": "a"*64, "projection_sha256": "b"*64}
+        report = {"sha":sha, "mode":"public_mcp_http_read", "transport":"streamable-http-loopback",
+                  "status":"PROVIDER_READ_OBSERVED", "profile":"venue-polymarket", "live_enabled":False,
+                  "sim_mutations_enabled":False,"hard_real_mcp_promoted":0,"discovered":1,"observations":[record]}
+        check = env["valida_report_mcp_pubblico"]
+        self.assertEqual(check(report, "venue-polymarket", sha), report)
+        for wrong in (
+            {**report, "sha":env["R32_SHA"]},
+            {**report, "observations":[{**record, "metrics": {"total_pnl": None}}]},
+            {**report, "observations":[{**record, "tool":"sm_leaderboards"}]},
+        ):
+            with self.assertRaises(ValueError):
+                check(wrong, "venue-polymarket", sha)

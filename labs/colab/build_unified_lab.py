@@ -250,12 +250,12 @@ WebSocket resta BLOCKED_PROVIDER_CONTRACT; i 24 HRM non si promuovono qui.
     dated_r32 = "e8f5a97f95c961c5c66211f921163943eb514f4c"
     public_cell = '''# @title MCP HTTP locale · Letture pubbliche limitate, senza Segreti
 conferma_mcp_pubblico = False # @param {type:"boolean"}
-profilo_mcp_pubblico = "core-status" # @param ["core-status", "skills-weather", "leaderboard"]
+profilo_mcp_pubblico = "core-status" # @param ["core-status", "skills-weather", "leaderboard", "venue-polymarket"]
 
 def valida_report_mcp_pubblico(data, profilo, sha):
     import re
     profili = {"leaderboard": ["sm_leaderboards"], "core-status": ["sm_get_health", "sm_get_version_check"],
-               "skills-weather": ["sm_skill_catalog"]}
+               "skills-weather": ["sm_skill_catalog"], "venue-polymarket": ["sm_public_venue_leaderboard"]}
     esiti = {"PROVIDER_READ_OBSERVED", "PROVIDER_OBSERVATION_FAILED", "FAILED_CLOSED"}
     base = {"sha", "mode", "status", "transport", "live_enabled", "sim_mutations_enabled",
             "hard_real_mcp_promoted", "discovered"}
@@ -308,9 +308,10 @@ def prova_mcp_pubblico():
     if conferma_mcp_pubblico is not True:
         print("Nessuna chiamata Simmer. Spunta la conferma solo per la prova HTTP pubblica.")
         return
-    if profilo_mcp_pubblico not in ("core-status", "skills-weather", "leaderboard"):
+    if profilo_mcp_pubblico not in ("core-status", "skills-weather", "leaderboard", "venue-polymarket"):
         print("Profilo non riconosciuto. Nessuna chiamata Simmer.")
         return
+    sha = VENUE_SHA if profilo_mcp_pubblico == "venue-polymarket" else R32_SHA
     import hashlib, json, os, re, subprocess, sys, tempfile
     from pathlib import Path
     from urllib.request import urlopen
@@ -325,10 +326,10 @@ def prova_mcp_pubblico():
     try:
         step(["git","init","-q",str(repo)], 20)
         step(["git","-C",str(repo),"fetch","--depth=1","--no-tags",
-              "https://github.com/zarbopiero963-droid/SIMMER-MASTER.git", R32_SHA], 90)
-        step(["git","-C",str(repo),"checkout","--detach",R32_SHA], 40)
+              "https://github.com/zarbopiero963-droid/SIMMER-MASTER.git", sha], 90)
+        step(["git","-C",str(repo),"checkout","--detach",sha], 40)
         actual = subprocess.check_output(["git","-C",str(repo),"rev-parse","HEAD"], env=env, text=True).strip()
-        if actual != R32_SHA:
+        if actual != sha:
             raise ValueError("Checkout diverso da quello revisionato.")
         runtime = work / "venv"
         step([sys.executable,"-I","-m","venv","--without-pip",str(runtime)], 30)
@@ -349,13 +350,13 @@ def prova_mcp_pubblico():
         probe = work / "check_public_http.py"
         probe.write_text(PUBLIC_RUNNER, encoding="utf-8")
         report = work / "simmer-public-http-redacted.json"
-        subprocess.run([python,"-I",str(probe),"--repo",str(repo),"--sha",R32_SHA,"--report",str(report),"--profile",profilo_mcp_pubblico],
+        subprocess.run([python,"-I",str(probe),"--repo",str(repo),"--sha",sha,"--report",str(report),"--profile",profilo_mcp_pubblico],
                        env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45, check=False)
         with report.open("rb") as stream:
             payload = stream.read(8193)
         if len(payload)>8192:
             raise ValueError("Report fuori limite.")
-        data=valida_report_mcp_pubblico(json.loads(payload), profilo_mcp_pubblico, R32_SHA)
+        data=valida_report_mcp_pubblico(json.loads(payload), profilo_mcp_pubblico, sha)
         for row in data.get("observations", []):
             print(row["tool"], row["status"], row.get("code",""))
         print(data["status"], data.get("code",""), "| LIVE OFF | 0/24 HRM promossi")
@@ -372,7 +373,7 @@ def prova_mcp_pubblico():
         print("Prova interrotta. Nessuna evidenza positiva per questo tentativo.")
 
 '''
-    public_cell += "\nR32_SHA = " + repr(dated_r32) + "\nPUBLIC_RUNNER = " + repr(public_src) + "\nprova_mcp_pubblico()\n"
+    public_cell += "\nR32_SHA = " + repr(dated_r32) + "\nVENUE_SHA = " + repr("70acb0e2adf805c1790d570aee723718c542609d") + "\nPUBLIC_RUNNER = " + repr(public_src) + "\nprova_mcp_pubblico()\n"
     cells = [{"cell_type":"markdown","metadata":{},"source":intro.splitlines(True)},
              {"cell_type":"code","execution_count":None,"metadata":{},"outputs":[],
               "source":(rest+source+"\nCONFIG = "+repr(config)+"\n"+entry).splitlines(True)},
