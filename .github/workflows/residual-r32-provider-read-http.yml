@@ -52,8 +52,8 @@ jobs:
         name: Admit only the reviewed one-shot revision
         shell: bash
         run: |
-          if [ "$(git rev-parse HEAD^)" = 6b57a451d2523e20a220272c80aa2b32c3158071 ] &&
-             [ "$(git log -1 --format=%s)" = 'Bridge public SDK agent leaderboard over local MCP' ]; then
+          if [ "$(git rev-parse HEAD^)" = 795a4b9e7009ab76f57dc7be41abf3f03d330efb ] &&
+             [ "$(git log -1 --format=%s)" = 'Observe public featured weather skill without untyped fields' ]; then
             echo 'admitted=true' >> "$GITHUB_OUTPUT"
           fi
       - if: steps.reviewed.outputs.admitted == 'true'
@@ -71,7 +71,7 @@ jobs:
           trap 'rm -rf -- "$tmp"' EXIT
           rc=0
           env -i "PATH=$PATH" "HOME=$tmp" \
-            python labs/colab/check_public_http.py --repo "$PWD" --sha "$sha" --report "$tmp/report.json" --profile sdk-agents || rc=$?
+            python labs/colab/check_public_http.py --repo "$PWD" --sha "$sha" --report "$tmp/report.json" --profile featured-weather || rc=$?
           if [ -f "$tmp/report.json" ]; then
             cat "$tmp/report.json"
           fi

@@ -24,6 +24,7 @@ import uvicorn
 TOOL = "sm_leaderboards"
 MODE = "public_mcp_http_read"
 PLANS = {
+    "featured-weather": (("sm_public_featured_skill_weather", {}),),
     "sdk-agents": (("sm_public_sdk_agent_leaderboard", {"limit":1}),),
     "venue-polymarket": (("sm_public_venue_leaderboard", {"venue":"polymarket","limit":1}),),
     "leaderboard": ((TOOL, {"limit": 1}),),
@@ -47,7 +48,7 @@ def run_public_http(sha, verify_response, profile="leaderboard"):
     token = secrets.token_urlsafe(32)
     grant = LocalGrant(hashlib.sha256(token.encode()).hexdigest(), int(time()) + 60,
                        tools=names)
-    reads = SimmerRestReads(catalog_enabled=profile in {"leaderboard","venue-polymarket","sdk-agents"},
+    reads = SimmerRestReads(catalog_enabled=profile in {"leaderboard","venue-polymarket","sdk-agents","featured-weather"},
                             skills_enabled=profile=="skills-weather", timeout=10)
     if reads.fixture_mode:
         raise ValueError("This probe cannot use a fixture")

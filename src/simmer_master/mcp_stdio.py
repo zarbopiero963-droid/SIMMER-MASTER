@@ -123,6 +123,7 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
         raise ValueError("Authentic reads require a locally resolvable evidence store")
     venue_tool = "sm_public_venue_leaderboard"
     sdk_agent_tool = "sm_public_sdk_agent_leaderboard"
+    featured_tool = "sm_public_featured_skill_weather"
     catalog_names = set(CATALOG_DISPATCH)
     raw = pack("pr02")
     dispatch = dict(DISPATCH)
@@ -146,6 +147,13 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                                          "properties":{"limit":{"type":"integer","minimum":1,"maximum":50}}}))
             dispatch[sdk_agent_tool] = "sdk_agent_leaderboard"
             catalog_names.add(sdk_agent_tool)
+        if gateway_transport == "streamable-http" and tool_scope and featured_tool in tool_scope:
+            template = next(tool for tool in raw if tool["name"] == "sm_leaderboards")
+            raw.append(dict(template, name=featured_tool,
+                            description="Observe the public weather featured-skill route without exposing its untyped contents.",
+                            inputSchema={"type":"object","additionalProperties":False,"properties":{}}))
+            dispatch[featured_tool] = "featured_skill_weather"
+            catalog_names.add(featured_tool)
     if journal is not None:
         if not isinstance(journal, Journal):
             raise ValueError("An exact scoped journal is required")

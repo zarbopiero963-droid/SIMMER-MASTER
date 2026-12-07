@@ -340,6 +340,16 @@ class CatalogReads:
                    for i, row in enumerate(rows(data, "entries", max_items=limit))]
         return block("public-leaderboard", entries, limit=limit)
 
+    def featured_skill_weather(self):
+        """Observe only a keyless JSON object, not official response conformance."""
+        data = self._read("/api/sdk/skills/featured", category="weather")
+        if type(data) is not dict or not data:
+            fail()
+        return block("public-featured-skill-untyped-observation-v1",
+                     [{"record_id":"weather", "fields":fields(
+                         {"json_object_received":True}, ("json_object_received",))}],
+                     limit=1)
+
     def sdk_agent_leaderboard(self, *, limit=1):
         """Public simulated leaderboard; project aggregate metrics only."""
         integer(limit, 1, 50)

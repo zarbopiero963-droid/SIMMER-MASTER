@@ -65,6 +65,8 @@ def _provider_https(
     target = urlsplit(url)
     require_effect_free_read(target.path)
     route = require_read(method, target.path, {}, catalog=catalog, portfolio=portfolio, risk=risk, events=events, skills=skills)
+    if catalog and target.path == "/api/sdk/skills/featured" and target.query != "category=weather":
+        raise PolicyViolation("Expected fixed featured skill query.")
     if skills and target.path=="/api/sdk/skills":
         try:
             pairs = parse_qsl(target.query, keep_blank_values=True, strict_parsing=True, max_num_fields=1)

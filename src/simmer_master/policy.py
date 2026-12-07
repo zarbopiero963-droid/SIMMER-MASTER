@@ -69,6 +69,8 @@ def require_read(method: str, path: str, query: dict[str, str], *, catalog=False
             raise PolicyViolation("Unsupported skill category.")
     elif catalog and method == "GET":
         route = _catalog_route(path)[0]
+        if path == "/api/sdk/skills/featured" and query and query != {"category":"weather"}:
+            raise PolicyViolation("Unsupported featured skill category.")
     else:
         raise PolicyViolation("Route outside the read-only allowlist.")
     if not set(query) <= route.query or any(type(v) is not str for v in query.values()):
@@ -98,6 +100,7 @@ def _catalog_route(path):
     import re
     book = frozenset({"limit"})
     public = {
+        "/api/sdk/skills/featured": ReadRoute(False, frozenset({"category"}), 10),
         "/api/leaderboard/all": ReadRoute(False, book, 10),
         "/api/leaderboard/sdk-agents": ReadRoute(False, book, 10),
         "/api/leaderboard/kalshi": ReadRoute(False, book | {"trader_type"}, 10),

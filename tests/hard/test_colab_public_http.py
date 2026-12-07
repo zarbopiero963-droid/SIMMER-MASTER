@@ -246,3 +246,51 @@ class PublicProbeTests(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 check(invalid, "sdk-agents", sha)
+
+    def test_featured_weather_is_a_keyless_untyped_observation_only(self):
+        from simmer_master.rest_reads import HttpResponse
+        helper = runpy.run_path(str(RUNNER))
+        verify = runpy.run_path(str(RUNNER.with_name("check_lab.py")))["verify_response"]
+        seen = []
+
+        def upstream(method, url, headers, timeout, **_):
+            self.assertNotIn("authorization", {k.lower() for k in headers})
+            seen.append((method, url))
+            return HttpResponse(200, {"content-type": "application/json"},
+                                b'{"skill_md_body":"never-return-content","private":"never-return-any-field"}')
+
+        def verify_minimum(result, tool, evidence, sha):
+            result = verify(result, tool, evidence, sha)
+            data = result["data"]
+            self.assertEqual(data["schema_id"], "public-featured-skill-untyped-observation-v1")
+            self.assertEqual(data["records"][0]["fields"][0]["value"], True)
+            self.assertNotIn("never-return", json.dumps(result))
+            return result
+
+        with patch("simmer_master.rest_reads._provider_https", side_effect=upstream):
+            result = helper["run_public_http"]("a"*40, verify_minimum, "featured-weather")
+        self.assertEqual(seen, [("GET", "https://api.simmer.markets/api/sdk/skills/featured?category=weather")])
+        self.assertEqual(result["status"], "PROVIDER_READ_OBSERVED")
+        self.assertEqual(result["hard_real_mcp_promoted"], 0)
+
+    def test_featured_weather_empty_untyped_object_is_not_observed(self):
+        from simmer_master.rest_reads import HttpResponse
+        helper = runpy.run_path(str(RUNNER))
+        verify = runpy.run_path(str(RUNNER.with_name("check_lab.py")))["verify_response"]
+        with patch("simmer_master.rest_reads._provider_https",
+                   return_value=HttpResponse(200, {"content-type": "application/json"}, b'{}')):
+            report = helper["run_public_http"]("a"*40, verify, "featured-weather")
+        self.assertEqual(report["status"], "PROVIDER_OBSERVATION_FAILED")
+        self.assertEqual(report["observations"][0]["code"], "SCHEMA_MISMATCH")
+
+    def test_featured_weather_native_boundary_denies_alternate_or_missing_category(self):
+        from simmer_master.policy import PolicyViolation, require_read
+        from simmer_master.rest_reads import _provider_https
+        path = "/api/sdk/skills/featured"
+        with self.assertRaises(PolicyViolation):
+            require_read("GET", path, {"category":"weather"})
+        with self.assertRaises(PolicyViolation):
+            require_read("GET", path, {"category":"trading"}, catalog=True)
+        for query in ("", "?category=trading", "?category=weather&category=weather"):
+            with self.assertRaises(PolicyViolation):
+                _provider_https("GET", "https://api.simmer.markets" + path + query, {}, 1, catalog=True)
