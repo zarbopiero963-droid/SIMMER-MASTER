@@ -28,7 +28,7 @@ jobs:
           python-version: '3.12'
       - run: python -m pip install .
       - run: python labs/colab/build_unified_lab.py && git diff --exit-code
-      - run: PYTHONPATH=tests python -m unittest hard.test_pr16_http fast.test_pr16_oauth pr02_review_regression_test hard.test_colab_public_http -v
+      - run: PYTHONPATH=tests python -m unittest hard.test_pr16_http fast.test_pr16_oauth pr02_review_regression_test hard.test_colab_public_http pr14_replay_test -v
 
   provider-observation:
     # One reviewed candidate on the owner branch. Not a promotion or a periodic probe.
@@ -51,8 +51,8 @@ jobs:
         name: Admit only the reviewed one-shot revision
         shell: bash
         run: |
-          if [ "$(git rev-parse HEAD^)" = 64b68a3ca188bdf93dfede81141727a580328fa7 ] &&
-             [ "$(git log -1 --format=%s)" = 'Qualify health and SDK version through the native MCP gateway' ]; then
+          if [ "$(git rev-parse HEAD^)" = 0fc530df37607a3fd685c743b591ac69e0d3a8ac ] &&
+             [ "$(git log -1 --format=%s)" = 'Bind public skill metadata to the scoped HTTP gateway' ]; then
             echo 'admitted=true' >> "$GITHUB_OUTPUT"
           fi
       - if: steps.reviewed.outputs.admitted == 'true'
@@ -70,7 +70,7 @@ jobs:
           trap 'rm -rf -- "$tmp"' EXIT
           rc=0
           env -i "PATH=$PATH" "HOME=$tmp" \
-            python labs/colab/check_public_http.py --repo "$PWD" --sha "$sha" --report "$tmp/report.json" --profile core-status || rc=$?
+            python labs/colab/check_public_http.py --repo "$PWD" --sha "$sha" --report "$tmp/report.json" --profile skills-weather || rc=$?
           if [ -f "$tmp/report.json" ]; then
             cat "$tmp/report.json"
           fi

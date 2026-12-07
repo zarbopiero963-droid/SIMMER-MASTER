@@ -84,3 +84,42 @@ class PublicProbeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 helper["run_public_http"]("b"*40, None, "portfolio")
             outbound.assert_not_called()
+
+    def test_scoped_weather_skill_catalog_only_reads_the_public_route(self):
+        from simmer_master.rest_reads import HttpResponse
+        helper = runpy.run_path(str(RUNNER))
+        verify = runpy.run_path(str(RUNNER.with_name("check_lab.py")))["verify_response"]
+        seen = []
+
+        def upstream(method, url, headers, timeout, **_):
+            self.assertNotIn("authorization", {k.lower() for k in headers})
+            seen.append((method,url))
+            return HttpResponse(200, {"content-type": "application/json"},
+                b'{"total":1,"skills":[{"id":"weather-one","category":"weather","description":"not-retained"}]}')
+
+        with patch("simmer_master.rest_reads._provider_https", side_effect=upstream):
+            result = helper["run_public_http"]("a"*40, verify, "skills-weather")
+        self.assertEqual(seen,[("GET","https://api.simmer.markets/api/sdk/skills?category=weather")])
+        self.assertEqual(result["discovered"],1)
+        self.assertEqual(result["status"],"PROVIDER_READ_OBSERVED")
+        self.assertEqual(result["observations"][0]["tool"],"sm_skill_catalog")
+        self.assertNotIn("not-retained",json.dumps(result))
+        self.assertEqual(result["hard_real_mcp_promoted"],0)
+
+    def test_http_skills_rejects_default_transport_and_external_oauth(self):
+        from hashlib import sha256
+        from time import time
+        from simmer_master.mcp.http import application
+        from simmer_master.mcp.oauth import LocalGrant, OAuthGrant
+        from simmer_master.rest_reads import SimmerRestReads
+        tools = frozenset({"sm_skill_catalog"})
+        local = LocalGrant(sha256(b"local-example").hexdigest(),int(time())+60,tools=tools)
+        with self.assertRaisesRegex(ValueError,"explicit loopback"):
+            application(port=8765,grant=local)
+        async def unneeded(_):
+            self.fail("No introspection on a rejected profile")
+        oauth = OAuthGrant("https://issuer.example","https://resource.example/mcp","test",
+                           unneeded,tools=tools)
+        with self.assertRaisesRegex(ValueError,"health-only"):
+            application(port=8765, grant=oauth,canonical_https_resource="https://resource.example/mcp",
+                        reads=SimmerRestReads(skills_enabled=True))

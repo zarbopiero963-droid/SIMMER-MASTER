@@ -14,7 +14,8 @@ import httpx
 SCOPE = "simmer:read"
 HTTP_READ_TOOLS = frozenset({"sm_agent_status", "sm_briefing", "sm_get_health", "sm_get_version_check"})
 HTTP_PUBLIC_CATALOG_TOOLS = frozenset({"sm_leaderboards"})
-HTTP_EXPLICIT_READ_TOOLS = HTTP_READ_TOOLS | HTTP_PUBLIC_CATALOG_TOOLS
+HTTP_PUBLIC_SKILL_TOOLS = frozenset({"sm_skill_catalog"})
+HTTP_EXPLICIT_READ_TOOLS = HTTP_READ_TOOLS | HTTP_PUBLIC_CATALOG_TOOLS | HTTP_PUBLIC_SKILL_TOOLS
 HEALTH_ONLY = frozenset({"sm_get_health"})
 
 
