@@ -3,8 +3,10 @@ import hashlib
 import json
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 from simmer_master.policy import PolicyViolation, require_read
+from simmer_master.rest_reads import _provider_https
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -47,6 +49,23 @@ class PrivateSimContractTests(unittest.TestCase):
                 self.assertNotIn("venue", position["properties"])
             else:
                 self.assertEqual(schema, {})
+
+    def test_api_key_positions_transport_requires_unique_explicit_sim(self):
+        origin = "https://api.simmer.markets/api/sdk/positions"
+        with patch("simmer_master.rest_reads.anyio.run") as network:
+            for query in ("", "status=active", "venue=polymarket",
+                          "venue=sim&%76enue=kalshi", "venue=sim&source=anything"):
+                with self.subTest(query=query), self.assertRaises(PolicyViolation):
+                    _provider_https("GET", origin + ("?" + query if query else ""),
+                                    {}, 3, portfolio=True)
+            network.assert_not_called()
+            with self.assertRaises(PolicyViolation):
+                _provider_https("GET", origin + "?venue=sim&status=active", {}, 3)
+            network.assert_not_called()
+            result = _provider_https("GET", origin + "?venue=sim&status=active",
+                                     {}, 3, portfolio=True)
+            self.assertIs(result, network.return_value)
+            self.assertEqual(network.call_count, 1)
 
     def test_cooldown_without_explicit_ownership_and_schema_stays_closed(self):
         route = self.spec["paths"][PREFIX + "cooldowns"]["get"]
