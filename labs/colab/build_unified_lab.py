@@ -247,16 +247,68 @@ Segreti, ordini o esposizione del server. Non certifica ChatGPT remoto.
 WebSocket resta BLOCKED_PROVIDER_CONTRACT; i 24 HRM non si promuovono qui.
 """
     public_src = (HERE / "check_public_http.py").read_text(encoding="utf-8")
-    dated_r32 = "644c2c83006758ddd4743938809356df3ef5f244"
+    dated_r32 = "e8f5a97f95c961c5c66211f921163943eb514f4c"
     public_cell = '''# @title MCP HTTP locale · Letture pubbliche limitate, senza Segreti
 conferma_mcp_pubblico = False # @param {type:"boolean"}
-profilo_mcp_pubblico = "core-status" # @param ["core-status", "leaderboard"]
+profilo_mcp_pubblico = "core-status" # @param ["core-status", "skills-weather", "leaderboard"]
+
+def valida_report_mcp_pubblico(data, profilo, sha):
+    import re
+    profili = {"leaderboard": ["sm_leaderboards"], "core-status": ["sm_get_health", "sm_get_version_check"],
+               "skills-weather": ["sm_skill_catalog"]}
+    esiti = {"PROVIDER_READ_OBSERVED", "PROVIDER_OBSERVATION_FAILED", "FAILED_CLOSED"}
+    base = {"sha", "mode", "status", "transport", "live_enabled", "sim_mutations_enabled",
+            "hard_real_mcp_promoted", "discovered"}
+    if (type(data) is not dict or profilo not in profili or data.get("sha") != sha
+            or data.get("mode") != "public_mcp_http_read"
+            or data.get("transport") != "streamable-http-loopback"
+            or data.get("live_enabled") is not False or data.get("sim_mutations_enabled") is not False
+            or type(data.get("hard_real_mcp_promoted")) is not int or data["hard_real_mcp_promoted"] != 0
+            or data.get("status") not in esiti or type(data.get("discovered")) is not int):
+        raise ValueError("Report non riconosciuto.")
+    attesi = profili[profilo]
+    if data["discovered"] not in (0, len(attesi)) or (
+        data["status"] != "FAILED_CLOSED" and data["discovered"] != len(attesi)
+    ):
+        raise ValueError("Discovery difforme.")
+    def verifica_riga(row, tool):
+        if type(row) is not dict or row.get("tool") != tool:
+            raise ValueError("Strumento inatteso.")
+        if row.get("status") == "PROVIDER_READ_OBSERVED":
+            return set(row) == {"tool", "status", "receipt_sha256", "projection_sha256"} and all(
+                type(row[k]) is str and re.fullmatch("[0-9a-f]{64}", row[k])
+                for k in ("receipt_sha256", "projection_sha256")
+            )
+        return (row.get("status") == "PROVIDER_OBSERVATION_FAILED"
+                and set(row) == {"tool", "status", "code"} and type(row["code"]) is str
+                and re.fullmatch("[A-Z_]{1,60}", row["code"]))
+    if profilo == "leaderboard":
+        if data.get("tool") != attesi[0]:
+            raise ValueError("Strumento inatteso.")
+        if data["status"] == "FAILED_CLOSED":
+            if set(data) != base | {"tool"}:
+                raise ValueError("Campi inattesi.")
+        elif not verifica_riga({k:v for k,v in data.items() if k not in base - {"status"}}, attesi[0]):
+            raise ValueError("Ricevuta non riconosciuta.")
+    else:
+        if set(data) != base | {"profile", "observations"} or data["profile"] != profilo or type(data["observations"]) is not list:
+            raise ValueError("Profilo del report inatteso.")
+        rows = data["observations"]
+        if data["status"] == "FAILED_CLOSED":
+            if rows:
+                raise ValueError("Righe inattese.")
+        elif (len(rows) != len(attesi) or not all(verifica_riga(row, tool) for row,tool in zip(rows, attesi))
+                or (data["status"] == "PROVIDER_READ_OBSERVED") !=
+                all(row["status"] == "PROVIDER_READ_OBSERVED" for row in rows)):
+            raise ValueError("Ricevute non riconosciute.")
+    return data
+
 
 def prova_mcp_pubblico():
     if conferma_mcp_pubblico is not True:
         print("Nessuna chiamata Simmer. Spunta la conferma solo per la prova HTTP pubblica.")
         return
-    if profilo_mcp_pubblico not in ("core-status", "leaderboard"):
+    if profilo_mcp_pubblico not in ("core-status", "skills-weather", "leaderboard"):
         print("Profilo non riconosciuto. Nessuna chiamata Simmer.")
         return
     import hashlib, json, os, re, subprocess, sys, tempfile
@@ -303,22 +355,9 @@ def prova_mcp_pubblico():
             payload = stream.read(8193)
         if len(payload)>8192:
             raise ValueError("Report fuori limite.")
-        data=json.loads(payload)
-        if (data.get("sha") != R32_SHA or data.get("mode") != "public_mcp_http_read"
-                or data.get("live_enabled") is not False or data.get("sim_mutations_enabled") is not False
-                or data.get("hard_real_mcp_promoted") != 0
-                or data.get("status") not in {"PROVIDER_READ_OBSERVED","PROVIDER_OBSERVATION_FAILED","FAILED_CLOSED"}
-                or ("code" in data and not re.fullmatch(r"[A-Z_]{1,60}", data["code"]))):
-            raise ValueError("Report non riconosciuto.")
-        if profilo_mcp_pubblico == "core-status":
-            if data.get("profile") != "core-status" or type(data.get("observations")) is not list:
-                raise ValueError("Profilo del report inatteso.")
-            for row in data["observations"]:
-                if (row.get("tool") not in {"sm_get_health", "sm_get_version_check"}
-                        or row.get("status") not in {"PROVIDER_READ_OBSERVED","PROVIDER_OBSERVATION_FAILED"}
-                        or ("code" in row and not re.fullmatch(r"[A-Z_]{1,60}", row["code"]))):
-                    raise ValueError("Riga di evidenza non riconosciuta.")
-                print(row["tool"], row["status"], row.get("code",""))
+        data=valida_report_mcp_pubblico(json.loads(payload), profilo_mcp_pubblico, R32_SHA)
+        for row in data.get("observations", []):
+            print(row["tool"], row["status"], row.get("code",""))
         print(data["status"], data.get("code",""), "| LIVE OFF | 0/24 HRM promossi")
         from google.colab import files
         with tempfile.NamedTemporaryFile("wb",dir="/content",prefix="simmer-http-redacted-",

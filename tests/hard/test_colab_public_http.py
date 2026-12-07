@@ -123,3 +123,28 @@ class PublicProbeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"health-only"):
             application(port=8765, grant=oauth,canonical_https_resource="https://resource.example/mcp",
                         reads=SimmerRestReads(skills_enabled=True))
+
+    def test_notebook_only_accepts_pinned_skill_evidence_with_minimal_fields(self):
+        cell = "".join(json.loads(NOTEBOOK.read_bytes())["cells"][-1]["source"])
+        env = {}
+        with patch("subprocess.run", side_effect=AssertionError("unexpected execution")):
+            exec(compile(cell, "colab-public", "exec"), env)
+        sha = "e8f5a97f95c961c5c66211f921163943eb514f4c"
+        self.assertEqual(env["R32_SHA"],sha)
+        record={"tool":"sm_skill_catalog","status":"PROVIDER_READ_OBSERVED",
+                "receipt_sha256":"a"*64,"projection_sha256":"b"*64}
+        report={"sha":sha,"mode":"public_mcp_http_read","transport":"streamable-http-loopback",
+                "status":"PROVIDER_READ_OBSERVED","profile":"skills-weather","live_enabled":False,
+                "sim_mutations_enabled":False,"hard_real_mcp_promoted":0,"discovered":1,"observations":[record]}
+        check=env["valida_report_mcp_pubblico"]
+        self.assertEqual(check(report,"skills-weather",sha),report)
+        for wrong in (
+            {**report,"observations":[{**record,"tool":"sm_get_health"}]},
+            {**report,"observations":[{**record,"receipt_sha256":"a"}]},
+            {**report,"observations":[{**record,"payload":"not-for-export"}]},
+            {**report,"sha":"0"*40},
+            {**report,"hard_real_mcp_promoted":False},
+            {**report,"unexpected":"not-for-export"},
+        ):
+            with self.assertRaises(ValueError):
+                check(wrong,"skills-weather",sha)
