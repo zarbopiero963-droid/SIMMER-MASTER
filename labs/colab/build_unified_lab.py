@@ -242,18 +242,22 @@ conferma se stai facendo il lotto REST. La scelta `offline` controlla i
 `provider-read` è il precedente test di salute e identità, già osservato.
 `provider-read-sdk` ha i gate SIM originari e non va usato per aggirarli.
 L'ultima cella MCP HTTP è separata e spenta per impostazione predefinita.
-Può fare una sola lettura pubblica con un grant locale effimero, senza
+Può fare un lotto pubblico fisso con un grant locale effimero, senza
 Segreti, ordini o esposizione del server. Non certifica ChatGPT remoto.
 WebSocket resta BLOCKED_PROVIDER_CONTRACT; i 24 HRM non si promuovono qui.
 """
     public_src = (HERE / "check_public_http.py").read_text(encoding="utf-8")
     dated_r32 = "644c2c83006758ddd4743938809356df3ef5f244"
-    public_cell = '''# @title MCP HTTP locale · Una sola lettura pubblica, senza Segreti
+    public_cell = '''# @title MCP HTTP locale · Letture pubbliche limitate, senza Segreti
 conferma_mcp_pubblico = False # @param {type:"boolean"}
+profilo_mcp_pubblico = "core-status" # @param ["core-status", "leaderboard"]
 
 def prova_mcp_pubblico():
     if conferma_mcp_pubblico is not True:
         print("Nessuna chiamata Simmer. Spunta la conferma solo per la prova HTTP pubblica.")
+        return
+    if profilo_mcp_pubblico not in ("core-status", "leaderboard"):
+        print("Profilo non riconosciuto. Nessuna chiamata Simmer.")
         return
     import hashlib, json, os, re, subprocess, sys, tempfile
     from pathlib import Path
@@ -293,7 +297,7 @@ def prova_mcp_pubblico():
         probe = work / "check_public_http.py"
         probe.write_text(PUBLIC_RUNNER, encoding="utf-8")
         report = work / "simmer-public-http-redacted.json"
-        subprocess.run([python,"-I",str(probe),"--repo",str(repo),"--sha",R32_SHA,"--report",str(report)],
+        subprocess.run([python,"-I",str(probe),"--repo",str(repo),"--sha",R32_SHA,"--report",str(report),"--profile",profilo_mcp_pubblico],
                        env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45, check=False)
         with report.open("rb") as stream:
             payload = stream.read(8193)
@@ -306,6 +310,15 @@ def prova_mcp_pubblico():
                 or data.get("status") not in {"PROVIDER_READ_OBSERVED","PROVIDER_OBSERVATION_FAILED","FAILED_CLOSED"}
                 or ("code" in data and not re.fullmatch(r"[A-Z_]{1,60}", data["code"]))):
             raise ValueError("Report non riconosciuto.")
+        if profilo_mcp_pubblico == "core-status":
+            if data.get("profile") != "core-status" or type(data.get("observations")) is not list:
+                raise ValueError("Profilo del report inatteso.")
+            for row in data["observations"]:
+                if (row.get("tool") not in {"sm_get_health", "sm_get_version_check"}
+                        or row.get("status") not in {"PROVIDER_READ_OBSERVED","PROVIDER_OBSERVATION_FAILED"}
+                        or ("code" in row and not re.fullmatch(r"[A-Z_]{1,60}", row["code"]))):
+                    raise ValueError("Riga di evidenza non riconosciuta.")
+                print(row["tool"], row["status"], row.get("code",""))
         print(data["status"], data.get("code",""), "| LIVE OFF | 0/24 HRM promossi")
         from google.colab import files
         with tempfile.NamedTemporaryFile("wb",dir="/content",prefix="simmer-http-redacted-",

@@ -49,3 +49,38 @@ class PublicProbeTests(unittest.TestCase):
         self.assertEqual(result["status"],"PROVIDER_OBSERVATION_FAILED")
         self.assertEqual(result["code"],"UPSTREAM_UNAVAILABLE")
         self.assertNotIn("sensitive diagnostic", json.dumps(result))
+
+    def test_core_status_two_keyless_reads_without_replaying_leaderboard(self):
+        from simmer_master.rest_reads import HttpResponse
+        helper = runpy.run_path(str(RUNNER))
+        verify = runpy.run_path(str(RUNNER.with_name("check_lab.py")))["verify_response"]
+        seen = []
+
+        def upstream(method, url, headers, timeout, **_):
+            self.assertNotIn("authorization", {k.lower() for k in headers})
+            seen.append((method,url))
+            return HttpResponse(200, {"content-type": "application/json"},
+                                b'{"ok":true}' if url.endswith("/health")
+                                else b'{"status":"ok","message":"not-retained"}')
+
+        with patch("simmer_master.rest_reads._provider_https", side_effect=upstream):
+            result = helper["run_public_http"]("a"*40, verify, "core-status")
+        self.assertEqual(seen, [
+            ("GET","https://api.simmer.markets/api/sdk/health"),
+            ("GET","https://api.simmer.markets/api/sdk/version-check?sdk_version=0.27.3"),
+        ])
+        self.assertEqual(result["status"],"PROVIDER_READ_OBSERVED")
+        self.assertEqual(result["discovered"],2)
+        self.assertEqual([o["tool"] for o in result["observations"]],
+                         ["sm_get_health","sm_get_version_check"])
+        for row in result["observations"]:
+            self.assertRegex(row["receipt_sha256"],"^[a-f0-9]{64}$")
+        self.assertNotIn("not-retained", json.dumps(result))
+        self.assertEqual(result["hard_real_mcp_promoted"],0)
+
+    def test_rejects_unreviewed_public_profile_before_network(self):
+        helper = runpy.run_path(str(RUNNER))
+        with patch("simmer_master.rest_reads._provider_https") as outbound:
+            with self.assertRaises(ValueError):
+                helper["run_public_http"]("b"*40, None, "portfolio")
+            outbound.assert_not_called()

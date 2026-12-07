@@ -51,8 +51,8 @@ jobs:
         name: Admit only the reviewed one-shot revision
         shell: bash
         run: |
-          if [ "$(git rev-parse HEAD^)" = 6b479b2050c90bdec7e4d2e3d574ad0a6242c0df ] &&
-             [ "$(git log -1 --format=%s)" = 'Qualify one public MCP read on the ephemeral CI runner' ]; then
+          if [ "$(git rev-parse HEAD^)" = 64b68a3ca188bdf93dfede81141727a580328fa7 ] &&
+             [ "$(git log -1 --format=%s)" = 'Qualify health and SDK version through the native MCP gateway' ]; then
             echo 'admitted=true' >> "$GITHUB_OUTPUT"
           fi
       - if: steps.reviewed.outputs.admitted == 'true'
@@ -70,7 +70,7 @@ jobs:
           trap 'rm -rf -- "$tmp"' EXIT
           rc=0
           env -i "PATH=$PATH" "HOME=$tmp" \
-            python labs/colab/check_public_http.py --repo "$PWD" --sha "$sha" --report "$tmp/report.json" || rc=$?
+            python labs/colab/check_public_http.py --repo "$PWD" --sha "$sha" --report "$tmp/report.json" --profile core-status || rc=$?
           if [ -f "$tmp/report.json" ]; then
             cat "$tmp/report.json"
           fi
