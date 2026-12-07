@@ -250,12 +250,13 @@ WebSocket resta BLOCKED_PROVIDER_CONTRACT; i 24 HRM non si promuovono qui.
     dated_r32 = "e8f5a97f95c961c5c66211f921163943eb514f4c"
     public_cell = '''# @title MCP HTTP locale · Letture pubbliche limitate, senza Segreti
 conferma_mcp_pubblico = False # @param {type:"boolean"}
-profilo_mcp_pubblico = "core-status" # @param ["core-status", "skills-weather", "leaderboard", "venue-polymarket"]
+profilo_mcp_pubblico = "core-status" # @param ["core-status", "skills-weather", "leaderboard", "venue-polymarket", "sdk-agents"]
 
 def valida_report_mcp_pubblico(data, profilo, sha):
     import re
     profili = {"leaderboard": ["sm_leaderboards"], "core-status": ["sm_get_health", "sm_get_version_check"],
-               "skills-weather": ["sm_skill_catalog"], "venue-polymarket": ["sm_public_venue_leaderboard"]}
+               "skills-weather": ["sm_skill_catalog"], "venue-polymarket": ["sm_public_venue_leaderboard"],
+               "sdk-agents": ["sm_public_sdk_agent_leaderboard"]}
     esiti = {"PROVIDER_READ_OBSERVED", "PROVIDER_OBSERVATION_FAILED", "FAILED_CLOSED"}
     base = {"sha", "mode", "status", "transport", "live_enabled", "sim_mutations_enabled",
             "hard_real_mcp_promoted", "discovered"}
@@ -308,10 +309,10 @@ def prova_mcp_pubblico():
     if conferma_mcp_pubblico is not True:
         print("Nessuna chiamata Simmer. Spunta la conferma solo per la prova HTTP pubblica.")
         return
-    if profilo_mcp_pubblico not in ("core-status", "skills-weather", "leaderboard", "venue-polymarket"):
+    if profilo_mcp_pubblico not in ("core-status", "skills-weather", "leaderboard", "venue-polymarket", "sdk-agents"):
         print("Profilo non riconosciuto. Nessuna chiamata Simmer.")
         return
-    sha = VENUE_SHA if profilo_mcp_pubblico == "venue-polymarket" else R32_SHA
+    sha = {"venue-polymarket": VENUE_SHA, "sdk-agents": SDK_AGENTS_SHA}.get(profilo_mcp_pubblico, R32_SHA)
     import hashlib, json, os, re, subprocess, sys, tempfile
     from pathlib import Path
     from urllib.request import urlopen
@@ -373,7 +374,7 @@ def prova_mcp_pubblico():
         print("Prova interrotta. Nessuna evidenza positiva per questo tentativo.")
 
 '''
-    public_cell += "\nR32_SHA = " + repr(dated_r32) + "\nVENUE_SHA = " + repr("70acb0e2adf805c1790d570aee723718c542609d") + "\nPUBLIC_RUNNER = " + repr(public_src) + "\nprova_mcp_pubblico()\n"
+    public_cell += "\nR32_SHA = " + repr(dated_r32) + "\nVENUE_SHA = " + repr("70acb0e2adf805c1790d570aee723718c542609d") + "\nSDK_AGENTS_SHA = " + repr("456e6e8c0e3a2da1963cd6222385a588da7faddd") + "\nPUBLIC_RUNNER = " + repr(public_src) + "\nprova_mcp_pubblico()\n"
     cells = [{"cell_type":"markdown","metadata":{},"source":intro.splitlines(True)},
              {"cell_type":"code","execution_count":None,"metadata":{},"outputs":[],
               "source":(rest+source+"\nCONFIG = "+repr(config)+"\n"+entry).splitlines(True)},
