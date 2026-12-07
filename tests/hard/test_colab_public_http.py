@@ -116,11 +116,15 @@ class PublicProbeTests(unittest.TestCase):
             self.assertNotIn("authorization", {k.lower() for k in headers})
             seen.append((method,url))
             return HttpResponse(200, {"content-type":"application/json"},
-                b'{"venue":"polymarket","trader_type":"agent","entries":[{"total_trades":4,"wallet_address":"never-keep"}]}')
+                b'{"venue":"polymarket","trader_type":"agent","total_count":1,"entries":[{"trader_id":"not-exposed","is_agent":true,"total_trades":null,"total_pnl":null,"wallet_address":"never-keep"}]}')
 
         def check(result, tool, evidence, sha):
             body = verify(result, tool, evidence, sha)
             self.assertNotIn("never-keep", json.dumps(body))
+            self.assertNotIn("not-exposed", json.dumps(body))
+            fields = body["data"]["records"][0]["fields"]
+            self.assertEqual(len(fields), 2)
+            self.assertTrue(all(row["kind"] == "null" and row["value"] is None for row in fields))
             return body
 
         with patch("simmer_master.rest_reads._provider_https", side_effect=upstream):

@@ -346,16 +346,28 @@ class CatalogReads:
         if venue not in ("polymarket", "kalshi"):
             fail("VALIDATION_ERROR")
         data = self._read("/api/leaderboard/" + venue, limit=limit, trader_type="agent")
-        if data.get("venue") != venue or data.get("trader_type") != "agent":
+        seq = rows(data, "entries", max_items=limit)
+        count = data.get("total_count")
+        if (data.get("venue") != venue or data.get("trader_type") != "agent"
+                or type(count) is not int or count < len(seq)):
             fail()
         entries = []
-        for i, row in enumerate(rows(data, "entries", max_items=limit)):
-            for key in ("total_trades", "markets_traded"):
-                if key in row and (type(row[key]) is not int or row[key] < 0):
-                    fail()
-            if "total_pnl" in row and type(row["total_pnl"]) not in {int, Decimal}:
+        counts = ("total_trades", "markets_traded")
+        returns = ("total_pnl", "realized_pnl", "unrealized_pnl")
+        for i, row in enumerate(seq):
+            if type(row.get("trader_id")) is not str or not row["trader_id"] or row.get("is_agent") is not True:
                 fail()
-            metrics = fields(row, ("total_trades", "total_pnl", "markets_traded"))
+            for key in counts:
+                value = row.get(key)
+                if value is not None and (type(value) is not int or value < 0):
+                    fail()
+            for key in returns:
+                value = row.get(key)
+                if value is not None and type(value) not in {int, Decimal}:
+                    fail()
+            # OpenAPI declares these nullable. An explicit provider null is
+            # evidence of an unavailable metric, never zero or an estimate.
+            metrics = fields(row, (*counts, *returns))
             if not metrics:
                 fail()
             entries.append({"record_id": f"{venue}:{i+1}", "fields": metrics})

@@ -52,8 +52,8 @@ jobs:
         name: Admit only the reviewed one-shot revision
         shell: bash
         run: |
-          if [ "$(git rev-parse HEAD^)" = 4f08cced38f8c481fd7c92dc70c7b6f589d75ecc ] &&
-             [ "$(git log -1 --format=%s)" = 'Add scoped public venue leaderboard supplement' ]; then
+          if [ "$(git rev-parse HEAD^)" = 0d14ecaf5130cc147bb118f13ca7532307dbb2fe ] &&
+             [ "$(git log -1 --format=%s)" = 'Preserve documented nullable venue metrics' ]; then
             echo 'admitted=true' >> "$GITHUB_OUTPUT"
           fi
       - if: steps.reviewed.outputs.admitted == 'true'
