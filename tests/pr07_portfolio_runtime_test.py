@@ -113,6 +113,34 @@ class PortfolioTests(unittest.TestCase):
         self.assertTrue(unknown["page"]["truncated"])
         self.assertNotIn("/api/sdk/positions/expiring",[x[0] for x in self.f.calls])
 
+    def test_expiring_keeps_both_window_edges_without_cross_venue_request(self):
+        cases = {
+            "before": "2025-12-31T23:59:59Z",
+            "lower": "2026-01-01T00:00:00Z",
+            "upper": "2026-01-01T04:00:00Z",
+            "after": "2026-01-01T04:00:01Z",
+            "unknown": None,
+        }
+        self.f.payloads["/api/sdk/positions"] = {"positions": [
+            dict(POSITION, market_id=market, resolves_at=deadline)
+            for market, deadline in cases.items()
+        ]}
+        out = self.f.portfolio.expiring(hours=4)
+        self.assertEqual({row["record_id"] for row in out["records"]},
+                         {"lower:yes", "upper:yes"})
+        self.assertTrue(out["page"]["truncated"])
+        self.assertEqual(self.f.calls, [
+            ("/api/sdk/agents/me", {}),
+            ("/api/sdk/positions", {"venue": ["sim"], "status": ["active"]}),
+        ])
+
+    def test_expiring_invalid_window_makes_no_request(self):
+        for hours in (False, True, 0, 169, 1.0, "4"):
+            with self.subTest(hours=hours), self.assertRaises(ProviderError) as err:
+                self.f.portfolio.expiring(hours=hours)
+            self.assertEqual(err.exception.code, "VALIDATION_ERROR")
+        self.assertEqual(self.f.calls, [])
+
     def test_signed_cursor_scope_and_mutation(self):
         p = self.f.portfolio
         a = p.trades(venue="sim",page_size=1)
