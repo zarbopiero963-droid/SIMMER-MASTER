@@ -75,6 +75,34 @@ class PortfolioTests(unittest.TestCase):
         self.assertEqual([x[1] for x in self.f.calls[1::2]],
                          [{"venue":["sim"]},{"venue":["sim"],"status":["active"]}])
 
+    def test_sim_portfolio_partial_bucket_ignores_mixed_and_legacy_totals(self):
+        # The provider documents both venue buckets and legacy flat fields.
+        # Missing SIM fields stay unknown even when other venues have values.
+        self.f.payloads["/api/sdk/portfolio"] = {
+            "sim": {"balance": 0, "pnl": None, "positions_count": 0,
+                    "pnl_stale": True, "pnl_as_of": None},
+            "total": {"positions_count": 27, "total_exposure": 8000},
+            "sim_balance": 321, "sim_pnl": 987, "balance_usdc": 6000,
+            "polymarket": {"pnl": 900}, "kalshi": {"pnl": 700},
+        }
+        self.assertEqual(self.f.portfolio.portfolio(venue="sim")["sim"], {
+            "balance": "0", "pnl": None, "positions_count": 0,
+            "total_exposure": None, "pnl_as_of": None,
+        })
+        self.assertEqual(self.f.calls[-1], ("/api/sdk/portfolio", {"venue": ["sim"]}))
+
+    def test_sim_portfolio_does_not_substitute_legacy_or_other_venue(self):
+        for bucket in (None, [], {"positions_count": True}, {"balance": -1}):
+            f = Fixture()
+            f.payloads["/api/sdk/portfolio"] = {
+                "sim": bucket, "sim_balance": 999, "sim_pnl": 12,
+                "polymarket": {"balance": 500}, "total": {"positions_count": 2},
+            }
+            with self.subTest(bucket=bucket), self.assertRaises(ProviderError) as err:
+                f.portfolio.portfolio(venue="sim")
+            self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
+            self.assertEqual(len(f.calls), 2)
+
     def test_expiring_uses_scoped_positions_and_unknown_is_not_empty(self):
         p = self.f.portfolio
         self.assertEqual(len(p.expiring(hours=4)["records"]),1)
