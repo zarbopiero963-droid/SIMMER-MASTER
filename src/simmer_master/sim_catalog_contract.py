@@ -182,8 +182,21 @@ def observation_contract(template):
     hours = {"type": "integer", "minimum": 1, "maximum": 168}
     interval = {"type": "integer", "minimum": 5, "maximum": 1440}
     price = {"type": ["number", "null"], "minimum": 0, "maximum": 1}
+    acquisition = _object({
+        "source": {"const": "simmer_rest"}, "method": {"const": "scoped_catalogue_then_read_only_get"},
+        "market_id": market_id, "gateway_read_at_utc": {"type": "string", "maxLength": 64},
+        "gateway_time_is_provider_time": {"const": False},
+        "catalogued_import_source": {"type": ["string", "null"], "maxLength": 500},
+        "market_clock_basis": {"enum": ["unavailable", "offset_attested", "provider_offset_not_attested", "empty"]},
+        "fields": {"type": "array", "maxItems": 3, "items": _object({
+            "field": {"enum": ["current_probability", "external_price_yes", "volume_24h", "price_yes", "price_no"]},
+            "unit": {"enum": ["unit_interval_probability", "unit_claim_price_fraction", None]},
+            "outcome": {"enum": ["YES", "NO", None]},
+            "kind": {"enum": ["provider_reported", "unavailable"]},
+        })},
+    })
     base = {"schema_id": {"const": OBSERVATION_PROJECTION},
-            "catalogue_scope": {"const": "explicit_sim_id"}}
+            "catalogue_scope": {"const": "explicit_sim_id"}, "acquisition": acquisition}
     success["properties"]["data"] = {"oneOf": [
         _object({**base, "view": {"const": "detail"}, "market": market}),
         _object({**base, "view": {"const": "external_price_history"}, "market_id": market_id,

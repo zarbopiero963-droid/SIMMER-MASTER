@@ -61,6 +61,12 @@ class ObservationTest(unittest.TestCase):
                             m=detail.structuredContent["data"]["market"]
                             self.assertEqual((m["id"],m["external_price_yes"]),("good",0.55))
                             self.assertNotIn("_private",m)
+                            meta=detail.structuredContent["data"]["acquisition"]
+                            self.assertFalse(meta["gateway_time_is_provider_time"])
+                            self.assertEqual(meta["market_clock_basis"],"unavailable")
+                            self.assertEqual(meta["market_id"],"good")
+                            self.assertIn({"field":"external_price_yes","unit":"unit_claim_price_fraction",
+                                           "kind":"provider_reported","outcome":"YES"},meta["fields"])
                             history=await client.call_tool(t.name,{**q,"view":"external_price_history","hours":6})
                             self.assertFalse(history.isError, history.structuredContent)
                             validator.validate(history.structuredContent)
@@ -70,6 +76,9 @@ class ObservationTest(unittest.TestCase):
                             self.assertEqual((data["points"][0]["price_yes"],data["points"][0]["price_no"]),(.4,.57))
                             self.assertEqual(data["timestamp_basis"], "provider_offset_not_attested")
                             self.assertFalse(history.structuredContent["complete"])
+                            meta=data["acquisition"]
+                            self.assertEqual(meta["market_clock_basis"],"provider_offset_not_attested")
+                            self.assertEqual([x["outcome"] for x in meta["fields"]],["YES","NO"])
             anyio.run(verify)
             calls=json.loads(trace.read_text())
             self.assertEqual([x[0] for x in calls], [
