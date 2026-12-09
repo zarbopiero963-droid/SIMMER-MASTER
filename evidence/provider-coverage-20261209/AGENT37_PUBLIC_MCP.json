@@ -1,0 +1,234 @@
+{
+  "observed_utc_date": "2026-12-09",
+  "host_class": "existing authorized private Linux test host",
+  "official": {
+    "account_mutations": 0,
+    "discovered": 10,
+    "key_mode": "no key",
+    "live": "OFF",
+    "protocol": "2024-11-05",
+    "server": {
+      "name": "simmer-mcp",
+      "version": "3.5.13"
+    },
+    "tests": [
+      {
+        "digest": "93ae06df3ef1377fca3255aab4f1ddbaf35637b7e9a058f0da8a18f2d58742ee",
+        "ms": 4,
+        "parsed": "list",
+        "reported_http_status": null,
+        "status": "DATA_RETURNED",
+        "text_items": 1,
+        "tool": "list_skills"
+      },
+      {
+        "digest": "c4aff047c20c970d01f4f6e0ef692f31fb8568d297982a9f4948ecd90b176211",
+        "ms": 9,
+        "parsed": "text",
+        "reported_http_status": null,
+        "status": "DATA_RETURNED",
+        "text_items": 1,
+        "tool": "get_skill_docs"
+      },
+      {
+        "digest": "dc6ff2b2049a3623eb390782e8265f9d3d93508c5c5044b067c4e71a26fcd91b",
+        "ms": 232,
+        "parsed": "text",
+        "reported_http_status": null,
+        "status": "DATA_RETURNED",
+        "text_items": 1,
+        "tool": "troubleshoot_error"
+      },
+      {
+        "digest": "d7fa1956aa45e3bfdb121d68bd9b0970f1578f2149e97ed02a3da7b08791440e",
+        "ms": 87,
+        "parsed": "dict",
+        "reported_http_status": null,
+        "status": "DATA_RETURNED",
+        "text_items": 1,
+        "tool": "simmer_get_leaderboard"
+      },
+      {
+        "digest": "ba8abf380c9d2bca4938937da4f120d452baab3a8af582028af5fe5168607d3e",
+        "ms": 928,
+        "parsed": "dict",
+        "reported_http_status": null,
+        "status": "DATA_RETURNED",
+        "text_items": 1,
+        "tool": "simmer_browse_markets"
+      },
+      {
+        "digest": "65b6768193de05c2b0fa550499f36e15270b27b3506127e072bd49a81b6df574",
+        "ms": 3,
+        "parsed": "text",
+        "reported_http_status": null,
+        "status": "DATA_RETURNED",
+        "text_items": 1,
+        "tool": "simmer_simmer"
+      },
+      {
+        "digest": "abd73bbc4907ab3e92ea13c6da265b5a2de438ae0c9c0ada5073b74103c057cb",
+        "ms": 2,
+        "parsed": "text",
+        "reported_http_status": null,
+        "status": "DATA_RETURNED",
+        "text_items": 1,
+        "tool": "simmer_simmer_briefing"
+      },
+      {
+        "digest": "7aa29234cc3196893e71cb4126e2f4cbf02d5907973f3c25944bdf9f9fce5a03",
+        "ms": 2,
+        "parsed": "text",
+        "reported_http_status": null,
+        "status": "DATA_RETURNED",
+        "text_items": 1,
+        "tool": "simmer_simmer_mcp_setup"
+      },
+      {
+        "digest": "2bb21e5666906e042702573ac1218ff96d5f7da1bb09600cfbc051a87a0b70d7",
+        "ms": 2,
+        "parsed": "text",
+        "reported_http_status": null,
+        "status": "DATA_RETURNED",
+        "text_items": 1,
+        "tool": "simmer_simmer_wallet_setup"
+      },
+      {
+        "status": "NOT_RUN_ACCOUNT_MUTATION",
+        "tool": "simmer_register_agent"
+      }
+    ],
+    "package_integrity": "sha512-peZWhQIRdlXw5V7JD8u2Lvdm3jbxihHAEFrLklTAREJZjqBA6XbhIaGfX8FYiC/H7JQ0fEBCdL/EwkG9awTj9Q==",
+    "scope": "9 harmless keyless STDIO calls; guidance tools return documentation, not account actions"
+  },
+  "project": {
+    "audited_source": "1dfbce5444b3901afc2b6a9c903b149bc7429c83",
+    "tree": "b7ad06b81498eab8e43f73c1b760e56becd3cfb9",
+    "observation_count": 7,
+    "transport": "native project MCP over local Streamable HTTP, authentic upstream provider reads; not public ingress/opened to Android",
+    "profiles": [
+      {
+        "discovered": 2,
+        "hard_real_mcp_promoted": 0,
+        "live_enabled": false,
+        "mode": "public_mcp_http_read",
+        "observations": [
+          {
+            "projection_sha256": "e2be7f975485bdf4592d8ca84f634d371cbb56edbd9ce12c4644e85367357701",
+            "receipt_sha256": "bb1c2b9de51ceb282683e86339d5ff31ab3b4892de0fc06d016894db365c474f",
+            "status": "PROVIDER_READ_OBSERVED",
+            "tool": "sm_get_health"
+          },
+          {
+            "projection_sha256": "af599834c19039670e85b3f07e2f57e5d96d3b731ef65e46aadc2ef4de0338f7",
+            "receipt_sha256": "97c2747c4ab24324fe2ae40872e312e8ec9061093ff51d51b9ec986f4bff5466",
+            "status": "PROVIDER_READ_OBSERVED",
+            "tool": "sm_get_version_check"
+          }
+        ],
+        "profile": "core-status",
+        "sha": "1dfbce5444b3901afc2b6a9c903b149bc7429c83",
+        "sim_mutations_enabled": false,
+        "status": "PROVIDER_READ_OBSERVED",
+        "transport": "streamable-http-loopback"
+      },
+      {
+        "discovered": 1,
+        "hard_real_mcp_promoted": 0,
+        "live_enabled": false,
+        "mode": "public_mcp_http_read",
+        "projection_sha256": "a14fd97f973bdb45c67f9e18cb3beb786a3720e00426221ce45cbc1711b4e956",
+        "receipt_sha256": "a976aa694072a1a4fbfa9b2f6924781cf11edac2ef3f49dbbc1d8c340130abf3",
+        "sha": "1dfbce5444b3901afc2b6a9c903b149bc7429c83",
+        "sim_mutations_enabled": false,
+        "status": "PROVIDER_READ_OBSERVED",
+        "tool": "sm_leaderboards",
+        "transport": "streamable-http-loopback"
+      },
+      {
+        "discovered": 1,
+        "hard_real_mcp_promoted": 0,
+        "live_enabled": false,
+        "mode": "public_mcp_http_read",
+        "observations": [
+          {
+            "projection_sha256": "0627a0028c6aa2e5ab0d2adcadf8d6c6992e639058058958895f46dda0d2a93d",
+            "receipt_sha256": "e4313692cf4fa0c88965cd3e22de261d03cd37ef516cbd54fc6f477522f7d634",
+            "status": "PROVIDER_READ_OBSERVED",
+            "tool": "sm_public_sdk_agent_leaderboard"
+          }
+        ],
+        "profile": "sdk-agents",
+        "sha": "1dfbce5444b3901afc2b6a9c903b149bc7429c83",
+        "sim_mutations_enabled": false,
+        "status": "PROVIDER_READ_OBSERVED",
+        "transport": "streamable-http-loopback"
+      },
+      {
+        "discovered": 1,
+        "hard_real_mcp_promoted": 0,
+        "live_enabled": false,
+        "mode": "public_mcp_http_read",
+        "observations": [
+          {
+            "projection_sha256": "cdd33a065286e15fd2506eb5a7814370c1e8ee6dc7655402e0a756bd299f46d1",
+            "receipt_sha256": "0bf945b9c9e67a905f7aed3f9896afa775b57ed1b9c09d0dbfe02180a1400dd5",
+            "status": "PROVIDER_READ_OBSERVED",
+            "tool": "sm_public_venue_leaderboard"
+          }
+        ],
+        "profile": "venue-polymarket",
+        "sha": "1dfbce5444b3901afc2b6a9c903b149bc7429c83",
+        "sim_mutations_enabled": false,
+        "status": "PROVIDER_READ_OBSERVED",
+        "transport": "streamable-http-loopback"
+      },
+      {
+        "discovered": 1,
+        "hard_real_mcp_promoted": 0,
+        "live_enabled": false,
+        "mode": "public_mcp_http_read",
+        "observations": [
+          {
+            "projection_sha256": "0b6f47149565efed7855dd49eceac1ca35603869536db31f072b3f17705957f6",
+            "receipt_sha256": "bbc22447af75c98a0b71e961383b018416bde04a5c6d0040e2ac7c099bec1399",
+            "status": "PROVIDER_READ_OBSERVED",
+            "tool": "sm_skill_catalog"
+          }
+        ],
+        "profile": "skills-weather",
+        "sha": "1dfbce5444b3901afc2b6a9c903b149bc7429c83",
+        "sim_mutations_enabled": false,
+        "status": "PROVIDER_READ_OBSERVED",
+        "transport": "streamable-http-loopback"
+      },
+      {
+        "discovered": 1,
+        "hard_real_mcp_promoted": 0,
+        "live_enabled": false,
+        "mode": "public_mcp_http_read",
+        "observations": [
+          {
+            "projection_sha256": "eb11fd90d48ca6f26e83e54cba52dd2f7ee931af60f648b78b81efc036e957d6",
+            "receipt_sha256": "2f5e519ec86c02e098a0de3ac57a19078a90c7b2c69609f3680db7b202d1a2dd",
+            "status": "PROVIDER_READ_OBSERVED",
+            "tool": "sm_public_featured_skill_weather"
+          }
+        ],
+        "profile": "featured-weather",
+        "sha": "1dfbce5444b3901afc2b6a9c903b149bc7429c83",
+        "sim_mutations_enabled": false,
+        "status": "PROVIDER_READ_OBSERVED",
+        "transport": "streamable-http-loopback"
+      }
+    ]
+  },
+  "account": {
+    "free_authenticated_reads": "NOT_RUN_NO_AUTHORIZED_KEY_MATERIAL_CONFIGURED_IN_PROBE_ENV",
+    "me": "NOT_RUN",
+    "agent_id": "NOT_RESOLVED",
+    "order_or_registration_attempts": 0
+  },
+  "live": "OFF",
+  "hard_real_mcp_qualified": 0
+}
