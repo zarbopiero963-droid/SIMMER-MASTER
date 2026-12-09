@@ -17,3 +17,12 @@ Una cella senza prova rimane in attesa; non inferire completezza da un AST, dal 
 ### Convergenza degli audit paralleli
 
 Guide, REST e SDK/MCP producono collegamenti al medesimo ID semantico; i collaudi indipendenti allegano ricevute senza modificare il conteggio. Usare `python audit/reconcile_master_functions.py --assignments evidence/provider-coverage-20261209/MASTER_CARDS_SEED.csv`: verifica proprietà univoca, origini, fonte e presenza di ricevuta, rifiuta prove di superficie duplicate. Valida il nucleo attuale (2 capacità, 4 righe di superficie, due assegnazioni), non la completezza o l’equivalenza semantica. Per citare più sezioni sulla stessa prova, usare ` | ` in `document_claim`. Aggiungere nuovi ID solo con definizione e provenienza esplicite; il denominatore rimane aperto.
+
+### Prima convergenza di A, B e C
+
+- [Matrice MASTER unica](MASTER_CAPABILITY_MATRIX.csv): 137 raggruppamenti ereditati, uno per ID; non il denominatore finale. 2 proprietà già assegnate, 72 proposte non confermate, 52 conflitti da risolvere, 11 non assegnate. Le prove sono conservate per superficie, non sommate come capacità.
+- [REST](REST_88_CAP_TRACE.csv): 88 operazioni mappate, 86 raggruppamenti provvisori. Dieci osservazioni storiche a perimetro ristretto e [campione REST diretto del catalogo](REST_MARKETS_DIRECT_OBSERVATION.json) separato: nessuna parità aggiuntiva. Le 57 risposte 200 senza proprietà specificate non garantiscono uno schema effettivo.
+- [SDK / MCP](SDK_MCP_INVENTORY_249.tsv): 223 dichiarazioni SDK e 26 record MCP/trasporto, non 249 funzionalità. [17 claim SDK prioritari](SDK_MCP_PRIORITY_DOCUMENT_CLAIMS.tsv), con verifica statica. SDK `ensure_can_trade` può usare un saldo legacy in assenza del saldo della venue e saltare il controllo fuori Polymarket: non equivale a un’autorizzazione e non è `preflight`.
+- [Guide](GENERAL_GUIDE_CLAIMS.csv): 19 pagine, 258 sezioni, 171 con classificazione e 87 ancora da rivedere; le 266 righe includono mappature multiple. I 21 nuovi ID sono proposte da riconciliare, non conteggiati. Due guide con collisione storica sono riconciliate con gli heading ufficiali, non con una copia standalone attribuita erroneamente.
+
+Riprodurre: `python audit/merge_master_capabilities.py --summary` e `python audit/merge_master_capabilities.py`. Il controllo locale ha generato 137 ID distinti e 88/249/266/17 record di provenienza; nessuna promozione semantica o operativa. Resta aperto il conteggio funzionale definitivo.

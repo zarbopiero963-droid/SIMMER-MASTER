@@ -1,0 +1,45 @@
+{
+  "audit_head": "de400edd972e3c498f9e991c3c05e5904718cef1",
+  "caps_promoted": 0,
+  "distinct_cap_ids": 86,
+  "historical_direct_rest_http200_catalog_reads": 5,
+  "historical_direct_rest_samples_separate": 1,
+  "historical_exact_wire_bridge_observations": 10,
+  "methods": {
+    "DELETE": 7,
+    "GET": 52,
+    "PATCH": 3,
+    "POST": 26
+  },
+  "new_provider_calls": 0,
+  "openapi_paths": 82,
+  "openapi_sha256": "ae38aedafd82c48578d210b003bdbb3fc04c2a8b63bdf7716247e03d533bb4c1",
+  "qual_states": {
+    "AUTHENTIC_IDENTITY_PARTIAL": 1,
+    "AUTHENTIC_SIM_ACTIVE_SCOPED": 1,
+    "AUTHENTIC_SIM_THREE_WAY_SCOPED": 1,
+    "EXCLUDED_FINANCIAL_OR_CONTRACT_NOT_PROVEN": 4,
+    "LOCAL_DERIVATION_NOT_EXACT_REST": 1,
+    "LOCAL_DIAGNOSTIC_NO_PROVIDER_POST": 1,
+    "LOCAL_FIXTURE_NOT_PROVIDER": 1,
+    "LOCAL_FIXTURE_ONLY_NO_PROVIDER_MUTATION": 3,
+    "NOT_AUTHORIZED_NOT_RUN": 32,
+    "POLICY_DENIED_NO_PROVIDER_CALL": 3,
+    "PROVIDER_SEMANTICS_NOT_PROVEN": 6,
+    "PUBLIC_SCOPED_OBSERVATION": 7,
+    "SCOPE_OR_AUTHORIZATION_NOT_PROVEN": 14,
+    "SOURCE_SCOPED_READ_AUTHENTIC_NOT_RUN": 13
+  },
+  "relationships": {
+    "EXACT_WIRE": 10,
+    "NO_EXECUTABLE_MAPPING": 61,
+    "SEMANTIC_ONLY": 14,
+    "SUPPORT_CONTEXT": 3
+  },
+  "rows": 88,
+  "schema": {
+    "EMPTY": 57,
+    "NONEMPTY": 30,
+    "NO_JSON_200_SCHEMA": 1
+  }
+}

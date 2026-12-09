@@ -1,0 +1,100 @@
+{
+  "url": "https://github.com/zarbopiero963-droid/SIMMER-MASTER/pull/87#issuecomment-7559572576",
+  "body_receipt": {
+    "status": "SCOPED_REST_SAMPLE",
+    "utc": "2026-12-09T17:14:35.172362+00:00",
+    "pinned_agent_match": true,
+    "identity_reads": 1,
+    "catalog": [
+      {
+        "query": "generic_first",
+        "http": 200,
+        "count": 5,
+        "unique_ids": 5,
+        "empty_reason": null,
+        "total_is_present": true,
+        "paging_flags": {
+          "truncated": true,
+          "capped_at_limit": true
+        },
+        "market_metadata_fields": [
+          "event_id",
+          "outcome_name",
+          "tags"
+        ]
+      },
+      {
+        "query": "generic_next",
+        "http": 200,
+        "count": 5,
+        "unique_ids": 5,
+        "empty_reason": null,
+        "total_is_present": true,
+        "paging_flags": {
+          "truncated": true,
+          "capped_at_limit": true
+        },
+        "market_metadata_fields": [
+          "event_id",
+          "outcome_name",
+          "tags"
+        ],
+        "overlap_with_first": 0
+      },
+      {
+        "query": "sports_tag",
+        "http": 200,
+        "count": 5,
+        "unique_ids": 5,
+        "empty_reason": null,
+        "total_is_present": true,
+        "paging_flags": {
+          "truncated": true,
+          "capped_at_limit": true
+        },
+        "market_metadata_fields": [
+          "event_id",
+          "outcome_name",
+          "tags"
+        ]
+      },
+      {
+        "query": "weather_tag",
+        "http": 200,
+        "count": 5,
+        "unique_ids": 5,
+        "empty_reason": null,
+        "total_is_present": true,
+        "paging_flags": {
+          "truncated": true,
+          "capped_at_limit": true
+        },
+        "market_metadata_fields": [
+          "event_id",
+          "outcome_name",
+          "tags"
+        ]
+      },
+      {
+        "query": "crypto_tag",
+        "http": 200,
+        "count": 5,
+        "unique_ids": 5,
+        "empty_reason": null,
+        "total_is_present": true,
+        "paging_flags": {
+          "truncated": true,
+          "capped_at_limit": true
+        },
+        "market_metadata_fields": [
+          "event_id",
+          "outcome_name",
+          "tags"
+        ]
+      }
+    ],
+    "writes": 0,
+    "native_mcp": "NOT_RUN",
+    "catalog_completeness": "NOT_ESTABLISHED"
+  }
+}
