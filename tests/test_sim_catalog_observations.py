@@ -25,7 +25,7 @@ SERVER = FIXTURE_SERVER.replace("sim_catalog_page_enabled=True", "sim_market_obs
     '    elif target.path == "/api/sdk/markets/good" and not query:\n'
     '        data={"market":{**ROW,"id":"good","external_price_yes":0.55,"_private":"do-not-pass"}}\n'
     '    elif target.path == "/api/sdk/markets/good/history" and query == {"hours":["6"],"interval":["15"]}:\n'
-    '        data={"market_id":"good","interval_minutes":15,"points":[{"timestamp":"2026-01-01T10:00:00Z",'
+    '        data={"market_id":"good","interval_minutes":15,"points":[{"timestamp":"2026-01-01 10:00:00",'
     '"price_yes":0.4,"price_no":0.57}]}\n'
     '    else:\n        raise AssertionError("Unexpected egress")')
 
@@ -68,6 +68,7 @@ class ObservationTest(unittest.TestCase):
                             self.assertEqual((data["price_origin"],data["observation_status"]),
                                              ("provider_external_price_history","observed"))
                             self.assertEqual((data["points"][0]["price_yes"],data["points"][0]["price_no"]),(.4,.57))
+                            self.assertEqual(data["timestamp_basis"], "provider_offset_not_attested")
                             self.assertFalse(history.structuredContent["complete"])
             anyio.run(verify)
             calls=json.loads(trace.read_text())

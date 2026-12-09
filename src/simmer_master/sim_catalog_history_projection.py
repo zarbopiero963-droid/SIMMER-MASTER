@@ -5,10 +5,12 @@ The gateway owns market membership and read authorization.
 """
 from datetime import datetime
 from decimal import Decimal
+import re
 
 MAX_PROVIDER_POINTS = 2200
 MAX_OUTPUT_POINTS = 200
 SOURCE = "provider_external_price_history"
+_NAIVE_WIRE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\Z")
 
 
 def _observed_price(value, *, fail, probability):
@@ -22,7 +24,7 @@ def _observed_price(value, *, fail, probability):
     return projected
 
 
-def project_history(data, *, market_id):
+def project_history(data, *, market_id, allow_offset_unattested=False):
     """Reuse catalogue's wire validators, preserving proven origin and omissions.
 
     Missing fields are schema failures rather than empty observations. Individual
@@ -39,12 +41,19 @@ def project_history(data, *, market_id):
         fail()
     entries = []
     last = None
+    basis = None
     for item in rows(data, "points", max_items=MAX_PROVIDER_POINTS):
         try:
-            stamp = _timestamp(item["timestamp"])
+            stamp = item["timestamp"]
+            if allow_offset_unattested and type(stamp) is str and _NAIVE_WIRE.fullmatch(stamp):
+                incoming_basis = "provider_offset_not_attested"
+            else:
+                stamp = _timestamp(stamp)
+                incoming_basis = "offset_attested"
             instant = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-            if last is not None and instant <= last:
+            if basis is not None and (incoming_basis != basis or instant <= last):
                 fail()
+            basis = incoming_basis
             last = instant
             entries.append({"timestamp": stamp, **{
                 key: _observed_price(item[key], fail=fail, probability=probability)
@@ -57,6 +66,7 @@ def project_history(data, *, market_id):
         "market_id": market_id,
         "interval_minutes": interval,
         "price_origin": SOURCE,
+        "timestamp_basis": basis or "empty",
         "observation_status": status,
         "provider_points_received": len(entries),
         "points": entries[:MAX_OUTPUT_POINTS],

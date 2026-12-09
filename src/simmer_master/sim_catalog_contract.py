@@ -189,6 +189,7 @@ def observation_contract(template):
         _object({**base, "view": {"const": "external_price_history"}, "market_id": market_id,
                  "interval_minutes": interval, "price_origin": {"const": "provider_external_price_history"},
                  "observation_status": {"enum": ["observed", "empty", "output_truncated"]},
+                 "timestamp_basis": {"enum": ["offset_attested", "provider_offset_not_attested", "empty"]},
                  "provider_points_received": {"type": "integer", "minimum": 0, "maximum": 2200},
                  "points": {"type": "array", "maxItems": 200, "items": _object({
                      "timestamp": {"type": "string", "maxLength": 64}, "price_yes": price, "price_no": price})},

@@ -41,4 +41,4 @@ class SimCatalogObservations:
             if detail["id"] != market_id or data.get("venue") not in (None, "sim"):
                 fail("SCOPE_DENIED")
             return {**base, "market": detail}
-        return {**base, **project_history(data, market_id=market_id)}
+        return {**base, **project_history(data, market_id=market_id, allow_offset_unattested=True)}

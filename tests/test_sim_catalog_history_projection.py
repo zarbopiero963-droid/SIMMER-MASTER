@@ -54,6 +54,18 @@ class HistoryProjectionTests(unittest.TestCase):
 
 
 
+    def test_actual_wire_without_offset_is_preserved_and_never_promoted_to_utc(self):
+        points = [point("2026-01-03 00:00:00"), point("2026-01-03 00:01:00")]
+        with self.assertRaises(ProviderError):
+            project_history(payload(points), market_id="known-id")
+        exact = project_history(payload(points), market_id="known-id", allow_offset_unattested=True)
+        self.assertEqual(exact["timestamp_basis"], "provider_offset_not_attested")
+        self.assertEqual([x["timestamp"] for x in exact["points"]], [x["timestamp"] for x in points])
+        for bad in ([points[1], points[0]], [points[0], point("2026-01-03T02:00:00Z")],
+                    [point("2026-02-31 00:00:00")]):
+            with self.assertRaises(ProviderError):
+                project_history(payload(bad), market_id="known-id", allow_offset_unattested=True)
+
     def test_bad_identity_metadata_or_points_are_never_observations(self):
         for bad in [
             {"market_id": "wrong-id"},
