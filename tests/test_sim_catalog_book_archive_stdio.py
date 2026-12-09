@@ -111,6 +111,12 @@ class LocalBookNative(unittest.TestCase):
                 async with connected("local") as client:
                     tools={t.name:t for t in (await client.list_tools()).tools}
                     self.assertTrue(tools[LOCAL].annotations.readOnlyHint)
+                    variants = tools[LOCAL].outputSchema["oneOf"]
+                    self.assertEqual(len(variants), 2)
+                    local, = (v for v in variants if v["properties"]["status"] == {"const": "partial"})
+                    self.assertEqual(local["properties"]["data"]["properties"]["schema_id"],
+                                     {"const": "sim-market-venue-book-local-v1"})
+                    self.assertEqual(sum(v["properties"]["status"] == {"const": "error"} for v in variants), 1)
                     self.assertNotIn(LIVE,tools)
                     self.assertNotIn("sm_sim_order",tools)
                     self.assertTrue((await client.call_tool(LOCAL,{**query,"limit":11})).isError)
