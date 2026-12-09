@@ -13,6 +13,8 @@ on:
       - 'tests/pr07_portfolio_runtime_test.py'
       - 'tests/test_explicit_sim_projection.py'
       - 'tests/test_hrm12_local_grant_quotas.py'
+      - 'src/simmer_master/sim_catalog_*.py'
+      - 'tests/test_sim_catalog_*.py'
       - 'tests/fast/test_pr16_oauth.py'
       - 'tests/hard/test_colab_public_http.py'
       - 'tests/hard/test_sdk_adapter_status.py'
@@ -41,6 +43,13 @@ jobs:
           trap 'rm -rf -- "$tmp"' EXIT
           env -i "PATH=$PATH" "HOME=$tmp" "PYTHONPATH=$PWD/tests" \
             python -m unittest test_hrm12_local_grant_quotas hard.test_r24_private_gateway -v
+      - name: Qualify native STDIO SIM catalogue offline
+        shell: bash
+        run: |
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          env -i "PATH=$PATH" "HOME=$tmp" "PYTHONPATH=$PWD/tests" \
+            python -m unittest test_sim_catalog_scope test_sim_catalog_stdio pr04_catalog_matrix_test pr04_catalog_runtime_test -v
       - name: Qualify the opt-in SDK diagnostic offline
         shell: bash
         run: |

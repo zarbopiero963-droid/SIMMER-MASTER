@@ -444,6 +444,25 @@ class SimmerRestReads:
             raise ProviderError("SCOPE_DENIED", "The requested SIM-only operation requires a SIM-only account.")
         return actual
 
+    def _read_explicit_sim_catalog(self, *, venue: str, query: dict[str, str]) -> dict:
+        # The account-wide flag does not redefine this one metadata-only GET.
+        # Do not extend this exception to any other path, mode or fallback.
+        filters = {"limit", "offset", "status", "q", "tags", "sort",
+                   "max_hours_to_resolution", "tradeable_only"}
+        if (not self.catalog_enabled or type(venue) is not str or venue != "sim"
+                or type(query) is not dict or not {"limit", "offset"} <= query.keys()
+                or not query.keys() <= filters or any(type(value) is not str for value in query.values())):
+            raise ProviderError("SCOPE_DENIED", "Explicit SIM catalogue read required.")
+        agent, identity = self._pin_identity()
+        if type(identity.get("real_trading_enabled")) is not bool:
+            raise ProviderError("SCOPE_DENIED", "The provider trading flag does not match its documented type.")
+        data = _json_object(self._get("/api/sdk/markets", {"venue": "sim", **query}))
+        if "agent_id" in data and data["agent_id"] != agent:
+            raise ProviderError("SCOPE_DENIED", "The provider catalogue identity does not match the configured pin.")
+        if data.get("venue") not in (None, "sim"):
+            raise ProviderError("SCOPE_DENIED", "The provider catalogue did not match the requested SIM scope.")
+        return data
+
     def _read_explicit_sim_projection(self, path: str, *, venue: str) -> tuple[str, dict]:
         """Only authenticated, explicitly SIM-filtered portfolio and positions reads.
 

@@ -1,0 +1,60 @@
+"""Explicit SIM catalogue tool: v3.1 envelope with separately versioned page semantics."""
+from copy import deepcopy
+
+from .sim_catalog_scope import MAX_PAGE, MAX_WINDOW
+
+TOOL_NAME = "sm_sim_catalog_page"
+PROJECTION = "sim-catalog-page-v1"
+
+def _object(props, required=None):
+    return {"type": "object", "additionalProperties": False, "properties": props,
+            "required": list(props) if required is None else list(required)}
+
+
+def contract(template):
+    output = deepcopy(template["outputSchema"])
+    success, = (variant for variant in output["oneOf"]
+                if variant["properties"]["status"] != {"const": "error"})
+    text = {"type": "string", "minLength": 1, "maxLength": 500}
+    optional_text = {**text, "type": ["string", "null"]}
+    optional_flag = {"type": ["boolean", "null"]}
+    market = _object({
+        "id": text, "question": text, "status": text,
+        "current_probability": {"type": "number", "minimum": 0, "maximum": 1},
+        **{key: optional_text for key in ("event_id", "event_name", "event_ref", "outcome_name",
+                                         "resolves_at", "resolved_at", "import_source")},
+        **{key: optional_flag for key in ("sim_tradeable", "has_fresh_venue_price", "outcome")},
+        "tags": {"type": ["array", "null"], "items": text},
+    }, ("id", "question", "status", "current_probability"))
+    meta = _object({
+        "limit": {"type": "integer", "minimum": 1, "maximum": MAX_PAGE},
+        "offset": {"type": "integer", "minimum": 0, "maximum": MAX_WINDOW - 1},
+        "total": {"type": ["integer", "null"], "minimum": 0, "maximum": MAX_WINDOW},
+        "next_offset": {"type": ["integer", "null"], "minimum": 1, "maximum": MAX_WINDOW - 1},
+        "truncated": optional_flag, "capped_at_limit": optional_flag,
+        "status": {"enum": ["more_in_window", "end_of_window", "capped_window", "unknown_window",
+                            "unstable_window"]},
+    })
+    success["properties"].update(
+        status={"const": "partial"}, complete={"const": False},
+        data=_object({
+            "schema_id": {"const": PROJECTION},
+            "markets": {"type": "array", "maxItems": MAX_PAGE, "items": market},
+            "page": meta,
+            "observed_tags": {"type": "array", "uniqueItems": True, "items": text},
+            "empty_reason": {"enum": [None, "filtered_untradeable", "filtered_expired", "no_matches"]},
+            "matched_before_tradeable_filter": {"type": ["integer", "null"], "minimum": 0},
+        }),
+    )
+    inputs = _object({
+        "venue": {"const": "sim"},
+        "limit": meta["properties"]["limit"], "offset": meta["properties"]["offset"],
+        "status": text, "q": {**text, "minLength": 2}, "tags": text,
+        "sort": {"enum": ["volume", "recent", "created"]},
+        "max_hours_to_resolution": {"type": "integer", "minimum": 0, "maximum": 2**63 - 1},
+        "tradeable_only": {"type": "boolean"},
+    }, ("venue",))
+    return {"name": TOOL_NAME,
+            "description": "Read one explicit SIM market catalogue page. Observed tags and events "
+                           "are not a complete taxonomy. Provider window may be capped.",
+            "inputSchema": inputs, "outputSchema": output}
