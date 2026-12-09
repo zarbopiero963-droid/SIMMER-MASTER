@@ -1,6 +1,7 @@
 """Loopback-only MCP Streamable HTTP, JSON response mode, no server-side sessions."""
 import argparse
 from contextlib import asynccontextmanager
+import json
 import os
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -14,7 +15,7 @@ from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 import uvicorn
 
-from .request_context import RateBucket, http_request_id
+from .request_context import RateBucket, admit, http_request_id
 from .oauth import (HEALTH_ONLY, HTTP_EXPLICIT_READ_TOOLS, HTTP_PUBLIC_CATALOG_TOOLS, HTTP_PUBLIC_SKILL_TOOLS,
                     HTTP_READ_TOOLS, LocalGrant, OAuthGrant, SCOPE, bearer)
 from ..catalog import CatalogReads
@@ -27,6 +28,9 @@ HOST = "127.0.0.1"
 PATH = "/mcp"
 WELL_KNOWN = "/.well-known/oauth-protected-resource/mcp"
 MAX_BODY = 65_536
+LOCAL_QUOTA_TOOL = "sm_agent_status"
+LOCAL_QUOTA_SCOPE = frozenset({LOCAL_QUOTA_TOOL})
+LOCAL_QUOTA_PROTOCOL = frozenset({"initialize", "notifications/initialized", "ping", "tools/list"})
 VERSIONS = {b"2025-03-26", b"2025-06-18", b"2025-11-25"}
 
 
@@ -50,13 +54,51 @@ def external_origin(resource):
     return "https://" + url.hostname
 
 
+def _unique_json_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON field")
+        result[key] = value
+    return result
+
+
+def _quota_operation(body):
+    """Reject ambiguous/batch envelopes before exposing them to the MCP layer."""
+    value = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_json_fields)
+    if type(value) is not dict or value.get("jsonrpc") != "2.0" or type(value.get("method")) is not str:
+        raise ValueError("Expected one MCP message")
+    method = value["method"]
+    if method in LOCAL_QUOTA_PROTOCOL:
+        return False
+    if method != "tools/call":
+        raise PermissionError("MCP method outside this profile")
+    params = value.get("params")
+    if type(params) is not dict or params.get("name") != LOCAL_QUOTA_TOOL:
+        raise PermissionError("MCP tool outside this profile")
+    return True
+
+
 def application(*, port: int, grant, reads=None, evidence=None, canonical_https_resource=None,
                 private_limits=(36, 120, 24, 60), direct_loopback_tls=False):
     if type(private_limits) is not tuple or len(private_limits) != 4:
         raise ValueError("Expected bounded listener and grant allowances")
     preauth, authorised = RateBucket(*private_limits[:2]), RateBucket(*private_limits[2:])
-    if type(port) is not int or not 1 <= port <= 65535 or type(grant) not in (LocalGrant, OAuthGrant):
-        raise ValueError("The loopback port and an explicit resource verifier are required")
+    pooled_grants = type(grant) is tuple
+    if pooled_grants:
+        if (len(grant) != 2 or any(type(entry) is not LocalGrant or entry.tools != LOCAL_QUOTA_SCOPE
+                                   for entry in grant) or grant[0].digest == grant[1].digest
+                or canonical_https_resource is not None or direct_loopback_tls is not False):
+            raise ValueError("Two distinct loopback grants with the exact status-only scope are required")
+        local_grants = tuple((entry, RateBucket(2, 1)) for entry in grant)
+        aggregate = RateBucket(3, 1)
+        tool_scope = LOCAL_QUOTA_SCOPE
+    elif type(grant) in (LocalGrant, OAuthGrant):
+        tool_scope = grant.tools
+    else:
+        raise ValueError("An explicit resource verifier is required")
+    if type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError("A valid loopback port is required")
     if type(direct_loopback_tls) is not bool or (direct_loopback_tls and canonical_https_resource is None):
         raise ValueError("Direct TLS is limited to the explicit private OAuth profile")
     scheme = "https" if direct_loopback_tls else "http"
@@ -77,18 +119,18 @@ def application(*, port: int, grant, reads=None, evidence=None, canonical_https_
     if type(reads) is not SimmerRestReads:
         raise ValueError("A scoped SIM read transport is required")
     catalog = None
-    if grant.tools & HTTP_PUBLIC_CATALOG_TOOLS:
+    if tool_scope & HTTP_PUBLIC_CATALOG_TOOLS:
         if type(grant) is not LocalGrant or not reads.catalog_enabled:
             raise ValueError("Public catalog needs an explicit loopback grant and catalog transport")
         catalog = CatalogReads(reads)
     replay = None
-    if grant.tools & HTTP_PUBLIC_SKILL_TOOLS:
+    if tool_scope & HTTP_PUBLIC_SKILL_TOOLS:
         if type(grant) is not LocalGrant or not reads.skills_enabled:
             raise ValueError("Public skill metadata requires an explicit loopback grant and transport")
         replay = ReplayTools(reads)
     manager = StreamableHTTPSessionManager(
         build_server(reads, evidence=evidence, catalog=catalog, replay=replay,
-                     gateway_transport="streamable-http", tool_scope=grant.tools),
+                     gateway_transport="streamable-http", tool_scope=tool_scope),
         json_response=True, stateless=True,
         max_request_body_size=MAX_BODY, security_settings=TransportSecuritySettings(
             allowed_hosts=[host], allowed_origins=[origin]),
@@ -142,7 +184,16 @@ def application(*, port: int, grant, reads=None, evidence=None, canonical_https_
         try:
             auth = get(b"authorization")
             token = bearer(auth[0]) if len(auth) == 1 else None
-            status = await grant.verify(token) if token is not None else 401
+            matched = None
+            if pooled_grants:
+                if token is not None:
+                    # Check both fixed grants, irrespective of configuration order.
+                    for verifier, bucket in local_grants:
+                        if await verifier.verify(token) == 200:
+                            matched = bucket
+                status = 200 if matched is not None else 401
+            else:
+                status = await grant.verify(token) if token is not None else 401
             shared = {"Cache-Control": "no-store"}
             if status != 200:
                 challenge = 'Bearer realm="simmer-master"'
@@ -178,6 +229,18 @@ def application(*, port: int, grant, reads=None, evidence=None, canonical_https_
             if deadline.cancel_called:
                 await Response(status_code=408, headers=shared)(scope, receive, send)
                 return
+            if matched is not None:
+                try:
+                    charge = _quota_operation(body)
+                except (ValueError, RecursionError):
+                    await Response(status_code=400, headers=shared)(scope, receive, send)
+                    return
+                except PermissionError:
+                    await Response(status_code=403, headers=shared)(scope, receive, send)
+                    return
+                if charge and (retry := admit(matched, aggregate)) is not None:
+                    await Response(status_code=429, headers={**shared, "Retry-After": str(retry)})(scope, receive, send)
+                    return
             delivered = False
 
             async def replay_body():
