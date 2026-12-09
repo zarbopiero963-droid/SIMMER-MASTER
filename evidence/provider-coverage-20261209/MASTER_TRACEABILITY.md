@@ -26,3 +26,11 @@ Guide, REST e SDK/MCP producono collegamenti al medesimo ID semantico; i collaud
 - [Guide](GENERAL_GUIDE_CLAIMS.csv): 19 pagine, 258 sezioni, 171 con classificazione e 87 ancora da rivedere; le 266 righe includono mappature multiple. I 21 nuovi ID sono proposte da riconciliare, non conteggiati. Due guide con collisione storica sono riconciliate con gli heading ufficiali, non con una copia standalone attribuita erroneamente.
 
 Riprodurre: `python audit/merge_master_capabilities.py --summary` e `python audit/merge_master_capabilities.py`. Il controllo locale ha generato 137 ID distinti e 88/249/266/17 record di provenienza; nessuna promozione semantica o operativa. Resta aperto il conteggio funzionale definitivo.
+
+### Seconda convergenza: sezioni e proprietà
+
+Le [87 sezioni in attesa](GENERAL_GUIDE_REVIEW_87_DELTA.csv) del campione precedente sono ora classificate (88 righe, una sezione con due funzioni); [sette ulteriori guide](GENERAL_GUIDE_ADDITIONAL_PAGES.csv) portano il perimetro a 26 pagine / 311 righe. Changelog selettivo, non esaustivo. Rimangono da validare le distinzioni semantiche e gli ulteriori claim SDK, non il campione appena sostituito. Le 24 proposte di ID nelle guide e le 7 nel [riesame SDK](SDK_SEMANTIC_SPLIT_REVIEW.csv) potrebbero sovrapporsi e non sono sommate o promosse.
+
+[52 conflitti di responsabilità risolti](MASTER_OWNER_DECISIONS.csv); 11 gruppi prima senza scheda instradati. Il [registro per tutte le 26 schede](MASTER_CARD_ASSIGNMENTS.md) mostra 65 assegnazioni di governo e 72 proprietari unici ancora proposti per i 137 gruppi ereditati. Nessun gruppo di questa matrice è privo di assegnazione o candidato univoco. Questo non chiude nessuna scheda, non risolve automaticamente gli accorpamenti semantici e non dimostra l’assenza di lacune per l’intero ecosistema. Verifica meccanica locale riprodotta, 7/24 HARD REAL invariati.
+
+Il riepilogo storico resta sopra per tracciabilità; il riferimento operativo è la matrice più recente e non la somma di conteggi di righe.

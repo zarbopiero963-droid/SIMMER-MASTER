@@ -30,7 +30,27 @@ def merge(root, artifact_dir):
     rest = index(read(artifact_dir/'REST_88_CAP_TRACE.csv'), 'inventory_id')
     sdk_mcp = index(read(artifact_dir/'SDK_MCP_INVENTORY_249.tsv', '\t'), 'inventory_id')
     sdk_claims = index(read(artifact_dir/'SDK_MCP_PRIORITY_DOCUMENT_CLAIMS.tsv', '\t'), 'claim_id')
-    guides = index(read(artifact_dir/'GENERAL_GUIDE_CLAIMS.csv'), 'claim_id')
+    original_guides = index(read(artifact_dir/'GENERAL_GUIDE_CLAIMS.csv'), 'claim_id')
+    reviewed_guides = index(read(artifact_dir/'GENERAL_GUIDE_REVIEW_87_DELTA.csv'), 'claim_id')
+    additional_guides = index(read(artifact_dir/'GENERAL_GUIDE_ADDITIONAL_PAGES.csv'), 'claim_id')
+    replaced = {r['supersedes_claim_id'] for r in reviewed_guides.values()}
+    pending = {key for key, r in original_guides.items() if r['disposition']=='REVIEW_REQUIRED'}
+    if replaced != pending:
+        raise ValueError('guide revisions do not cover the exact pending baseline')
+    for row in reviewed_guides.values():
+        previous = original_guides[row['supersedes_claim_id']]
+        if any(row[k]!=previous[k] for k in ('source_index_page','source_line','source_section')):
+            raise ValueError('guide revision changes source anchor')
+        if row['disposition']=='REVIEW_REQUIRED':
+            raise ValueError('reviewed claim is still marked unresolved')
+    original_pages = {r['source_index_page'] for r in original_guides.values()}
+    if original_pages & {r['source_index_page'] for r in additional_guides.values()}:
+        raise ValueError('additional guide record belongs to an existing page')
+    if set(reviewed_guides)&set(additional_guides) or set(original_guides)&(set(reviewed_guides)|set(additional_guides)):
+        raise ValueError('claim duplication across overlays')
+    guides = {k:r for k,r in original_guides.items() if k not in replaced}
+    guides.update(reviewed_guides)
+    guides.update(additional_guides)
     seeds = index(read(artifact_dir/'MASTER_CARDS_SEED.csv'), 'feature_id')
     if set(rest).intersection(sdk_mcp):
         raise ValueError('REST, SDK and MCP inventories share a raw ID')
@@ -78,7 +98,8 @@ def merge(root, artifact_dir):
                     'proposed_owner_cards':joined(suggest),'owner_status':triage,
                     'semantic_state':'LEGACY_GROUP_REQUIRES_REVIEW','code_and_certification':'SEE_INDIVIDUAL_SURFACE_EVIDENCE'})
     summary={'provisional_registry_rows':len(out),'rest_evidence_rows':len(rest),'sdk_mcp_evidence_rows':len(sdk_mcp),
-             'guide_claim_rows':len(guides),'sdk_priority_claim_rows':len(sdk_claims),
+             'guide_claim_rows':len(guides),'guide_pages':len({r['source_index_page'] for r in guides.values()}),
+             'resolved_baseline_guide_positions':len(replaced),'sdk_priority_claim_rows':len(sdk_claims),
              'new_provisional_ids_not_counted':len(proposed),'guide_dispositions':dict(Counter(r['disposition'] for r in guides.values())),
              'owner_states':dict(Counter(r['owner_status'] for r in out)),'ecosystem_unique_feature_total':None}
     return out,summary

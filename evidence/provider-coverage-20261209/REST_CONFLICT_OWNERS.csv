@@ -1,0 +1,37 @@
+id,owner_card,rationale,confidence,contributor_cards
+CAP-GET-CONTEXT-MARKET-ID,PR-05,Primary market context semantics and provider contract; pricing subprojection is a contributor. Effectful GET concerns keep path gated.,MEDIUM,PR-06;PR-12;PR-21
+CAP-GET-FAST-MARKETS,PR-05,Fast-resolving discovery is catalogue selection; quoted prices and parity are contributors.,HIGH,PR-06;PR-18
+CAP-GET-MARKETS-CHECK,PR-05,Market identity and importability pre-check is catalogue; does not authorize an import.,HIGH,PR-18
+CAP-GET-MARKETS-IMPORTABLE,PR-05,"Discovery of importable markets, a read not the same as import.",HIGH,PR-18
+CAP-GET-MARKETS-MARKET-ID,PR-05,Canonical single-market lookup remains catalogue; quote/history semantics separately owned.,HIGH,PR-06;PR-18
+CAP-POST-MARKETS-IMPORT,PR-05,Catalogue import admission belongs with identifiers and coverage. Provider write stays excluded.,HIGH,PR-18;PR-21
+CAP-POST-MARKETS-IMPORT-KALSHI,PR-05,"Catalogue admission for Kalshi, not Kalshi order submission; no authorized write.",HIGH,PR-18;PR-21
+CAP-GET-MARKETS-MARKET-ID-HISTORY,PR-06,Time-indexed historical price contract belongs to market prices and liquidity; SDK parity separate.,HIGH,PR-18
+CAP-MARKET-HOLDERS,PR-06,"Market-holder concentration is market-data evidence, not the owner's wallet; provider provenance and limits remain separate.",MEDIUM,PR-05;PR-18
+CAP-AGENT-WALLET-REGISTER,PR-07,Dedicated wallet registration/custody semantics; documentary restriction and deny policy unchanged.,HIGH,PR-04;PR-17;PR-18;PR-21
+CAP-CONFIRMED-WRITE-RECEIPT,PR-07,"Pinned semantic label is Wallet Broadcast Tx. Wallet team accountable for exclusion and exact provenance; no general receipt equivalence, no broadcast.",MEDIUM,PR-18;PR-21;PR-22
+CAP-DEPOSIT-WALLET-REQUEST,PR-07,"Deposit-wallet activation belongs to wallet custody classification, no activation.",HIGH,PR-18;PR-21
+CAP-DEPOSIT-WALLET-WRAP-REQUEST,PR-07,"Wallet collateral wrapping is custody flow, not an ordinary order or read; remains disabled.",HIGH,PR-18;PR-21
+CAP-WALLET-APPROVAL-RECEIPT,PR-07,"Underlying approval concerns wallet permissions, not execution authority; no signatures or provider receipts inferred.",HIGH,PR-04;PR-18;PR-21
+CAP-WALLET-CREDENTIALS-REFRESH,PR-07,Wallet-specific credential derivation/refresh is custody path; no secret access or refresh authorized.,HIGH,PR-04;PR-18;PR-21
+CAP-WALLET-IMPORT,PR-07,"External wallet custody/import semantics, not market import; no secret or wallet action authorized.",HIGH,PR-18;PR-21
+CAP-WALLET-LINK,PR-07,Wallet link ownership and access boundaries; no link or credential mutation.,HIGH,PR-04;PR-18;PR-21
+CAP-WALLET-PNL,PR-07,"Dedicated wallet P&L is portfolio/custody accounting, not an alias for SIM aggregate portfolio.",HIGH,PR-08;PR-18
+CAP-WALLET-PROFILE-CONFIG,PR-07,"OWS wallet profile/configuration remains a separate custody surface, not a local fallback.",HIGH,PR-04;PR-18;PR-21
+CAP-GET-OUTCOMES,PR-08,Settled positions/outcomes projection belongs to exposure; research metrics and SDK parity are consumers.,HIGH,PR-10;PR-16;PR-18
+CAP-DELETE-MARKETS-MARKET-ID-ORDERS,PR-09,Single-market cancellation distinct from global scope; no external cancellation.,HIGH,PR-18;PR-21
+CAP-DELETE-ORDERS,PR-09,Global cancellation is order-management semantics; not enabled by single cancellation or scope classification.,HIGH,PR-18;PR-21
+CAP-GET-ORDERS-OPEN,PR-09,Open orders describe order lifecycle; exposure and parity are consumers independently.,HIGH,PR-08;PR-18
+CAP-GET-TRADES,PR-09,Executed trade records follow order lifecycle; balance/position aggregation is downstream.,MEDIUM,PR-07;PR-08;PR-18
+CAP-KALSHI-ORDER-PREVIEW,PR-09,"Order quote preview, separate from settlement or actual Kalshi submission.",HIGH,PR-06;PR-18;PR-21
+CAP-KALSHI-ORDER-RECEIPT,PR-09,"Kalshi submit semantics are order execution. Wallet, entitlement, parity and SIM/LIVE isolation remain contributors and never authority.",HIGH,PR-07;PR-17;PR-18;PR-21
+CAP-SIM-ORDER,PR-09,Canonical trade belongs to execution; pre-flight only gates readiness. No native writes authorized here.,HIGH,PR-14;PR-21
+CAP-REDEMPTION-CONFIRMED-RECEIPT,PR-10,Deposit-wallet redemption submission and receipt require settlement ownership; never claim confirmation from a preview or request.,HIGH,PR-07;PR-18;PR-21
+CAP-REDEMPTION-PREPARE,PR-10,Redemption prepare versus actual settlement; no external redemption or signing.,HIGH,PR-07;PR-18;PR-21
+CAP-REDEMPTION-REQUEST,PR-10,"Redeem is settlement/close path, distinct from normal sell orders; no provider action.",HIGH,PR-07;PR-18;PR-21
+CAP-DELETE-POSITIONS-MARKET-ID-MONITOR,PR-12,"Deleting a risk monitor is risk lifecycle, not cancellation of an order; no effects authorized.",HIGH,PR-18;PR-21
+CAP-GET-POSITIONS-MONITORS,PR-12,Configured risk monitors are distinct from position balances or open orders.,HIGH,PR-08;PR-18
+CAP-PATCH-USER-SETTINGS,PR-12,Provider user settings include limits/risk overrides; ownership does not permit changes or enablement.,MEDIUM,PR-04;PR-18;PR-21
+CAP-POST-POSITIONS-MARKET-ID-MONITOR,PR-12,Creating a threshold monitor belongs to risk lifecycle; distinguish alert configuration from execution.,HIGH,PR-15;PR-18;PR-21
+CAP-POST-SETTINGS,PR-12,"The documented legacy update route controls SDK/risk settings, not redemption; keep all real-mode settings uninvokable.",MEDIUM,PR-04;PR-17;PR-21
+CAP-LEADERBOARDS,PR-17,Keep bundled ranking parent as noncounting support; advanced ranking owns child proposals; no new count or certification from this overlay.,HIGH,PR-05;PR-18
