@@ -15,6 +15,8 @@ from mcp.server import Server
 from .mcp.registry import Registry, canonical, pack
 from .mcp.resources import register as register_resources
 from .mcp.stdio import enabled, serve
+from .mcp import sdk_adapter_status
+from .adapters.sdk_read import GuardedSdkRouteReads
 from .catalog import CATALOG_DISPATCH, CatalogReads
 from .rest_reads import ProviderError, SimmerRestReads
 from .storage.journal import Journal, OP
@@ -117,7 +119,8 @@ def local_status(journal, operation_id):
 
 def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders=None, sim_fixture=False,
                  portfolio=None, sim_close=None, score_preview=None, fixture_orders=None, risk=None, events=None, agents=None, replay=None,
-                 gateway_transport="stdio", automation=None, score_catalog=None, tool_scope=None):
+                 gateway_transport="stdio", automation=None, score_catalog=None, tool_scope=None,
+                 sdk_status_enabled=False):
     authentic = isinstance(reads, SimmerRestReads) and not reads.fixture_mode
     if authentic and evidence is None:
         raise ValueError("Authentic reads require a locally resolvable evidence store")
@@ -127,6 +130,21 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
     catalog_names = set(CATALOG_DISPATCH)
     raw = pack("pr02")
     dispatch = dict(DISPATCH)
+    if type(sdk_status_enabled) is not bool:
+        raise ValueError("Invalid trusted diagnostic configuration")
+    if sdk_status_enabled and gateway_transport != "stdio":
+        raise ValueError("SDK adapter status is local STDIO only")
+    if sdk_status_enabled:
+        # Project-only diagnostic; it must not be added to the provider
+        # dispatch set or gain network annotations/evidence.
+        baseline = next(spec for spec in raw if spec["name"] == "sm_get_health")
+        states = baseline["outputSchema"]["oneOf"]
+        error_schema, = (v for v in states
+                         if v.get("properties", {}).get("status") == {"const": "error"})
+        raw.append(sdk_adapter_status.contract(error_schema))
+        dispatch[sdk_adapter_status.TOOL_NAME] = "local_sdk_adapter_status"
+    local_sdk_initialized = (sdk_status_enabled and type(reads) is SimmerRestReads
+                             and type(reads._sdk_reads) is GuardedSdkRouteReads)
     if catalog is not None:
         if not isinstance(catalog, CatalogReads) or catalog.client is not reads:
             raise ValueError("Catalog must use the same scoped read transport")
@@ -269,6 +287,8 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
             result = error("POLICY_DENIED")
         elif not registry.accepts(name, "inputSchema", arguments):
             result = error("VALIDATION_ERROR")
+        elif name == sdk_adapter_status.TOOL_NAME:
+            result = sdk_adapter_status.projection(request_id, initialized=local_sdk_initialized)
         elif name in ORDER_DISPATCH:
             try:
                 fn = (lambda: batch_preview(journal,**arguments)) if name=="sm_sim_batch" else (
@@ -422,6 +442,8 @@ def main():
     parser.add_argument("--sim-fleet-fixture-dir", type=Path)
     parser.add_argument("--replay-dir", type=Path)
     parser.add_argument("--offline-status-dir", type=Path)
+    parser.add_argument("--sdk-adapter-status", action="store_true",
+                        help="Expose the opt-in local SDK adapter diagnostic over STDIO only.")
     args = parser.parse_args()
     try:
         require_sim_process(os.environ)
@@ -492,7 +514,8 @@ def main():
                                   agents=AgentViews(fleet_file) if agents_enabled else None,
                                   replay=ReplayTools(reads,args.replay_dir) if replay_enabled else None,
                                   score_preview=score_preview,fixture_orders=order_book,
-                                  automation=ReplayWorker(args.offline_status_dir) if args.offline_status_dir else None))
+                                  automation=ReplayWorker(args.offline_status_dir) if args.offline_status_dir else None,
+                                  sdk_status_enabled=args.sdk_adapter_status))
     finally:
         close = getattr(reads, "close", None)
         if close:
