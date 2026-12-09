@@ -55,6 +55,11 @@ class TestVenueStdio(unittest.TestCase):
                             self.assertEqual(out["data"]["source"],"polymarket_clob_public_book")
                             self.assertEqual([x["outcome"] for x in out["data"]["books"]],["YES","NO"])
                             self.assertNotIn("666101",str(out))
+                            model=await client.call_tool(t.name,{**q,"hypothetical":{
+                                "outcome":"YES","book_side":"asks","stake_unit":"shares","stake":"2"}})
+                            self.assertFalse(model.isError,model.structuredContent)
+                            Draft202012Validator(t.outputSchema).validate(model.structuredContent)
+                            self.assertEqual(model.structuredContent["data"]["hypothetical"]["status"],"MODELLED_PARTIAL")
                     base=StdioServerParameters(command=sys.executable,args=["-m","simmer_master.mcp_stdio",
                         "--build-sha","a"*40,"--evidence-dir",str(Path(work)/"ev")],env=ENV)
                     async with stdio_client(base) as channels:

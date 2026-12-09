@@ -1,5 +1,6 @@
 """Fresh explicit SIM admission followed by fixed public Polymarket book read."""
 from .catalog import fail, ident
+from .sim_catalog_book_math import _number, project_book
 from .rest_reads import ProviderError, SimmerRestReads, _json_object
 from .sim_catalog_polymarket_book import BookObservationError, read_binary_books
 from .sim_catalog_scope import SimCatalogScope, _row
@@ -10,10 +11,20 @@ class SimVenueBook:
         self._scope = SimCatalogScope(client)
         self._client = client
 
-    def observe(self, *, venue, market_id):
+    def observe(self, *, venue, market_id, hypothetical=None):
         if type(venue) is not str or venue != "sim":
             fail("SCOPE_DENIED")
         market_id = ident(market_id)
+        if hypothetical is not None:
+            if (type(hypothetical) is not dict or set(hypothetical) != {"outcome", "book_side", "stake_unit", "stake"}
+                    or hypothetical["outcome"] not in ("YES", "NO") or hypothetical["book_side"] not in ("bids", "asks")
+                    or hypothetical["stake_unit"] not in ("shares", "claim_notional")):
+                fail("VALIDATION_ERROR")
+            try:
+                if _number(hypothetical["stake"]) <= 0:
+                    fail("VALIDATION_ERROR")
+            except ValueError:
+                fail("VALIDATION_ERROR")
         admission = self._scope.page(venue=venue, limit=1, ids=[market_id], tradeable_only=False)
         if [row["id"] for row in admission["markets"]] != [market_id]:
             fail("SCOPE_DENIED")
@@ -40,6 +51,18 @@ class SimVenueBook:
             code = {"RATE_LIMITED": "RATE_LIMITED", "READ_TIMEOUT": "TIMEOUT",
                     "READ_UNAVAILABLE": "UPSTREAM_UNAVAILABLE"}.get(str(exc), "BLOCKED_PROVIDER_CONTRACT")
             raise ProviderError(code, "Public venue book observation was not verified.") from None
-        return {"catalogue_scope": "explicit_sim_id", "market_id": market_id,
-                "catalogued_import_source": "polymarket",
-                **result}
+        response = {"catalogue_scope": "explicit_sim_id", "market_id": market_id,
+                    "catalogued_import_source": "polymarket", **result}
+        if hypothetical is not None:
+            outcome = hypothetical["outcome"]
+            book, = (item for item in result["books"] if item["outcome"] == outcome)
+            side = hypothetical["book_side"]
+            response["hypothetical"] = project_book(
+                venue="polymarket", market_id=market_id, outcome_id=outcome, book_side=side,
+                price_unit=book["price_unit"], size_unit=book["size_unit"],
+                notional_unit="claim_notional_unit", levels=book[side],
+                observed_at_ms=book["timestamp_unix_ms"], as_of_ms=result["acquisition_utc_unix_ms"],
+                max_age_ms=15_000, source_attested=True,
+                stake_unit="shares" if hypothetical["stake_unit"] == "shares" else "notional",
+                stake=hypothetical["stake"])
+        return response

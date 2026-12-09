@@ -24,6 +24,19 @@ def contract(template):
             "spread_exact": {"oneOf": [exact, {"type": "null"}]},
             "spread_kind": {"enum": ["derived_same_token_same_response", "unavailable"]},
         })
+    rational = _object({"numerator": {"type": "string", "pattern": "^[0-9]{1,128}$"},
+                        "denominator": {"type": "string", "pattern": "^[1-9][0-9]{0,127}$"}})
+    optional_exact = {"oneOf": [rational, {"type": "null"}]}
+    model = _object({
+        "venue": {"const": "polymarket"}, "market_id": market_id, "outcome_id": {"enum": ["YES", "NO"]},
+        "book_side": {"enum": ["bids", "asks"]}, "notional_unit": {"const": "claim_notional_unit"},
+        "stake_unit": {"enum": ["shares", "notional"]}, "requested_stake": rational,
+        "observation_age_ms": {"type": "integer", "minimum": 0}, "hypothetical_only": {"const": True},
+        "status": {"enum": ["MODELLED_FULL", "MODELLED_PARTIAL", "EMPTY_BOOK", "STALE", "UNATTESTED"]},
+        "levels_used": {"type": "integer", "minimum": 0, "maximum": 500},
+        **{k: optional_exact for k in ("modelled_shares", "modelled_notional", "unfilled_stake",
+           "reference_price", "weighted_price", "adverse_price_difference")},
+    })
     success["properties"]["data"] = _object({
         "schema_id": {"const": PROJECTION}, "catalogue_scope": {"const": "explicit_sim_id"},
         "market_id": market_id, "catalogued_import_source": {"const": "polymarket"},
@@ -32,12 +45,16 @@ def contract(template):
         "market_condition_id": {"type": "string", "pattern": "^0x[0-9a-f]{64}$", "maxLength": 66},
         "books": {"type": "array", "minItems": 2, "maxItems": 2,
                   "prefixItems": [book("YES"), book("NO")], "items": False},
-    })
+        "hypothetical": model,
+    }, ("schema_id", "catalogue_scope", "market_id", "catalogued_import_source", "source",
+        "acquisition_utc_unix_ms", "snapshot_simultaneous_attested", "market_condition_id", "books"))
     return {
         "name": TOOL_NAME,
         "description": "Observe separate public Polymarket YES and NO books for a freshly SIM-admitted "
                        "Polymarket-imported market. Visible levels only, not a simultaneous snapshot, "
-                       "execution, fee, or indication of available funds.",
-        "inputSchema": _object({"venue": {"const": "sim"}, "market_id": market_id}),
+                       "execution, fee, or indication of available funds. Optional stake is hypothetical only.",
+        "inputSchema": _object({"venue": {"const": "sim"}, "market_id": market_id, "hypothetical": _object({
+            "outcome": {"enum": ["YES", "NO"]}, "book_side": {"enum": ["bids", "asks"]},
+            "stake_unit": {"enum": ["shares", "claim_notional"]}, "stake": decimal})}, ("venue", "market_id")),
         "outputSchema": output,
     }

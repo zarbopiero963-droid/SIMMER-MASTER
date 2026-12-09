@@ -88,6 +88,26 @@ class VenueBookTests(unittest.TestCase):
             self.assertEqual(adapter.call_count,1)
         self.assertEqual(len(calls),3)
 
+    def test_hypothetical_stake_uses_pinned_outcome_side_and_exact_levels(self):
+        scope,calls=fixture()
+        public_result=RESULT | {"books":[
+            BOOK | {"outcome":"YES","asks":[{"price":"0.4","shares":"1"},{"price":"0.5","shares":"1"}]},
+            BOOK | {"outcome":"NO"}]}
+        args={"venue":"sim","market_id":"known","hypothetical":{
+            "outcome":"YES","book_side":"asks","stake_unit":"shares","stake":"3"}}
+        with patch("simmer_master.sim_catalog_venue_book.read_binary_books",return_value=public_result):
+            value=scope.observe(**args)["hypothetical"]
+        self.assertEqual(value["status"],"MODELLED_PARTIAL")
+        self.assertEqual(value["weighted_price"],{"numerator":"9","denominator":"20"})
+        self.assertEqual(value["adverse_price_difference"],{"numerator":"1","denominator":"20"})
+        self.assertEqual(value["unfilled_stake"],{"numerator":"1","denominator":"1"})
+        self.assertTrue(value["hypothetical_only"])
+        calls.clear()
+        for bad in ({"stake":"0"}, {"stake_unit":"eur"}, {"outcome":"unknown"}, {"stake":"1e2"}):
+            with self.assertRaises(ProviderError):
+                scope.observe(**{**args,"hypothetical":{**args["hypothetical"],**bad}})
+        self.assertEqual(calls,[])
+
     def test_contract_accepts_exact_labeled_pair_and_rejects_extras(self):
         spec=contract(TEMPLATE)
         inp=spec["inputSchema"]
