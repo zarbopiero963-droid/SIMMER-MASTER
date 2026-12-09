@@ -1,0 +1,114 @@
+{
+  "first_book_observation_not_qualified": {
+    "status": "NATIVE_BOOK_NOT_QUALIFIED",
+    "code": "BLOCKED_PROVIDER_CONTRACT",
+    "public_reads": [
+      {
+        "role": "token_condition",
+        "http": 200
+      },
+      {
+        "role": "condition_outcomes",
+        "http": 200
+      },
+      {
+        "role": "book_yes",
+        "http": 200
+      },
+      {
+        "role": "book_no",
+        "http": 200
+      }
+    ]
+  },
+  "native_book_hypothetical_math": {
+    "status": "PASS_AUTHENTIC_BOOK_HYPOTHETICAL_MATH",
+    "hypothetical_status": "MODELLED_FULL",
+    "stake_unit": "shares",
+    "requested_stake": 1000,
+    "levels_used": 21,
+    "exact_independent_recalculation": true,
+    "utc": "2026-12-09T18:51:55.130862+00:00",
+    "exact_candidate": "37a70b9d34ae15728c25b29a2e54eb235b3fe9c0",
+    "tree": "b938fce4846cdbeb13dd21ae42978036caa53344",
+    "provider_reads": [
+      {
+        "role": "identity",
+        "http": 200
+      },
+      {
+        "role": "admission",
+        "http": 200
+      },
+      {
+        "role": "detail",
+        "http": 200
+      },
+      {
+        "role": "token_condition",
+        "http": 200
+      },
+      {
+        "role": "condition_outcomes",
+        "http": 200
+      },
+      {
+        "role": "book_yes",
+        "http": 200
+      },
+      {
+        "role": "book_no",
+        "http": 200
+      }
+    ],
+    "negative_calls": 3,
+    "negative_dispatches": 0,
+    "book_results": [
+      {
+        "outcome": "YES",
+        "bids": 7,
+        "asks": 38,
+        "age_ms": 4338,
+        "spread_recomputed": true
+      },
+      {
+        "outcome": "NO",
+        "bids": 38,
+        "asks": 7,
+        "age_ms": 4338,
+        "spread_recomputed": true
+      }
+    ],
+    "same_condition_and_labeled_token_match": true,
+    "private_credentials_forwarded": false,
+    "snapshot_simultaneity": false,
+    "provider_writes": 0,
+    "execution_attested": false
+  },
+  "local_export_import": {
+    "status": "PASS_PRIVATE_EXPORT_IMPORT_AUTHENTIC_ARCHIVE",
+    "exact_candidate": "1aa74e42e5b9416a9abbfb5a1e455907189391cb",
+    "tree": "7bdbd6c8e76cdb3a166f44f4fd81dabeb1b71fc9",
+    "counts": {
+      "batches": 2,
+      "points": 7,
+      "receipt_points": 14
+    },
+    "reopened_replica_matches_original_rows": true,
+    "includes_raw_timestamp_and_receipt_lineage": true,
+    "full_blob_readback_sha256": "ff65a89dcd40992045ca5677c3db5cd508fa8752a9932d2083415ddef716f58f",
+    "snapshot_bytes": 20480,
+    "bad_sha_rejected": true,
+    "repeat_appended": {
+      "lineage_links": 0,
+      "points": 0,
+      "receipts": 0
+    },
+    "replica_mode": "0600",
+    "sqlite_integrity_ok": true,
+    "provider_calls": 0,
+    "provider_writes": 0,
+    "cross_host_attested": false,
+    "provider_signature_verified": false
+  }
+}
