@@ -1,0 +1,39 @@
+{
+  "unique_closed_gate_count": 1,
+  "total": 24,
+  "certifications": [
+    {
+      "id": "HRM-09",
+      "state": "PASS",
+      "scope": "Authenticated identity READ only through native STDIO on Agent37",
+      "candidate_sha": "699041678ce92a4343677360342cf508379c3fe6",
+      "tested_tree": "42350723cab490c0ef12902cdfa21625194c5d6d",
+      "utc_registered": "2026-12-09T15:45:22.077Z",
+      "procedure": "Initialize native MCP, call sm_agent_status, correlate one allowlisted GET via exact gateway private receipt and monotonic interval; validate output schema and pin.",
+      "expected": "Authenticated intended identity via MCP reaches a single authorized Simmer READ without mutations",
+      "actual": "Identity pin match, valid partial identity projection, upstream HTTP 200",
+      "mcp_calls": 1,
+      "provider_get_calls": 1,
+      "mutation_calls": 0,
+      "redacted_receipt": "HRM09_CORRELATION.json",
+      "receipt_git_blob": "2edc4773b0e56fbc504a801e1e7250b9bf60615b",
+      "receipt_sha256": "3bdce57b4f75b2da7c1d9a6f8eefad8d1c8bb55d9bbd12f8ab70c89b7cdad246",
+      "independent_review": {
+        "decision": "APPROVED_LIMITED",
+        "scope": "Same exact native STDIO read; reviewer recomputed receipt SHA and checked correlation, pin and native contract.",
+        "excludes": [
+          "HRM04",
+          "HRM05",
+          "HRM08 remote client",
+          "HRM10",
+          "HRM11",
+          "HRM24",
+          "other SHA",
+          "production"
+        ]
+      },
+      "CI": "48322813439 prior exact f2d3b38 offline qualification only",
+      "plan_limitation": "Free attested for identity READ; no commercial denial from this proof"
+    }
+  ]
+}

@@ -15,3 +15,7 @@ Candidato realmente eseguito: `699041678ce92a4343677360342cf508379c3fe6`. La chi
 Fonti: [limiti](https://docs.simmer.markets/api/overview#rate-limits), [Reactor](https://docs.simmer.markets/pro/reactor), [Autoresearch](https://docs.simmer.markets/pro/autoresearch), [SDK](https://pypi.org/project/simmer-sdk/0.27.3/), [FAQ](https://docs.simmer.markets/faq#tiers-and-limits), [batch](https://docs.simmer.markets/api-reference/batch-trades). Nessun diniego commerciale osservato: il blocco del progetto non è un paywall. Nessun fallback x402. Il kill switch generale interrompe anche SIM e non è stato toccato.
 
 [Prove redatte](AGENT37_MCP_READS_20261209.json), [137 contratti](MCP_137_QUALIFICATION.csv), [24 gate](HARD_REAL_24_QUALIFICATION.csv). **86** nomi nell'unione opt-in, **85** nei profili precedenti, **51** da valutare. Le **88** operazioni e **505** voci sono inventario, non certificazione operativa. Revisione indipendente delle nuove prove ancora aperta.
+
+## Certificazione individuale
+
+**HRM-09 PASS**, limitato a una lettura d’identità autorizzata con MCP STDIO sul candidato esatto descritto nella [ricevuta correlata](HRM09_CORRELATION.json) e nel [registro delle decisioni](HARD_REAL_CERTIFICATION_REGISTER.json). Non certifica portafoglio, posizioni, SIM dispositiva, client esterni o parità SDK. Restano 23 gate non chiusi.
