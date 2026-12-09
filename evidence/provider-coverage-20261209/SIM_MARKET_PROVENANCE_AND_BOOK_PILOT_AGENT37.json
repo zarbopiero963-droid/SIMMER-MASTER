@@ -1,0 +1,111 @@
+{
+  "native_market_provenance": {
+    "status": "PASS_AUTHENTIC_NATIVE_SCOPED_MARKET_OBSERVATIONS",
+    "utc": "2026-12-09T18:40:58.320498+00:00",
+    "exact_candidate": "d5b6f520808c16577259ee84adeadefc92f7abcc",
+    "tree": "33de8e54ae05821cbdb219273914692bde6d13ca",
+    "mcp": "1.29.0",
+    "protocol": "2025-11-25",
+    "scope": "Same pinned Free identity; explicit SIM catalogue admission before fixed metadata or external history GET; native MCP Python STDIO.",
+    "identity_get": 2,
+    "admission_get": 2,
+    "detail_get": 1,
+    "history_get": 1,
+    "negative_gateway_denials": 4,
+    "negative_provider_dispatches": 0,
+    "provider_writes": 0,
+    "results": [
+      {
+        "view": "detail",
+        "known_fields": [
+          "current_probability",
+          "event_id",
+          "event_name",
+          "event_ref",
+          "external_price_yes",
+          "id",
+          "import_source",
+          "outcome",
+          "outcome_name",
+          "question",
+          "resolves_at",
+          "status",
+          "tags",
+          "volume_24h"
+        ],
+        "wire_values_match": true
+      },
+      {
+        "view": "external_price_history",
+        "status": "observed",
+        "provider_points": 7,
+        "timestamp_basis": "provider_offset_not_attested",
+        "returned_points": 7,
+        "interval_minutes": 60,
+        "yes_comparisons": 7,
+        "no_comparisons": 7,
+        "wire_values_match": true
+      }
+    ],
+    "acquisition_projection_verified": true,
+    "same_wire_only": true,
+    "sdk_parity": "NOT_RUN",
+    "catalogue_completeness": "NOT_ESTABLISHED"
+  },
+  "public_external_book_pilot": {
+    "status": "PASS_PUBLIC_BOOK_INST_MATCH_SAMPLE",
+    "utc": "2026-12-09T18:40:16.705000+00:00",
+    "reads": [
+      [
+        "token_condition",
+        200
+      ],
+      [
+        "condition_outcomes",
+        200
+      ],
+      [
+        "YES_book",
+        200
+      ],
+      [
+        "NO_book",
+        200
+      ]
+    ],
+    "simmer_detail_exact_source": "0906d750dc255504cf3c0f51bfcc94e7b00cfcd7",
+    "same_condition_yes_no_independently_mapped": true,
+    "cases": [
+      {
+        "outcome": "YES",
+        "bids": 7,
+        "asks": 40,
+        "best_bid_observed": true,
+        "best_ask_observed": true,
+        "crossed": false,
+        "timestamp_shape_ms": true,
+        "age_ms": 3928,
+        "freshness": "fresh_in_sample",
+        "outcome_condition_scope_match": true,
+        "price_size_pairs_verified": 47
+      },
+      {
+        "outcome": "NO",
+        "bids": 40,
+        "asks": 7,
+        "best_bid_observed": true,
+        "best_ask_observed": true,
+        "crossed": false,
+        "timestamp_shape_ms": true,
+        "age_ms": 4035,
+        "freshness": "fresh_in_sample",
+        "outcome_condition_scope_match": true,
+        "price_size_pairs_verified": 47
+      }
+    ],
+    "private_credentials_forwarded": false,
+    "orders": 0,
+    "venue_execution_attested": false,
+    "global_liquidity_attested": false
+  }
+}
