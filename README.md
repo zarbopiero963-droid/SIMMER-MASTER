@@ -47,3 +47,7 @@ SIMMER-MASTER/
 - [PROJECT_STATE.md](PROJECT_STATE.md) — Full project state
 - [MEMORY.md](MEMORY.md) — Long-term memory
 - [memory/2026-12-02.md](memory/2026-12-02.md) — Daily log
+
+## Registro di certificazione MCP (PR #87)
+
+[137 contratti](evidence/provider-coverage-20261209/MCP_137_QUALIFICATION.csv), [24 gate HARD REAL](evidence/provider-coverage-20261209/HARD_REAL_24_QUALIFICATION.csv) e [prove e piani](evidence/provider-coverage-20261209/QUALIFICATION_SCOPE_AND_TIERS.md). Inventario, scoperta, invocazione e certificazione sono stati distinti tra loro. Nessuna prova locale o mock è promossa a HARD REAL.
