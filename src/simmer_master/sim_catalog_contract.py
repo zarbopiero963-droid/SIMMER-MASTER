@@ -1,7 +1,7 @@
 """Explicit SIM catalogue tool: v3.1 envelope with separately versioned page semantics."""
 from copy import deepcopy
 
-from .sim_catalog_scope import MAX_PAGE, MAX_WINDOW
+from .sim_catalog_scope import MAX_LOOKUP_IDS, MAX_PAGE, MAX_WINDOW
 
 TOOL_NAME = "sm_sim_catalog_page"
 PROJECTION = "sim-catalog-page-v1"
@@ -41,6 +41,8 @@ def contract(template):
         "status": {"enum": ["more_in_window", "end_of_window", "capped_window", "unknown_window",
                             "unstable_window"]},
     })
+    id_set = {"type": "array", "maxItems": MAX_LOOKUP_IDS, "uniqueItems": True,
+              "items": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$", "maxLength": 128}}
     success["properties"].update(
         status={"const": "partial"}, complete={"const": False},
         data=_object({
@@ -50,7 +52,8 @@ def contract(template):
             "observed_tags": {"type": "array", "uniqueItems": True, "items": text},
             "empty_reason": {"enum": [None, "filtered_untradeable", "filtered_expired", "no_matches"]},
             "matched_before_tradeable_filter": {"type": ["integer", "null"], "minimum": 0},
-        }),
+            "id_lookup": _object({"requested_ids": {**id_set, "minItems": 1}, "not_returned_ids": id_set}),
+        }, ("schema_id", "markets", "page", "observed_tags", "empty_reason", "matched_before_tradeable_filter")),
     )
     inputs = _object({
         "venue": {"const": "sim"},
@@ -58,10 +61,10 @@ def contract(template):
         "status": text, "q": {**text, "minLength": 2}, "tags": text,
         "sort": {"enum": ["volume", "recent", "created"]},
         "max_hours_to_resolution": {"type": "integer", "minimum": 0, "maximum": 2**63 - 1},
-        "tradeable_only": {"type": "boolean"},
+        "tradeable_only": {"type": "boolean"}, "ids": {**id_set, "minItems": 1},
     }, ("venue",))
     return {"name": TOOL_NAME,
-            "description": "Read one explicit SIM market catalogue page. Observed tags and events "
+            "description": "Read one explicit SIM market catalogue page, optionally verifying exact IDs. Missing IDs only mean not returned in this slice. Observed tags and events "
                            "are not a complete taxonomy. Provider window may be capped.",
             "inputSchema": inputs, "outputSchema": output}
 
@@ -77,7 +80,7 @@ def scan_contract(template):
     success, = (v for v in schema["oneOf"] if v["properties"]["status"] != {"const": "error"})
     one = success["properties"]["data"]["properties"]
     meta = one["page"]["properties"]
-    inputs = spec["inputSchema"]["properties"]
+    inputs = {k: v for k, v in spec["inputSchema"]["properties"].items() if k != "ids"}
     text = {"type": "string", "minLength": 1, "maxLength": 500}
     budget = {"type": "integer", "minimum": 1, "maximum": MAX_SCAN_PAGES}
     reasons = ["page_budget", "end_of_window", "capped_window", "unknown_window", "short_page",

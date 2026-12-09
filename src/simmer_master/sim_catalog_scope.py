@@ -3,10 +3,12 @@ from decimal import Decimal
 import math
 import re
 
+from .catalog import ident
 from .rest_reads import ProviderError, SimmerRestReads
 
 MAX_PAGE = 500
 MAX_WINDOW = 1000
+MAX_LOOKUP_IDS = 50
 _SORTS = frozenset({"volume", "recent", "created"})
 _EMPTY_REASONS = frozenset({"filtered_untradeable", "filtered_expired", "no_matches"})
 _TEXT = re.compile(r"[^\x00-\x1f\x7f]{1,500}\Z")
@@ -124,7 +126,7 @@ class SimCatalogScope:
         self._client = client
 
     def page(self, *, venue, limit=50, offset=0, status=None, q=None, tags=None, sort=None,
-             max_hours_to_resolution=None, tradeable_only=None):
+             max_hours_to_resolution=None, tradeable_only=None, ids=None):
         """Read one page. Scores, categories and coverage are not inferred."""
         if type(venue) is not str or venue != "sim":
             _fail("SCOPE_DENIED")
@@ -132,6 +134,13 @@ class SimCatalogScope:
                 or not 0 <= offset < MAX_WINDOW or offset + limit > MAX_WINDOW):
             _fail("VALIDATION_ERROR")
         query = {"limit": str(limit), "offset": str(offset)}
+        if ids is not None:
+            if type(ids) is not list or not 1 <= len(ids) <= MAX_LOOKUP_IDS or offset or limit < len(ids):
+                _fail("VALIDATION_ERROR")
+            ids = [ident(item) for item in ids]
+            if len(set(ids)) != len(ids):
+                _fail("VALIDATION_ERROR")
+            query["ids"] = ",".join(ids)
         for key, value in (("status", status), ("q", q), ("tags", tags)):
             if value is not None:
                 query[key] = _text(value, code="VALIDATION_ERROR")
@@ -159,15 +168,26 @@ class SimCatalogScope:
         if type(source_rows) is not list or len(source_rows) > limit:
             _fail()
         markets = [_row(record) for record in source_rows]
-        if len({market["id"] for market in markets}) != len(markets):
+        returned = {market["id"] for market in markets}
+        if len(returned) != len(markets) or ids is not None and not returned <= set(ids):
             _fail()
         reason = data.get("empty_reason")
         if reason is not None and (type(reason) is not str or reason not in _EMPTY_REASONS or markets):
             _fail()
-        return {
+        result = {
             "markets": markets,
             "page": _paging(data, limit, offset, len(markets)),
             "observed_tags": sorted({tag for market in markets for tag in market.get("tags") or ()}),
             "empty_reason": reason,
             "matched_before_tradeable_filter": _optional_count(data, "matched_before_tradeable_filter"),
         }
+        if ids is not None:
+            page = result["page"]
+            if page["total"] is not None and page["total"] > len(ids):
+                _fail()
+            page["next_offset"] = None
+            result["id_lookup"] = {
+                "requested_ids": ids,
+                "not_returned_ids": [market_id for market_id in ids if market_id not in returned],
+            }
+        return result

@@ -120,6 +120,33 @@ class SimCatalogMcpTests(unittest.TestCase):
                                       "tags":["sports,new-taxonomy"],"tradeable_only":["false"]}],
             ])
 
+    def test_native_mcp_exact_lookup(self):
+        with tempfile.TemporaryDirectory() as work:
+            trace = Path(work) / "egress.json"
+            fixture = FIXTURE_SERVER.replace('"total":1000, "truncated":True, "capped_at_limit":True',
+                                             '"total":1')
+            spec = StdioServerParameters(command=sys.executable, args=["-c", fixture, str(trace)], env=ENV)
+
+            async def verify():
+                with anyio.fail_after(15):
+                    async with stdio_client(spec) as channels:
+                        async with ClientSession(*channels) as client:
+                            await client.initialize()
+                            t = next(t for t in (await client.list_tools()).tools if t.name == TOOL_NAME)
+                            invalid = await client.call_tool(t.name, {"venue":"sim","ids":["row-0", "row-0"]})
+                            self.assertTrue(invalid.isError)
+                            self.assertFalse(trace.exists())
+                            result = await client.call_tool(t.name, {"venue":"sim","ids":["missing","row-0"],"limit":2})
+                            self.assertFalse(result.isError, result.structuredContent)
+                            body = result.structuredContent
+                            Draft202012Validator(t.outputSchema).validate(body)
+                            self.assertFalse(body["complete"])
+                            self.assertEqual(body["data"]["id_lookup"], {"requested_ids":["missing","row-0"],
+                                                                         "not_returned_ids": ["missing"]})
+            anyio.run(verify)
+            self.assertEqual(json.loads(trace.read_text())[-1], ["/api/sdk/markets",
+                {"venue":["sim"],"limit":["2"],"offset":["0"],"ids":["missing,row-0"]}])
+
     def test_cli_default_and_opt_in_discovery_without_credentials(self):
         with tempfile.TemporaryDirectory() as work:
             async def names(opt_in):

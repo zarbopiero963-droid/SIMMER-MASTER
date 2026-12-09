@@ -58,6 +58,29 @@ class SimCatalogScopeTests(unittest.TestCase):
                                           "truncated": True, "capped_at_limit": True, "status": "capped_window"})
         self.assertNotIn("agent_id", result)
 
+    def test_exact_lookup_preserves_provider_order_and_reports_not_returned_not_absence(self):
+        scope, calls = setup({"markets": [ROW, {**ROW, "id": "c"}], "total": 2})
+        out = scope.page(venue="sim", ids=["c", "missing", "a"], limit=3)
+        self.assertEqual(calls[-1][-1], {"venue": ["sim"], "limit": ["3"], "offset": ["0"], "ids": ["c,missing,a"]})
+        self.assertEqual([x["id"] for x in out["markets"]], ["a", "c"])
+        self.assertEqual(out["id_lookup"], {"requested_ids": ["c", "missing", "a"], "not_returned_ids": ["missing"]})
+        self.assertIsNone(out["page"]["next_offset"])
+        self.assertNotIn("id_lookup", setup({"markets": [], "total": 0})[0].page(venue="sim"))
+
+    def test_exact_lookup_rejects_bad_ids_before_egress_and_unsolicited_rows(self):
+        scope, calls = setup({"markets": []})
+        for ids, options in (([], {}), (["a", "a"], {}), (["a", False], {}),
+                             (["bad/id"], {}), (["a,b"], {}), (["import"], {}),
+                             ([str(i) for i in range(51)], {}), (["a"], {"offset": 1}),
+                             (["a", "b"], {"limit": 1})):
+            self.assert_rejection("VALIDATION_ERROR", scope.page, venue="sim", ids=ids, **options)
+        self.assertEqual(calls, [])
+        for payload in ({"markets": [{**ROW, "id": "b"}]}, {"markets": [ROW, ROW]},
+                        {"markets": [ROW], "total": 200}):
+            scope, calls = setup(payload)
+            self.assert_rejection("SCHEMA_MISMATCH", scope.page, venue="sim", ids=["a"])
+            self.assertEqual(len(calls), 2)
+
     def test_blank_outcome_label_is_missing_not_a_rejected_page(self):
         scope, calls = setup({"markets": [{**ROW, "outcome_name": ""}],
                               "total": 1})

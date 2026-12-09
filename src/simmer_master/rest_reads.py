@@ -448,7 +448,7 @@ class SimmerRestReads:
         # The account-wide flag does not redefine this one metadata-only GET.
         # Do not extend this exception to any other path, mode or fallback.
         filters = {"limit", "offset", "status", "q", "tags", "sort",
-                   "max_hours_to_resolution", "tradeable_only"}
+                   "max_hours_to_resolution", "tradeable_only", "ids"}
         if (not self.catalog_enabled or type(venue) is not str or venue != "sim"
                 or type(query) is not dict or not {"limit", "offset"} <= query.keys()
                 or not query.keys() <= filters or any(type(value) is not str for value in query.values())):
