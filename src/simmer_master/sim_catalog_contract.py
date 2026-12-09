@@ -215,3 +215,42 @@ def observation_contract(template):
             "inputSchema": _object({"venue": {"const": "sim"}, "market_id": market_id,
                 "view": {"enum": ["detail", "external_price_history"]}, "hours": hours, "interval": interval},
                 ("venue", "market_id", "view")), "outputSchema": output}
+
+HISTORY_ARCHIVE_TOOL = "sm_sim_market_history_local"
+HISTORY_ARCHIVE_SCHEMA = "local-external-history-range-v1"
+
+
+def local_history_contract(template):
+    output = contract(template)["outputSchema"]
+    success, = (v for v in output["oneOf"] if v["properties"]["status"] != {"const": "error"})
+    datasets = {"enum": ["external_price_history_offset_attested", "external_price_history_offset_unattested"]}
+    stamp = {"type": "string", "minLength": 19, "maxLength": 64}
+    hashref = {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+    interval = {"type": "integer", "minimum": 5, "maximum": 1440}
+    mid = {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$", "maxLength": 128}
+    after = _object({"axis": stamp, "value_sha256": hashref, "query": hashref})
+    price = {"type": ["number", "null"], "minimum": 0, "maximum": 1}
+    lineage = _object({"receipt_sha256": hashref, "stored_capture_utc": stamp, "raw_timestamp": stamp,
+                       "ordinal": {"type": "integer", "minimum": 0, "maximum": 2199}})
+    record = _object({
+        "axis": stamp, "value_sha256": hashref, "receipt_sha256": hashref, "stored_capture_utc": stamp,
+        "receipt_count": {"type": "integer", "minimum": 1}, "lineage_truncated": {"type": "boolean"},
+        "lineage": {"type": "array", "minItems": 1, "maxItems": 4, "items": lineage},
+        "point": _object({"timestamp": stamp, "price_yes": price, "price_no": price}),
+    })
+    success["properties"]["data"] = _object({
+        "schema_id": {"const": HISTORY_ARCHIVE_SCHEMA}, "dataset": datasets,
+        "origin": {"const": "provider_receipt"}, "market_id": mid, "interval_minutes": interval,
+        "timestamp_basis": {"enum": ["offset_attested", "provider_offset_not_attested"]},
+        "scope_venue": {"type": "null"}, "start": stamp, "end": stamp,
+        "local_after": {"oneOf": [after, {"type": "null"}]},
+        "provider_coverage_attested": {"const": False}, "read_snapshot_attested": {"const": False},
+        "observations": {"type": "array", "maxItems": 200, "items": record},
+    })
+    return {"name": HISTORY_ARCHIVE_TOOL,
+            "description": "Read only the private local external-price archive within one market and timestamp basis. "
+                           "Cursor stays local; the archive is not a continuous provider snapshot.",
+            "inputSchema": _object({"dataset": datasets, "market_id": mid, "interval_minutes": interval,
+                 "start": stamp, "end": stamp, "limit": {"type": "integer", "minimum": 1, "maximum": 200},
+                 "local_after": after}, ("dataset", "market_id", "interval_minutes", "start", "end")),
+            "outputSchema": output}

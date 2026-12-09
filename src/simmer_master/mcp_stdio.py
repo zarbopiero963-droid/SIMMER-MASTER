@@ -5,6 +5,7 @@ import argparse
 import hashlib
 import hmac
 import stat
+import sqlite3
 import os
 import re
 from pathlib import Path
@@ -25,6 +26,8 @@ from .sim_catalog_scope import SimCatalogScope
 from .sim_catalog_scan import SimCatalogScan
 from .sim_catalog_recovery import SimCatalogRecovery
 from .sim_catalog_observations import SimCatalogObservations
+from .sim_catalog_history_archive import SimCatalogHistoryArchive
+from .sim_catalog_history_store import SimCatalogHistoryStore
 from .rest_reads import ProviderError, SimmerRestReads
 from .storage.journal import Journal, OP
 from .ops.replay_worker import ReplayWorker, TOOL as AUTOMATION_TOOL
@@ -127,7 +130,7 @@ def local_status(journal, operation_id):
 def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders=None, sim_fixture=False,
                  portfolio=None, sim_close=None, score_preview=None, fixture_orders=None, risk=None, events=None, agents=None, replay=None,
                  gateway_transport="stdio", automation=None, score_catalog=None, tool_scope=None,
-                 sdk_status_enabled=False, sim_catalog_page_enabled=False, sim_catalog_scan_enabled=False, sim_catalog_recovery_key=None, sim_market_observation_enabled=False):
+                 sdk_status_enabled=False, sim_catalog_page_enabled=False, sim_catalog_scan_enabled=False, sim_catalog_recovery_key=None, sim_market_observation_enabled=False, sim_market_history_archive=None):
     authentic = isinstance(reads, SimmerRestReads) and not reads.fixture_mode
     if authentic and evidence is None:
         raise ValueError("Authentic reads require a locally resolvable evidence store")
@@ -186,6 +189,12 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
         baseline = next(spec for spec in raw if spec["name"] == "sm_get_health")
         raw.append(sim_catalog_contract.observation_contract(baseline))
         dispatch[sim_catalog_contract.OBSERVATION_TOOL_NAME] = "observe"
+    if sim_market_history_archive is not None:
+        if type(sim_market_history_archive) is not SimCatalogHistoryArchive or gateway_transport != "stdio":
+            raise ValueError("The private market history archive requires local STDIO.")
+        baseline = next(spec for spec in raw if spec["name"] == "sm_get_health")
+        raw.append(sim_catalog_contract.local_history_contract(baseline))
+        dispatch[sim_catalog_contract.HISTORY_ARCHIVE_TOOL] = "range"
     if catalog is not None:
         if not isinstance(catalog, CatalogReads) or catalog.client is not reads:
             raise ValueError("Catalog must use the same scoped read transport")
@@ -409,6 +418,7 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                            else sim_catalog_scan if name == sim_catalog_contract.SCAN_TOOL_NAME
                            else sim_catalog_recovery if name == sim_catalog_contract.RECOVERY_TOOL_NAME
                            else sim_market_observation if name == sim_catalog_contract.OBSERVATION_TOOL_NAME
+                           else sim_market_history_archive if name == sim_catalog_contract.HISTORY_ARCHIVE_TOOL
                            else catalog if name in catalog_names else portfolio if name in PORTFOLIO_DISPATCH
                            else risk if name in RISK_DISPATCH else events if name in EVENT_DISPATCH
                            else agents if name in AGENT_DISPATCH else replay if name in REPLAY_DISPATCH
@@ -426,7 +436,9 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                     data = {"schema_id": sim_catalog_contract.RECOVERY_PROJECTION, **data}
                 if name == sim_catalog_contract.OBSERVATION_TOOL_NAME:
                     data = {"schema_id": sim_catalog_contract.OBSERVATION_PROJECTION, **data}
-                complete = name not in {sim_catalog_contract.TOOL_NAME, sim_catalog_contract.SCAN_TOOL_NAME, sim_catalog_contract.RECOVERY_TOOL_NAME, sim_catalog_contract.OBSERVATION_TOOL_NAME} and name not in catalog_names and name not in PORTFOLIO_DISPATCH and name not in RISK_DISPATCH and name not in EVENT_DISPATCH and name not in AGENT_DISPATCH and name not in REPLAY_DISPATCH and name not in {"sm_briefing", "sm_get_version_check"} and (
+                if name == sim_catalog_contract.HISTORY_ARCHIVE_TOOL:
+                    data = {"schema_id": sim_catalog_contract.HISTORY_ARCHIVE_SCHEMA, **data}
+                complete = name != sim_catalog_contract.HISTORY_ARCHIVE_TOOL and name not in {sim_catalog_contract.TOOL_NAME, sim_catalog_contract.SCAN_TOOL_NAME, sim_catalog_contract.RECOVERY_TOOL_NAME, sim_catalog_contract.OBSERVATION_TOOL_NAME} and name not in catalog_names and name not in PORTFOLIO_DISPATCH and name not in RISK_DISPATCH and name not in EVENT_DISPATCH and name not in AGENT_DISPATCH and name not in REPLAY_DISPATCH and name not in {"sm_briefing", "sm_get_version_check"} and (
                     name != "sm_agent_status" or data.get("tier") != "unknown"
                 )
                 result = {
@@ -455,17 +467,26 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                     result["warnings"] = ["Local evidence only; not a provider delivery or trade fill."]
                 if name == AUTOMATION_TOOL:
                     result["warnings"] = ["Offline replay state only. No provider activity or attestation."]
-                if is_local or name in {"sm_events_replay", AUTOMATION_TOOL} or (name in LOCAL_REPLAY and name != "sm_capabilities"):
+                if name == sim_catalog_contract.HISTORY_ARCHIVE_TOOL:
+                    result["warnings"] = ["Private local observations only. No upstream lookup or complete provider window."]
+                if is_local or name in {"sm_events_replay", AUTOMATION_TOOL, sim_catalog_contract.HISTORY_ARCHIVE_TOOL} or (name in LOCAL_REPLAY and name != "sm_capabilities"):
                     # This digest identifies the local projection, not a provider receipt.
                     result.update(source="project", provenance="derived",
                                   evidence_ref="sha256:" + hashlib.sha256(canonical(data).encode()).hexdigest())
                 # Validate the safe projection before writing provider evidence.
                 if not registry.accepts(name, "outputSchema", result):
                     result = error("SCHEMA_MISMATCH")
-                elif authentic and not is_local and name != AUTOMATION_TOOL and name not in LOCAL_EVENTS and name != LOCAL_AGENT_TOOL and name not in LOCAL_REPLAY:
+                elif authentic and not is_local and name not in {AUTOMATION_TOOL, sim_catalog_contract.HISTORY_ARCHIVE_TOOL} and name not in LOCAL_EVENTS and name != LOCAL_AGENT_TOOL and name not in LOCAL_REPLAY:
                     result["evidence_ref"] = evidence.record(name, request_id, data, complete)
                     result["source"] = "project" if name in {"sm_positions_expiring", sim_catalog_contract.SCAN_TOOL_NAME, sim_catalog_contract.RECOVERY_TOOL_NAME, sim_catalog_contract.OBSERVATION_TOOL_NAME} else "simmer_rest"
                     result["provenance"] = "derived" if name in {"sm_positions_expiring", sim_catalog_contract.SCAN_TOOL_NAME, sim_catalog_contract.RECOVERY_TOOL_NAME, sim_catalog_contract.OBSERVATION_TOOL_NAME} else "provider"
+                    if name == sim_catalog_contract.OBSERVATION_TOOL_NAME and sim_market_history_archive is not None:
+                        try:
+                            message = sim_market_history_archive.capture(data, result["evidence_ref"])
+                        except (ValueError, OSError, sqlite3.Error):
+                            message = "Private archive update failed; this observation was not archived."
+                        if message is not None:
+                            result["warnings"].append(message)
             except ProviderError as exc:
                 code = getattr(exc, "code", "UPSTREAM_UNAVAILABLE")
                 if code not in ERRORS:
@@ -520,6 +541,8 @@ def main():
                         help="Enable local STDIO recovery using an existing owner-only 32-byte key.")
     parser.add_argument("--sim-market-observations", action="store_true",
                         help="Enable scoped read-only SIM market metadata and external price observations via STDIO.")
+    parser.add_argument("--sim-market-history-dir", type=Path,
+                        help="Enable private local market-history archive in an existing owner directory.")
     parser.add_argument("--dutching-maximin-fixture", action="store_true")
     parser.add_argument("--orders-fixture", action="store_true")
     parser.add_argument("--event-feed-dir", type=Path)
@@ -563,6 +586,12 @@ def main():
         folder = args.replay_dir
         if not replay_enabled or folder.is_symlink() or not folder.is_dir() or folder.stat().st_mode & 0o077:
             parser.error("Replay requires explicit opt-in and an existing private dataset directory")
+    archive = None
+    if args.sim_market_history_dir is not None:
+        try:
+            archive = SimCatalogHistoryArchive(SimCatalogHistoryStore(args.sim_market_history_dir))
+        except (ValueError, OSError):
+            parser.error("Could not open private market history archive")
     journal = Journal(args.journal_dir, args.journal_scope) if args.journal_dir else None
     score_preview = ScorePreview(fixture_book(),journal,maximin_fixture=args.dutching_maximin_fixture) if args.correct_score_fixture else None
     order_book = FixtureOrders(journal) if args.orders_fixture else None
@@ -606,7 +635,8 @@ def main():
                                   sim_catalog_page_enabled=args.sim_catalog_page,
                                   sim_catalog_scan_enabled=args.sim_catalog_scan,
                                   sim_catalog_recovery_key=recovery_key,
-                                  sim_market_observation_enabled=args.sim_market_observations))
+                                  sim_market_observation_enabled=args.sim_market_observations,
+                                  sim_market_history_archive=archive))
     finally:
         close = getattr(reads, "close", None)
         if close:
