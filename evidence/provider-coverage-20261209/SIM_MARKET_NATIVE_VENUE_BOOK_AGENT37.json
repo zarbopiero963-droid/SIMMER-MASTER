@@ -1,0 +1,59 @@
+{
+  "status": "PASS_AUTHENTIC_NATIVE_SCOPED_VENUE_BOOK",
+  "utc": "2026-12-09T18:47:08.862952+00:00",
+  "exact_candidate": "7271f730c0d7a65173bcdfed1616b3b033b360cc",
+  "tree": "3ff9c05c8df97a7853197a5a0ec06cc19e853b85",
+  "provider_reads": [
+    {
+      "role": "identity",
+      "http": 200
+    },
+    {
+      "role": "admission",
+      "http": 200
+    },
+    {
+      "role": "detail",
+      "http": 200
+    },
+    {
+      "role": "token_condition",
+      "http": 200
+    },
+    {
+      "role": "condition_outcomes",
+      "http": 200
+    },
+    {
+      "role": "book_yes",
+      "http": 200
+    },
+    {
+      "role": "book_no",
+      "http": 200
+    }
+  ],
+  "negative_calls": 3,
+  "negative_dispatches": 0,
+  "book_results": [
+    {
+      "outcome": "YES",
+      "bids": 8,
+      "asks": 39,
+      "age_ms": 5819,
+      "spread_recomputed": true
+    },
+    {
+      "outcome": "NO",
+      "bids": 39,
+      "asks": 8,
+      "age_ms": 5819,
+      "spread_recomputed": true
+    }
+  ],
+  "same_condition_and_labeled_token_match": true,
+  "private_credentials_forwarded": false,
+  "snapshot_simultaneity": false,
+  "provider_writes": 0,
+  "execution_attested": false
+}
