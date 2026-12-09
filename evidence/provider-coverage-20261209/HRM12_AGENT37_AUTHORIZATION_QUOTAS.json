@@ -1,0 +1,54 @@
+{
+  "status": "PASS_AUTHENTIC_READ_QUOTA_OBSERVATION",
+  "utc": "2026-12-09T16:57:39.754366+00:00",
+  "candidate": "6f4025147442e7477d1309822503c894575c1ff9",
+  "tree": "ded0dccb495cbc671983ec0fbf810b2c63696d88",
+  "profiles": "two ephemeral local grants; one pinned existing provider account; same status-only scope",
+  "clients": {
+    "Python": "1.29.0",
+    "Node": "1.32.2"
+  },
+  "protocol": "2025-11-25",
+  "gateway": "single private loopback Streamable HTTP listener",
+  "same_identity_projection": true,
+  "concurrent_a_successes": 2,
+  "a_overlap_ms": 823.384,
+  "a_over_limit": 429,
+  "a_after_new_mcp_connection": 429,
+  "b_while_a_exhausted": "PASS",
+  "b_global_exhaustion": 429,
+  "anonymous": 401,
+  "negative_provider_dispatches": 0,
+  "provider_writes": 0,
+  "real_reads": [
+    {
+      "route": "/api/sdk/agents/me",
+      "verb": "GET",
+      "http": 200,
+      "latency_ms": 794.664
+    },
+    {
+      "route": "/api/sdk/agents/me",
+      "verb": "GET",
+      "http": 200,
+      "latency_ms": 815.299
+    },
+    {
+      "route": "/api/sdk/agents/me",
+      "verb": "GET",
+      "http": 200,
+      "latency_ms": 420.214
+    }
+  ],
+  "local_burst": 2,
+  "aggregate_initial_burst": 3,
+  "aggregate_refill_per_minute": 1,
+  "scope_limits": "one process only; no provider cap stress, no other clients or keys measured",
+  "harness_sha256": {
+    "node": "40dd63df989009fcb1d0d29b1523c8f86a2281db3b97b363372d29618b225046",
+    "python": "9ace1fca710afe310ebd4ae59d26811a928275d2b8e3e02168c8b2b093128819"
+  },
+  "http_probes": 7,
+  "alias": "No inventory increase: existing sm_agent_status on restricted profile",
+  "provider_budget_reference": "https://docs.simmer.markets/api/overview#rate-limits"
+}
