@@ -194,25 +194,9 @@ class CatalogReads:
         market_id = ident(market_id)
         integer(hours, 1, 168); integer(interval, 5, 1440)
         data = self._read(f"/api/sdk/markets/{market_id}/history", hours=hours, interval=interval)
-        if data.get("market_id") != market_id or type(data.get("interval_minutes")) is not int or data["interval_minutes"] < 5:
-            fail()
-        entries = []
-        last = None
-        from datetime import datetime
-        for item in rows(data, "points", max_items=2200):
-            try:
-                stamp = _timestamp(item["timestamp"])
-                instant = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-                if last is not None and instant <= last:
-                    fail()
-                last = instant
-                entries.append({"timestamp": stamp, **{
-                    k: probability(item[k]) if item[k] is not None else None
-                    for k in ("price_yes", "price_no")}})
-            except (ValueError, KeyError):
-                fail()
-        return {"market_id": market_id, "interval_minutes": data["interval_minutes"],
-                "points": entries[:200], "page": page(200, truncated=len(entries) > 200)}
+        from .sim_catalog_history_projection import project_history
+        projection = project_history(data, market_id=market_id)
+        return {key: projection[key] for key in ("market_id", "interval_minutes", "points", "page")}
 
     def price(self, *, market_id, side, action, apply_buffer=True):
         market_id = ident(market_id)

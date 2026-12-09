@@ -49,7 +49,7 @@ jobs:
           tmp="$(mktemp -d)"
           trap 'rm -rf -- "$tmp"' EXIT
           env -i "PATH=$PATH" "HOME=$tmp" "PYTHONPATH=$PWD/tests" \
-            python -m unittest test_sim_catalog_scope test_sim_catalog_stdio test_sim_catalog_scan test_sim_catalog_scan_stdio test_sim_catalog_recovery test_sim_catalog_recovery_stdio pr04_catalog_matrix_test pr04_catalog_runtime_test -v
+            python -m unittest test_sim_catalog_scope test_sim_catalog_stdio test_sim_catalog_scan test_sim_catalog_scan_stdio test_sim_catalog_recovery test_sim_catalog_recovery_stdio test_sim_catalog_history_projection test_sim_catalog_observations pr04_catalog_matrix_test pr04_catalog_runtime_test -v
       - name: Qualify the opt-in SDK diagnostic offline
         shell: bash
         run: |

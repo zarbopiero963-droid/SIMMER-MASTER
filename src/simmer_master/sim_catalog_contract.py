@@ -169,3 +169,35 @@ def recovery_contract(template):
                            "Rechecks the last page, can start one separate episode on drift within budget, and never "
                            "retries provider errors or claims a complete provider snapshot.",
             "inputSchema": _object(inputs, ("venue", "max_requests")), "outputSchema": schema}
+
+OBSERVATION_TOOL_NAME = "sm_sim_market_observation"
+OBSERVATION_PROJECTION = "sim-market-observation-v1"
+
+
+def observation_contract(template):
+    output = contract(template)["outputSchema"]
+    success, = (v for v in output["oneOf"] if v["properties"]["status"] != {"const": "error"})
+    market = success["properties"]["data"]["properties"]["markets"]["items"]
+    market_id = {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$", "maxLength": 128}
+    hours = {"type": "integer", "minimum": 1, "maximum": 168}
+    interval = {"type": "integer", "minimum": 5, "maximum": 1440}
+    price = {"type": ["number", "null"], "minimum": 0, "maximum": 1}
+    base = {"schema_id": {"const": OBSERVATION_PROJECTION},
+            "catalogue_scope": {"const": "explicit_sim_id"}}
+    success["properties"]["data"] = {"oneOf": [
+        _object({**base, "view": {"const": "detail"}, "market": market}),
+        _object({**base, "view": {"const": "external_price_history"}, "market_id": market_id,
+                 "interval_minutes": interval, "price_origin": {"const": "provider_external_price_history"},
+                 "observation_status": {"enum": ["observed", "empty", "output_truncated"]},
+                 "provider_points_received": {"type": "integer", "minimum": 0, "maximum": 2200},
+                 "points": {"type": "array", "maxItems": 200, "items": _object({
+                     "timestamp": {"type": "string", "maxLength": 64}, "price_yes": price, "price_no": price})},
+                 "page": _object({"mode": {"const": "none"}, "limit": {"const": 200},
+                                  "offset": {"type": "null"}, "next_cursor": {"type": "null"},
+                                  "total": {"type": "null"}, "truncated": {"type": "boolean"}})}),
+    ]}
+    return {"name": OBSERVATION_TOOL_NAME, "description": "Read exact market metadata or sampled external YES/NO "
+            "history, after fresh SIM catalogue admission of the ID. Not executable quotes or order-book data.",
+            "inputSchema": _object({"venue": {"const": "sim"}, "market_id": market_id,
+                "view": {"enum": ["detail", "external_price_history"]}, "hours": hours, "interval": interval},
+                ("venue", "market_id", "view")), "outputSchema": output}
