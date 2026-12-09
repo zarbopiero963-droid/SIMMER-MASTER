@@ -81,7 +81,7 @@ class EvidenceStore:
         if self.path.is_symlink() or self.path.stat().st_mode & 0o077:
             raise ValueError("Evidence directory must be private")
 
-    def record(self, name, request_id, data, complete):
+    def record(self, name, request_id, data, complete, *, fsync_directory=False):
         # Account values do not leave the current tool response; evidence holds
         # only a projection digest plus read scope, build and correlation ID.
         entry = {
@@ -101,6 +101,12 @@ class EvidenceStore:
             os.replace(temp, target)
             if target.read_bytes() != as_bytes:
                 raise OSError("Evidence readback mismatch")
+            if fsync_directory:
+                directory_fd = os.open(self.path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
         finally:
             temp.unlink(missing_ok=True)
         return "sha256:" + digest
@@ -477,12 +483,18 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                 if not registry.accepts(name, "outputSchema", result):
                     result = error("SCHEMA_MISMATCH")
                 elif authentic and not is_local and name not in {AUTOMATION_TOOL, sim_catalog_contract.HISTORY_ARCHIVE_TOOL} and name not in LOCAL_EVENTS and name != LOCAL_AGENT_TOOL and name not in LOCAL_REPLAY:
-                    result["evidence_ref"] = evidence.record(name, request_id, data, complete)
+                    will_archive = name == sim_catalog_contract.OBSERVATION_TOOL_NAME and sim_market_history_archive is not None
+                    if will_archive:
+                        result["evidence_ref"] = await anyio.to_thread.run_sync(
+                            lambda: evidence.record(name, request_id, data, complete, fsync_directory=True))
+                    else:
+                        result["evidence_ref"] = evidence.record(name, request_id, data, complete)
                     result["source"] = "project" if name in {"sm_positions_expiring", sim_catalog_contract.SCAN_TOOL_NAME, sim_catalog_contract.RECOVERY_TOOL_NAME, sim_catalog_contract.OBSERVATION_TOOL_NAME} else "simmer_rest"
                     result["provenance"] = "derived" if name in {"sm_positions_expiring", sim_catalog_contract.SCAN_TOOL_NAME, sim_catalog_contract.RECOVERY_TOOL_NAME, sim_catalog_contract.OBSERVATION_TOOL_NAME} else "provider"
-                    if name == sim_catalog_contract.OBSERVATION_TOOL_NAME and sim_market_history_archive is not None:
+                    if will_archive:
                         try:
-                            message = sim_market_history_archive.capture(data, result["evidence_ref"])
+                            message = await anyio.to_thread.run_sync(
+                                lambda: sim_market_history_archive.capture(data, result["evidence_ref"]))
                         except (ValueError, OSError, sqlite3.Error):
                             message = "Private archive update failed; this observation was not archived."
                         if message is not None:
