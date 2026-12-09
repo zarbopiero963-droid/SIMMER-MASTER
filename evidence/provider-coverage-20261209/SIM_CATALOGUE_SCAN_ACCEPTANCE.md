@@ -1,0 +1,9 @@
+# PR-05 — opt-in multipage SIM discovery
+
+Runtime `33f1aa5ac57b5cc374921fe1b34dbf3998ed8133`, [separate native Free receipt](SIM_CATALOGUE_SCAN_AGENT37.json), [Linux CI](https://github.com/zarbopiero963-droid/SIMMER-MASTER/actions/runs/48371663442/job/148545243184). Default off, local STDIO only. Enable with `--sim-catalog-scan`; call `sm_sim_catalog_scan` with `{"venue":"sim","status":"active","tags":"sports","limit":5,"max_pages":2}`. The command does not expose a write tool or the broader catalogue profile. For ordinary market rows including numeric observations, the opt-in single-page tool remains unchanged.
+
+- The election-text slice admitted **10 distinct markets** over offsets 0 and 5, with seven provider event IDs and three observed tags. It stopped at the requested page budget; continuation at offset 10 does not attest a stable snapshot. This count cannot be added to other slices as an ecosystem denominator.
+- The sports-tag slice observed the provider count change **994 → 993**. It retained only the five markets from the first page, preserving four event IDs and five observed tags, discarded the second page and returned no continuation. No retry.
+- Four identity and four catalogue HTTP GETs all returned 200; four invalid native calls produced no upstream dispatch, and no provider writes occurred. Independent review of the exact change found no blocker for this scoped use: unchanged SIM identity fence, no new routes or fallback, conservative stops and partial/derived provenance. 38 offline fixture/regression tests passed out of 39 attempted, with one optional SDK test skipped. SDK parity and other client/remote operation were not evaluated in this run.
+
+Observed tags and event member IDs are not authoritative category/sport/league/country taxonomy or exhaustive outcome sets. Offset paging and cap signals cannot prove completeness. No additional HARD REAL credit and no card closure.
