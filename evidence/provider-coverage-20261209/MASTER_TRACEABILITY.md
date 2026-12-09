@@ -13,3 +13,7 @@ La [MASTER CONTROL #88](https://github.com/zarbopiero963-droid/SIMMER-MASTER/iss
 Dalla root del checkout: `python audit/reconcile_master_sources.py --summary` e `python audit/reconcile_master_sources.py`. Non usa rete o credenziali. Prova locale: 92 voci e 90 copie singole, due riferimenti bundle; copia di test coerente accettata, cambio di un byte e pagina mancante rifiutati. Non è CI, test di prodotto o HARD REAL. Per nuovi snapshot usare il sincronizzatore già esistente e revisionare solo le differenze.
 
 Una cella senza prova rimane in attesa; non inferire completezza da un AST, dal nome di un tool o dall’archiviazione di una pagina. Per ogni ID registrare file/funzione, implementazione reale, caratteristiche native o composte, piano, permessi, prove per superficie, SHA e revisione.
+
+### Convergenza degli audit paralleli
+
+Guide, REST e SDK/MCP producono collegamenti al medesimo ID semantico; i collaudi indipendenti allegano ricevute senza modificare il conteggio. Usare `python audit/reconcile_master_functions.py --assignments evidence/provider-coverage-20261209/MASTER_CARDS_SEED.csv`: verifica proprietà univoca, origini, fonte e presenza di ricevuta, rifiuta prove di superficie duplicate. Valida il nucleo attuale (2 capacità, 4 righe di superficie, due assegnazioni), non la completezza o l’equivalenza semantica. Per citare più sezioni sulla stessa prova, usare ` | ` in `document_claim`. Aggiungere nuovi ID solo con definizione e provenienza esplicite; il denominatore rimane aperto.
