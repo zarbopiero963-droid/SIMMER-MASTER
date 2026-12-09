@@ -1,0 +1,47 @@
+{
+  "a_before": 1,
+  "a_previous_receipt_byte_identical": true,
+  "a_restored_after_new_read": 2,
+  "a_restored_before_new_read": 1,
+  "b_preserved_separately": 1,
+  "backup_manifest_sha256": "610529e6090f4b1da218133e6e41d8cd44ef6a1c9bed8d85ae65fa75eaaf416e",
+  "native_python_mcp": "1.29.0",
+  "not_run": [
+    "production deployment rollback",
+    "ledger migration or rollback",
+    "SIM writes",
+    "host restart",
+    "automatic rollback",
+    "remote endpoints"
+  ],
+  "provider_get_count": 3,
+  "provider_writes": 0,
+  "same_pinned_identity": true,
+  "scope": "manual A→B→A selection of immutable native STDIO builds, snapshot of read receipts only",
+  "stages": [
+    {
+      "http": 200,
+      "protocol": "2025-11-25",
+      "sha": "f612fd8eb60cfc578b4fd71892635beed03ff804",
+      "tree": "63e2f633355325267d0e0a6cbc5cf989ce885f47"
+    },
+    {
+      "http": 200,
+      "protocol": "2025-11-25",
+      "sha": "6f4025147442e7477d1309822503c894575c1ff9",
+      "tree": "ded0dccb495cbc671983ec0fbf810b2c63696d88"
+    },
+    {
+      "http": 200,
+      "protocol": "2025-11-25",
+      "sha": "f612fd8eb60cfc578b4fd71892635beed03ff804",
+      "tree": "63e2f633355325267d0e0a6cbc5cf989ce885f47"
+    }
+  ],
+  "status": "PASS_AUTHENTIC_LOCAL_READ_BUILD_ROLLBACK",
+  "utc": "2026-12-09T17:25:50.946063+00:00",
+  "harness_sha256": {
+    "server": "e039162fee896def69a5831a81fae8a9ed872afe4a8b5c420bb0ddac8846e4b5",
+    "observer": "0ff08218b5b691e53d30f862ebb4bdbe334c7b396f9f48b56e9197d3569bb945"
+  }
+}

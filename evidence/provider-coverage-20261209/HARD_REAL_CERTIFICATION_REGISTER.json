@@ -1,5 +1,5 @@
 {
-  "unique_closed_gate_count": 6,
+  "unique_closed_gate_count": 7,
   "total": 24,
   "certifications": [
     {
@@ -204,6 +204,41 @@
         ]
       },
       "plan_limitation": "Observed on the existing Free account for two identity GETs only; no commercial denial."
+    },
+    {
+      "id": "HRM-21",
+      "state": "PASS",
+      "scope": "Manual native STDIO read-only release A→B→A and previous read receipt snapshot restore on isolated Agent37.",
+      "candidate_sha": "6f4025147442e7477d1309822503c894575c1ff9",
+      "tested_tree": "ded0dccb495cbc671983ec0fbf810b2c63696d88",
+      "prior_and_rollback_candidate_sha": "f612fd8eb60cfc578b4fd71892635beed03ff804",
+      "prior_and_rollback_tree": "63e2f633355325267d0e0a6cbc5cf989ce885f47",
+      "tested_at_utc": "2026-12-09T17:25:50.946063+00:00",
+      "utc_registered": "2026-12-09T17:26:35.163Z",
+      "procedure": "Verify clean immutable A/B Git trees and exact CI. Make one native authenticated read on each stage. Freeze and hash A receipt snapshot, run B separately, then start a fresh copy at A with validated prior A bytes and compare after a new successful read.",
+      "expected": "Actual read-only upgrade and return to previous version/snapshot; previously acknowledged evidence remains intact and no remote compensations occur.",
+      "actual": "Three real GET /api/sdk/agents/me HTTP 200 on same pinned identity; previous A receipt byte-identical after restore, B evidence preserved separately, restored A receipt count 1 to 2 only after new authentic read.",
+      "tool_invocations": 3,
+      "positive_mcp_calls": 3,
+      "provider_get_calls": 3,
+      "mutations": 0,
+      "redacted_receipt": "HRM21_AGENT37_READ_ROLLBACK.json",
+      "receipt_git_blob": "fd5d4bbaa219c2df4f2edc93aa52099e0327ddab",
+      "receipt_sha256": "7b00dd808a4dac9154410499be431ee4d30e30178baab347b8c74c1313db619c",
+      "CI": "A 48341013980 / 148435152850; B 48355454457 / 148487283652; actual native rollback observed separately",
+      "independent_review": {
+        "decision": "APPROVED_LIMITED_EXACT_SHA",
+        "scope": "Recomputed receipt SHA and Git blob, exact A/B trees and CI reviewed; manual read-only snapshot restore only.",
+        "excludes": [
+          "automated rollback",
+          "operative ledger migration",
+          "production",
+          "host reboot",
+          "remote inference",
+          "SIM or LIVE writes"
+        ]
+      },
+      "plan_limitation": "Verified existing Free identity GETs; no commercial claims."
     }
   ]
 }
