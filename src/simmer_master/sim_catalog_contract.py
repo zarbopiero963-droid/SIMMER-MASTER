@@ -64,3 +64,52 @@ def contract(template):
             "description": "Read one explicit SIM market catalogue page. Observed tags and events "
                            "are not a complete taxonomy. Provider window may be capped.",
             "inputSchema": inputs, "outputSchema": output}
+
+SCAN_TOOL_NAME = "sm_sim_catalog_scan"
+SCAN_PROJECTION = "sim-catalog-scan-v1"
+
+
+def scan_contract(template):
+    from .sim_catalog_scan import MAX_SCAN_PAGES
+
+    spec = contract(template)
+    schema = spec["outputSchema"]
+    success, = (v for v in schema["oneOf"] if v["properties"]["status"] != {"const": "error"})
+    one = success["properties"]["data"]["properties"]
+    meta = one["page"]["properties"]
+    inputs = spec["inputSchema"]["properties"]
+    text = {"type": "string", "minLength": 1, "maxLength": 500}
+    budget = {"type": "integer", "minimum": 1, "maximum": MAX_SCAN_PAGES}
+    reasons = ["page_budget", "end_of_window", "capped_window", "unknown_window", "short_page",
+               "repeated_market_id", "total_drift", "unstable_offset", "rate_limited", "provider_error"]
+    count = {"type": "integer", "minimum": 0, "maximum": MAX_WINDOW}
+    market = _object({"market_id": text, "page_offset": meta["offset"]})
+    member = _object({k: text for k in ("market_id", "event_name", "event_ref", "outcome_name")},
+                     ("market_id",))
+    events = _object({"event_id": text,
+                      "markets": {"type": "array", "minItems": 1, "maxItems": MAX_WINDOW, "items": member}})
+    page = _object({k: meta[k] for k in ("offset", "limit", "total", "truncated", "capped_at_limit")} | {
+        "provider_page_status": meta["status"], "received_count": count, "accepted_count": count,
+        "empty_reason": one["empty_reason"],
+        "disposition": {"enum": ["accepted", "short_page", "total_drift", "repeated_market_id", "unstable_offset"]},
+    })
+    failure = _object({"offset": meta["offset"], "code": text,
+                       "retry_after_ms": {"type": ["integer", "null"], "minimum": 0, "maximum": 86_400_000}})
+    success["properties"]["data"] = _object({
+        "schema_id": {"const": SCAN_PROJECTION}, "venue": {"const": "sim"},
+        "filter_slice": _object({k: v for k, v in inputs.items() if k not in {"venue", "limit", "offset"}}, ()),
+        "page_budget": budget, "pages": {"type": "array", "maxItems": MAX_SCAN_PAGES, "items": page},
+        "observed_market_count": count,
+        "observed_markets": {"type": "array", "maxItems": MAX_WINDOW, "items": market},
+        "observed_tags": {"type": "array", "items": _object({"tag": text, "market_count": count})},
+        "observed_events": {"type": "array", "maxItems": MAX_WINDOW, "items": events},
+        "stop_reason": {"enum": reasons}, "next_offset": meta["next_offset"],
+        "provider_cap_observed": {"type": "boolean"}, "failure": {"oneOf": [failure, {"type": "null"}]},
+        "snapshot_attested": {"const": False},
+    })
+    return {"name": SCAN_TOOL_NAME,
+            "description": "Observe up to an explicit budget of SIM catalogue pages for one unchanged filter. "
+                           "Returns observed tags and provider event memberships, stops on drift, duplicates or "
+                           "upstream errors without retry. This is not a complete taxonomy or a snapshot.",
+            "inputSchema": _object({**inputs, "max_pages": budget}, ("venue", "max_pages")),
+            "outputSchema": schema}
