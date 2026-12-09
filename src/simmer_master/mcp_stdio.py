@@ -28,6 +28,8 @@ from .sim_catalog_recovery import SimCatalogRecovery
 from .sim_catalog_observations import SimCatalogObservations
 from .sim_catalog_history_archive import SimCatalogHistoryArchive
 from .sim_catalog_history_store import SimCatalogHistoryStore
+from .sim_catalog_venue_book import SimVenueBook
+from . import sim_catalog_venue_book_contract as venue_book_contract
 from .rest_reads import ProviderError, SimmerRestReads
 from .storage.journal import Journal, OP
 from .ops.replay_worker import ReplayWorker, TOOL as AUTOMATION_TOOL
@@ -136,7 +138,7 @@ def local_status(journal, operation_id):
 def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders=None, sim_fixture=False,
                  portfolio=None, sim_close=None, score_preview=None, fixture_orders=None, risk=None, events=None, agents=None, replay=None,
                  gateway_transport="stdio", automation=None, score_catalog=None, tool_scope=None,
-                 sdk_status_enabled=False, sim_catalog_page_enabled=False, sim_catalog_scan_enabled=False, sim_catalog_recovery_key=None, sim_market_observation_enabled=False, sim_market_history_archive=None):
+                 sdk_status_enabled=False, sim_catalog_page_enabled=False, sim_catalog_scan_enabled=False, sim_catalog_recovery_key=None, sim_market_observation_enabled=False, sim_market_history_archive=None, sim_venue_book_enabled=False):
     authentic = isinstance(reads, SimmerRestReads) and not reads.fixture_mode
     if authentic and evidence is None:
         raise ValueError("Authentic reads require a locally resolvable evidence store")
@@ -161,13 +163,13 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
         dispatch[sdk_adapter_status.TOOL_NAME] = "local_sdk_adapter_status"
     local_sdk_initialized = (sdk_status_enabled and type(reads) is SimmerRestReads
                              and type(reads._sdk_reads) is GuardedSdkRouteReads)
-    if any(type(flag) is not bool for flag in (sim_catalog_page_enabled, sim_catalog_scan_enabled, sim_market_observation_enabled)):
+    if any(type(flag) is not bool for flag in (sim_catalog_page_enabled, sim_catalog_scan_enabled, sim_market_observation_enabled, sim_venue_book_enabled)):
         raise ValueError("Invalid trusted catalogue configuration")
     recovery_enabled = sim_catalog_recovery_key is not None
     if recovery_enabled and (type(sim_catalog_recovery_key) is not bytes or len(sim_catalog_recovery_key) != 32
                              or type(reads) is not SimmerRestReads or not reads._sim_pin):
         raise ValueError("SIM catalogue recovery requires an exact owner key and pinned agent.")
-    if (sim_catalog_page_enabled or sim_catalog_scan_enabled or recovery_enabled or sim_market_observation_enabled) and gateway_transport != "stdio":
+    if (sim_catalog_page_enabled or sim_catalog_scan_enabled or recovery_enabled or sim_market_observation_enabled or sim_venue_book_enabled) and gateway_transport != "stdio":
         raise ValueError("Explicit SIM catalogue requires local STDIO")
     scoped_sim_catalogue = SimCatalogScope(reads) if sim_catalog_page_enabled or sim_catalog_scan_enabled or recovery_enabled or sim_market_observation_enabled else None
     sim_catalog_page = scoped_sim_catalogue if sim_catalog_page_enabled else None
@@ -201,6 +203,12 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
         baseline = next(spec for spec in raw if spec["name"] == "sm_get_health")
         raw.append(sim_catalog_contract.local_history_contract(baseline))
         dispatch[sim_catalog_contract.HISTORY_ARCHIVE_TOOL] = "range"
+    sim_venue_book = None
+    if sim_venue_book_enabled:
+        sim_venue_book = SimVenueBook(reads)
+        baseline = next(spec for spec in raw if spec["name"] == "sm_get_health")
+        raw.append(venue_book_contract.contract(baseline))
+        dispatch[venue_book_contract.TOOL_NAME] = "observe"
     if catalog is not None:
         if not isinstance(catalog, CatalogReads) or catalog.client is not reads:
             raise ValueError("Catalog must use the same scoped read transport")
@@ -310,7 +318,7 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
         effects[name] = (False, True, False)  # isolated journal/fixture state
     if authentic:
         network = (set(DISPATCH) | catalog_names | set(PORTFOLIO_DISPATCH) | set(RISK_DISPATCH)
-                   | set(EVENT_DISPATCH) | {"sm_skill_catalog", sim_catalog_contract.TOOL_NAME, sim_catalog_contract.SCAN_TOOL_NAME, sim_catalog_contract.RECOVERY_TOOL_NAME, sim_catalog_contract.OBSERVATION_TOOL_NAME}) - {SIM_CLOSE} - set(LOCAL_EVENTS)
+                   | set(EVENT_DISPATCH) | {"sm_skill_catalog", sim_catalog_contract.TOOL_NAME, sim_catalog_contract.SCAN_TOOL_NAME, sim_catalog_contract.RECOVERY_TOOL_NAME, sim_catalog_contract.OBSERVATION_TOOL_NAME, venue_book_contract.TOOL_NAME}) - {SIM_CLOSE} - set(LOCAL_EVENTS)
         for name in network & dispatch.keys():
             effects[name] = (True, False, True)  # conservative for blocked reads
     if tool_scope is not None:
@@ -425,6 +433,7 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                            else sim_catalog_recovery if name == sim_catalog_contract.RECOVERY_TOOL_NAME
                            else sim_market_observation if name == sim_catalog_contract.OBSERVATION_TOOL_NAME
                            else sim_market_history_archive if name == sim_catalog_contract.HISTORY_ARCHIVE_TOOL
+                           else sim_venue_book if name == venue_book_contract.TOOL_NAME
                            else catalog if name in catalog_names else portfolio if name in PORTFOLIO_DISPATCH
                            else risk if name in RISK_DISPATCH else events if name in EVENT_DISPATCH
                            else agents if name in AGENT_DISPATCH else replay if name in REPLAY_DISPATCH
@@ -444,7 +453,9 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                     data = {"schema_id": sim_catalog_contract.OBSERVATION_PROJECTION, **data}
                 if name == sim_catalog_contract.HISTORY_ARCHIVE_TOOL:
                     data = {"schema_id": sim_catalog_contract.HISTORY_ARCHIVE_SCHEMA, **data}
-                complete = name != sim_catalog_contract.HISTORY_ARCHIVE_TOOL and name not in {sim_catalog_contract.TOOL_NAME, sim_catalog_contract.SCAN_TOOL_NAME, sim_catalog_contract.RECOVERY_TOOL_NAME, sim_catalog_contract.OBSERVATION_TOOL_NAME} and name not in catalog_names and name not in PORTFOLIO_DISPATCH and name not in RISK_DISPATCH and name not in EVENT_DISPATCH and name not in AGENT_DISPATCH and name not in REPLAY_DISPATCH and name not in {"sm_briefing", "sm_get_version_check"} and (
+                if name == venue_book_contract.TOOL_NAME:
+                    data = {"schema_id": venue_book_contract.PROJECTION, **data}
+                complete = name != sim_catalog_contract.HISTORY_ARCHIVE_TOOL and name not in {sim_catalog_contract.TOOL_NAME, sim_catalog_contract.SCAN_TOOL_NAME, sim_catalog_contract.RECOVERY_TOOL_NAME, sim_catalog_contract.OBSERVATION_TOOL_NAME, venue_book_contract.TOOL_NAME} and name not in catalog_names and name not in PORTFOLIO_DISPATCH and name not in RISK_DISPATCH and name not in EVENT_DISPATCH and name not in AGENT_DISPATCH and name not in REPLAY_DISPATCH and name not in {"sm_briefing", "sm_get_version_check"} and (
                     name != "sm_agent_status" or data.get("tier") != "unknown"
                 )
                 result = {
@@ -473,6 +484,8 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                     result["warnings"] = ["Local evidence only; not a provider delivery or trade fill."]
                 if name == AUTOMATION_TOOL:
                     result["warnings"] = ["Offline replay state only. No provider activity or attestation."]
+                if name == venue_book_contract.TOOL_NAME:
+                    result["warnings"] = ["Public external Polymarket levels only; not a SIM book, simultaneous snapshot, or guarantee of execution."]
                 if name == sim_catalog_contract.HISTORY_ARCHIVE_TOOL:
                     result["warnings"] = ["Private local observations only. No upstream lookup or complete provider window."]
                 if is_local or name in {"sm_events_replay", AUTOMATION_TOOL, sim_catalog_contract.HISTORY_ARCHIVE_TOOL} or (name in LOCAL_REPLAY and name != "sm_capabilities"):
@@ -489,8 +502,8 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                             lambda: evidence.record(name, request_id, data, complete, fsync_directory=True))
                     else:
                         result["evidence_ref"] = evidence.record(name, request_id, data, complete)
-                    result["source"] = "project" if name in {"sm_positions_expiring", sim_catalog_contract.SCAN_TOOL_NAME, sim_catalog_contract.RECOVERY_TOOL_NAME, sim_catalog_contract.OBSERVATION_TOOL_NAME} else "simmer_rest"
-                    result["provenance"] = "derived" if name in {"sm_positions_expiring", sim_catalog_contract.SCAN_TOOL_NAME, sim_catalog_contract.RECOVERY_TOOL_NAME, sim_catalog_contract.OBSERVATION_TOOL_NAME} else "provider"
+                    result["source"] = "project" if name in {"sm_positions_expiring", sim_catalog_contract.SCAN_TOOL_NAME, sim_catalog_contract.RECOVERY_TOOL_NAME, sim_catalog_contract.OBSERVATION_TOOL_NAME, venue_book_contract.TOOL_NAME} else "simmer_rest"
+                    result["provenance"] = "derived" if name in {"sm_positions_expiring", sim_catalog_contract.SCAN_TOOL_NAME, sim_catalog_contract.RECOVERY_TOOL_NAME, sim_catalog_contract.OBSERVATION_TOOL_NAME, venue_book_contract.TOOL_NAME} else "provider"
                     if will_archive:
                         try:
                             message = await anyio.to_thread.run_sync(
@@ -555,6 +568,8 @@ def main():
                         help="Enable scoped read-only SIM market metadata and external price observations via STDIO.")
     parser.add_argument("--sim-market-history-dir", type=Path,
                         help="Enable private local market-history archive in an existing owner directory.")
+    parser.add_argument("--sim-public-venue-book", action="store_true",
+                        help="Enable fixed, read-only public Polymarket book for a verified SIM catalogue market.")
     parser.add_argument("--dutching-maximin-fixture", action="store_true")
     parser.add_argument("--orders-fixture", action="store_true")
     parser.add_argument("--event-feed-dir", type=Path)
@@ -626,7 +641,7 @@ def main():
             parser.error("Use an existing isolated SIM fixture ledger in a private directory")
     reads = SimmerRestReads(
         pinned_sdk_sdist=args.pinned_sdk_sdist,
-        catalog_enabled=catalog_enabled or args.sim_catalog_page or args.sim_catalog_scan or recovery_key is not None or args.sim_market_observations, portfolio_enabled=portfolio_enabled, risk_enabled=risk_enabled, events_enabled=events_enabled, skills_enabled=skills_enabled,
+        catalog_enabled=catalog_enabled or args.sim_catalog_page or args.sim_catalog_scan or recovery_key is not None or args.sim_market_observations or args.sim_public_venue_book, portfolio_enabled=portfolio_enabled, risk_enabled=risk_enabled, events_enabled=events_enabled, skills_enabled=skills_enabled,
         public_health_proxy=os.environ.get("SIMMER_MASTER_PUBLIC_HEALTH_PROXY") or None,
         api_key=os.environ.get("SIMMER_MASTER_READ_API_KEY") or None,
         authorised_sim_agent_id=os.environ.get("SIMMER_MASTER_READ_AGENT_ID") or None,
@@ -648,7 +663,7 @@ def main():
                                   sim_catalog_scan_enabled=args.sim_catalog_scan,
                                   sim_catalog_recovery_key=recovery_key,
                                   sim_market_observation_enabled=args.sim_market_observations,
-                                  sim_market_history_archive=archive))
+                                  sim_market_history_archive=archive, sim_venue_book_enabled=args.sim_public_venue_book))
     finally:
         close = getattr(reads, "close", None)
         if close:
