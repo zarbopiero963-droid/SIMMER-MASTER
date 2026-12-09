@@ -21,6 +21,12 @@ def contract(template):
     market = _object({
         "id": text, "question": text, "status": text,
         "current_probability": {"type": "number", "minimum": 0, "maximum": 1},
+        "external_price_yes": {"type": ["number", "null"], "minimum": 0, "maximum": 1,
+                               "description": "Observed external YES price, not an executable quote."},
+        "volume_24h": {"type": ["number", "null"], "minimum": 0,
+                       "description": "Provider-reported 24h volume; not liquidity or an inferred currency."},
+        "seconds_to_resolution": {"type": ["number", "null"],
+                                  "description": "Provider-computed seconds at response time; may be negative."},
         **{key: optional_text for key in ("event_id", "event_name", "event_ref", "outcome_name",
                                          "resolves_at", "resolved_at", "import_source")},
         **{key: optional_flag for key in ("sim_tradeable", "has_fresh_venue_price", "outcome")},

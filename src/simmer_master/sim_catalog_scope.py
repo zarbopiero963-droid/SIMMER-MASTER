@@ -1,5 +1,6 @@
 """One page of explicitly SIM-scoped provider catalogue data; no writes or fallback."""
 from decimal import Decimal
+import math
 import re
 
 from .rest_reads import ProviderError, SimmerRestReads
@@ -32,6 +33,22 @@ def _optional_bool(data, key):
     return data.get(key)
 
 
+def _optional_number(value, *, minimum=None, maximum=None):
+    if value is None:
+        return None
+    if type(value) not in (int, Decimal) or type(value) is Decimal and not value.is_finite():
+        _fail()
+    if (minimum is not None and value < minimum) or (maximum is not None and value > maximum):
+        _fail()
+    try:
+        wire_value = float(value)
+    except (OverflowError, ValueError):
+        _fail()
+    if not math.isfinite(wire_value) or wire_value == 0 and value != 0:
+        _fail()
+    return value if type(value) is int else wire_value
+
+
 def _row(raw):
     if type(raw) is not dict:
         _fail()
@@ -53,6 +70,12 @@ def _row(raw):
     for key in _BOOL_METADATA:
         if key in raw:
             result[key] = None if raw[key] is None else _optional_bool(raw, key)
+    # Observation metadata only: no inferred currency, executable book price,
+    # liquidity, or locally computed countdown. Absent is distinct from null.
+    for key, bounds in (("external_price_yes", {"minimum": 0, "maximum": 1}),
+                        ("volume_24h", {"minimum": 0}), ("seconds_to_resolution", {})):
+        if key in raw:
+            result[key] = _optional_number(raw[key], **bounds)
     if "tags" in raw:
         values = raw["tags"]
         if values is not None and type(values) is not list:

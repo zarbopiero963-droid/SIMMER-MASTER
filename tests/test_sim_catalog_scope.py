@@ -1,10 +1,11 @@
 """Contract tests for the explicit SIM catalogue scope, no provider connection."""
 import json
+from decimal import Decimal
 import unittest
 from urllib.parse import parse_qs, urlsplit
 
 from simmer_master.rest_reads import HttpResponse, ProviderError, SimmerRestReads
-from simmer_master.sim_catalog_scope import SimCatalogScope
+from simmer_master.sim_catalog_scope import SimCatalogScope, _row
 
 AGENT = "fixture-agent"
 ROW = {"id": "a", "question": "Fictional provider fixture", "status": "active",
@@ -117,6 +118,43 @@ class SimCatalogScopeTests(unittest.TestCase):
                 self.assertEqual(result["matched_before_tradeable_filter"],
                                  payload.get("matched_before_tradeable_filter"))
                 self.assertEqual(len(calls), 2)
+
+    def test_observed_numbers_preserve_absent_null_zero_and_server_signed_time(self):
+        scope, _ = setup({"markets": [
+            {"id": "missing", "question": "One", "status": "active", "current_probability": 0.6},
+            {**ROW, "id": "null", "external_price_yes": None, "volume_24h": None, "seconds_to_resolution": None},
+            {**ROW, "id": "zero", "outcome_name": "", "external_price_yes": 0, "volume_24h": 0,
+             "seconds_to_resolution": 0},
+            {**ROW, "id": "past", "external_price_yes": 1.0, "volume_24h": 103.25,
+             "seconds_to_resolution": -0.5},
+            {**ROW, "id": "future", "external_price_yes": 0.625, "volume_24h": 12,
+             "seconds_to_resolution": 123.75, "currency": "DO-NOT-INFER", "liquidity": 9999},
+        ]})
+        missing, null, zero, past, future = scope.page(venue="sim")["markets"]
+        fields = ("external_price_yes", "volume_24h", "seconds_to_resolution")
+        self.assertFalse(set(fields) & set(missing))
+        self.assertEqual(tuple(null[k] for k in fields), (None, None, None))
+        self.assertEqual(tuple(zero[k] for k in fields), (0, 0, 0))
+        self.assertIsNone(zero["outcome_name"])
+        self.assertEqual(tuple(past[k] for k in fields), (1.0, 103.25, -0.5))
+        self.assertEqual(tuple(future[k] for k in fields), (0.625, 12, 123.75))
+        self.assertFalse({"currency", "liquidity"} & set(future))
+
+    def test_observed_numbers_reject_wrong_types_nonfinite_overflow_and_fake_zero(self):
+        for key, value in (
+            ("external_price_yes", "-0.01"), ("external_price_yes", True),
+            ("external_price_yes", Decimal("-0.00001")), ("external_price_yes", Decimal("1.00001")),
+            ("volume_24h", Decimal("-1e-500")), ("volume_24h", Decimal("1e400")),
+            ("volume_24h", 10**400), ("volume_24h", []), ("volume_24h", Decimal("NaN")),
+            ("seconds_to_resolution", Decimal("-Infinity")), ("seconds_to_resolution", Decimal("1e-500")),
+            ("seconds_to_resolution", False), ("seconds_to_resolution", ""),
+        ):
+            with self.subTest(key=key, value=value):
+                self.assert_rejection("SCHEMA_MISMATCH", lambda: _row({**ROW, key: value}))
+        for invalid in (False, "0.5", 1.1, -0.01, float("inf")):
+            scope, calls = setup({"markets": [{**ROW, "external_price_yes": invalid}]})
+            self.assert_rejection("SCHEMA_MISMATCH", scope.page, venue="sim")
+            self.assertEqual(len(calls), 2)
 
     def test_malformed_paging_does_not_fall_back(self):
         for payload in ({"markets": [ROW, ROW]}, {"markets": [ROW], "total": 0},

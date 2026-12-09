@@ -38,7 +38,9 @@ async def wire(method, url, headers, timeout, proxy, public):
         data={"agent_id": AGENT, "real_trading_enabled":True}
     elif target.path == "/api/sdk/markets" and query.get("venue")==["sim"]:
         offset=query["offset"][0]
-        data={"markets":[{**ROW,"id":"row-"+offset,"provider_account_ref":"must-not-leak"}],
+        metadata = ({"external_price_yes":0, "volume_24h":None, "seconds_to_resolution":-7.25}
+                    if offset=="0" else {"volume_24h":120.5, "seconds_to_resolution":0})
+        data={"markets":[{**ROW,**metadata,"id":"row-"+offset,"provider_account_ref":"must-not-leak"}],
               "total":1000, "truncated":True, "capped_at_limit":True}
     else:
         raise AssertionError("Unexpected egress")
@@ -97,6 +99,16 @@ class SimCatalogMcpTests(unittest.TestCase):
                                 self.assertEqual(market["event_id"], "event-42")
                                 self.assertEqual(market["outcome_name"], "Option A")
                                 self.assertIn("provider-group", market["tags"])
+                                if row == "row-0":
+                                    self.assertEqual(market["external_price_yes"], 0)
+                                    self.assertIsNone(market["volume_24h"])
+                                    self.assertEqual(market["seconds_to_resolution"], -7.25)
+                                else:
+                                    self.assertNotIn("external_price_yes", market)
+                                    self.assertEqual(market["volume_24h"], 120.5)
+                                    self.assertEqual(market["seconds_to_resolution"], 0)
+                                self.assertNotIn("currency", market)
+                                self.assertNotIn("liquidity", market)
                                 self.assertEqual(data["page"]["status"], "capped_window")
                                 self.assertEqual(data["page"]["next_offset"], next_offset)
             anyio.run(verify)
