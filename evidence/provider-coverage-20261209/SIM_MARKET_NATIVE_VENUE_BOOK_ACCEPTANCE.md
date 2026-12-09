@@ -1,6 +1,6 @@
 # PR-06 — official external Polymarket book through local native MCP
 
-[Authenticated Simmer / public venue receipt](SIM_MARKET_NATIVE_VENUE_BOOK_AGENT37.json) on exact `7271f730c0d7a65173bcdfed1616b3b033b360cc) · [Linux CI offline](https://github.com/zarbopiero963-droid/SIMMER-MASTER/actions/runs/48377889181/job/148567513198). Local offline regression 84 PASS, one optional SDK test skipped. Separate static review found no blocker for this scoped use.
+[Authenticated Simmer / public venue receipt](SIM_MARKET_NATIVE_VENUE_BOOK_AGENT37.json) on exact `7271f730c0d7a65173bcdfed1616b3b033b360cc` · [Linux CI offline](https://github.com/zarbopiero963-droid/SIMMER-MASTER/actions/runs/48377889181/job/148567513198). Local offline regression 84 PASS, one optional SDK test skipped. Separate static review found no blocker for this scoped use.
 
 `--sim-public-venue-book` is default off and STDIO only. `sm_sim_venue_book` accepts only explicit `venue=sim` and a Simmer market ID. Fresh pinned identity, explicit ID admission and the same exact market detail must affirm Polymarket import source before hidden token IDs are used. [Market by token](https://docs.polymarket.com/api-reference/markets/get-market-by-token), [CLOB market info](https://docs.polymarket.com/api-reference/markets/get-clob-market-info) and both [public books](https://docs.polymarket.com/api-reference/market-data/get-order-book) bind the same condition and expressly labeled outcome. No caller-supplied token/host, no private credential transfer, proxy/signing or trade path, and no retry fallback.
 
