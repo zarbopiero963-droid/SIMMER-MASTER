@@ -51,7 +51,7 @@ jobs:
           tmp="$(mktemp -d)"
           trap 'rm -rf -- "$tmp"' EXIT
           env -i "PATH=$PATH" "HOME=$tmp" "PYTHONPATH=$PWD/tests" \
-            python -m unittest test_sim_catalog_scope test_sim_catalog_stdio test_sim_catalog_scan test_sim_catalog_scan_stdio test_sim_catalog_recovery test_sim_catalog_recovery_stdio test_sim_catalog_history_projection test_sim_catalog_observations test_sim_catalog_book_math test_sim_catalog_book_math_matrix test_sim_monetary_units test_sim_catalog_history_store test_sim_catalog_history_archive test_sim_catalog_history_transfer test_sim_history_collector test_sim_catalog_polymarket_book test_sim_catalog_venue_book test_sim_catalog_venue_book_stdio pr04_catalog_matrix_test pr04_catalog_runtime_test -v
+            python -m unittest test_sim_catalog_scope test_sim_catalog_stdio test_sim_catalog_scan test_sim_catalog_scan_stdio test_sim_catalog_recovery test_sim_catalog_recovery_stdio test_sim_catalog_history_projection test_sim_catalog_observations test_sim_catalog_book_math test_sim_catalog_book_math_matrix test_sim_monetary_units test_sim_catalog_history_store test_sim_catalog_history_archive test_sim_catalog_history_transfer test_sim_history_collector test_sim_catalog_polymarket_book test_sim_catalog_venue_book test_sim_catalog_venue_book_stdio test_sim_catalog_venue_money pr04_catalog_matrix_test pr04_catalog_runtime_test -v
       - name: Qualify the opt-in SDK diagnostic offline
         shell: bash
         run: |

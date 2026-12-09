@@ -1,4 +1,5 @@
 import json
+from jsonschema import Draft202012Validator
 import unittest
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
@@ -6,7 +7,7 @@ from urllib.parse import parse_qs, urlsplit
 from simmer_master.rest_reads import HttpResponse, ProviderError, SimmerRestReads
 from simmer_master.sim_catalog_polymarket_book import BookObservationError
 from simmer_master.sim_catalog_venue_book import SimVenueBook
-from simmer_master.sim_catalog_venue_book_contract import PROJECTION, contract
+from simmer_master.sim_catalog_venue_book_contract import MONETARY_PROJECTION, PROJECTION, contract
 
 ADMIN = "fixture-agent"
 ROW = {"id":"known", "question":"Synthetic?", "current_probability":0.4,
@@ -128,3 +129,39 @@ class VenueBookTests(unittest.TestCase):
         pair=data["properties"]["books"]
         self.assertEqual((pair["minItems"],pair["maxItems"],pair["items"]),(2,2,False))
         self.assertEqual([x["properties"]["outcome"]["const"] for x in pair["prefixItems"]],["YES","NO"])
+
+    def test_money_opt_in_gross_and_null_fee_legacy_unchanged(self):
+        scope,calls=fixture()
+        args={"venue":"sim","market_id":"known","hypothetical":{
+            "outcome":"YES","book_side":"asks","stake_unit":"shares","stake":"2"}}
+        with patch("simmer_master.sim_catalog_venue_book.read_binary_books",return_value=RESULT) as adapter:
+            omitted=scope.observe(**args)
+            explicit_false=scope.observe(**{**args,"hypothetical":{**args["hypothetical"],"include_monetary":False}})
+            enabled=scope.observe(**{**args,"hypothetical":{**args["hypothetical"],"include_monetary":True}})
+        self.assertEqual(adapter.call_count,3)
+        self.assertEqual(len(calls),9)
+        self.assertEqual(omitted,explicit_false)
+        self.assertNotIn("schema_id",omitted)
+        self.assertNotIn("monetary",omitted["hypothetical"])
+        self.assertEqual(enabled["schema_id"],MONETARY_PROJECTION)
+        money=enabled["hypothetical"]["monetary"]
+        self.assertEqual(money["gross"],dict(numerator="2",denominator="5",unit="claim_notional_unit",scope="known:YES"))
+        self.assertEqual(money["adverse_slippage"]["numerator"],"0")
+        for field in ("fee","net","unrounded_fee_estimate"):
+            self.assertIsNone(money[field])
+        branches=contract(TEMPLATE)["outputSchema"]["oneOf"]
+        old,new=(Draft202012Validator(branches[i]["properties"]["data"]) for i in (0,-1))
+        legacy={"schema_id":PROJECTION,**omitted}
+        self.assertTrue(old.is_valid(legacy))
+        self.assertTrue(new.is_valid(enabled))
+        self.assertFalse(old.is_valid({**enabled,"schema_id":PROJECTION}))
+        self.assertFalse(new.is_valid({**legacy,"schema_id":MONETARY_PROJECTION}))
+
+    def test_money_rejects_malformed_or_caller_proof_before_egress(self):
+        scope,calls=fixture()
+        args={"outcome":"YES","book_side":"asks","stake_unit":"shares","stake":"2"}
+        for k,v in (("include_monetary",1),("include_monetary",None),("snapshot_sha256","a"*64),
+                    ("source_attested",True),("observed_fee_curve",{})):
+            with self.subTest(field=k),self.assertRaises(ProviderError):
+                scope.observe(venue="sim",market_id="known",hypothetical={**args,k:v})
+        self.assertEqual(calls,[])

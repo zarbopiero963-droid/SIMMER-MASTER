@@ -8,7 +8,7 @@ from jsonschema import Draft202012Validator
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from test_sim_catalog_stdio import ENV
-from simmer_master.sim_catalog_venue_book_contract import TOOL_NAME
+from simmer_master.sim_catalog_venue_book_contract import MONETARY_PROJECTION, PROJECTION, TOOL_NAME
 
 SERVER = """import anyio,sys
 from pathlib import Path
@@ -60,6 +60,15 @@ class TestVenueStdio(unittest.TestCase):
                             self.assertFalse(model.isError,model.structuredContent)
                             Draft202012Validator(t.outputSchema).validate(model.structuredContent)
                             self.assertEqual(model.structuredContent["data"]["hypothetical"]["status"],"MODELLED_PARTIAL")
+                            self.assertEqual(model.structuredContent["data"]["schema_id"],PROJECTION)
+                            money=await client.call_tool(t.name,{**q,"hypothetical":{
+                                "outcome":"YES","book_side":"asks","stake_unit":"shares","stake":"2",
+                                "include_monetary":True}})
+                            self.assertFalse(money.isError,money.structuredContent)
+                            out=money.structuredContent
+                            Draft202012Validator(t.outputSchema).validate(out)
+                            self.assertEqual(out["data"]["schema_id"],MONETARY_PROJECTION)
+                            self.assertIsNone(out["data"]["hypothetical"]["monetary"]["fee"])
                     base=StdioServerParameters(command=sys.executable,args=["-m","simmer_master.mcp_stdio",
                         "--build-sha","a"*40,"--evidence-dir",str(Path(work)/"ev")],env=ENV)
                     async with stdio_client(base) as channels:

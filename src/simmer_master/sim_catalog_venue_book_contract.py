@@ -3,6 +3,7 @@ from .sim_catalog_contract import _object, contract as _catalogue_contract
 
 TOOL_NAME = "sm_sim_venue_book"
 PROJECTION = "sim-market-venue-book-v1"
+MONETARY_PROJECTION = "sim-market-venue-book-money-v1"
 
 
 def contract(template):
@@ -50,13 +51,34 @@ def contract(template):
         "hypothetical": model,
     }, ("schema_id", "catalogue_scope", "market_id", "catalogued_import_source", "source",
         "acquisition_utc_unix_ms", "snapshot_simultaneous_attested", "market_condition_id", "books"))
+    # Retain strict v1 byte shape. A separate success branch carries opt-in money.
+    amount = _object({
+        **rational["properties"],
+        "unit": {"const": "claim_notional_unit"},
+        "scope": {"type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}:(YES|NO)$"},
+    })
+    null = {"type": "null"}
+    monetary = _object({
+        "gross": {"oneOf": [amount, null]},
+        "adverse_slippage": {"oneOf": [amount, null]},
+        "fee": null, "net": null, "unrounded_fee_estimate": null,
+        "fee_status": {"enum": ["MODEL_NOT_AVAILABLE", "FEE_UNRESOLVED"]},
+    })
+    original = success["properties"]["data"]
+    extended = _object({
+        **original["properties"], "schema_id": {"const": MONETARY_PROJECTION},
+        "hypothetical": _object({**model["properties"], "monetary": monetary}),
+    }, (*original["required"], "hypothetical"))
+    output["oneOf"].append({**success, "properties": {**success["properties"], "data": extended}})
     return {
         "name": TOOL_NAME,
         "description": "Observe separate public Polymarket YES and NO books for a freshly SIM-admitted "
                        "Polymarket-imported market. Visible levels only, not a simultaneous snapshot, "
-                       "execution, fee, or indication of available funds. Optional stake is hypothetical only.",
+                       "execution, fee, or indication of available funds. Optional stake is hypothetical only. "
+                       "Opt-in monetary views use normalized units; fee and net remain unavailable.",
         "inputSchema": _object({"venue": {"const": "sim"}, "market_id": market_id, "hypothetical": _object({
             "outcome": {"enum": ["YES", "NO"]}, "book_side": {"enum": ["bids", "asks"]},
-            "stake_unit": {"enum": ["shares", "claim_notional"]}, "stake": decimal})}, ("venue", "market_id")),
+            "stake_unit": {"enum": ["shares", "claim_notional"]}, "stake": decimal,
+            "include_monetary": {"type": "boolean"}}, ("outcome", "book_side", "stake_unit", "stake"))}, ("venue", "market_id")),
         "outputSchema": output,
     }
