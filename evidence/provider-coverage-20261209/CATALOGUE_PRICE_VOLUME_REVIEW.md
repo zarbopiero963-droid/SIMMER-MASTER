@@ -1,0 +1,7 @@
+# PR-05 / PR-06 — authentic SIM catalogue observation on `3e7e4191`
+
+[Exact read-only receipt](SIM_CATALOGUE_PRICE_VOLUME_AGENT37.json) · [Linux CI](https://github.com/zarbopiero963-droid/SIMMER-MASTER/actions/runs/48370853359/job/148542376470)
+
+Python MCP STDIO on Agent37: four explicit SIM searches, each with one identity GET and one catalogue GET, all HTTP 200. Sports tag, NBA, Premier League and election text queries returned five rows each. Three fields per row matched the parsed provider wire values (60 comparisons), and schema validation passed. Four invalid/out-of-scope requests were denied with zero dispatch; no provider write. Independent read-only review checked the exact source/test blobs, pinned source docs, unchanged SIM identity/GET fence and explicitly limited the PASS to this sampled projection. The authenticated run sent no credentials to the MCP client and publishes no market IDs or raw data.
+
+Missing/null/zero and negative TTL were covered by fixtures, not observed in this run. Decimal-to-float may round at machine precision; numeric comparison on this sample does not attest byte identity or all possible wire decimals. The four search windows reported capped or truncated. No claims of exhaustive catalogue, equivalent SDK pagination, cross-client compatibility, depth/order book, executable quotes, history, currency or settlement. CI is offline; authenticated readings are separate. No new HARD REAL credit and no card closure.
