@@ -1,0 +1,5 @@
+"feature_id","origin","document_claim","surface","interface","relation","observed_status","scope_receipt"
+"CAP-PORTFOLIO","NATIVE_SIMMER","DOC-api-reference/portfolio.md#portfolio","REST","GET /api/sdk/portfolio?venue=sim","EXACT_WIRE","AUTHENTIC_SIM_READ_OBSERVED","SIM_PORTFOLIO_PARITY_CORRELATED.json"
+"CAP-PORTFOLIO","NATIVE_SIMMER","DOC-api-reference/portfolio.md#portfolio","SDK","simmer-sdk 0.27.3 SimmerClient.get_portfolio(venue=sim)","EXACT_WIRE","EXACT_METHOD_ISOLATED_NOT_INSTALLED_SESSION","SIM_PORTFOLIO_PARITY_CORRELATED.json"
+"CAP-PORTFOLIO","NATIVE_SIMMER","DOC-api-reference/portfolio.md#portfolio","MCP","sm_portfolio(venue=sim)","EXACT_WIRE","AUTHENTIC_NATIVE_STDIO_OBSERVED","SIM_PORTFOLIO_PARITY_CORRELATED.json"
+"CAP-AGENT-STATUS","NATIVE_SIMMER","DOC-api-reference/get-agent-me.md#get-agent-me","MCP","sm_agent_status","SEMANTIC_ONLY","AUTHENTIC_NATIVE_STDIO_PARTIAL_PROJECTION","HRM09_CORRELATION.json"
