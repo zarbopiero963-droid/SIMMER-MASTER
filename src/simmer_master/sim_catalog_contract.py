@@ -116,3 +116,56 @@ def scan_contract(template):
                            "upstream errors without retry. This is not a complete taxonomy or a snapshot.",
             "inputSchema": _object({**inputs, "max_pages": budget}, ("venue", "max_pages")),
             "outputSchema": schema}
+
+RECOVERY_TOOL_NAME = "sm_sim_catalog_recover"
+RECOVERY_PROJECTION = "sim-catalog-recovery-v1"
+
+
+def recovery_contract(template):
+    from .sim_catalog_recovery import MAX_REQUESTS
+
+    spec = contract(template)
+    schema = spec["outputSchema"]
+    success, = (v for v in schema["oneOf"] if v["properties"]["status"] != {"const": "error"})
+    props = success["properties"]["data"]["properties"]
+    market = props["markets"]["items"]
+    page = props["page"]["properties"]
+    checkpoint = {"type": "string", "minLength": 1, "maxLength": 100_000}
+    episode = {"type": "string", "pattern": "^[a-f0-9]{32}$"}
+    digest = {"type": "string", "pattern": "^[a-f0-9]{64}$"}
+    flag = {"type": "boolean"}
+    count = {"type": "integer", "minimum": 0, "maximum": MAX_WINDOW}
+    role = {"enum": ["anchor", "observation"]}
+    drift = ["anchor_drift", "short_page", "total_drift", "repeated_market_id"]
+    receipt = _object({
+        "episode_id": episode, "role": role, "offset": page["offset"], "limit": page["limit"],
+        "ordered_digest": digest, "received_count": count, "accepted_count": count,
+        "disposition": {"enum": ["accepted", "anchor_matched", *drift]},
+    })
+    observations = {"type": "array", "maxItems": MAX_WINDOW,
+                    "items": _object({"page_offset": page["offset"], "market": market})}
+    failure = _object({"role": {"enum": ["anchor", "observation", "checkpoint"]}, "offset": page["offset"],
+                       "code": {"type": "string", "maxLength": 80},
+                       "retry_after_ms": {"type": ["integer", "null"], "minimum": 0, "maximum": 86_400_000}})
+    prior = _object({"episode_id": episode, "checkpoint": checkpoint, "reason": {"enum": drift},
+                     "observed_market_count": count, "observations": observations})
+    success["properties"]["data"] = _object({
+        "schema_id": {"const": RECOVERY_PROJECTION}, "episode_id": episode,
+        "prior_episode_id": {"oneOf": [episode, {"type": "null"}]},
+        "query_sha256": digest, "checkpoint": checkpoint, "stop_reason": {"enum": [
+            *drift, "cooldown", "restart_required", "anchor_budget_required", "request_budget",
+            "rate_limited", "provider_error", "end_of_window", "capped_window", "unknown_window"]},
+        "next_offset": {"oneOf": [page["offset"], {"type": "null"}]}, "observed_market_count": count,
+        "provider_cap_observed": flag, "snapshot_attested": {"const": False},
+        "pages": {"type": "array", "maxItems": MAX_REQUESTS, "items": receipt},
+        "observations": observations, "prior_episodes": {"type": "array", "maxItems": 1, "items": prior},
+        "failure": {"oneOf": [failure, {"type": "null"}]},
+    })
+    inputs = {k: v for k, v in spec["inputSchema"]["properties"].items() if k != "ids"}
+    inputs.update(checkpoint=checkpoint, restart_episode=flag, adapt_drift=flag,
+                  max_requests={"type": "integer", "minimum": 1, "maximum": MAX_REQUESTS})
+    return {"name": RECOVERY_TOOL_NAME,
+            "description": "Observe or resume a single explicit SIM catalogue query with a signed private checkpoint. "
+                           "Rechecks the last page, can start one separate episode on drift within budget, and never "
+                           "retries provider errors or claims a complete provider snapshot.",
+            "inputSchema": _object(inputs, ("venue", "max_requests")), "outputSchema": schema}

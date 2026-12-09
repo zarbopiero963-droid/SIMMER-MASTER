@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import hmac
+import stat
 import os
 import re
 from pathlib import Path
@@ -21,6 +23,7 @@ from .catalog import CATALOG_DISPATCH, CatalogReads
 from . import sim_catalog_contract
 from .sim_catalog_scope import SimCatalogScope
 from .sim_catalog_scan import SimCatalogScan
+from .sim_catalog_recovery import SimCatalogRecovery
 from .rest_reads import ProviderError, SimmerRestReads
 from .storage.journal import Journal, OP
 from .ops.replay_worker import ReplayWorker, TOOL as AUTOMATION_TOOL
@@ -123,7 +126,7 @@ def local_status(journal, operation_id):
 def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders=None, sim_fixture=False,
                  portfolio=None, sim_close=None, score_preview=None, fixture_orders=None, risk=None, events=None, agents=None, replay=None,
                  gateway_transport="stdio", automation=None, score_catalog=None, tool_scope=None,
-                 sdk_status_enabled=False, sim_catalog_page_enabled=False, sim_catalog_scan_enabled=False):
+                 sdk_status_enabled=False, sim_catalog_page_enabled=False, sim_catalog_scan_enabled=False, sim_catalog_recovery_key=None):
     authentic = isinstance(reads, SimmerRestReads) and not reads.fixture_mode
     if authentic and evidence is None:
         raise ValueError("Authentic reads require a locally resolvable evidence store")
@@ -150,9 +153,13 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                              and type(reads._sdk_reads) is GuardedSdkRouteReads)
     if any(type(flag) is not bool for flag in (sim_catalog_page_enabled, sim_catalog_scan_enabled)):
         raise ValueError("Invalid trusted catalogue configuration")
-    if (sim_catalog_page_enabled or sim_catalog_scan_enabled) and gateway_transport != "stdio":
+    recovery_enabled = sim_catalog_recovery_key is not None
+    if recovery_enabled and (type(sim_catalog_recovery_key) is not bytes or len(sim_catalog_recovery_key) != 32
+                             or type(reads) is not SimmerRestReads or not reads._sim_pin):
+        raise ValueError("SIM catalogue recovery requires an exact owner key and pinned agent.")
+    if (sim_catalog_page_enabled or sim_catalog_scan_enabled or recovery_enabled) and gateway_transport != "stdio":
         raise ValueError("Explicit SIM catalogue requires local STDIO")
-    scoped_sim_catalogue = SimCatalogScope(reads) if sim_catalog_page_enabled or sim_catalog_scan_enabled else None
+    scoped_sim_catalogue = SimCatalogScope(reads) if sim_catalog_page_enabled or sim_catalog_scan_enabled or recovery_enabled else None
     sim_catalog_page = scoped_sim_catalogue if sim_catalog_page_enabled else None
     sim_catalog_scan = SimCatalogScan(scoped_sim_catalogue) if sim_catalog_scan_enabled else None
     if sim_catalog_page_enabled:
@@ -163,6 +170,15 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
         baseline = next(spec for spec in raw if spec["name"] == "sm_get_health")
         raw.append(sim_catalog_contract.scan_contract(baseline))
         dispatch[sim_catalog_contract.SCAN_TOOL_NAME] = "scan"
+    sim_catalog_recovery = None
+    if recovery_enabled:
+        # Even if the operator reuses a key file, checkpoints are scoped to this identity.
+        scoped_key = hmac.new(sim_catalog_recovery_key, b"sim-recovery-owner-v1\0" +
+                              reads._sim_pin.encode("ascii"), hashlib.sha256).digest()
+        sim_catalog_recovery = SimCatalogRecovery(scoped_sim_catalogue, checkpoint_key=scoped_key)
+        baseline = next(spec for spec in raw if spec["name"] == "sm_get_health")
+        raw.append(sim_catalog_contract.recovery_contract(baseline))
+        dispatch[sim_catalog_contract.RECOVERY_TOOL_NAME] = "run"
     if catalog is not None:
         if not isinstance(catalog, CatalogReads) or catalog.client is not reads:
             raise ValueError("Catalog must use the same scoped read transport")
@@ -272,7 +288,7 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
         effects[name] = (False, True, False)  # isolated journal/fixture state
     if authentic:
         network = (set(DISPATCH) | catalog_names | set(PORTFOLIO_DISPATCH) | set(RISK_DISPATCH)
-                   | set(EVENT_DISPATCH) | {"sm_skill_catalog", sim_catalog_contract.TOOL_NAME, sim_catalog_contract.SCAN_TOOL_NAME}) - {SIM_CLOSE} - set(LOCAL_EVENTS)
+                   | set(EVENT_DISPATCH) | {"sm_skill_catalog", sim_catalog_contract.TOOL_NAME, sim_catalog_contract.SCAN_TOOL_NAME, sim_catalog_contract.RECOVERY_TOOL_NAME}) - {SIM_CLOSE} - set(LOCAL_EVENTS)
         for name in network & dispatch.keys():
             effects[name] = (True, False, True)  # conservative for blocked reads
     if tool_scope is not None:
@@ -384,6 +400,7 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                 # credentials, or upstream body (including through SDK errors).
                 handler = (sim_catalog_page if name == sim_catalog_contract.TOOL_NAME
                            else sim_catalog_scan if name == sim_catalog_contract.SCAN_TOOL_NAME
+                           else sim_catalog_recovery if name == sim_catalog_contract.RECOVERY_TOOL_NAME
                            else catalog if name in catalog_names else portfolio if name in PORTFOLIO_DISPATCH
                            else risk if name in RISK_DISPATCH else events if name in EVENT_DISPATCH
                            else agents if name in AGENT_DISPATCH else replay if name in REPLAY_DISPATCH
@@ -397,7 +414,9 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                     data = {"schema_id": sim_catalog_contract.PROJECTION, **data}
                 if name == sim_catalog_contract.SCAN_TOOL_NAME:
                     data = {"schema_id": sim_catalog_contract.SCAN_PROJECTION, **data}
-                complete = name not in {sim_catalog_contract.TOOL_NAME, sim_catalog_contract.SCAN_TOOL_NAME} and name not in catalog_names and name not in PORTFOLIO_DISPATCH and name not in RISK_DISPATCH and name not in EVENT_DISPATCH and name not in AGENT_DISPATCH and name not in REPLAY_DISPATCH and name not in {"sm_briefing", "sm_get_version_check"} and (
+                if name == sim_catalog_contract.RECOVERY_TOOL_NAME:
+                    data = {"schema_id": sim_catalog_contract.RECOVERY_PROJECTION, **data}
+                complete = name not in {sim_catalog_contract.TOOL_NAME, sim_catalog_contract.SCAN_TOOL_NAME, sim_catalog_contract.RECOVERY_TOOL_NAME} and name not in catalog_names and name not in PORTFOLIO_DISPATCH and name not in RISK_DISPATCH and name not in EVENT_DISPATCH and name not in AGENT_DISPATCH and name not in REPLAY_DISPATCH and name not in {"sm_briefing", "sm_get_version_check"} and (
                     name != "sm_agent_status" or data.get("tier") != "unknown"
                 )
                 result = {
@@ -414,6 +433,8 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                     result["warnings"] = ["One filtered page only; no full catalogue or tag taxonomy is asserted."]
                 if name == sim_catalog_contract.SCAN_TOOL_NAME:
                     result["warnings"] = ["Observed filtered pages only; no stable snapshot, complete taxonomy or complete event outcomes."]
+                if name == sim_catalog_contract.RECOVERY_TOOL_NAME:
+                    result["warnings"] = ["Keep the signed checkpoint and receipts privately. Episodes are separate; no complete snapshot or removal is attested."]
                 if name == LOCAL_AGENT_TOOL:
                     result["warnings"] = ["Fixture accounting only; not a balance, entitlement or separate funds."]
                 if name in LOCAL_REPLAY:
@@ -431,8 +452,8 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                     result = error("SCHEMA_MISMATCH")
                 elif authentic and not is_local and name != AUTOMATION_TOOL and name not in LOCAL_EVENTS and name != LOCAL_AGENT_TOOL and name not in LOCAL_REPLAY:
                     result["evidence_ref"] = evidence.record(name, request_id, data, complete)
-                    result["source"] = "project" if name in {"sm_positions_expiring", sim_catalog_contract.SCAN_TOOL_NAME} else "simmer_rest"
-                    result["provenance"] = "derived" if name in {"sm_positions_expiring", sim_catalog_contract.SCAN_TOOL_NAME} else "provider"
+                    result["source"] = "project" if name in {"sm_positions_expiring", sim_catalog_contract.SCAN_TOOL_NAME, sim_catalog_contract.RECOVERY_TOOL_NAME} else "simmer_rest"
+                    result["provenance"] = "derived" if name in {"sm_positions_expiring", sim_catalog_contract.SCAN_TOOL_NAME, sim_catalog_contract.RECOVERY_TOOL_NAME} else "provider"
             except ProviderError as exc:
                 code = getattr(exc, "code", "UPSTREAM_UNAVAILABLE")
                 if code not in ERRORS:
@@ -454,6 +475,21 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
     return server
 
 
+def _load_recovery_key(path):
+    if path is None:
+        return None
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o077 or info.st_size != 32):
+            raise ValueError("SIM catalogue recovery key must be a private 32-byte regular file.")
+        value = stream.read(33)
+        if len(value) != 32:
+            raise ValueError("SIM catalogue recovery key changed while reading.")
+        return value
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence-dir", type=Path, required=True)
@@ -468,6 +504,8 @@ def main():
                         help="Expose the explicit SIM catalogue page tool over STDIO only.")
     parser.add_argument("--sim-catalog-scan", action="store_true",
                         help="Expose the bounded explicit-SIM catalogue discovery tool over STDIO only.")
+    parser.add_argument("--sim-catalog-recovery-key-file", type=Path,
+                        help="Enable local STDIO recovery using an existing owner-only 32-byte key.")
     parser.add_argument("--dutching-maximin-fixture", action="store_true")
     parser.add_argument("--orders-fixture", action="store_true")
     parser.add_argument("--event-feed-dir", type=Path)
@@ -479,6 +517,7 @@ def main():
     args = parser.parse_args()
     try:
         require_sim_process(os.environ)
+        recovery_key = _load_recovery_key(args.sim_catalog_recovery_key_file)
         catalog_enabled = enabled(os.environ, "SIMMER_MASTER_ENABLE_CATALOG")
         portfolio_enabled = enabled(os.environ, "SIMMER_MASTER_ENABLE_PORTFOLIO")
         risk_enabled = enabled(os.environ, "SIMMER_MASTER_ENABLE_RISK_READS")
@@ -486,6 +525,8 @@ def main():
         agents_enabled = enabled(os.environ, "SIMMER_MASTER_ENABLE_AGENT_VIEWS")
         replay_enabled = enabled(os.environ, "SIMMER_MASTER_ENABLE_REPLAY")
         skills_enabled = enabled(os.environ, "SIMMER_MASTER_ENABLE_PUBLIC_SKILLS")
+    except OSError:
+        parser.error("SIM catalogue recovery key could not be opened safely")
     except (FinancialBoundaryError, ValueError) as exc:
         parser.error(str(exc))
     if (args.journal_dir is None) != (args.journal_scope is None):
@@ -530,7 +571,7 @@ def main():
             parser.error("Use an existing isolated SIM fixture ledger in a private directory")
     reads = SimmerRestReads(
         pinned_sdk_sdist=args.pinned_sdk_sdist,
-        catalog_enabled=catalog_enabled or args.sim_catalog_page or args.sim_catalog_scan, portfolio_enabled=portfolio_enabled, risk_enabled=risk_enabled, events_enabled=events_enabled, skills_enabled=skills_enabled,
+        catalog_enabled=catalog_enabled or args.sim_catalog_page or args.sim_catalog_scan or recovery_key is not None, portfolio_enabled=portfolio_enabled, risk_enabled=risk_enabled, events_enabled=events_enabled, skills_enabled=skills_enabled,
         public_health_proxy=os.environ.get("SIMMER_MASTER_PUBLIC_HEALTH_PROXY") or None,
         api_key=os.environ.get("SIMMER_MASTER_READ_API_KEY") or None,
         authorised_sim_agent_id=os.environ.get("SIMMER_MASTER_READ_AGENT_ID") or None,
@@ -549,7 +590,8 @@ def main():
                                   automation=ReplayWorker(args.offline_status_dir) if args.offline_status_dir else None,
                                   sdk_status_enabled=args.sdk_adapter_status,
                                   sim_catalog_page_enabled=args.sim_catalog_page,
-                                  sim_catalog_scan_enabled=args.sim_catalog_scan))
+                                  sim_catalog_scan_enabled=args.sim_catalog_scan,
+                                  sim_catalog_recovery_key=recovery_key))
     finally:
         close = getattr(reads, "close", None)
         if close:
