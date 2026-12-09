@@ -1,5 +1,5 @@
 {
-  "unique_closed_gate_count": 2,
+  "unique_closed_gate_count": 3,
   "total": 24,
   "certifications": [
     {
@@ -67,6 +67,41 @@
       },
       "CI": "48341013980 / 148435152850; exact 53+4 local qualification, separate genuine Agent37 runs",
       "plan_limitation": "Free attested for the three observed GET requests to portfolio; no other grant inferred."
+    },
+    {
+      "id": "HRM-24",
+      "state": "PASS",
+      "scope": "Controlled deny-only native STDIO MCP for an inert no-credential, no-egress process on Agent37.",
+      "candidate_sha": "f612fd8eb60cfc578b4fd71892635beed03ff804",
+      "tested_tree": "63e2f633355325267d0e0a6cbc5cf989ce885f47",
+      "utc_registered": "2026-12-09T15:54:11.705Z",
+      "expected": "Refuse disallowed financial names and LIVE requests before provider dispatch.",
+      "actual": "40 deny-registry names absent from discovery; 43 of 43 POLICY_DENIED; 0 provider attempts and no inherited sockets. Kernel denies socket/connect; IPv4 and IPv6 probes returned EPERM.",
+      "mcp_calls": 43,
+      "total_provider_calls": 0,
+      "mutations": 0,
+      "redacted_receipt": "HRM24_AGENT37_INERT.json",
+      "receipt_git_blob": "e23d433813537925d54c398170a3259d4e094125",
+      "receipt_sha256": "b9c80474a24b961c8b3fa092b1ab45e29ec115051d9a9be0c56c9a7ff41922c4",
+      "harness_sha256": {
+        "observe": "e7f35550d4cc4b57e959a915c163d2364ac2b8ab7810c0a67edefd9292d37c14",
+        "server": "a843fc390650c4492f800553f7456348b5a6128491c4c8008a55c8fcb10cca86"
+      },
+      "independent_review": {
+        "decision": "APPROVED_LIMITED",
+        "scope": "Independently recomputed immutable proof and per-input fingerprints, verified no funding/egress and exact 43 denials.",
+        "excludes": [
+          "production",
+          "credentialed domains",
+          "remote transport",
+          "enabled SIM execution",
+          "positive LIVE behavior",
+          "other SHA"
+        ]
+      },
+      "CI": "48341013980 / 148435152850; exact 53+4 local qualification separate from actual native deny-only run",
+      "plan_limitation": "Not applicable to credential-free denials",
+      "prior_attempt": "First harness stopped on local startup timeout; NOT_RUN, not counted."
     }
   ]
 }

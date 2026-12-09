@@ -11,3 +11,7 @@ Only the two documented reads were relaxed. The original, stricter gate remains 
 ## Independent decision
 
 **HRM-10 PASS (limited)**: the independently checked first run is retained; the [role-correlated repeat](SIM_PORTFOLIO_PARITY_CORRELATED.json) records each of three target HTTP calls separately from the two identity preflights and pins both harness hashes. See the [certification register](HARD_REAL_CERTIFICATION_REGISTER.json). This attests method-level portfolio SIM parity only, not active positions or the full SDK transport.
+
+## Inert LIVE denial
+
+**HRM-24 PASS (limited)**. In the [real native STDIO deny-only run](HRM24_AGENT37_INERT.json), no credentials or provider egress were available. 40 registry names were absent from discovery and 43/43 inert calls returned POLICY_DENIED without dispatch. The first harness timed out before calls and is NOT_RUN, not counted. The corrected harness applies kernel no-socket/no-connect plus no inherited sockets while allowing private event-loop wakeup. This does not certify positive LIVE, configured SIM execution, remote deployment or any credentialed financial path.
