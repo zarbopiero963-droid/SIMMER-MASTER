@@ -1,5 +1,5 @@
 {
-  "unique_closed_gate_count": 1,
+  "unique_closed_gate_count": 2,
   "total": 24,
   "certifications": [
     {
@@ -34,6 +34,39 @@
       },
       "CI": "48322813439 prior exact f2d3b38 offline qualification only",
       "plan_limitation": "Free attested for identity READ; no commercial denial from this proof"
+    },
+    {
+      "id": "HRM-10",
+      "state": "PASS",
+      "scope": "Only portfolio SIM: same query through native MCP, direct REST and exact isolated SDK get_portfolio method on same pinned subject and bounded window.",
+      "candidate_sha": "f612fd8eb60cfc578b4fd71892635beed03ff804",
+      "tested_tree": "63e2f633355325267d0e0a6cbc5cf989ce885f47",
+      "utc_registered": "2026-12-09T15:51:45.654Z",
+      "expected": "Identical SIM query, documented fields and pinned identity; no writes.",
+      "actual": "Three target GET HTTP 200; four present fields agree; as-of absent in all.",
+      "mcp_calls": 1,
+      "total_provider_calls": 5,
+      "identity_preflights": 2,
+      "target_get_calls": 3,
+      "mutations": 0,
+      "redacted_receipt": "SIM_PORTFOLIO_PARITY_CORRELATED.json",
+      "receipt_git_blob": "fac632e209d1a0462d547f9ada7fbc5c27d139d4",
+      "independently_reviewed_prior_same_candidate_blob": "7c4ad5ee5e28c2ff0d24b4910e821ec3c9d6b71b",
+      "independently_reviewed_prior_receipt_sha256": "f16d716f5fd7f4599795d6a4a21f7cd58d4ad3017daa830c04cd31fe8f3eeec6",
+      "independent_review": {
+        "decision": "APPROVED_LIMITED",
+        "scope": "Bounded portfolio method-level SDK parity. Role-labelled traces and exact harness pins reproduced on same candidate afterward.",
+        "excludes": [
+          "full installed SDK transport",
+          "active SIM positions (no exact SDK query)",
+          "SDK constructor",
+          "unscoped or LIVE routes",
+          "other SHAs",
+          "deployment"
+        ]
+      },
+      "CI": "48341013980 / 148435152850; exact 53+4 local qualification, separate genuine Agent37 runs",
+      "plan_limitation": "Free attested for the three observed GET requests to portfolio; no other grant inferred."
     }
   ]
 }
