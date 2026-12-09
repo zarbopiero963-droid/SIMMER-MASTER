@@ -49,3 +49,9 @@ Il [registro di copertura](MASTER_PAGE_COVERAGE.csv) associa una corsia document
 - [SDK/MCP](SDK_MCP_DOCUMENT_SECTIONS_56.csv): 56 heading, 38 con contenuto operativo e 18 descrittivi; collegamenti all’inventario esistente senza duplicare i contatori. Parità SDK e gestione errori generalizzate, backstop di sell e parità MCP generale non dimostrati.
 
 Riprodurre: `python audit/reconcile_master_page_lanes.py --summary`. I soli conteggi del controllo sono 92 pagine, 0 mancanti, 0 sovrapposte, 311/61/56 righe per corsia. Nessun nuovo PASS o denominatore funzionale. Prossimo: verificare i gruppi semantici e le incongruenze prima di dichiarare implementato o certificato un comportamento.
+
+### Responsabilità confermate per tutti i gruppi già inventariati
+
+Le due partizioni [1–36](FIRST36_OWNER_DECISIONS.csv) e [37–72](OWNER_REVIEW_37_72.csv) sono state confrontate con le schede #88. **51 assegnazioni confermate, 21 corrette**; ora 137/137 gruppi già censiti hanno un responsabile, nessun orfano o conflitto di assegnazione. [Schede aggiornate](MASTER_CARD_ASSIGNMENTS.md). `audit/finalize_master_owner_partitions.py` verifica digest, partizioni disgiunte, responsabilità pregresse e una sola assegnazione per ID. Nessuna scissione o nuovo PASS da questa operazione.
+
+Il [runner gestito delle skill](MANAGED_RUNNER_SCOPE_DISPOSITION.json) risulta descritto come prodotto, ma non emerge un contratto pubblico verificato per governarne il ciclo di vita. Resta bloccato l’adattatore, non il prodotto: non inferire piano, negazione o assenza della funzione e non avviare alcuna strategia. [Riesame indipendente dei nove candidati](GUIDE_NINE_INDEPENDENT_89d97cef.csv): sette documentali senza endpoint pubblico o metodo dedicato verificato, un registro paper locale SDK, un ramo preview esplicito di un’operazione già inventariata. Non sono nove contratti aggiuntivi né nuove certificazioni. Il denominatore finale rimane aperto.

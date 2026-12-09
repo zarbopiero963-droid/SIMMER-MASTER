@@ -1,0 +1,31 @@
+{
+  "id": "CAP-SKILL-MANAGED-RUNNER",
+  "owner": "PR-22",
+  "prior_disposition": "PENDING_NATIVE_CONTRACT",
+  "research_disposition": "PRODUCT_DOCUMENTED_NO_PUBLIC_CONTROL_CONTRACT_FOUND",
+  "eligibility": "BLOCKED_INTERFACE_UNVERIFIED",
+  "as_of": "2026-12-09",
+  "sources": [
+    {
+      "url": "https://docs.simmer.markets/skills/overview#where-does-my-agent-run",
+      "observation": "Describes automaton.managed metadata, installation through Simmer/ClawHub, scheduled managed execution, and execution using the user's key. Does not specify an authenticated public runner-management endpoint or lifecycle schema."
+    },
+    {
+      "url": "https://docs.simmer.markets/runtimes",
+      "observation": "Defines runtime skill compatibility and execution options; no public managed runner control-plane contract identified."
+    }
+  ],
+  "pinned_search": {
+    "openapi_operations": 88,
+    "sdk_declarations": 223,
+    "mcp_inventory_records": 26,
+    "results": "Skill search/detail/submission/metrics and unrelated replay fee scheduling or news-calendar helpers; no pinned public managed-runner start, stop, schedule, status or idempotency contract identified in the examined inventories."
+  },
+  "unsupported_claim": false,
+  "paid_plan_claim": false,
+  "implementation": "No direct provider adapter exposed; existing project-local automation remains separate. Do not start a hosted strategy, send credentials to a new recipient, or infer execution isolation from managed metadata.",
+  "gate": "Reopen when official stable API and entitlement are documented, then independently verify action effects and mode boundaries before enabling any call.",
+  "sim_writes": 0,
+  "provider_calls": 0,
+  "unique_feature_total_changed": false
+}
