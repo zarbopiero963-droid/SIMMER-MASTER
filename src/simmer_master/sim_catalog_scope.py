@@ -46,7 +46,10 @@ def _row(raw):
         _fail("SCOPE_DENIED")
     for key in _METADATA:
         if key in raw:
-            result[key] = _text(raw[key], nullable=True)
+            # Provider sends an empty label for some binary markets. It is not
+            # an unnamed outcome to invent; retain the market with unavailable metadata.
+            value = None if key == "outcome_name" and raw[key] == "" else raw[key]
+            result[key] = _text(value, nullable=True)
     for key in _BOOL_METADATA:
         if key in raw:
             result[key] = None if raw[key] is None else _optional_bool(raw, key)

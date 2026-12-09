@@ -57,6 +57,16 @@ class SimCatalogScopeTests(unittest.TestCase):
                                           "truncated": True, "capped_at_limit": True, "status": "capped_window"})
         self.assertNotIn("agent_id", result)
 
+    def test_blank_outcome_label_is_missing_not_a_rejected_page(self):
+        scope, calls = setup({"markets": [{**ROW, "outcome_name": ""}],
+                              "total": 1})
+        projected = scope.page(venue="sim", limit=1)
+        self.assertIsNone(projected["markets"][0]["outcome_name"])
+        self.assertEqual(projected["markets"][0]["id"], ROW["id"])
+        self.assertEqual(len(calls), 2)
+        scope, _ = setup({"markets": [{**ROW, "outcome_name": chr(10)}], "total": 1})
+        self.assert_rejection("SCHEMA_MISMATCH", scope.page, venue="sim", limit=1)
+
     def test_negative_inputs_never_reach_identity_or_catalogue(self):
         scope, calls = setup({"markets": []})
         for venue in ("live", "polymarket", "SIM", "sandbox", "simmer", None):
