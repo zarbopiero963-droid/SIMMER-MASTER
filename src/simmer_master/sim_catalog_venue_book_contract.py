@@ -34,8 +34,10 @@ def contract(template):
         "observation_age_ms": {"type": "integer", "minimum": 0}, "hypothetical_only": {"const": True},
         "status": {"enum": ["MODELLED_FULL", "MODELLED_PARTIAL", "EMPTY_BOOK", "STALE", "UNATTESTED"]},
         "levels_used": {"type": "integer", "minimum": 0, "maximum": 500},
+        "commission_included": {"const": False},
         **{k: optional_exact for k in ("modelled_shares", "modelled_notional", "unfilled_stake",
-           "reference_price", "weighted_price", "adverse_price_difference")},
+           "reference_price", "weighted_price", "adverse_price_difference", "adverse_price_percent",
+           "visible_shares_total", "visible_notional_total")},
     })
     success["properties"]["data"] = _object({
         "schema_id": {"const": PROJECTION}, "catalogue_scope": {"const": "explicit_sim_id"},

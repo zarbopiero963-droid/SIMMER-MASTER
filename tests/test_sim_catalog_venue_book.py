@@ -102,6 +102,10 @@ class VenueBookTests(unittest.TestCase):
         self.assertEqual(value["adverse_price_difference"],{"numerator":"1","denominator":"20"})
         self.assertEqual(value["unfilled_stake"],{"numerator":"1","denominator":"1"})
         self.assertTrue(value["hypothetical_only"])
+        self.assertFalse(value["commission_included"])
+        self.assertEqual(value["adverse_price_percent"],{"numerator":"25","denominator":"2"})
+        self.assertEqual(value["visible_shares_total"],{"numerator":"2","denominator":"1"})
+        self.assertEqual(value["visible_notional_total"],{"numerator":"9","denominator":"10"})
         calls.clear()
         for bad in ({"stake":"0"}, {"stake_unit":"eur"}, {"outcome":"unknown"}, {"stake":"1e2"}):
             with self.assertRaises(ProviderError):

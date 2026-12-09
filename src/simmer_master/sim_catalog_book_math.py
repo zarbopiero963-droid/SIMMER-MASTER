@@ -60,7 +60,8 @@ def project_book(*, venue, market_id, outcome_id, book_side, price_unit, size_un
         return {**common, "status": "UNATTESTED" if not source_attested else "STALE",
                 "modelled_shares": None, "modelled_notional": None, "unfilled_stake": None,
                 "reference_price": None, "weighted_price": None, "adverse_price_difference": None,
-                "levels_used": 0}
+                "adverse_price_percent": None, "visible_shares_total": None, "visible_notional_total": None,
+                "commission_included": False, "levels_used": 0}
     if type(levels) is not list or len(levels) > 500:
         raise ValueError("Expected bounded ordered levels from a single book side")
     ordered = []
@@ -91,4 +92,7 @@ def project_book(*, venue, market_id, outcome_id, book_side, price_unit, size_un
             "unfilled_stake": _exact(left), "reference_price": _exact(best) if ordered else None,
             "weighted_price": _exact(weighted) if shares else None,
             "adverse_price_difference": _exact(impact) if shares else None,
-            "levels_used": count}
+            "adverse_price_percent": _exact(impact / best * 100) if shares else None,
+            "visible_shares_total": _exact(sum((size for _,size in ordered), Fraction())),
+            "visible_notional_total": _exact(sum((price*size for price,size in ordered), Fraction())),
+            "commission_included": False, "levels_used": count}
