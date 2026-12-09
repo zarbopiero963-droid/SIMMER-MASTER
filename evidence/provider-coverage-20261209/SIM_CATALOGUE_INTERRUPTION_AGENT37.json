@@ -1,0 +1,70 @@
+{
+  "forced_interruption_and_first_drift_lane": {
+    "build_sha": "90881fbf0f7ffc764948c2f2c5d893b4237190b9",
+    "runs": [
+      {
+        "accepted_market_count": 4,
+        "anchor": "anchor_matched",
+        "bounded": true,
+        "checkpoint_readback_sha256": "1166ff5733fadda4cc63534c377a49fba91640e355fd92a7ac8820cc04672d1a",
+        "continued": true,
+        "failure_present": false,
+        "forced_kill_pidfd_verified": true,
+        "genuine_drift_observed": false,
+        "globally_complete": false,
+        "lane": "interruption",
+        "market_page_attempt_budget": 3,
+        "provider_writes_requested": 0,
+        "receipts": [
+          "sha256:4de02fcb07833d97f07129c2fb4b9ec032bd62dddd4bb16872dae8c833e64697",
+          "sha256:28e91d8f6a0e898faa4b48e2c61dc11630a065fa507277a2f863c0c077abaa16"
+        ],
+        "same_total_drift_attested": false,
+        "stop_reason": "request_budget",
+        "tag": "crypto"
+      },
+      {
+        "lane": "drift",
+        "outcome": "LOCAL_OR_UPSTREAM_ABORT"
+      }
+    ]
+  },
+  "wider_natural_drift_observation": {
+    "status": "AUTHENTIC_NATIVE_RECOVERY_NATURAL_DRIFT_CHECK",
+    "utc": "2026-12-09T18:36:41.072392+00:00",
+    "exact_candidate": "90881fbf0f7ffc764948c2f2c5d893b4237190b9",
+    "tree": "773bbca9b551e5384604ab20926791fc9ad18887",
+    "mcp": "1.29.0",
+    "protocol": "2025-11-25",
+    "first_process_observed_markets": 5,
+    "second_process_episode_markets": 15,
+    "same_episode": true,
+    "prior_episode_preserved": false,
+    "first_stop": "request_budget",
+    "second_stop": "request_budget",
+    "second_dispositions": [
+      "anchor_matched",
+      "accepted",
+      "accepted"
+    ],
+    "catalogue_offsets": [
+      0,
+      0,
+      5,
+      10
+    ],
+    "authentic_drift_restart_observed": false,
+    "detected_dispositions": [
+      "anchor_matched",
+      "accepted",
+      "accepted"
+    ],
+    "identity_get": 4,
+    "catalogue_get": 4,
+    "negative_requests": 4,
+    "negative_dispatches": 0,
+    "writes": 0,
+    "snapshot_attested": false,
+    "sdk_parity": "NOT_APPLICABLE_PROJECT_RECOVERY"
+  }
+}
