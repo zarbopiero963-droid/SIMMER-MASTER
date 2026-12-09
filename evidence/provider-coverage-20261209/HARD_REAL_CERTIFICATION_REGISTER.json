@@ -1,5 +1,5 @@
 {
-  "unique_closed_gate_count": 7,
+  "unique_closed_gate_count": 8,
   "total": 24,
   "certifications": [
     {
@@ -239,6 +239,40 @@
         ]
       },
       "plan_limitation": "Verified existing Free identity GETs; no commercial claims."
+    },
+    {
+      "id": "HRM-17",
+      "state": "PASS",
+      "scope": "Operator-controlled ephemeral local grant revocation over a private stateless loopback MCP Streamable HTTP listener on Agent37, existing and fresh TCP connections.",
+      "candidate_sha": "6f4025147442e7477d1309822503c894575c1ff9",
+      "tested_tree": "ded0dccb495cbc671983ec0fbf810b2c63696d88",
+      "tested_at_utc": "2026-12-09T17:33:45.596592+00:00",
+      "utc_registered": "2026-12-09T17:34:25.318Z",
+      "procedure": "Initialize the native MCP client with an ephemeral loopback grant and execute one authenticated-local public provider health read; mark trusted local operator introspection inactive and send the same syntactically valid read using the existing HTTP connection and a fresh connection.",
+      "expected": "Same open connection and a new connection refuse the revoked grant without upstream dispatch.",
+      "actual": "Initial native health tool output schema valid and actual public HTTPS GET 200. Two inactive introspection checks; 401 over same TCP and fresh TCP. No rejected request reached the provider, no real provider grant changed, no writes.",
+      "tool_invocations": 3,
+      "positive_mcp_calls": 1,
+      "provider_get_calls": 1,
+      "provider_calls_after_revocation": 0,
+      "mutations": 0,
+      "redacted_receipt": "HRM17_AGENT37_LOCAL_REVOCATION.json",
+      "receipt_git_blob": "37b70a2b99a73c3d29e02a805cc499a7bda2dd72",
+      "receipt_sha256": "e7459dc200cc78f9df1bbfd5bdd92c058eeebef903ba903729ffd15d97104f56",
+      "CI": "48355454457 / 148487283652 exact head offline qualification; real loopback/provider observation separate",
+      "independent_review": {
+        "decision": "APPROVED_LIMITED_EXACT_SHA",
+        "scope": "Real gate applied on same open TCP peer and separate fresh peer with trusted local introspection revocation; immutable blob recomputed.",
+        "excludes": [
+          "external issuer",
+          "production",
+          "hosted or remote ingress",
+          "persistent MCP session state",
+          "SIM writes",
+          "provider account grant changes"
+        ]
+      },
+      "plan_limitation": "Only public health GET; no authenticated provider entitlement needed or inferred."
     }
   ]
 }
