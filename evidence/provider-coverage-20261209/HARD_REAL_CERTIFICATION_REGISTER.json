@@ -1,5 +1,5 @@
 {
-  "unique_closed_gate_count": 8,
+  "unique_closed_gate_count": 9,
   "total": 24,
   "certifications": [
     {
@@ -273,6 +273,41 @@
         ]
       },
       "plan_limitation": "Only public health GET; no authenticated provider entitlement needed or inferred."
+    },
+    {
+      "id": "HRM-18",
+      "state": "PASS",
+      "scope": "Native Python MCP Streamable HTTP reconnect and revoked-grant rejection on an isolated stateless Agent37 TLS loopback listener.",
+      "candidate_sha": "6f4025147442e7477d1309822503c894575c1ff9",
+      "tested_tree": "ded0dccb495cbc671983ec0fbf810b2c63696d88",
+      "tested_at_utc": "2026-12-09T17:36:23.064329+00:00",
+      "utc_registered": "2026-12-09T17:37:03.050Z",
+      "procedure": "Open two independently initialized Python MCP clients using the same ephemeral local grant and verified dedicated TLS trust with loopback IP SAN, check equivalent scope and public health structured output; revoke locally and try the same read over a third distinct TLS/TCP connection.",
+      "expected": "Fresh authorized connection preserves the same read scope over verified TLS; revoked local grant cannot be reused or forwarded.",
+      "actual": "Two real public health HTTPS GET HTTP 200 on distinct verified TLS sockets with same grant and scope. Fresh third verified TLS socket after local revocation returned 401; no post-revocation dispatch, no writes, no provider account grant changed.",
+      "tool_invocations": 3,
+      "positive_mcp_calls": 2,
+      "provider_get_calls": 2,
+      "provider_calls_after_revocation": 0,
+      "mutations": 0,
+      "redacted_receipt": "HRM18_AGENT37_TLS_RECONNECT.json",
+      "receipt_git_blob": "9d07b89fe7724560d57c54dec38431ab3eb6e89a",
+      "receipt_sha256": "4eace59b713b8a40a30d837f40d3792120691cdf2f7d1d49102cae82531adec6",
+      "prior_plain_loopback_receipt_git_blob": "3341bae2bbe8b948183b96147656bae843cba40a",
+      "CI": "48355454457 / 148487283652 exact head offline qualification; authentic local TLS proof separately observed",
+      "independent_review": {
+        "decision": "APPROVED_LIMITED_EXACT_SHA",
+        "scope": "Independently recomputed immutable redacted receipt hash and checked TLS reconnect/revoked-grant criterion on isolated exact runtime.",
+        "excludes": [
+          "external issuer",
+          "production",
+          "hosted or remote ingress",
+          "persistent MCP sessions and replay",
+          "SIM writes",
+          "provider account grant changes"
+        ]
+      },
+      "plan_limitation": "Public health GET only; no provider entitlement inferred."
     }
   ]
 }
