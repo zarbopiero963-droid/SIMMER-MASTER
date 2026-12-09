@@ -31,7 +31,7 @@ POSITION = dict(market_id="market-a",venue="sim",shares_yes=4.5,shares_no=0,
 TRADE = dict(venue="sim",agent_id=PIN,trade_id="trade-1",market_id="market-a",side="yes",
              action="sell",shares=2.25,cost=1.5,created_at="2026-01-01T00:00:00Z")
 BAL = dict(sim=dict(balance=1500.2,pnl=-0.2,positions_count=1,total_exposure=30),
-           total={"balance":999999},polymarket={"wallet_id":"not-for-client"})
+           total={"balance":999999},polymarket={"balance":0,"pnl":None},kalshi={})
 
 
 class Fixture:
@@ -77,13 +77,13 @@ class PortfolioTests(unittest.TestCase):
 
     def test_sim_portfolio_partial_bucket_ignores_mixed_and_legacy_totals(self):
         # The provider documents both venue buckets and legacy flat fields.
-        # Missing SIM fields stay unknown even when other venues have values.
+        # Missing SIM fields stay unknown; blank other buckets and legacy fields are not substitutes.
         self.f.payloads["/api/sdk/portfolio"] = {
             "sim": {"balance": 0, "pnl": None, "positions_count": 0,
                     "pnl_stale": True, "pnl_as_of": None},
             "total": {"positions_count": 27, "total_exposure": 8000},
             "sim_balance": 321, "sim_pnl": 987, "balance_usdc": 6000,
-            "polymarket": {"pnl": 900}, "kalshi": {"pnl": 700},
+            "polymarket": {"pnl": 0, "pnl_stale": False}, "kalshi": None,
         }
         self.assertEqual(self.f.portfolio.portfolio(venue="sim")["sim"], {
             "balance": "0", "pnl": None, "positions_count": 0,

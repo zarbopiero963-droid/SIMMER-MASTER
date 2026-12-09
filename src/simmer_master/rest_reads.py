@@ -444,6 +444,25 @@ class SimmerRestReads:
             raise ProviderError("SCOPE_DENIED", "The requested SIM-only operation requires a SIM-only account.")
         return actual
 
+    def _read_explicit_sim_projection(self, path: str, *, venue: str) -> tuple[str, dict]:
+        """Only authenticated, explicitly SIM-filtered portfolio and positions reads.
+
+        The account flag is not an entitlement for these two projections. Other
+        callers (including trading workflows) retain the stricter identity gate.
+        """
+        if not self.portfolio_enabled or type(venue) is not str or venue != "sim":
+            raise ProviderError("SCOPE_DENIED", "Explicit SIM projection required.")
+        if path == "/api/sdk/portfolio":
+            query = {"venue": "sim"}
+        elif path == "/api/sdk/positions":
+            query = {"venue": "sim", "status": "active"}
+        else:
+            raise ProviderError("POLICY_DENIED", "Route outside the explicit SIM projection allowlist.")
+        actual, payload = self._pin_identity()
+        if type(payload.get("real_trading_enabled")) is not bool:
+            raise ProviderError("SCOPE_DENIED", "The provider trading flag does not match its documented type.")
+        return actual, _json_object(self._get(path, query))
+
     def agent_identity(self, *, include: str | None = None) -> dict:
         if include is not None:
             raise ProviderError("POLICY_DENIED", "Expanded account fields are not enabled in PR02.")

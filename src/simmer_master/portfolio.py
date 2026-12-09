@@ -74,6 +74,36 @@ def fields(**values):
             for k, (kind, value, unit) in values.items() if value is not None]
 
 
+# A filtered response can still serialize neutral placeholders for other venues.
+_OTHER_VENUES = ("polymarket", "kalshi", "hyperliquid")
+_NEUTRAL_AMOUNTS = frozenset({"balance", "pnl", "positions_count", "total_exposure"})
+
+
+def verify_sim_projection_scope(raw):
+    if (("venue" in raw and raw["venue"] != "sim") or
+            ("currency" in raw and raw["currency"] not in ("SIM", "$SIM"))):
+        reject("BLOCKED_PROVIDER_CONTRACT")
+
+
+def verify_no_populated_other_venue(raw):
+    for venue in _OTHER_VENUES:
+        bucket = raw.get(venue)
+        if bucket is None:
+            continue
+        if type(bucket) is not dict:
+            reject("BLOCKED_PROVIDER_CONTRACT")
+        for field, value in bucket.items():
+            if field in _NEUTRAL_AMOUNTS:
+                if value is not None and (type(value) not in (int, Decimal) or value != 0):
+                    reject("BLOCKED_PROVIDER_CONTRACT")
+            elif field in ("pnl_source", "pnl_as_of") and value is None:
+                continue
+            elif field == "pnl_stale" and (value is None or value is False):
+                continue
+            else:
+                reject("BLOCKED_PROVIDER_CONTRACT")
+
+
 class PortfolioReads:
     def __init__(self, client, *, clock=lambda: datetime.now(timezone.utc)):
         if not isinstance(client, SimmerRestReads) or not client.portfolio_enabled:
@@ -95,10 +125,13 @@ class PortfolioReads:
 
     def portfolio(self, *, venue):
         self._venue(venue)
-        _, raw = self._read("/api/sdk/portfolio", {})
+        _, raw = self.client._read_explicit_sim_projection("/api/sdk/portfolio", venue=venue)
+        verify_sim_projection_scope(raw)
+        verify_no_populated_other_venue(raw)
         bucket = raw.get("sim")
         if type(bucket) is not dict:
             reject("BLOCKED_PROVIDER_CONTRACT")
+        verify_sim_projection_scope(bucket)
         count = bucket.get("positions_count")
         if count is not None and (type(count) is not int or count < 0):
             reject("BLOCKED_PROVIDER_CONTRACT")
@@ -113,6 +146,10 @@ class PortfolioReads:
 
     def _positions(self, *, require_owner=False):
         pin, raw = self._read("/api/sdk/positions", {"status":"active"})
+        return self._decode_positions(pin, raw, require_owner=require_owner)
+
+    @staticmethod
+    def _decode_positions(pin, raw, *, require_owner=False):
         entries = raw.get("positions")
         if type(entries) is not list or len(entries)>1000:
             reject("BLOCKED_PROVIDER_CONTRACT")
@@ -120,6 +157,7 @@ class PortfolioReads:
         for row in entries:
             if type(row) is not dict or row.get("venue") != "sim" or row.get("agent_id",None if require_owner else pin) != pin:
                 reject("BLOCKED_PROVIDER_CONTRACT")
+            verify_sim_projection_scope(row)
             market = ident(row.get("market_id"))
             for side in ("yes","no"):
                 shares = decimal(row.get("shares_"+side), unsigned=True)
@@ -142,7 +180,9 @@ class PortfolioReads:
         if cursor is not None:
             # No documented provider cursor or snapshot contract.
             reject("BLOCKED_PROVIDER_CONTRACT")
-        found = self._positions()
+        pin, raw = self.client._read_explicit_sim_projection("/api/sdk/positions", venue=venue)
+        verify_sim_projection_scope(raw)
+        found = self._decode_positions(pin, raw)
         rows = [dict(market_id=m,side=s,shares=q,pnl_sim=None,
                      position_ref=safe_position_ref(self.client._sim_pin,m,s))
                 for m,s,q,_ in found[:page_size]]
