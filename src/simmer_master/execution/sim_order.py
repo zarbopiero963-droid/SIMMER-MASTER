@@ -11,6 +11,7 @@ import re
 import anyio
 import httpx
 
+from ..operating_mode import OperatingMode, select_profile
 from ..policy import PROVIDER_ORIGIN
 from ..rest_reads import HttpResponse, ProviderError, _MAX_BODY, _json_object, _status_error
 from ..storage.journal import JournalDenied
@@ -108,6 +109,39 @@ class SimOrderLimits:
         maximum = self.max_buy_sim if order.action == "buy" else self.max_sell_shares
         if maximum is not None and Decimal(order.quantity) > Decimal(maximum):
             deny("POLICY_DENIED")
+
+
+_MAX_OPERATOR_CONFIG_BYTES = 4096
+
+
+def _unique_config_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate operator configuration field")
+        result[key] = value
+    return result
+
+
+def _reject_config_number(_):
+    raise ValueError("Operator limits must be decimal strings")
+
+
+def parse_sim_operator_config(raw: bytes) -> SimOrderLimits:
+    """Parse trusted local configuration, never an MCP request argument."""
+    if type(raw) is not bytes or not 0 < len(raw) <= _MAX_OPERATOR_CONFIG_BYTES:
+        raise ValueError("Invalid SIM operator configuration")
+    try:
+        config = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_config_pairs,
+                            parse_int=_reject_config_number, parse_float=_reject_config_number,
+                            parse_constant=_reject_config_number)
+        if type(config) is not dict or set(config) != {"mode", "venue", "limits"}:
+            raise ValueError("Invalid operator configuration fields")
+        if select_profile(config["mode"], venue=config["venue"]).mode is not OperatingMode.SIM:
+            raise ValueError("Expected SIM operator profile")
+        return SimOrderLimits.from_mapping(config["limits"])
+    except (ValueError, RecursionError):
+        raise ValueError("Invalid SIM operator configuration") from None
 
 
 def _verify_provider_sim_scope(pin, key):
@@ -271,6 +305,14 @@ class SimOrders:
         self.limits = SimOrderLimits() if limits is None else limits
         self.journal, self.pin, self.api_key = journal, pin, api_key
         self.identity, self.permit, self.post, self.attest = identity, permit, post, attest
+
+    @classmethod
+    def from_operator_config(cls, config: bytes, *, journal, pin, api_key,
+                             identity, permit, post, attest=None):
+        """Construct with operator policy; authorization remains separate."""
+        return cls(journal=journal, pin=pin, api_key=api_key, identity=identity,
+                   permit=permit, post=post, attest=attest,
+                   limits=parse_sim_operator_config(config))
 
     def call(self, **args):
         request = Order.parse(args)

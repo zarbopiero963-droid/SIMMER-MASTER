@@ -20,3 +20,7 @@ I test devono includere modalità o configurazione assente/errata, limiti utente
 2. Concordare separatamente il tetto di importo BUY in SIM e il tetto di quote SELL. Usare lo [schema](../config/sim-order-limits.schema.json) e il [file di esempio senza segreti](../config/sim-order-limits.example.json). Il costruttore dell'adattatore usa `SimOrderLimits.from_mapping()`; il file è un esempio per l'integrazione fidata, non un'opzione di attivazione CLI.
 3. I limiti locali possono solo restringere l'operazione autorizzata. Precisione, restrizioni e disponibilità del provider restano indipendenti. Nessuna riscrittura automatica dell'importo o della venue.
 4. Questa tranche rimuove il default del selettore e sostituisce il tetto fisso del parser SIM con massimali utente facoltativi. Strategie e automazioni globali, esposizione in configurazione CLI e routing LIVE non sono completati da questa tranche.
+
+### Profilo JSON dell'adattatore
+
+Per l'integrazione fidata utilizzare `SimOrders.from_operator_config()` con i byte del [profilo di esempio](../config/sim-operator.example.json) e separatamente le dipendenze operative e il permesso. Lo [schema del profilo](../config/sim-operator.schema.json) richiede esplicitamente `mode`, `venue` e `limits`. Questa corsia accetta solo SIM e venue `sim`; l'assenza di modalità, un conflitto, duplicati o campi estranei sono errori. Il profilo non contiene credenziali, grant o un interruttore per il provider. Non è caricato automaticamente dal CLI.

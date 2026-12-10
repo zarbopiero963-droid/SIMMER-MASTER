@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Explicit local SIM operator policy",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["mode", "venue", "limits"],
+  "properties": {
+    "mode": {"const": "SIM"},
+    "venue": {"const": "sim"},
+    "limits": {"$ref": "sim-order-limits.schema.json"}
+  }
+}
