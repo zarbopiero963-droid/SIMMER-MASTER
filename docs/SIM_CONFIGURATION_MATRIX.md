@@ -44,3 +44,5 @@ Rigenerazione dopo aver aggiunto o rimosso sorgenti dall'indice Git: `python aud
 | CFG-09-01 | `execution/sim_order.py:parse_sim_operator_config/export_sim_operator_config` | `schema_version`; import legacy e export canonico | Versioni sconosciute e chiavi estranee rifiutate; non concede permessi. | `test_sim_operator_configuration`. |
 
 Per questi parametri il collegamento è implementato e testato offline; non si tratta di certificazioni di routing, trading, esecuzione automatica o servizio del provider.
+
+| CFG-19 | PR-12/13/26 | Policy locale v1; tetti replay e freschezza locale | `operator_policy.OperatorPolicy`, `replay.experiments.compare/main`, `risk.monitors` | Python/CLI replay; Python rischio fixture | Tetti cumulativi, export/import canonico; non provider | `test_operator_policy` |

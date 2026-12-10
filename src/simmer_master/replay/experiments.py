@@ -6,12 +6,13 @@ import hashlib
 import json
 import sys
 
+from ..operator_policy import LIMITS, MAX_POLICY_BYTES, OperatorPolicy
 from .backtest import replay
 from .tapes import TapeError, _SAMPLE_SHA256, bounded, load, strict
 
 MAX_MANIFEST_BYTES = 4096
-MAX_SCENARIOS = 8
-MAX_WINDOW_SECONDS = 31 * 86400
+MAX_SCENARIOS = LIMITS["replay_scenarios"]
+MAX_WINDOW_SECONDS = LIMITS["replay_window_seconds"]
 MODEL = "r13-local-fixed-plan-bps-v1"
 
 
@@ -21,13 +22,19 @@ def _digest(value):
 
 
 def compare(raw, *, folder=None, max_scenarios=MAX_SCENARIOS,
-            max_window_seconds=MAX_WINDOW_SECONDS):
+            max_window_seconds=MAX_WINDOW_SECONDS, policy=None):
     """Run fixed signals only, with no imported executable code or upstream I/O.
 
     Folder and optional narrowing budgets are operator-owned, not manifest data.
     """
     max_scenarios = bounded(max_scenarios, 1, MAX_SCENARIOS)
     max_window_seconds = bounded(max_window_seconds, 1, MAX_WINDOW_SECONDS)
+    if policy is not None:
+        if type(policy) is not OperatorPolicy:
+            raise TapeError("Expected a validated, local operator policy")
+        scope = {"module": "replay", "operation": "replay.compare"}
+        max_scenarios = policy.ceiling("replay_scenarios", base=max_scenarios, **scope)
+        max_window_seconds = policy.ceiling("replay_window_seconds", base=max_window_seconds, **scope)
     if type(raw) is not bytes or not 1 <= len(raw) <= MAX_MANIFEST_BYTES:
         raise TapeError("Experiment manifest size out of bounds")
     try:
@@ -84,11 +91,17 @@ def main():
                         help="Operator budget within the local resource ceiling.")
     parser.add_argument("--max-window-seconds", type=int, default=MAX_WINDOW_SECONDS,
                         help="Operator budget for the requested window in seconds.")
+    parser.add_argument("--operator-policy", help="Trusted local v1 policy JSON file.")
     args = parser.parse_args()
     try:
+        policy = None
+        if args.operator_policy is not None:
+            with open(args.operator_policy, "rb") as file:
+                policy = OperatorPolicy(file.read(MAX_POLICY_BYTES + 1))
         result = compare(sys.stdin.buffer.read(MAX_MANIFEST_BYTES + 1), folder=args.tape_dir,
-                         max_scenarios=args.max_scenarios, max_window_seconds=args.max_window_seconds)
-    except TapeError as exc:
+                         max_scenarios=args.max_scenarios, max_window_seconds=args.max_window_seconds,
+                         policy=policy)
+    except (OSError, ValueError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
     print(json.dumps(result, sort_keys=True, separators=(",", ":")))

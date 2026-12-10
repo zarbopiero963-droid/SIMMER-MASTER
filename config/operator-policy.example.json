@@ -1,0 +1,9 @@
+{
+  "version": 1,
+  "general": {"replay_scenarios": 6, "observation_age_seconds": 25},
+  "module": {"replay": {"replay_window_seconds": 604800}},
+  "agent": {"agent-a": {"observation_age_seconds": 20}},
+  "strategy": {"strategy-a": {"observation_age_seconds": 18}},
+  "market": {"market-a": {"observation_age_seconds": 15}},
+  "operation": {"replay.compare": {"replay_scenarios": 4}, "risk.observe": {"observation_age_seconds": 12}}
+}

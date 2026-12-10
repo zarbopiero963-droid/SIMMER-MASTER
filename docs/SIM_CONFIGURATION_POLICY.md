@@ -35,3 +35,12 @@ Nell'adattatore SIM, prima si verifica il permesso operativo indipendente, poi s
 
 - Nel replay degli esperimenti, passare `--max-scenarios` e `--max-window-seconds` a `python -m simmer_master.replay.experiments` (manifest JSON via stdin). Il budget dell'operatore restringe il perimetro consentito invece di troncare l'esperimento. I soffitti di risorse `8` scenari e `31` giorni restano in attesa di qualifica separata. Il risultato e il digest non cambiano per un manifest che rientra in entrambi i budget.
 - Nell'[esempio di osservazione SIM](../config/sim-observation.example.json) le soglie sono frazioni, non percentuali intere. Il chiamante costruisce `SimObservationConfig.from_mapping()` e lo passa come `config` a `observe_fixture_position()`. La policy e gli override puntuali sono alternativi: se presenti insieme sono rifiutati. `halted` decide se riportare un trigger; un trigger non rappresenta invio o esecuzione. Identità, venue SIM, unità, timestamp UTC e massima freschezza restano protetti. Nessun monitor provider viene armato.
+
+### Policy gerarchica locale v1
+
+Il [profilo di esempio](../config/operator-policy.example.json) e il suo [schema](../config/operator-policy.schema.json) contengono solo massimali tecnici locali. L'operatore sceglie il file; non viene letto da richieste REST/MCP o dal manifest dell'esperimento. La policy applica, in ordine, generale → modulo → agente → strategia → mercato → operazione. Per i massimali vince il minimo tra i livelli applicabili e il tetto esplicito del chiamante. Nessun livello può rialzare un tetto; regole non corrispondenti non si applicano. `OperatorPolicy.export()` restituisce JSON canonico da salvare o reimportare.
+
+- Replay: `python -m simmer_master.replay.experiments --operator-policy config/operator-policy.example.json < manifest.json` applica entrambi i massimali prima del caricamento del tape. Modulo `replay`, operazione `replay.compare`; non deduce agente, mercato o strategia dal manifest. Il profilo non cambia i risultati ammissibili.
+- Rischio locale: passare la policy validata e, quando disponibile, la strategia scelta dal chiamante fidato a `observe_fixture_position(..., config=..., policy=..., strategy=...)` o a `SimObservationConfig.evaluate()`. Modulo `risk`, operazione `risk.observe`; usa l'agente e il mercato attesi, non quelli del dato ricevuto, e applica il solo tetto sulla freschezza.
+
+Questi ingressi sono locali e non concedono autorità, non espongono segreti, non selezionano una venue e non sostituiscono i collaudi Simmer.
