@@ -20,11 +20,14 @@ def _digest(value):
     return hashlib.sha256(canonical.encode("ascii")).hexdigest()
 
 
-def compare(raw, *, folder=None):
+def compare(raw, *, folder=None, max_scenarios=MAX_SCENARIOS,
+            max_window_seconds=MAX_WINDOW_SECONDS):
     """Run fixed signals only, with no imported executable code or upstream I/O.
 
-    folder, if set, is an operator-controlled tape directory, not manifest data.
+    Folder and optional narrowing budgets are operator-owned, not manifest data.
     """
+    max_scenarios = bounded(max_scenarios, 1, MAX_SCENARIOS)
+    max_window_seconds = bounded(max_window_seconds, 1, MAX_WINDOW_SECONDS)
     if type(raw) is not bytes or not 1 <= len(raw) <= MAX_MANIFEST_BYTES:
         raise TapeError("Experiment manifest size out of bounds")
     try:
@@ -36,9 +39,9 @@ def compare(raw, *, folder=None):
     } or type(manifest["version"]) is not int or manifest["version"] != 1):
         raise TapeError("Unknown experiment manifest fields or version")
     start = bounded(manifest["start_epoch_s"], 1, 4_102_444_799)
-    end = bounded(manifest["end_epoch_s"], start + 1, min(4_102_444_800, start + MAX_WINDOW_SECONDS))
+    end = bounded(manifest["end_epoch_s"], start + 1, min(4_102_444_800, start + max_window_seconds))
     fees = manifest["fee_bps"]
-    if type(fees) is not list or not 1 <= len(fees) <= MAX_SCENARIOS:
+    if type(fees) is not list or not 1 <= len(fees) <= max_scenarios:
         raise TapeError("Experiment scenario count out of bounds")
     fees = [bounded(fee, 0, 10_000) for fee in fees]
     if fees != sorted(set(fees)):
@@ -77,9 +80,14 @@ def compare(raw, *, folder=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--tape-dir", help="Operator-approved local directory for tapes named by digest.")
+    parser.add_argument("--max-scenarios", type=int, default=MAX_SCENARIOS,
+                        help="Operator budget within the local resource ceiling.")
+    parser.add_argument("--max-window-seconds", type=int, default=MAX_WINDOW_SECONDS,
+                        help="Operator budget for the requested window in seconds.")
     args = parser.parse_args()
     try:
-        result = compare(sys.stdin.buffer.read(MAX_MANIFEST_BYTES + 1), folder=args.tape_dir)
+        result = compare(sys.stdin.buffer.read(MAX_MANIFEST_BYTES + 1), folder=args.tape_dir,
+                         max_scenarios=args.max_scenarios, max_window_seconds=args.max_window_seconds)
     except TapeError as exc:
         print(str(exc), file=sys.stderr)
         return 2

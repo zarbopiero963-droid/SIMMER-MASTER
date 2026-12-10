@@ -3,10 +3,24 @@
   "title": "Explicit local SIM operator policy",
   "type": "object",
   "additionalProperties": false,
-  "required": ["mode", "venue", "limits"],
+  "required": [
+    "mode",
+    "venue",
+    "limits"
+  ],
   "properties": {
-    "mode": {"const": "SIM"},
-    "venue": {"const": "sim"},
-    "limits": {"$ref": "sim-order-limits.schema.json"}
+    "schema_version": {
+      "const": "1",
+      "description": "Optional for older version-1 imports; always emitted by the exporter."
+    },
+    "mode": {
+      "const": "SIM"
+    },
+    "venue": {
+      "const": "sim"
+    },
+    "limits": {
+      "$ref": "sim-order-limits.schema.json"
+    }
   }
 }

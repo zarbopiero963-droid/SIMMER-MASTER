@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 import httpx
 
 from simmer_master.execution.sim_order import (
-    Order, ProviderSimPost, SimOrders, SimPost, parse_sim_operator_config,
+    Order, ProviderSimPost, SimOrders, SimPost, export_sim_operator_config, parse_sim_operator_config,
 )
 from simmer_master.rest_reads import ProviderError
 
@@ -25,6 +25,23 @@ class SimOperatorConfiguration(unittest.TestCase):
         self.assertEqual((parsed.max_buy_sim, parsed.max_sell_shares), ("10", "100"))
         empty_limits = parse_sim_operator_config(b'{"mode":"SIM","venue":"sim","limits":{}}')
         self.assertIsNone(empty_limits.max_sell_shares)
+
+    def test_import_legacy_and_export_canonical_v1_without_authority(self):
+        for raw in (CONFIG, b'{"mode":"SIM","venue":"sim","limits":{}}'):
+            parsed = parse_sim_operator_config(raw)
+            exported = export_sim_operator_config(parsed)
+            self.assertIn(b'"schema_version":"1"', exported)
+            self.assertEqual(parse_sim_operator_config(exported), parsed)
+            self.assertEqual(export_sim_operator_config(parse_sim_operator_config(exported)), exported)
+            self.assertNotIn(b"provider_verified", exported)
+        with self.assertRaises(ValueError):
+            export_sim_operator_config({"max_buy_sim": "10"})
+
+    def test_rejects_unknown_invalid_and_duplicate_versions(self):
+        for suffix in (b',"schema_version":"2"}', b',"schema_version":null}',
+                       b',"schema_version":1}', b',"schema_version":"1","schema_version":"1"}'):
+            with self.subTest(suffix=suffix), self.assertRaises(ValueError):
+                parse_sim_operator_config(CONFIG[:-1] + suffix)
 
     def test_ambiguous_malformed_or_unauthorized_configuration_is_denied(self):
         for raw in (

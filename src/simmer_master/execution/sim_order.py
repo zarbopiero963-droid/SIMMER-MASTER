@@ -135,13 +135,28 @@ def parse_sim_operator_config(raw: bytes) -> SimOrderLimits:
         config = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_config_pairs,
                             parse_int=_reject_config_number, parse_float=_reject_config_number,
                             parse_constant=_reject_config_number)
-        if type(config) is not dict or set(config) != {"mode", "venue", "limits"}:
+        keys = {"mode", "venue", "limits"}
+        if type(config) is not dict or set(config) not in (keys, keys | {"schema_version"}):
             raise ValueError("Invalid operator configuration fields")
+        version = config.get("schema_version", "1")
+        if type(version) is not str or version != "1":
+            raise ValueError("Unsupported operator configuration version")
         if select_profile(config["mode"], venue=config["venue"]).mode is not OperatingMode.SIM:
             raise ValueError("Expected SIM operator profile")
         return SimOrderLimits.from_mapping(config["limits"])
     except (ValueError, RecursionError):
         raise ValueError("Invalid SIM operator configuration") from None
+
+
+def export_sim_operator_config(limits: SimOrderLimits) -> bytes:
+    """Canonical SIM policy v1, without secrets, consent or transport permissions."""
+    if type(limits) is not SimOrderLimits:
+        raise ValueError("Exact trusted SIM order limits required")
+    result = {
+        "schema_version": "1", "mode": "SIM", "venue": "sim",
+        "limits": {"max_buy_sim": limits.max_buy_sim, "max_sell_shares": limits.max_sell_shares},
+    }
+    return json.dumps(result, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
 
 
 def _verify_provider_sim_scope(pin, key):

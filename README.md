@@ -43,6 +43,8 @@ SIMMER-MASTER/
 - **I massimali sono scelti dall’operatore, entro quelli del fornitore.** L’adattatore SIM accetta `SimOrderLimits.from_mapping({"max_buy_sim": "25", "max_sell_shares": "100"})` nel punto di configurazione fidato che costruisce `SimOrders`. I numeri sono un esempio: l’importo BUY è in SIM, il limite SELL è in quote. Se un massimale locale è omesso, non viene sostituito con un tetto arbitrario. Restano vincoli di precisione, identità, provider e autorizzazione. I parametri MCP non cambiano la policy. In un’integrazione fidata, `SimOrders.from_operator_config()` legge il [profilo JSON esplicito](config/sim-operator.example.json), validato prima di costruire l’adattatore. Non attribuisce permessi né attiva il provider.
 - **Stato corrente:** qualificazione in corso, non rilascio. Il trasporto SIM autentico resta bloccato alla registrazione finché non è qualificato; non c’è un’opzione CLI per abilitarlo. Nessuna modifica alla pausa o alle impostazioni Simmer. I risultati storici Atlas non certificano la configurazione corrente.
 
+I profili SIM si importano/esportano in JSON v1 senza segreti. Il backtest locale accetta un budget di scenari e finestra; il monitor locale SIM accetta soglie, stato di sospensione e freschezza espliciti. Questi controlli non inviano ordini.
+
 Vedi [politica di configurazione](docs/SIM_CONFIGURATION_POLICY.md), [matrice per modulo](docs/SIM_CONFIGURATION_MATRIX.md) e [percorso SIM del fornitore](docs/SIM_PROVIDER_TRANSPORT.md).
 
 ## See Also

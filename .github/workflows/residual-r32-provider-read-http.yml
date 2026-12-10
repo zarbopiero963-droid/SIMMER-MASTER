@@ -19,6 +19,11 @@ on:
       - 'tests/test_sim_lifecycle.py'
       - 'tests/test_sim_provider_mcp_gate.py'
       - 'tests/test_sim_operator_configuration.py'
+      - 'src/simmer_master/replay/experiments.py'
+      - 'src/simmer_master/risk/monitors.py'
+      - 'tests/residual_r13_experiments_test.py'
+      - 'tests/test_sim_observation_config.py'
+      - 'config/sim-observation*.json'
       - 'config/sim-operator*.json'
       - 'audit/configuration_inventory.py'
       - 'evidence/provider-coverage-20261209/CONFIG_MODULE_CENSUS.csv'
@@ -83,6 +88,8 @@ jobs:
           trap 'rm -rf -- "$tmp"' EXIT
           env -i "PATH=$PATH" "HOME=$tmp" "PYTHONPATH=$PWD/tests" \
             python -m unittest test_sim_order_cross_process test_sim_ledger_reconciliation_oracle test_sim_fixture_lifecycle test_provider_sim_transport test_sim_lifecycle test_sim_provider_mcp_gate test_sim_operator_configuration pr06_sim_order_runtime_test fast.test_operating_mode_boundary -v
+      - name: Qualify operator replay and local observation parameters
+        run: PYTHONPATH=tests python -m unittest residual_r13_experiments_test test_sim_observation_config -v
       - name: Qualify local managed accounting isolation offline
         run: PYTHONPATH=tests python -m unittest r06_managed_accounting_test test_hrm14_local_strategy_grant -v
       - name: Qualify local MCP authorization quotas offline

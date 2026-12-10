@@ -24,3 +24,14 @@ I test devono includere modalità o configurazione assente/errata, limiti utente
 ### Profilo JSON dell'adattatore
 
 Per l'integrazione fidata utilizzare `SimOrders.from_operator_config()` con i byte del [profilo di esempio](../config/sim-operator.example.json) e separatamente le dipendenze operative e il permesso. Lo [schema del profilo](../config/sim-operator.schema.json) richiede esplicitamente `mode`, `venue` e `limits`. Questa corsia accetta solo SIM e venue `sim`; l'assenza di modalità, un conflitto, duplicati o campi estranei sono errori. Il profilo non contiene credenziali, grant o un interruttore per il provider. Non è caricato automaticamente dal CLI.
+
+### Importazione, esportazione e precedenza
+
+`export_sim_operator_config()` restituisce byte JSON canonici con `schema_version: "1"`; l'importatore mantiene il formato precedente privo del campo e rifiuta versioni sconosciute. L'export non include credenziali, grant o autorizzazioni; il chiamante decide dove salvare il file. Non è ancora un archivio globale di profili per agente/strategia/mercato.
+
+Nell'adattatore SIM, prima si verifica il permesso operativo indipendente, poi si applica al singolo intento esplicito il tetto operatore se configurato. Quest'ultimo non estende i permessi o i limiti del provider. Non si trasformano importo, unità o venue per far rientrare una richiesta.
+
+### Backtest locale e osservazione rischio
+
+- Nel replay degli esperimenti, passare `--max-scenarios` e `--max-window-seconds` a `python -m simmer_master.replay.experiments` (manifest JSON via stdin). Il budget dell'operatore restringe il perimetro consentito invece di troncare l'esperimento. I soffitti di risorse `8` scenari e `31` giorni restano in attesa di qualifica separata. Il risultato e il digest non cambiano per un manifest che rientra in entrambi i budget.
+- Nell'[esempio di osservazione SIM](../config/sim-observation.example.json) le soglie sono frazioni, non percentuali intere. Il chiamante costruisce `SimObservationConfig.from_mapping()` e lo passa come `config` a `observe_fixture_position()`. La policy e gli override puntuali sono alternativi: se presenti insieme sono rifiutati. `halted` decide se riportare un trigger; un trigger non rappresenta invio o esecuzione. Identità, venue SIM, unità, timestamp UTC e massima freschezza restano protetti. Nessun monitor provider viene armato.

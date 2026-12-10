@@ -32,3 +32,15 @@ Il [censimento CSV](../evidence/provider-coverage-20261209/CONFIG_MODULE_CENSUS.
 Ogni riga ha SHA-256 dei byte, superficie, tipo e stato `PENDING_SEMANTIC_REVIEW`. La scansione AST individua **candidati**: definizioni pubbliche, argomenti con valori predefiniti e assegnazioni numeriche a livello modulo. Non interpreta i valori, non censisce automaticamente parametri richiesti, variabili ambientali, vincoli nelle funzioni, controlli delle controparti o opzioni in JSON/notebook/JavaScript. È un indice di lavoro; non misura il 100% di configurabilità.
 
 Rigenerazione dopo aver aggiunto o rimosso sorgenti dall'indice Git: `python audit/configuration_inventory.py --output evidence/provider-coverage-20261209/CONFIG_MODULE_CENSUS.csv`. Classificare i candidati uno per uno: limite operatore, vincolo documentato/osservato provider, limite tecnico motivato, invariante di sicurezza oppure restrizione arbitraria da sostituire. La [policy condivisa](SIM_CONFIGURATION_POLICY.md) resta la regola di accettazione.
+
+## Parametri collegati in questa tranche
+
+| ID | File/funzione | Parametro e uso | Precedenza e vincoli | Test |
+| --- | --- | --- | --- | --- |
+| CFG-13-01 | `replay/experiments.py:compare/main` | `max_scenarios` / `--max-scenarios` | L'operatore può ridurre il soffitto locale di 8; non si tagliano scenari in silenzio. | `residual_r13_experiments_test`: gate prima del caricamento, CLI e digest. |
+| CFG-13-02 | `replay/experiments.py:compare/main` | `max_window_seconds` / `--max-window-seconds` | L'operatore può ridurre il soffitto locale di 31 giorni; digest invariato se ammissibile. | `residual_r13_experiments_test`. |
+| CFG-12-01/02 | `risk/monitors.py:observe_fixture_position` | `stop_loss`, `take_profit` nella policy | Frazioni esatte, policy o parametri diretti, non entrambi; trigger locale. | `test_sim_observation_config`. |
+| CFG-12-03/04 | `risk/monitors.py:observe_fixture_position` | `halted`, `max_age_seconds` | Scelta esplicita nella policy; rifiuto di dati futuri o obsoleti; confini esistenti invariati. | `test_sim_observation_config`. |
+| CFG-09-01 | `execution/sim_order.py:parse_sim_operator_config/export_sim_operator_config` | `schema_version`; import legacy e export canonico | Versioni sconosciute e chiavi estranee rifiutate; non concede permessi. | `test_sim_operator_configuration`. |
+
+Per questi parametri il collegamento è implementato e testato offline; non si tratta di certificazioni di routing, trading, esecuzione automatica o servizio del provider.
