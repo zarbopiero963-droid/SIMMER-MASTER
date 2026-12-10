@@ -12,6 +12,7 @@ on:
       - 'tests/pr02_review_regression_test.py'
       - 'tests/pr07_portfolio_runtime_test.py'
       - 'tests/test_explicit_sim_projection.py'
+      - 'tests/test_sim_order_cross_process.py'
       - 'tests/test_hrm12_local_grant_quotas.py'
       - 'tests/r06_managed_accounting_test.py'
       - 'tests/test_hrm14_local_strategy_grant.py'
@@ -51,6 +52,13 @@ jobs:
           pr07_portfolio_runtime_test.PortfolioTests.test_trade_history_denies_invalid_identity_and_mixed_results
           pr07_portfolio_runtime_test.PortfolioTests.test_trade_history_transport_requires_exact_bounded_sim_filters
           pr07_portfolio_runtime_test.PortfolioTests.test_trade_history_default_https_policy_checks_parsed_query_offline -v
+      - name: Qualify offline SIM journal across timeout and process restart
+        shell: bash
+        run: |
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          env -i "PATH=$PATH" "HOME=$tmp" "PYTHONPATH=$PWD/tests" \
+            python -m unittest test_sim_order_cross_process -v
       - name: Qualify local managed accounting isolation offline
         run: PYTHONPATH=tests python -m unittest r06_managed_accounting_test test_hrm14_local_strategy_grant -v
       - name: Qualify local MCP authorization quotas offline
