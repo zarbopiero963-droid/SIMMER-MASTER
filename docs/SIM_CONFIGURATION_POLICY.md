@@ -44,3 +44,9 @@ Il [profilo di esempio](../config/operator-policy.example.json) e il suo [schema
 - Rischio locale: passare la policy validata e, quando disponibile, la strategia scelta dal chiamante fidato a `observe_fixture_position(..., config=..., policy=..., strategy=...)` o a `SimObservationConfig.evaluate()`. Modulo `risk`, operazione `risk.observe`; usa l'agente e il mercato attesi, non quelli del dato ricevuto, e applica il solo tetto sulla freschezza.
 
 Questi ingressi sono locali e non concedono autorità, non espongono segreti, non selezionano una venue e non sostituiscono i collaudi Simmer.
+
+### Capienza del journal del replay pianificato
+
+Il manifest locale v2 richiede `journal_max_records`, un intero da 1 al soffitto tecnico esistente di 50.000 righe. Il CLI inizializza il journal con `resume_plan`: SQLite conserva il limite con il pin del piano e lo applica in transazione prima di inserire una nuova riga. Non elimina ricevute. Il limite viene rispettato anche dopo riavvio e dagli step legacy; un limite esplicito incompatibile viene rifiutato. Un ripristino con capienza diversa non è equivalente, anche con ricevute identiche.
+
+I journal v1 conservano il limite storico durante la migrazione. L'API Python legacy `resume(sha, build)` non può leggere la policy contenuta in un manifest: per inizializzare una capienza personalizzata occorre `resume_plan`. La capienza del journal non fa ancora parte della policy gerarchica e non è una prova H24.

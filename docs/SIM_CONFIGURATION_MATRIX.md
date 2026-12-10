@@ -46,3 +46,4 @@ Rigenerazione dopo aver aggiunto o rimosso sorgenti dall'indice Git: `python aud
 Per questi parametri il collegamento è implementato e testato offline; non si tratta di certificazioni di routing, trading, esecuzione automatica o servizio del provider.
 
 | CFG-19 | PR-12/13/26 | Policy locale v1; tetti replay e freschezza locale | `operator_policy.OperatorPolicy`, `replay.experiments.compare/main`, `risk.monitors` | Python/CLI replay; Python rischio fixture | Tetti cumulativi, export/import canonico; non provider | `test_operator_policy` |
+| CFG-20 | PR-13/22/26 | Capienza journal replay locale | `ops.cli`, `ops.replay_worker`, `ops.rollback` | Manifest fidato v2 / CLI | Limite persistente, rifiuto mismatch in resume/step/restore; migrazione v1 | `fast.test_pr17_journal_policy` |

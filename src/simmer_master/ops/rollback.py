@@ -6,7 +6,7 @@ from pathlib import Path
 import sqlite3
 from uuid import uuid4
 
-from .replay_worker import DB, SHA, ReplayWorker, file, private, scalar
+from .replay_worker import DB, SHA, ReplayWorker, file, journal_capacity, private, scalar, schema_version
 
 MAX_SNAPSHOT = 32 * 1024 * 1024
 
@@ -40,7 +40,7 @@ def state(db):
     result = db.execute("SELECT paused,plan,build,watermark FROM state").fetchone()
     if not result or result[0] != 1 or not result[1] or not result[2]:
         raise ValueError("Pause the pinned offline worker before backup or rollback")
-    return result
+    return (*result, journal_capacity(db))
 
 
 def snapshot(worker, directory):
@@ -85,7 +85,7 @@ def restore(worker, source, expected_sha, directory, build):
             raise ValueError("Snapshot digest mismatch")
         with worker.connect(write=True) as current, closing(sqlite3.connect(temp)) as backup:
             backup.execute("PRAGMA trusted_schema=OFF")
-            if (backup.execute("PRAGMA user_version").fetchone() != (1,)
+            if (schema_version(backup) not in (1, 2)
                     or backup.execute("PRAGMA quick_check").fetchall() != [("ok",)]
                     or state(backup) != state(current)):
                 raise ValueError("Snapshot is stale or incompatible")
