@@ -29,7 +29,7 @@ _READ_ROUTES = MappingProxyType({
 _PORTFOLIO_ROUTES = MappingProxyType({
     "/api/sdk/positions": ReadRoute(True, frozenset({"venue", "status"}), 12),
     "/api/sdk/portfolio": ReadRoute(True, frozenset({"venue"}), 6),
-    "/api/sdk/trades": ReadRoute(True, frozenset({"venue", "agent_id", "limit", "offset", "since", "until"}), 12),
+    "/api/sdk/trades": ReadRoute(True, frozenset({"venue", "agent_id", "limit", "offset", "since", "until", "market_id"}), 12),
 })
 _RISK_ROUTES = MappingProxyType({
     "/api/sdk/user/settings": ReadRoute(True, frozenset(), 10),
@@ -47,6 +47,15 @@ PR02_TOOLS = frozenset({
 _SIM_TRADE_QUERY = frozenset({"venue", "agent_id", "limit", "offset"})
 _SIM_TRADE_WINDOW = frozenset({"since", "until"})
 _UTC_SECOND = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+
+
+_SIM_TRADE_MARKET = frozenset({"market_id"})
+_MARKET_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def validate_sim_trade_market(market_id):
+    if market_id is not None and (type(market_id) is not str or not _MARKET_UUID.fullmatch(market_id)):
+        raise PolicyViolation("Trade history market must be a canonical UUID.")
 
 
 def sim_trade_window(since, until):
@@ -77,13 +86,14 @@ def require_read(method: str, path: str, query: dict[str, str], *, catalog=False
         if query and query.get("venue") != "sim":
             raise PolicyViolation("Portfolio read must explicitly select SIM.")
         if path == "/api/sdk/trades":
-            if (set(query) not in (_SIM_TRADE_QUERY, _SIM_TRADE_QUERY | _SIM_TRADE_WINDOW)
+            if ((set(query) - _SIM_TRADE_MARKET) not in (_SIM_TRADE_QUERY, _SIM_TRADE_QUERY | _SIM_TRADE_WINDOW)
                     or any(type(v) is not str for v in query.values())
                     or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", query["agent_id"])
                     or not re.fullmatch(r"(?:[1-9][0-9]?|1[0-9]{2}|200)", query["limit"])
                     or not re.fullmatch(r"(?:0|[1-9][0-9]{0,4})", query["offset"])):
                 raise PolicyViolation("Trade history requires a bounded, pinned SIM query.")
             sim_trade_window(query.get("since"), query.get("until"))
+            validate_sim_trade_market(query.get("market_id"))
     elif risk and method == "GET" and path in _RISK_ROUTES:
         route = _RISK_ROUTES[path]
     elif events and method == "GET" and path in _EVENT_ROUTES:

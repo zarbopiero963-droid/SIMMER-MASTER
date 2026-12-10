@@ -13,6 +13,7 @@ on:
       - 'tests/pr07_portfolio_runtime_test.py'
       - 'tests/test_explicit_sim_projection.py'
       - 'tests/test_sim_order_cross_process.py'
+      - 'tests/test_sim_ledger_reconciliation_oracle.py'
       - 'tests/test_hrm12_local_grant_quotas.py'
       - 'tests/r06_managed_accounting_test.py'
       - 'tests/test_hrm14_local_strategy_grant.py'
@@ -52,6 +53,7 @@ jobs:
           pr07_portfolio_runtime_test.PortfolioTests.test_trade_history_denies_invalid_identity_and_mixed_results
           pr07_portfolio_runtime_test.PortfolioTests.test_trade_history_transport_requires_exact_bounded_sim_filters
           pr07_portfolio_runtime_test.PortfolioTests.test_trade_history_default_https_policy_checks_parsed_query_offline
+          pr07_portfolio_runtime_test.PortfolioTests.test_trade_history_market_filter_is_explicit_and_cursor_scoped
           pr07_portfolio_runtime_test.PortfolioTests.test_trade_history_windows_validate_scope_and_bind_pagination
           pr07_portfolio_runtime_test.PortfolioTests.test_trade_history_window_rejects_mixed_or_unattributed_rows
           pr07_portfolio_runtime_test.PortfolioTests.test_mcp_sdk_stdio_and_declared_gates -v
@@ -61,7 +63,7 @@ jobs:
           tmp="$(mktemp -d)"
           trap 'rm -rf -- "$tmp"' EXIT
           env -i "PATH=$PATH" "HOME=$tmp" "PYTHONPATH=$PWD/tests" \
-            python -m unittest test_sim_order_cross_process -v
+            python -m unittest test_sim_order_cross_process test_sim_ledger_reconciliation_oracle -v
       - name: Qualify local managed accounting isolation offline
         run: PYTHONPATH=tests python -m unittest r06_managed_accounting_test test_hrm14_local_strategy_grant -v
       - name: Qualify local MCP authorization quotas offline

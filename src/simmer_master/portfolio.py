@@ -8,7 +8,7 @@ import hmac
 import re
 
 from .operating_mode import require_current_sim_read
-from .policy import PolicyViolation, sim_trade_window
+from .policy import PolicyViolation, sim_trade_window, validate_sim_trade_market
 from .rest_reads import ProviderError, SimmerRestReads, _decimal, _json_object, _timestamp
 
 PORTFOLIO_DISPATCH = {
@@ -222,7 +222,7 @@ class PortfolioReads:
             output["status"] = "unverified"
         return output
 
-    def _cursor_signature(self, offset, page_size, *, since=None, until=None):
+    def _cursor_signature(self, offset, page_size, *, since=None, until=None, market_id=None):
         key = self.client._api_key
         pin = self.client._sim_pin
         if key is None or pin is None:
@@ -230,29 +230,34 @@ class PortfolioReads:
         message = f"sm-pr07:trades:sim:{pin}:{page_size}:{offset}".encode()
         if since is not None:
             message += f":window:{since}:{until}".encode("ascii")
+        if market_id is not None:
+            message += f":market:{market_id}".encode("ascii")
         return hmac.new(key.encode(),message,hashlib.sha256).hexdigest()
 
-    def trades(self, *, venue, page_size=50, cursor=None, since=None, until=None):
+    def trades(self, *, venue, page_size=50, cursor=None, since=None, until=None, market_id=None):
         self._venue(venue)
         if type(page_size) is not int or not 1<=page_size<=200:
             reject("VALIDATION_ERROR")
         try:
             window = sim_trade_window(since, until)
+            validate_sim_trade_market(market_id)
         except PolicyViolation:
             reject("VALIDATION_ERROR")
         offset = 0
         if cursor is not None:
             match = _CURSOR.fullmatch(cursor) if type(cursor) is str else None
-            if (not match or not hmac.compare_digest(match[2],self._cursor_signature(int(match[1]), page_size, since=since, until=until))):
+            if (not match or not hmac.compare_digest(match[2],self._cursor_signature(int(match[1]), page_size, since=since, until=until, market_id=market_id))):
                 reject("VALIDATION_ERROR")
             offset = int(match[1])
         pin, raw = self.client._read_explicit_sim_trades(
-            venue=venue, limit=page_size, offset=offset, since=since, until=until)
+            venue=venue, limit=page_size, offset=offset, since=since, until=until, market_id=market_id)
         verify_sim_projection_scope(raw)
         verify_no_populated_other_venue(raw)
         trades, total = raw.get("trades"), raw.get("total_count")
         if (type(trades) is not list or len(trades)>page_size or type(total) is not int or
                 total < 0 or (trades and total<offset+len(trades))):
+            reject("BLOCKED_PROVIDER_CONTRACT")
+        if market_id is not None and "market_id" in raw and raw["market_id"] != market_id:
             reject("BLOCKED_PROVIDER_CONTRACT")
         rows, used = [], set()
         for row in trades:
@@ -260,6 +265,8 @@ class PortfolioReads:
                 reject("BLOCKED_PROVIDER_CONTRACT")
             verify_sim_projection_scope(row)
             tid, market = ident(row.get("trade_id")), ident(row.get("market_id"))
+            if market_id is not None and market != market_id:
+                reject("BLOCKED_PROVIDER_CONTRACT")
             side, action = row.get("side"), row.get("action")
             if tid in used or side not in ("yes","no") or action not in ("buy","sell"):
                 reject("BLOCKED_PROVIDER_CONTRACT")
@@ -282,7 +289,7 @@ class PortfolioReads:
             )))
         end = offset+len(rows)
         more = end < total
-        next_cursor = f"v1.{end}.{self._cursor_signature(end, page_size, since=since, until=until)}" if more and rows and end<100000 else None
+        next_cursor = f"v1.{end}.{self._cursor_signature(end, page_size, since=since, until=until, market_id=market_id)}" if more and rows and end<100000 else None
         return typed("sdk-sim-agent-trades.safe-v1",rows,
                      page(page_size,mode="opaque_cursor",total=total,more=more,cursor=next_cursor))
 
