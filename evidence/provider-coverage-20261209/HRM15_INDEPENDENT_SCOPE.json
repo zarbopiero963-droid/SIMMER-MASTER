@@ -1,0 +1,35 @@
+{
+  "id": "HRM-15",
+  "state": "PASS",
+  "scope": "Authentic STDIO read crash durability on one disposable Agent37 process, one target boundary after temporary evidence file fsync before atomic rename.",
+  "candidate_sha": "6f4025147442e7477d1309822503c894575c1ff9",
+  "tested_tree": "ded0dccb495cbc671983ec0fbf810b2c63696d88",
+  "tested_at_utc": "2026-12-09T17:08:53.961990+00:00",
+  "utc_registered": "2026-12-09T17:16:44.109Z",
+  "procedure": "Run real authenticated MCP identity read and verify finalized receipt digest. Issue second real read, hold scratch evidence atomic publication at the injected after-fsync boundary and SIGKILL only the verified disposable child. Compare finalized receipts before and after fresh process discovery.",
+  "expected": "Previously acknowledged evidence is byte-identical; interrupted request receives no success and does not become an official receipt.",
+  "actual": "Two HTTP 200 identity GETs. First acknowledged receipt unchanged before/after kill and fresh process. Interrupted call surfaced McpError, no promotion, one unpromoted temporary file, fresh STDIO discovery without extra upstream calls.",
+  "tool_invocations": 2,
+  "positive_mcp_calls": 1,
+  "provider_get_calls": 2,
+  "mutations": 0,
+  "redacted_receipt": "HRM15_AGENT37_READ_CRASH.json",
+  "receipt_git_blob": "c5c1efb0c1cbfe6c5f2c0162e3ec0afb0a91aa2c",
+  "CI": "48355454457 / 148487283652 exact head existing tests; native real crash challenge executed separately",
+  "independent_review": {
+    "decision": "APPROVED_LIMITED_EXACT_SHA",
+    "scope": "Verified isolated failure at pre-publication boundary, physical provider exchange and stable committed receipt.",
+    "excludes": [
+      "automatic restart",
+      "host reboot or loss",
+      "power failure",
+      "orphan file cleanup",
+      "provider operation replay",
+      "SIM writes",
+      "HRM16",
+      "HRM21",
+      "production"
+    ]
+  },
+  "plan_limitation": "Observed on the existing Free account for two identity GETs only; no commercial denial."
+}

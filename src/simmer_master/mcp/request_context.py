@@ -28,11 +28,23 @@ class RateBucket:
         self.clock = clock
         self.when = clock()
 
-    def retry_after(self):
+    def _wait(self):
         now = max(self.when, self.clock())
         self.tokens = min(self.burst, self.tokens + (now - self.when) * self.rate)
         self.when = now
         if self.tokens < 1:
             return max(1, ceil((1 - self.tokens) / self.rate))
-        self.tokens -= 1
         return None
+
+    def retry_after(self):
+        return admit(self)
+
+
+def admit(*buckets):
+    """Atomically admit one request across all buckets in one event loop."""
+    retry = max((bucket._wait() or 0 for bucket in buckets), default=0)
+    if retry:
+        return retry
+    for bucket in buckets:
+        bucket.tokens -= 1
+    return None

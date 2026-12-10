@@ -180,3 +180,52 @@ class HttpMcpTests(unittest.TestCase):
             self.assertIn(b"token_type_hint=access_token", requests[0].content)
             self.assertTrue(requests[0].headers["authorization"].startswith("Basic "))
         anyio.run(check)
+
+
+
+class ExplicitPublicCatalogTests(unittest.TestCase):
+    def test_explicit_loopback_catalog_invokes_only_keyless_leaderboard(self):
+        from simmer_master.rest_reads import HttpResponse, SimmerRestReads
+        path = "https://api.simmer.markets/api/leaderboard/all?limit=1"
+        calls = []
+
+        def fixture(method, url, headers, timeout):
+            calls.append((method, url, "Authorization" in headers))
+            assert (method, url) == ("GET", path)
+            row = {"rank": 1, "total_trades": 17, "agent_name": "do-not-export"}
+            raw = json.dumps({g:[row] for g in ("sdk_agents","native_agents","polymarket","kalshi")}).encode()
+            return HttpResponse(200, {"content-type": "application/json"}, raw)
+
+        def app(port):
+            return application(port=port, grant=LocalGrant(
+                sha256(TOKEN.encode()).hexdigest(), int(time())+60,
+                tools=frozenset({"sm_leaderboards"})),
+                reads=SimmerRestReads(api_key="fixture-key", transport=fixture, catalog_enabled=True))
+
+        async def drive():
+            async with running(app) as base, httpx.AsyncClient(headers=HEADERS, trust_env=False) as hc:
+                async with streamable_http_client(base + "/mcp", http_client=hc) as (read, write, _):
+                    async with ClientSession(read, write) as m:
+                        await m.initialize()
+                        assert [x.name for x in (await m.list_tools()).tools] == ["sm_leaderboards"]
+                        assert (await m.call_tool("sm_get_context_market_id", {"market_id":"a"})).isError
+                        assert (await m.call_tool("sm_leaderboards", {"limit":999})).isError
+                        assert calls == []
+                        result = await m.call_tool("sm_leaderboards", {"limit":1})
+                        assert not result.isError
+                        assert result.structuredContent["provenance"] == "fixture"
+                        assert "do-not-export" not in str(result.structuredContent)
+        anyio.run(drive)
+        assert calls == [("GET",path,False)]
+
+
+    def test_catalog_requires_transport_opt_in_and_never_uses_oauth_external_lane(self):
+        from simmer_master.rest_reads import SimmerRestReads
+        scope = frozenset({"sm_leaderboards"})
+        local = LocalGrant(sha256(TOKEN.encode()).hexdigest(), int(time())+60, tools=scope)
+        with self.assertRaisesRegex(ValueError, "catalog transport"):
+            application(port=8765, grant=local)
+        oauth = OAuthGrant("https://issuer.example.invalid","http://127.0.0.1:8765/mcp",
+                           "owner", lambda *_:None, tools=scope)
+        with self.assertRaisesRegex(ValueError, "explicit loopback grant"):
+            application(port=8765, grant=oauth, reads=SimmerRestReads(catalog_enabled=True))

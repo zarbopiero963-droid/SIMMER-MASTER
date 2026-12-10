@@ -1,0 +1,130 @@
+{
+  "native_mcp": {
+    "status": "PASS_AUTHENTIC_NATIVE_SIM_EXACT_IDS",
+    "utc": "2026-12-09T18:22:41.787904+00:00",
+    "exact_candidate": "b1fea9e6c1a1de47843a88a172ea58317dcc6b2b",
+    "tree": "4432b354ace73188c984d5bd7cef2fa62a0c215b",
+    "mcp": "1.29.0",
+    "protocol": "2025-11-25",
+    "scope": "Same pinned Free identity; explicit SIM catalogue; native MCP Python STDIO; no credentials shared with client",
+    "mcp_tool_calls": 6,
+    "identity_get_calls": 2,
+    "catalogue_get_calls": 2,
+    "negative_gateway_denials": 4,
+    "negative_provider_dispatches": 0,
+    "provider_writes": 0,
+    "results": [
+      {
+        "case": "previously_observed_pair",
+        "identity_http": 200,
+        "catalogue_http": 200,
+        "matches_provider_wire_projection": true,
+        "markets": 2,
+        "id_not_returned_count": 0,
+        "fields_present": [
+          "current_probability",
+          "event_id",
+          "event_name",
+          "event_ref",
+          "has_fresh_venue_price",
+          "id",
+          "import_source",
+          "outcome",
+          "outcome_name",
+          "resolves_at",
+          "sim_tradeable",
+          "status",
+          "tags"
+        ],
+        "paging": {
+          "limit": 2,
+          "offset": 0,
+          "total": 2,
+          "next_offset": null,
+          "truncated": null,
+          "capped_at_limit": null,
+          "status": "end_of_window"
+        }
+      },
+      {
+        "case": "observed_plus_control",
+        "identity_http": 200,
+        "catalogue_http": 200,
+        "matches_provider_wire_projection": true,
+        "markets": 1,
+        "id_not_returned_count": 1,
+        "fields_present": [
+          "current_probability",
+          "event_id",
+          "event_name",
+          "event_ref",
+          "has_fresh_venue_price",
+          "id",
+          "import_source",
+          "outcome",
+          "outcome_name",
+          "resolves_at",
+          "sim_tradeable",
+          "status",
+          "tags"
+        ],
+        "paging": {
+          "limit": 2,
+          "offset": 0,
+          "total": 1,
+          "next_offset": null,
+          "truncated": null,
+          "capped_at_limit": null,
+          "status": "end_of_window"
+        }
+      }
+    ],
+    "exact_id_subset_verified": true,
+    "independent_rest_call": "NOT_RUN_THIS_RECEIPT_SAME_WIRE_PROJECTION_VERIFIED",
+    "sdk_parity": "NOT_RUN",
+    "catalogue_completeness": "NOT_ESTABLISHED"
+  },
+  "independent_rest": {
+    "status": "PASS_BOUNDED_EXACT_ID_REST_PARITY",
+    "candidate": "b1fea9e6c1a1de47843a88a172ea58317dcc6b2b",
+    "http": 200,
+    "same_explicit_SIM_query": true,
+    "ordered_ids_equal": true,
+    "matched_ids": 2,
+    "fields": {
+      "status": {
+        "compared": 2,
+        "equal": 2
+      },
+      "event_id": {
+        "compared": 2,
+        "equal": 2
+      },
+      "event_name": {
+        "compared": 2,
+        "equal": 2
+      },
+      "event_ref": {
+        "compared": 2,
+        "equal": 2
+      },
+      "outcome_name": {
+        "compared": 2,
+        "equal": 2
+      },
+      "import_source": {
+        "compared": 2,
+        "equal": 2
+      }
+    },
+    "time_varying_values_excluded": true,
+    "identity_reads": 1,
+    "catalogue_reads": 1,
+    "writes": 0
+  },
+  "pinned_sdk_capability": {
+    "sdk_pinned": "28890f7244afed4444f98fe05822924d00483b0d1a91591953334305bbaefdf0",
+    "native_ids_parameter": false,
+    "native_offset_parameter": false
+  }
+}

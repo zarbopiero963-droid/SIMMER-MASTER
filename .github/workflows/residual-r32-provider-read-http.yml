@@ -1,0 +1,184 @@
+name: R32 MCP read bridge
+on:
+  pull_request:
+    branches: [develop/simmer-v31]
+    paths:
+      - '.github/workflows/residual-r32-provider-read-http.yml'
+      - 'src/simmer_master/mcp/**'
+      - 'src/simmer_master/mcp_stdio.py'
+      - 'src/simmer_master/catalog.py'
+      - 'src/simmer_master/rest_reads.py'
+      - 'tests/hard/test_pr16_http.py'
+      - 'tests/pr02_review_regression_test.py'
+      - 'tests/pr07_portfolio_runtime_test.py'
+      - 'tests/test_explicit_sim_projection.py'
+      - 'tests/test_sim_order_cross_process.py'
+      - 'tests/test_sim_ledger_reconciliation_oracle.py'
+      - 'tests/test_sim_fixture_lifecycle.py'
+      - 'tests/test_provider_sim_transport.py'
+      - 'tests/test_sim_lifecycle.py'
+      - 'tests/test_sim_provider_mcp_gate.py'
+      - 'tests/test_sim_operator_configuration.py'
+      - 'src/simmer_master/replay/experiments.py'
+      - 'src/simmer_master/risk/monitors.py'
+      - 'tests/residual_r13_experiments_test.py'
+      - 'tests/test_sim_observation_config.py'
+      - 'config/sim-observation*.json'
+      - 'config/sim-operator*.json'
+      - 'audit/configuration_inventory.py'
+      - 'evidence/provider-coverage-20261209/CONFIG_MODULE_CENSUS.csv'
+      - 'src/simmer_master/operating_mode.py'
+      - 'tests/fast/test_operating_mode_boundary.py'
+      - 'tests/pr06_sim_order_runtime_test.py'
+      - 'src/simmer_master/execution/sim_order.py'
+      - 'src/simmer_master/execution/sim_lifecycle.py'
+      - 'src/simmer_master/settlement_sim.py'
+      - 'tests/test_hrm12_local_grant_quotas.py'
+      - 'tests/r06_managed_accounting_test.py'
+      - 'tests/test_hrm14_local_strategy_grant.py'
+      - 'src/simmer_master/sim_catalog_*.py'
+      - 'src/simmer_master/sim_monetary_units.py'
+      - 'tests/test_sim_monetary_units.py'
+      - 'tests/test_sim_catalog_*.py'
+      - 'tests/fast/test_pr16_oauth.py'
+      - 'tests/hard/test_colab_public_http.py'
+      - 'tests/hard/test_sdk_adapter_status.py'
+      - 'tests/hard/test_sdk_startup_boundary.py'
+      - 'tests/pr03_sdk_read_test.py'
+      - 'src/simmer_master/adapters/sdk_read.py'
+      - 'src/simmer_master/financial_policy.py'
+      - 'labs/colab/**'
+permissions:
+  contents: read
+jobs:
+  qualification:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - run: python -m pip install .
+      - run: python labs/colab/build_unified_lab.py && git diff --exit-code
+      - name: Compare reproducible configuration source census
+        shell: bash
+        run: |
+          set -o pipefail
+          python -B audit/configuration_inventory.py | cmp - evidence/provider-coverage-20261209/CONFIG_MODULE_CENSUS.csv
+      - run: PYTHONPATH=tests python -m unittest hard.test_pr16_http fast.test_pr16_oauth pr02_review_regression_test hard.test_colab_public_http hard.test_private_sim_route_policy_contract pr07_portfolio_runtime_test.PortfolioTests.test_scoped_portfolio_and_normalized_positions pr07_portfolio_runtime_test.PortfolioTests.test_sim_portfolio_partial_bucket_ignores_mixed_and_legacy_totals pr07_portfolio_runtime_test.PortfolioTests.test_sim_portfolio_does_not_substitute_legacy_or_other_venue pr07_portfolio_runtime_test.PortfolioTests.test_venue_provider_shape_jwt_and_scope_fail_closed pr07_portfolio_runtime_test.PortfolioTests.test_authorization_and_rate_limit_no_fallback pr07_portfolio_runtime_test.PortfolioTests.test_expiring_keeps_both_window_edges_without_cross_venue_request pr07_portfolio_runtime_test.PortfolioTests.test_expiring_invalid_window_makes_no_request pr14_replay_test test_explicit_sim_projection -v
+      - name: Qualify the pinned virtual trade history GET offline
+        run: >-
+          PYTHONPATH=tests python -m unittest
+          pr07_portfolio_runtime_test.PortfolioTests.test_trade_history_accepts_boolean_true_only_for_pinned_sim_get
+          pr07_portfolio_runtime_test.PortfolioTests.test_trade_history_denies_invalid_identity_and_mixed_results
+          pr07_portfolio_runtime_test.PortfolioTests.test_trade_history_transport_requires_exact_bounded_sim_filters
+          pr07_portfolio_runtime_test.PortfolioTests.test_trade_history_default_https_policy_checks_parsed_query_offline
+          pr07_portfolio_runtime_test.PortfolioTests.test_trade_history_market_filter_is_explicit_and_cursor_scoped
+          pr07_portfolio_runtime_test.PortfolioTests.test_trade_history_windows_validate_scope_and_bind_pagination
+          pr07_portfolio_runtime_test.PortfolioTests.test_trade_history_window_rejects_mixed_or_unattributed_rows
+          pr07_portfolio_runtime_test.PortfolioTests.test_mcp_sdk_stdio_and_declared_gates -v
+      - name: Qualify offline SIM journal across timeout and process restart
+        shell: bash
+        run: |
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          env -i "PATH=$PATH" "HOME=$tmp" "PYTHONPATH=$PWD/tests" \
+            python -m unittest test_sim_order_cross_process test_sim_ledger_reconciliation_oracle test_sim_fixture_lifecycle test_provider_sim_transport test_sim_lifecycle test_sim_provider_mcp_gate test_sim_operator_configuration pr06_sim_order_runtime_test fast.test_operating_mode_boundary -v
+      - name: Qualify operator replay and local observation parameters
+        run: PYTHONPATH=tests python -m unittest residual_r13_experiments_test test_sim_observation_config test_operator_policy fast.test_pr17_journal_policy hard.test_pr17_worker hard.test_r19_isolated -v
+      - name: Qualify local managed accounting isolation offline
+        run: PYTHONPATH=tests python -m unittest r06_managed_accounting_test test_hrm14_local_strategy_grant -v
+      - name: Qualify local MCP authorization quotas offline
+        shell: bash
+        run: |
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          env -i "PATH=$PATH" "HOME=$tmp" "PYTHONPATH=$PWD/tests" \
+            python -m unittest test_hrm12_local_grant_quotas hard.test_r24_private_gateway -v
+      - name: Qualify native STDIO SIM catalogue offline
+        shell: bash
+        run: |
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          env -i "PATH=$PATH" "HOME=$tmp" "PYTHONPATH=$PWD/tests" \
+            python -m unittest test_sim_catalog_scope test_sim_catalog_stdio test_sim_catalog_scan test_sim_catalog_scan_stdio test_sim_catalog_recovery test_sim_catalog_recovery_stdio test_sim_catalog_history_projection test_sim_catalog_observations test_sim_catalog_book_math test_sim_catalog_book_math_matrix test_sim_monetary_units test_sim_catalog_history_store test_sim_catalog_history_archive test_sim_catalog_history_transfer test_sim_history_collector test_sim_catalog_polymarket_book test_sim_catalog_venue_book test_sim_catalog_venue_book_stdio test_sim_catalog_venue_money test_sim_catalog_book_archive_stdio test_sim_catalog_book_transfer test_sim_preview_isolation_matrix pr04_catalog_matrix_test pr04_catalog_runtime_test -v
+      - name: Qualify the SDK diagnostic and startup boundary offline
+        shell: bash
+        run: |
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          env -i "PATH=$PATH" "HOME=$tmp" "PYTHONPATH=$PWD/tests" \
+            python -m unittest hard.test_sdk_adapter_status hard.test_sdk_startup_boundary -v
+      - name: Qualify the installed pinned SDK behind the offline read adapter
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          sdist="$tmp/simmer_sdk-0.27.3.tar.gz"
+          wheel="$tmp/simmer_sdk-0.27.3-py3-none-any.whl"
+          curl -fsS --max-time 40 --output "$sdist" https://files.pythonhosted.org/packages/3e/b3/12e2726989d1197adf00376a46155d283fc7097f744376b19649d59e3018/simmer_sdk-0.27.3.tar.gz
+          curl -fsS --max-time 40 --output "$wheel" https://files.pythonhosted.org/packages/0d/d3/de749ba5b98193e6dc7756c057a78d30231d59f12daecce17ec5a4c2ec0c/simmer_sdk-0.27.3-py3-none-any.whl
+          printf '%s  %s\n' 28890f7244afed4444f98fe05822924d00483b0d1a91591953334305bbaefdf0 "$sdist" 203f243d082e657ac5a66e3a54570a4e3c9548b9a157ac00d9daa9f7dc667b61 "$wheel" | sha256sum --strict --check
+          python -m pip --isolated --disable-pip-version-check install --index-url https://pypi.org/simple --retries 1 --timeout 15 --target "$tmp/fixture-deps" 'requests==2.32.5'
+          python -m pip install --no-deps --no-index --target "$tmp/fixture-deps" "$wheel"
+          mkdir "$tmp/home"
+          env -i "PATH=$PATH" "HOME=$tmp/home" "PYTHONPATH=$tmp/fixture-deps:$PWD/src:$PWD/tests" \
+            "SIMMER_SDK_SDIST=$sdist" SIMMER_SDK_RUNTIME_TEST=1 python - <<'PY'
+          import sys
+          import unittest
+
+          suite = unittest.defaultTestLoader.loadTestsFromName("pr03_sdk_read_test")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          sys.exit(not (result.wasSuccessful() and result.testsRun and not result.skipped))
+          PY
+
+  provider-observation:
+    # One reviewed candidate on the owner branch. Not a promotion or a periodic probe.
+    if: >-
+      github.repository == 'zarbopiero963-droid/SIMMER-MASTER'
+      && github.event.action == 'synchronize'
+      && github.event.number == 87
+      && github.event.pull_request.head.repo.full_name == github.repository
+      && github.event.pull_request.head.ref == 'dot/residual-r32-provider-read-http'
+      && github.run_attempt == '1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+          ref: ${{ github.event.pull_request.head.sha }}
+      - id: reviewed
+        name: Admit only the reviewed one-shot revision
+        shell: bash
+        run: |
+          if [ "$(git rev-parse HEAD^)" = 795a4b9e7009ab76f57dc7be41abf3f03d330efb ] &&
+             [ "$(git log -1 --format=%s)" = 'Observe public featured weather skill without untyped fields' ]; then
+            echo 'admitted=true' >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.reviewed.outputs.admitted == 'true'
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - if: steps.reviewed.outputs.admitted == 'true'
+        run: python -m pip install .
+      - if: steps.reviewed.outputs.admitted == 'true'
+        name: Public native MCP observation (no account, no secrets)
+        shell: bash
+        run: |
+          sha="$(git rev-parse HEAD)"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          rc=0
+          env -i "PATH=$PATH" "HOME=$tmp" \
+            python labs/colab/check_public_http.py --repo "$PWD" --sha "$sha" --report "$tmp/report.json" --profile featured-weather || rc=$?
+          if [ -f "$tmp/report.json" ]; then
+            cat "$tmp/report.json"
+          fi
+          exit "$rc"

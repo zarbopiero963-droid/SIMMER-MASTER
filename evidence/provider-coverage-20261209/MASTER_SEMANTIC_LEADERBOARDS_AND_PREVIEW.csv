@@ -1,0 +1,6 @@
+functional_id,disposition,official_binding,scope_limit
+CAP-LEADERBOARDS,RETAIN_COMBINED_ONLY,GET /api/leaderboard/all and stock MCP-simmer_get_leaderboard,Combined stream is not the same contract as SDK-agent pagination or venue selection
+CAP-LEADERBOARD-SDK-AGENTS,RETAIN_WITHOUT_LEGACY_DUPLICATION,GET /api/leaderboard/sdk-agents,SDK-agent-specific total and result shape; no stock MCP equivalence established
+CAP-LEADERBOARD-VENUE,RETAIN_WITHOUT_LEGACY_DUPLICATION,GET /api/leaderboard/{venue},Venue and trader_type scope; no stock MCP equivalence established
+CAP-TRADE-DRY-RUN,RETAIN_AS_DISTINCT_BEHAVIOR_NOT_ENDPOINT,POST /api/sdk/trade with dry_run and SDK trade(dry_run=True),Do not infer Kalshi behavior from generic OpenAPI; no writes or certification
+CAP-SDK-PAPER-LEDGER,RETAIN_AS_LOCAL_SDK_BEHAVIOR,SDK 0.27.3 PaperPortfolio and get_paper_summary(),Local in-memory ledger is neither provider SIM balance nor stateless dry-run; no full network isolation claim

@@ -8,8 +8,10 @@ from simmer_master.operating_mode import (
 
 
 class OperatingModeBoundary(unittest.TestCase):
-    def test_exact_profiles_are_separate_and_default_is_sim(self):
-        sim = select_profile(venue="sim")
+    def test_exact_profiles_are_separate_and_mode_is_required(self):
+        with self.assertRaises(TypeError):
+            select_profile(venue="sim")
+        sim = select_profile("SIM", venue="sim")
         poly = select_profile("LIVE", venue="polymarket")
         kalshi = select_profile("LIVE", venue="kalshi")
         self.assertIs(sim.mode, OperatingMode.SIM)

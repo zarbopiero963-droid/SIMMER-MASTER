@@ -1,0 +1,34 @@
+{
+  "id": "HRM-12",
+  "state": "PASS",
+  "scope": "Authentic single-process Agent37 loopback Streamable HTTP, Python and Node standard MCP client; two distinct local read-only grants, one existing pinned Free identity.",
+  "candidate_sha": "6f4025147442e7477d1309822503c894575c1ff9",
+  "tested_tree": "ded0dccb495cbc671983ec0fbf810b2c63696d88",
+  "tested_at_utc": "2026-12-09T16:57:39.754366+00:00",
+  "utc_registered": "2026-12-09T16:58:30.144Z",
+  "procedure": "Open independent MCP connections, call with shared authorization A concurrently, reopen A, then test independent authorization B and global rejection.",
+  "expected": "A shares and retains its quota across connections, B remains usable while A exhausts its quota, aggregate allowance is respected and denied calls do not dispatch.",
+  "actual": "A native calls (Python/Node) both HTTP-proven with 823.384 ms overlap; A excess 429, fresh MCP reconnection retains 429. B read succeeds; next B 429 aggregate. Anonymous 401. Three permitted upstream GET identity 200, no denied dispatch and no writes.",
+  "tool_invocations": 7,
+  "positive_mcp_calls": 3,
+  "provider_get_calls": 3,
+  "mutations": 0,
+  "redacted_receipt": "HRM12_AGENT37_AUTHORIZATION_QUOTAS.json",
+  "receipt_git_blob": "e3530a2eaca1a5db699821fec4bb042b2d7a729b",
+  "CI": "48355454457 / 148487283652 exact head; 53 regression + 8 quota/private + 4 diagnostic offline tests PASS, provider step skipped; genuine observation separate",
+  "independent_review": {
+    "decision": "APPROVED_LIMITED_EXACT_SHA",
+    "scope": "Two fixed local grants, status-only, atomic per-grant and aggregate quotas within one listener; real identity reads and observed throttling.",
+    "excludes": [
+      "provider account-wide usage by other processes",
+      "more provider accounts",
+      "different data scopes",
+      "external ingress",
+      "multiprocess or restart durability",
+      "SIM writes",
+      "LIVE",
+      "production"
+    ]
+  },
+  "plan_limitation": "Verified three ordinary reads on the existing Free account; no intentional provider limit exhaustion. Local three-burst plus one/minute budget is below the documentary 30/min per-key default for other SDK routes; account-wide load outside this listener was not measured."
+}

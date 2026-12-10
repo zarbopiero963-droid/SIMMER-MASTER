@@ -13,7 +13,7 @@ class OperatingProfile(NamedTuple):
     venue: str
 
 
-def select_profile(mode: str = "SIM", *, venue: str) -> OperatingProfile:
+def select_profile(mode: str, *, venue: str) -> OperatingProfile:
     """Accept only explicit canonical venues; never infer or fall back."""
     if type(mode) is not str or type(venue) is not str:
         raise ValueError("An exact operating mode and venue are required.")

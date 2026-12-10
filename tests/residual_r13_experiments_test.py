@@ -78,6 +78,26 @@ class ExperimentTest(unittest.TestCase):
             with self.assertRaisesRegex(TapeError, "Dataset digest mismatch"):
                 compare(encoded(dict(BASE, tape_sha256=digest)), folder=folder)
 
+    def test_operator_budgets_are_validated_before_loading_and_do_not_change_receipt(self):
+        expected = compare(encoded(BASE))
+        self.assertEqual(compare(encoded(BASE), max_scenarios=3, max_window_seconds=10), expected)
+        with patch("simmer_master.replay.experiments.load") as mocked_load:
+            for limits in ({"max_scenarios": 2}, {"max_scenarios": True},
+                           {"max_scenarios": 9}, {"max_window_seconds": 9},
+                           {"max_window_seconds": 0}):
+                with self.subTest(limits=limits), self.assertRaises(TapeError):
+                    compare(encoded(BASE), **limits)
+            mocked_load.assert_not_called()
+
+    def test_cli_budget_rejects_without_output(self):
+        command = [sys.executable, "-m", "simmer_master.replay.experiments"]
+        bad = subprocess.run(command + ["--max-scenarios", "2"], input=encoded(BASE),
+                             capture_output=True, timeout=10)
+        self.assertEqual((bad.returncode, bad.stdout), (2, b""))
+        good = subprocess.run(command + ["--max-scenarios", "3", "--max-window-seconds", "10"],
+                              input=encoded(BASE), capture_output=True, check=True, timeout=10)
+        self.assertEqual(json.loads(good.stdout), json.loads(encoded(compare(encoded(BASE)))))
+
     def test_cli_matches_python_and_reports_invalid_input_without_payload(self):
         command = [sys.executable, "-m", "simmer_master.replay.experiments"]
         results = [subprocess.run(command, input=encoded(BASE), capture_output=True,

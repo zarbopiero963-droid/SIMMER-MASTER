@@ -194,25 +194,9 @@ class CatalogReads:
         market_id = ident(market_id)
         integer(hours, 1, 168); integer(interval, 5, 1440)
         data = self._read(f"/api/sdk/markets/{market_id}/history", hours=hours, interval=interval)
-        if data.get("market_id") != market_id or type(data.get("interval_minutes")) is not int or data["interval_minutes"] < 5:
-            fail()
-        entries = []
-        last = None
-        from datetime import datetime
-        for item in rows(data, "points", max_items=2200):
-            try:
-                stamp = _timestamp(item["timestamp"])
-                instant = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
-                if last is not None and instant <= last:
-                    fail()
-                last = instant
-                entries.append({"timestamp": stamp, **{
-                    k: probability(item[k]) if item[k] is not None else None
-                    for k in ("price_yes", "price_no")}})
-            except (ValueError, KeyError):
-                fail()
-        return {"market_id": market_id, "interval_minutes": data["interval_minutes"],
-                "points": entries[:200], "page": page(200, truncated=len(entries) > 200)}
+        from .sim_catalog_history_projection import project_history
+        projection = project_history(data, market_id=market_id)
+        return {key: projection[key] for key in ("market_id", "interval_minutes", "points", "page")}
 
     def price(self, *, market_id, side, action, apply_buffer=True):
         market_id = ident(market_id)
@@ -339,6 +323,78 @@ class CatalogReads:
                     "fields": fields(row, ("rank", "total_trades", "total_pnl", "win_rate"))}
                    for i, row in enumerate(rows(data, "entries", max_items=limit))]
         return block("public-leaderboard", entries, limit=limit)
+
+    def featured_skill_weather(self):
+        """Observe only a keyless JSON object, not official response conformance."""
+        data = self._read("/api/sdk/skills/featured", category="weather")
+        if type(data) is not dict or not data:
+            fail()
+        return block("public-featured-skill-untyped-observation-v1",
+                     [{"record_id":"weather", "fields":fields(
+                         {"json_object_received":True}, ("json_object_received",))}],
+                     limit=1)
+
+    def sdk_agent_leaderboard(self, *, limit=1):
+        """Public simulated leaderboard; project aggregate metrics only."""
+        integer(limit, 1, 50)
+        response = self._read("/api/leaderboard/sdk-agents", limit=limit)
+        seq = rows(response, "entries", max_items=limit)
+        count = response.get("total_agents")
+        if type(count) is not int or count < len(seq):
+            fail()
+        entries = []
+        counts = ("trades_count", "win_count", "loss_count")
+        numbers = ("total_pnl", "pnl_percent", "win_rate")
+        for i, row in enumerate(seq):
+            # Contract requires these text fields; none are returned to clients.
+            if any(type(row.get(key)) is not str for key in ("id", "name", "status")):
+                fail()
+            for key in counts:
+                value = row.get(key)
+                if value is not None and (type(value) is not int or value < 0):
+                    fail()
+            for key in numbers:
+                value = row.get(key)
+                if value is not None and type(value) not in (int, Decimal):
+                    fail()
+            metrics = fields(row, (*counts, *numbers))
+            if not metrics:
+                fail()
+            entries.append({"record_id": f"sdk-agents:{i+1}", "fields": metrics})
+        return block("public-sdk-agent-leaderboard-v1", entries, limit=limit)
+
+    def venue_leaderboard(self, *, venue, limit=1):
+        """Supplemental public projection. Never return names or wallet IDs."""
+        integer(limit, 1, 50)
+        if venue not in ("polymarket", "kalshi"):
+            fail("VALIDATION_ERROR")
+        data = self._read("/api/leaderboard/" + venue, limit=limit, trader_type="agent")
+        seq = rows(data, "entries", max_items=limit)
+        count = data.get("total_count")
+        if (data.get("venue") != venue or data.get("trader_type") != "agent"
+                or type(count) is not int or count < len(seq)):
+            fail()
+        entries = []
+        counts = ("total_trades", "markets_traded")
+        returns = ("total_pnl", "realized_pnl", "unrealized_pnl")
+        for i, row in enumerate(seq):
+            if type(row.get("trader_id")) is not str or not row["trader_id"] or row.get("is_agent") is not True:
+                fail()
+            for key in counts:
+                value = row.get(key)
+                if value is not None and (type(value) is not int or value < 0):
+                    fail()
+            for key in returns:
+                value = row.get(key)
+                if value is not None and type(value) not in {int, Decimal}:
+                    fail()
+            # OpenAPI declares these nullable. An explicit provider null is
+            # evidence of an unavailable metric, never zero or an estimate.
+            metrics = fields(row, (*counts, *returns))
+            if not metrics:
+                fail()
+            entries.append({"record_id": f"{venue}:{i+1}", "fields": metrics})
+        return block("public-venue-leaderboard-v1", entries, limit=limit)
 
     def context(self, **_):
         # The provider documents all-venue positions even with a venue filter.

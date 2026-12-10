@@ -1,0 +1,42 @@
+{
+  "acknowledged_responses": 1,
+  "boundary": "AFTER_RECEIPT_FILE_FSYNC_BEFORE_ATOMIC_RENAME",
+  "candidate": "6f4025147442e7477d1309822503c894575c1ff9",
+  "completed_receipt_sha_verified_unchanged": true,
+  "completed_receipts_before_after_reopen": [
+    1,
+    1,
+    1
+  ],
+  "explicit_exclusions": [
+    "host reboot",
+    "automated restart",
+    "cleanup of orphan temporary files",
+    "real or simulated orders",
+    "infrastructure or manager integration"
+  ],
+  "fresh_process_native_discovery": "PASS",
+  "interrupted_promoted": false,
+  "interrupted_response": "McpError",
+  "interrupted_temp_files_before_after_reopen": [
+    1,
+    1,
+    1
+  ],
+  "mcp": "1.29.0",
+  "protocol": "2025-11-25",
+  "provider_get_statuses": [
+    200,
+    200
+  ],
+  "provider_writes": 0,
+  "scope": "private native STDIO read process; real provider; forced kill during local receipt commit",
+  "status": "PASS_AUTHENTIC_LOCAL_READ_CRASH_OBSERVATION",
+  "tree": "ded0dccb495cbc671983ec0fbf810b2c63696d88",
+  "utc": "2026-12-09T17:08:53.961990+00:00",
+  "harness_sha256": {
+    "server": "16c3ba204a4d2bac1b7593d1fb67c7c83debab248b0e8d81ead84bcd9db0679e",
+    "observer": "3f0b235fe3377fed3771896dcb3647e330e1e6f0f8e7fd0209caa48adbcfd2a7"
+  },
+  "first_attempt": "Harness v1 declined invalid trusted STDIO tool scope on startup, 0 GET, no receipt; superseded by v2"
+}

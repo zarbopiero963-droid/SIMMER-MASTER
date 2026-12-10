@@ -1,4 +1,4 @@
-"""Exact Simmer SIM request model, with offline-only dispatch qualification."""
+"""SIM order contract and isolated fixture/provider dispatch lanes."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -7,10 +7,12 @@ import hashlib
 import hmac
 import json
 import re
+from time import monotonic
 
 import anyio
 import httpx
 
+from ..operating_mode import OperatingMode, select_profile
 from ..policy import PROVIDER_ORIGIN
 from ..rest_reads import HttpResponse, ProviderError, _MAX_BODY, _json_object, _status_error
 from ..storage.journal import JournalDenied
@@ -25,8 +27,9 @@ def deny(code):
 
 
 class AmbiguousOrder(ProviderError):
-    def __init__(self, operation_id):
-        super().__init__("AMBIGUOUS_COMMIT","No repeat SIM write; use the local operation status.")
+    def __init__(self, operation_id, *, http_status=None):
+        super().__init__("AMBIGUOUS_COMMIT", "No repeat SIM write; use the local operation status.",
+                         status=http_status, phase="provider_response" if http_status is not None else None)
         self.operation_id = operation_id
 
 
@@ -63,7 +66,7 @@ class Order:
             qty = _positive_quantity(args[quantity_field])
         except ValueError:
             deny("VALIDATION_ERROR")
-        if Decimal(qty) > 500 or len(qty.partition(".")[2]) > 6:
+        if len(qty.partition(".")[2]) > 6:
             deny("VALIDATION_ERROR")
         return cls(market, side, action, qty, key, args["dry_run"])
 
@@ -82,6 +85,168 @@ class Order:
                 + ',"' + name + '":' + self.quantity + "}").encode("ascii")
 
 
+@dataclass(frozen=True)
+class SimOrderLimits:
+    """Optional operator ceilings, never a provider entitlement or routing input."""
+    max_buy_sim: str | None = None
+    max_sell_shares: str | None = None
+
+    def __post_init__(self):
+        for name in ("max_buy_sim", "max_sell_shares"):
+            value = getattr(self, name)
+            if value is not None:
+                try:
+                    value = _positive_quantity(value)
+                except ValueError:
+                    raise ValueError("Invalid trusted SIM order limit") from None
+                object.__setattr__(self, name, value)
+
+    @classmethod
+    def from_mapping(cls, config):
+        if type(config) is not dict or set(config) - {"max_buy_sim", "max_sell_shares"}:
+            raise ValueError("Invalid trusted SIM order limits")
+        return cls(**config)
+
+    def verify(self, order):
+        maximum = self.max_buy_sim if order.action == "buy" else self.max_sell_shares
+        if maximum is not None and Decimal(order.quantity) > Decimal(maximum):
+            deny("POLICY_DENIED")
+
+
+_MAX_OPERATOR_CONFIG_BYTES = 4096
+
+
+def _unique_config_pairs(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate operator configuration field")
+        result[key] = value
+    return result
+
+
+def _reject_config_number(_):
+    raise ValueError("Operator limits must be decimal strings")
+
+
+def parse_sim_operator_config(raw: bytes) -> SimOrderLimits:
+    """Parse trusted local configuration, never an MCP request argument."""
+    if type(raw) is not bytes or not 0 < len(raw) <= _MAX_OPERATOR_CONFIG_BYTES:
+        raise ValueError("Invalid SIM operator configuration")
+    try:
+        config = json.loads(raw.decode("utf-8"), object_pairs_hook=_unique_config_pairs,
+                            parse_int=_reject_config_number, parse_float=_reject_config_number,
+                            parse_constant=_reject_config_number)
+        keys = {"mode", "venue", "limits"}
+        if type(config) is not dict or set(config) not in (keys, keys | {"schema_version"}):
+            raise ValueError("Invalid operator configuration fields")
+        version = config.get("schema_version", "1")
+        if type(version) is not str or version != "1":
+            raise ValueError("Unsupported operator configuration version")
+        if select_profile(config["mode"], venue=config["venue"]).mode is not OperatingMode.SIM:
+            raise ValueError("Expected SIM operator profile")
+        return SimOrderLimits.from_mapping(config["limits"])
+    except (ValueError, RecursionError):
+        raise ValueError("Invalid SIM operator configuration") from None
+
+
+def export_sim_operator_config(limits: SimOrderLimits) -> bytes:
+    """Canonical SIM policy v1, without secrets, consent or transport permissions."""
+    if type(limits) is not SimOrderLimits:
+        raise ValueError("Exact trusted SIM order limits required")
+    result = {
+        "schema_version": "1", "mode": "SIM", "venue": "sim",
+        "limits": {"max_buy_sim": limits.max_buy_sim, "max_sell_shares": limits.max_sell_shares},
+    }
+    return json.dumps(result, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+
+
+def _preflight_denied(reason):
+    raise ProviderError("BLOCKED_AUTHORIZATION", reason, phase="local_preflight")
+
+
+def _read_sim_write_settings(pin, key):
+    """Fixed authenticated GETs only; return neither credentials nor raw settings."""
+    deadline = monotonic() + 6
+    transport = httpx.HTTPTransport(retries=0, trust_env=False)
+    headers = {"Authorization": "Bearer " + key, "Accept": "application/json",
+               "Accept-Encoding": "identity"}
+
+    def fetch(client, path):
+        with client.stream("GET", PROVIDER_ORIGIN + path, headers=headers) as response:
+            if response.status_code != 200 or response.headers.get("content-encoding", "identity").lower() != "identity":
+                _preflight_denied("Could not verify SIM write settings from the provider.")
+            data = bytearray()
+            for chunk in response.iter_raw():
+                if monotonic() > deadline or len(data) + len(chunk) > 65_536:
+                    _preflight_denied("Provider SIM write preflight exceeded its read budget.")
+                data.extend(chunk)
+            if monotonic() > deadline:
+                _preflight_denied("Provider SIM write preflight exceeded its read budget.")
+            return _json_object(HttpResponse(200, dict(response.headers), bytes(data)))
+
+    try:
+        with httpx.Client(trust_env=False, follow_redirects=False, transport=transport,
+                          timeout=httpx.Timeout(2.0)) as client:
+            settings = fetch(client, "/api/sdk/settings")
+            # Refuse the documented global kill switch before any extra read.
+            if settings.get("trading_paused") is True:
+                _preflight_denied("The account reports a trading pause; no SIM order was sent.")
+            identity = fetch(client, "/api/sdk/agents/me")
+    except ProviderError as exc:
+        if exc.phase == "local_preflight":
+            raise
+        _preflight_denied("Could not verify the provider SIM write preflight schema.")
+    except httpx.RequestError:
+        _preflight_denied("Could not read the provider SIM write preflight.")
+    return settings, identity
+
+
+def _verify_provider_sim_scope(pin, key):
+    # This examines fresh service facts, not an operator flag, dry-run, custom
+    # header, or asserted wallet balance. POST itself keeps fixed venue=sim.
+    settings, identity = _read_sim_write_settings(pin, key)
+    if settings.get("trading_paused") is not False:
+        _preflight_denied("Provider trading pause state is not explicitly off.")
+    if settings.get("sdk_real_trading_enabled") is not False or identity.get("real_trading_enabled") is not False:
+        _preflight_denied("Provider trading flags do not establish the no-LIVE profile.")
+    actual = identity.get("agent_id")
+    if (type(actual) is not str or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", actual)
+            or not hmac.compare_digest(actual, pin)):
+        _preflight_denied("Provider identity does not match the authorized SIM agent.")
+    required_settings = ("wallet_address", "deposit_wallet_address", "solana_wallet_address",
+                         "hyperliquid_wallet_address")
+    required_identity = ("per_agent_wallet_address", "per_agent_deposit_wallet_address")
+    wallet_fields = required_settings + required_identity
+    wallet_flags = ("has_legacy_wallet", "wallet_uses_deposit_wallet", "per_agent_dw_active")
+    if (any(field not in settings for field in required_settings)
+            or any(field not in identity for field in required_identity)
+            or settings.get("has_legacy_wallet") is not False
+            or settings.get("wallet_uses_deposit_wallet") is not False
+            or "per_agent_dw_active" not in identity
+            or any(profile.get(field) is not None
+                   for profile in (settings, identity) for field in wallet_fields)
+            or any(field in profile and profile[field] is not False and profile[field] is not None
+                   for profile in (settings, identity) for field in wallet_flags)):
+        _preflight_denied("Provider wallet metadata does not match the no-wallet SIM profile.")
+
+
+def _require_lane(post, pin, key):
+    """Check exact lane type and snapshot any fixture transport for this call."""
+    if type(post) is SimPost:
+        transport = post.transport
+        if type(transport) is not httpx.MockTransport:
+            deny("BLOCKED_AUTHORIZATION")
+        return transport
+    if type(post) is ProviderSimPost:
+        if (type(pin) is not str or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", pin)
+                or type(key) is not str or not re.fullmatch(r"[A-Za-z0-9._~+/-]{1,512}", key)):
+            deny("BLOCKED_AUTHORIZATION")
+        _verify_provider_sim_scope(pin, key)
+        return None
+    deny("BLOCKED_AUTHORIZATION")
+
+
 class SimPost:
     """Fixed HTTPS endpoint, bounded response, no redirects or ambient credentials.
 
@@ -97,23 +262,45 @@ class SimPost:
         if type(self.transport) is not httpx.MockTransport:
             deny("BLOCKED_AUTHORIZATION")
 
-    def send(self, order, key):
-        self.require_offline()
+    def require_lane(self, pin, key):
+        _require_lane(self, pin, key)
+
+    def _checked_wire(self, order, key):
         if type(order) is not Order or type(key) is not str or not re.fullmatch(r"[A-Za-z0-9._~+/-]{1,512}", key):
             deny("BLOCKED_AUTHORIZATION")
         quantity = {"amount" if order.action == "buy" else "shares": order.quantity}
         if order != Order.parse(dict(market_id=order.market, side=order.side, action=order.action,
                             idempotency_key=order.key, dry_run=order.dry_run, venue="sim", **quantity)):
             deny("VALIDATION_ERROR")
-        return anyio.run(self._post, order.wire(), key)
+        if type(self) is ProviderSimPost:
+            if order.dry_run:
+                deny("POLICY_DENIED")
+            # Match the pinned SDK precision without silently changing the
+            # user's authorized notional (BUY) or share quantity (SELL).
+            places = 2 if order.action == "buy" else 5
+            if len(order.quantity.partition(".")[2]) > places:
+                deny("VALIDATION_ERROR")
+        return order.wire()
 
-    async def _post(self, wire, key):
-        self.require_offline()
+    def send(self, order, key, *, pin=None):
+        _require_lane(self, pin, key)
+        SimPost._checked_wire(self, order, key)
+        return anyio.run(SimPost._post, self, order, key, pin)
+
+    async def _post(self, order, key, pin):
+        transport = _require_lane(self, pin, key)
+        # Reconstruct the wire bytes inside the checked boundary; never accept
+        # arbitrary JSON or caller-supplied headers, URL or native SDK.
+        wire = SimPost._checked_wire(self, order, key)
+        # The provider lane never uses a configurable transport, CA path,
+        # proxy, signer, ambient environment, redirect or retry.
+        if type(self) is ProviderSimPost:
+            transport = httpx.AsyncHTTPTransport(retries=0, trust_env=False)
         try:
             with anyio.fail_after(self.timeout):
                 async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
                       timeout=httpx.Timeout(self.timeout, connect=min(3.0,self.timeout)),
-                      transport=self.transport) as client:
+                      transport=transport) as client:
                     async with client.stream("POST", _ROUTE, content=wire, headers={
                             "Authorization": "Bearer " + key, "Content-Type": "application/json",
                             "Accept": "application/json", "Accept-Encoding": "identity"}) as response:
@@ -130,6 +317,13 @@ class SimPost:
             deny("TIMEOUT")
         except httpx.RequestError:
             deny("UPSTREAM_UNAVAILABLE")
+
+
+class ProviderSimPost(SimPost):
+    """Fixed SIM HTTPS transport with separately verified provider settings."""
+    def __init__(self, *, timeout=10):
+        super().__init__(timeout=timeout)
+
 
 
 def _number(value, *, min_value=Decimal(0), max_value=Decimal(1_000_000)):
@@ -184,25 +378,38 @@ class SimOrders:
     'attest' is a separately scoped read-only observer. Its optional returned
     digest must attest corroborating SIM trade/ledger evidence, not the POST.
     """
-    def __init__(self, *, journal, pin, api_key, identity, permit, post, attest=None):
+    def __init__(self, *, journal, pin, api_key, identity, permit, post, attest=None, limits=None):
+        if limits is not None and type(limits) is not SimOrderLimits:
+            raise ValueError("Exact trusted SIM order limits required")
+        self.limits = SimOrderLimits() if limits is None else limits
         self.journal, self.pin, self.api_key = journal, pin, api_key
         self.identity, self.permit, self.post, self.attest = identity, permit, post, attest
+
+    @classmethod
+    def from_operator_config(cls, config: bytes, *, journal, pin, api_key,
+                             identity, permit, post, attest=None):
+        """Construct with operator policy; authorization remains separate."""
+        return cls(journal=journal, pin=pin, api_key=api_key, identity=identity,
+                   permit=permit, post=post, attest=attest,
+                   limits=parse_sim_operator_config(config))
 
     def call(self, **args):
         request = Order.parse(args)
         if not (type(self.pin) is str and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", self.pin)
                 and type(self.api_key) is str and re.fullmatch(r"[A-Za-z0-9._~+/-]{1,512}", self.api_key)
-                and type(self.post) is SimPost and request == self.permit):
+                and type(self.post) in (SimPost, ProviderSimPost) and request == self.permit):
             deny("BLOCKED_AUTHORIZATION")
-        self.post.require_offline()
+        _require_lane(self.post, self.pin, self.api_key)
+        self.limits.verify(request)
+        SimPost._checked_wire(self.post, request, self.api_key)
         account = self.identity()
         if (type(account) is not dict or type(account.get("agent_id")) is not str
                 or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", account["agent_id"])
                 or not hmac.compare_digest(account["agent_id"], self.pin)
-                or account.get("real_trading_enabled") is not False):
+                or (type(self.post) is SimPost and account.get("real_trading_enabled") is not False)):
             deny("SCOPE_DENIED")
         if request.dry_run:
-            response = self.post.send(request, self.api_key)
+            response = SimPost.send(self.post, request, self.api_key, pin=self.pin)
             project(response, request)
             return self._result(request, "preview", None, None, None, None, False)
         intent = hashlib.sha256(request.wire()).hexdigest()
@@ -212,16 +419,24 @@ class SimOrders:
             deny("IDEMPOTENCY_CONFLICT")
         if not self.journal.claim_sim_attempt(op, intent):
             raise AmbiguousOrder(op) from None
+        response = None
         try:
-            response = self.post.send(request, self.api_key)
+            response = SimPost.send(self.post, request, self.api_key, pin=self.pin)
             trade_id, quantity, price = project(response, request)
         except Exception:
             # Even a timeout, response drift or HTTP error ends this write
             # attempt. Never propagate an indication that automatic retry is safe.
-            raise AmbiguousOrder(op) from None
+            # Expose only an observed HTTP status, never upstream message/headers
+            # or a claim that the write was rejected or can be safely retried.
+            observed = response.status if type(self.post) is ProviderSimPost and type(response) is HttpResponse else None
+            if type(observed) is not int or not 100 <= observed <= 599:
+                observed = None
+            raise AmbiguousOrder(op, http_status=observed) from None
         receipt = ref(("simmer-sim-trade:" + trade_id).encode("ascii"))
         try:
-            proof = self.attest(request, trade_id) if self.attest else None
+            # The fixture callback is not valid provider evidence. The
+            # authenticated fill/ledger binding must be qualified separately.
+            proof = self.attest(request, trade_id) if type(self.post) is SimPost and self.attest else None
             if quantity is not None and type(proof) is str and re.fullmatch(r"[0-9a-f]{64}", proof):
                 self.journal.reconcile(op, verdict="CONFIRMED", observation_hash=proof)
                 return self._result(request, "filled", op, receipt, quantity, price, True)

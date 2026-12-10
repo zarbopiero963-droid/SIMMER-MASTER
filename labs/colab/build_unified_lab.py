@@ -241,13 +241,149 @@ conferma se stai facendo il lotto REST. La scelta `offline` controlla i
 137 schemi canonici e la discovery locale, non 137 invocazioni autentiche.
 `provider-read` è il precedente test di salute e identità, già osservato.
 `provider-read-sdk` ha i gate SIM originari e non va usato per aggirarli.
+L'ultima cella MCP HTTP è separata e spenta per impostazione predefinita.
+Può fare un lotto pubblico fisso con un grant locale effimero, senza
+Segreti, ordini o esposizione del server. Non certifica ChatGPT remoto.
 WebSocket resta BLOCKED_PROVIDER_CONTRACT; i 24 HRM non si promuovono qui.
 """
+    public_src = (HERE / "check_public_http.py").read_text(encoding="utf-8")
+    dated_r32 = "e8f5a97f95c961c5c66211f921163943eb514f4c"
+    public_cell = '''# @title MCP HTTP locale · Letture pubbliche limitate, senza Segreti
+conferma_mcp_pubblico = False # @param {type:"boolean"}
+profilo_mcp_pubblico = "core-status" # @param ["core-status", "skills-weather", "leaderboard", "venue-polymarket", "sdk-agents", "featured-weather"]
+
+def valida_report_mcp_pubblico(data, profilo, sha):
+    import re
+    profili = {"leaderboard": ["sm_leaderboards"], "core-status": ["sm_get_health", "sm_get_version_check"],
+               "skills-weather": ["sm_skill_catalog"], "venue-polymarket": ["sm_public_venue_leaderboard"],
+               "sdk-agents": ["sm_public_sdk_agent_leaderboard"],
+               "featured-weather": ["sm_public_featured_skill_weather"]}
+    esiti = {"PROVIDER_READ_OBSERVED", "PROVIDER_OBSERVATION_FAILED", "FAILED_CLOSED"}
+    base = {"sha", "mode", "status", "transport", "live_enabled", "sim_mutations_enabled",
+            "hard_real_mcp_promoted", "discovered"}
+    if (type(data) is not dict or profilo not in profili or data.get("sha") != sha
+            or data.get("mode") != "public_mcp_http_read"
+            or data.get("transport") != "streamable-http-loopback"
+            or data.get("live_enabled") is not False or data.get("sim_mutations_enabled") is not False
+            or type(data.get("hard_real_mcp_promoted")) is not int or data["hard_real_mcp_promoted"] != 0
+            or data.get("status") not in esiti or type(data.get("discovered")) is not int):
+        raise ValueError("Report non riconosciuto.")
+    attesi = profili[profilo]
+    if data["discovered"] not in (0, len(attesi)) or (
+        data["status"] != "FAILED_CLOSED" and data["discovered"] != len(attesi)
+    ):
+        raise ValueError("Discovery difforme.")
+    def verifica_riga(row, tool):
+        if type(row) is not dict or row.get("tool") != tool:
+            raise ValueError("Strumento inatteso.")
+        if row.get("status") == "PROVIDER_READ_OBSERVED":
+            return set(row) == {"tool", "status", "receipt_sha256", "projection_sha256"} and all(
+                type(row[k]) is str and re.fullmatch("[0-9a-f]{64}", row[k])
+                for k in ("receipt_sha256", "projection_sha256")
+            )
+        return (row.get("status") == "PROVIDER_OBSERVATION_FAILED"
+                and set(row) == {"tool", "status", "code"} and type(row["code"]) is str
+                and re.fullmatch("[A-Z_]{1,60}", row["code"]))
+    if profilo == "leaderboard":
+        if data.get("tool") != attesi[0]:
+            raise ValueError("Strumento inatteso.")
+        if data["status"] == "FAILED_CLOSED":
+            if set(data) != base | {"tool"}:
+                raise ValueError("Campi inattesi.")
+        elif not verifica_riga({k:v for k,v in data.items() if k not in base - {"status"}}, attesi[0]):
+            raise ValueError("Ricevuta non riconosciuta.")
+    else:
+        if set(data) != base | {"profile", "observations"} or data["profile"] != profilo or type(data["observations"]) is not list:
+            raise ValueError("Profilo del report inatteso.")
+        rows = data["observations"]
+        if data["status"] == "FAILED_CLOSED":
+            if rows:
+                raise ValueError("Righe inattese.")
+        elif (len(rows) != len(attesi) or not all(verifica_riga(row, tool) for row,tool in zip(rows, attesi))
+                or (data["status"] == "PROVIDER_READ_OBSERVED") !=
+                all(row["status"] == "PROVIDER_READ_OBSERVED" for row in rows)):
+            raise ValueError("Ricevute non riconosciute.")
+    return data
+
+
+def prova_mcp_pubblico():
+    if conferma_mcp_pubblico is not True:
+        print("Nessuna chiamata Simmer. Spunta la conferma solo per la prova HTTP pubblica.")
+        return
+    if profilo_mcp_pubblico not in ("core-status", "skills-weather", "leaderboard", "venue-polymarket", "sdk-agents", "featured-weather"):
+        print("Profilo non riconosciuto. Nessuna chiamata Simmer.")
+        return
+    sha = {"venue-polymarket": VENUE_SHA, "sdk-agents": SDK_AGENTS_SHA,
+           "featured-weather": FEATURED_WEATHER_SHA}.get(profilo_mcp_pubblico, R32_SHA)
+    import hashlib, json, os, re, subprocess, sys, tempfile
+    from pathlib import Path
+    from urllib.request import urlopen
+    work = Path(tempfile.mkdtemp(prefix="simmer-public-http-"))
+    repo = work / "repo"
+    env = {k: os.environ[k] for k in ("PATH","SYSTEMROOT","WINDIR","HOME","TMP","TEMP") if k in os.environ}
+    env["PIP_CONFIG_FILE"] = os.devnull
+    env["SIMMER_MCP_ALLOW_LIVE"] = "false"
+    def step(argv, timeout):
+        return subprocess.run(argv, env=env, stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, check=True, timeout=timeout)
+    try:
+        step(["git","init","-q",str(repo)], 20)
+        step(["git","-C",str(repo),"fetch","--depth=1","--no-tags",
+              "https://github.com/zarbopiero963-droid/SIMMER-MASTER.git", sha], 90)
+        step(["git","-C",str(repo),"checkout","--detach",sha], 40)
+        actual = subprocess.check_output(["git","-C",str(repo),"rev-parse","HEAD"], env=env, text=True).strip()
+        if actual != sha:
+            raise ValueError("Checkout diverso da quello revisionato.")
+        runtime = work / "venv"
+        step([sys.executable,"-I","-m","venv","--without-pip",str(runtime)], 30)
+        python = str(runtime/"bin"/"python")
+        wheel = work / "pip-25.3-py3-none-any.whl"
+        with urlopen("https://files.pythonhosted.org/packages/44/3c/"
+                     "d717024885424591d5376220b5e836c2d5293ce2011523c9de23ff7bf068/"
+                     "pip-25.3-py3-none-any.whl", timeout=30) as stream:
+            raw = stream.read(2*1024*1024+1)
+        if hashlib.sha256(raw).hexdigest() != "9655943313a94722b7774661c21049070f6bbb0a1516bf02f7c8d5d9201514cd":
+            raise ValueError("Wheel pip non verificato.")
+        wheel.write_bytes(raw)
+        step([python,"-I","-c","import runpy,sys; p=sys.argv[1]; sys.path.insert(0,p); sys.argv=['pip']+sys.argv[2:]; runpy.run_module('pip',run_name='__main__')",
+              str(wheel),"--isolated","--disable-pip-version-check","install","--no-index","--no-deps",str(wheel)], 90)
+        pip = [python,"-I","-m","pip","--isolated","--disable-pip-version-check"]
+        step(pip+["install",str(repo)], 180)
+        step(pip+["check"], 30)
+        probe = work / "check_public_http.py"
+        probe.write_text(PUBLIC_RUNNER, encoding="utf-8")
+        report = work / "simmer-public-http-redacted.json"
+        subprocess.run([python,"-I",str(probe),"--repo",str(repo),"--sha",sha,"--report",str(report),"--profile",profilo_mcp_pubblico],
+                       env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=45, check=False)
+        with report.open("rb") as stream:
+            payload = stream.read(8193)
+        if len(payload)>8192:
+            raise ValueError("Report fuori limite.")
+        data=valida_report_mcp_pubblico(json.loads(payload), profilo_mcp_pubblico, sha)
+        for row in data.get("observations", []):
+            print(row["tool"], row["status"], row.get("code",""))
+        print(data["status"], data.get("code",""), "| LIVE OFF | 0/24 HRM promossi")
+        from google.colab import files
+        with tempfile.NamedTemporaryFile("wb",dir="/content",prefix="simmer-http-redacted-",
+                                         suffix=".json",delete=False) as output:
+            output.write(payload)
+        print("JSON da condividere:", Path(output.name).name)
+        try:
+            files.download(output.name)
+        except Exception:
+            print("Il JSON è disponibile nel pannello File.")
+    except (ImportError,OSError,ValueError,TypeError,subprocess.SubprocessError):
+        print("Prova interrotta. Nessuna evidenza positiva per questo tentativo.")
+
+'''
+    public_cell += "\nR32_SHA = " + repr(dated_r32) + "\nVENUE_SHA = " + repr("70acb0e2adf805c1790d570aee723718c542609d") + "\nSDK_AGENTS_SHA = " + repr("456e6e8c0e3a2da1963cd6222385a588da7faddd") + "\nFEATURED_WEATHER_SHA = " + repr("7edbc3d7c579a95b22c875865bea5d389c10130d") + "\nPUBLIC_RUNNER = " + repr(public_src) + "\nprova_mcp_pubblico()\n"
     cells = [{"cell_type":"markdown","metadata":{},"source":intro.splitlines(True)},
              {"cell_type":"code","execution_count":None,"metadata":{},"outputs":[],
               "source":(rest+source+"\nCONFIG = "+repr(config)+"\n"+entry).splitlines(True)},
              {"cell_type":"markdown","metadata":{},"source":mcp_help.splitlines(True)},
-             *mcp["cells"][1:]]
+             *mcp["cells"][1:],
+             {"cell_type":"code","execution_count":None,"metadata":{},"outputs":[],
+              "source":public_cell.splitlines(True)}]
     return json.dumps({"cells":cells,"metadata":mcp["metadata"],"nbformat":4,"nbformat_minor":0},
                       ensure_ascii=False,indent=2)+"\n"
 

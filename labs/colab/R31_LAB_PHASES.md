@@ -29,3 +29,33 @@ compatibile tra revisioni. Non caricarlo in chat o su GitHub. Condividere
 solo il JSON redatto. Queste fasi non accedono a Drive né eseguono
 ordini o mutazioni: gli ambienti SIM, permanenza H24, client remoti e
 ripresa VPS non sono certificati da questo pacchetto.
+
+## Tranche R32: MCP HTTP pubblico
+
+Nello stesso notebook, l’ultima cella parte solo se si spunta
+`conferma_mcp_pubblico`, disattivata per impostazione predefinita.
+Il selettore `profilo_mcp_pubblico` esegue un solo profilo:
+
+| Profilo | Letture pubbliche |
+| --- | --- |
+| `core-status` | Salute e verifica versione |
+| `skills-weather` | Catalogo skill meteo |
+| `leaderboard` | Classifica generale |
+| `venue-polymarket` | Classifica agenti per venue Polymarket |
+| `sdk-agents` | Classifica agenti esposta dall'API REST |
+| `featured-weather` | Skill meteo in evidenza |
+
+Ogni profilo installa il proprio candidato GitHub fissato e usa MCP
+Streamable HTTP su loopback, con un token effimero e scope limitato
+agli strumenti del profilo. `core-status` effettua due GET; gli altri
+profili ne effettuano una. La cella verifica il commit, la proiezione
+e le ricevute, e offre un JSON redatto. Non legge Colab Secrets e non
+richiama gli altri profili o i lotti REST autenticati.
+
+Le sette letture sono state osservate in CI sul gateway MCP verso
+l’API pubblica. Il nome `sdk-agents` identifica una rotta REST, non
+un collaudo del pacchetto SDK Python; il riscontro `featured-weather`
+valida una proiezione, non uno schema ufficiale della risposta.
+Queste osservazioni non certificano Colab, ChatGPT o OpenClaw e non
+promuovono nessuno dei 24 collaudi HARD_REAL_MCP. LIVE e mutazioni SIM
+restano disabilitati.

@@ -1,0 +1,35 @@
+{
+  "candidate": "f612fd8eb60cfc578b4fd71892635beed03ff804",
+  "tree": "63e2f633355325267d0e0a6cbc5cf989ce885f47",
+  "scope": "parallel native STDIO read calls on Agent37; one verified Free agent; typed response and separate anonymous denial",
+  "observation_dispositions": [
+    "two distinct native client implementations, concurrent typed SIM portfolio reads",
+    "two fresh Python sessions, authorized and anonymous in parallel with zero anonymous egress"
+  ],
+  "receipt_paths": [
+    "HRM12_TWO_SCOPES_AGENT37.json",
+    "HRM12_PYTHON_NODE_AGENT37.json"
+  ],
+  "runner_sha256": {
+    "two_scopes": {
+      "client": "b2fb9f27ae1b14297052db4b978aed2f5975e1867061d6223bf6dfce10f629d8",
+      "anonymous_server": "aace3f92a62aa28f502738e21e92421864b7aaeec54710221c0f508ecaa621a3",
+      "authorized_server": "79b03459663937ec198ae294854a128d18f7b6c2fb6f46679eacc1d66336b129"
+    },
+    "python_node": {
+      "python_client": "7e52bc87e9bf1b6376ebe6498cacf4a3019cfe803c6d69387fc9f1bb9866484e",
+      "node_client": "c80a8df65d729716a7dca16b6339244612f640aeaf03bd025213cda2e38a6fbe",
+      "authorized_server": "79b03459663937ec198ae294854a128d18f7b6c2fb6f46679eacc1d66336b129"
+    }
+  },
+  "excluded": [
+    "multiple provider agent identities",
+    "hosted or remote deployment",
+    "ChatGPT/OpenClaw/other untested clients",
+    "revocation",
+    "SIM or LIVE writes",
+    "load/performance capacity certification"
+  ],
+  "comparison": "Native SIM five-field projection compared in process with one ephemeral HMAC key; values and digests not exported. Anonymous error contained no account data. Exact route and method restricted, no SIM execution or financial calls.",
+  "status": "OBSERVED_PENDING_REVIEW"
+}

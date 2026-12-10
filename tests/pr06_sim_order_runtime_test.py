@@ -11,7 +11,7 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 import sys
 
-from simmer_master.execution.sim_order import AmbiguousOrder, Order, SimOrders, SimPost
+from simmer_master.execution.sim_order import AmbiguousOrder, Order, SimOrderLimits, SimOrders, SimPost
 from simmer_master.rest_reads import ProviderError
 from simmer_master.storage.journal import Journal
 
@@ -31,7 +31,7 @@ class SimOrderTests(unittest.TestCase):
         self.journal = Journal(self.root,"test-scope",create=True)
         self.calls = []
 
-    def make(self, args=BASE, *, reply=RECEIPT, account=AUTH, attest=None, status=200):
+    def make(self, args=BASE, *, reply=RECEIPT, account=AUTH, attest=None, status=200, limits=None):
         def send(req):
             self.calls.append(req)
             if isinstance(reply, Exception):
@@ -39,7 +39,34 @@ class SimOrderTests(unittest.TestCase):
             return httpx.Response(status, json=reply, headers={"Location": "https://example.invalid/"})
         return SimOrders(journal=self.journal,pin="fixture-agent",api_key="fixture-pr06",
                          identity=lambda: account,permit=Order.parse(args),
-                         post=SimPost(transport=httpx.MockTransport(send)), attest=attest)
+                         post=SimPost(transport=httpx.MockTransport(send)), attest=attest, limits=limits)
+
+    def test_operator_limits_are_separate_units_and_deny_before_dispatch(self):
+        limits = SimOrderLimits.from_mapping({"max_buy_sim": "650", "max_sell_shares": "750"})
+        buy = {**BASE, "amount": "750.01"}
+        sell = {k: v for k, v in BASE.items() if k != "amount"}
+        sell.update(action="sell", shares="750.01", idempotency_key="fixture-limit-sell")
+        for request in (buy, sell):
+            service = self.make(request, limits=limits, account=None)
+            service.identity = lambda: self.fail("limit reached identity read")
+            with self.assertRaises(ProviderError) as err:
+                service.call(**request)
+            self.assertEqual(err.exception.code, "POLICY_DENIED")
+        self.assertEqual(self.calls, [])
+        with self.journal.connect(write=False) as con:
+            self.assertEqual(con.execute("select count(*) from operations").fetchone()[0], 0)
+
+    def test_missing_venue_and_live_intent_do_not_reach_sim_adapter(self):
+        for request in ({k: v for k, v in BASE.items() if k != "venue"},
+                        {**BASE, "venue": "live"}):
+            with self.assertRaises(ProviderError):
+                self.make().call(**request)
+        self.assertEqual(self.calls, [])
+
+    def test_limit_configuration_rejects_route_overrides_and_invalid_numbers(self):
+        for config in ({"venue": "live"}, {"max_buy_sim": "1e9"}, {"max_sell_shares": True}):
+            with self.assertRaises(ValueError):
+                SimOrderLimits.from_mapping(config)
 
     def test_exact_wire_and_read_only_receipt_reconciliation(self):
         observed = []
@@ -87,7 +114,7 @@ class SimOrderTests(unittest.TestCase):
     def test_fail_closed_scope_mode_size_and_fields(self):
         cases = [
             ({"venue":"polymarket"},"POLICY_DENIED"), ({"side":"yes/no"},"VALIDATION_ERROR"),
-            ({"dry_run":0},"POLICY_DENIED"), ({"amount":"501"},"VALIDATION_ERROR"),
+            ({"dry_run":0},"POLICY_DENIED"), ({"amount":"1e3"},"VALIDATION_ERROR"),
             ({"amount":"0.0000001"},"VALIDATION_ERROR"), ({"wallet_address":"opaque"},"VALIDATION_ERROR"),
             ({"order_type":"FAK"},"VALIDATION_ERROR"), ({"amount":"2"},"BLOCKED_AUTHORIZATION"),
         ]
@@ -157,8 +184,8 @@ class SimOrderTests(unittest.TestCase):
 
     def test_residual_r07_all_sim_actions_and_sides_keep_wire_units(self):
         for idx, (action, side, qty) in enumerate((
-            ("buy", "yes", "0.000001"), ("buy", "no", "500"),
-            ("sell", "yes", "500"), ("sell", "no", "0.000001"),
+            ("buy", "yes", "0.000001"), ("buy", "no", "750.01"),
+            ("sell", "yes", "750.01"), ("sell", "no", "0.000001"),
         )):
             with self.subTest(action=action, side=side):
                 units = "amount" if action == "buy" else "shares"

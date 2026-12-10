@@ -13,12 +13,15 @@ import httpx
 
 SCOPE = "simmer:read"
 HTTP_READ_TOOLS = frozenset({"sm_agent_status", "sm_briefing", "sm_get_health", "sm_get_version_check"})
+HTTP_PUBLIC_CATALOG_TOOLS = frozenset({"sm_leaderboards", "sm_public_venue_leaderboard", "sm_public_sdk_agent_leaderboard", "sm_public_featured_skill_weather"})
+HTTP_PUBLIC_SKILL_TOOLS = frozenset({"sm_skill_catalog"})
+HTTP_EXPLICIT_READ_TOOLS = HTTP_READ_TOOLS | HTTP_PUBLIC_CATALOG_TOOLS | HTTP_PUBLIC_SKILL_TOOLS
 HEALTH_ONLY = frozenset({"sm_get_health"})
 
 
 def _check_tool_scope(value):
     if (type(value) is not frozenset or not value or any(type(name) is not str for name in value)
-            or not value <= HTTP_READ_TOOLS):
+            or not value <= HTTP_EXPLICIT_READ_TOOLS):
         raise ValueError("An explicit bounded MCP read allowlist is required")
 
 TOKEN = re.compile(rb"[A-Za-z0-9._~+/-]{1,2048}={0,2}\Z")

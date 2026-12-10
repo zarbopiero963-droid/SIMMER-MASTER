@@ -1,5 +1,7 @@
 """PR02 runtime allowlist. It does not derive grants from documentation."""
 from dataclasses import dataclass
+from datetime import datetime, timedelta
+import re
 from types import MappingProxyType
 from urllib.parse import urlencode
 from .financial_policy import deny_path
@@ -27,7 +29,7 @@ _READ_ROUTES = MappingProxyType({
 _PORTFOLIO_ROUTES = MappingProxyType({
     "/api/sdk/positions": ReadRoute(True, frozenset({"venue", "status"}), 12),
     "/api/sdk/portfolio": ReadRoute(True, frozenset({"venue"}), 6),
-    "/api/sdk/trades": ReadRoute(True, frozenset({"venue", "agent_id", "limit", "offset"}), 12),
+    "/api/sdk/trades": ReadRoute(True, frozenset({"venue", "agent_id", "limit", "offset", "since", "until", "market_id"}), 12),
 })
 _RISK_ROUTES = MappingProxyType({
     "/api/sdk/user/settings": ReadRoute(True, frozenset(), 10),
@@ -42,6 +44,35 @@ PR02_TOOLS = frozenset({
 })
 
 
+_SIM_TRADE_QUERY = frozenset({"venue", "agent_id", "limit", "offset"})
+_SIM_TRADE_WINDOW = frozenset({"since", "until"})
+_UTC_SECOND = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+
+
+_SIM_TRADE_MARKET = frozenset({"market_id"})
+_MARKET_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+
+def validate_sim_trade_market(market_id):
+    if market_id is not None and (type(market_id) is not str or not _MARKET_UUID.fullmatch(market_id)):
+        raise PolicyViolation("Trade history market must be a canonical UUID.")
+
+
+def sim_trade_window(since, until):
+    """No filter, or a full pair of canonical UTC timestamps at second precision."""
+    if since is None and until is None:
+        return None
+    if any(type(value) is not str or not _UTC_SECOND.fullmatch(value) for value in (since, until)):
+        raise PolicyViolation("Trade history time filters require a paired canonical UTC window.")
+    try:
+        start, end = (datetime.fromisoformat(value[:-1] + "+00:00") for value in (since, until))
+    except ValueError:
+        raise PolicyViolation("Invalid trade history timestamp.") from None
+    if not timedelta(0) < end - start <= timedelta(hours=24):
+        raise PolicyViolation("Trade history window must be increasing and no longer than 24 hours.")
+    return start, end
+
+
 def require_read(method: str, path: str, query: dict[str, str], *, catalog=False, portfolio=False, risk=False, events=False, skills=False) -> ReadRoute:
     """Authorize exact routes only, with no user-selectable host or verb."""
     if deny_path(path):
@@ -54,6 +85,15 @@ def require_read(method: str, path: str, query: dict[str, str], *, catalog=False
         route = _PORTFOLIO_ROUTES[path]
         if query and query.get("venue") != "sim":
             raise PolicyViolation("Portfolio read must explicitly select SIM.")
+        if path == "/api/sdk/trades":
+            if ((set(query) - _SIM_TRADE_MARKET) not in (_SIM_TRADE_QUERY, _SIM_TRADE_QUERY | _SIM_TRADE_WINDOW)
+                    or any(type(v) is not str for v in query.values())
+                    or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", query["agent_id"])
+                    or not re.fullmatch(r"(?:[1-9][0-9]?|1[0-9]{2}|200)", query["limit"])
+                    or not re.fullmatch(r"(?:0|[1-9][0-9]{0,4})", query["offset"])):
+                raise PolicyViolation("Trade history requires a bounded, pinned SIM query.")
+            sim_trade_window(query.get("since"), query.get("until"))
+            validate_sim_trade_market(query.get("market_id"))
     elif risk and method == "GET" and path in _RISK_ROUTES:
         route = _RISK_ROUTES[path]
     elif events and method == "GET" and path in _EVENT_ROUTES:
@@ -69,6 +109,8 @@ def require_read(method: str, path: str, query: dict[str, str], *, catalog=False
             raise PolicyViolation("Unsupported skill category.")
     elif catalog and method == "GET":
         route = _catalog_route(path)[0]
+        if path == "/api/sdk/skills/featured" and query and query != {"category":"weather"}:
+            raise PolicyViolation("Unsupported featured skill category.")
     else:
         raise PolicyViolation("Route outside the read-only allowlist.")
     if not set(query) <= route.query or any(type(v) is not str for v in query.values()):
@@ -98,6 +140,7 @@ def _catalog_route(path):
     import re
     book = frozenset({"limit"})
     public = {
+        "/api/sdk/skills/featured": ReadRoute(False, frozenset({"category"}), 10),
         "/api/leaderboard/all": ReadRoute(False, book, 10),
         "/api/leaderboard/sdk-agents": ReadRoute(False, book, 10),
         "/api/leaderboard/kalshi": ReadRoute(False, book | {"trader_type"}, 10),

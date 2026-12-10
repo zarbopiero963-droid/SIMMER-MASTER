@@ -1,0 +1,24 @@
+{
+  "status": "PASS_SCOPED_NATIVE_GATEWAY_REVOCATION_OBSERVATION",
+  "utc": "2026-12-09T17:33:45.596592+00:00",
+  "exact_candidate": "6f4025147442e7477d1309822503c894575c1ff9",
+  "tree": "ded0dccb495cbc671983ec0fbf810b2c63696d88",
+  "mcp": "1.29.0",
+  "protocol": "2025-11-25",
+  "scope": "Single private loopback HTTP listener with ephemeral operator-controlled local introspection callback. No provider account grant changed.",
+  "initial_authorized_native_tool": true,
+  "public_health_https_provider_status": 200,
+  "same_tcp_connection_refused_after_revocation": 401,
+  "fresh_connection_refused_after_revocation": 401,
+  "revoked_introspection_checks": 2,
+  "revoked_provider_dispatches": 0,
+  "provider_writes": 0,
+  "excluded": [
+    "external issuer integration",
+    "persistent MCP state (server is stateless)",
+    "production issuer revocation",
+    "SIM writes",
+    "remote ingress"
+  ],
+  "harness_sha256": "959ce37a0a77d013668881e48fd774709420efadad651879d2c5a654e4524652"
+}

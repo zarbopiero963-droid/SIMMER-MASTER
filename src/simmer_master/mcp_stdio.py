@@ -3,6 +3,10 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import hmac
+import json
+import stat
+import sqlite3
 import os
 import re
 from pathlib import Path
@@ -15,7 +19,20 @@ from mcp.server import Server
 from .mcp.registry import Registry, canonical, pack
 from .mcp.resources import register as register_resources
 from .mcp.stdio import enabled, serve
+from .mcp import sdk_adapter_status
+from .adapters.sdk_read import GuardedSdkRouteReads
 from .catalog import CATALOG_DISPATCH, CatalogReads
+from . import sim_catalog_contract
+from .sim_catalog_scope import SimCatalogScope
+from .sim_catalog_scan import SimCatalogScan
+from .sim_catalog_recovery import SimCatalogRecovery
+from .sim_catalog_observations import SimCatalogObservations
+from .sim_catalog_history_archive import SimCatalogHistoryArchive
+from .sim_catalog_history_store import SimCatalogHistoryStore
+from .sim_catalog_venue_book import SimVenueBook
+from . import sim_catalog_venue_book_contract as venue_book_contract
+from . import sim_catalog_book_archive_contract as local_book_contract
+from .sim_catalog_book_archive import SimCatalogBookArchive
 from .rest_reads import ProviderError, SimmerRestReads
 from .storage.journal import Journal, OP
 from .ops.replay_worker import ReplayWorker, TOOL as AUTOMATION_TOOL
@@ -32,7 +49,8 @@ from .execution.orders import FixtureOrders
 from .execution.batches import batch_preview
 from .markets.correct_score import fixture_book
 from .markets.score_provider import ScoreCatalogReads
-from .execution.sim_order import AmbiguousOrder, SimOrders
+from .execution.sim_order import (AmbiguousOrder, Order, ProviderSimPost, SimOrders, SimPost,
+                                  _reject_config_number, _unique_config_pairs, parse_sim_operator_config)
 from .execution.sim_preview import PreviewRejected, preview_fixture_order
 
 DISPATCH = {
@@ -60,16 +78,22 @@ ERRORS = {
 class EvidenceStore:
     """Resolve receipts on local disk. A receipt is not an independent attestation."""
 
-    def __init__(self, path: Path, sha: str):
+    def __init__(self, path: Path, sha: str, *, create=True):
         if not re.fullmatch(r"[a-f0-9]{40}", sha):
             raise ValueError("An exact build SHA is required")
         self.path = path
         self.sha = sha
-        self.path.mkdir(mode=0o700, parents=True, exist_ok=True)
-        if self.path.is_symlink() or self.path.stat().st_mode & 0o077:
-            raise ValueError("Evidence directory must be private")
+        if create:
+            self.path.mkdir(mode=0o700, parents=True, exist_ok=True)
+            if self.path.is_symlink() or self.path.stat().st_mode & 0o077:
+                raise ValueError("Evidence directory must be private")
+        else:
+            info = self.path.lstat()
+            if not (stat.S_ISDIR(info.st_mode) and info.st_uid == os.geteuid()
+                    and stat.S_IMODE(info.st_mode) == 0o700):
+                raise ValueError("Evidence directory must be an existing private owner directory")
 
-    def record(self, name, request_id, data, complete):
+    def record(self, name, request_id, data, complete, *, fsync_directory=False):
         # Account values do not leave the current tool response; evidence holds
         # only a projection digest plus read scope, build and correlation ID.
         entry = {
@@ -89,6 +113,12 @@ class EvidenceStore:
             os.replace(temp, target)
             if target.read_bytes() != as_bytes:
                 raise OSError("Evidence readback mismatch")
+            if fsync_directory:
+                directory_fd = os.open(self.path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+                try:
+                    os.fsync(directory_fd)
+                finally:
+                    os.close(directory_fd)
         finally:
             temp.unlink(missing_ok=True)
         return "sha256:" + digest
@@ -117,17 +147,111 @@ def local_status(journal, operation_id):
 
 def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders=None, sim_fixture=False,
                  portfolio=None, sim_close=None, score_preview=None, fixture_orders=None, risk=None, events=None, agents=None, replay=None,
-                 gateway_transport="stdio", automation=None, score_catalog=None, tool_scope=None):
+                 gateway_transport="stdio", automation=None, score_catalog=None, tool_scope=None,
+                 sdk_status_enabled=False, sim_catalog_page_enabled=False, sim_catalog_scan_enabled=False, sim_catalog_recovery_key=None, sim_market_observation_enabled=False, sim_market_history_archive=None, sim_venue_book_enabled=False, sim_market_book_archive=None):
     authentic = isinstance(reads, SimmerRestReads) and not reads.fixture_mode
     if authentic and evidence is None:
         raise ValueError("Authentic reads require a locally resolvable evidence store")
+    venue_tool = "sm_public_venue_leaderboard"
+    sdk_agent_tool = "sm_public_sdk_agent_leaderboard"
+    featured_tool = "sm_public_featured_skill_weather"
+    catalog_names = set(CATALOG_DISPATCH)
     raw = pack("pr02")
     dispatch = dict(DISPATCH)
+    if type(sdk_status_enabled) is not bool:
+        raise ValueError("Invalid trusted diagnostic configuration")
+    if sdk_status_enabled and gateway_transport != "stdio":
+        raise ValueError("SDK adapter status is local STDIO only")
+    if sdk_status_enabled:
+        # Project-only diagnostic; it must not be added to the provider
+        # dispatch set or gain network annotations/evidence.
+        baseline = next(spec for spec in raw if spec["name"] == "sm_get_health")
+        states = baseline["outputSchema"]["oneOf"]
+        error_schema, = (v for v in states
+                         if v.get("properties", {}).get("status") == {"const": "error"})
+        raw.append(sdk_adapter_status.contract(error_schema))
+        dispatch[sdk_adapter_status.TOOL_NAME] = "local_sdk_adapter_status"
+    local_sdk_initialized = (sdk_status_enabled and type(reads) is SimmerRestReads
+                             and type(reads._sdk_reads) is GuardedSdkRouteReads)
+    if any(type(flag) is not bool for flag in (sim_catalog_page_enabled, sim_catalog_scan_enabled, sim_market_observation_enabled, sim_venue_book_enabled)):
+        raise ValueError("Invalid trusted catalogue configuration")
+    recovery_enabled = sim_catalog_recovery_key is not None
+    if recovery_enabled and (type(sim_catalog_recovery_key) is not bytes or len(sim_catalog_recovery_key) != 32
+                             or type(reads) is not SimmerRestReads or not reads._sim_pin):
+        raise ValueError("SIM catalogue recovery requires an exact owner key and pinned agent.")
+    if (sim_catalog_page_enabled or sim_catalog_scan_enabled or recovery_enabled or sim_market_observation_enabled or sim_venue_book_enabled) and gateway_transport != "stdio":
+        raise ValueError("Explicit SIM catalogue requires local STDIO")
+    scoped_sim_catalogue = SimCatalogScope(reads) if sim_catalog_page_enabled or sim_catalog_scan_enabled or recovery_enabled or sim_market_observation_enabled else None
+    sim_catalog_page = scoped_sim_catalogue if sim_catalog_page_enabled else None
+    sim_catalog_scan = SimCatalogScan(scoped_sim_catalogue) if sim_catalog_scan_enabled else None
+    if sim_catalog_page_enabled:
+        baseline = next(spec for spec in raw if spec["name"] == "sm_get_health")
+        raw.append(sim_catalog_contract.contract(baseline))
+        dispatch[sim_catalog_contract.TOOL_NAME] = "page"
+    if sim_catalog_scan_enabled:
+        baseline = next(spec for spec in raw if spec["name"] == "sm_get_health")
+        raw.append(sim_catalog_contract.scan_contract(baseline))
+        dispatch[sim_catalog_contract.SCAN_TOOL_NAME] = "scan"
+    sim_catalog_recovery = None
+    if recovery_enabled:
+        # Even if the operator reuses a key file, checkpoints are scoped to this identity.
+        scoped_key = hmac.new(sim_catalog_recovery_key, b"sim-recovery-owner-v1\0" +
+                              reads._sim_pin.encode("ascii"), hashlib.sha256).digest()
+        sim_catalog_recovery = SimCatalogRecovery(scoped_sim_catalogue, checkpoint_key=scoped_key)
+        baseline = next(spec for spec in raw if spec["name"] == "sm_get_health")
+        raw.append(sim_catalog_contract.recovery_contract(baseline))
+        dispatch[sim_catalog_contract.RECOVERY_TOOL_NAME] = "run"
+    sim_market_observation = None
+    if sim_market_observation_enabled:
+        sim_market_observation = SimCatalogObservations(reads)
+        baseline = next(spec for spec in raw if spec["name"] == "sm_get_health")
+        raw.append(sim_catalog_contract.observation_contract(baseline))
+        dispatch[sim_catalog_contract.OBSERVATION_TOOL_NAME] = "observe"
+    if sim_market_history_archive is not None:
+        if type(sim_market_history_archive) is not SimCatalogHistoryArchive or gateway_transport != "stdio":
+            raise ValueError("The private market history archive requires local STDIO.")
+        baseline = next(spec for spec in raw if spec["name"] == "sm_get_health")
+        raw.append(sim_catalog_contract.local_history_contract(baseline))
+        dispatch[sim_catalog_contract.HISTORY_ARCHIVE_TOOL] = "range"
+    if sim_market_book_archive is not None:
+        if type(sim_market_book_archive) is not SimCatalogBookArchive or gateway_transport != "stdio":
+            raise ValueError("The private market book archive requires local STDIO.")
+        baseline = next(spec for spec in raw if spec["name"] == "sm_get_health")
+        raw.append(local_book_contract.contract(baseline))
+        dispatch[local_book_contract.TOOL_NAME] = "read_range"
+    sim_venue_book = None
+    if sim_venue_book_enabled:
+        sim_venue_book = SimVenueBook(reads)
+        baseline = next(spec for spec in raw if spec["name"] == "sm_get_health")
+        raw.append(venue_book_contract.contract(baseline))
+        dispatch[venue_book_contract.TOOL_NAME] = "observe"
     if catalog is not None:
         if not isinstance(catalog, CatalogReads) or catalog.client is not reads:
             raise ValueError("Catalog must use the same scoped read transport")
         raw += pack("pr04")
         dispatch.update(CATALOG_DISPATCH)
+        if gateway_transport == "streamable-http" and tool_scope and venue_tool in tool_scope:
+            template = next(tool for tool in raw if tool["name"] == "sm_leaderboards")
+            raw.append(dict(template, name=venue_tool, description="Public venue leaderboard metrics (agent entries only).",
+                            inputSchema={"type":"object", "additionalProperties":False, "required":["venue"],
+                                         "properties":{"venue":{"enum":["polymarket","kalshi"]},
+                                                       "limit":{"type":"integer","minimum":1,"maximum":50}}}))
+            dispatch[venue_tool] = "venue_leaderboard"
+            catalog_names.add(venue_tool)
+        if gateway_transport == "streamable-http" and tool_scope and sdk_agent_tool in tool_scope:
+            template = next(tool for tool in raw if tool["name"] == "sm_leaderboards")
+            raw.append(dict(template, name=sdk_agent_tool, description="Public simulated SDK-agent leaderboard metrics. No identities.",
+                            inputSchema={"type":"object", "additionalProperties":False,
+                                         "properties":{"limit":{"type":"integer","minimum":1,"maximum":50}}}))
+            dispatch[sdk_agent_tool] = "sdk_agent_leaderboard"
+            catalog_names.add(sdk_agent_tool)
+        if gateway_transport == "streamable-http" and tool_scope and featured_tool in tool_scope:
+            template = next(tool for tool in raw if tool["name"] == "sm_leaderboards")
+            raw.append(dict(template, name=featured_tool,
+                            description="Observe the public weather featured-skill route without exposing its untyped contents.",
+                            inputSchema={"type":"object","additionalProperties":False,"properties":{}}))
+            dispatch[featured_tool] = "featured_skill_weather"
+            catalog_names.add(featured_tool)
     if journal is not None:
         if not isinstance(journal, Journal):
             raise ValueError("An exact scoped journal is required")
@@ -136,8 +260,22 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
     if sim_fixture and sim_orders is not None:
         raise ValueError("SIM fixture and provider lanes cannot coexist")
     if sim_orders is not None and (type(sim_orders) is not SimOrders or evidence is None
-                                  or sim_orders.journal is not journal):
+                                  or sim_orders.journal is not journal
+                                  or type(sim_orders.post) not in (SimPost, ProviderSimPost)):
         raise ValueError("SIM order adapter requires the same scoped journal and evidence")
+    provider_sim_orders = sim_orders is not None and type(sim_orders.post) is ProviderSimPost
+    if provider_sim_orders:
+        if gateway_transport != "stdio" or type(reads) is not SimmerRestReads or not authentic:
+            raise ValueError("Provider SIM orders require the scoped local owner profile")
+        if (type(sim_orders.pin) is not str or reads._sim_pin != sim_orders.pin
+                or type(sim_orders.api_key) is not str or type(reads._api_key) is not str
+                or not hmac.compare_digest(reads._api_key.encode(), sim_orders.api_key.encode())):
+            raise ValueError("Provider SIM order and read identities must match")
+        expected_scope = hashlib.sha256(("sim/local/v1:" + sim_orders.pin).encode("ascii")).hexdigest()
+        if type(journal) is not Journal or journal.scope != expected_scope or type(evidence) is not EvidenceStore:
+            raise ValueError("Provider SIM orders require dedicated durable journal and evidence")
+        # No tool registration before the provider capability is verified.
+        sim_orders.post.require_lane(sim_orders.pin, sim_orders.api_key)
     if sim_fixture or sim_orders is not None:
         raw += pack("pr06")
         dispatch[SIM_TOOL] = "sim_order"
@@ -203,14 +341,14 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
     if sim_fixture:
         effects[SIM_TOOL] = (True, False, False)  # pure preview
     elif sim_orders is not None:
-        effects[SIM_TOOL] = (False, True, sim_orders.post.transport is None)
+        effects[SIM_TOOL] = (False, True, provider_sim_orders)
     if sim_close is not None:
-        effects[SIM_CLOSE] = (False, True, sim_orders.post.transport is None)
+        effects[SIM_CLOSE] = (False, True, provider_sim_orders)
     for name in ({DUTCH_TOOL, "sm_sim_batch", "sm_delete_orders_order_id"} & dispatch.keys()):
         effects[name] = (False, True, False)  # isolated journal/fixture state
     if authentic:
-        network = (set(DISPATCH) | set(CATALOG_DISPATCH) | set(PORTFOLIO_DISPATCH) | set(RISK_DISPATCH)
-                   | set(EVENT_DISPATCH) | {"sm_skill_catalog"}) - {SIM_CLOSE} - set(LOCAL_EVENTS)
+        network = (set(DISPATCH) | catalog_names | set(PORTFOLIO_DISPATCH) | set(RISK_DISPATCH)
+                   | set(EVENT_DISPATCH) | {"sm_skill_catalog", sim_catalog_contract.TOOL_NAME, sim_catalog_contract.SCAN_TOOL_NAME, sim_catalog_contract.RECOVERY_TOOL_NAME, sim_catalog_contract.OBSERVATION_TOOL_NAME, venue_book_contract.TOOL_NAME}) - {SIM_CLOSE} - set(LOCAL_EVENTS)
         for name in network & dispatch.keys():
             effects[name] = (True, False, True)  # conservative for blocked reads
     if tool_scope is not None:
@@ -243,6 +381,8 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
             result = error("POLICY_DENIED")
         elif not registry.accepts(name, "inputSchema", arguments):
             result = error("VALIDATION_ERROR")
+        elif name == sdk_adapter_status.TOOL_NAME:
+            result = sdk_adapter_status.projection(request_id, initialized=local_sdk_initialized)
         elif name in ORDER_DISPATCH:
             try:
                 fn = (lambda: batch_preview(journal,**arguments)) if name=="sm_sim_batch" else (
@@ -294,7 +434,7 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                     status = "preview" if data["state"] == "preview" else "ok" if complete else "pending"
                     # Injected HTTP transports are fixtures even when they exercise
                     # the exact provider wire mapping.
-                    is_fixture = sim_orders.post.transport is not None
+                    is_fixture = not provider_sim_orders
                     result = {
                         "status": status, "request_id": request_id, "data": data,
                         "source": "local_fixture" if is_fixture else "simmer_rest",
@@ -304,30 +444,60 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                         "schema_revision": "v3.1",
                     }
                     if not is_fixture:
-                        result["evidence_ref"] = evidence.record(name, request_id, data, complete)
+                        try:
+                            result["evidence_ref"] = evidence.record(name, request_id, data, complete)
+                        except Exception:
+                            # The order may already exist even if local evidence storage failed.
+                            raise AmbiguousOrder(data["legs"][0]["leg_ref"]) from None
             except AmbiguousOrder as exc:
                 result = error("AMBIGUOUS_COMMIT")
                 if type(exc.operation_id) is str and OP.fullmatch(exc.operation_id):
                     result["error"]["message"] += " Operation: " + exc.operation_id
+                if provider_sim_orders and exc.phase == "provider_response" and type(exc.status) is int:
+                    result["error"]["message"] += f" Provider HTTP status: {exc.status}."
             except (ProviderError, PreviewRejected) as exc:
                 result = error(exc.code if exc.code in ERRORS else "UPSTREAM_UNAVAILABLE",
                                getattr(exc, "retry_after_ms", None))
+                if isinstance(exc, ProviderError) and exc.phase == "local_preflight":
+                    result["error"]["message"] = "Local SIM write capability not qualified; no order sent."
             except Exception:
                 result = error("UPSTREAM_UNAVAILABLE")
         else:
             try:
                 # Exceptions and validation errors must not include raw args,
                 # credentials, or upstream body (including through SDK errors).
-                handler = (catalog if name in CATALOG_DISPATCH else portfolio if name in PORTFOLIO_DISPATCH
+                handler = (sim_catalog_page if name == sim_catalog_contract.TOOL_NAME
+                           else sim_catalog_scan if name == sim_catalog_contract.SCAN_TOOL_NAME
+                           else sim_catalog_recovery if name == sim_catalog_contract.RECOVERY_TOOL_NAME
+                           else sim_market_observation if name == sim_catalog_contract.OBSERVATION_TOOL_NAME
+                           else sim_market_history_archive if name == sim_catalog_contract.HISTORY_ARCHIVE_TOOL
+                           else sim_market_book_archive if name == local_book_contract.TOOL_NAME
+                           else sim_venue_book if name == venue_book_contract.TOOL_NAME
+                           else catalog if name in catalog_names else portfolio if name in PORTFOLIO_DISPATCH
                            else risk if name in RISK_DISPATCH else events if name in EVENT_DISPATCH
                            else agents if name in AGENT_DISPATCH else replay if name in REPLAY_DISPATCH
                            else automation if name == AUTOMATION_TOOL else reads)
                 is_local = name == STATUS_TOOL
+                is_local_book = name == local_book_contract.TOOL_NAME
                 data = await anyio.to_thread.run_sync(
                     lambda: local_status(journal, **arguments) if is_local
                     else getattr(handler, dispatch[name])(**arguments)
                 )
-                complete = name not in CATALOG_DISPATCH and name not in PORTFOLIO_DISPATCH and name not in RISK_DISPATCH and name not in EVENT_DISPATCH and name not in AGENT_DISPATCH and name not in REPLAY_DISPATCH and name not in {"sm_briefing", "sm_get_version_check"} and (
+                if name == sim_catalog_contract.TOOL_NAME:
+                    data = {"schema_id": sim_catalog_contract.PROJECTION, **data}
+                if name == sim_catalog_contract.SCAN_TOOL_NAME:
+                    data = {"schema_id": sim_catalog_contract.SCAN_PROJECTION, **data}
+                if name == sim_catalog_contract.RECOVERY_TOOL_NAME:
+                    data = {"schema_id": sim_catalog_contract.RECOVERY_PROJECTION, **data}
+                if name == sim_catalog_contract.OBSERVATION_TOOL_NAME:
+                    data = {"schema_id": sim_catalog_contract.OBSERVATION_PROJECTION, **data}
+                if name == sim_catalog_contract.HISTORY_ARCHIVE_TOOL:
+                    data = {"schema_id": sim_catalog_contract.HISTORY_ARCHIVE_SCHEMA, **data}
+                if name == venue_book_contract.TOOL_NAME:
+                    data = {"schema_id": venue_book_contract.PROJECTION, **data}
+                if is_local_book:
+                    data = {"schema_id": local_book_contract.PROJECTION, **data}
+                complete = not is_local_book and name != sim_catalog_contract.HISTORY_ARCHIVE_TOOL and name not in {sim_catalog_contract.TOOL_NAME, sim_catalog_contract.SCAN_TOOL_NAME, sim_catalog_contract.RECOVERY_TOOL_NAME, sim_catalog_contract.OBSERVATION_TOOL_NAME, venue_book_contract.TOOL_NAME} and name not in catalog_names and name not in PORTFOLIO_DISPATCH and name not in RISK_DISPATCH and name not in EVENT_DISPATCH and name not in AGENT_DISPATCH and name not in REPLAY_DISPATCH and name not in {"sm_briefing", "sm_get_version_check"} and (
                     name != "sm_agent_status" or data.get("tier") != "unknown"
                 )
                 result = {
@@ -340,6 +510,14 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                     "provenance": "fixture",
                     "schema_revision": "v3.1",
                 }
+                if name == sim_catalog_contract.TOOL_NAME:
+                    result["warnings"] = ["One filtered page only; no full catalogue or tag taxonomy is asserted."]
+                if name == sim_catalog_contract.SCAN_TOOL_NAME:
+                    result["warnings"] = ["Observed filtered pages only; no stable snapshot, complete taxonomy or complete event outcomes."]
+                if name == sim_catalog_contract.RECOVERY_TOOL_NAME:
+                    result["warnings"] = ["Keep the signed checkpoint and receipts privately. Episodes are separate; no complete snapshot or removal is attested."]
+                if name == sim_catalog_contract.OBSERVATION_TOOL_NAME:
+                    result["warnings"] = ["SIM qualifies catalogue membership only. External observations are not quotes, provider fills or book depth."]
                 if name == LOCAL_AGENT_TOOL:
                     result["warnings"] = ["Fixture accounting only; not a balance, entitlement or separate funds."]
                 if name in LOCAL_REPLAY:
@@ -348,17 +526,43 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                     result["warnings"] = ["Local evidence only; not a provider delivery or trade fill."]
                 if name == AUTOMATION_TOOL:
                     result["warnings"] = ["Offline replay state only. No provider activity or attestation."]
-                if is_local or name in {"sm_events_replay", AUTOMATION_TOOL} or (name in LOCAL_REPLAY and name != "sm_capabilities"):
+                if name == venue_book_contract.TOOL_NAME:
+                    result["warnings"] = ["Public external Polymarket levels only; not a SIM book, simultaneous snapshot, or guarantee of execution."]
+                if name == sim_catalog_contract.HISTORY_ARCHIVE_TOOL:
+                    result["warnings"] = ["Private local observations only. No upstream lookup or complete provider window."]
+                if is_local_book:
+                    result["warnings"] = ["Private local observations only. No provider lookup, liquidity or execution is implied."]
+                if is_local or is_local_book or name in {"sm_events_replay", AUTOMATION_TOOL, sim_catalog_contract.HISTORY_ARCHIVE_TOOL} or (name in LOCAL_REPLAY and name != "sm_capabilities"):
                     # This digest identifies the local projection, not a provider receipt.
                     result.update(source="project", provenance="derived",
                                   evidence_ref="sha256:" + hashlib.sha256(canonical(data).encode()).hexdigest())
                 # Validate the safe projection before writing provider evidence.
                 if not registry.accepts(name, "outputSchema", result):
                     result = error("SCHEMA_MISMATCH")
-                elif authentic and not is_local and name != AUTOMATION_TOOL and name not in LOCAL_EVENTS and name != LOCAL_AGENT_TOOL and name not in LOCAL_REPLAY:
-                    result["evidence_ref"] = evidence.record(name, request_id, data, complete)
-                    result["source"] = "project" if name == "sm_positions_expiring" else "simmer_rest"
-                    result["provenance"] = "derived" if name == "sm_positions_expiring" else "provider"
+                elif authentic and not is_local and not is_local_book and name not in {AUTOMATION_TOOL, sim_catalog_contract.HISTORY_ARCHIVE_TOOL} and name not in LOCAL_EVENTS and name != LOCAL_AGENT_TOOL and name not in LOCAL_REPLAY:
+                    will_archive = name == sim_catalog_contract.OBSERVATION_TOOL_NAME and sim_market_history_archive is not None
+                    will_archive_book = name == venue_book_contract.TOOL_NAME and sim_market_book_archive is not None
+                    if will_archive or will_archive_book:
+                        result["evidence_ref"] = await anyio.to_thread.run_sync(
+                            lambda: evidence.record(name, request_id, data, complete, fsync_directory=True))
+                    else:
+                        result["evidence_ref"] = evidence.record(name, request_id, data, complete)
+                    result["source"] = "project" if name in {"sm_positions_expiring", sim_catalog_contract.SCAN_TOOL_NAME, sim_catalog_contract.RECOVERY_TOOL_NAME, sim_catalog_contract.OBSERVATION_TOOL_NAME, venue_book_contract.TOOL_NAME} else "simmer_rest"
+                    result["provenance"] = "derived" if name in {"sm_positions_expiring", sim_catalog_contract.SCAN_TOOL_NAME, sim_catalog_contract.RECOVERY_TOOL_NAME, sim_catalog_contract.OBSERVATION_TOOL_NAME, venue_book_contract.TOOL_NAME} else "provider"
+                    if will_archive:
+                        try:
+                            message = await anyio.to_thread.run_sync(
+                                lambda: sim_market_history_archive.capture(data, result["evidence_ref"]))
+                        except (ValueError, OSError, sqlite3.Error):
+                            message = "Private archive update failed; this observation was not archived."
+                        if message is not None:
+                            result["warnings"].append(message)
+                    if will_archive_book:
+                        try:
+                            await anyio.to_thread.run_sync(lambda: sim_market_book_archive.capture(
+                                result, evidence_dir=evidence.path, expected_build=evidence.sha))
+                        except (ValueError, OSError, sqlite3.Error):
+                            result["warnings"].append("Private book archive update failed; this observation was not archived.")
             except ProviderError as exc:
                 code = getattr(exc, "code", "UPSTREAM_UNAVAILABLE")
                 if code not in ERRORS:
@@ -380,6 +584,58 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
     return server
 
 
+def _load_recovery_key(path):
+    if path is None:
+        return None
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid()
+                or info.st_mode & 0o077 or info.st_size != 32):
+            raise ValueError("SIM catalogue recovery key must be a private 32-byte regular file.")
+        value = stream.read(33)
+        if len(value) != 32:
+            raise ValueError("SIM catalogue recovery key changed while reading.")
+        return value
+
+
+_MAX_SIM_INTENT_BYTES = 8192
+
+
+def _load_provider_sim_intent(path):
+    if path is None:
+        return None
+    if not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "geteuid"):
+        raise ValueError("This host cannot validate a private SIM intent file.")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_mode & 0o077 or info.st_nlink != 1
+                or not 1 <= info.st_size <= _MAX_SIM_INTENT_BYTES):
+            raise ValueError("Invalid private SIM intent file.")
+        body = stream.read(_MAX_SIM_INTENT_BYTES + 1)
+        after = os.fstat(stream.fileno())
+        if len(body) != info.st_size or (after.st_mtime_ns, after.st_ctime_ns) != (info.st_mtime_ns, info.st_ctime_ns):
+            raise ValueError("SIM intent file changed while reading.")
+    try:
+        doc = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_config_pairs,
+                         parse_int=_reject_config_number, parse_float=_reject_config_number,
+                         parse_constant=_reject_config_number)
+        if (type(doc) is not dict or set(doc) != {"schema_version", "agent_id", "profile", "intent"}
+                or doc["schema_version"] != "1" or type(doc["agent_id"]) is not str
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", doc["agent_id"])):
+            raise ValueError()
+        permit = Order.parse(doc["intent"])
+        if permit.dry_run:
+            raise ValueError()
+        limits = parse_sim_operator_config(json.dumps(doc["profile"], separators=(",", ":")).encode("ascii"))
+        limits.verify(permit)
+        return doc["agent_id"], permit, limits
+    except (ProviderError, ValueError, RecursionError):
+        raise ValueError("Invalid private SIM intent file.") from None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence-dir", type=Path, required=True)
@@ -387,18 +643,36 @@ def main():
     parser.add_argument("--pinned-sdk-sdist", type=Path)
     parser.add_argument("--journal-dir", type=Path)
     parser.add_argument("--journal-scope")
+    parser.add_argument("--sim-provider-intent-file", type=Path, help="Local owner-only file with one explicitly approved SIM intent.")
     parser.add_argument("--sim-order-fixture", action="store_true")
     parser.add_argument("--correct-score-fixture", action="store_true")
     parser.add_argument("--selected-score-read", action="store_true")
+    parser.add_argument("--sim-catalog-page", action="store_true",
+                        help="Expose the explicit SIM catalogue page tool over STDIO only.")
+    parser.add_argument("--sim-catalog-scan", action="store_true",
+                        help="Expose the bounded explicit-SIM catalogue discovery tool over STDIO only.")
+    parser.add_argument("--sim-catalog-recovery-key-file", type=Path,
+                        help="Enable local STDIO recovery using an existing owner-only 32-byte key.")
+    parser.add_argument("--sim-market-observations", action="store_true",
+                        help="Enable scoped read-only SIM market metadata and external price observations via STDIO.")
+    parser.add_argument("--sim-market-history-dir", type=Path,
+                        help="Enable private local market-history archive in an existing owner directory.")
+    parser.add_argument("--sim-market-book-dir", type=Path,
+                        help="Enable bounded private local book ranges over STDIO.")
+    parser.add_argument("--sim-public-venue-book", action="store_true",
+                        help="Enable fixed, read-only public Polymarket book for a verified SIM catalogue market.")
     parser.add_argument("--dutching-maximin-fixture", action="store_true")
     parser.add_argument("--orders-fixture", action="store_true")
     parser.add_argument("--event-feed-dir", type=Path)
     parser.add_argument("--sim-fleet-fixture-dir", type=Path)
     parser.add_argument("--replay-dir", type=Path)
     parser.add_argument("--offline-status-dir", type=Path)
+    parser.add_argument("--sdk-adapter-status", action="store_true",
+                        help="Expose the opt-in local SDK adapter diagnostic over STDIO only.")
     args = parser.parse_args()
     try:
         require_sim_process(os.environ)
+        recovery_key = _load_recovery_key(args.sim_catalog_recovery_key_file)
         catalog_enabled = enabled(os.environ, "SIMMER_MASTER_ENABLE_CATALOG")
         portfolio_enabled = enabled(os.environ, "SIMMER_MASTER_ENABLE_PORTFOLIO")
         risk_enabled = enabled(os.environ, "SIMMER_MASTER_ENABLE_RISK_READS")
@@ -406,8 +680,22 @@ def main():
         agents_enabled = enabled(os.environ, "SIMMER_MASTER_ENABLE_AGENT_VIEWS")
         replay_enabled = enabled(os.environ, "SIMMER_MASTER_ENABLE_REPLAY")
         skills_enabled = enabled(os.environ, "SIMMER_MASTER_ENABLE_PUBLIC_SKILLS")
+    except OSError:
+        parser.error("SIM catalogue recovery key could not be opened safely")
     except (FinancialBoundaryError, ValueError) as exc:
         parser.error(str(exc))
+    try:
+        provider_intent = _load_provider_sim_intent(args.sim_provider_intent_file)
+    except (OSError, ValueError):
+        parser.error("Could not validate private SIM intent file")
+    if provider_intent is not None:
+        pin, permit, limits = provider_intent
+        if (not portfolio_enabled or args.journal_dir is None or args.journal_scope not in (None, pin)
+                or args.sim_order_fixture or args.correct_score_fixture or args.orders_fixture
+                or not os.environ.get("SIMMER_MASTER_READ_API_KEY")
+                or os.environ.get("SIMMER_MASTER_READ_AGENT_ID") != pin):
+            parser.error("Provider SIM requires matching owner scope, a private journal and no order fixtures")
+        args.journal_scope = pin
     if (args.journal_dir is None) != (args.journal_scope is None):
         parser.error("--journal-dir and --journal-scope must be specified together")
     if args.selected_score_read and (not catalog_enabled or args.correct_score_fixture):
@@ -428,10 +716,39 @@ def main():
         folder = args.replay_dir
         if not replay_enabled or folder.is_symlink() or not folder.is_dir() or folder.stat().st_mode & 0o077:
             parser.error("Replay requires explicit opt-in and an existing private dataset directory")
+    archive = None
+    if args.sim_market_history_dir is not None:
+        try:
+            archive = SimCatalogHistoryArchive(SimCatalogHistoryStore(args.sim_market_history_dir))
+        except (ValueError, OSError):
+            parser.error("Could not open private market history archive")
+    book_archive = None
+    if args.sim_market_book_dir is not None:
+        try:
+            book_archive = SimCatalogBookArchive(args.sim_market_book_dir,
+                                                 read_only=not args.sim_public_venue_book)
+        except (ValueError, OSError, sqlite3.Error):
+            parser.error("Could not open private market book archive")
     journal = Journal(args.journal_dir, args.journal_scope) if args.journal_dir else None
     score_preview = ScorePreview(fixture_book(),journal,maximin_fixture=args.dutching_maximin_fixture) if args.correct_score_fixture else None
     order_book = FixtureOrders(journal) if args.orders_fixture else None
-    evidence = EvidenceStore(args.evidence_dir, args.build_sha)
+    archive_only = book_archive is not None and not any((
+        catalog_enabled, portfolio_enabled, risk_enabled, events_enabled, agents_enabled, replay_enabled,
+        skills_enabled, args.pinned_sdk_sdist, args.journal_dir, args.sim_order_fixture,
+        args.correct_score_fixture, args.selected_score_read, args.sim_catalog_page, args.sim_catalog_scan,
+        recovery_key is not None, args.sim_market_observations, args.sim_market_history_dir,
+        args.sim_public_venue_book, args.dutching_maximin_fixture, args.orders_fixture,
+        args.event_feed_dir, args.sim_fleet_fixture_dir, args.replay_dir, args.offline_status_dir,
+        args.sdk_adapter_status,
+    ))
+    if archive_only or provider_intent is not None:
+        try:
+            evidence = EvidenceStore(args.evidence_dir, args.build_sha, create=False)
+        except (ValueError, OSError):
+            parser.error("Archive-only mode requires an existing private evidence directory" if archive_only
+                         else "Provider SIM requires an existing private evidence directory")
+    else:
+        evidence = EvidenceStore(args.evidence_dir, args.build_sha)
     event_feed = None
     if args.event_feed_dir is not None:
         folder = args.event_feed_dir
@@ -450,23 +767,43 @@ def main():
             parser.error("Use an existing isolated SIM fixture ledger in a private directory")
     reads = SimmerRestReads(
         pinned_sdk_sdist=args.pinned_sdk_sdist,
-        catalog_enabled=catalog_enabled, portfolio_enabled=portfolio_enabled, risk_enabled=risk_enabled, events_enabled=events_enabled, skills_enabled=skills_enabled,
+        catalog_enabled=catalog_enabled or args.sim_catalog_page or args.sim_catalog_scan or recovery_key is not None or args.sim_market_observations or args.sim_public_venue_book, portfolio_enabled=portfolio_enabled, risk_enabled=risk_enabled, events_enabled=events_enabled, skills_enabled=skills_enabled,
         public_health_proxy=os.environ.get("SIMMER_MASTER_PUBLIC_HEALTH_PROXY") or None,
         api_key=os.environ.get("SIMMER_MASTER_READ_API_KEY") or None,
         authorised_sim_agent_id=os.environ.get("SIMMER_MASTER_READ_AGENT_ID") or None,
     )
     catalog = CatalogReads(reads) if catalog_enabled else None
     try:
-        anyio.run(serve, build_server(reads, evidence=evidence, catalog=catalog,
+        portfolio = PortfolioReads(reads) if portfolio_enabled else None
+        orders = cashout = None
+        if provider_intent is not None:
+            orders = SimOrders(journal=journal, pin=pin, api_key=reads._api_key,
+                               identity=lambda: reads._pin_identity()[1], permit=permit,
+                               post=ProviderSimPost(), limits=limits)
+            if permit.action == "sell":
+                cashout = SimClose(portfolio, orders)
+        server = build_server(reads, evidence=evidence, catalog=catalog,
                                   score_catalog=ScoreCatalogReads(catalog) if args.selected_score_read else None,
                                   journal=journal, sim_fixture=args.sim_order_fixture,
-                                  portfolio=PortfolioReads(reads) if portfolio_enabled else None,
+                                  portfolio=portfolio, sim_orders=orders, sim_close=cashout,
                                   risk=RiskReads(reads) if risk_enabled else None,
                                   events=AlertReads(reads,event_feed) if events_enabled else None,
                                   agents=AgentViews(fleet_file) if agents_enabled else None,
                                   replay=ReplayTools(reads,args.replay_dir) if replay_enabled else None,
                                   score_preview=score_preview,fixture_orders=order_book,
-                                  automation=ReplayWorker(args.offline_status_dir) if args.offline_status_dir else None))
+                                  automation=ReplayWorker(args.offline_status_dir) if args.offline_status_dir else None,
+                                  sdk_status_enabled=args.sdk_adapter_status,
+                                  sim_catalog_page_enabled=args.sim_catalog_page,
+                                  sim_catalog_scan_enabled=args.sim_catalog_scan,
+                                  sim_catalog_recovery_key=recovery_key,
+                                  sim_market_observation_enabled=args.sim_market_observations,
+                                  sim_market_history_archive=archive, sim_venue_book_enabled=args.sim_public_venue_book,
+                                  sim_market_book_archive=book_archive)
+        anyio.run(serve, server)
+    except ProviderError as exc:
+        if exc.phase != "local_preflight":
+            raise
+        parser.error(str(exc))
     finally:
         close = getattr(reads, "close", None)
         if close:

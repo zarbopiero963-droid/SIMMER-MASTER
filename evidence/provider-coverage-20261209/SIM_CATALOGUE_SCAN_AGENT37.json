@@ -1,0 +1,108 @@
+{
+  "status": "PASS_AUTHENTIC_NATIVE_SCOPED_SIM_SCAN",
+  "utc": "2026-12-09T18:16:25.308354+00:00",
+  "exact_candidate": "33f1aa5ac57b5cc374921fe1b34dbf3998ed8133",
+  "tree": "aeeaeb1a7b03bdb21aa53022b964c798b16c281b",
+  "mcp": "1.29.0",
+  "protocol": "2025-11-25",
+  "scope": "Same pinned Free identity; explicit SIM catalogue; native MCP Python STDIO; no credentials shared with client",
+  "mcp_tool_calls": 6,
+  "identity_get_calls": 4,
+  "catalogue_get_calls": 4,
+  "negative_gateway_denials": 4,
+  "negative_provider_dispatches": 0,
+  "provider_writes": 0,
+  "results": [
+    {
+      "case": "sports",
+      "identity_http": [
+        200,
+        200
+      ],
+      "catalogue_http": [
+        200,
+        200
+      ],
+      "accepted_unique_markets": 5,
+      "observed_tag_count": 5,
+      "observed_event_count": 4,
+      "stop_reason": "total_drift",
+      "provider_cap_observed": true,
+      "next_offset": null,
+      "scoped_wire_reconciliation": "PASS",
+      "pages": [
+        {
+          "offset": 0,
+          "limit": 5,
+          "total": 994,
+          "provider_page_status": "capped_window",
+          "received_count": 5,
+          "accepted_count": 5,
+          "truncated": true,
+          "capped_at_limit": true,
+          "empty_reason": null,
+          "disposition": "accepted"
+        },
+        {
+          "offset": 5,
+          "limit": 5,
+          "total": 993,
+          "provider_page_status": "capped_window",
+          "received_count": 5,
+          "accepted_count": 0,
+          "truncated": true,
+          "capped_at_limit": true,
+          "empty_reason": null,
+          "disposition": "total_drift"
+        }
+      ]
+    },
+    {
+      "case": "election",
+      "identity_http": [
+        200,
+        200
+      ],
+      "catalogue_http": [
+        200,
+        200
+      ],
+      "accepted_unique_markets": 10,
+      "observed_tag_count": 3,
+      "observed_event_count": 7,
+      "stop_reason": "page_budget",
+      "provider_cap_observed": true,
+      "next_offset": 10,
+      "scoped_wire_reconciliation": "PASS",
+      "pages": [
+        {
+          "offset": 0,
+          "limit": 5,
+          "total": 883,
+          "provider_page_status": "capped_window",
+          "received_count": 5,
+          "accepted_count": 5,
+          "truncated": true,
+          "capped_at_limit": null,
+          "empty_reason": null,
+          "disposition": "accepted"
+        },
+        {
+          "offset": 5,
+          "limit": 5,
+          "total": 883,
+          "provider_page_status": "capped_window",
+          "received_count": 5,
+          "accepted_count": 5,
+          "truncated": true,
+          "capped_at_limit": null,
+          "empty_reason": null,
+          "disposition": "accepted"
+        }
+      ]
+    }
+  ],
+  "cross_slice_counts_additive": false,
+  "catalogue_completeness": "NOT_ESTABLISHED",
+  "sdk_parity": "NOT_RUN"
+}

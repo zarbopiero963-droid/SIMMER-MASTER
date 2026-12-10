@@ -1,0 +1,24 @@
+{
+  "status": "PASS_AUTHENTIC_LOCAL_ARCHIVE_AND_OFFLINE_MCP_RANGE",
+  "utc": "2026-12-09T18:44:21.368480+00:00",
+  "exact_candidate": "8470e2fe4ac769585da8c3904e60aab92caf5323",
+  "tree": "a007a4fd417d768c15915d4456f9c66ff81918b9",
+  "counts": {
+    "batches": 2,
+    "points": 7,
+    "receipt_points": 14
+  },
+  "local_pages": 3,
+  "archive_mode": "0o600",
+  "capture_processes": 2,
+  "offline_query_processes": 1,
+  "invalid_mixed_clock_rejected": true,
+  "identity_get": 2,
+  "admission_get": 2,
+  "history_get": 2,
+  "provider_writes": 0,
+  "clock_basis": "provider_offset_not_attested",
+  "sqlite_integrity_ok": true,
+  "provider_coverage": false,
+  "scheduler_deployed": false
+}

@@ -1,0 +1,53 @@
+{
+  "status": "PASS_EXACT_REQUEST_WIRE_BOUNDED_WINDOW",
+  "utc": "2026-12-09T17:49:13.177787+00:00",
+  "runtime_candidate": "4fe33964a6ab71f8e9d115f69454f3bba2122964",
+  "sdk_sdist_sha256": "28890f7244afed4444f98fe05822924d00483b0d1a91591953334305bbaefdf0",
+  "scope": "Same pinned Free identity; independent authenticated direct REST and exact SDK get_markets method using a narrow request callback; no SDK constructor, original parsing or installed transport.",
+  "sdk_has_native_offset_argument": false,
+  "rest_wire_query_equal": true,
+  "identity_reads": 1,
+  "catalogue_get_calls": [
+    [
+      "REST",
+      200
+    ],
+    [
+      "SDK_METHOD",
+      200
+    ]
+  ],
+  "rest_row_count": 5,
+  "sdk_wire_row_count": 5,
+  "common_row_count": 5,
+  "order_and_ids_equal": true,
+  "field_counts": {
+    "event_ref": {
+      "compared": 5,
+      "equal": 5
+    },
+    "event_id": {
+      "compared": 5,
+      "equal": 5
+    },
+    "event_name": {
+      "compared": 5,
+      "equal": 5
+    },
+    "outcome_name": {
+      "compared": 5,
+      "equal": 5
+    },
+    "tags": {
+      "compared": 5,
+      "equal": 5
+    },
+    "status": {
+      "compared": 5,
+      "equal": 5
+    }
+  },
+  "mutations": 0,
+  "catalogue_completeness": "NOT_ESTABLISHED",
+  "harness_sha256": "6158d9d84805e23f28346ed376644cb14024a636b332f16bd6869edac8437e74"
+}

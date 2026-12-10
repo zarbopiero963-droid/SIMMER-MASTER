@@ -71,3 +71,42 @@ class ReviewRegressions(unittest.TestCase):
             runpy.run_path(str(script))
         self.assertIn("--no-renames", git.call_args_list[0].args[0])
         self.assertIn("HEAD:new-name.txt", git.call_args_list[1].args[0])
+
+    def test_native_trace_maps_structured_transport_causes_without_disclosing_text(self):
+        import socket
+        import ssl
+
+        original = httpx.AsyncClient
+        fixtures = (
+            ("connection.connect_tcp", socket.gaierror(-2, "private host"), "DNS"),
+            ("connection.connect_tcp", ConnectionRefusedError("private peer"), "TCP"),
+            ("connection.connect_tcp", RuntimeError("dns-text-is-not-proof"), "DNS_OR_TCP"),
+            ("connection.start_tls", ssl.SSLError("private certificate"), "TLS"),
+            ("http11.receive_response_headers", RuntimeError("private header"), "HTTP_HEADERS"),
+            ("http11.receive_response_body", RuntimeError("private body"), "HTTP_BODY"),
+        )
+        for event, cause, phase in fixtures:
+            seen = []
+
+            async def fail(request):
+                seen.append(request)
+                await request.extensions["trace"](event + ".started", {"opaque": cause})
+                raise httpx.ConnectError("private transport detail", request=request) from cause
+
+            def client(**kw):
+                self.assertIs(kw["trust_env"], False)
+                self.assertIs(kw["follow_redirects"], False)
+                self.assertIsNone(kw["proxy"])
+                return original(transport=httpx.MockTransport(fail), **kw)
+
+            with self.subTest(phase=phase), patch("simmer_master.rest_reads.httpx.AsyncClient", side_effect=client):
+                from simmer_master.catalog import CatalogReads
+                with self.assertRaises(ProviderError) as out:
+                    CatalogReads(SimmerRestReads(catalog_enabled=True)).leaderboards()
+                self.assertEqual((out.exception.code, out.exception.phase, out.exception.status),
+                                 ("UPSTREAM_UNAVAILABLE", phase, None))
+                self.assertEqual(str(out.exception), "Provider read is unavailable.")
+                self.assertTrue(out.exception.__suppress_context__)
+                self.assertEqual(len(seen), 1)
+                self.assertEqual(seen[0].method, "GET")
+                self.assertNotIn("authorization", seen[0].headers)

@@ -1,0 +1,38 @@
+{
+  "announced_canonical": 85,
+  "announced_supplements": [
+    "sm_sim_fleet_accounting"
+  ],
+  "authentic_campaign_total": 24,
+  "authentic_pass": 0,
+  "hrm05": "OPEN_NOT_RUN",
+  "keys": {
+    "CANONICAL_MCP": 137,
+    "INVENTORY": 367,
+    "OPERATIONAL_SUPPLEMENT": 1
+  },
+  "live": "OFF",
+  "not_announced": 52,
+  "openapi_sha256": "ae38aedafd82c48578d210b003bdbb3fc04c2a8b63bdf7716247e03d533bb4c1",
+  "profiles": {
+    "http_loopback": 4,
+    "http_private_health_fixture": 1,
+    "stdio_default": 4,
+    "stdio_journal": 5,
+    "stdio_offline_worker": 5,
+    "stdio_order_fixtures": 83,
+    "stdio_reads_opt_in": 76,
+    "stdio_score_legacy": 7,
+    "stdio_score_maximin": 7
+  },
+  "rest_policy": {
+    "EFFECTFUL_GET_DENIED": 1,
+    "MOCK_TRANSPORT_ONLY_R07": 1,
+    "NOT_A_READ_NO_DISPATCH_PROOF": 35,
+    "POLICY_DENIED_OR_NOT_WIRED": 28,
+    "POLICY_MATCH_IS_NOT_DISPATCH": 1,
+    "READ_POLICY_ALLOWS_HANDLER": 22
+  },
+  "sdk_optional_exact_query_shapes": 9,
+  "sdk_pinned_sha256": "28890f7244afed4444f98fe05822924d00483b0d1a91591953334305bbaefdf0"
+}

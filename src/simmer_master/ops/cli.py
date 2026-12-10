@@ -10,7 +10,7 @@ from time import time
 
 from ..financial_policy import require_sim_process
 from ..rest_reads import ProviderError
-from .replay_worker import ReplayWorker, manifest, scalar, SHA
+from .replay_worker import ReplayWorker, configured_manifest, scalar, SHA
 from .rollback import restore, snapshot
 from .watchdog import signal_manager
 
@@ -57,18 +57,18 @@ def main():
         if args.action == "restore":
             restore(worker,args.source,args.source_sha,args.destination,args.artifact_sha256)
             return
-        plan,jobs = manifest(args.manifest)
+        plan = configured_manifest(args.manifest)
         build = scalar(args.artifact_sha256,SHA)
         if args.action == "resume":
-            worker.resume(plan,build)
+            worker.resume_plan(plan,build)
             return
         stop = Event()
         for sig in (signal.SIGINT,signal.SIGTERM):
             signal.signal(sig,lambda *_:stop.set())
-        state = worker.step(plan,jobs,build)
+        state = worker.step_plan(plan,build)
         signal_manager("READY=1\nSTATUS=Offline replay: " + state)
         while not args.once and not stop.wait(5):
-            state = worker.step(plan,jobs,build)
+            state = worker.step_plan(plan,build)
             signal_manager("WATCHDOG=1\nSTATUS=Offline replay: " + state)
         signal_manager("STOPPING=1")
     except (ValueError, sqlite3.Error, OSError, ProviderError):

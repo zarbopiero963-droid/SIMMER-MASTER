@@ -11,6 +11,8 @@ import http.client
 import json
 import math
 import re
+import socket
+import ssl
 import threading
 import time
 from typing import Callable, Mapping
@@ -19,7 +21,8 @@ from urllib.parse import parse_qsl, urlsplit
 import anyio
 import httpx
 
-from .policy import PROVIDER_ORIGIN, PolicyViolation, budget_key, provider_url, require_effect_free_read, require_read
+from .policy import (PROVIDER_ORIGIN, PolicyViolation, budget_key, provider_url,
+                     require_effect_free_read, require_read, sim_trade_window, validate_sim_trade_market)
 
 _MAX_BODY = 1024 * 1024
 _SIM_CURRENCIES = frozenset({"SIM", "$SIM"})
@@ -35,13 +38,14 @@ class ProviderError(RuntimeError):
 
     def __init__(
         self, code: str, message: str, *, status: int | None = None,
-        retry_after_ms: int | None = None,
+        retry_after_ms: int | None = None, phase: str | None = None,
     ):
         super().__init__(message)
         self.code = code
         self.status = status
         self.retry_after_ms = retry_after_ms
         self.retry_after = retry_after_ms
+        self.phase = phase
 
 
 @dataclass(frozen=True)
@@ -61,7 +65,20 @@ def _provider_https(
     """TLS to the fixed provider; optional explicit CONNECT for keyless health only."""
     target = urlsplit(url)
     require_effect_free_read(target.path)
-    route = require_read(method, target.path, {}, catalog=catalog, portfolio=portfolio, risk=risk, events=events, skills=skills)
+    policy_query = {}
+    if portfolio and target.path in {"/api/sdk/portfolio", "/api/sdk/positions", "/api/sdk/trades"}:
+        try:
+            pairs = parse_qsl(target.query, keep_blank_values=True, strict_parsing=True,
+                              max_num_fields=7 if target.path == "/api/sdk/trades" else 4)
+        except ValueError:
+            raise PolicyViolation("Malformed SIM query.") from None
+        policy_query = dict(pairs)
+        if len(pairs) != len(policy_query) or policy_query.get("venue") != "sim":
+            raise PolicyViolation("Explicit unique SIM selector required.")
+    route = require_read(method, target.path, policy_query, catalog=catalog, portfolio=portfolio,
+                         risk=risk, events=events, skills=skills)
+    if catalog and target.path == "/api/sdk/skills/featured" and target.query != "category=weather":
+        raise PolicyViolation("Expected fixed featured skill query.")
     if skills and target.path=="/api/sdk/skills":
         try:
             pairs = parse_qsl(target.query, keep_blank_values=True, strict_parsing=True, max_num_fields=1)
@@ -79,15 +96,6 @@ def _provider_https(
         require_read(method, target.path, query, events=True)
     if risk and target.path == "/api/sdk/user/settings" and target.query:
         raise PolicyViolation("Risk settings query denied.")
-    if portfolio and target.path in {"/api/sdk/portfolio", "/api/sdk/positions", "/api/sdk/trades"}:
-        try:
-            pairs = parse_qsl(target.query, keep_blank_values=True, strict_parsing=True, max_num_fields=4)
-        except ValueError:
-            raise PolicyViolation("Malformed SIM query.") from None
-        query = dict(pairs)
-        if len(pairs) != len(query) or query.get("venue") != "sim":
-            raise PolicyViolation("Explicit unique SIM selector required.")
-        require_read(method, target.path, query, portfolio=True)
     if f"{target.scheme}://{target.netloc}" != PROVIDER_ORIGIN or target.fragment:
         raise PolicyViolation("Provider origin denied.")
     # Query construction and validation take place before this transport is called.
@@ -103,10 +111,46 @@ def _provider_https(
     )
 
 
+class _TransportUnavailable(OSError):
+    def __init__(self, phase):
+        super().__init__("Provider transport unavailable.")
+        self.phase = phase
+
+
+def _connection_phase(event, exc):
+    """Report a fixed category only; never stringify an exception or trace data."""
+    if event == "connection.start_tls":
+        return "TLS"
+    seen = set()
+    while exc is not None and len(seen) < 8 and id(exc) not in seen:
+        seen.add(id(exc))
+        if isinstance(exc, socket.gaierror):
+            return "DNS"
+        if isinstance(exc, ssl.SSLError):
+            return "TLS"
+        if isinstance(exc, ConnectionError):
+            return "TCP"
+        exc = exc.__cause__ or exc.__context__
+    if event == "connection.connect_tcp":
+        return "DNS_OR_TCP"
+    if event in {"http11.receive_response_headers", "http2.receive_response_headers"}:
+        return "HTTP_HEADERS"
+    if event in {"http11.receive_response_body", "http2.receive_response_body"}:
+        return "HTTP_BODY"
+    return "TRANSPORT"
+
+
 async def _read_with_deadline(method, url, headers, timeout, proxy, status_only):
     # The deadline covers connect, TLS, headers and the full bounded body.
     # An async transport can cancel the active stream, not just abandon a
     # synchronous reader. No ambient proxy, cookies, redirect, or retry.
+    last_event = None
+
+    async def trace(event, _):
+        nonlocal last_event
+        if event.endswith(".started"):
+            last_event = event.removesuffix(".started")
+
     try:
         with anyio.fail_after(timeout):
             async with httpx.AsyncClient(
@@ -114,7 +158,8 @@ async def _read_with_deadline(method, url, headers, timeout, proxy, status_only)
                 timeout=httpx.Timeout(timeout, connect=min(3.0, timeout)),
             ) as client:
                 request_headers = {**headers, "Accept-Encoding": "identity"}
-                async with client.stream(method, url, headers=request_headers) as response:
+                async with client.stream(method, url, headers=request_headers,
+                                         extensions={"trace": trace}) as response:
                     body = bytearray()
                     if response.status_code == 200 and not status_only:
                         async for chunk in response.aiter_raw():
@@ -122,10 +167,10 @@ async def _read_with_deadline(method, url, headers, timeout, proxy, status_only)
                             if len(body) > _MAX_BODY:
                                 break
                     return HttpResponse(response.status_code, dict(response.headers), bytes(body))
-    except httpx.TimeoutException:
+    except (TimeoutError, httpx.TimeoutException):
         raise TimeoutError("Provider read deadline exceeded.") from None
-    except httpx.RequestError:
-        raise OSError("Provider transport unavailable.") from None
+    except httpx.RequestError as exc:
+        raise _TransportUnavailable(_connection_phase(last_event, exc)) from None
 
 
 def _status_error(response: HttpResponse) -> ProviderError:
@@ -348,7 +393,9 @@ class SimmerRestReads:
         except SDKGuardError:
             raise ProviderError("BLOCKED_PROVIDER_CONTRACT", "Pinned SDK read did not preserve the scoped contract.") from None
         except TimeoutError:
-            raise ProviderError("TIMEOUT", "Provider read timed out.") from None
+            raise ProviderError("TIMEOUT", "Provider read timed out.", phase="DEADLINE") from None
+        except _TransportUnavailable as exc:
+            raise ProviderError("UPSTREAM_UNAVAILABLE", "Provider read is unavailable.", phase=exc.phase) from None
         except PolicyViolation:
             raise ProviderError("POLICY_DENIED", "Transport denied the read.") from None
         except (OSError, http.client.HTTPException):
@@ -399,6 +446,73 @@ class SimmerRestReads:
         if enabled:
             raise ProviderError("SCOPE_DENIED", "The requested SIM-only operation requires a SIM-only account.")
         return actual
+
+    def _read_explicit_sim_catalog(self, *, venue: str, query: dict[str, str]) -> dict:
+        # The account-wide flag does not redefine this one metadata-only GET.
+        # Do not extend this exception to any other path, mode or fallback.
+        filters = {"limit", "offset", "status", "q", "tags", "sort",
+                   "max_hours_to_resolution", "tradeable_only", "ids"}
+        if (not self.catalog_enabled or type(venue) is not str or venue != "sim"
+                or type(query) is not dict or not {"limit", "offset"} <= query.keys()
+                or not query.keys() <= filters or any(type(value) is not str for value in query.values())):
+            raise ProviderError("SCOPE_DENIED", "Explicit SIM catalogue read required.")
+        agent, identity = self._pin_identity()
+        if type(identity.get("real_trading_enabled")) is not bool:
+            raise ProviderError("SCOPE_DENIED", "The provider trading flag does not match its documented type.")
+        data = _json_object(self._get("/api/sdk/markets", {"venue": "sim", **query}))
+        if "agent_id" in data and data["agent_id"] != agent:
+            raise ProviderError("SCOPE_DENIED", "The provider catalogue identity does not match the configured pin.")
+        if data.get("venue") not in (None, "sim"):
+            raise ProviderError("SCOPE_DENIED", "The provider catalogue did not match the requested SIM scope.")
+        return data
+
+    def _read_explicit_sim_projection(self, path: str, *, venue: str) -> tuple[str, dict]:
+        """Only authenticated, explicitly SIM-filtered portfolio and positions reads.
+
+        The account flag is not an entitlement for these two projections. Other
+        callers (including trading workflows) retain the stricter identity gate.
+        """
+        if not self.portfolio_enabled or type(venue) is not str or venue != "sim":
+            raise ProviderError("SCOPE_DENIED", "Explicit SIM projection required.")
+        if path == "/api/sdk/portfolio":
+            query = {"venue": "sim"}
+        elif path == "/api/sdk/positions":
+            query = {"venue": "sim", "status": "active"}
+        else:
+            raise ProviderError("POLICY_DENIED", "Route outside the explicit SIM projection allowlist.")
+        actual, payload = self._pin_identity()
+        if type(payload.get("real_trading_enabled")) is not bool:
+            raise ProviderError("SCOPE_DENIED", "The provider trading flag does not match its documented type.")
+        return actual, _json_object(self._get(path, query))
+
+    def _read_explicit_sim_trades(self, *, venue: str, limit: int, offset: int,
+                                  since: str | None = None, until: str | None = None,
+                                  market_id: str | None = None) -> tuple[str, dict]:
+        """Read only the authenticated agent's explicitly-filtered virtual trade feed."""
+        if not self.portfolio_enabled or type(venue) is not str or venue != "sim":
+            raise ProviderError("SCOPE_DENIED", "Explicit SIM trade history required.")
+        if (type(limit) is not int or not 1 <= limit <= 200
+                or type(offset) is not int or not 0 <= offset < 100_000):
+            raise ProviderError("VALIDATION_ERROR", "Invalid SIM trade history page.")
+        try:
+            window = sim_trade_window(since, until)
+            validate_sim_trade_market(market_id)
+        except PolicyViolation:
+            raise ProviderError("VALIDATION_ERROR", "Invalid SIM trade history filters.") from None
+        actual, identity = self._pin_identity()
+        if type(identity.get("real_trading_enabled")) is not bool:
+            raise ProviderError("SCOPE_DENIED", "The provider trading flag does not match its documented type.")
+        # This GET is filtered by its literal venue and pinned identity; the
+        # account flag does not change it into a write or an all-venues read.
+        query = {"venue": "sim", "agent_id": actual, "limit": str(limit), "offset": str(offset)}
+        if window is not None:
+            query.update(since=since, until=until)
+        if market_id is not None:
+            query["market_id"] = market_id
+        raw = _json_object(self._get("/api/sdk/trades", query))
+        if "agent_id" in raw and raw["agent_id"] != actual:
+            raise ProviderError("SCOPE_DENIED", "The SIM history identity does not match the configured pin.")
+        return actual, raw
 
     def agent_identity(self, *, include: str | None = None) -> dict:
         if include is not None:
