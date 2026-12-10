@@ -173,14 +173,41 @@ class StrategyJobs:
         with self.__book._write() as db:
             self._managed_guard(db, agent)
             _,_,_,rows=_accounting_projection(db, agent=agent, scope=self.__scope, managed_table=True)
-        return {
-            "provenance":"local_fixture",
-            "entitlement":"UNVERIFIED",
-            "separate_wallet":False,
-            "scopes":[dict(strategy_ref=s or None, budget_cents=b, reserved_cents=r,
-                           open_cost_basis_cents=e, realized_pnl_cents=p)
-                      for _,s,b,r,e,p in rows],
-        }
+        return _local_report(rows)
+
+    def strategy_report(self, *, tenant_ref, principal, allowed_strategies):
+        """Read only explicitly granted fixture partitions for a trusted local caller.
+
+        The operator resolves the principal and immutable strategy allowlist
+        server-side; this method must not receive untrusted grant claims.
+        An unknown partition rejects the whole report, without fallback.
+        """
+        agent = identifier(principal)
+        if self.__scope is None or tenant_ref != self.__scope[0]:
+            raise RiskRefusal("Managed accounting scope mismatch")
+        if type(allowed_strategies) is not frozenset or not 1 <= len(allowed_strategies) < 200:
+            raise RiskRefusal("Explicit bounded strategy allowlist required")
+        strategies = tuple(sorted(identifier(value) for value in allowed_strategies))
+        with self.__book._write() as db:
+            self._managed_guard(db, agent)
+            rows = _select_accounting_rows(db, agent=agent, strategies=strategies)
+            if len(rows) != len(strategies) or {row[1] for row in rows} != set(strategies):
+                raise RiskRefusal("Unknown strategy partition in local grant")
+        # Authorization depends on exact membership, not database collation.
+        return _local_report(sorted(rows, key=lambda row: row[1]))
+
+
+def _local_report(rows):
+    return {
+        "provenance": "local_fixture",
+        "entitlement": "UNVERIFIED",
+        "separate_wallet": False,
+        "scopes": [
+            dict(strategy_ref=strategy or None, budget_cents=budget, reserved_cents=reserved,
+                 open_cost_basis_cents=open_cost, realized_pnl_cents=pnl)
+            for _, strategy, budget, reserved, open_cost, pnl in rows
+        ],
+    }
 
 
 def accounting_rows(path, *, agent=None, scope=None):
@@ -200,22 +227,30 @@ def _accounting_projection(db, *, agent=None, scope=None, managed_table=True):
     bound=db.execute("SELECT tenant,ledger,plan,roster_hash FROM managed_book WHERE id=1").fetchone() if managed_table else None
     if bound != scope:
         raise RiskRefusal("Managed accounting scope mismatch")
-    def select(parent):
-        selector=("b.agent=h.agent" if parent else "b.agent=h.agent AND b.strategy=h.strategy")
-        condition=("b.strategy=''" if parent else "b.strategy<>''")
-        clause, args = ("", ()) if agent is None else ("AND b.agent=?", (agent,))
-        return db.execute(f"""SELECT b.agent,b.strategy,b.cap,
-            coalesce(sum(CASE WHEN h.state IN ('held','ambiguous') THEN h.amount ELSE 0 END),0),
-            coalesce(sum(CASE WHEN h.state='debited' AND s.returned IS NULL THEN h.amount ELSE 0 END),0),
-            coalesce(sum(CASE WHEN s.returned IS NOT NULL THEN s.returned-h.amount ELSE 0 END),0)
-            FROM budgets b LEFT JOIN holds h ON {selector}
-            LEFT JOIN sim_settlements s ON s.intent=h.intent
-            WHERE {condition} {clause}
-            GROUP BY b.agent,b.strategy,b.cap ORDER BY b.agent,b.strategy LIMIT 200""",
-                          args).fetchall()
-    rows=select(True)+select(False)
+    rows = _select_accounting_rows(db, agent=agent, parent=True) + _select_accounting_rows(db, agent=agent)
     used,=db.execute("SELECT coalesce(sum(amount),0) FROM holds WHERE state<>'rejected'").fetchone()
     if len(rows)>=200:
         raise RiskRefusal("Fixture reporting scope too large")
     unknown,=db.execute("SELECT count(*) FROM holds LEFT JOIN strategy_jobs USING(intent) WHERE strategy_jobs.intent IS NULL").fetchone()
     return cfg,used,unknown,rows
+
+
+def _select_accounting_rows(db, *, agent=None, parent=False, strategies=None):
+    if strategies is not None and (agent is None or parent or not strategies):
+        raise RiskRefusal("Strategy projection requires a scoped agent")
+    selector = "b.agent=h.agent" if parent else "b.agent=h.agent AND b.strategy=h.strategy"
+    condition = "b.strategy=''" if parent else "b.strategy<>''"
+    clause, args = ("", ()) if agent is None else ("AND b.agent=?", (agent,))
+    if strategies is not None:
+        placeholders = ",".join("?" for _ in strategies)
+        clause += f" AND b.strategy IN ({placeholders})"
+        args += strategies
+    return db.execute(f"""SELECT b.agent,b.strategy,b.cap,
+        coalesce(sum(CASE WHEN h.state IN ('held','ambiguous') THEN h.amount ELSE 0 END),0),
+        coalesce(sum(CASE WHEN h.state='debited' AND s.returned IS NULL THEN h.amount ELSE 0 END),0),
+        coalesce(sum(CASE WHEN s.returned IS NOT NULL THEN s.returned-h.amount ELSE 0 END),0)
+        FROM budgets b LEFT JOIN holds h ON {selector}
+        LEFT JOIN sim_settlements s ON s.intent=h.intent
+        WHERE {condition} {clause}
+        GROUP BY b.agent,b.strategy,b.cap ORDER BY b.agent,b.strategy LIMIT 200""",
+                      args).fetchall()

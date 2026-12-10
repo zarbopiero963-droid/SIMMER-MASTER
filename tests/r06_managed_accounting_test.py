@@ -4,11 +4,12 @@ from dataclasses import replace
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from simmer_master.agents import AgentViews
 from simmer_master.rest_reads import ProviderError
 from simmer_master.risk.policy import ReserveBook, RiskRefusal
-from simmer_master.strategy_jobs import StrategyJobs
+from simmer_master.strategy_jobs import StrategyJobs, _select_accounting_rows
 from simmer_master.wallet.profiles import ManagedSIMProfile, WalletProfileError
 from simmer_master.wallet.registry import ManagedWalletRegistry
 
@@ -138,6 +139,61 @@ class ManagedAccounting(unittest.TestCase):
             jobs.agent_report(tenant_ref=PROFILE.tenant_ref, principal=C)
         with self.assertRaises(RiskRefusal):
             jobs.agent_report(tenant_ref="tenant_"+"9"*32, principal=A)
+
+    def test_strategy_report_isolates_shared_names_and_omits_agent_totals(self):
+        self.enable_b()
+        self.schedule(A, "same-ref", amount=37)
+        self.schedule(B, "same-ref", amount=79)
+        unrelated, _ = self.schedule(A, "other-ref", amount=53, strategy="s2")
+        self.book.record(unrelated, "ambiguous")
+        self.book.record(unrelated, "debited")
+        jobs = self.init(ManagedWalletRegistry(self.root, PROFILE))
+        for principal, amount in ((A, 37), (B, 79)):
+            with self.subTest(principal=principal):
+                self.assertEqual(
+                    jobs.strategy_report(tenant_ref=PROFILE.tenant_ref, principal=principal,
+                                         allowed_strategies=frozenset({"s1"})),
+                    {"provenance": "local_fixture", "entitlement": "UNVERIFIED",
+                     "separate_wallet": False,
+                     "scopes": [dict(strategy_ref="s1", budget_cents=700, reserved_cents=amount,
+                                     open_cost_basis_cents=0, realized_pnl_cents=0)]},
+                )
+        both = jobs.strategy_report(tenant_ref=PROFILE.tenant_ref, principal=A,
+                                    allowed_strategies=frozenset({"s2", "s1"}))["scopes"]
+        self.assertEqual([(row["strategy_ref"], row["open_cost_basis_cents"]) for row in both],
+                         [("s1", 0), ("s2", 53)])
+
+    def test_strategy_report_membership_is_independent_of_row_order(self):
+        def reversed_rows(*args, **kwargs):
+            return list(reversed(_select_accounting_rows(*args, **kwargs)))
+
+        with patch("simmer_master.strategy_jobs._select_accounting_rows", side_effect=reversed_rows):
+            rows = self.jobs.strategy_report(tenant_ref=PROFILE.tenant_ref, principal=A,
+                                             allowed_strategies=frozenset({"s1", "s2"}))["scopes"]
+        self.assertEqual([row["strategy_ref"] for row in rows], ["s1", "s2"])
+
+    def test_strategy_report_rejects_invalid_mixed_and_foreign_partitions(self):
+        self.enable_b()
+        self.book.set_budget(B, 90, strategy="private-b")
+        cases = [
+            (PROFILE.tenant_ref, A, None),
+            (PROFILE.tenant_ref, A, {"s1"}),
+            (PROFILE.tenant_ref, A, frozenset()),
+            (PROFILE.tenant_ref, A, frozenset({""})),
+            (PROFILE.tenant_ref, A, frozenset({"s1", 8})),
+            (PROFILE.tenant_ref, A, frozenset(f"s{i}" for i in range(200))),
+            (PROFILE.tenant_ref, A, frozenset({"unknown"})),
+            (PROFILE.tenant_ref, A, frozenset({"s1", "private-b"})),
+            (PROFILE.tenant_ref, C, frozenset({"s1"})),
+            ("tenant_"+"9"*32, A, frozenset({"s1"})),
+        ]
+        for tenant, principal, allowed in cases:
+            with self.subTest(tenant=tenant, principal=principal, allowed=allowed):
+                with self.assertRaises(RiskRefusal):
+                    self.jobs.strategy_report(tenant_ref=tenant, principal=principal,
+                                              allowed_strategies=allowed)
+        self.assertEqual(self.jobs.strategy_report(tenant_ref=PROFILE.tenant_ref, principal=B,
+                            allowed_strategies=frozenset({"private-b"}))["scopes"][0]["budget_cents"], 90)
 
     def test_concurrent_sim_holds_never_overcommit_shared_cap(self):
         self.enable_b()
