@@ -745,7 +745,8 @@ def main():
         try:
             evidence = EvidenceStore(args.evidence_dir, args.build_sha, create=False)
         except (ValueError, OSError):
-            parser.error("This mode requires an existing private evidence directory")
+            parser.error("Archive-only mode requires an existing private evidence directory" if archive_only
+                         else "Provider SIM requires an existing private evidence directory")
     else:
         evidence = EvidenceStore(args.evidence_dir, args.build_sha)
     event_feed = None
