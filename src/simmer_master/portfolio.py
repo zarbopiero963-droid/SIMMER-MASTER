@@ -8,6 +8,7 @@ import hmac
 import re
 
 from .operating_mode import require_current_sim_read
+from .policy import PolicyViolation, sim_trade_window
 from .rest_reads import ProviderError, SimmerRestReads, _decimal, _json_object, _timestamp
 
 PORTFOLIO_DISPATCH = {
@@ -57,6 +58,17 @@ def timestamp(x):
         return _timestamp(x)
     except (ValueError, TypeError):
         reject("BLOCKED_PROVIDER_CONTRACT")
+
+
+def _timestamp_utc_key(value: str) -> tuple[datetime, int]:
+    # The validated provider timestamp can have nine fractional digits.
+    # Parse the whole second and its offset separately so no precision is lost.
+    tail = value[19:]
+    fraction, offset = (tail[1:-1], "+00:00") if tail.endswith("Z") else (tail[1:-6], tail[-6:])
+    if int(offset[1:3]) > 23 or int(offset[4:6]) > 59:
+        raise ValueError("Invalid provider UTC offset.")
+    instant = datetime.fromisoformat(value[:19] + offset).astimezone(timezone.utc)
+    return instant, int(fraction.ljust(9, "0"))
 
 
 def page(limit, *, mode="none", offset=None, total=None, more=False, cursor=None):
@@ -210,25 +222,32 @@ class PortfolioReads:
             output["status"] = "unverified"
         return output
 
-    def _cursor_signature(self, offset, page_size):
+    def _cursor_signature(self, offset, page_size, *, since=None, until=None):
         key = self.client._api_key
         pin = self.client._sim_pin
         if key is None or pin is None:
             reject("BLOCKED_AUTHORIZATION")
         message = f"sm-pr07:trades:sim:{pin}:{page_size}:{offset}".encode()
+        if since is not None:
+            message += f":window:{since}:{until}".encode("ascii")
         return hmac.new(key.encode(),message,hashlib.sha256).hexdigest()
 
-    def trades(self, *, venue, page_size=50, cursor=None):
+    def trades(self, *, venue, page_size=50, cursor=None, since=None, until=None):
         self._venue(venue)
         if type(page_size) is not int or not 1<=page_size<=200:
+            reject("VALIDATION_ERROR")
+        try:
+            window = sim_trade_window(since, until)
+        except PolicyViolation:
             reject("VALIDATION_ERROR")
         offset = 0
         if cursor is not None:
             match = _CURSOR.fullmatch(cursor) if type(cursor) is str else None
-            if (not match or not hmac.compare_digest(match[2],self._cursor_signature(int(match[1]),page_size))):
+            if (not match or not hmac.compare_digest(match[2],self._cursor_signature(int(match[1]), page_size, since=since, until=until))):
                 reject("VALIDATION_ERROR")
             offset = int(match[1])
-        pin, raw = self.client._read_explicit_sim_trades(venue=venue, limit=page_size, offset=offset)
+        pin, raw = self.client._read_explicit_sim_trades(
+            venue=venue, limit=page_size, offset=offset, since=since, until=until)
         verify_sim_projection_scope(raw)
         verify_no_populated_other_venue(raw)
         trades, total = raw.get("trades"), raw.get("total_count")
@@ -244,16 +263,26 @@ class PortfolioReads:
             side, action = row.get("side"), row.get("action")
             if tid in used or side not in ("yes","no") or action not in ("buy","sell"):
                 reject("BLOCKED_PROVIDER_CONTRACT")
+            created = timestamp(row["created_at"]) if row.get("created_at") else None
+            if window is not None:
+                if created is None:
+                    reject("BLOCKED_PROVIDER_CONTRACT")
+                try:
+                    instant = _timestamp_utc_key(created)
+                except (ValueError, OverflowError):
+                    reject("BLOCKED_PROVIDER_CONTRACT")
+                if not (window[0], 0) <= instant <= (window[1], 0):
+                    reject("BLOCKED_PROVIDER_CONTRACT")
             used.add(tid)
             rows.append(dict(record_id=tid,fields=fields(
                 market_id=("string",market,None),side=("string",side,None),
                 action=("string",action,None), shares=("decimal",decimal(row.get("shares"),unsigned=True),"shares"),
                 cost=("decimal",decimal(row.get("cost"),unsigned=True),"SIM"),
-                created_at=("timestamp",timestamp(row["created_at"]) if row.get("created_at") else None,None),
+                created_at=("timestamp",created,None),
             )))
         end = offset+len(rows)
         more = end < total
-        next_cursor = f"v1.{end}.{self._cursor_signature(end,page_size)}" if more and rows and end<100000 else None
+        next_cursor = f"v1.{end}.{self._cursor_signature(end, page_size, since=since, until=until)}" if more and rows and end<100000 else None
         return typed("sdk-sim-agent-trades.safe-v1",rows,
                      page(page_size,mode="opaque_cursor",total=total,more=more,cursor=next_cursor))
 

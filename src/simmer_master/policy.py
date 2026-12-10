@@ -1,5 +1,6 @@
 """PR02 runtime allowlist. It does not derive grants from documentation."""
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 import re
 from types import MappingProxyType
 from urllib.parse import urlencode
@@ -28,7 +29,7 @@ _READ_ROUTES = MappingProxyType({
 _PORTFOLIO_ROUTES = MappingProxyType({
     "/api/sdk/positions": ReadRoute(True, frozenset({"venue", "status"}), 12),
     "/api/sdk/portfolio": ReadRoute(True, frozenset({"venue"}), 6),
-    "/api/sdk/trades": ReadRoute(True, frozenset({"venue", "agent_id", "limit", "offset"}), 12),
+    "/api/sdk/trades": ReadRoute(True, frozenset({"venue", "agent_id", "limit", "offset", "since", "until"}), 12),
 })
 _RISK_ROUTES = MappingProxyType({
     "/api/sdk/user/settings": ReadRoute(True, frozenset(), 10),
@@ -41,6 +42,26 @@ _EVENT_ROUTES = MappingProxyType({
 PR02_TOOLS = frozenset({
     "sm_get_health", "sm_get_version_check", "sm_agent_status", "sm_briefing",
 })
+
+
+_SIM_TRADE_QUERY = frozenset({"venue", "agent_id", "limit", "offset"})
+_SIM_TRADE_WINDOW = frozenset({"since", "until"})
+_UTC_SECOND = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z")
+
+
+def sim_trade_window(since, until):
+    """No filter, or a full pair of canonical UTC timestamps at second precision."""
+    if since is None and until is None:
+        return None
+    if any(type(value) is not str or not _UTC_SECOND.fullmatch(value) for value in (since, until)):
+        raise PolicyViolation("Trade history time filters require a paired canonical UTC window.")
+    try:
+        start, end = (datetime.fromisoformat(value[:-1] + "+00:00") for value in (since, until))
+    except ValueError:
+        raise PolicyViolation("Invalid trade history timestamp.") from None
+    if not timedelta(0) < end - start <= timedelta(hours=24):
+        raise PolicyViolation("Trade history window must be increasing and no longer than 24 hours.")
+    return start, end
 
 
 def require_read(method: str, path: str, query: dict[str, str], *, catalog=False, portfolio=False, risk=False, events=False, skills=False) -> ReadRoute:
@@ -56,12 +77,13 @@ def require_read(method: str, path: str, query: dict[str, str], *, catalog=False
         if query and query.get("venue") != "sim":
             raise PolicyViolation("Portfolio read must explicitly select SIM.")
         if path == "/api/sdk/trades":
-            if (set(query) != {"venue", "agent_id", "limit", "offset"}
+            if (set(query) not in (_SIM_TRADE_QUERY, _SIM_TRADE_QUERY | _SIM_TRADE_WINDOW)
                     or any(type(v) is not str for v in query.values())
                     or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", query["agent_id"])
                     or not re.fullmatch(r"(?:[1-9][0-9]?|1[0-9]{2}|200)", query["limit"])
                     or not re.fullmatch(r"(?:0|[1-9][0-9]{0,4})", query["offset"])):
                 raise PolicyViolation("Trade history requires a bounded, pinned SIM query.")
+            sim_trade_window(query.get("since"), query.get("until"))
     elif risk and method == "GET" and path in _RISK_ROUTES:
         route = _RISK_ROUTES[path]
     elif events and method == "GET" and path in _EVENT_ROUTES:

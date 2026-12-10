@@ -223,15 +223,75 @@ class PortfolioTests(unittest.TestCase):
         with patch("simmer_master.rest_reads.httpx.AsyncClient", side_effect=offline_client):
             history = PortfolioReads(reads).trades(venue="sim", page_size=1)
             self.assertEqual(history["records"][0]["record_id"], TRADE["trade_id"])
+            window = {"since":"2025-12-31T23:59:55Z","until":"2026-01-01T00:00:05Z"}
+            history = PortfolioReads(reads).trades(venue="sim",page_size=1,**window)
+            self.assertEqual(history["records"][0]["record_id"], TRADE["trade_id"])
             base = "https://api.simmer.markets/api/sdk/trades"
             for query in ("", "venue=sim&agent_id=fixture-agent&limit=1",
                           "venue=sim&agent_id=fixture-agent&limit=1&%6cimit=2",
-                          "venue=sim&agent_id=fixture-agent&limit=1&offset=0&offset=1"):
+                          "venue=sim&agent_id=fixture-agent&limit=1&offset=0&offset=1",
+                          "venue=sim&agent_id=fixture-agent&limit=1&offset=0&since=2025-12-31T23:59:55Z",
+                          "venue=sim&agent_id=fixture-agent&limit=1&offset=0&since=2025-12-31T23:59:55Z&%73ince=2026-01-01T00:00:05Z"):
                 with self.subTest(query=query), self.assertRaises(PolicyViolation):
                     _provider_https("GET", base + "?" + query, {}, 3, portfolio=True)
-        self.assertEqual(len(client_arguments), 2)
-        self.assertEqual(requests, [("/api/sdk/agents/me", {}), ("/api/sdk/trades", {
-            "venue":"sim", "agent_id":PIN, "limit":"1", "offset":"0"})])
+        self.assertEqual(len(client_arguments), 4)
+        q = {"venue":"sim", "agent_id":PIN, "limit":"1", "offset":"0"}
+        self.assertEqual(requests, [("/api/sdk/agents/me", {}), ("/api/sdk/trades", q),
+                                    ("/api/sdk/agents/me", {}), ("/api/sdk/trades", q | window)])
+
+    def test_trade_history_windows_validate_scope_and_bind_pagination(self):
+        f = Fixture()
+        p = f.portfolio
+        window = {"since":"2025-12-31T23:59:55Z", "until":"2026-01-01T00:00:05Z"}
+        first = p.trades(venue="sim",page_size=1, **window)
+        cursor = first["page"]["next_cursor"]
+        self.assertEqual(f.calls[-1][1], {"venue":["sim"],"agent_id":[PIN],"limit":["1"],
+            "offset":["0"],"since":[window["since"]],"until":[window["until"]]})
+        self.assertEqual(p.trades(venue="sim",page_size=1,cursor=cursor,**window)["records"][0]["record_id"],"t-1")
+        self.assertEqual(f.calls[-1][1]["offset"],["1"])
+        unfiltered = p.trades(venue="sim",page_size=1)["page"]["next_cursor"]
+        self.assertNotEqual(unfiltered,cursor)
+        before = len(f.calls)
+        for arguments in ({"cursor":cursor}, {"cursor":cursor,**(window | {"until":"2026-01-01T00:00:06Z"})},
+                          {"cursor":unfiltered,**window}, {"since":window["since"]}, {"until":window["until"]},
+                          window | {"since":"2025-12-30T00:00:00Z"},
+                          window | {"since":"2026-01-01T00:00:05Z"},
+                          window | {"since":"2026-02-30T00:00:00Z"},
+                          window | {"since":"2025-12-31T23:59:55+00:00"}):
+            with self.subTest(arguments=arguments), self.assertRaises(ProviderError) as err:
+                p.trades(venue="sim",page_size=1,**arguments)
+            self.assertEqual(err.exception.code,"VALIDATION_ERROR")
+        self.assertEqual(len(f.calls),before)
+
+    def test_trade_history_window_rejects_mixed_or_unattributed_rows(self):
+        args = {"venue":"sim","since":"2025-12-31T23:59:59Z","until":"2026-01-01T00:00:01Z"}
+        for created_at in ("2025-12-31T23:59:59Z", "2026-01-01T00:00:01.000000000Z",
+                           "2026-01-01T02:00:01+02:00", "2025-12-31T18:59:59-05:00",
+                           "2026-01-01T01:00:00.999999999+01:00",
+                           "2025-12-31T23:59:59.000000001Z"):
+            with self.subTest(created_at=created_at):
+                f = Fixture()
+                f.payloads["/api/sdk/trades"] = {"trades":[dict(TRADE,created_at=created_at)],"total_count":1}
+                record = f.portfolio.trades(**args)["records"][0]
+                self.assertEqual(record["record_id"], TRADE["trade_id"])
+                self.assertIn(created_at, str(record))
+        for row in (dict(TRADE,created_at="2026-01-01T00:00:02Z"),
+                    dict(TRADE,created_at="2026-01-01T00:00:01.000000001Z"),
+                    dict(TRADE,created_at="2025-12-31T19:00:01.000000001-05:00"),
+                    dict(TRADE,created_at="2026-01-01T01:59:58.999999999+02:00"),
+                    dict(TRADE,created_at="0001-01-01T00:00:00+01:00"),
+                    dict(TRADE,created_at="2026-01-01T01:00:00+00:60"),
+                    dict(TRADE,created_at="2025-12-31T23:00:00-00:60"),
+                    dict(TRADE,created_at=None),dict(TRADE,venue="kalshi"),dict(TRADE,agent_id="other")):
+            f=Fixture()
+            f.payloads["/api/sdk/trades"]={"trades":[row],"total_count":1}
+            with self.assertRaises(ProviderError) as err:
+                f.portfolio.trades(**args)
+            self.assertEqual(err.exception.code,"BLOCKED_PROVIDER_CONTRACT")
+            self.assertEqual(len(f.calls),2)
+        f=Fixture()
+        f.payloads["/api/sdk/trades"]={"trades":[],"total_count":0}
+        self.assertEqual(f.portfolio.trades(**args)["status"],"empty_documented")
 
     def test_signed_cursor_scope_and_mutation(self):
         p = self.f.portfolio
@@ -383,7 +443,9 @@ anyio.run(serve,build_server(f.reads,portfolio=f.portfolio))
                         await client.initialize()
                         self.assertTrue(set(PORTFOLIO_DISPATCH)<=set(t.name for t in (await client.list_tools()).tools))
                         for name,args in [("sm_positions",{"venue":"sim"}),("sm_positions_expiring",{}),
-                                     ("sm_portfolio",{"venue":"sim"}),("sm_get_trades",{"venue":"sim","page_size":1})]:
+                                     ("sm_portfolio",{"venue":"sim"}),("sm_get_trades",{"venue":"sim","page_size":1}),
+                                     ("sm_get_trades",{"venue":"sim","page_size":1,
+                                         "since":"2025-12-31T23:59:55Z","until":"2026-01-01T00:00:05Z"})]:
                             result=await client.call_tool(name,args)
                             self.assertFalse(result.isError,(name,result.structuredContent))
                             self.assertEqual(result.structuredContent["provenance"],"fixture")
@@ -391,6 +453,7 @@ anyio.run(serve,build_server(f.reads,portfolio=f.portfolio))
                               ("sm_get_agents_agent_id_sim_positions",{"agent_id":"other"},"SCOPE_DENIED"),
                               ("sm_get_user_sim_positions",{},"BLOCKED_AUTHORIZATION"),
                               ("sm_get_outcomes",{"skill":"fixture"},"BLOCKED_PROVIDER_CONTRACT"),
+                              ("sm_get_trades",{"venue":"sim","since":"2025-12-31T23:59:55Z"},"VALIDATION_ERROR"),
                               ("sm_sim_close_position",dict(venue="sim",close_all=True,dry_run=False,
                                 position_ref="fixture",idempotency_key="fixture-order-0001"),"BLOCKED_AUTHORIZATION")]:
                             error=await client.call_tool(name,args)

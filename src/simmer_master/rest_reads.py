@@ -21,7 +21,8 @@ from urllib.parse import parse_qsl, urlsplit
 import anyio
 import httpx
 
-from .policy import PROVIDER_ORIGIN, PolicyViolation, budget_key, provider_url, require_effect_free_read, require_read
+from .policy import (PROVIDER_ORIGIN, PolicyViolation, budget_key, provider_url,
+                     require_effect_free_read, require_read, sim_trade_window)
 
 _MAX_BODY = 1024 * 1024
 _SIM_CURRENCIES = frozenset({"SIM", "$SIM"})
@@ -67,7 +68,8 @@ def _provider_https(
     policy_query = {}
     if portfolio and target.path in {"/api/sdk/portfolio", "/api/sdk/positions", "/api/sdk/trades"}:
         try:
-            pairs = parse_qsl(target.query, keep_blank_values=True, strict_parsing=True, max_num_fields=4)
+            pairs = parse_qsl(target.query, keep_blank_values=True, strict_parsing=True,
+                              max_num_fields=6 if target.path == "/api/sdk/trades" else 4)
         except ValueError:
             raise PolicyViolation("Malformed SIM query.") from None
         policy_query = dict(pairs)
@@ -483,21 +485,27 @@ class SimmerRestReads:
             raise ProviderError("SCOPE_DENIED", "The provider trading flag does not match its documented type.")
         return actual, _json_object(self._get(path, query))
 
-    def _read_explicit_sim_trades(self, *, venue: str, limit: int, offset: int) -> tuple[str, dict]:
+    def _read_explicit_sim_trades(self, *, venue: str, limit: int, offset: int,
+                                  since: str | None = None, until: str | None = None) -> tuple[str, dict]:
         """Read only the authenticated agent's explicitly-filtered virtual trade feed."""
         if not self.portfolio_enabled or type(venue) is not str or venue != "sim":
             raise ProviderError("SCOPE_DENIED", "Explicit SIM trade history required.")
         if (type(limit) is not int or not 1 <= limit <= 200
                 or type(offset) is not int or not 0 <= offset < 100_000):
             raise ProviderError("VALIDATION_ERROR", "Invalid SIM trade history page.")
+        try:
+            window = sim_trade_window(since, until)
+        except PolicyViolation:
+            raise ProviderError("VALIDATION_ERROR", "Invalid SIM trade history window.") from None
         actual, identity = self._pin_identity()
         if type(identity.get("real_trading_enabled")) is not bool:
             raise ProviderError("SCOPE_DENIED", "The provider trading flag does not match its documented type.")
         # This GET is filtered by its literal venue and pinned identity; the
         # account flag does not change it into a write or an all-venues read.
-        raw = _json_object(self._get("/api/sdk/trades", {
-            "venue": "sim", "agent_id": actual, "limit": str(limit), "offset": str(offset),
-        }))
+        query = {"venue": "sim", "agent_id": actual, "limit": str(limit), "offset": str(offset)}
+        if window is not None:
+            query.update(since=since, until=until)
+        raw = _json_object(self._get("/api/sdk/trades", query))
         if "agent_id" in raw and raw["agent_id"] != actual:
             raise ProviderError("SCOPE_DENIED", "The SIM history identity does not match the configured pin.")
         return actual, raw

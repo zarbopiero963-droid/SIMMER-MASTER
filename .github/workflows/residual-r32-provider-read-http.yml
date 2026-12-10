@@ -51,7 +51,10 @@ jobs:
           pr07_portfolio_runtime_test.PortfolioTests.test_trade_history_accepts_boolean_true_only_for_pinned_sim_get
           pr07_portfolio_runtime_test.PortfolioTests.test_trade_history_denies_invalid_identity_and_mixed_results
           pr07_portfolio_runtime_test.PortfolioTests.test_trade_history_transport_requires_exact_bounded_sim_filters
-          pr07_portfolio_runtime_test.PortfolioTests.test_trade_history_default_https_policy_checks_parsed_query_offline -v
+          pr07_portfolio_runtime_test.PortfolioTests.test_trade_history_default_https_policy_checks_parsed_query_offline
+          pr07_portfolio_runtime_test.PortfolioTests.test_trade_history_windows_validate_scope_and_bind_pagination
+          pr07_portfolio_runtime_test.PortfolioTests.test_trade_history_window_rejects_mixed_or_unattributed_rows
+          pr07_portfolio_runtime_test.PortfolioTests.test_mcp_sdk_stdio_and_declared_gates -v
       - name: Qualify offline SIM journal across timeout and process restart
         shell: bash
         run: |
