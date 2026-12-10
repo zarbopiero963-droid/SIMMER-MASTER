@@ -36,11 +36,14 @@ SIMMER-MASTER/
 | `config/set-simmer-key.sh` | API key management script |
 | `config/simmer-mcp-wrapper.sh` | MCP wrapper |
 
-## Status
+## Modalità operativa e configurazione
 
-- **State:** COMPLETED (Fase 5A BIS + 5B Correct Score)
-- **Trading:** Paused (SIMMER_MCP_ALLOW_LIVE=false enforced)
-- **Positions:** All closed, portfolio ~9,999.45 $SIM
+- **Nessuna modalità predefinita.** L’operatore sceglie esplicitamente `SIM` o `LIVE`. Una scelta mancante, incoerente con la venue o non autorizzata viene rifiutata. L’indicazione `LIVE` non abilita ordini reali.
+- **SIM e LIVE non si sostituiscono mai.** Il profilo attuale resta LIVE OFF. Per gli ordini SIM, indicare esplicitamente `venue: "sim"`; un timeout o un esito incerto non cambia la modalità e non autorizza il reinvio.
+- **I massimali sono scelti dall’operatore, entro quelli del fornitore.** L’adattatore SIM accetta `SimOrderLimits.from_mapping({"max_buy_sim": "25", "max_sell_shares": "100"})` nel punto di configurazione fidato che costruisce `SimOrders`. I numeri sono un esempio: l’importo BUY è in SIM, il limite SELL è in quote. Se un massimale locale è omesso, non viene sostituito con un tetto arbitrario. Restano vincoli di precisione, identità, provider e autorizzazione. I parametri MCP non cambiano la policy.
+- **Stato corrente:** qualificazione in corso, non rilascio. Il trasporto SIM autentico resta bloccato alla registrazione finché non è qualificato; non c’è un’opzione CLI per abilitarlo. Nessuna modifica alla pausa o alle impostazioni Simmer. I risultati storici Atlas non certificano la configurazione corrente.
+
+Vedi [politica di configurazione](docs/SIM_CONFIGURATION_POLICY.md) e [percorso SIM del fornitore](docs/SIM_PROVIDER_TRANSPORT.md).
 
 ## See Also
 

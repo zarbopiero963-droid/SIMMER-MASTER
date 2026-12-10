@@ -18,6 +18,8 @@ on:
       - 'tests/test_provider_sim_transport.py'
       - 'tests/test_sim_lifecycle.py'
       - 'tests/test_sim_provider_mcp_gate.py'
+      - 'src/simmer_master/operating_mode.py'
+      - 'tests/fast/test_operating_mode_boundary.py'
       - 'tests/pr06_sim_order_runtime_test.py'
       - 'src/simmer_master/execution/sim_order.py'
       - 'src/simmer_master/execution/sim_lifecycle.py'
@@ -71,7 +73,7 @@ jobs:
           tmp="$(mktemp -d)"
           trap 'rm -rf -- "$tmp"' EXIT
           env -i "PATH=$PATH" "HOME=$tmp" "PYTHONPATH=$PWD/tests" \
-            python -m unittest test_sim_order_cross_process test_sim_ledger_reconciliation_oracle test_sim_fixture_lifecycle test_provider_sim_transport test_sim_lifecycle test_sim_provider_mcp_gate pr06_sim_order_runtime_test -v
+            python -m unittest test_sim_order_cross_process test_sim_ledger_reconciliation_oracle test_sim_fixture_lifecycle test_provider_sim_transport test_sim_lifecycle test_sim_provider_mcp_gate pr06_sim_order_runtime_test fast.test_operating_mode_boundary -v
       - name: Qualify local managed accounting isolation offline
         run: PYTHONPATH=tests python -m unittest r06_managed_accounting_test test_hrm14_local_strategy_grant -v
       - name: Qualify local MCP authorization quotas offline

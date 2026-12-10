@@ -9,7 +9,7 @@ import unittest
 import httpx
 
 from pr07_portfolio_runtime_test import Fixture, KEY, PIN, POSITION, TRADE
-from simmer_master.execution.sim_order import AmbiguousOrder, Order, SimOrders, SimPost
+from simmer_master.execution.sim_order import AmbiguousOrder, Order, SimOrderLimits, SimOrders, SimPost
 from simmer_master.rest_reads import ProviderError
 from simmer_master.settlement_sim import CashoutObservation, SimClose, safe_position_ref
 from simmer_master.storage.journal import Journal
@@ -52,7 +52,7 @@ class FixtureLifecycle(unittest.TestCase):
         ledger = self.f.portfolio.trades(venue="sim", page_size=10, **WINDOW)["records"]
         return cash, shares, ledger
 
-    def service(self, order, *, trade_id, shares, gross, fee, attest=None):
+    def service(self, order, *, trade_id, shares, gross, fee, attest=None, limits=None):
         current = Order.parse(order)
         is_buy = order["action"] == "buy"
 
@@ -78,7 +78,7 @@ class FixtureLifecycle(unittest.TestCase):
         return SimOrders(journal=self.journal, pin=PIN, api_key=KEY,
                          identity=lambda: self.f.payloads["/api/sdk/agents/me"],
                          permit=current, post=SimPost(transport=httpx.MockTransport(dispatch)),
-                         attest=attest)
+                         attest=attest, limits=limits)
 
     @staticmethod
     def request(action, qty, number):
@@ -152,6 +152,20 @@ class FixtureLifecycle(unittest.TestCase):
         with self.assertRaises(ProviderError):
             full_service.call(**full_args)
         self.assertEqual(self.post_count, 3)
+
+    def test_full_close_preserves_the_configured_share_cap(self):
+        self.open()
+        order = self.request("sell", "4", 2)
+        service = self.service(order, trade_id="fixture-denied-sell", shares=D(4),
+                               gross=D("2"), fee=D("0"),
+                               limits=SimOrderLimits(max_sell_shares="3"))
+        close = SimClose(self.f.portfolio, service)
+        with self.assertRaises(ProviderError) as err:
+            close.call(position_ref=POSITION_REF, venue="sim", dry_run=False,
+                       close_all=True, idempotency_key=order["idempotency_key"])
+        self.assertEqual(err.exception.code, "POLICY_DENIED")
+        self.assertEqual(self.post_count, 1)
+        self.assertEqual(self.position, D(4))
 
     def test_missing_fee_stays_ambiguous_and_is_not_reissued(self):
         self.open()

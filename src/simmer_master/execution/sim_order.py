@@ -63,7 +63,7 @@ class Order:
             qty = _positive_quantity(args[quantity_field])
         except ValueError:
             deny("VALIDATION_ERROR")
-        if Decimal(qty) > 500 or len(qty.partition(".")[2]) > 6:
+        if len(qty.partition(".")[2]) > 6:
             deny("VALIDATION_ERROR")
         return cls(market, side, action, qty, key, args["dry_run"])
 
@@ -80,6 +80,34 @@ class Order:
         # rather than rounding through float or passing an upstream string.
         return (json.dumps(fields, sort_keys=True, separators=(",", ":"), ensure_ascii=True)[:-1]
                 + ',"' + name + '":' + self.quantity + "}").encode("ascii")
+
+
+@dataclass(frozen=True)
+class SimOrderLimits:
+    """Optional operator ceilings, never a provider entitlement or routing input."""
+    max_buy_sim: str | None = None
+    max_sell_shares: str | None = None
+
+    def __post_init__(self):
+        for name in ("max_buy_sim", "max_sell_shares"):
+            value = getattr(self, name)
+            if value is not None:
+                try:
+                    value = _positive_quantity(value)
+                except ValueError:
+                    raise ValueError("Invalid trusted SIM order limit") from None
+                object.__setattr__(self, name, value)
+
+    @classmethod
+    def from_mapping(cls, config):
+        if type(config) is not dict or set(config) - {"max_buy_sim", "max_sell_shares"}:
+            raise ValueError("Invalid trusted SIM order limits")
+        return cls(**config)
+
+    def verify(self, order):
+        maximum = self.max_buy_sim if order.action == "buy" else self.max_sell_shares
+        if maximum is not None and Decimal(order.quantity) > Decimal(maximum):
+            deny("POLICY_DENIED")
 
 
 def _verify_provider_sim_scope(pin, key):
@@ -237,7 +265,10 @@ class SimOrders:
     'attest' is a separately scoped read-only observer. Its optional returned
     digest must attest corroborating SIM trade/ledger evidence, not the POST.
     """
-    def __init__(self, *, journal, pin, api_key, identity, permit, post, attest=None):
+    def __init__(self, *, journal, pin, api_key, identity, permit, post, attest=None, limits=None):
+        if limits is not None and type(limits) is not SimOrderLimits:
+            raise ValueError("Exact trusted SIM order limits required")
+        self.limits = SimOrderLimits() if limits is None else limits
         self.journal, self.pin, self.api_key = journal, pin, api_key
         self.identity, self.permit, self.post, self.attest = identity, permit, post, attest
 
@@ -248,6 +279,7 @@ class SimOrders:
                 and type(self.post) in (SimPost, ProviderSimPost) and request == self.permit):
             deny("BLOCKED_AUTHORIZATION")
         _require_lane(self.post, self.pin, self.api_key)
+        self.limits.verify(request)
         SimPost._checked_wire(self.post, request, self.api_key)
         account = self.identity()
         if (type(account) is not dict or type(account.get("agent_id")) is not str

@@ -74,7 +74,7 @@ class SimClose:
                 return SimOrders(
                     journal=self.orders.journal, pin=pin, api_key=self.orders.api_key,
                     identity=self.orders.identity, permit=self.orders.permit,
-                    post=self.orders.post, attest=attest,
+                    post=self.orders.post, attest=attest, limits=self.orders.limits,
                 ).call(**wire)
         reject("SCOPE_DENIED")
 

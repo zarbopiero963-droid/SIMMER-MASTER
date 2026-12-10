@@ -1,0 +1,22 @@
+# Configurazione operativa e assenza di fallback
+
+È l'operatore a scegliere esplicitamente quando attivare SIM o LIVE. Ogni richiesta dispositiva deve indicare la modalità: né il sorgente né una configurazione mancante ne scelgono una di default. La scelta e l'autorizzazione sono controlli separati: una richiesta LIVE non abilita la modalità, non autorizza un ordine e non modifica il profilo attuale. Senza profilo completo o in caso di conflitto tra profilo, richiesta e venue, rifiutare prima del journal e della rete. Nessun fallback, anche su errore, timeout, riavvio o cambio configurazione.
+
+Il perimetro operativo autorizzato al momento è solo SIM, **LIVE OFF**, pausa invariata. Il collaudo del DEMO resta subordinato alla prova del percorso esclusivamente virtuale; una chiave SIM-only non è l'unica prova ammessa. Questa specifica non attiva alcuna venue.
+
+| Livello | Responsabilità | Regola |
+| --- | --- | --- |
+| Operatore | Stake e quote massimi, filtri mercati, strategie, automazioni, stop-loss e take-profit | Valori espliciti in configurazione fidata; nessun tetto o elenco commerciale arbitrario nel sorgente, nessuna auto-esecuzione per assenza di configurazione. Un argomento MCP non può modificare i limiti. |
+| Fornitore | Venue, mercati ed esiti supportati, precisione, min/max, piano, permessi, rate limit, pausa | Il profilo locale può restringere, non ampliare l'accesso. Non inferire assenza di un limite o arrotondare/reindirizzare tacitamente; distinguere limiti documentati, osservati e ignoti. |
+| Sicurezza | Identità, routing, unità, integrità, journal, replay, avvio SDK | Dati o premesse mancanti non producono invio. Se l'esito è incerto, riconciliare in sola lettura. Non avviare un SDK capace di inviare ordini per consultare lo stato. |
+
+Per ogni capacità della [MASTER CONTROL #88](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88) registrare superficie e venue, parametri utente, vincoli del provider con fonte/versione, invarianti, stato di configurazione e stato di qualifica separati. Assegnazioni: PR-04 identità e autorizzazioni; PR-05–08 catalogo/saldo/posizioni; PR-09–14 ordini, uscite, strategie e rischio; PR-15–19 automazioni, entitlement e parità; PR-20–23 isolamento, recovery e portabilità; PR-24–26 evidenze, audit e manuale.
+
+I test devono includere modalità o configurazione assente/errata, limiti utente e provider, cambio modalità durante recovery e assenza di invii in caso di rifiuto. Nessuna nuova certificazione HARD REAL deriva da questa specifica.
+
+## Uso e stato corrente
+
+1. Scegliere esplicitamente la modalità richiesta. Con la configurazione attuale, la sola venue operativa ammissibile è `sim`; la richiesta LIVE non equivale a un'autorizzazione.
+2. Concordare separatamente il tetto di importo BUY in SIM e il tetto di quote SELL. Usare lo [schema](../config/sim-order-limits.schema.json) e il [file di esempio senza segreti](../config/sim-order-limits.example.json). Il costruttore dell'adattatore usa `SimOrderLimits.from_mapping()`; il file è un esempio per l'integrazione fidata, non un'opzione di attivazione CLI.
+3. I limiti locali possono solo restringere l'operazione autorizzata. Precisione, restrizioni e disponibilità del provider restano indipendenti. Nessuna riscrittura automatica dell'importo o della venue.
+4. Questa tranche rimuove il default del selettore e sostituisce il tetto fisso del parser SIM con massimali utente facoltativi. Strategie e automazioni globali, esposizione in configurazione CLI e routing LIVE non sono completati da questa tranche.

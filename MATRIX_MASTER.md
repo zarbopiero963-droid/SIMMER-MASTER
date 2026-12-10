@@ -1,5 +1,9 @@
 # SIMMER MASTER · Matrice V3
 
+## Configurabilità e stato per capacità
+
+Il requisito trasversale della [MASTER CONTROL #88](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88#issuecomment-7603178837) si applica a tutte le 26 schede. Vedi la [politica operativa](docs/SIM_CONFIGURATION_POLICY.md): per ogni capacità distinguere scelta esplicita, parametri utente, entitlement del provider e stato di qualifica. Nessuna modalità implicita, LIVE OFF e nessuna promozione da fixture a prova autentica.
+
 La [matrice completa](FULL_COVERAGE_MATRIX.csv) e il [registro canonico](CANONICAL_CAPABILITIES.csv) separano 367 righe di inventario, 137 gruppi semantici provvisori (116 candidati funzionali, 16 di supporto, 5 di piattaforma) e 178 record non funzionali (fonti, schemi e requisiti). Una riga di fonte, uno schema, un wrapper o un helper non aggiungono automaticamente una funzionalità al denominatore.
 
 - [115 destinazioni ex PR13](FUTURE_CAPABILITY_ASSIGNMENTS.csv): tool o componente specifico, prerequisiti e prove delle tranche PR19–26. PR13 resta policy.

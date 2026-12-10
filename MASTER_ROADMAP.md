@@ -1,5 +1,9 @@
 # SIMMER MASTER · MASTER ROADMAP V3
 
+## Configurabilità trasversale
+
+Il requisito trasversale della [MASTER CONTROL #88](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88#issuecomment-7603178837) si applica a tutte le 26 schede. Vedi la [politica operativa](docs/SIM_CONFIGURATION_POLICY.md): per ogni capacità distinguere scelta esplicita, parametri utente, entitlement del provider e stato di qualifica. Nessuna modalità implicita, LIVE OFF e nessuna promozione da fixture a prova autentica.
+
 > **Nota operativa vigente.** Per sviluppo sequenziale, integrazioni nel solo ramo di sviluppo e rinvio del collaudo esterno e dell’audit indipendente, si applicano le [decisioni attive](MASTER_DECISIONI_DEL_PROPRIETARIO.md) e lo [stato operativo della MASTER ISSUE #2](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/2). Le disposizioni storiche riportate sotto non prevalgono. La baseline congelata al commit `8e0078ab90310c6bcb4ac3f9d722b2bad818f95b` resta immutata.
 
 > **Addendum V3.1 vigente: [SM-DEC-0001 · Pro e wallet gestito](MASTER_DECISIONI_DEL_PROPRIETARIO.md#sm-dec-0001--simmer-pro-e-wallet-gestito)**. La configurazione iniziale usa SIM e prende Simmer Pro con wallet gestito condiviso come profilo di riferimento, non come abbonamento già attivo. I requisiti di contabilità, riserva concorrente, riconciliazione e matrice Free/Pro/Elite sono obbligatori senza eliminare o rinviare nessuna delle 26 PR. PR19–PR26 restano integrali; wallet privati/esterni/dedicati, chiavi o firma autonoma e sole capacità Elite sono OFF di default. LIVE OFF fino a certificazione finale e autorizzazione esplicita. Per operatività di sviluppo e prove esterne differite vale la decisione successiva del proprietario documentata nella [MASTER ISSUE #2](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/2#issuecomment-7388126481). Zero spese o depositi.

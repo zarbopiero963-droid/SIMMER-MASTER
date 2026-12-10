@@ -4,6 +4,6 @@ Segui la [MASTER CONTROL #88](https://github.com/zarbopiero963-droid/SIMMER-MAST
 
 ## Scelta della modalità
 
-- Per le operazioni sensibili alla modalità, esigere la selezione esplicita. `sim` è la sola modalità operativa autorizzata; `live` è un'intenzione riconoscibile ma non eseguibile. Niente alias impliciti, conversione di modalità, fallback su timeout, errore o dati mancanti.
+- Per le operazioni sensibili alla modalità, esigere la selezione esplicita. Nessun default del selettore: la scelta dell’operatore e l’autorizzazione sono separate. Non introdurre limiti operativi arbitrari nel parser; applicare i massimali scelti dall’operatore in configurazione fidata, senza ampliare i permessi del provider. `sim` è la sola modalità operativa autorizzata; `live` è un'intenzione riconoscibile ma non eseguibile. Niente alias impliciti, conversione di modalità, fallback su timeout, errore o dati mancanti.
 - Due letture autenticate espressamente SIM, portafoglio e posizioni attive, usano solamente le GET con filtro SIM esatto e verifica d'identità. Il flag generale dell'agente non autorizza altri strumenti e non annulla queste due letture. Se il provider dichiara un ambito incompatibile, rifiutare la risposta, non sostituire i totali.
 - Mantenere separati i controlli sulle scritture e sulle letture non esplicitamente qualificate. Non inoltrare alcun ordine LIVE; nessuna prova dispositiva senza l'isolamento effettivo della venue virtuale. Registrare casi negativi e prove autentiche separatamente con SHA, ricevuta e revisione.
