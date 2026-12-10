@@ -78,7 +78,9 @@ class SimOperatorConfiguration(unittest.TestCase):
         identity = Mock()
         journal = Mock()
         service = self.make_order(CONFIG, post=ProviderSimPost(), journal=journal, identity=identity)
-        with patch("httpx.AsyncHTTPTransport") as transport:
+        with patch("httpx.AsyncHTTPTransport") as transport, patch(
+                "simmer_master.execution.sim_order._read_sim_write_settings",
+                return_value=({"trading_paused": True}, {})):
             with self.assertRaises(ProviderError) as err:
                 service.call(**REQUEST)
         self.assertEqual(err.exception.code, "BLOCKED_AUTHORIZATION")

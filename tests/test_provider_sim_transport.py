@@ -1,4 +1,4 @@
-"""Offline-only checks for the currently inoperable provider SIM lane."""
+"""Offline qualification for the provider SIM preflight and fixed wire."""
 import json
 import unittest
 from unittest.mock import Mock, patch
@@ -7,7 +7,7 @@ import anyio
 import httpx
 
 from simmer_master.execution.sim_order import (
-    Order, ProviderSimPost, SimOrders, project,
+    Order, ProviderSimPost, SimOrders, project, _read_sim_write_settings,
 )
 from simmer_master.portfolio import PortfolioReads, safe_position_ref
 from simmer_master.rest_reads import ProviderError
@@ -21,6 +21,45 @@ def order(action="buy", quantity="1.25", dry_run=False):
 
 
 class TestProviderSimTransport(unittest.TestCase):
+    def setUp(self):
+        reader = patch("simmer_master.execution.sim_order._read_sim_write_settings",
+                       return_value=({"trading_paused": True}, {}))
+        self.settings = reader.start()
+        self.addCleanup(reader.stop)
+
+    def test_functional_preflight_admits_only_explicit_same_agent_no_live(self):
+        self.settings.return_value = ({"trading_paused": False, "sdk_real_trading_enabled": False,
+                                       "wallet_address": None, "deposit_wallet_address": None,
+                                       "solana_wallet_address": None, "hyperliquid_wallet_address": None,
+                                       "has_legacy_wallet": False, "wallet_uses_deposit_wallet": False},
+                                      {"agent_id": "agent-a", "real_trading_enabled": False,
+                                       "per_agent_wallet_address": None, "per_agent_deposit_wallet_address": None,
+                                       "per_agent_dw_active": None})
+        ProviderSimPost().require_lane("agent-a", "fixture-bearer")
+        base_settings, base_identity = self.settings.return_value
+        for ns, ni in (({"trading_paused": True}, {}), ({}, {"real_trading_enabled": True}),
+                       ({}, {"deposit_wallet_address": "fixture"}), ({}, {"agent_id": "other"})):
+            self.settings.return_value = (base_settings | ns, base_identity | ni)
+            with self.assertRaises(ProviderError) as err:
+                ProviderSimPost().require_lane("agent-a", "fixture-bearer")
+            self.assertEqual(err.exception.phase, "local_preflight")
+        self.settings.return_value = (base_settings, {k: v for k, v in base_identity.items()
+                                                     if k != "per_agent_wallet_address"})
+        with self.assertRaisesRegex(ProviderError, "wallet metadata"):
+            ProviderSimPost().require_lane("agent-a", "fixture-bearer")
+
+    def test_preflight_dispatches_only_one_get_when_paused(self):
+        seen = []
+        def paused(req):
+            seen.append(req)
+            return httpx.Response(200, stream=httpx.ByteStream(b'{"trading_paused":true}'),
+                                  headers={"Content-Type": "application/json"})
+        with patch("httpx.HTTPTransport", return_value=httpx.MockTransport(paused)), \
+             self.assertRaisesRegex(ProviderError, "reports a trading pause"):
+            _read_sim_write_settings("agent-a", "fixture-bearer")
+        self.assertEqual([(r.method, str(r.url)) for r in seen],
+                         [("GET", "https://api.simmer.markets/api/sdk/settings")])
+
     def test_denial_is_before_client_identity_journal_or_connection(self):
         provider = ProviderSimPost()
         identity = Mock(side_effect=AssertionError("identity not expected"))

@@ -7,6 +7,7 @@ import hashlib
 import hmac
 import json
 import re
+from time import monotonic
 
 import anyio
 import httpx
@@ -160,13 +161,74 @@ def export_sim_operator_config(limits: SimOrderLimits) -> bytes:
     return json.dumps(result, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
 
 
+def _preflight_denied(reason):
+    raise ProviderError("BLOCKED_AUTHORIZATION", reason, phase="local_preflight")
+
+
+def _read_sim_write_settings(pin, key):
+    """Fixed authenticated GETs only; return neither credentials nor raw settings."""
+    deadline = monotonic() + 6
+    transport = httpx.HTTPTransport(retries=0, trust_env=False)
+    headers = {"Authorization": "Bearer " + key, "Accept": "application/json",
+               "Accept-Encoding": "identity"}
+
+    def fetch(client, path):
+        with client.stream("GET", PROVIDER_ORIGIN + path, headers=headers) as response:
+            if response.status_code != 200 or response.headers.get("content-encoding", "identity").lower() != "identity":
+                _preflight_denied("Could not verify SIM write settings from the provider.")
+            data = bytearray()
+            for chunk in response.iter_raw():
+                if monotonic() > deadline or len(data) + len(chunk) > 65_536:
+                    _preflight_denied("Provider SIM write preflight exceeded its read budget.")
+                data.extend(chunk)
+            if monotonic() > deadline:
+                _preflight_denied("Provider SIM write preflight exceeded its read budget.")
+            return _json_object(HttpResponse(200, dict(response.headers), bytes(data)))
+
+    try:
+        with httpx.Client(trust_env=False, follow_redirects=False, transport=transport,
+                          timeout=httpx.Timeout(2.0)) as client:
+            settings = fetch(client, "/api/sdk/settings")
+            # Refuse the documented global kill switch before any extra read.
+            if settings.get("trading_paused") is True:
+                _preflight_denied("The account reports a trading pause; no SIM order was sent.")
+            identity = fetch(client, "/api/sdk/agents/me")
+    except ProviderError as exc:
+        if exc.phase == "local_preflight":
+            raise
+        _preflight_denied("Could not verify the provider SIM write preflight schema.")
+    except httpx.RequestError:
+        _preflight_denied("Could not read the provider SIM write preflight.")
+    return settings, identity
+
+
 def _verify_provider_sim_scope(pin, key):
-    # This is deliberately not a setting, callback, identity flag, or dry-run
-    # result. There is no verified provider mechanism binding this bearer and
-    # pinned agent to virtual-only BUY/SELL while the account remains paused.
-    # A reviewed implementation of that mechanism must replace this denial.
-    raise ProviderError("BLOCKED_AUTHORIZATION", "Local SIM write capability not qualified; no provider request.",
-                        phase="local_preflight")
+    # This examines fresh service facts, not an operator flag, dry-run, custom
+    # header, or asserted wallet balance. POST itself keeps fixed venue=sim.
+    settings, identity = _read_sim_write_settings(pin, key)
+    if settings.get("trading_paused") is not False:
+        _preflight_denied("Provider trading pause state is not explicitly off.")
+    if settings.get("sdk_real_trading_enabled") is not False or identity.get("real_trading_enabled") is not False:
+        _preflight_denied("Provider trading flags do not establish the no-LIVE profile.")
+    actual = identity.get("agent_id")
+    if (type(actual) is not str or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", actual)
+            or not hmac.compare_digest(actual, pin)):
+        _preflight_denied("Provider identity does not match the authorized SIM agent.")
+    required_settings = ("wallet_address", "deposit_wallet_address", "solana_wallet_address",
+                         "hyperliquid_wallet_address")
+    required_identity = ("per_agent_wallet_address", "per_agent_deposit_wallet_address")
+    wallet_fields = required_settings + required_identity
+    wallet_flags = ("has_legacy_wallet", "wallet_uses_deposit_wallet", "per_agent_dw_active")
+    if (any(field not in settings for field in required_settings)
+            or any(field not in identity for field in required_identity)
+            or settings.get("has_legacy_wallet") is not False
+            or settings.get("wallet_uses_deposit_wallet") is not False
+            or "per_agent_dw_active" not in identity
+            or any(profile.get(field) is not None
+                   for profile in (settings, identity) for field in wallet_fields)
+            or any(field in profile and profile[field] is not False and profile[field] is not None
+                   for profile in (settings, identity) for field in wallet_flags)):
+        _preflight_denied("Provider wallet metadata does not match the no-wallet SIM profile.")
 
 
 def _require_lane(post, pin, key):
@@ -258,7 +320,7 @@ class SimPost:
 
 
 class ProviderSimPost(SimPost):
-    """Fixed SIM HTTPS transport, not activatable by any current credential."""
+    """Fixed SIM HTTPS transport with separately verified provider settings."""
     def __init__(self, *, timeout=10):
         super().__init__(timeout=timeout)
 

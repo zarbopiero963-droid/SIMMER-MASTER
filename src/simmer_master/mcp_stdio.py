@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import hmac
+import json
 import stat
 import sqlite3
 import os
@@ -48,7 +49,8 @@ from .execution.orders import FixtureOrders
 from .execution.batches import batch_preview
 from .markets.correct_score import fixture_book
 from .markets.score_provider import ScoreCatalogReads
-from .execution.sim_order import AmbiguousOrder, ProviderSimPost, SimOrders, SimPost
+from .execution.sim_order import (AmbiguousOrder, Order, ProviderSimPost, SimOrders, SimPost,
+                                  _reject_config_number, _unique_config_pairs, parse_sim_operator_config)
 from .execution.sim_preview import PreviewRejected, preview_fixture_order
 
 DISPATCH = {
@@ -457,7 +459,7 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                 result = error(exc.code if exc.code in ERRORS else "UPSTREAM_UNAVAILABLE",
                                getattr(exc, "retry_after_ms", None))
                 if isinstance(exc, ProviderError) and exc.phase == "local_preflight":
-                    result["error"]["message"] = "Local SIM write capability not qualified; no provider request."
+                    result["error"]["message"] = "Local SIM write capability not qualified; no order sent."
             except Exception:
                 result = error("UPSTREAM_UNAVAILABLE")
         else:
@@ -597,6 +599,43 @@ def _load_recovery_key(path):
         return value
 
 
+_MAX_SIM_INTENT_BYTES = 8192
+
+
+def _load_provider_sim_intent(path):
+    if path is None:
+        return None
+    if not hasattr(os, "O_NOFOLLOW") or not hasattr(os, "geteuid"):
+        raise ValueError("This host cannot validate a private SIM intent file.")
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                or info.st_mode & 0o077 or info.st_nlink != 1
+                or not 1 <= info.st_size <= _MAX_SIM_INTENT_BYTES):
+            raise ValueError("Invalid private SIM intent file.")
+        body = stream.read(_MAX_SIM_INTENT_BYTES + 1)
+        after = os.fstat(stream.fileno())
+        if len(body) != info.st_size or (after.st_mtime_ns, after.st_ctime_ns) != (info.st_mtime_ns, info.st_ctime_ns):
+            raise ValueError("SIM intent file changed while reading.")
+    try:
+        doc = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_config_pairs,
+                         parse_int=_reject_config_number, parse_float=_reject_config_number,
+                         parse_constant=_reject_config_number)
+        if (type(doc) is not dict or set(doc) != {"schema_version", "agent_id", "profile", "intent"}
+                or doc["schema_version"] != "1" or type(doc["agent_id"]) is not str
+                or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", doc["agent_id"])):
+            raise ValueError()
+        permit = Order.parse(doc["intent"])
+        if permit.dry_run:
+            raise ValueError()
+        limits = parse_sim_operator_config(json.dumps(doc["profile"], separators=(",", ":")).encode("ascii"))
+        limits.verify(permit)
+        return doc["agent_id"], permit, limits
+    except (ProviderError, ValueError, RecursionError):
+        raise ValueError("Invalid private SIM intent file.") from None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence-dir", type=Path, required=True)
@@ -604,6 +643,7 @@ def main():
     parser.add_argument("--pinned-sdk-sdist", type=Path)
     parser.add_argument("--journal-dir", type=Path)
     parser.add_argument("--journal-scope")
+    parser.add_argument("--sim-provider-intent-file", type=Path, help="Local owner-only file with one explicitly approved SIM intent.")
     parser.add_argument("--sim-order-fixture", action="store_true")
     parser.add_argument("--correct-score-fixture", action="store_true")
     parser.add_argument("--selected-score-read", action="store_true")
@@ -644,6 +684,18 @@ def main():
         parser.error("SIM catalogue recovery key could not be opened safely")
     except (FinancialBoundaryError, ValueError) as exc:
         parser.error(str(exc))
+    try:
+        provider_intent = _load_provider_sim_intent(args.sim_provider_intent_file)
+    except (OSError, ValueError):
+        parser.error("Could not validate private SIM intent file")
+    if provider_intent is not None:
+        pin, permit, limits = provider_intent
+        if (not portfolio_enabled or args.journal_dir is None or args.journal_scope not in (None, pin)
+                or args.sim_order_fixture or args.correct_score_fixture or args.orders_fixture
+                or not os.environ.get("SIMMER_MASTER_READ_API_KEY")
+                or os.environ.get("SIMMER_MASTER_READ_AGENT_ID") != pin):
+            parser.error("Provider SIM requires matching owner scope, a private journal and no order fixtures")
+        args.journal_scope = pin
     if (args.journal_dir is None) != (args.journal_scope is None):
         parser.error("--journal-dir and --journal-scope must be specified together")
     if args.selected_score_read and (not catalog_enabled or args.correct_score_fixture):
@@ -689,11 +741,11 @@ def main():
         args.event_feed_dir, args.sim_fleet_fixture_dir, args.replay_dir, args.offline_status_dir,
         args.sdk_adapter_status,
     ))
-    if archive_only:
+    if archive_only or provider_intent is not None:
         try:
             evidence = EvidenceStore(args.evidence_dir, args.build_sha, create=False)
         except (ValueError, OSError):
-            parser.error("Archive-only mode requires an existing private evidence directory")
+            parser.error("This mode requires an existing private evidence directory")
     else:
         evidence = EvidenceStore(args.evidence_dir, args.build_sha)
     event_feed = None
@@ -721,10 +773,18 @@ def main():
     )
     catalog = CatalogReads(reads) if catalog_enabled else None
     try:
-        anyio.run(serve, build_server(reads, evidence=evidence, catalog=catalog,
+        portfolio = PortfolioReads(reads) if portfolio_enabled else None
+        orders = cashout = None
+        if provider_intent is not None:
+            orders = SimOrders(journal=journal, pin=pin, api_key=reads._api_key,
+                               identity=lambda: reads._pin_identity()[1], permit=permit,
+                               post=ProviderSimPost(), limits=limits)
+            if permit.action == "sell":
+                cashout = SimClose(portfolio, orders)
+        server = build_server(reads, evidence=evidence, catalog=catalog,
                                   score_catalog=ScoreCatalogReads(catalog) if args.selected_score_read else None,
                                   journal=journal, sim_fixture=args.sim_order_fixture,
-                                  portfolio=PortfolioReads(reads) if portfolio_enabled else None,
+                                  portfolio=portfolio, sim_orders=orders, sim_close=cashout,
                                   risk=RiskReads(reads) if risk_enabled else None,
                                   events=AlertReads(reads,event_feed) if events_enabled else None,
                                   agents=AgentViews(fleet_file) if agents_enabled else None,
@@ -737,7 +797,12 @@ def main():
                                   sim_catalog_recovery_key=recovery_key,
                                   sim_market_observation_enabled=args.sim_market_observations,
                                   sim_market_history_archive=archive, sim_venue_book_enabled=args.sim_public_venue_book,
-                                  sim_market_book_archive=book_archive))
+                                  sim_market_book_archive=book_archive)
+        anyio.run(serve, server)
+    except ProviderError as exc:
+        if exc.phase != "local_preflight":
+            raise
+        parser.error(str(exc))
     finally:
         close = getattr(reads, "close", None)
         if close:
