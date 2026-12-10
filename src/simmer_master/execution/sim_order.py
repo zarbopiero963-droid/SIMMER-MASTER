@@ -26,8 +26,9 @@ def deny(code):
 
 
 class AmbiguousOrder(ProviderError):
-    def __init__(self, operation_id):
-        super().__init__("AMBIGUOUS_COMMIT","No repeat SIM write; use the local operation status.")
+    def __init__(self, operation_id, *, http_status=None):
+        super().__init__("AMBIGUOUS_COMMIT", "No repeat SIM write; use the local operation status.",
+                         status=http_status, phase="provider_response" if http_status is not None else None)
         self.operation_id = operation_id
 
 
@@ -164,7 +165,8 @@ def _verify_provider_sim_scope(pin, key):
     # result. There is no verified provider mechanism binding this bearer and
     # pinned agent to virtual-only BUY/SELL while the account remains paused.
     # A reviewed implementation of that mechanism must replace this denial.
-    deny("BLOCKED_AUTHORIZATION")
+    raise ProviderError("BLOCKED_AUTHORIZATION", "Local SIM write capability not qualified; no provider request.",
+                        phase="local_preflight")
 
 
 def _require_lane(post, pin, key):
@@ -355,13 +357,19 @@ class SimOrders:
             deny("IDEMPOTENCY_CONFLICT")
         if not self.journal.claim_sim_attempt(op, intent):
             raise AmbiguousOrder(op) from None
+        response = None
         try:
             response = SimPost.send(self.post, request, self.api_key, pin=self.pin)
             trade_id, quantity, price = project(response, request)
         except Exception:
             # Even a timeout, response drift or HTTP error ends this write
             # attempt. Never propagate an indication that automatic retry is safe.
-            raise AmbiguousOrder(op) from None
+            # Expose only an observed HTTP status, never upstream message/headers
+            # or a claim that the write was rejected or can be safely retried.
+            observed = response.status if type(self.post) is ProviderSimPost and type(response) is HttpResponse else None
+            if type(observed) is not int or not 100 <= observed <= 599:
+                observed = None
+            raise AmbiguousOrder(op, http_status=observed) from None
         receipt = ref(("simmer-sim-trade:" + trade_id).encode("ascii"))
         try:
             # The fixture callback is not valid provider evidence. The

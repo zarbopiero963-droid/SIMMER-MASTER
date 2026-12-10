@@ -153,3 +153,30 @@ class TestProviderSimTransport(unittest.TestCase):
         with self.assertRaises(ProviderError) as raised:
             project(observed, req)
         self.assertEqual(raised.exception.code, "BLOCKED_PROVIDER_CONTRACT")
+
+
+    def test_only_observed_provider_status_survives_ambiguous_commit(self):
+        from simmer_master.execution.sim_order import AmbiguousOrder
+        req = order()
+        journal = Mock()
+        journal.prepare.return_value = "op-a"
+        journal.claim_sim_attempt.side_effect = [True, False]
+        app = SimOrders(journal=journal, pin="agent-a", api_key="fixture-bearer",
+                        identity=lambda: {"agent_id": "agent-a"}, permit=req, post=ProviderSimPost())
+        args = dict(market_id="market-a", side="yes", action="buy", venue="sim",
+                    dry_run=False, idempotency_key="test-key-00000001", amount="1.25")
+        with self.assertRaises(ProviderError) as local:
+            app.call(**args)
+        self.assertEqual((local.exception.phase, local.exception.status), ("local_preflight", None))
+        journal.prepare.assert_not_called()
+        handler = Mock(return_value=httpx.Response(403, json={"error": "must not surface raw body"}))
+        with patch("simmer_master.execution.sim_order._verify_provider_sim_scope"), \
+             patch("httpx.AsyncHTTPTransport", return_value=httpx.MockTransport(handler)):
+            with self.assertRaises(AmbiguousOrder) as response:
+                app.call(**args)
+            with self.assertRaises(AmbiguousOrder) as replay:
+                app.call(**args)
+        self.assertEqual((response.exception.phase, response.exception.status), ("provider_response", 403))
+        self.assertNotIn("raw body", str(response.exception))
+        self.assertIsNone(replay.exception.status)
+        handler.assert_called_once()

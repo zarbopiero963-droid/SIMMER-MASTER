@@ -451,9 +451,13 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                 result = error("AMBIGUOUS_COMMIT")
                 if type(exc.operation_id) is str and OP.fullmatch(exc.operation_id):
                     result["error"]["message"] += " Operation: " + exc.operation_id
+                if provider_sim_orders and exc.phase == "provider_response" and type(exc.status) is int:
+                    result["error"]["message"] += f" Provider HTTP status: {exc.status}."
             except (ProviderError, PreviewRejected) as exc:
                 result = error(exc.code if exc.code in ERRORS else "UPSTREAM_UNAVAILABLE",
                                getattr(exc, "retry_after_ms", None))
+                if isinstance(exc, ProviderError) and exc.phase == "local_preflight":
+                    result["error"]["message"] = "Local SIM write capability not qualified; no provider request."
             except Exception:
                 result = error("UPSTREAM_UNAVAILABLE")
         else:
