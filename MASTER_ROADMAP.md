@@ -53,6 +53,8 @@ Fonti: [API Overview e quote per chiave](https://docs.simmer.markets/api/overvie
 
 ## Criterio di completamento
 
+Un [ciclo SIM autentico BUY/SELL via SIMMER MASTER MCP](docs/SIM_CONFIGURATION_POLICY.md#criterio-di-rilascio-demo-sim-autentico) con saldo, posizioni e registro del provider riconciliati è un criterio obbligatorio per chiudere il rilascio. Se non è disponibile nelle condizioni autorizzate, il rilascio resta aperto e le attività indipendenti proseguono.
+
 Per ogni operazione registrare SHA, upstream/documentazione, account anonimizzato, modalità, venue, data UTC, operazioni e quota osservate, esiti e log redatti, fingerprint dell’evidenza, difetti e piano di rollback. Passa solo il perimetro realmente provato. Prima di proporre merge o attivazione: approvazione iniziale della roadmap, audit indipendente positivo e test FAST/HARD ripetibili, prova autentica già svolta per ciascuna capacità provider attivabile, accettazione esplicita di eventuali scope esclusi. Nessun merge, installazione, esecuzione H24 o sviluppo corrente. GitHub unico archivio ufficiale, senza interferenze con FUTODDS o BETWATCH.
 
 ## Copertura integrale come obiettivo, non come risultato dichiarato

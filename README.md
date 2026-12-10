@@ -36,6 +36,10 @@ SIMMER-MASTER/
 | `config/set-simmer-key.sh` | API key management script |
 | `config/simmer-mcp-wrapper.sh` | MCP wrapper |
 
+## Condizione di rilascio: DEMO SIM autentico
+
+Il rilascio non è completo senza BUY e SELL realmente eseguiti tramite SIMMER MASTER MCP sul saldo virtuale Simmer. Vedi i [criteri di accettazione e le evidenze richieste](docs/SIM_CONFIGURATION_POLICY.md#criterio-di-rilascio-demo-sim-autentico). Letture API, mock, anteprime e CI non soddisfano questa condizione.
+
 ## Modalità operativa e configurazione
 
 I tetti locali di replay e osservazione del rischio possono usare una [policy gerarchica v1](docs/SIM_CONFIGURATION_POLICY.md#policy-gerarchica-locale-v1). La gerarchia restringe limiti esistenti: non abilita trading o modifica permessi.

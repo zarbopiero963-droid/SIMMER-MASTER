@@ -11,3 +11,5 @@ Segui la [MASTER CONTROL #88](https://github.com/zarbopiero963-droid/SIMMER-MAST
 ## Flussi di qualifica indipendenti
 
 Sviluppo, regressioni OFFLINE e collaudi autentici SIM avanzano in parallelo quando le dipendenze lo permettono. Non attendere la fine delle 26 schede e non promuovere prove locali a HARD REAL. Per il SIM autentico scegliere dal catalogo mercati compatibili e variare importi virtuali, esiti e tagli nei limiti del provider e del saldo, senza ID, categorie o importi imposti dal motore. Continuare gli altri flussi se una prova autentica non è ammissibile; LIVE resta OFF.
+
+Non chiudere il rilascio senza esecuzioni SIM autentiche tramite questo MCP e riconciliazione verificata. Registrare gli impedimenti in #87 e #88 senza promuovere le prove OFFLINE. Per il [criterio di rilascio](docs/SIM_CONFIGURATION_POLICY.md#criterio-di-rilascio-demo-sim-autentico) usare risultati del provider, non il successo di una lettura. Non modificare la pausa dell'account e mantenere LIVE OFF.
