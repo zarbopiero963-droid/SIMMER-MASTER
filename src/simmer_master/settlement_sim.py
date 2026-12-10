@@ -8,8 +8,8 @@ import hmac
 import json
 import re
 
-from .execution.sim_order import Order, SimOrders
-from .portfolio import PortfolioReads, reject, safe_position_ref
+from .execution.sim_order import Order, ProviderSimPost, SimOrders, _require_lane
+from .portfolio import PortfolioReads, reject, safe_position_ref, verify_sim_projection_scope
 
 _POS = re.compile(r"simpos_[a-f0-9]{64}")
 _RECEIPT = re.compile(r"[A-Za-z0-9_-]{1,128}")
@@ -20,8 +20,10 @@ class SimClose:
     def __init__(self, portfolio, orders, *, observe_close=None):
         if type(portfolio) is not PortfolioReads or type(orders) is not SimOrders:
             raise ValueError("Scoped portfolio and order adapters required")
-        orders.post.require_offline()
-        if not (portfolio.client.fixture_mode and portfolio.client._sim_pin and portfolio.client._api_key
+        _require_lane(orders.post, orders.pin, orders.api_key)
+        provider_lane = type(orders.post) is ProviderSimPost
+        if not (portfolio.client.fixture_mode is not provider_lane
+                and portfolio.client._sim_pin and portfolio.client._api_key
                 and portfolio.client._sim_pin == orders.pin
                 and type(orders.api_key) is str
                 and hmac.compare_digest(portfolio.client._api_key, orders.api_key)):
@@ -40,7 +42,17 @@ class SimClose:
         if shares is not None and (type(shares) is not str or not _QTY.fullmatch(shares) or Decimal(shares)<=0):
             reject("VALIDATION_ERROR")
         pin = self.orders.pin
-        for market,side,on_hand,_ in self.portfolio._positions(require_owner=True):
+        _require_lane(self.orders.post, pin, self.orders.api_key)
+        if type(self.orders.post) is ProviderSimPost:
+            owner, raw = self.portfolio.client._read_explicit_sim_projection(
+                "/api/sdk/positions", venue="sim")
+            if owner != pin:
+                reject("SCOPE_DENIED")
+            verify_sim_projection_scope(raw)
+            positions = self.portfolio._decode_positions(owner, raw, require_owner=True)
+        else:
+            positions = self.portfolio._positions(require_owner=True)
+        for market,side,on_hand,_ in positions:
             if hmac.compare_digest(position_ref, safe_position_ref(pin,market,side)):
                 holding = Decimal(on_hand)
                 qty = on_hand if close_all else shares
@@ -58,7 +70,7 @@ class SimClose:
                         expected_before=on_hand, expected_shares=request.quantity,
                     )
                 # A generic order digest is not evidence that a specific position and
-                # SIM balance were reconciled. Use a separate fixture observer.
+                # SIM balance were reconciled. Use a separate paired-snapshot observer.
                 return SimOrders(
                     journal=self.orders.journal, pin=pin, api_key=self.orders.api_key,
                     identity=self.orders.identity, permit=self.orders.permit,

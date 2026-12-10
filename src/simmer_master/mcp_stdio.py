@@ -48,7 +48,7 @@ from .execution.orders import FixtureOrders
 from .execution.batches import batch_preview
 from .markets.correct_score import fixture_book
 from .markets.score_provider import ScoreCatalogReads
-from .execution.sim_order import AmbiguousOrder, SimOrders
+from .execution.sim_order import AmbiguousOrder, ProviderSimPost, SimOrders, SimPost
 from .execution.sim_preview import PreviewRejected, preview_fixture_order
 
 DISPATCH = {
@@ -258,8 +258,22 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
     if sim_fixture and sim_orders is not None:
         raise ValueError("SIM fixture and provider lanes cannot coexist")
     if sim_orders is not None and (type(sim_orders) is not SimOrders or evidence is None
-                                  or sim_orders.journal is not journal):
+                                  or sim_orders.journal is not journal
+                                  or type(sim_orders.post) not in (SimPost, ProviderSimPost)):
         raise ValueError("SIM order adapter requires the same scoped journal and evidence")
+    provider_sim_orders = sim_orders is not None and type(sim_orders.post) is ProviderSimPost
+    if provider_sim_orders:
+        if gateway_transport != "stdio" or type(reads) is not SimmerRestReads or not authentic:
+            raise ValueError("Provider SIM orders require the scoped local owner profile")
+        if (type(sim_orders.pin) is not str or reads._sim_pin != sim_orders.pin
+                or type(sim_orders.api_key) is not str or type(reads._api_key) is not str
+                or not hmac.compare_digest(reads._api_key.encode(), sim_orders.api_key.encode())):
+            raise ValueError("Provider SIM order and read identities must match")
+        expected_scope = hashlib.sha256(("sim/local/v1:" + sim_orders.pin).encode("ascii")).hexdigest()
+        if type(journal) is not Journal or journal.scope != expected_scope or type(evidence) is not EvidenceStore:
+            raise ValueError("Provider SIM orders require dedicated durable journal and evidence")
+        # No tool registration before the provider capability is verified.
+        sim_orders.post.require_lane(sim_orders.pin, sim_orders.api_key)
     if sim_fixture or sim_orders is not None:
         raw += pack("pr06")
         dispatch[SIM_TOOL] = "sim_order"
@@ -325,9 +339,9 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
     if sim_fixture:
         effects[SIM_TOOL] = (True, False, False)  # pure preview
     elif sim_orders is not None:
-        effects[SIM_TOOL] = (False, True, sim_orders.post.transport is None)
+        effects[SIM_TOOL] = (False, True, provider_sim_orders)
     if sim_close is not None:
-        effects[SIM_CLOSE] = (False, True, sim_orders.post.transport is None)
+        effects[SIM_CLOSE] = (False, True, provider_sim_orders)
     for name in ({DUTCH_TOOL, "sm_sim_batch", "sm_delete_orders_order_id"} & dispatch.keys()):
         effects[name] = (False, True, False)  # isolated journal/fixture state
     if authentic:
@@ -418,7 +432,7 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                     status = "preview" if data["state"] == "preview" else "ok" if complete else "pending"
                     # Injected HTTP transports are fixtures even when they exercise
                     # the exact provider wire mapping.
-                    is_fixture = sim_orders.post.transport is not None
+                    is_fixture = not provider_sim_orders
                     result = {
                         "status": status, "request_id": request_id, "data": data,
                         "source": "local_fixture" if is_fixture else "simmer_rest",
@@ -428,7 +442,11 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                         "schema_revision": "v3.1",
                     }
                     if not is_fixture:
-                        result["evidence_ref"] = evidence.record(name, request_id, data, complete)
+                        try:
+                            result["evidence_ref"] = evidence.record(name, request_id, data, complete)
+                        except Exception:
+                            # The order may already exist even if local evidence storage failed.
+                            raise AmbiguousOrder(data["legs"][0]["leg_ref"]) from None
             except AmbiguousOrder as exc:
                 result = error("AMBIGUOUS_COMMIT")
                 if type(exc.operation_id) is str and OP.fullmatch(exc.operation_id):
