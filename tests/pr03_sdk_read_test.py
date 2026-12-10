@@ -193,3 +193,119 @@ class InstalledSdkParity(unittest.TestCase):
         self.calls.clear()
         self.assertEqual(self.guard(SDIST, self.adapter()).briefing()["sim"]["balance"], "12")
         self.assertEqual(len(self.calls), 2)
+
+    def test_native_stdio_restarts_pinned_diagnostic_after_child_sigkill(self):
+        import select
+        import signal
+        import subprocess
+        import sys
+        import tempfile
+        from time import monotonic
+
+        from jsonschema import Draft202012Validator
+
+        # Dependency import can do a loopback IPv6 capability probe. Watch
+        # gateway bootstrap and everything after it, not Python packaging.
+        harness = r"""
+import requests
+import runpy
+import sys
+
+def stop(reason):
+    print("OFFLINE_RESTART_GUARD:" + reason, file=sys.stderr, flush=True)
+    raise SystemExit(90)
+
+def audit(event, _):
+    if event in {"socket.connect", "socket.bind", "socket.getaddrinfo",
+                 "socket.gethostbyname", "socket.gethostbyaddr", "socket.sendto",
+                 "subprocess.Popen", "os.exec", "os.system", "os.posix_spawn"}:
+        stop(event)
+
+def profile(frame, event, _):
+    if event != "call" or not frame.f_globals.get("__name__", "").startswith("simmer_sdk."):
+        return
+    name = frame.f_code.co_name
+    if name in {"_process_risk_alerts", "_validate_and_set_wallet"} or (
+        name == "__init__" and type(frame.f_locals.get("self")).__name__ == "SimmerClient"
+    ):
+        stop(name)
+
+sys.addaudithook(audit)
+sys.setprofile(profile)
+sys.argv[0] = "simmer_master.mcp_stdio"
+runpy.run_module("simmer_master.mcp_stdio", run_name="__main__")
+"""
+
+        def exercise(command, root, env, crash):
+            with subprocess.Popen(command, cwd=root, env=env, stdin=subprocess.PIPE,
+                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+                pending = bytearray()
+
+                def send(method, params=None, request_id=None):
+                    msg = {"jsonrpc": "2.0", "method": method}
+                    if params is not None:
+                        msg["params"] = params
+                    if request_id is not None:
+                        msg["id"] = request_id
+                    proc.stdin.write(json.dumps(msg).encode("utf-8") + b"\n")
+                    proc.stdin.flush()
+                    if request_id is None:
+                        return None
+                    deadline = monotonic() + 10
+                    while True:
+                        if b"\n" in pending:
+                            line, _, rest = pending.partition(b"\n")
+                            pending[:] = rest
+                            parsed = json.loads(line)
+                            if parsed.get("id") != request_id:
+                                continue
+                            self.assertNotIn("error", parsed, parsed)
+                            return parsed["result"]
+                        wait = max(0, deadline - monotonic())
+                        self.assertTrue(select.select([proc.stdout], [], [], wait)[0],
+                                        "bounded MCP response timeout")
+                        block = os.read(proc.stdout.fileno(), 8192)
+                        self.assertTrue(block, "MCP child closed stdout before response")
+                        pending.extend(block)
+                        self.assertLessEqual(len(pending), 1024 * 1024, "MCP response too large")
+
+                try:
+                    send("initialize", {"protocolVersion": "2025-11-25", "capabilities": {},
+                                        "clientInfo": {"name": "offline-restart-test", "version": "1"}}, 1)
+                    send("notifications/initialized")
+                    tools = send("tools/list", {}, 2)["tools"]
+                    tool = next(t for t in tools if t["name"] == "sm_sdk_adapter_status")
+                    result = send("tools/call", {"name": tool["name"], "arguments": {}}, 3)
+                    self.assertFalse(result.get("isError"), result)
+                    report = result["structuredContent"]
+                    Draft202012Validator(tool["outputSchema"]).validate(report)
+                    self.assertEqual(report["data"]["configured_guard"], "INITIALIZED_LOCAL_ONLY")
+                    self.assertEqual(report["data"]["observed_provider_sdk_execution"], "NOT_RUN")
+                    self.assertEqual(report["data"]["observed_provider_parity"], "NOT_RUN")
+                    self.assertIsNone(proc.poll(), "child must still be running after diagnostic")
+                    if crash:
+                        proc.kill()  # only this disposable subprocess; SIGKILL on Linux
+                    proc.stdin.close()
+                    proc.stdin = None
+                    _, errors = proc.communicate(timeout=10)
+                    self.assertEqual(proc.returncode, -signal.SIGKILL if crash else 0, errors)
+                    self.assertNotIn(b"OFFLINE_RESTART_GUARD:", errors)
+                    return report["evidence_ref"]
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=10)
+
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            receipts = root / "receipts"
+            env = {"HOME": work, "PATH": os.defpath, "PYTHONDONTWRITEBYTECODE": "1"}
+            if "PYTHONPATH" in os.environ:  # targeted public dependency directory in CI
+                env["PYTHONPATH"] = os.environ["PYTHONPATH"]
+            command = [sys.executable, "-c", harness, "--evidence-dir", str(receipts),
+                       "--build-sha", "1" * 40, "--pinned-sdk-sdist", str(SDIST),
+                       "--sdk-adapter-status"]
+            first = exercise(command, root, env, crash=True)
+            self.assertEqual(list(receipts.iterdir()), [])
+            self.assertEqual(exercise(command, root, env, crash=False), first)
+            self.assertEqual(list(receipts.iterdir()), [])
