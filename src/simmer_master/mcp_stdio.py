@@ -124,6 +124,79 @@ class EvidenceStore:
         return "sha256:" + digest
 
 
+    def _sim_receipt_body(self, operation, intent_sha, receipt_ref, journal):
+        if (type(journal) is not Journal or type(operation) is not str or OP.fullmatch(operation) is None
+                or type(intent_sha) is not str or re.fullmatch(r"[a-f0-9]{64}", intent_sha) is None
+                or type(receipt_ref) is not str or re.fullmatch(r"sha256:[a-f0-9]{64}", receipt_ref) is None
+                or not journal.has_sim_attempt(operation, intent_sha)):
+            raise ValueError("Invalid SIM acknowledgement binding")
+        return {"evidence_class": "local_sim_provider_acknowledgement_unreconciled",
+                "build_sha": self.sha, "operation_id": operation, "intent_sha256": intent_sha,
+                "provider_receipt_ref": receipt_ref, "journal_scope_sha256": journal.scope}
+
+    def record_sim_acknowledgement(self, *, operation, intent_sha, receipt_ref, journal):
+        """Persist a redacted provider response reference, never a fill or a retry permit."""
+        entry = self._sim_receipt_body(operation, intent_sha, receipt_ref, journal)
+        raw = (canonical(entry) + "\n").encode()
+        # Serialize owner-side publication, then atomically rename a single-link
+        # file. A process killed after publication cannot leave the receipt
+        # unreadable due to a second hard link. No existing receipt is replaced.
+        import fcntl
+        target = self.path / ("sim-ack-" + operation + ".json")
+        temp = self.path / ("." + operation + "-" + os.urandom(8).hex() + ".tmp")
+        directory_fd = os.open(self.path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(directory_fd)
+            if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+                raise ValueError("Invalid private directory for SIM acknowledgement")
+            fcntl.flock(directory_fd, fcntl.LOCK_EX)
+            if not os.path.lexists(target):
+                fd = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+                try:
+                    with os.fdopen(fd, "wb") as stream:
+                        stream.write(raw)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    os.replace(temp, target)
+                finally:
+                    temp.unlink(missing_ok=True)
+            if self.read_sim_acknowledgement(operation=operation, intent_sha=intent_sha,
+                                             journal=journal) != entry:
+                raise OSError("SIM acknowledgement conflict")
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+        return "sha256:" + hashlib.sha256(raw).hexdigest()
+
+    def read_sim_acknowledgement(self, *, operation, intent_sha, journal):
+        if type(operation) is not str or OP.fullmatch(operation) is None:
+            raise ValueError("Invalid SIM acknowledgement lookup")
+        fd = os.open(self.path / ("sim-ack-" + operation + ".json"),
+                     os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                    or info.st_mode & 0o077 or info.st_nlink != 1 or not 1 <= info.st_size <= 1024):
+                raise ValueError("Invalid private SIM acknowledgement file")
+            raw = stream.read(1025)
+            if len(raw) != info.st_size:
+                raise ValueError("SIM acknowledgement size mismatch")
+        try:
+            data = json.loads(raw)
+            expected = self._sim_receipt_body(operation, intent_sha, data.get("provider_receipt_ref"), journal)
+            # Later builds may read receipts from earlier builds, while the
+            # original build stays in the digest and cannot be overwritten.
+            build = data.get("build_sha")
+            if type(build) is not str or re.fullmatch(r"[a-f0-9]{40}", build) is None:
+                raise ValueError()
+            expected["build_sha"] = build
+            if data != expected or raw != (canonical(expected) + "\n").encode():
+                raise ValueError()
+            return expected
+        except (ValueError, AttributeError, RecursionError):
+            raise ValueError("Invalid SIM acknowledgement evidence") from None
+
+
 STATUS_TOOL = "sm_operation_status"
 SIM_TOOL = "sm_sim_order"
 SIM_CLOSE = "sm_sim_close_position"
@@ -445,7 +518,10 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                     }
                     if not is_fixture:
                         try:
-                            result["evidence_ref"] = evidence.record(name, request_id, data, complete)
+                            result["evidence_ref"] = evidence.record_sim_acknowledgement(
+                                operation=data["legs"][0]["leg_ref"],
+                                intent_sha=hashlib.sha256(sim_orders.permit.wire()).hexdigest(),
+                                receipt_ref=data["receipt_ref"], journal=journal)
                         except Exception:
                             # The order may already exist even if local evidence storage failed.
                             raise AmbiguousOrder(data["legs"][0]["leg_ref"]) from None

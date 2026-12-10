@@ -199,6 +199,14 @@ class Journal:
                          (op, attempt_hash))
         return True
 
+    def has_sim_attempt(self, op, attempt_hash):
+        """Check the durable intent/attempt binding without changing the state."""
+        match(OP, op)
+        match(HEX, attempt_hash)
+        with self.connect(write=False) as conn:
+            rows = self._events(conn, op)
+        return len(rows) >= 2 and rows[0][3] == attempt_hash
+
     def reconcile(self, op, *, verdict, observation_hash):
         """Commit a caller-verified read observation, never replay the action."""
         if verdict not in ("CONFIRMED", "REJECTED"):

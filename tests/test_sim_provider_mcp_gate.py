@@ -83,3 +83,127 @@ class ProviderMCPStartup(unittest.TestCase):
                 main()
             self.assertEqual(exc.exception.code, 2)
             build.assert_not_called()
+
+
+class ProviderAcknowledgementStorage(unittest.TestCase):
+    def test_receipt_survives_restart_without_certifying_or_retrying(self):
+        import hashlib
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            evidence = EvidenceStore(root / "evidence", "1" * 40)
+            journal = Journal(root, "fixture-owner", create=True)
+            intent = "a" * 64
+            trade_ref = "sha256:" + "b" * 64
+            op = journal.prepare("fixture-order-1234", intent, venue="sim")
+            args = dict(operation=op, intent_sha=intent, journal=journal)
+            with self.assertRaises(ValueError):
+                evidence.record_sim_acknowledgement(receipt_ref=trade_ref, **args)
+            self.assertTrue(journal.claim_sim_attempt(op, intent))
+            first = evidence.record_sim_acknowledgement(receipt_ref=trade_ref, **args)
+            self.assertEqual(evidence.record_sim_acknowledgement(receipt_ref=trade_ref, **args), first)
+            with self.assertRaises(OSError):
+                evidence.record_sim_acknowledgement(receipt_ref="sha256:" + "c" * 64, **args)
+            stored = root / "evidence" / ("sim-ack-" + op + ".json")
+            self.assertEqual(first, "sha256:" + hashlib.sha256(stored.read_bytes()).hexdigest())
+            reopen = EvidenceStore(root / "evidence", "2" * 40, create=False)
+            journal = Journal(root, "fixture-owner")
+            entry = reopen.read_sim_acknowledgement(operation=op, intent_sha=intent, journal=journal)
+            self.assertEqual(entry["provider_receipt_ref"], trade_ref)
+            self.assertEqual(entry["build_sha"], "1" * 40)
+            self.assertEqual(journal.operation_status(op)["status"], "AMBIGUOUS")
+            self.assertFalse(journal.claim_sim_attempt(op, intent))
+            with self.assertRaises(ValueError):
+                reopen.read_sim_acknowledgement(operation=op, intent_sha=intent,
+                                                journal=Journal(root, "foreign-scope"))
+            stored.write_bytes(stored.read_bytes() + b" ")
+            with self.assertRaises(ValueError):
+                reopen.read_sim_acknowledgement(operation=op, intent_sha=intent, journal=journal)
+
+    def test_interrupted_publication_never_blocks_redacted_lookup_or_enables_retry(self):
+        import os
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            evidence = EvidenceStore(root / "evidence", "1" * 40)
+            journal = Journal(root, "fixture-owner", create=True)
+            intent = "a" * 64
+            ref = "sha256:" + "b" * 64
+            op = journal.prepare("fixture-order-2345", intent, venue="sim")
+            self.assertTrue(journal.claim_sim_attempt(op, intent))
+            args = dict(operation=op, intent_sha=intent, journal=journal)
+            replace = os.replace
+            def interrupted_after_publish(temp, target):
+                replace(temp, target)
+                raise InterruptedError("simulated interruption after rename")
+            with patch("simmer_master.mcp_stdio.os.replace", interrupted_after_publish), \
+                 self.assertRaises(InterruptedError):
+                evidence.record_sim_acknowledgement(receipt_ref=ref, **args)
+            stored = root / "evidence" / ("sim-ack-" + op + ".json")
+            self.assertEqual(stored.stat().st_nlink, 1)
+            reopened = EvidenceStore(root / "evidence", "1" * 40, create=False)
+            self.assertEqual(reopened.read_sim_acknowledgement(**args)["provider_receipt_ref"], ref)
+            self.assertEqual(journal.operation_status(op)["status"], "AMBIGUOUS")
+            self.assertFalse(journal.claim_sim_attempt(op, intent))
+
+    def test_stdio_acknowledgement_is_persisted_after_one_mocked_post(self):
+        import json
+        import os
+        import sys
+
+        import anyio
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+        from test_provider_sim_transport import order
+
+        with TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            address = "agent-a"
+            journal = Journal(directory, address, create=True)
+            script = """
+import anyio,httpx,sys
+from pathlib import Path
+from unittest.mock import patch
+from simmer_master.execution.sim_order import ProviderSimPost, SimOrders
+from simmer_master.mcp_stdio import EvidenceStore,build_server,serve
+from simmer_master.rest_reads import SimmerRestReads
+from simmer_master.storage.journal import Journal
+from test_provider_sim_transport import order
+p=Path(sys.argv[1])
+j=Journal(p, "agent-a")
+r=SimmerRestReads(api_key="fixture-bearer", authorised_sim_agent_id="agent-a", portfolio_enabled=True)
+o=SimOrders(journal=j, pin="agent-a", api_key="fixture-bearer", permit=order(),
+            identity=lambda: {"agent_id":"agent-a"}, post=ProviderSimPost())
+def ack(req):
+    assert req.method == "POST"
+    return httpx.Response(200, json={"success":True,"venue":"sim","action":"buy","side":"yes",
+       "market_id":"market-a","dry_run":False,"trade_id":"mocked-trade","cost":1.25,
+       "shares_bought":2,"new_price":0.6,"fill_status":"filled"})
+with patch("simmer_master.execution.sim_order._verify_provider_sim_scope"), \\
+     patch("httpx.AsyncHTTPTransport",return_value=httpx.MockTransport(ack)) as transporter:
+    anyio.run(serve,build_server(r, journal=j, evidence=EvidenceStore(p, "1"*40), sim_orders=o))
+    assert transporter.call_count == 1
+"""
+            spec = StdioServerParameters(command=sys.executable, args=["-c", script, str(directory)],
+                                         env={"PYTHONPATH": os.environ.get("PYTHONPATH", "")})
+            args = dict(market_id="market-a", side="yes", action="buy", venue="sim",
+                        dry_run=False, idempotency_key="test-key-00000001", amount="1.25")
+
+            async def check():
+                with anyio.fail_after(10):
+                    async with stdio_client(spec) as (read, write):
+                        async with ClientSession(read, write) as client:
+                            await client.initialize()
+                            first = await client.call_tool("sm_sim_order", args)
+                            self.assertFalse(first.isError, first.structuredContent)
+                            out = first.structuredContent
+                            self.assertEqual((out["status"], out["complete"]), ("pending", False))
+                            self.assertIn("evidence_ref", out)
+                            op = out["data"]["legs"][0]["leg_ref"]
+                            repeated = await client.call_tool("sm_sim_order", args)
+                            self.assertTrue(repeated.isError)
+                            self.assertEqual(repeated.structuredContent["error"]["code"], "AMBIGUOUS_COMMIT")
+                            self.assertEqual(journal.operation_status(op)["status"], "AMBIGUOUS")
+                            stored = json.loads((directory / ("sim-ack-" + op + ".json")).read_bytes())
+                            self.assertEqual(stored["provider_receipt_ref"], out["data"]["receipt_ref"])
+                            self.assertNotIn("mocked-trade", json.dumps(stored))
+            self.assertEqual(order().market, args["market_id"])
+            anyio.run(check)
