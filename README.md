@@ -66,3 +66,5 @@ Vedi [politica di configurazione](docs/SIM_CONFIGURATION_POLICY.md), [matrice pe
 HARD REAL: **9/24**, limitati agli ambienti e agli SHA indicati nel [registro nominativo](evidence/provider-coverage-20261209/HARD_REAL_CERTIFICATION_REGISTER.json). HRM-08 riguarda due letture native STDIO; non certifica client remoti o scritture SIM. HRM-12 dimostra quote separate tra due autorizzazioni locali di sola lettura nello stesso processo.
 
 [MASTER CONTROL #88](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88) governa la roadmap e il [registro documentale](evidence/provider-coverage-20261209/MASTER_TRACEABILITY.md). La PR #87 conserva le certificazioni.
+
+**Integrazione e rilascio sono distinti.** Si integra una sola PR operativa delimitata alla volta dopo CI e revisione indipendente sullo SHA esatto. Il DEMO autentico rimane obbligatorio per il rilascio, non per ogni merge di sviluppo. Le verifiche non conflittuali procedono in parallelo e sono registrate nella [MASTER CONTROL #88](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88).
