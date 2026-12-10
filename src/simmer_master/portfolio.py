@@ -112,8 +112,6 @@ class PortfolioReads:
 
     def _read(self, path, query):
         pin = self.client._verify_sim_identity()
-        if path == "/api/sdk/trades":
-            query = {**query, "agent_id": pin}
         return pin, _json_object(self.client._get(path, {"venue":"sim", **query}))
 
     @staticmethod
@@ -230,8 +228,9 @@ class PortfolioReads:
             if (not match or not hmac.compare_digest(match[2],self._cursor_signature(int(match[1]),page_size))):
                 reject("VALIDATION_ERROR")
             offset = int(match[1])
-        request = {"limit":str(page_size),"offset":str(offset)}
-        pin, raw = self._read("/api/sdk/trades",request)
+        pin, raw = self.client._read_explicit_sim_trades(venue=venue, limit=page_size, offset=offset)
+        verify_sim_projection_scope(raw)
+        verify_no_populated_other_venue(raw)
         trades, total = raw.get("trades"), raw.get("total_count")
         if (type(trades) is not list or len(trades)>page_size or type(total) is not int or
                 total < 0 or (trades and total<offset+len(trades))):
@@ -240,6 +239,7 @@ class PortfolioReads:
         for row in trades:
             if type(row) is not dict or row.get("venue")!="sim" or row.get("agent_id")!=pin:
                 reject("BLOCKED_PROVIDER_CONTRACT")
+            verify_sim_projection_scope(row)
             tid, market = ident(row.get("trade_id")), ident(row.get("market_id"))
             side, action = row.get("side"), row.get("action")
             if tid in used or side not in ("yes","no") or action not in ("buy","sell"):

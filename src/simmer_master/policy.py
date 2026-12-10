@@ -1,5 +1,6 @@
 """PR02 runtime allowlist. It does not derive grants from documentation."""
 from dataclasses import dataclass
+import re
 from types import MappingProxyType
 from urllib.parse import urlencode
 from .financial_policy import deny_path
@@ -54,6 +55,13 @@ def require_read(method: str, path: str, query: dict[str, str], *, catalog=False
         route = _PORTFOLIO_ROUTES[path]
         if query and query.get("venue") != "sim":
             raise PolicyViolation("Portfolio read must explicitly select SIM.")
+        if path == "/api/sdk/trades":
+            if (set(query) != {"venue", "agent_id", "limit", "offset"}
+                    or any(type(v) is not str for v in query.values())
+                    or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", query["agent_id"])
+                    or not re.fullmatch(r"(?:[1-9][0-9]?|1[0-9]{2}|200)", query["limit"])
+                    or not re.fullmatch(r"(?:0|[1-9][0-9]{0,4})", query["offset"])):
+                raise PolicyViolation("Trade history requires a bounded, pinned SIM query.")
     elif risk and method == "GET" and path in _RISK_ROUTES:
         route = _RISK_ROUTES[path]
     elif events and method == "GET" and path in _EVENT_ROUTES:

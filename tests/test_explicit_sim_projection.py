@@ -39,12 +39,11 @@ class ExplicitSimProjectionTests(unittest.TestCase):
     def test_account_guard_unchanged_for_internal_and_other_readers(self):
         f = self.owner()
         for call in (f.reads._verify_sim_identity, f.portfolio.expiring,
-                     lambda: f.portfolio._positions(require_owner=True),
-                     lambda: f.portfolio.trades(venue="sim")):
+                     lambda: f.portfolio._positions(require_owner=True)):
             with self.assertRaises(ProviderError) as err:
                 call()
             self.assertEqual(err.exception.code, "SCOPE_DENIED")
-        self.assertEqual(f.calls, [("/api/sdk/agents/me", {})] * 4)
+        self.assertEqual(f.calls, [("/api/sdk/agents/me", {})] * 3)
 
     def test_no_fallback_on_upstream_error_timeout_or_wrong_shape(self):
         def timeout(_query):

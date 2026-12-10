@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 import sys
 import unittest
+from unittest.mock import patch
 from urllib.parse import parse_qs,urlsplit
 
 import anyio
@@ -140,6 +141,97 @@ class PortfolioTests(unittest.TestCase):
                 self.f.portfolio.expiring(hours=hours)
             self.assertEqual(err.exception.code, "VALIDATION_ERROR")
         self.assertEqual(self.f.calls, [])
+
+    def test_trade_history_accepts_boolean_true_only_for_pinned_sim_get(self):
+        f = Fixture()
+        f.payloads["/api/sdk/agents/me"]["real_trading_enabled"] = True
+        f.payloads["/api/sdk/trades"] = {"trades":[dict(TRADE, holder_address="not-for-client")],
+                                           "total_count":1}
+        result = f.portfolio.trades(venue="sim", page_size=1)
+        self.assertEqual(result["records"][0]["record_id"], TRADE["trade_id"])
+        self.assertNotIn("not-for-client", str(result))
+        self.assertEqual(f.calls, [("/api/sdk/agents/me", {}), ("/api/sdk/trades",
+            {"agent_id":[PIN], "venue":["sim"], "limit":["1"], "offset":["0"]})])
+        with self.assertRaises(ProviderError) as err:
+            f.reads._verify_sim_identity()
+        self.assertEqual(err.exception.code, "SCOPE_DENIED")
+
+    def test_trade_history_denies_invalid_identity_and_mixed_results(self):
+        for identity in ({"agent_id":PIN}, {"agent_id":PIN,"real_trading_enabled":1},
+                         {"agent_id":"other","real_trading_enabled":True}):
+            f = Fixture()
+            f.payloads["/api/sdk/agents/me"] = identity
+            with self.assertRaises(ProviderError) as err:
+                f.portfolio.trades(venue="sim")
+            self.assertEqual(err.exception.code, "SCOPE_DENIED")
+            self.assertEqual(f.calls, [("/api/sdk/agents/me", {})])
+        for raw in (dict(trades=[dict(TRADE,venue="kalshi")], total_count=1),
+                    dict(trades=[dict(TRADE,agent_id="other")], total_count=1),
+                    dict(trades=[dict(TRADE,currency="USD")], total_count=1),
+                    dict(trades=[TRADE], total_count=1, venue="all"),
+                    dict(trades=[TRADE], total_count=1, agent_id="other"),
+                    dict(trades=[TRADE], total_count=1, kalshi={"balance":5})):
+            f = Fixture()
+            f.payloads["/api/sdk/trades"] = raw
+            with self.assertRaises(ProviderError):
+                f.portfolio.trades(venue="sim")
+            self.assertEqual(len(f.calls), 2)
+        f = Fixture()
+        for venue in ("all", "polymarket", ""):
+            with self.assertRaises(ProviderError):
+                f.portfolio.trades(venue=venue)
+        self.assertEqual(f.calls, [])
+
+    def test_trade_history_transport_requires_exact_bounded_sim_filters(self):
+        q = {"venue":"sim", "agent_id":PIN, "limit":"2", "offset":"0"}
+        for bad in ({}, {k:v for k,v in q.items() if k != "agent_id"},
+                    q | {"venue":"all"}, q | {"limit":"201"}, q | {"offset":"100000"},
+                    q | {"agent_id":"agent/foreign"}, q | {"market_id":"unused"}):
+            with self.assertRaises(PolicyViolation):
+                provider_url("/api/sdk/trades", bad, portfolio=True)
+        self.assertIn("venue=sim", provider_url("/api/sdk/trades", q, portfolio=True))
+
+    def test_trade_history_default_https_policy_checks_parsed_query_offline(self):
+        requests = []
+        client_arguments = []
+        original = httpx.AsyncClient
+
+        def respond(request):
+            self.assertEqual(request.method, "GET")
+            self.assertEqual(request.url.host, "api.simmer.markets")
+            self.assertEqual(request.url.scheme, "https")
+            self.assertEqual(request.headers["Authorization"], "Bearer " + KEY)
+            requests.append((request.url.path, dict(request.url.params)))
+            if request.url.path == "/api/sdk/agents/me":
+                return httpx.Response(200, headers={"content-type":"application/json"},
+                    stream=httpx.ByteStream(json.dumps({"agent_id":PIN,"real_trading_enabled":True}).encode()))
+            self.assertEqual(request.url.path, "/api/sdk/trades")
+            # A streamed response is needed by the actual default HTTPX transport.
+            return httpx.Response(200, headers={"content-type":"application/json"},
+                stream=httpx.ByteStream(json.dumps({"trades":[TRADE],"total_count":1}).encode()))
+
+        def offline_client(**kwargs):
+            client_arguments.append(kwargs)
+            self.assertIs(kwargs["follow_redirects"], False)
+            self.assertIs(kwargs["trust_env"], False)
+            if kwargs["proxy"] is not None:
+                self.fail("Unexpected proxy")
+            return original(**kwargs, transport=httpx.MockTransport(respond))
+
+        reads = SimmerRestReads(api_key=KEY, authorised_sim_agent_id=PIN, portfolio_enabled=True)
+        self.assertFalse(reads.fixture_mode)
+        with patch("simmer_master.rest_reads.httpx.AsyncClient", side_effect=offline_client):
+            history = PortfolioReads(reads).trades(venue="sim", page_size=1)
+            self.assertEqual(history["records"][0]["record_id"], TRADE["trade_id"])
+            base = "https://api.simmer.markets/api/sdk/trades"
+            for query in ("", "venue=sim&agent_id=fixture-agent&limit=1",
+                          "venue=sim&agent_id=fixture-agent&limit=1&%6cimit=2",
+                          "venue=sim&agent_id=fixture-agent&limit=1&offset=0&offset=1"):
+                with self.subTest(query=query), self.assertRaises(PolicyViolation):
+                    _provider_https("GET", base + "?" + query, {}, 3, portfolio=True)
+        self.assertEqual(len(client_arguments), 2)
+        self.assertEqual(requests, [("/api/sdk/agents/me", {}), ("/api/sdk/trades", {
+            "venue":"sim", "agent_id":PIN, "limit":"1", "offset":"0"})])
 
     def test_signed_cursor_scope_and_mutation(self):
         p = self.f.portfolio

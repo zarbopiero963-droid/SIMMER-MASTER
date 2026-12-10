@@ -64,7 +64,17 @@ def _provider_https(
     """TLS to the fixed provider; optional explicit CONNECT for keyless health only."""
     target = urlsplit(url)
     require_effect_free_read(target.path)
-    route = require_read(method, target.path, {}, catalog=catalog, portfolio=portfolio, risk=risk, events=events, skills=skills)
+    policy_query = {}
+    if portfolio and target.path in {"/api/sdk/portfolio", "/api/sdk/positions", "/api/sdk/trades"}:
+        try:
+            pairs = parse_qsl(target.query, keep_blank_values=True, strict_parsing=True, max_num_fields=4)
+        except ValueError:
+            raise PolicyViolation("Malformed SIM query.") from None
+        policy_query = dict(pairs)
+        if len(pairs) != len(policy_query) or policy_query.get("venue") != "sim":
+            raise PolicyViolation("Explicit unique SIM selector required.")
+    route = require_read(method, target.path, policy_query, catalog=catalog, portfolio=portfolio,
+                         risk=risk, events=events, skills=skills)
     if catalog and target.path == "/api/sdk/skills/featured" and target.query != "category=weather":
         raise PolicyViolation("Expected fixed featured skill query.")
     if skills and target.path=="/api/sdk/skills":
@@ -84,15 +94,6 @@ def _provider_https(
         require_read(method, target.path, query, events=True)
     if risk and target.path == "/api/sdk/user/settings" and target.query:
         raise PolicyViolation("Risk settings query denied.")
-    if portfolio and target.path in {"/api/sdk/portfolio", "/api/sdk/positions", "/api/sdk/trades"}:
-        try:
-            pairs = parse_qsl(target.query, keep_blank_values=True, strict_parsing=True, max_num_fields=4)
-        except ValueError:
-            raise PolicyViolation("Malformed SIM query.") from None
-        query = dict(pairs)
-        if len(pairs) != len(query) or query.get("venue") != "sim":
-            raise PolicyViolation("Explicit unique SIM selector required.")
-        require_read(method, target.path, query, portfolio=True)
     if f"{target.scheme}://{target.netloc}" != PROVIDER_ORIGIN or target.fragment:
         raise PolicyViolation("Provider origin denied.")
     # Query construction and validation take place before this transport is called.
@@ -481,6 +482,25 @@ class SimmerRestReads:
         if type(payload.get("real_trading_enabled")) is not bool:
             raise ProviderError("SCOPE_DENIED", "The provider trading flag does not match its documented type.")
         return actual, _json_object(self._get(path, query))
+
+    def _read_explicit_sim_trades(self, *, venue: str, limit: int, offset: int) -> tuple[str, dict]:
+        """Read only the authenticated agent's explicitly-filtered virtual trade feed."""
+        if not self.portfolio_enabled or type(venue) is not str or venue != "sim":
+            raise ProviderError("SCOPE_DENIED", "Explicit SIM trade history required.")
+        if (type(limit) is not int or not 1 <= limit <= 200
+                or type(offset) is not int or not 0 <= offset < 100_000):
+            raise ProviderError("VALIDATION_ERROR", "Invalid SIM trade history page.")
+        actual, identity = self._pin_identity()
+        if type(identity.get("real_trading_enabled")) is not bool:
+            raise ProviderError("SCOPE_DENIED", "The provider trading flag does not match its documented type.")
+        # This GET is filtered by its literal venue and pinned identity; the
+        # account flag does not change it into a write or an all-venues read.
+        raw = _json_object(self._get("/api/sdk/trades", {
+            "venue": "sim", "agent_id": actual, "limit": str(limit), "offset": str(offset),
+        }))
+        if "agent_id" in raw and raw["agent_id"] != actual:
+            raise ProviderError("SCOPE_DENIED", "The SIM history identity does not match the configured pin.")
+        return actual, raw
 
     def agent_identity(self, *, include: str | None = None) -> dict:
         if include is not None:
