@@ -21,6 +21,8 @@ on:
       - 'tests/hard/test_colab_public_http.py'
       - 'tests/hard/test_sdk_adapter_status.py'
       - 'tests/hard/test_sdk_startup_boundary.py'
+      - 'tests/pr03_sdk_read_test.py'
+      - 'src/simmer_master/adapters/sdk_read.py'
       - 'src/simmer_master/financial_policy.py'
       - 'labs/colab/**'
 permissions:
@@ -61,6 +63,29 @@ jobs:
           trap 'rm -rf -- "$tmp"' EXIT
           env -i "PATH=$PATH" "HOME=$tmp" "PYTHONPATH=$PWD/tests" \
             python -m unittest hard.test_sdk_adapter_status hard.test_sdk_startup_boundary -v
+      - name: Qualify the installed pinned SDK behind the offline read adapter
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          sdist="$tmp/simmer_sdk-0.27.3.tar.gz"
+          wheel="$tmp/simmer_sdk-0.27.3-py3-none-any.whl"
+          curl -fsS --max-time 40 --output "$sdist" https://files.pythonhosted.org/packages/3e/b3/12e2726989d1197adf00376a46155d283fc7097f744376b19649d59e3018/simmer_sdk-0.27.3.tar.gz
+          curl -fsS --max-time 40 --output "$wheel" https://files.pythonhosted.org/packages/0d/d3/de749ba5b98193e6dc7756c057a78d30231d59f12daecce17ec5a4c2ec0c/simmer_sdk-0.27.3-py3-none-any.whl
+          printf '%s  %s\n' 28890f7244afed4444f98fe05822924d00483b0d1a91591953334305bbaefdf0 "$sdist" 203f243d082e657ac5a66e3a54570a4e3c9548b9a157ac00d9daa9f7dc667b61 "$wheel" | sha256sum --strict --check
+          python -m pip --isolated --disable-pip-version-check install --index-url https://pypi.org/simple --retries 1 --timeout 15 --target "$tmp/fixture-deps" 'requests==2.32.5'
+          python -m pip install --no-deps --no-index --target "$tmp/fixture-deps" "$wheel"
+          mkdir "$tmp/home"
+          env -i "PATH=$PATH" "HOME=$tmp/home" "PYTHONPATH=$tmp/fixture-deps:$PWD/src:$PWD/tests" \
+            "SIMMER_SDK_SDIST=$sdist" SIMMER_SDK_RUNTIME_TEST=1 python - <<'PY'
+          import sys
+          import unittest
+
+          suite = unittest.defaultTestLoader.loadTestsFromName("pr03_sdk_read_test")
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          sys.exit(not (result.wasSuccessful() and result.testsRun and not result.skipped))
+          PY
 
   provider-observation:
     # One reviewed candidate on the owner branch. Not a promotion or a periodic probe.
