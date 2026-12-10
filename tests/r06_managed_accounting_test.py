@@ -103,6 +103,42 @@ class ManagedAccounting(unittest.TestCase):
         with self.assertRaises(RiskRefusal):
             self.schedule(A,"after-halt")
 
+    def test_saved_reports_isolate_agent_totals_with_shared_strategy_names(self):
+        self.enable_b()
+        close_a, _ = self.schedule(A, "same-ref", amount=127)
+        self.schedule(B, "same-ref", amount=221)
+        self.schedule(A, "other-ref", amount=53, strategy="s2")
+        open_b, _ = self.schedule(B, "other-ref", amount=89, strategy="s2")
+        self.book.record(close_a, "ambiguous")
+        self.book.record(close_a, "debited")
+        self.assertTrue(self.jobs.record_fixture_settlement(
+            principal=A, strategy="s1", request="same-ref", receipt_digest="e"*64, returned=143))
+        self.book.record(open_b, "ambiguous")
+        self.book.record(open_b, "debited")
+
+        # New service objects, same private local fixture files and trusted profile.
+        registry = ManagedWalletRegistry(self.root, PROFILE)
+        book = ReserveBook(self.book.path, 1000)
+        jobs = StrategyJobs(book, wallet_rpm=48, agent_rpm=24, strategy_rpm=12,
+                            managed_registry=registry)
+        for principal, expected in (
+            (A, [(None, 1000, 53, 0, 16), ("s1", 700, 0, 0, 16), ("s2", 700, 53, 0, 0)]),
+            (B, [(None, 1000, 221, 89, 0), ("s1", 700, 221, 0, 0), ("s2", 700, 0, 89, 0)]),
+        ):
+            with self.subTest(principal=principal):
+                expected_scopes = [
+                    dict(strategy_ref=s, budget_cents=b, reserved_cents=r,
+                         open_cost_basis_cents=o, realized_pnl_cents=p)
+                    for s, b, r, o, p in expected
+                ]
+                self.assertEqual(jobs.agent_report(tenant_ref=PROFILE.tenant_ref, principal=principal),
+                                 {"provenance": "local_fixture", "entitlement": "UNVERIFIED",
+                                  "separate_wallet": False, "scopes": expected_scopes})
+        with self.assertRaises(RiskRefusal):
+            jobs.agent_report(tenant_ref=PROFILE.tenant_ref, principal=C)
+        with self.assertRaises(RiskRefusal):
+            jobs.agent_report(tenant_ref="tenant_"+"9"*32, principal=A)
+
     def test_concurrent_sim_holds_never_overcommit_shared_cap(self):
         self.enable_b()
         def allocate(i):
