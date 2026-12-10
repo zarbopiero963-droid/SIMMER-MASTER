@@ -1,5 +1,13 @@
-"""Only offline local-grant fixtures, no listeners or provider calls."""
+"""Offline local-grant fixtures, including an isolated loopback MCP probe."""
+import asyncio
 from hashlib import sha256
+
+import httpx
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+
+from hard.test_pr16_http import running, init
+from simmer_master.mcp.http import STRATEGY_FIXTURE_TOOL, application
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import time
@@ -86,3 +94,56 @@ class StrategyGrantSmoke(unittest.IsolatedAsyncioTestCase):
         missing = StrategyGrantReports(jobs=self.jobs, bindings=(self.binding(A1, A, "missing"),))
         with self.assertRaisesRegex(RiskRefusal, "^Strategy report not authorized$"):
             await missing.report(authorization_values=(b"Bearer "+A1,))
+
+    async def test_native_mcp_sessions_resolve_distinct_local_grants(self):
+        def factory(port):
+            return application(port=port, grant=None, strategy_reports=self.reporter)
+
+        async def read_scope(base, token):
+            async with httpx.AsyncClient(headers={"Authorization": "Bearer " + token.decode()},
+                                         trust_env=False) as http:
+                async with streamable_http_client(base + "/mcp", http_client=http) as (read, write, get_id):
+                    async with ClientSession(read, write) as mcp:
+                        protocol = await mcp.initialize()
+                        self.assertEqual(protocol.protocolVersion, "2025-11-25")
+                        self.assertIsNone(get_id())
+                        tools = (await mcp.list_tools()).tools
+                        self.assertEqual([tool.name for tool in tools], [STRATEGY_FIXTURE_TOOL])
+                        result = await mcp.call_tool(STRATEGY_FIXTURE_TOOL, {})
+                        self.assertFalse(result.isError)
+                        return result.structuredContent
+
+        async with running(factory) as base:
+            results = await asyncio.gather(*(read_scope(base, token) for token in (A1, A2, B1)))
+            for result, (strategy, amount) in zip(results, (("s1", 27), ("s2", 53), ("s1", 91))):
+                self.assertEqual(result, {"provenance": "local_fixture", "entitlement": "UNVERIFIED",
+                    "separate_wallet": False,
+                    "scopes": [dict(strategy_ref=strategy, budget_cents=200,
+                                    reserved_cents=amount, open_cost_basis_cents=0,
+                                    realized_pnl_cents=0)]})
+            async with httpx.AsyncClient(trust_env=False) as http:
+                opts = {"Accept": "application/json, text/event-stream"}
+                for headers in (opts, {**opts, "Authorization": "Bearer " + UNUSED.decode()}):
+                    response = await http.post(base + "/mcp", headers=headers, json=init())
+                    self.assertEqual(response.status_code, 401)
+                with patch("simmer_master.mcp.oauth.time", return_value=self.expires):
+                    response = await http.post(base + "/mcp",
+                        headers={**opts, "Authorization": "Bearer " + A1.decode()}, json=init())
+                    self.assertEqual(response.status_code, 401)
+
+    async def test_authorized_operation_expires_before_ledger_access(self):
+        operation = await self.reporter.authorize(authorization_values=(b"Bearer "+A1,))
+        with patch("simmer_master.mcp.oauth.time", return_value=self.expires):
+            with patch.object(StrategyJobs, "strategy_report", autospec=True) as projection:
+                with self.assertRaises(RiskRefusal):
+                    await operation()
+                projection.assert_not_called()
+
+    def test_strategy_fixture_profile_is_exclusive(self):
+        for kwargs in ({"grant": self.bindings[0].grant}, {"reads": object()},
+                       {"evidence": object()}, {"direct_loopback_tls": True},
+                       {"canonical_https_resource": "https://example.test/mcp"}):
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaisesRegex(ValueError, "dedicated loopback-only dispatcher"):
+                    application(**({"port": 8765, "grant": None, "strategy_reports": self.reporter}
+                                   | kwargs))

@@ -1,6 +1,7 @@
 """Loopback-only MCP Streamable HTTP, JSON response mode, no server-side sessions."""
 import argparse
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 import json
 import os
 from pathlib import Path
@@ -8,6 +9,8 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 import anyio
+from mcp import types
+from mcp.server import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
@@ -16,12 +19,14 @@ from starlette.routing import Route
 import uvicorn
 
 from .request_context import RateBucket, admit, http_request_id
+from .strategy_grant import StrategyGrantReports
 from .oauth import (HEALTH_ONLY, HTTP_EXPLICIT_READ_TOOLS, HTTP_PUBLIC_CATALOG_TOOLS, HTTP_PUBLIC_SKILL_TOOLS,
                     HTTP_READ_TOOLS, LocalGrant, OAuthGrant, SCOPE, bearer)
 from ..catalog import CatalogReads
 from ..replay.tools import ReplayTools
 from ..financial_policy import require_sim_process
 from ..mcp_stdio import EvidenceStore, build_server
+from ..risk.policy import RiskRefusal
 from ..rest_reads import HttpResponse, ProviderError, SimmerRestReads
 
 HOST = "127.0.0.1"
@@ -79,13 +84,56 @@ def _quota_operation(body):
     return True
 
 
+STRATEGY_FIXTURE_TOOL = "sm_local_fixture_strategy_report"
+
+
+def _strategy_fixture_server(scope):
+    server = Server("simmer-private-strategy-fixture", version="0.1.0")
+
+    @server.list_tools()
+    async def list_tools():
+        if scope.get() is None:
+            return []
+        return [types.Tool(name=STRATEGY_FIXTURE_TOOL,
+                           description="Read the local fixture strategies assigned to this authorization.",
+                           inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
+                           annotations=types.ToolAnnotations(readOnlyHint=True, openWorldHint=False))]
+
+    @server.call_tool(validate_input=False)
+    async def call_tool(name, arguments):
+        operation = scope.get()
+        result = None
+        if name == STRATEGY_FIXTURE_TOOL and arguments == {} and operation is not None:
+            try:
+                result = await operation()
+            except Exception:
+                # The tool must not relay internal database, grant or identity data on failure.
+                pass
+        denied = result is None
+        if denied:
+            result = {"error": {"code": "BLOCKED_AUTHORIZATION",
+                                "message": "Strategy fixture report not authorized"}}
+        return types.CallToolResult(isError=denied, structuredContent=result,
+            content=[types.TextContent(type="text", text=json.dumps(result, sort_keys=True))])
+
+    return server
+
+
 def application(*, port: int, grant, reads=None, evidence=None, canonical_https_resource=None,
-                private_limits=(36, 120, 24, 60), direct_loopback_tls=False):
+                private_limits=(36, 120, 24, 60), direct_loopback_tls=False, strategy_reports=None):
     if type(private_limits) is not tuple or len(private_limits) != 4:
         raise ValueError("Expected bounded listener and grant allowances")
     preauth, authorised = RateBucket(*private_limits[:2]), RateBucket(*private_limits[2:])
     pooled_grants = type(grant) is tuple
-    if pooled_grants:
+    strategy_fixture = strategy_reports is not None
+    strategy_scope = ContextVar("local_strategy_report_request", default=None) if strategy_fixture else None
+    if strategy_fixture:
+        if (type(strategy_reports) is not StrategyGrantReports or grant is not None
+                or reads is not None or evidence is not None
+                or canonical_https_resource is not None or direct_loopback_tls is not False):
+            raise ValueError("Strategy fixtures require a dedicated loopback-only dispatcher")
+        tool_scope = frozenset()
+    elif pooled_grants:
         if (len(grant) != 2 or any(type(entry) is not LocalGrant or entry.tools != LOCAL_QUOTA_SCOPE
                                    for entry in grant) or grant[0].digest == grant[1].digest
                 or canonical_https_resource is not None or direct_loopback_tls is not False):
@@ -115,8 +163,9 @@ def application(*, port: int, grant, reads=None, evidence=None, canonical_https_
         # termination is optional, never inferred from forwarded headers.
     if metadata and grant.resource != resource:
         raise ValueError("Token audience must exactly match this MCP resource")
-    reads = SimmerRestReads(transport=_fixture) if reads is None else reads
-    if type(reads) is not SimmerRestReads:
+    if not strategy_fixture:
+        reads = SimmerRestReads(transport=_fixture) if reads is None else reads
+    if not strategy_fixture and type(reads) is not SimmerRestReads:
         raise ValueError("A scoped SIM read transport is required")
     catalog = None
     if tool_scope & HTTP_PUBLIC_CATALOG_TOOLS:
@@ -128,9 +177,11 @@ def application(*, port: int, grant, reads=None, evidence=None, canonical_https_
         if type(grant) is not LocalGrant or not reads.skills_enabled:
             raise ValueError("Public skill metadata requires an explicit loopback grant and transport")
         replay = ReplayTools(reads)
-    manager = StreamableHTTPSessionManager(
+    server = (_strategy_fixture_server(strategy_scope) if strategy_fixture else
         build_server(reads, evidence=evidence, catalog=catalog, replay=replay,
-                     gateway_transport="streamable-http", tool_scope=tool_scope),
+                     gateway_transport="streamable-http", tool_scope=tool_scope))
+    manager = StreamableHTTPSessionManager(
+        server,
         json_response=True, stateless=True,
         max_request_body_size=MAX_BODY, security_settings=TransportSecuritySettings(
             allowed_hosts=[host], allowed_origins=[origin]),
@@ -173,7 +224,7 @@ def application(*, port: int, grant, reads=None, evidence=None, canonical_https_
         if path != PATH or scope.get("raw_path", b"/mcp") != b"/mcp":
             await Response(status_code=404)(scope, receive, send)
             return
-        if canonical_https_resource is not None and (retry := preauth.retry_after()) is not None:
+        if (canonical_https_resource is not None or strategy_fixture) and (retry := preauth.retry_after()) is not None:
             await Response(status_code=429, headers={"Retry-After": str(retry)})(scope, receive, send)
             return
         try:
@@ -185,7 +236,15 @@ def application(*, port: int, grant, reads=None, evidence=None, canonical_https_
             auth = get(b"authorization")
             token = bearer(auth[0]) if len(auth) == 1 else None
             matched = None
-            if pooled_grants:
+            operation = None
+            if strategy_fixture:
+                try:
+                    operation = await strategy_reports.authorize(authorization_values=tuple(auth))
+                except RiskRefusal:
+                    status = 401
+                else:
+                    status = 200
+            elif pooled_grants:
                 if token is not None:
                     # Check both fixed grants, irrespective of configuration order.
                     for verifier, bucket in local_grants:
@@ -203,7 +262,7 @@ def application(*, port: int, grant, reads=None, evidence=None, canonical_https_
                     challenge += f', error="insufficient_scope", scope="{SCOPE}"'
                 await Response(status_code=status, headers={**shared, "WWW-Authenticate": challenge})(scope, receive, send)
                 return
-            if canonical_https_resource is not None and (retry := authorised.retry_after()) is not None:
+            if (canonical_https_resource is not None or strategy_fixture) and (retry := authorised.retry_after()) is not None:
                 await Response(status_code=429, headers={**shared, "Retry-After": str(retry)})(scope, receive, send)
                 return
             versions = get(b"mcp-protocol-version")
@@ -261,7 +320,14 @@ def application(*, port: int, grant, reads=None, evidence=None, canonical_https_
                     msg = dict(msg, headers=[*headers, (b"cache-control", b"no-store")])
                 await send(msg)
 
-            await manager.handle_request(clean, replay_body, no_store)
+            if strategy_fixture:
+                marker = strategy_scope.set(operation)
+                try:
+                    await manager.handle_request(clean, replay_body, no_store)
+                finally:
+                    strategy_scope.reset(marker)
+            else:
+                await manager.handle_request(clean, replay_body, no_store)
         finally:
             limiter.release()
 
