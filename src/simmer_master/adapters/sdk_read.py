@@ -294,7 +294,7 @@ class GuardedSdkBriefing:
 
 
 def _route_plan(path, query):
-    """Match only query shapes preserved exactly by the pinned SDK."""
+    """Map supported operations without surrendering the caller's wire query."""
     import re
     from decimal import Decimal
     if not query:
@@ -304,6 +304,9 @@ def _route_plan(path, query):
         match = re.fullmatch(r"/api/sdk/markets/([A-Za-z0-9_-]{1,128})", path)
         if match and match[1] not in {"check", "opportunities", "importable", "import", "order", "orders", "trade"}:
             return "get_market_by_id", {"market_id": match[1]}
+    history = re.fullmatch(r"/api/sdk/markets/([A-Za-z0-9_-]{1,128})/history", path)
+    if history and query.keys() <= {"hours", "interval"}:
+        return "get_price_history", {"market_id": history[1]}
     if path == "/api/sdk/portfolio" and query == {"venue": "sim"}:
         return "get_portfolio", {"venue": "sim"}
     if path == "/api/sdk/alerts" and query.keys() == {"include_triggered"} and query["include_triggered"] in ("true", "false"):
@@ -347,6 +350,10 @@ class GuardedSdkRouteReads:
             # not a fallback after SDK rejection or failure.
             return send()
         method_name, kwargs = plan
+        # The pinned SDK owns the history method/path, but cannot express
+        # hours/interval. The already-authorized sender keeps those exact REST
+        # filters; the SDK itself must emit no query for this operation.
+        sdk_query = {} if method_name == "get_price_history" else query
         attempted = False
         observed = None
 
@@ -365,7 +372,7 @@ class GuardedSdkRouteReads:
                     values[key] = str(value)
                 else:
                     raise SDKGuardError("Pinned SDK emitted an unsupported parameter.")
-            if values != query:
+            if values != sdk_query:
                 raise SDKGuardError("Pinned SDK changed the authorized query.")
             attempted = True
             response = send()

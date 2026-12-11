@@ -50,3 +50,5 @@ Il 75% misura solo la chiusura delle righe di questo inventario; non significa c
 | G22 | Eventi, webhook e ripresa | events/*.py; storage/checkpoint.py | Alerts/Webhooks ufficiali | DA_ANALIZZARE | Tracciare effetti, autenticazione, checkpoint e filtri | Da associare |
 | G23 | Persistenza, monitor H24 e portabilità | ops/*.py; storage/portable_*.py; sim_history_collector.py; replay/*.py | Skill ufficiali e REST di lettura non equivalgono al backtest o al recovery | DA_ANALIZZARE | Verificare ogni processo e frontiera di persistenza | Da associare |
 | G24 | Lab/CLI, adattatori di venue e configurazione | labs/colab; scripts; venues/*.py; operator_policy.py | CLI/SDK/MCP ufficiali | DA_ANALIZZARE | Verificare i percorsi effettivamente installabili, i profili e le precedenze | Da associare |
+
+Per le decisioni a livello di singola responsabilità e le nuove deleghe effettive, vedi il [registro granulare](SIM_NATIVE_RESPONSIBILITY_REGISTER.md).

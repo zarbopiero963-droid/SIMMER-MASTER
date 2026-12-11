@@ -129,10 +129,18 @@ def require_effect_free_read(path: str) -> None:
         raise PolicyViolation("Provider-side financial effects cannot be ruled out.")
 
 
+def read_target(path: str, query: dict[str, str], *, catalog=False, portfolio=False, risk=False,
+                events=False, skills=False) -> tuple[ReadRoute, str]:
+    """Validate a fixed-origin GET once and return both route and URL."""
+    route = require_read("GET", path, query, catalog=catalog, portfolio=portfolio,
+                         risk=risk, events=events, skills=skills)
+    return route, PROVIDER_ORIGIN + path + ("?" + urlencode(query) if query else "")
+
+
 def provider_url(path: str, query: dict[str, str], *, catalog=False, portfolio=False, risk=False, events=False, skills=False) -> str:
     """Construct a single fixed-origin GET target from bounded parameters."""
-    require_read("GET", path, query, catalog=catalog, portfolio=portfolio, risk=risk, events=events, skills=skills)
-    return PROVIDER_ORIGIN + path + ("?" + urlencode(query) if query else "")
+    return read_target(path, query, catalog=catalog, portfolio=portfolio,
+                       risk=risk, events=events, skills=skills)[1]
 
 
 def _catalog_route(path):

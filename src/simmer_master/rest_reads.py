@@ -21,7 +21,7 @@ from urllib.parse import parse_qsl, urlsplit
 import anyio
 import httpx
 
-from .policy import (PROVIDER_ORIGIN, PolicyViolation, budget_key, provider_url,
+from .policy import (PROVIDER_ORIGIN, PolicyViolation, budget_key, read_target,
                      require_effect_free_read, require_read, sim_trade_window, validate_sim_trade_market)
 
 _MAX_BODY = 1024 * 1024
@@ -368,8 +368,9 @@ class SimmerRestReads:
     def _get(self, path: str, query: dict[str, str] | None = None) -> HttpResponse:
         query = {} if query is None else query
         try:
-            route = require_read("GET", path, query, catalog=self.catalog_enabled, portfolio=self.portfolio_enabled, risk=self.risk_enabled, events=self.events_enabled, skills=self.skills_enabled)
-            url = provider_url(path, query, catalog=self.catalog_enabled, portfolio=self.portfolio_enabled, risk=self.risk_enabled, events=self.events_enabled, skills=self.skills_enabled)
+            route, url = read_target(path, query, catalog=self.catalog_enabled,
+                                     portfolio=self.portfolio_enabled, risk=self.risk_enabled,
+                                     events=self.events_enabled, skills=self.skills_enabled)
         except PolicyViolation:
             raise ProviderError("POLICY_DENIED", "Read outside the PR02 allowlist.") from None
         headers = {"Accept": "application/json", "User-Agent": "SIMMER-MASTER/PR02"}

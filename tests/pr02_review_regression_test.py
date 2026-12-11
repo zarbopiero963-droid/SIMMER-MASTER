@@ -44,6 +44,16 @@ class ReviewRegressions(unittest.TestCase):
                 {}, timeout, None, status_only,
             )
 
+    def test_route_and_target_share_one_application_policy_decision(self):
+        from simmer_master import policy
+        from simmer_master.rest_reads import HttpResponse
+
+        client = SimmerRestReads(transport=lambda *args: HttpResponse(200, {}, b""))
+        with patch.object(policy, "require_read", wraps=policy.require_read) as check:
+            self.assertEqual(client.health()["http_status"], 200)
+        check.assert_called_once_with("GET", "/api/sdk/health", {}, catalog=False,
+                                      portfolio=False, risk=False, events=False, skills=False)
+
     def test_deadline_cancels_stream_and_closes_response(self):
         body = Body([(0, b"a"), (.025, b"b"), (.025, b"c"), (.025, b"d")])
         with self.assertRaises(TimeoutError):

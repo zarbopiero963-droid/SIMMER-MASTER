@@ -154,9 +154,32 @@ with patch.object(socket.socket, "connect", side_effect=AssertionError("network 
         with tempfile.TemporaryDirectory() as work:
             anyio.run(go, work)
 
-    def test_history_filters_stay_explicitly_rest_only(self):
-        sdk = self.adapter()
-        with patch.object(sdk._sdk_reads._upstream, "get_price_history", side_effect=AssertionError("filter loss")):
-            result = CatalogReads(sdk).history(market_id="m1", hours=48, interval=30)
+    def test_history_delegates_to_pinned_sdk_with_exact_rest_filters(self):
+        sdk, rest = self.adapter(), self.adapter(False)
+        params = dict(market_id="m1", hours=48, interval=30)
+        with patch.object(sdk._sdk_reads._upstream, "get_price_history",
+                          wraps=sdk._sdk_reads._upstream.get_price_history) as native:
+            result = CatalogReads(sdk).history(**params)
+        native.assert_called_once()
+        expected = [("/api/sdk/agents/me", {}), ("/api/sdk/markets/m1/history",
+                    {"hours": "48", "interval": "30"})]
+        self.assertEqual(self.calls, expected)
+        self.calls.clear()
+        self.assertEqual(CatalogReads(rest).history(**params), result)
+        self.assertEqual(self.calls, expected)
         self.assertTrue(result["points"])
-        self.assertEqual(self.calls[-1], ("/api/sdk/markets/m1/history", {"hours":"48", "interval":"30"}))
+        self.socket.assert_not_called()
+
+    def test_history_blocks_sdk_query_or_path_drift_without_fallback(self):
+        for uri, query in (("/api/sdk/markets/m1/history", {"hours": 48}),
+                           ("/api/sdk/markets/other/history", None)):
+            with self.subTest(uri=uri, query=query):
+                sdk = self.adapter()
+                self.calls.clear()
+                with patch.object(sdk._sdk_reads._upstream, "get_price_history",
+                        lambda obj, market_id: obj._request("GET", uri, params=query)):
+                    with self.assertRaises(ProviderError) as error:
+                        CatalogReads(sdk).history(market_id="m1", hours=48, interval=30)
+                self.assertEqual(error.exception.code, "BLOCKED_PROVIDER_CONTRACT")
+                self.assertEqual(self.calls, [("/api/sdk/agents/me", {})])
+        self.socket.assert_not_called()
