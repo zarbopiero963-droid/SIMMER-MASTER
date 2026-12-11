@@ -18,3 +18,5 @@ Questa coda non esegue nulla da sola. Le routine di sviluppo possono riprendere 
 | 4 | G24, parità ingressi | Verificare configurazione esplicita e CLI/STDIO/HTTP dove autorizzati; evitare nuovi gateway equivalenti. |
 
 **Checkpoint corrente:** matrice 24/24 disponibile; GET posizioni SIM delegata all’SDK nel profilo già opt-in; policy HTTPS di G22 valutata una sola volta su filtri già analizzati. Non certifica la scrittura SIM o la continuità H24. Nessun ordine, pausa invariata, LIVE OFF, piano Free, budget €0 e FUTODDS separato.
+
+**Prima ripresa programmata (slot 00:00 UTC):** G21 corregge la riconciliazione batch su fixture. Le quantità dopo fill sono confrontate alla precisione del wire con i limiti della singola gamba autorizzata, senza passare dalle unità a sei decimali o dal tetto del motore di ordini fixture. Mantiene separati ACK, assenze, rifiuti, parziali e fill; conserva scope, correlazione e rifiuto dei duplicati. Nessun trasporto batch. Prossimo G21: collegare il riscontro contabile ai singoli stati già persistiti, sempre su fixture; non promuovere gli ACK e non riprovare esiti ambigui.

@@ -143,6 +143,36 @@ class Orders(unittest.TestCase):
             with self.assertRaises(ProviderError):
                 reconcile_simulated(legs,rows)
 
+    def test_batch_reconciliation_has_wire_precision_and_uses_leg_bounds(self):
+        from decimal import Inexact, Rounded, localcontext
+
+        buy = "0.001234567890123456789"
+        sell = "700.123456789012345679"
+        partial = "700.123456789012345678"
+        trades = [dict(TRADES[0], amount=buy), dict(TRADES[1], shares=sell)]
+        legs = batch_plan(**dict(BATCH, trades=trades, dry_run=False))
+        bought = dict(venue="sim", market_id="market-a", side="yes", action="buy",
+                      state="observed_fill", receipt="receipt-buy", spent=buy,
+                      filled_shares="0.003345678901234567891")
+        sold = dict(venue="sim", market_id="market-b", side="no", action="sell",
+                    state="observed_partial", receipt="receipt-sell", filled_shares=partial)
+        with localcontext() as ctx:
+            ctx.prec = 3
+            ctx.traps[Inexact] = ctx.traps[Rounded] = True
+            self.assertEqual(list(reconcile_simulated(legs, [sold, bought]).values()),
+                             ["observed_fill", "observed_partial"])
+            self.assertEqual(reconcile_simulated(legs, [
+                dict(sold, filled_shares=sell, state="observed_fill")
+            ])[legs[1][0]], "observed_fill")
+            for row in (dict(bought, spent="0.001234567890123456790"),
+                        dict(sold, filled_shares="700.123456789012345680"),
+                        dict(sold, filled_shares=sell),
+                        dict(bought, filled_shares="1e-9"), dict(sold, filled_shares="0"),
+                        dict(sold, filled_shares=0.25), dict(sold, filled_shares="1"*101)):
+                with self.subTest(row=row), self.assertRaises(ProviderError) as err:
+                    reconcile_simulated(legs, [row])
+                self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
+
     def test_r08_batch_mixed_partial_rejected_and_missing(self):
         third = dict(market_id="market-c", action="buy", side="no", amount="1")
         legs = batch_plan(**dict(BATCH, dry_run=False, trades=[*TRADES, third]))

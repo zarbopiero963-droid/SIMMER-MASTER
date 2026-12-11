@@ -1,8 +1,9 @@
 """Exact SIM batch mapping and local preview/recovery. No HTTP dispatcher."""
 from decimal import Decimal
 
-from .orders import _KEY, fail, fingerprint, ident, preview_result, units
+from .orders import _KEY, fail, fingerprint, ident, preview_result
 from .sim_order import Order
+from .sim_preview import _positive_quantity
 from ..storage.journal import JournalDenied
 
 
@@ -55,6 +56,15 @@ def batch_wire(legs, *, dry_run):
     return b'{"venue":"sim","dry_run":' + tag + b',"atomic":false,"trades":[' + b','.join(rows) + b']}'
 
 
+def _exact_observed_quantity(value):
+    # Reuse the decimal grammar of the already-authorized order. Parsing and
+    # comparisons are exact and do not round in the caller's Decimal context.
+    try:
+        return Decimal(_positive_quantity(value))
+    except ValueError:
+        fail("BLOCKED_PROVIDER_CONTRACT")
+
+
 def reconcile_simulated(legs, rows):
     """Reconcile isolated fixture execution only; never infer fills from acknowledgements."""
     _checked_legs(legs, dry_run=False)
@@ -80,14 +90,14 @@ def reconcile_simulated(legs, rows):
             if receipt in seen:
                 fail("BLOCKED_PROVIDER_CONTRACT")
             seen.add(receipt)
-            shares = units(r.get("filled_shares"), upper=Decimal(999_999_999))
+            shares = _exact_observed_quantity(r.get("filled_shares"))
             if order.action == "buy":
-                observed = units(r.get("spent"))
+                observed = _exact_observed_quantity(r.get("spent"))
             else:
                 if "spent" in r:
                     fail("BLOCKED_PROVIDER_CONTRACT")
                 observed = shares
-            expected = units(order.quantity)
+            expected = Decimal(order.quantity)
             if observed > expected or (observed == expected) != (state == "observed_fill"):
                 fail("BLOCKED_PROVIDER_CONTRACT")
         elif any(r.get(k) is not None for k in ("receipt", "spent", "filled_shares")):
