@@ -1,7 +1,7 @@
 import unittest
 from dataclasses import replace
 from decimal import Decimal as D
-from simmer_master.execution.sim_movement import SimMovement, verify_movement
+from simmer_master.execution.sim_movement import SimMovement, verify_movement, verify_authorized_fill
 
 
 class SimMovementTests(unittest.TestCase):
@@ -27,3 +27,23 @@ class SimMovementTests(unittest.TestCase):
                         expected_market_id="m", expected_side="no", expected_action="sell",
                         balance_before=D("10"), balance_after=D("11.2"),
                         shares_before=D("3"), shares_after=D("1"), ledger_occurrences=1))
+
+
+    def test_authorized_fill(self):
+        buy = SimMovement("t", "a", "m", "yes", "buy", "sim", D("2.5"), D("-1.05"), D(".05"))
+        sell = replace(buy, action="sell", cash_delta=D("1.2"))
+        for movement, limit, full, expected in (
+            (buy, D("1.05"), True, True),
+            (buy, D("2"), False, True),
+            (buy, D("2"), True, False),
+            (buy, D("1.049999999999999999"), False, False),
+            (sell, D("2.5"), True, True),
+            (sell, D("3"), False, True),
+            (sell, D("2.49"), False, False),
+            (replace(buy, venue="polymarket"), D("2"), False, False),
+            (replace(buy, fee=D("2")), D("2"), False, False),
+            (buy, D("NaN"), False, False),
+        ):
+            with self.subTest(movement=movement, limit=limit, full=full):
+                self.assertEqual(verify_authorized_fill(movement,
+                    authorized_quantity=limit, require_full=full), expected)
