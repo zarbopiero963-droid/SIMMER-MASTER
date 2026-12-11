@@ -304,6 +304,14 @@ def _route_plan(path, query):
         match = re.fullmatch(r"/api/sdk/markets/([A-Za-z0-9_-]{1,128})", path)
         if match and match[1] not in {"check", "opportunities", "importable", "import", "order", "orders", "trade"}:
             return "get_market_by_id", {"market_id": match[1]}
+    if path == "/api/sdk/markets" and {"status", "limit", "venue", "offset"} <= query.keys() <= {
+        "status", "limit", "venue", "offset", "q", "tags", "sort", "tradeable_only",
+    } and query["venue"] == "sim" and query.get("tradeable_only") in (None, "false"):
+        kwargs = {key: value for key, value in query.items() if key not in {"offset", "tradeable_only"}}
+        kwargs["limit"] = int(kwargs["limit"])
+        if "tradeable_only" in query:
+            kwargs["tradeable_only"] = False
+        return "get_markets", kwargs
     history = re.fullmatch(r"/api/sdk/markets/([A-Za-z0-9_-]{1,128})/history", path)
     if history and query.keys() <= {"hours", "interval"}:
         return "get_price_history", {"market_id": history[1]}
@@ -353,7 +361,14 @@ class GuardedSdkRouteReads:
         # The pinned SDK owns the history method/path, but cannot express
         # hours/interval. The already-authorized sender keeps those exact REST
         # filters; the SDK itself must emit no query for this operation.
-        sdk_query = {} if method_name == "get_price_history" else query
+        if method_name == "get_price_history":
+            sdk_query = {}
+        elif method_name == "get_markets":
+            # Pagination is REST-only in this SDK. Preserve the authorized
+            # offset on the actual wire, not on the native SDK invocation.
+            sdk_query = {key: value for key, value in query.items() if key != "offset"}
+        else:
+            sdk_query = query
         attempted = False
         observed = None
 
@@ -380,9 +395,18 @@ class GuardedSdkRouteReads:
                 raise _status_error(response)
             decoded = _json_object(response)
             observed = response
+            if method_name == "get_markets" and type(decoded.get("markets")) is not list:
+                # The original response still reaches catalogue validation, so
+                # malformed lists retain the application's existing error code.
+                return {**decoded, "markets": []}
             return decoded
 
         receiver = SimpleNamespace(_request=request, _parse_market=self._upstream._parse_market)
+        if method_name == "get_markets":
+            # Hydrating real-venue SDK signing metadata is not part of this
+            # SIM catalogue read. Keep raw rows for the existing projection.
+            receiver._parse_market = lambda row: row
+            receiver._list_response = self._upstream._list_response
         try:
             getattr(self._upstream, method_name)(receiver, **kwargs)
         except (KeyError, TypeError, ArithmeticError, AttributeError):

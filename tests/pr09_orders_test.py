@@ -95,6 +95,31 @@ class Orders(unittest.TestCase):
         self.assertEqual(p["state"],"preview")
         self.assertEqual(len(reopened.open()["records"]),1)
 
+    def test_single_and_batch_wire_retain_exact_journal_bytes(self):
+        import hashlib
+
+        buy = "2.123456789012345678"
+        sell = "3.234567890123456789"
+        trades = [dict(TRADES[0], amount=buy), dict(TRADES[1], shares=sell)]
+        for dry_run in (True, False):
+            with self.subTest(dry_run=dry_run):
+                mode = "true" if dry_run else "false"
+                legs = batch_plan(**dict(BATCH, trades=trades, dry_run=dry_run))
+                expected = (
+                    f'{{"venue":"sim","dry_run":{mode},"atomic":false,"trades":['
+                    f'{{"market_id":"market-a","action":"buy","side":"yes","amount":{buy}}},'
+                    f'{{"market_id":"market-b","action":"sell","side":"no","shares":{sell}}}]}}'
+                )
+                self.assertEqual(batch_wire(legs, dry_run=dry_run), expected.encode("ascii"))
+                for (idempotency_key, order), field, qty in zip(legs, ("amount", "shares"), (buy, sell)):
+                    prefix = "sm-preview-" if dry_run else "sm-order-"
+                    key = prefix + hashlib.sha256(idempotency_key.encode("ascii")).hexdigest()
+                    expected_single = (
+                        f'{{"action":"{order.action}","dry_run":{mode},"idempotency_key":"{key}",'
+                        f'"market_id":"{order.market}","side":"{order.side}","venue":"sim","{field}":{qty}}}'
+                    )
+                    self.assertEqual(order.wire(), expected_single.encode("ascii"))
+
     def test_batch_numeric_exact_attribution_and_preview_idempotency(self):
         legs=batch_plan(**BATCH)
         wire=json.loads(batch_wire(legs,dry_run=True),parse_float=Decimal)

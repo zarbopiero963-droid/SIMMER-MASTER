@@ -75,14 +75,22 @@ class Order:
         prefix = "sm-preview-" if self.dry_run else "sm-order-"
         return prefix + hashlib.sha256(self.key.encode("ascii")).hexdigest()
 
-    def wire(self):
-        fields = {"market_id": self.market, "side": self.side, "action": self.action,
-                  "venue": "sim", "dry_run": self.dry_run, "idempotency_key": self.wire_key()}
+    def _render_wire(self, *, single):
+        # Both call sites already revalidate the Order before rendering.
+        # Keep key order stable: the original bytes bind journal intents.
+        if single:
+            fields = {"market_id": self.market, "side": self.side, "action": self.action,
+                      "venue": "sim", "dry_run": self.dry_run, "idempotency_key": self.wire_key()}
+        else:
+            fields = {"market_id": self.market, "action": self.action, "side": self.side}
         name = "amount" if self.action == "buy" else "shares"
         # Provider schema uses a JSON number. Render an exactly validated decimal
         # rather than rounding through float or passing an upstream string.
-        return (json.dumps(fields, sort_keys=True, separators=(",", ":"), ensure_ascii=True)[:-1]
+        return (json.dumps(fields, sort_keys=single, separators=(",", ":"), ensure_ascii=True)[:-1]
                 + ',"' + name + '":' + self.quantity + "}").encode("ascii")
+
+    def wire(self):
+        return self._render_wire(single=True)
 
 
 @dataclass(frozen=True)

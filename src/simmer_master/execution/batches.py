@@ -1,5 +1,4 @@
 """Exact SIM batch mapping and local preview/recovery. No HTTP dispatcher."""
-import json
 from decimal import Decimal
 
 from .orders import _KEY, fail, fingerprint, ident, preview_result, units
@@ -51,14 +50,9 @@ def _checked_legs(legs, *, dry_run):
 
 def batch_wire(legs, *, dry_run):
     _checked_legs(legs, dry_run=dry_run)
-    rows = []
-    for _, order in legs:
-        field = "amount" if order.action == "buy" else "shares"
-        row = json.dumps({"market_id": order.market, "action": order.action, "side": order.side},
-                         separators=(",", ":"))[:-1]
-        rows.append(row+',"'+field+'":'+order.quantity+'}')
-    tag = "true" if dry_run else "false"
-    return ('{"venue":"sim","dry_run":'+tag+',"atomic":false,"trades":['+','.join(rows)+']}').encode()
+    rows = [order._render_wire(single=False) for _, order in legs]
+    tag = b"true" if dry_run else b"false"
+    return b'{"venue":"sim","dry_run":' + tag + b',"atomic":false,"trades":[' + b','.join(rows) + b']}'
 
 
 def reconcile_simulated(legs, rows):

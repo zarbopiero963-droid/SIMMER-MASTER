@@ -154,6 +154,64 @@ with patch.object(socket.socket, "connect", side_effect=AssertionError("network 
         with tempfile.TemporaryDirectory() as work:
             anyio.run(go, work)
 
+    def test_explicit_sim_catalog_delegates_with_exact_rest_offset(self):
+        sdk, rest = self.adapter(), self.adapter(False)
+        params = dict(venue="sim", status="active", limit=3, offset=2, q="fixture",
+                      tradeable_only=False)
+        with patch.object(sdk._sdk_reads._upstream, "get_markets",
+                          wraps=sdk._sdk_reads._upstream.get_markets) as native:
+            result = CatalogReads(sdk).markets(**params)
+        native.assert_called_once()
+        expected = [("/api/sdk/agents/me", {}), ("/api/sdk/markets",
+                    {"venue": "sim", "status": "active", "limit": "3", "offset": "2",
+                     "q": "fixture", "tradeable_only": "false"})]
+        self.assertEqual(self.calls, expected)
+        self.calls.clear()
+        self.assertEqual(CatalogReads(rest).markets(**params), result)
+        self.assertEqual(self.calls, expected)
+        self.socket.assert_not_called()
+
+    def test_sim_catalog_keeps_existing_projection_for_optional_venue_metadata(self):
+        params = dict(venue="sim", status="active", limit=3)
+        market = self.payload["/api/sdk/markets"]["markets"][0]
+        self.payload["/api/sdk/markets"] = {"markets": [
+            dict(market, polymarket_protocol_version="v2")], "total": 1}
+        sdk = self.adapter()
+        with patch.object(sdk._sdk_reads._upstream, "_parse_market",
+                          side_effect=AssertionError("real-venue hydration")):
+            observed = CatalogReads(sdk).markets(**params)
+        self.assertEqual(observed, CatalogReads(self.adapter(False)).markets(**params))
+        self.assertNotIn("polymarket_protocol_version", observed["markets"][0])
+        self.payload["/api/sdk/markets"] = {"markets": None}
+        codes = []
+        for use_sdk in (True, False):
+            with self.assertRaises(ProviderError) as error:
+                CatalogReads(self.adapter(use_sdk)).markets(**params)
+            codes.append(error.exception.code)
+        self.assertEqual(codes[0], codes[1])
+        self.socket.assert_not_called()
+
+    def test_sim_catalog_keeps_implicit_status_and_unmapped_filters_on_rest(self):
+        sdk = self.adapter()
+        with patch.object(sdk._sdk_reads._upstream, "get_markets",
+                          side_effect=AssertionError("unexpected SDK call")):
+            CatalogReads(sdk).markets(venue="sim", limit=3)
+            CatalogReads(sdk).markets(venue="sim", limit=3, status="active", ids="m1")
+        self.assertEqual(self.calls[1][1], {"venue": "sim", "limit": "3", "offset": "0"})
+        self.assertEqual(self.calls[3][1]["ids"], "m1")
+        self.socket.assert_not_called()
+
+    def test_sim_catalog_denies_sdk_venue_drift_without_rest_fallback(self):
+        sdk = self.adapter()
+        with patch.object(sdk._sdk_reads._upstream, "get_markets",
+                          lambda obj, **kwargs: obj._request("GET", "/api/sdk/markets",
+                          params=dict(kwargs, venue="polymarket"))):
+            with self.assertRaises(ProviderError) as error:
+                CatalogReads(sdk).markets(venue="sim", limit=3, status="active")
+        self.assertEqual(error.exception.code, "BLOCKED_PROVIDER_CONTRACT")
+        self.assertEqual(self.calls, [("/api/sdk/agents/me", {})])
+        self.socket.assert_not_called()
+
     def test_history_delegates_to_pinned_sdk_with_exact_rest_filters(self):
         sdk, rest = self.adapter(), self.adapter(False)
         params = dict(market_id="m1", hours=48, interval=30)
