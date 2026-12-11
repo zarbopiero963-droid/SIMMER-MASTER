@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta
 from decimal import Decimal
 import hashlib
 import hmac
@@ -9,8 +10,12 @@ import json
 import re
 
 from .execution.sim_order import Order, ProviderSimPost, SimOrders, _require_lane
-from .portfolio import PortfolioReads, reject, safe_position_ref, verify_sim_projection_scope
+from .policy import validate_sim_trade_market
+from .portfolio import (PortfolioReads, reject, safe_position_ref, verify_no_populated_other_venue,
+                        verify_sim_projection_scope)
+from .rest_reads import SimmerRestReads
 from .sim_monetary_units import Amount, Denomination, Unit
+from .storage.journal import Journal
 
 _POS = re.compile(r"simpos_[a-f0-9]{64}")
 _RECEIPT = re.compile(r"[A-Za-z0-9_-]{1,128}")
@@ -229,3 +234,64 @@ def compare_sim_accounting(before, after, fill):
         expected = fill.gross + fill.fee_charged if buy else fill.gross - fill.fee_charged
         balance = observed == expected
     return SimAccountingCheck(position, balance)
+
+@dataclass(frozen=True)
+class ObservedSimAccounting:
+    intent_sha256: str
+    started_utc: datetime
+    balance_read_utc: datetime
+    position_read_utc: datetime
+    snapshot: SimAccountingSnapshot
+    fixture: bool
+
+
+def observe_sim_accounting(portfolio, *, intent, journal):
+    """Produce one private, non-atomic observation, without ordering or persistence.
+
+    The timestamps are local read boundaries, not provider cutoffs. The caller
+    still needs to bind observations on opposite sides of the actual attempt.
+    A provider omission is never interpreted as an explicit zero holding.
+    """
+    if (type(portfolio) is not PortfolioReads or type(portfolio.client) is not SimmerRestReads
+            or type(intent) is not Order or intent.dry_run is not False
+            or intent.side not in ("yes", "no") or intent.action not in ("buy", "sell")
+            or type(journal) is not Journal or intent.market is None):
+        raise ValueError("An explicit SIM accounting scope and intent are required")
+    validate_sim_trade_market(intent.market)
+    client = portfolio.client
+    pin = client._sim_pin
+    if type(pin) is not str or hashlib.sha256(
+            ("sim/local/v1:" + pin).encode("ascii")).hexdigest() != journal.scope:
+        raise ValueError("SIM accounting and journal scopes differ")
+    intent_sha = hashlib.sha256(intent.wire()).hexdigest()
+    position = safe_position_ref(pin, intent.market, intent.side)
+
+    def now(previous=None):
+        value = portfolio.clock()
+        if (type(value) is not datetime or value.utcoffset() != timedelta(0)
+                or (previous is not None and value < previous)):
+            raise ValueError("Invalid or decreasing UTC observation clock")
+        return value
+
+    began = now()
+    owner, raw = client._read_explicit_sim_projection("/api/sdk/portfolio", venue="sim")
+    if owner != pin or raw.get("agent_id", pin) != pin:
+        reject("SCOPE_DENIED")
+    summary = portfolio._decode_portfolio(raw)
+    if raw["sim"].get("agent_id", pin) != pin:
+        reject("SCOPE_DENIED")
+    balance = summary["sim"]["balance"]
+    balance_at = now(began)
+    owner, raw = client._read_explicit_sim_projection("/api/sdk/positions", venue="sim")
+    if owner != pin or raw.get("agent_id", pin) != pin:
+        reject("SCOPE_DENIED")
+    verify_sim_projection_scope(raw)
+    verify_no_populated_other_venue(raw)
+    rows = portfolio._decode_positions(pin, raw, require_owner=True, include_zero=True)
+    holding = next((shares for market, side, shares, _ in rows
+                    if (market, side) == (intent.market, intent.side)), None)
+    holding_at = now(balance_at)
+    snapshot = SimAccountingSnapshot(journal.scope, position,
+        None if balance is None else Amount.from_decimal(balance, Denomination(Unit.SIM)),
+        None if holding is None else Amount.from_decimal(holding, Denomination(Unit.OUTCOME_SHARES, position)))
+    return ObservedSimAccounting(intent_sha, began, balance_at, holding_at, snapshot, client.fixture_mode)

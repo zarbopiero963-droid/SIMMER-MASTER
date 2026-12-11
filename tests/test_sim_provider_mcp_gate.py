@@ -338,3 +338,63 @@ class ProviderAccountingArithmetic(unittest.TestCase):
                       replace(fill, quantity=Amount.from_decimal("2.5", Denomination(Unit.OUTCOME_SHARES, "other")))):
             with self.subTest(wrong=wrong), self.assertRaises(ValueError):
                 compare_sim_accounting(before, after, wrong)
+
+
+class ProviderAccountingObservation(unittest.TestCase):
+    def setUp(self):
+        from datetime import datetime, timedelta, timezone
+        from pr07_portfolio_runtime_test import Fixture, PIN
+        from simmer_master.execution.sim_order import Order
+
+        self.f = Fixture()
+        self.market = "210bc615-3469-492a-be72-234d2ea660db"
+        self.intent = Order(self.market, "no", "buy", "2.5", "fixture-key-0001", False)
+        self.root = Path(self.enterContext(TemporaryDirectory()))
+        self.journal = Journal(self.root, PIN, create=True)
+        self.now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        self.clock = iter(self.now + timedelta(seconds=i) for i in range(10))
+        self.f.portfolio.clock = lambda: next(self.clock)
+        self.pos = dict(market_id=self.market, venue="sim", shares_yes=4.5, shares_no=0, agent_id=PIN)
+        self.f.payloads["/api/sdk/positions"] = {"positions": [self.pos]}
+
+    def observe(self):
+        from simmer_master.settlement_sim import observe_sim_accounting
+        return observe_sim_accounting(self.f.portfolio, intent=self.intent, journal=self.journal)
+
+    def test_scoped_non_atomic_observation_is_redacted_and_preserves_explicit_zero(self):
+        import hashlib
+        r = self.observe()
+        self.assertTrue(r.fixture)
+        self.assertEqual(r.intent_sha256, hashlib.sha256(self.intent.wire()).hexdigest())
+        self.assertEqual(r.snapshot.holding.wire()["numerator"], "0")
+        self.assertEqual(r.snapshot.balance.wire()["unit"], "SIM")
+        self.assertLess(r.started_utc, r.balance_read_utc)
+        self.assertLess(r.balance_read_utc, r.position_read_utc)
+        self.assertEqual(self.f.calls, [("/api/sdk/agents/me", {}), ("/api/sdk/portfolio", {"venue": ["sim"]}),
+            ("/api/sdk/agents/me", {}), ("/api/sdk/positions", {"venue": ["sim"], "status": ["active"]})])
+
+    def test_no_position_or_balance_are_unknown(self):
+        self.f.payloads["/api/sdk/positions"] = {"positions": []}
+        self.f.payloads["/api/sdk/portfolio"] = {"sim": {}}
+        r = self.observe()
+        self.assertIsNone(r.snapshot.holding)
+        self.assertIsNone(r.snapshot.balance)
+
+    def test_mixed_or_unknown_owner_not_accepted(self):
+        for row in (dict(self.pos, agent_id="other"), dict(self.pos, agent_id=None),
+                    dict(self.pos, venue="polymarket")):
+            with self.subTest(row=row), self.assertRaises(ProviderError):
+                self.f.payloads["/api/sdk/positions"] = {"positions": [row]}
+                self.observe()
+
+    def test_other_scope_or_naive_clock_does_not_read_network(self):
+        from datetime import datetime
+        self.f.reads._sim_pin = "other"
+        with self.assertRaises(ValueError):
+            self.observe()
+        self.assertEqual(self.f.calls, [])
+        self.f.reads._sim_pin = self.pos["agent_id"]
+        self.f.portfolio.clock = lambda: datetime(2026, 1, 1)
+        with self.assertRaises(ValueError):
+            self.observe()
+        self.assertEqual(self.f.calls, [])

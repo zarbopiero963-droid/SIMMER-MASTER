@@ -136,6 +136,10 @@ class PortfolioReads:
     def portfolio(self, *, venue):
         self._venue(venue)
         _, raw = self.client._read_explicit_sim_projection("/api/sdk/portfolio", venue=venue)
+        return self._decode_portfolio(raw)
+
+    @staticmethod
+    def _decode_portfolio(raw):
         verify_sim_projection_scope(raw)
         verify_no_populated_other_venue(raw)
         bucket = raw.get("sim")
@@ -159,7 +163,7 @@ class PortfolioReads:
         return self._decode_positions(pin, raw, require_owner=require_owner)
 
     @staticmethod
-    def _decode_positions(pin, raw, *, require_owner=False):
+    def _decode_positions(pin, raw, *, require_owner=False, include_zero=False):
         entries = raw.get("positions")
         if type(entries) is not list or len(entries)>1000:
             reject("BLOCKED_PROVIDER_CONTRACT")
@@ -173,7 +177,7 @@ class PortfolioReads:
                 shares = decimal(row.get("shares_"+side), unsigned=True)
                 if shares is None:
                     reject("BLOCKED_PROVIDER_CONTRACT")
-                if Decimal(shares) == 0:
+                if Decimal(shares) == 0 and not include_zero:
                     continue
                 key = (market,side)
                 if key in used:
