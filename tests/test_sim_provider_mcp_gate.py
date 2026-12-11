@@ -280,3 +280,61 @@ class ProviderHistoryCorrelation(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.observe()
         self.assertEqual(self.f.calls, [])
+
+
+class ProviderAccountingArithmetic(unittest.TestCase):
+    def setUp(self):
+        from simmer_master.settlement_sim import SimAccountingSnapshot, SimExecutionAmounts
+        from simmer_master.sim_monetary_units import Amount, Denomination, Unit
+
+        self.scope = "a" * 64
+        self.position = "simpos_" + "b" * 64
+        self.sim = lambda x: Amount.from_decimal(x, Denomination(Unit.SIM))
+        self.shares = lambda x: Amount.from_decimal(x, Denomination(Unit.OUTCOME_SHARES, self.position))
+        self.snapshot = lambda balance, holding: SimAccountingSnapshot(self.scope, self.position,
+            None if balance is None else self.sim(balance), None if holding is None else self.shares(holding))
+        self.fill = lambda action, fee: SimExecutionAmounts(self.scope, self.position, action,
+            self.shares("2.5"), self.sim("1.234567890123456789"), None if fee is None else self.sim(fee))
+
+    def test_exact_buy_under_reduced_decimal_precision(self):
+        from decimal import localcontext
+        from simmer_master.settlement_sim import SimAccountingCheck, compare_sim_accounting
+
+        with localcontext() as ctx:
+            ctx.prec = 3
+            actual = compare_sim_accounting(self.snapshot("10000", "0"),
+                self.snapshot("9988.765432109876543211", "2.5"), self.fill("buy", "10"))
+        self.assertEqual(actual, SimAccountingCheck(True, True))
+
+    def test_partial_sell_and_subsequent_zero_holding(self):
+        from simmer_master.settlement_sim import SimAccountingCheck, compare_sim_accounting
+
+        fill = self.fill("sell", "0.234567890123456789")
+        self.assertEqual(compare_sim_accounting(self.snapshot("10000", "5"), self.snapshot("10001", "2.5"), fill),
+                         SimAccountingCheck(True, True))
+        self.assertEqual(compare_sim_accounting(self.snapshot("10001", "2.5"), self.snapshot("10002", "0"), fill),
+                         SimAccountingCheck(True, True))
+
+    def test_unknown_fee_and_missing_position_are_not_zero(self):
+        from simmer_master.settlement_sim import SimAccountingCheck, compare_sim_accounting
+
+        self.assertEqual(compare_sim_accounting(self.snapshot("10", "2.5"),
+            self.snapshot("11.234567890123456789", None), self.fill("sell", None)),
+            SimAccountingCheck(None, None))
+        self.assertEqual(compare_sim_accounting(self.snapshot("10", "2.5"),
+            self.snapshot("11.234567890123456789", "0"), self.fill("sell", "0")),
+            SimAccountingCheck(True, True))
+
+    def test_mismatch_and_cross_denomination_do_not_pass(self):
+        from dataclasses import replace
+        from simmer_master.settlement_sim import SimAccountingCheck, compare_sim_accounting
+        from simmer_master.sim_monetary_units import Amount, Denomination, Unit
+
+        before, after = self.snapshot("10", "2.5"), self.snapshot("11.1", "0.1")
+        fill = self.fill("sell", "0")
+        self.assertEqual(compare_sim_accounting(before, after, fill), SimAccountingCheck(False, False))
+        for wrong in (replace(fill, scope_sha256="b" * 64),
+                      replace(fill, gross=Amount.from_decimal("1", Denomination(Unit.PUSD))),
+                      replace(fill, quantity=Amount.from_decimal("2.5", Denomination(Unit.OUTCOME_SHARES, "other")))):
+            with self.subTest(wrong=wrong), self.assertRaises(ValueError):
+                compare_sim_accounting(before, after, wrong)

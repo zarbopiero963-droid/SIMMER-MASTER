@@ -10,6 +10,7 @@ import re
 
 from .execution.sim_order import Order, ProviderSimPost, SimOrders, _require_lane
 from .portfolio import PortfolioReads, reject, safe_position_ref, verify_sim_projection_scope
+from .sim_monetary_units import Amount, Denomination, Unit
 
 _POS = re.compile(r"simpos_[a-f0-9]{64}")
 _RECEIPT = re.compile(r"[A-Za-z0-9_-]{1,128}")
@@ -159,3 +160,72 @@ def reconcile_settlement(observation, *, expected_scope, observed_receipts):
             amount(observation.balance_after)-amount(observation.balance_before)!=credit):
         reject("BLOCKED_PROVIDER_CONTRACT")
     return hashlib.sha256(repr(observation).encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class SimAccountingSnapshot:
+    """Private normalized input from an observer; not an attestation itself."""
+
+    scope_sha256: str
+    position_ref: str
+    balance: Amount | None
+    holding: Amount | None
+
+
+@dataclass(frozen=True)
+class SimExecutionAmounts:
+    """Amounts from the separately correlated trade, not estimates or inferred fees."""
+
+    scope_sha256: str
+    position_ref: str
+    action: str
+    quantity: Amount | None
+    gross: Amount | None
+    fee_charged: Amount | None
+
+
+@dataclass(frozen=True)
+class SimAccountingCheck:
+    position_matches: bool | None
+    balance_matches: bool | None
+
+
+def compare_sim_accounting(before, after, fill):
+    """Check arithmetic only, not source authenticity, chronology, or causality.
+
+    A missing balance, holding, gross, or charged fee stays unknown, including
+    missing position rows filtered as dust. No entry cost basis means no P&L
+    claim. This check issues no receipt and has no access to the order journal.
+    """
+    if (type(before) is not SimAccountingSnapshot or type(after) is not SimAccountingSnapshot
+            or type(fill) is not SimExecutionAmounts or fill.action not in ("buy", "sell")):
+        raise ValueError("Invalid SIM accounting inputs")
+    if (type(fill.scope_sha256) is not str or not re.fullmatch(r"[a-f0-9]{64}", fill.scope_sha256)
+            or type(fill.position_ref) is not str or not _POS.fullmatch(fill.position_ref)
+            or any((x.scope_sha256, x.position_ref) != (fill.scope_sha256, fill.position_ref)
+                   for x in (before, after))):
+        raise ValueError("SIM accounting observations have different scopes")
+
+    capital = Denomination(Unit.SIM)
+    instrument = Denomination(Unit.OUTCOME_SHARES, fill.position_ref)
+
+    def verify(expected, *amounts):
+        if any(x is not None and (type(x) is not Amount or x.denomination != expected or x.value < 0)
+               for x in amounts):
+            raise ValueError("Invalid SIM account amount or denomination")
+
+    verify(capital, before.balance, after.balance, fill.gross, fill.fee_charged)
+    verify(instrument, before.holding, after.holding, fill.quantity)
+    if fill.quantity is not None and fill.quantity.value <= 0:
+        raise ValueError("A correlated trade must have a positive quantity")
+
+    position = balance = None
+    buy = fill.action == "buy"
+    if all(x is not None for x in (before.holding, after.holding, fill.quantity)):
+        observed = after.holding - before.holding if buy else before.holding - after.holding
+        position = observed == fill.quantity
+    if all(x is not None for x in (before.balance, after.balance, fill.gross, fill.fee_charged)):
+        observed = before.balance - after.balance if buy else after.balance - before.balance
+        expected = fill.gross + fill.fee_charged if buy else fill.gross - fill.fee_charged
+        balance = observed == expected
+    return SimAccountingCheck(position, balance)
