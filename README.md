@@ -59,3 +59,5 @@ HARD REAL: **9/24**, limitati agli ambienti e agli SHA indicati nel [registro no
 **Integrazione e rilascio sono distinti.** Si integra una sola PR operativa delimitata alla volta dopo CI e revisione indipendente sullo SHA esatto. Il DEMO autentico rimane obbligatorio per il rilascio, non per ogni merge di sviluppo. Le verifiche non conflittuali procedono in parallelo e sono registrate nella [MASTER CONTROL #88](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88).
 
 La riconciliazione aritmetica SIM confronta il budget BUY con il totale addebitato, commissione inclusa, e richiede un riscontro univoco nel registro. Il [manuale di qualifica](docs/SIM_AUTHENTIC_QUALIFICATION.md) descrive le evidenze necessarie per un verdetto sul provider.
+
+I grant SIM consentono limiti cumulativi distinti per spesa BUY e quote SELL. Con contabilità attiva, STDIO confronta anche la posizione con lo storico dopo la ricevuta. La corrispondenza delle quote lascia aperta la verifica di saldo e commissioni.

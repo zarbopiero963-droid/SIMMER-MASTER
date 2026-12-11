@@ -159,3 +159,57 @@ class StrategyAuthorizationTests(unittest.TestCase):
             self.assertEqual(journal.operation_status(operation)["status"], "AMBIGUOUS")
             self.assert_denied(self.orders(grant, journal=journal), **BASE)
         self.assertEqual(len(self.calls), 1)
+
+    def test_exact_cumulative_limits_and_denominations_survive_restart(self):
+        grant = self.issue(total_buy_sim="0.3", total_sell_shares="0.7")
+        for index, amount in enumerate(("0.1", "0.2"), start=10):
+            orders = self.orders(grant, journal=Journal(self.root, AGENT))
+            orders.call(**(BASE | dict(amount=amount, idempotency_key=f"fixture-strategy-order-{index}")))
+        self.assert_denied(self.orders(grant), **(BASE | dict(
+            amount="0.00000000000000000001", idempotency_key="fixture-strategy-order-12")))
+        sell = {key: value for key, value in BASE.items() if key != "amount"}
+        sell.update(action="sell", shares="0.7", idempotency_key="fixture-strategy-order-13")
+        self.orders(grant).call(**sell)
+        self.assert_denied(self.orders(grant), **(sell | dict(
+            shares="0.1", idempotency_key="fixture-strategy-order-14")))
+        reopened = Journal(self.root, AGENT)
+        policy = reopened.sim_strategy_grant_status(grant)
+        self.assertEqual((policy["total_buy_sim"], policy["total_sell_shares"]), ("0.3", "0.7"))
+        self.assertEqual([call["action"] for call in self.calls], ["buy", "buy", "sell"])
+
+    def test_distinct_concurrent_intents_compete_for_single_budget(self):
+        grant = self.issue(total_buy_sim="0.3")
+        ready = Barrier(2)
+
+        def attempt(index):
+            orders = self.orders(grant, journal=Journal(self.root, AGENT), timeout=True)
+            args = BASE | dict(amount="0.2", idempotency_key=f"fixture-strategy-order-{index}")
+            try:
+                orders._call(args, before_claim=lambda *_: ready.wait(timeout=5))
+            except ProviderError as error:
+                return error.code
+            self.fail("Fixture order or denied claim unexpectedly returned success")
+
+        with ThreadPoolExecutor(2) as pool:
+            codes = list(pool.map(attempt, range(20, 22)))
+        self.assertCountEqual(codes, ["BLOCKED_AUTHORIZATION", "AMBIGUOUS_COMMIT"])
+        self.assertEqual(len(self.calls), 1)
+        self.assert_denied(self.orders(grant), **(BASE | dict(
+            amount="0.11", idempotency_key="fixture-strategy-order-22")))
+        self.assertEqual(len(self.calls), 1)
+
+    def test_legacy_grant_and_new_budget_grant_coexist(self):
+        legacy = self.issue()
+        self.assertIsNone(self.journal.sim_strategy_grant_status(legacy)["total_buy_sim"])
+        with self.assertRaises(JournalDenied):
+            self.issue(total_sell_shares="1", max_sell_shares=None)
+        with self.assertRaises(JournalDenied):
+            self.issue(total_buy_sim="0")
+        budgeted = self.issue(total_buy_sim="1")
+        reopened = Journal(self.root, AGENT)
+        self.assertEqual(reopened.sim_strategy_grant_status(budgeted)["total_buy_sim"], "1")
+        self.assertIsNone(reopened.sim_strategy_grant_status(legacy)["total_sell_shares"])
+        orders = self.orders(legacy, journal=reopened)
+        for index in range(30, 32):
+            orders.call(**(BASE | dict(idempotency_key=f"fixture-strategy-order-{index}")))
+        self.assertEqual(len(self.calls), 2)

@@ -393,11 +393,17 @@ class EvidenceStore:
                                          before, after, since, until)
 
     def compare_indexed_sim_trade_observations(self, *, operation, intent, journal, portfolio,
-                                               fixture, since, until):
+                                               fixture, since=None, until=None):
         """Reopen the private index first, then compare with one scoped history page."""
         pin = self._sim_history_lane_pin(portfolio, fixture)
         before, after = self.reopen_indexed_sim_accounting(operation=operation, intent=intent,
             journal=journal, pin=pin, fixture=fixture)
+        if since is None and until is None:
+            from datetime import timedelta, timezone
+            def utc_second(value):
+                return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            since = utc_second(before.started_utc)
+            until = utc_second(after.position_read_utc + timedelta(seconds=1))
         return self._compare_sim_history(operation, intent, journal, portfolio, fixture,
                                          before, after, since, until)
 
@@ -808,6 +814,19 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                                 # evidence must not turn a pending write into a retry signal.
                                 result["warnings"] = ["No independently reconciled fill is asserted; "
                                                       "post-attempt accounting evidence is unavailable."]
+                            else:
+                                def compare_history():
+                                    return evidence.compare_indexed_sim_trade_observations(
+                                        operation=operation, intent=intent, journal=journal,
+                                        portfolio=portfolio, fixture=False)
+                                try:
+                                    comparison = await anyio.to_thread.run_sync(compare_history)
+                                    reason = comparison["position_comparison_status"]
+                                    if reason == "compared":
+                                        reason = "matched" if comparison["position_matches"] else "mismatch"
+                                    result["warnings"].append("SIM ledger position: " + reason)
+                                except Exception:
+                                    result["warnings"].append("SIM ledger comparison unavailable or inconsistent.")
             except AmbiguousOrder as exc:
                 result = error("AMBIGUOUS_COMMIT")
                 if type(exc.operation_id) is str and OP.fullmatch(exc.operation_id):

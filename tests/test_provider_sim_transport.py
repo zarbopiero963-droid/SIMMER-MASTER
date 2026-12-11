@@ -42,13 +42,40 @@ class TestProviderSimTransport(unittest.TestCase):
         for settings, identity, reason in (
             (base_settings | {"trading_paused": True}, base_identity, "trading pause"),
             (base_settings | {"sdk_real_trading_enabled": True}, base_identity, "SDK real-trading setting"),
-            (base_settings, base_identity | {"real_trading_enabled": True}, "agent real-trading flag"),
+            (base_settings, base_identity | {"real_trading_enabled": 1}, "agent real-trading flag"),
             (base_settings, base_identity | {"agent_id": "other"}, "identity does not match"),
         ):
             self.settings.return_value = (settings, identity)
             with self.subTest(reason=reason), self.assertRaisesRegex(ProviderError, reason) as err:
                 ProviderSimPost().require_lane("agent-a", "fixture-bearer")
             self.assertEqual(err.exception.phase, "local_preflight")
+
+    def test_agent_eligibility_cannot_select_live_or_override_sdk_or_pause(self):
+        for sdk in (False, True, None, 0):
+            for paused in (False, True, None, 0):
+                for eligible in (False, True, None, 1):
+                    self.settings.return_value = (
+                        {"trading_paused": paused, "sdk_real_trading_enabled": sdk},
+                        {"agent_id": "agent-a", "real_trading_enabled": eligible},
+                    )
+                    requests = []
+                    def receive(request):
+                        requests.append(request)
+                        return httpx.Response(200, json={})
+
+                    with self.subTest(sdk=sdk, paused=paused, eligible=eligible), patch(
+                        "httpx.AsyncHTTPTransport", return_value=httpx.MockTransport(receive)
+                    ):
+                        provider = ProviderSimPost()
+                        if sdk is False and paused is False and type(eligible) is bool:
+                            provider.send(order(), "fixture-bearer", pin="agent-a")
+                            self.assertEqual(len(requests), 1)
+                            self.assertEqual(json.loads(requests[0].content)["venue"], "sim")
+                            self.assertEqual(str(requests[0].url), "https://api.simmer.markets/api/sdk/trade")
+                        else:
+                            with self.assertRaises(ProviderError):
+                                provider.send(order(), "fixture-bearer", pin="agent-a")
+                            self.assertFalse(requests)
 
     def test_preflight_dispatches_only_one_get_when_paused(self):
         seen = []

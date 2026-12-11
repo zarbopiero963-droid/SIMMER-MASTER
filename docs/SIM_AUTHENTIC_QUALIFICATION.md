@@ -84,3 +84,9 @@ journal e non conclude saldo, commissioni o esecuzione.
 Il controllo aritmetico del lifecycle riceve dall’osservatore il numero di occorrenze della transazione nel registro completo per l’intervallo. Respinge conteggi mancanti o diversi da uno. In BUY il valore confrontato con la richiesta è l’addebito totale, lordo più commissione, mentre in SELL il valore è il numero di quote. Lo stato di riempimento totale richiede anche lo stato `filled` proveniente dall’osservazione. Questo percorso qualifica solo input normalizzati e resta in sola lettura.
 
 Il cashout verifica saldi, quote e commissioni esatte anche con un contesto Decimal ridotto. La costruzione dell’adattatore verifica l’abbinamento locale del trasporto e delle credenziali. Il preflight provider avviene prima di leggere la posizione e di nuovo ai confini dell’intento e dell’invio.
+
+## Limiti cumulativi e confronto dopo la ricevuta
+
+Alla creazione con `issue_sim_strategy_grant` impostare facoltativamente `total_buy_sim` in valuta virtuale e `total_sell_shares` in quote. Restano necessari i rispettivi massimali per ordine. Il journal somma esattamente le richieste acquisite, anche dopo timeout o riavvio. La revoca impedisce nuovi tentativi. I grant precedenti conservano i limiti originari.
+
+Con `--sim-provider-accounting`, dopo il salvataggio della coppia di osservazioni, STDIO rilegge l’indice e consulta una pagina dello storico SIM filtrata per agente, mercato e intervallo UTC. In `warnings`, `matched` indica una variazione di quote coerente e `mismatch` una discordanza. Una pagina incompleta, operazioni concorrenti o dati indisponibili impediscono di concludere il confronto. Conservare il journal e le ricevute per il riesame senza ripetere il POST. Lo stato rimane `pending` perché la pagina non certifica l’addebito netto o il ricavo, la commissione e il P&L.

@@ -218,8 +218,9 @@ def _verify_provider_sim_scope(pin, key):
     # Separate provider facts from the application's conservative no-LIVE policy.
     if settings.get("sdk_real_trading_enabled") is not False:
         _preflight_denied("Cannot establish no-LIVE: the provider SDK real-trading setting is not explicitly off.")
-    if identity.get("real_trading_enabled") is not False:
-        _preflight_denied("Cannot establish no-LIVE: the provider agent real-trading flag is not explicitly off.")
+    # Agent eligibility for a real venue does not select the literal SIM route.
+    if type(identity.get("real_trading_enabled")) is not bool:
+        _preflight_denied("Invalid provider agent real-trading flag.")
     actual = identity.get("agent_id")
     if (type(actual) is not str or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", actual)
             or not hmac.compare_digest(actual, pin)):

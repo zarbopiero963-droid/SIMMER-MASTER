@@ -7,6 +7,7 @@ import sqlite3
 import stat
 from contextlib import contextmanager
 from decimal import Decimal
+from fractions import Fraction
 from importlib.resources import files
 from pathlib import Path
 from time import time_ns
@@ -246,14 +247,16 @@ class Journal:
                 grant = self._strategy_grant(conn, strategy_grant)
                 now = time_ns() // 1_000_000_000
                 self._require_active_strategy_grant(grant, binding[1], binding[2], now=now)
+                self._require_strategy_budget(conn, grant, binding[1], binding[2])
                 conn.execute("UPDATE sim_strategy_attempts SET claimed_at=? WHERE operation=?", (now, op))
             conn.execute("INSERT INTO operation_events VALUES(?,1,'AMBIGUOUS',?)",
                          (op, attempt_hash))
         return True
 
     def issue_sim_strategy_grant(self, *, agent, strategy, market, side, max_buy_sim=None,
-                                 max_sell_shares=None, starts_at, expires_at):
-        """Create a private, immutable SIM grant. Only a trusted operator may call this."""
+                                 max_sell_shares=None, starts_at, expires_at,
+                                 total_buy_sim=None, total_sell_shares=None):
+        """Create a private SIM grant with optional cumulative limits on claimed attempts."""
         from ..execution.sim_preview import _positive_quantity
 
         if journal_scope(agent) != self.scope:
@@ -267,9 +270,14 @@ class Journal:
             raise JournalDenied("Invalid UTC strategy grant window")
         if max_buy_sim is None and max_sell_shares is None:
             raise JournalDenied("Strategy grant must permit a SIM action")
+        if (total_buy_sim is not None and max_buy_sim is None
+                or total_sell_shares is not None and max_sell_shares is None):
+            raise JournalDenied("A cumulative SIM budget requires its action to be authorized")
         try:
-            buy = None if max_buy_sim is None else _positive_quantity(max_buy_sim)
-            sell = None if max_sell_shares is None else _positive_quantity(max_sell_shares)
+            buy, sell, buy_budget, sell_budget = (
+                None if value is None else _positive_quantity(value)
+                for value in (max_buy_sim, max_sell_shares, total_buy_sim, total_sell_shares)
+            )
         except ValueError:
             raise JournalDenied("Invalid SIM strategy quantity limit") from None
         grant = "grant_" + uuid4().hex
@@ -299,6 +307,20 @@ class Journal:
             conn.execute("""
                 INSERT INTO sim_strategy_grants VALUES(?,?,?,?,?,?,?,?,?,NULL)
             """, (grant, self.scope, strategy, market, side, buy, sell, starts_at, expires_at))
+            if buy_budget is not None or sell_budget is not None:
+                conn.execute("""
+                    CREATE TABLE IF NOT EXISTS sim_strategy_budgets (
+                        grant_id TEXT PRIMARY KEY NOT NULL REFERENCES sim_strategy_grants(grant_id),
+                        total_buy_sim TEXT, total_sell_shares TEXT,
+                        CHECK(total_buy_sim IS NOT NULL OR total_sell_shares IS NOT NULL)
+                    )
+                """)
+                conn.execute("""
+                    CREATE INDEX IF NOT EXISTS sim_strategy_claimed_action
+                        ON sim_strategy_attempts (grant_id, action) WHERE claimed_at IS NOT NULL
+                """)
+                conn.execute("INSERT INTO sim_strategy_budgets VALUES(?,?,?)",
+                             (grant, buy_budget, sell_budget))
         return grant
 
     def _strategy_grant(self, conn, grant_id):
@@ -312,8 +334,16 @@ class Journal:
         """, (grant_id, self.scope)).fetchone()
         if row is None:
             return None
+        limits = None
+        if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sim_strategy_budgets'"
+        ).fetchone() is not None:
+            limits = conn.execute("""
+                SELECT total_buy_sim, total_sell_shares FROM sim_strategy_budgets WHERE grant_id=?
+            """, (grant_id,)).fetchone()
         return dict(zip(("grant_id", "strategy", "market", "side", "max_buy_sim", "max_sell_shares",
-                         "starts_at", "expires_at", "revoked_at"), row))
+                         "starts_at", "expires_at", "revoked_at", "total_buy_sim", "total_sell_shares"),
+                        (*row, *(limits or (None, None)))))
 
     @staticmethod
     def _require_active_strategy_grant(grant, action, quantity, *, now):
@@ -323,6 +353,23 @@ class Journal:
         limit = grant["max_buy_sim"] if action == "buy" else grant["max_sell_shares"]
         if limit is None or Decimal(quantity) > Decimal(limit):
             raise StrategyAuthorizationDenied("SIM strategy quantity exceeds its authorized limit")
+
+    @staticmethod
+    def _require_strategy_budget(conn, grant, action, quantity):
+        limit = grant["total_buy_sim"] if action == "buy" else grant["total_sell_shares"]
+        if limit is None:
+            return
+        remaining = Fraction(limit) - Fraction(quantity)
+        claims = conn.execute("""
+            SELECT quantity FROM sim_strategy_attempts
+             WHERE grant_id=? AND action=? AND claimed_at IS NOT NULL
+        """, (grant["grant_id"], action))
+        for (prior,) in claims:
+            remaining -= Fraction(prior)
+            if remaining < 0:
+                break
+        if remaining < 0:
+            raise StrategyAuthorizationDenied("SIM strategy cumulative budget would be exceeded")
 
     @staticmethod
     def _strategy_binding(conn, op):

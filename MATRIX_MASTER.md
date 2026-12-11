@@ -26,3 +26,5 @@ Aggiunta execution_class_v31 a ogni riga. I ruoli READ_ONLY, SIM_WRITE_AUTH_GATE
 | PR-22, PR-23 | Test di riapertura, tentativi ambigui e journal locale. | Avvio e failover su VPS autorizzato, continuità H24 e portabilità per client di destinazione. |
 
 Il [registro dei 24 gate](evidence/provider-coverage-20261209/HARD_REAL_24_QUALIFICATION.csv) resta la fonte per gli esiti autentici. I test software R33 non promuovono nuovi gate.
+
+P02, P06 e P07 — verifica offline con matrice dei flag, budget concorrenti e confronto STDIO di variazioni BUY coerenti e SELL discordanti. Nessun nuovo gate HARD REAL.

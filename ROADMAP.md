@@ -61,3 +61,5 @@
 - **Trading Paused:** true
 
 Per PR-09 e PR-10, la tranche R33 verifica offline il limite BUY comprensivo di commissioni e rifiuta i conteggi di registro mancanti o duplicati. Rimane aperto il collegamento della verifica al riscontro contabile autentico.
+
+PR #90 in corso. Il controllo automatico delle quote dopo il POST richiede ancora una prova autentica con registro completo, commissioni osservate e P&L verificabile.

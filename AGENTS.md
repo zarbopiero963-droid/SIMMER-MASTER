@@ -21,3 +21,5 @@ Una sola PR operativa delimitata alla volta, con CI e revisione indipendente sul
 Per la riconciliazione aritmetica BUY, confrontare con il budget autorizzato l’addebito netto comprensivo della commissione effettiva. Accettare il conteggio della transazione solo da un registro verificato e completo per l’intervallo richiesto.
 
 Un grant di strategia SIM proviene dall’operatore e dal journal privato. Verificare finestra, revoca e perimetro al consumo atomico del tentativo. La corrispondenza del grant non modifica gli entitlement Simmer o la pausa.
+
+Conservare il consumo cumulativo al claim anche dopo timeout. Non reinviare un ordine in base al solo esito del confronto automatico con lo storico.

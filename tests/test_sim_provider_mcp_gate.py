@@ -360,7 +360,16 @@ def proj(self,path,venue):
     return pin, ({"sim":{"balance":10 if not after else Decimal("8.75")}} if path.endswith("portfolio")
                  else {"positions":[{"venue":"sim","market_id":intent.market,"agent_id":pin,
                                      "shares_yes":pos,"shares_no":0}]})
+def history(self, **filters):
+    assert self is r and filters["venue"]=="sim" and filters["market_id"]==intent.market
+    note("history")
+    return pin, {"trades":[dict(venue="sim",agent_id=pin,trade_id="mocked-trade",
+        market_id=intent.market,side="yes",action=intent.action,shares=2 if case=="buy" else Decimal("1.25"),
+        cost=Decimal("1.25"),created_at=stamp)],"total_count":1}
 def ack(req):
+    global stamp
+    from datetime import datetime, timezone
+    stamp=datetime.now(timezone.utc).isoformat().replace("+00:00","Z")
     assert req.method=="POST"
     wire=json.loads(req.content)
     assert wire["venue"]=="sim" and wire["action"]==intent.action
@@ -374,6 +383,7 @@ def ack(req):
        "market_id":intent.market,"dry_run":False,"trade_id":"mocked-trade","new_price":0.6,
        "fill_status":"filled",**qty})
 with patch("simmer_master.execution.sim_order._verify_provider_sim_scope") as preflight, \\
+     patch.object(SimmerRestReads,"_read_explicit_sim_trades",history), \\
      patch.object(SimmerRestReads,"_read_explicit_sim_projection",proj), \\
      patch("httpx.AsyncHTTPTransport",return_value=httpx.MockTransport(ack)):
     closing=SimClose(portfolio,o) if case=="sell" else None
@@ -424,6 +434,10 @@ with patch("simmer_master.execution.sim_order._verify_provider_sim_scope") as pr
                                     self.assertEqual(first.structuredContent["status"], "pending")
                                     self.assertIn("evidence_ref", first.structuredContent)
                                     self.assertNotIn("mocked-trade", first.model_dump_json())
+                                    if case in ("buy", "sell"):
+                                        expected_status = "matched" if buy else "mismatch"
+                                        self.assertIn("SIM ledger position: " + expected_status,
+                                                      first.structuredContent["warnings"])
                                 if grant_id and buy:
                                     self.assertTrue(journal.revoke_sim_strategy_grant(grant_id))
                                     second = await client.call_tool(
@@ -441,7 +455,7 @@ with patch("simmer_master.execution.sim_order._verify_provider_sim_scope") as pr
                     "timeout": ["before:portfolio", "before:positions", "post"],
                     "after": ["before:portfolio", "before:positions", "post", "after:portfolio"],
                 }.get(case, (["before:positions"] if case=="sell" else []) +
-                    ["before:portfolio", "before:positions", "post", "after:portfolio", "after:positions"])
+                    ["before:portfolio", "before:positions", "post", "after:portfolio", "after:positions", "history"])
                 self.assertEqual(observed, expected)
                 self.assertEqual(len(list(directory.glob("sim-ack-*.json"))), int(case in ("buy", "sell", "after")))
                 self.assertEqual(len(list(directory.glob("*-after-provider.json"))), int(case in ("buy", "sell")))

@@ -75,7 +75,7 @@ Prima di una scrittura SIM, il trasporto legge in sola lettura `GET /api/sdk/use
 
 ### Flag LIVE e metadati wallet
 
-La [venue SIM](https://docs.simmer.markets/venues) non richiede un wallet reale. Il trasporto controlla separatamente `sdk_real_trading_enabled` ([impostazioni SDK](https://docs.simmer.markets/api-reference/get-settings)) e `real_trading_enabled` ([identità agente](https://docs.simmer.markets/api-reference/get-agent-me)): richiedere entrambi `false` è la politica prudenziale no-LIVE del gateway, non un prerequisito SIM documentato. Non è documentata una precedenza tra i due flag per il SIM. Il preflight SIM usa i flag e l'identità. I metadati wallet, incluso Hyperliquid che ha un catalogo in sola lettura, sono estranei all'autorizzazione SIM. Nel client SDK 0.27.3 il percorso di verifica e firma del wallet è condizionato alla venue reale.
+La [venue SIM](https://docs.simmer.markets/venues) non richiede un wallet reale. Il trasporto controlla separatamente `sdk_real_trading_enabled` ([impostazioni SDK](https://docs.simmer.markets/api-reference/get-settings)) e `real_trading_enabled` ([identità agente](https://docs.simmer.markets/api-reference/get-agent-me)): il profilo locale richiede il primo a `false`. Il secondo deve essere booleano. Entrambi i valori sono compatibili con il percorso REST a venue fissa SIM. La guida delle venue cita il flag agente per Kalshi e indica come requisito SIM la chiave API. Non è documentata una precedenza tra i due flag per il SIM. Il preflight SIM usa i flag e l'identità. I metadati wallet, incluso Hyperliquid che ha un catalogo in sola lettura, sono estranei all'autorizzazione SIM. Nel client SDK 0.27.3 il percorso di verifica e firma del wallet è condizionato alla venue reale.
 
 ### Precisione del REST SIM
 
@@ -111,4 +111,4 @@ consumato dopo un riavvio.
 Il grant è circoscritto alla singola operazione. Un budget aggregato, uno
 scheduler sul provider e una politica per dutching o trigger di rischio
 richiedono integrazione separata. Il preflight continua a richiedere identità,
-pausa disattivata ed entrambi i flag LIVE disattivati.
+pausa disattivata, SDK LIVE disattivato e flag agente booleano.

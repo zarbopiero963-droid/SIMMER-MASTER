@@ -377,3 +377,5 @@ precedente di 8–12 PR non è un vincolo. Baseline V3.1 conservata.
 ## PR #90 · Stato della tranche R33
 
 Le schede 04, 09, 10, 19, 21 e 22 ricevono il grant persistente STDIO, i controlli aritmetici sui movimenti e il recupero del contesto dell’intento per la ricevuta. I risultati offline sono registrati nella PR #90. Restano aperti il collaudo autentico, la parità fra superfici e la qualifica dei client e dell’automazione H24.
+
+Per le schede 09 e 10 il journal applica i budget cumulativi e STDIO consulta lo storico SIM dopo la cattura contabile. Resta da qualificare la semantica dei movimenti monetari sul provider.
