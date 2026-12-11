@@ -399,6 +399,16 @@ class Journal:
             (self.scope, operation, receipt_digest),
         ).fetchall()
 
+    def _sim_receipt_conflicted(self, conn, receipt_digest):
+        if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sim_receipt_conflicts'"
+        ).fetchone() is None:
+            return False
+        return conn.execute(
+            "SELECT 1 FROM sim_receipt_conflicts WHERE scope=? AND receipt_digest=?",
+            (self.scope, receipt_digest),
+        ).fetchone() is not None
+
     def bind_sim_acknowledgement(self, operation, intent_hash, receipt_digest):
         """Reserve a provider receipt for one attempt and persist any conflicts."""
         match(OP, operation)
@@ -418,14 +428,25 @@ class Journal:
                 )
             """)
             rows = self._acknowledgement_rows(conn, operation, receipt_digest)
-            if not rows:
+            rejected = self._sim_receipt_conflicted(conn, receipt_digest)
+            if not rows and not rejected:
                 conn.execute(
                     "INSERT INTO sim_acknowledgements(operation,scope,receipt_digest) VALUES(?,?,?)",
                     (operation, self.scope, receipt_digest),
                 )
                 return True
-            if rows == [(operation, receipt_digest, 0)]:
+            if rows == [(operation, receipt_digest, 0)] and not rejected:
                 return True
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS sim_receipt_conflicts (
+                    scope TEXT NOT NULL, receipt_digest TEXT NOT NULL,
+                    PRIMARY KEY(scope, receipt_digest)
+                )
+            """)
+            conn.execute(
+                "INSERT INTO sim_receipt_conflicts VALUES(?,?) ON CONFLICT DO NOTHING",
+                (self.scope, receipt_digest),
+            )
             conn.execute(
                 """UPDATE sim_acknowledgements SET conflicted=1
                    WHERE scope=? AND (operation=? OR receipt_digest=?)""",
@@ -443,6 +464,9 @@ class Journal:
         match(OP, operation)
         match(HEX, receipt_digest)
         with self.connect(write=False) as conn:
+            conn.execute("BEGIN")
+            if inspection_only(conn) or self._sim_receipt_conflicted(conn, receipt_digest):
+                return False
             rows = self._acknowledgement_rows(conn, operation, receipt_digest)
         return not rows or rows == [(operation, receipt_digest, 0)]
 

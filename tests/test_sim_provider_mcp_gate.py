@@ -158,6 +158,40 @@ class ProviderAcknowledgementStorage(unittest.TestCase):
                     store.read_sim_acknowledgement(**args)
                 self.assertFalse(reopened.claim_sim_attempt(args["operation"], args["intent_sha"]))
 
+    def test_conflicting_second_receipt_cannot_be_assigned_to_another_attempt(self):
+        with TemporaryDirectory() as tmp:
+            journal = Journal(tmp, "fixture-owner", create=True)
+            first_digest, second_digest = "a" * 64, "b" * 64
+            first = journal.prepare("fixture-order-1234", first_digest, venue="sim")
+            second = journal.prepare("fixture-order-1235", second_digest, venue="sim")
+            self.assertTrue(journal.claim_sim_attempt(first, first_digest))
+            self.assertTrue(journal.claim_sim_attempt(second, second_digest))
+            self.assertTrue(journal.bind_sim_acknowledgement(first, first_digest, "c" * 64))
+            self.assertFalse(journal.bind_sim_acknowledgement(first, first_digest, "d" * 64))
+            reopened = Journal(tmp, "fixture-owner")
+            self.assertFalse(reopened.bind_sim_acknowledgement(second, second_digest, "d" * 64))
+            self.assertFalse(reopened.sim_acknowledgement_consistent(first, "c" * 64))
+            self.assertFalse(reopened.sim_acknowledgement_consistent(second, "d" * 64))
+
+    def test_inspection_restore_cannot_revalidate_quarantined_receipts(self):
+        from simmer_master.storage.portable_journal import capture_sqlite, restore_sqlite_inspection
+
+        with TemporaryDirectory() as tmp, TemporaryDirectory() as restored:
+            journal = Journal(tmp, "fixture-owner", create=True)
+            intent = "a" * 64
+            operation = journal.prepare("fixture-order-1234", intent, venue="sim")
+            self.assertTrue(journal.claim_sim_attempt(operation, intent))
+            store = EvidenceStore(Path(tmp) / "evidence", "1" * 40)
+            args = dict(operation=operation, intent_sha=intent)
+            store.record_sim_acknowledgement(receipt_ref="sha256:" + "b" * 64, journal=journal, **args)
+            with self.assertRaises(OSError):
+                store.record_sim_acknowledgement(receipt_ref="sha256:" + "c" * 64, journal=journal, **args)
+            snapshot, digest = capture_sqlite(journal)
+            inspection = restore_sqlite_inspection(snapshot, digest, Path(restored), "fixture-owner")
+            with self.assertRaises(ValueError):
+                store.read_sim_acknowledgement(journal=inspection, **args)
+            self.assertEqual(inspection.operation_status(operation)["status"], "AMBIGUOUS")
+
     def test_receipt_survives_restart_without_certifying_or_retrying(self):
         import hashlib
         with TemporaryDirectory() as tmp:
