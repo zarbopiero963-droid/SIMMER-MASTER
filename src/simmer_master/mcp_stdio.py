@@ -45,7 +45,7 @@ from .events.feed import EventFeed
 from .agents import AgentViews, AGENT_DISPATCH, LOCAL_TOOL as LOCAL_AGENT_TOOL
 from .replay.tools import ReplayTools, REPLAY_DISPATCH, LOCAL_REPLAY
 from .financial_policy import FinancialBoundaryError, deny_tool, require_sim_process
-from .settlement_sim import SimClose
+from .settlement_sim import SimClose, observe_sim_accounting
 from .execution.dutching import ScorePreview
 from .execution.orders import FixtureOrders
 from .execution.batches import batch_preview
@@ -95,13 +95,14 @@ class EvidenceStore:
                     and stat.S_IMODE(info.st_mode) == 0o700):
                 raise ValueError("Evidence directory must be an existing private owner directory")
 
-    def record(self, name, request_id, data, complete, *, fsync_directory=False):
+    def record(self, name, request_id, data, complete, *, fsync_directory=False,
+               evidence_class="local_provider_read_observation"):
         # Account values do not leave the current tool response; evidence holds
         # only a projection digest plus read scope, build and correlation ID.
         entry = {
             "build_sha": self.sha, "tool": name, "request_id": request_id,
             "projection_sha256": hashlib.sha256(canonical(data).encode()).hexdigest(),
-            "complete": complete, "evidence_class": "local_provider_read_observation",
+            "complete": complete, "evidence_class": evidence_class,
         }
         as_bytes = (canonical(entry) + "\n").encode()
         digest = hashlib.sha256(as_bytes).hexdigest()
@@ -197,6 +198,51 @@ class EvidenceStore:
             return expected
         except (ValueError, AttributeError, RecursionError):
             raise ValueError("Invalid SIM acknowledgement evidence") from None
+
+
+    def capture_sim_accounting(self, *, phase, operation, intent, journal, portfolio):
+        """Store a digest of a private observation bracketed by journal checks.
+
+        PREPARED means no attempt had been consumed by the final check. The
+        after phase requires a durable, scope-bound acknowledgement first.
+        Neither the digest nor the journal establishes provider-side causality.
+        """
+        if (phase not in ("before", "after") or type(intent) is not Order
+                or intent.dry_run is not False or type(journal) is not Journal):
+            raise ValueError("An exact SIM accounting phase and intent are required")
+        digest = hashlib.sha256(intent.wire()).hexdigest()
+
+        def window():
+            checkpoint = journal.sim_intent_checkpoint(operation, digest)
+            if phase == "before" and checkpoint == (0, "PREPARED"):
+                return checkpoint, None
+            if phase == "after" and checkpoint == (1, "AMBIGUOUS"):
+                return checkpoint, self.read_sim_acknowledgement(
+                    operation=operation, intent_sha=digest, journal=journal)
+            raise ValueError("SIM accounting observation is outside its journal phase")
+
+        check = window()
+        observation = observe_sim_accounting(portfolio, intent=intent, journal=journal)
+        if window() != check:
+            raise ValueError("SIM accounting phase changed during observation")
+        snapshot = observation.snapshot
+        entry = {"schema": "sim-accounting-checkpoint-v1", "phase": phase,
+                 "journal_checkpoint": check[0], "ack": check[1],
+                 "operation": operation, "intent_sha256": digest,
+                 "scope_sha256": snapshot.scope_sha256, "position_ref": snapshot.position_ref,
+                 "fixture": observation.fixture,
+                 "bounds_utc": [time.isoformat() for time in (observation.started_utc,
+                     observation.balance_read_utc, observation.position_read_utc)],
+                 "balance": None if snapshot.balance is None else snapshot.balance.wire(),
+                 "holding": None if snapshot.holding is None else snapshot.holding.wire()}
+        # Only the projection digest is written, not account values. The
+        # observation stays with this local caller for independent checks.
+        evidence_class = ("local_sim_accounting_fixture" if observation.fixture
+                          else "local_sim_accounting_provider_read")
+        evidence_ref = self.record("sim_accounting_checkpoint", os.urandom(16).hex(),
+                                   entry, False, fsync_directory=True,
+                                   evidence_class=evidence_class)
+        return observation, evidence_ref
 
 
     def observe_sim_trade_reference(self, *, operation, intent, journal, portfolio, since, until):

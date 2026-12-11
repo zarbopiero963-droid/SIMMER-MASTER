@@ -18,3 +18,15 @@ Il metodo Python locale `EvidenceStore.observe_sim_trade_reference` rilegge una 
 Il confronto contabile Python `compare_sim_accounting` usa il nucleo monetario comune: distingue $SIM e quote del singolo esito, controlla separatamente delta di saldo e posizione BUY/SELL con aritmetica esatta e usa soltanto una commissione effettivamente osservata. Una voce o una commissione mancante non valgono zero, nemmeno se il provider omette posizioni minime. Non attesta l'origine o la cronologia delle osservazioni, non calcola P&L in assenza del costo d'ingresso e non aggiorna lo stato di un ordine.
 
 `observe_sim_accounting` raccoglie in Python, senza invii, saldo e posizione SIM in due letture distinte con autenticazione dell’agente, hash dell’intento e orari UTC locali. Non presume che le due letture siano atomiche o che la causa del delta sia l’ordine. Preserva uno zero solo quando il provider lo riporta nella posizione dello stesso mercato ed esito; una riga omessa resta sconosciuta. Non salva né espone la rilevazione via MCP.
+
+`EvidenceStore.capture_sim_accounting` aggiunge una ricevuta privata con
+il digest della proiezione e della fase osservata. Richiede un intento
+`PREPARED` prima del tentativo oppure un tentativo `AMBIGUOUS` con ricevuta
+persistente di invio per la fase successiva. Rilegge il checkpoint prima e
+dopo le due GET; se lo stato cambia durante la lettura, non pubblica la
+ricevuta. La proiezione include orari locali, intento, scope, posizione,
+denominazioni e il marcatore fixture. La ricevuta distingue fixture e lettura
+del provider anche senza accedere alla proiezione. Saldo e quote non compaiono nel file
+di evidenza. È un metodo Python, non ancora collegato al ciclo di invio
+MCP: non attesta un riempimento, una correlazione temporale lato provider
+o la causa di un delta, e non cambia lo stato del journal.

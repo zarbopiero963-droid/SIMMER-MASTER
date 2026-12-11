@@ -398,3 +398,63 @@ class ProviderAccountingObservation(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.observe()
         self.assertEqual(self.f.calls, [])
+
+    def test_accounting_phase_separates_prepared_and_acknowledged_attempt(self):
+        import hashlib
+        import json
+
+        digest = hashlib.sha256(self.intent.wire()).hexdigest()
+        op = self.journal.prepare(self.intent.key, digest, venue="sim")
+        store = EvidenceStore(self.root, "1" * 40)
+
+        def capture(phase):
+            return store.capture_sim_accounting(phase=phase, operation=op, intent=self.intent,
+                                                journal=self.journal, portfolio=self.f.portfolio)
+        for kwargs in ({"phase":"after"}, {"phase":"unknown"}):
+            with self.assertRaises(ValueError):
+                capture(**kwargs)
+        before, before_ref = capture("before")
+        self.assertTrue(before.fixture)
+        self.assertTrue(self.journal.claim_sim_attempt(op, digest))
+        with self.assertRaises(ValueError):
+            capture("before")
+        with self.assertRaises(FileNotFoundError):
+            capture("after")
+        store.record_sim_acknowledgement(operation=op, intent_sha=digest,
+                                         receipt_ref="sha256:" + "a" * 64, journal=self.journal)
+        after, after_ref = capture("after")
+        self.assertLess(before.position_read_utc, after.started_utc)
+        self.assertNotEqual(before_ref, after_ref)
+        record = json.loads((self.root / (after_ref.split(":")[1] + ".json")).read_text())
+        self.assertEqual(record["tool"], "sim_accounting_checkpoint")
+        self.assertEqual(record["evidence_class"], "local_sim_accounting_fixture")
+        self.assertFalse(record["complete"])
+        self.assertNotIn("balance", record)
+        self.assertNotIn("holding", record)
+        self.assertEqual(self.journal.operation_status(op)["status"], "AMBIGUOUS")
+
+    def test_accounting_rejects_attempt_consumed_during_reads(self):
+        import hashlib
+        from simmer_master.settlement_sim import observe_sim_accounting
+
+        digest = hashlib.sha256(self.intent.wire()).hexdigest()
+        op = self.journal.prepare(self.intent.key, digest, venue="sim")
+
+        def during(*args, **kwargs):
+            result = observe_sim_accounting(*args, **kwargs)
+            self.assertTrue(self.journal.claim_sim_attempt(op, digest))
+            return result
+        store = EvidenceStore(self.root, "1" * 40)
+        with patch("simmer_master.mcp_stdio.observe_sim_accounting", side_effect=during):
+            with self.assertRaises(ValueError):
+                store.capture_sim_accounting(phase="before", operation=op, intent=self.intent,
+                                             journal=self.journal, portfolio=self.f.portfolio)
+        self.assertFalse(list(self.root.glob("*.json")))
+
+    def test_accounting_rejects_wrong_durable_intent_before_provider(self):
+        op = self.journal.prepare(self.intent.key, "b" * 64, venue="sim")
+        store = EvidenceStore(self.root, "1" * 40)
+        with self.assertRaises(ValueError):
+            store.capture_sim_accounting(phase="before", operation=op, intent=self.intent,
+                                         journal=self.journal, portfolio=self.f.portfolio)
+        self.assertEqual(self.f.calls, [])
