@@ -6,15 +6,15 @@ Baseline SIMMER MASTER [20966ae](https://github.com/zarbopiero963-droid/SIMMER-M
 | --- | ---: |
 | Chiamata diretta MCP nel runtime di SIMMER MASTER | 0 |
 | Chiamata diretta MCP solo in qualifica isolata (preflight) | 1 |
-| Delega SDK nel runtime con profilo opt-in | 2 |
-| REST ufficiale equivalente come primitiva, con differenze di applicazione | 3 |
+| Delega SDK nel runtime con profilo opt-in | 3 |
+| REST ufficiale equivalente come primitiva, con differenze di applicazione | 2 |
 | Funzione locale analoga, ma non equivalente | 5 |
 | Incompatibile con contratto operativo/sicurezza attuali | 6 |
 | Non integrata | 7 |
 | Doppione completo di uno strumento dimostrato e rimosso | 0 |
 | **Totale** | **24** |
 
-Le deleghe SDK di questa tabella riguardano il catalogo e il portafoglio. Lo storico prezzi è una delega SDK già integrata nel progetto ma non è uno dei 24 strumenti MCP osservati; non è sommato. Le tre ridondanze rimosse a livello di singola responsabilità non sono tre strumenti MCP rimossi. I confronti sono per responsabilità e non attestano parità identica di schema, venue, fase o permessi. L'annotazione read-only viene misurata ma non usata come autorizzazione: briefing e context possono restare esclusi. La CI e le prove offline non attestano ordini o account.
+Le deleghe SDK di questa tabella riguardano il catalogo, il portafoglio e le posizioni SIM attive. Lo storico prezzi è una delega SDK già integrata nel progetto ma non è uno dei 24 strumenti MCP osservati; non è sommato. Le quattro ridondanze rimosse a livello di singola responsabilità non sono tre strumenti MCP rimossi. I confronti sono per responsabilità e non attestano parità identica di schema, venue, fase o permessi. L'annotazione read-only viene misurata ma non usata come autorizzazione: briefing e context possono restare esclusi. La CI e le prove offline non attestano ordini o account.
 
 | Strumento ufficiale | Decisione | Superficie SIMMER MASTER | Differenza decisiva |
 | --- | --- | --- | --- |
@@ -38,7 +38,7 @@ Le deleghe SDK di questa tabella riguardano il catalogo e il portafoglio. Lo sto
 | `simmer_get_market_context` | incompatibile | `sm_get_context_market_id` | Nessun GET autenticato nel profilo a zero effetti; include possibile raccomandazione e scope all di default. |
 | `simmer_cancel_order` | incompatibile | `sm_delete_orders_order_id` | Richiede LIVE lato MCP. SIMMER MASTER offre solo anteprima/fixture o review; nessuna cancellazione inviata. |
 | `get_portfolio` | sdk | `sm_portfolio` | SDK del progetto invocato con venue SIM; il tool MCP ufficiale non ha argomento venue e restituisce anche bucket non-SIM. |
-| `get_positions` | rest | `sm_positions` | GET REST condiviso con venue SIM e status=active; MCP nativo espone venue, non status. |
+| `get_positions` | sdk | `sm_positions` | Delega SDK nel profilo opt-in; `status=active` resta sul wire REST e la risposta grezza è convalidata dalla proiezione del progetto. Il MCP nativo espone venue, non status. |
 | `get_expiring_positions` | solo locale | `sm_positions_expiring` | Il nativo legge /positions/expiring senza venue; il progetto deriva una finestra da posizioni SIM già circoscritte. |
 | `get_fleet_summary` | solo locale | `sm_fleet_summary` | Fleet REST nativa sull'intero account; nel progetto la sintesi esposta è fixture/proiezione con ambito separato, non parità provider. |
 | `simmer_preflight` | uso qualificazione | `sm_sim_order` | Il tool ufficiale è stato chiamato direttamente in sessione isolata, non dal runtime del progetto. ok_to_trade non verifica pausa e non equivale a permesso di invio. |

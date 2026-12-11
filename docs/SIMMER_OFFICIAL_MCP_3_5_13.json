@@ -247,14 +247,14 @@
     {
       "tool": "get_positions",
       "group": "account",
-      "status": "rest",
+      "status": "sdk",
       "keyless": false,
       "readOnlyHint": true,
       "local": "sm_positions",
       "native": "mcp-server.js:879–903; api.js:256+",
-      "project": "rest_reads.py:469–486; portfolio.py",
-      "difference": "GET REST condiviso con venue SIM e status=active; MCP nativo espone venue, non status.",
-      "proof": "discovery; pr07_portfolio_runtime_test"
+      "project": "adapters/sdk_read.py:_route_plan; rest_reads.py:469–486; portfolio.py",
+      "difference": "SDK con profilo opt-in e venue SIM esplicita; status=active rimane sul wire REST. Il MCP nativo espone venue, non status; la proiezione verifica la risposta grezza.",
+      "proof": "discovery; r02_sdk_routes_test; pr07_portfolio_runtime_test"
     },
     {
       "tool": "get_expiring_positions",

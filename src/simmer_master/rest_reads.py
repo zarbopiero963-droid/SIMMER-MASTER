@@ -66,34 +66,26 @@ def _provider_https(
     target = urlsplit(url)
     require_effect_free_read(target.path)
     policy_query = {}
-    if portfolio and target.path in {"/api/sdk/portfolio", "/api/sdk/positions", "/api/sdk/trades"}:
+    sim_route = portfolio and target.path in {"/api/sdk/portfolio", "/api/sdk/positions", "/api/sdk/trades"}
+    skill_route = skills and target.path == "/api/sdk/skills"
+    event_route = events and target.path in {"/api/sdk/alerts", "/api/sdk/alerts/triggered", "/api/sdk/webhooks"}
+    if sim_route or skill_route or event_route:
+        max_fields = (7 if target.path == "/api/sdk/trades" else 4) if sim_route else 1
         try:
             pairs = parse_qsl(target.query, keep_blank_values=True, strict_parsing=True,
-                              max_num_fields=7 if target.path == "/api/sdk/trades" else 4)
+                              max_num_fields=max_fields)
         except ValueError:
-            raise PolicyViolation("Malformed SIM query.") from None
+            reason = "SIM" if sim_route else "public skills" if skill_route else "events"
+            raise PolicyViolation(f"Malformed {reason} query.") from None
         policy_query = dict(pairs)
-        if len(pairs) != len(policy_query) or policy_query.get("venue") != "sim":
+        if sim_route and (len(pairs) != len(policy_query) or policy_query.get("venue") != "sim"):
             raise PolicyViolation("Explicit unique SIM selector required.")
+        if event_route and len(pairs) != len(policy_query):
+            raise PolicyViolation("Duplicate event filter.")
     route = require_read(method, target.path, policy_query, catalog=catalog, portfolio=portfolio,
                          risk=risk, events=events, skills=skills)
     if catalog and target.path == "/api/sdk/skills/featured" and target.query != "category=weather":
         raise PolicyViolation("Expected fixed featured skill query.")
-    if skills and target.path=="/api/sdk/skills":
-        try:
-            pairs = parse_qsl(target.query, keep_blank_values=True, strict_parsing=True, max_num_fields=1)
-        except ValueError:
-            raise PolicyViolation("Malformed public skills query.") from None
-        require_read(method,target.path,dict(pairs),skills=True)
-    if events and target.path in {"/api/sdk/alerts", "/api/sdk/alerts/triggered", "/api/sdk/webhooks"}:
-        try:
-            pairs = parse_qsl(target.query, keep_blank_values=True, strict_parsing=True, max_num_fields=1)
-        except ValueError:
-            raise PolicyViolation("Malformed events query.") from None
-        query = dict(pairs)
-        if len(pairs) != len(query):
-            raise PolicyViolation("Duplicate event filter.")
-        require_read(method, target.path, query, events=True)
     if risk and target.path == "/api/sdk/user/settings" and target.query:
         raise PolicyViolation("Risk settings query denied.")
     if f"{target.scheme}://{target.netloc}" != PROVIDER_ORIGIN or target.fragment:

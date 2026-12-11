@@ -8,7 +8,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qsl, urlsplit
 
 from pr04_catalog_runtime_test import PAYLOADS
-from pr07_portfolio_runtime_test import BAL
+from pr07_portfolio_runtime_test import BAL, POSITION
 from pr11_events_test import ALERT, STAMP, WEBHOOK
 from simmer_master.catalog import CatalogReads
 from simmer_master.events.alerts import AlertReads
@@ -28,6 +28,7 @@ class ScopedSdkReads(unittest.TestCase):
             **PAYLOADS,
             "/api/sdk/agents/me": {"agent_id": PIN, "real_trading_enabled": False},
             "/api/sdk/portfolio": BAL,
+            "/api/sdk/positions": {"positions": [dict(POSITION, agent_id=PIN)]},
             "/api/sdk/user/settings": {"default_stop_loss_pct": 0.125},
             "/api/sdk/alerts": {"alerts": [ALERT], "count": 1},
             "/api/sdk/alerts/triggered": {"alerts": [dict(ALERT, triggered_at=STAMP)]},
@@ -153,6 +154,44 @@ with patch.object(socket.socket, "connect", side_effect=AssertionError("network 
                         self.assertEqual(result.structuredContent["data"]["market"]["id"], "m1")
         with tempfile.TemporaryDirectory() as work:
             anyio.run(go, work)
+
+    def test_active_sim_positions_delegate_with_unchanged_filters(self):
+        sdk, rest = self.adapter(), self.adapter(False)
+        with patch.object(sdk._sdk_reads._upstream, "get_positions",
+                          wraps=sdk._sdk_reads._upstream.get_positions) as native:
+            result = PortfolioReads(sdk).positions(venue="sim")
+        native.assert_called_once()
+        expected = [("/api/sdk/agents/me", {}), ("/api/sdk/positions",
+                    {"venue": "sim", "status": "active"})]
+        self.assertEqual(self.calls, expected)
+        self.calls.clear()
+        self.assertEqual(PortfolioReads(rest).positions(venue="sim"), result)
+        self.assertEqual(self.calls, expected)
+        self.assertNotIn("not-for-client", str(result))
+        self.socket.assert_not_called()
+
+    def test_active_sim_positions_do_not_hide_mixed_or_malformed_rows(self):
+        valid = dict(POSITION, agent_id=PIN)
+        for rows in ([valid, dict(valid, venue="polymarket")], None, [{"venue": "sim"}]):
+            with self.subTest(rows=rows):
+                self.payload["/api/sdk/positions"] = {"positions": rows}
+                codes = []
+                for use_sdk in (True, False):
+                    with self.assertRaises(ProviderError) as error:
+                        PortfolioReads(self.adapter(use_sdk)).positions(venue="sim")
+                    codes.append(error.exception.code)
+                self.assertEqual(codes[0], codes[1])
+        self.socket.assert_not_called()
+
+    def test_active_sim_positions_refuse_sdk_scope_drift(self):
+        sdk = self.adapter()
+        with patch.object(sdk._sdk_reads._upstream, "get_positions",
+                          lambda obj, venue: obj._request("GET", "/api/sdk/positions", params={})):
+            with self.assertRaises(ProviderError) as error:
+                PortfolioReads(sdk).positions(venue="sim")
+        self.assertEqual(error.exception.code, "BLOCKED_PROVIDER_CONTRACT")
+        self.assertEqual(self.calls, [("/api/sdk/agents/me", {})])
+        self.socket.assert_not_called()
 
     def test_explicit_sim_catalog_delegates_with_exact_rest_offset(self):
         sdk, rest = self.adapter(), self.adapter(False)

@@ -315,6 +315,8 @@ def _route_plan(path, query):
     history = re.fullmatch(r"/api/sdk/markets/([A-Za-z0-9_-]{1,128})/history", path)
     if history and query.keys() <= {"hours", "interval"}:
         return "get_price_history", {"market_id": history[1]}
+    if path == "/api/sdk/positions" and query == {"venue": "sim", "status": "active"}:
+        return "get_positions", {"venue": "sim"}
     if path == "/api/sdk/portfolio" and query == {"venue": "sim"}:
         return "get_portfolio", {"venue": "sim"}
     if path == "/api/sdk/alerts" and query.keys() == {"include_triggered"} and query["include_triggered"] in ("true", "false"):
@@ -367,6 +369,10 @@ class GuardedSdkRouteReads:
             # Pagination is REST-only in this SDK. Preserve the authorized
             # offset on the actual wire, not on the native SDK invocation.
             sdk_query = {key: value for key, value in query.items() if key != "offset"}
+        elif method_name == "get_positions":
+            # The SDK takes venue but has no status argument; preserve that
+            # filter on the pre-authorized REST request.
+            sdk_query = {"venue": "sim"}
         else:
             sdk_query = query
         attempted = False
@@ -399,6 +405,18 @@ class GuardedSdkRouteReads:
                 # The original response still reaches catalogue validation, so
                 # malformed lists retain the application's existing error code.
                 return {**decoded, "markets": []}
+            if method_name == "get_positions":
+                # SDK position hydration also maintains a real-venue holder
+                # cache. Provide only SIM identifiers to the sessionless
+                # receiver, not provider fields related to signing or wallets.
+                # The actual portfolio projection uses the unmodified response.
+                rows = decoded.get("positions")
+                return {"positions": [
+                    {"market_id": row["market_id"], "venue": "sim"}
+                    for row in rows
+                    if type(row) is dict and row.get("venue") == "sim"
+                    and type(row.get("market_id")) is str
+                ] if type(rows) is list else []}
             return decoded
 
         receiver = SimpleNamespace(_request=request, _parse_market=self._upstream._parse_market)
@@ -406,6 +424,13 @@ class GuardedSdkRouteReads:
             # Hydrating real-venue SDK signing metadata is not part of this
             # SIM catalogue read. Keep raw rows for the existing projection.
             receiver._parse_market = lambda row: row
+            receiver._list_response = self._upstream._list_response
+        elif method_name == "get_positions":
+            from types import MethodType
+            # SDK live=True selects API reads rather than its in-memory
+            # portfolio. There is no session, key, signer or write method here.
+            receiver.live = True
+            receiver._get_api_positions = MethodType(self._upstream._get_api_positions, receiver)
             receiver._list_response = self._upstream._list_response
         try:
             getattr(self._upstream, method_name)(receiver, **kwargs)

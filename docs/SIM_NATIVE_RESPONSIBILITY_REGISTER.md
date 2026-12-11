@@ -51,3 +51,9 @@ Test riproducibili: SDK 0.27.3 fissato, suite `r02_sdk_routes_test`, `pr04_catal
 | G24.1a, interfacce operative | `operating_mode.py:16+` e `operator_policy.py:77+` fissano selezione e precedenze che non esistono nel CLI nativo | Conservare il loader applicativo. La parità dei singoli ingressi CLI/MCP/REST resta da completare. |
 
 Cumulativo delle tranche: due deleghe SDK runtime nuove, tre ridondanze rimosse. Nessuna nuova delega nativa MCP di scrittura. I formati REST già usati non si ricontano come sostituzioni. Queste otto righe dettagliano G19–G24 senza chiudere automaticamente i rispettivi gruppi o sommare denominatori sovrapposti.
+
+## Delega posizioni attive e affinamento G22
+
+- **G16.1**: nuova delega runtime SDK 0.27.3 a `get_positions(venue="sim")` nel profilo già opt-in. Mantiene `status=active` sulla GET REST originale, non usa una sessione SDK e non legge chiavi o holder nella vista usata dall'SDK. La proiezione e le verifiche di proprietà del progetto leggono gli stessi byte già osservati: righe miste o incomplete vengono ancora respinte.
+- **G22.2**: rimossa l'autorizzazione duplicata al confine HTTPS per alert, webhook e catalogo skill. Si analizza una volta il query string effettivo e si applica la stessa policy già in uso; host, autenticazione, limiti, divieto di effetti e blocco credenziali su route pubbliche restano. Verifica di equivalenza in `pr02_review_regression_test`.
+- Totali cumulativi: tre nuove deleghe SDK di singole responsabilità (storico prezzi, catalogo, posizioni SIM), quattro ridondanze rimosse. Nella matrice dei 24 strumenti ora figurano tre corrispondenze SDK (incluso portafoglio già esistente, escluso storico prezzi) e due REST. Nessuna delega MCP di scrittura né nuovo gate HARD REAL.
