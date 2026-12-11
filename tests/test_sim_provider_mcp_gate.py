@@ -123,6 +123,41 @@ class ProviderMCPStartup(unittest.TestCase):
 
 
 class ProviderAcknowledgementStorage(unittest.TestCase):
+    def test_duplicate_trade_reference_quarantines_both_attempts_across_directories(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            journal = Journal(root, "fixture-owner", create=True)
+            receipt = "sha256:" + "f" * 64
+            attempts = []
+            for key, digest in (("fixture-order-1234", "a" * 64), ("fixture-order-1235", "b" * 64)):
+                op = journal.prepare(key, digest, venue="sim")
+                self.assertTrue(journal.claim_sim_attempt(op, digest))
+                store = EvidenceStore(root / key, "1" * 40)
+                attempts.append((store, dict(operation=op, intent_sha=digest, journal=journal)))
+
+            def publish(attempt):
+                store, args = attempt
+                try:
+                    store.record_sim_acknowledgement(receipt_ref=receipt, **args)
+                except (OSError, ValueError):
+                    return False
+                return True
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                self.assertLessEqual(sum(pool.map(publish, attempts)), 1)
+            reopened = Journal(root, "fixture-owner")
+            for store, args in attempts:
+                args["journal"] = reopened
+                self.assertFalse(reopened.sim_acknowledgement_consistent(args["operation"], receipt[7:]))
+                self.assertEqual(reopened.operation_status(args["operation"])["status"], "AMBIGUOUS")
+                with self.assertRaises(OSError):
+                    store.record_sim_acknowledgement(receipt_ref="sha256:" + "d" * 64, **args)
+                with self.assertRaises((FileNotFoundError, ValueError)):
+                    store.read_sim_acknowledgement(**args)
+                self.assertFalse(reopened.claim_sim_attempt(args["operation"], args["intent_sha"]))
+
     def test_receipt_survives_restart_without_certifying_or_retrying(self):
         import hashlib
         with TemporaryDirectory() as tmp:
@@ -138,8 +173,6 @@ class ProviderAcknowledgementStorage(unittest.TestCase):
             self.assertTrue(journal.claim_sim_attempt(op, intent))
             first = evidence.record_sim_acknowledgement(receipt_ref=trade_ref, **args)
             self.assertEqual(evidence.record_sim_acknowledgement(receipt_ref=trade_ref, **args), first)
-            with self.assertRaises(OSError):
-                evidence.record_sim_acknowledgement(receipt_ref="sha256:" + "c" * 64, **args)
             stored = root / "evidence" / ("sim-ack-" + op + ".json")
             self.assertEqual(first, "sha256:" + hashlib.sha256(stored.read_bytes()).hexdigest())
             reopen = EvidenceStore(root / "evidence", "2" * 40, create=False)

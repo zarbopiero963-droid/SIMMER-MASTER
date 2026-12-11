@@ -156,7 +156,11 @@ class EvidenceStore:
             if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
                 raise ValueError("Invalid private directory for SIM acknowledgement")
             fcntl.flock(directory_fd, fcntl.LOCK_EX)
-            if not os.path.lexists(target):
+            existing = os.path.lexists(target)
+            consistent = journal.bind_sim_acknowledgement(operation, intent_sha, receipt_ref[7:])
+            if not consistent:
+                raise OSError("SIM acknowledgement conflict")
+            if not existing:
                 fd = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
                 try:
                     with os.fdopen(fd, "wb") as stream:
@@ -197,6 +201,8 @@ class EvidenceStore:
                 raise ValueError()
             expected["build_sha"] = build
             if data != expected or raw != (canonical(expected) + "\n").encode():
+                raise ValueError()
+            if not journal.sim_acknowledgement_consistent(operation, expected["provider_receipt_ref"][7:]):
                 raise ValueError()
             return expected
         except (ValueError, AttributeError, RecursionError):

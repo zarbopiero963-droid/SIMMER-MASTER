@@ -388,6 +388,64 @@ class Journal:
             return None
         return dict(zip(("grant_id", "action", "quantity", "claimed_at"), binding))
 
+    def _acknowledgement_rows(self, conn, operation, receipt_digest):
+        if conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='sim_acknowledgements'"
+        ).fetchone() is None:
+            return []
+        return conn.execute(
+            """SELECT operation, receipt_digest, conflicted FROM sim_acknowledgements
+               WHERE scope=? AND (operation=? OR receipt_digest=?)""",
+            (self.scope, operation, receipt_digest),
+        ).fetchall()
+
+    def bind_sim_acknowledgement(self, operation, intent_hash, receipt_digest):
+        """Reserve a provider receipt for one attempt and persist any conflicts."""
+        match(OP, operation)
+        match(HEX, intent_hash)
+        match(HEX, receipt_digest)
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            events = self._events(conn, operation)
+            if len(events) < 2 or events[0][3] != intent_hash:
+                raise JournalDenied("SIM receipt does not match a consumed attempt")
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS sim_acknowledgements (
+                    operation TEXT PRIMARY KEY NOT NULL REFERENCES operations(id),
+                    scope TEXT NOT NULL, receipt_digest TEXT,
+                    conflicted INTEGER NOT NULL DEFAULT 0 CHECK(conflicted IN (0,1)),
+                    UNIQUE(scope, receipt_digest)
+                )
+            """)
+            rows = self._acknowledgement_rows(conn, operation, receipt_digest)
+            if not rows:
+                conn.execute(
+                    "INSERT INTO sim_acknowledgements(operation,scope,receipt_digest) VALUES(?,?,?)",
+                    (operation, self.scope, receipt_digest),
+                )
+                return True
+            if rows == [(operation, receipt_digest, 0)]:
+                return True
+            conn.execute(
+                """UPDATE sim_acknowledgements SET conflicted=1
+                   WHERE scope=? AND (operation=? OR receipt_digest=?)""",
+                (self.scope, operation, receipt_digest),
+            )
+            conn.execute(
+                """INSERT INTO sim_acknowledgements(operation,scope,conflicted) VALUES(?,?,1)
+                   ON CONFLICT(operation) DO NOTHING""",
+                (operation, self.scope),
+            )
+        return False
+
+    def sim_acknowledgement_consistent(self, operation, receipt_digest):
+        """Check the durable binding, allowing pre-index records when no conflict is known."""
+        match(OP, operation)
+        match(HEX, receipt_digest)
+        with self.connect(write=False) as conn:
+            rows = self._acknowledgement_rows(conn, operation, receipt_digest)
+        return not rows or rows == [(operation, receipt_digest, 0)]
+
     def sim_intent_checkpoint(self, op, attempt_hash):
         """Read a scoped, exact-intent checkpoint; absence is not PREPARED."""
         match(OP, op)
