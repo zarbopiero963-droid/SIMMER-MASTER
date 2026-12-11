@@ -72,3 +72,7 @@ Il rilascio finale richiede un ciclo BUY/SELL realmente eseguito dal nostro MCP 
 ### Fonte del controllo della pausa account
 
 Prima di una scrittura SIM, il trasporto legge in sola lettura `GET /api/sdk/user/settings`, la fonte documentata della pausa globale. La pausa deve essere esplicitamente `false` lì. `GET /api/sdk/settings` resta necessario per i controlli separati su SDK e wallet, ma non deve duplicare il campo della pausa; un eventuale valore in conflitto blocca l'invio. Un blocco in questa fase è locale: non equivale a un rifiuto del provider di un ordine SIM. Il trasporto non cambia impostazioni, non avvia il client SDK e non può effettuare fallback verso LIVE.
+
+### Flag LIVE e metadati wallet
+
+La [venue SIM](https://docs.simmer.markets/venues) non richiede un wallet reale. Il trasporto controlla separatamente `sdk_real_trading_enabled` ([impostazioni SDK](https://docs.simmer.markets/api-reference/get-settings)) e `real_trading_enabled` ([identità agente](https://docs.simmer.markets/api-reference/get-agent-me)): richiedere entrambi `false` è la politica prudenziale no-LIVE del gateway, non un prerequisito SIM documentato. Non è documentata una precedenza tra i due flag per il SIM. Il campo Hyperliquid è facoltativo per l'assenza del wallet, perché Simmer documenta la venue come catalogo in sola lettura; un indirizzo presente resta incompatibile con questo profilo. I campi relativi alle venue che possono usare denaro reale non sono allentati da questa correzione.

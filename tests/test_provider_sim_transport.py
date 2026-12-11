@@ -37,6 +37,20 @@ class TestProviderSimTransport(unittest.TestCase):
                                        "per_agent_dw_active": None})
         ProviderSimPost().require_lane("agent-a", "fixture-bearer")
         base_settings, base_identity = self.settings.return_value
+        without_catalog_wallet = {k: v for k, v in base_settings.items()
+                                  if k != "hyperliquid_wallet_address"}
+        self.settings.return_value = (without_catalog_wallet, base_identity)
+        ProviderSimPost().require_lane("agent-a", "fixture-bearer")
+        self.settings.return_value = (base_settings | {"hyperliquid_wallet_address": "fixture"},
+                                      base_identity)
+        with self.assertRaisesRegex(ProviderError, "wallet metadata"):
+            ProviderSimPost().require_lane("agent-a", "fixture-bearer")
+        self.settings.return_value = (base_settings | {"sdk_real_trading_enabled": True}, base_identity)
+        with self.assertRaisesRegex(ProviderError, "SDK real-trading setting"):
+            ProviderSimPost().require_lane("agent-a", "fixture-bearer")
+        self.settings.return_value = (base_settings, base_identity | {"real_trading_enabled": True})
+        with self.assertRaisesRegex(ProviderError, "agent real-trading flag"):
+            ProviderSimPost().require_lane("agent-a", "fixture-bearer")
         for ns, ni in (({"trading_paused": True}, {}), ({}, {"real_trading_enabled": True}),
                        ({}, {"deposit_wallet_address": "fixture"}), ({}, {"agent_id": "other"})):
             self.settings.return_value = (base_settings | ns, base_identity | ni)

@@ -215,16 +215,20 @@ def _verify_provider_sim_scope(pin, key):
     settings, identity = _read_sim_write_settings(pin, key)
     if settings.get("trading_paused") is not False:
         _preflight_denied("Provider trading pause state is not explicitly off.")
-    if settings.get("sdk_real_trading_enabled") is not False or identity.get("real_trading_enabled") is not False:
-        _preflight_denied("Provider trading flags do not establish the no-LIVE profile.")
+    # Separate provider facts from the application's conservative no-LIVE policy.
+    if settings.get("sdk_real_trading_enabled") is not False:
+        _preflight_denied("Cannot establish no-LIVE: the provider SDK real-trading setting is not explicitly off.")
+    if identity.get("real_trading_enabled") is not False:
+        _preflight_denied("Cannot establish no-LIVE: the provider agent real-trading flag is not explicitly off.")
     actual = identity.get("agent_id")
     if (type(actual) is not str or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", actual)
             or not hmac.compare_digest(actual, pin)):
         _preflight_denied("Provider identity does not match the authorized SIM agent.")
-    required_settings = ("wallet_address", "deposit_wallet_address", "solana_wallet_address",
-                         "hyperliquid_wallet_address")
+    # Hyperliquid is catalog-only on Simmer; its optional field need not
+    # exist. A reported address still conflicts with this no-wallet profile.
+    required_settings = ("wallet_address", "deposit_wallet_address", "solana_wallet_address")
     required_identity = ("per_agent_wallet_address", "per_agent_deposit_wallet_address")
-    wallet_fields = required_settings + required_identity
+    wallet_fields = required_settings + required_identity + ("hyperliquid_wallet_address",)
     wallet_flags = ("has_legacy_wallet", "wallet_uses_deposit_wallet", "per_agent_dw_active")
     if (any(field not in settings for field in required_settings)
             or any(field not in identity for field in required_identity)
