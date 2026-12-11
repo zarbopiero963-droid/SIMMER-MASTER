@@ -744,7 +744,8 @@ assert record["build_sha"] == "1" * 40
         store.index_sim_accounting_pair(operation=op, intent=self.intent, journal=self.journal,
             pin=self.pos["agent_id"], fixture=True, before_ref=before_ref, after_ref=after_ref)
         for indexed in (False, True):
-            for changes in ({"fixture": False}, {"since": "2026-01-01T00:00:03Z"}):
+            for changes in ({"fixture": False}, {"since": "2026-01-01T00:00:03Z"},
+                            {"until": "2026-01-01T00:00:03Z"}):
                 with self.assertRaises(ValueError):
                     compare(indexed=indexed, **changes)
         self.assertEqual(self.f.calls, [])
@@ -769,6 +770,9 @@ assert record["build_sha"] == "1" * 40
                     self.assertEqual(self.journal.operation_status(op)["status"], "AMBIGUOUS")
         for records, total, expected in (
             ([history, dict(history, trade_id="another-trade", action="sell")],
+             2, "competing_position_trades"),
+            ([history, dict(history, trade_id="after-start", action="sell",
+                            created_at="2026-01-01T00:00:03.000000001Z")],
              2, "competing_position_trades"),
             ([history], 2, "history_page_incomplete"),
         ):

@@ -197,15 +197,12 @@ class TestProviderSimTransport(unittest.TestCase):
         portfolio.client = ReadSpy()
         orders = SimOrders(journal=Mock(), pin="agent-a", api_key="fixture-bearer",
                           identity=Mock(), permit=order("sell"), post=ProviderSimPost())
-        with self.assertRaises(ProviderError) as raised:
+        portfolio.client.fixture_mode = True
+        with self.assertRaisesRegex(ValueError, "identity/lane must match"):
             SimClose(portfolio, orders)
-        self.assertEqual(raised.exception.code, "BLOCKED_AUTHORIZATION")
-        with patch("simmer_master.execution.sim_order._verify_provider_sim_scope"):
-            portfolio.client.fixture_mode = True
-            with self.assertRaisesRegex(ValueError, "identity/lane must match"):
-                SimClose(portfolio, orders)
-            portfolio.client.fixture_mode = False
-            closer = SimClose(portfolio, orders)
+        portfolio.client.fixture_mode = False
+        closer = SimClose(portfolio, orders)
+        self.settings.assert_not_called()
         with self.assertRaises(ProviderError) as raised:
             closer.call(position_ref=safe_position_ref("agent-a", "market-a", "yes"),
                         venue="sim", dry_run=False, close_all=True,

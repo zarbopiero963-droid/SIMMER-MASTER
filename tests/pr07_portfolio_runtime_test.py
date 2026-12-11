@@ -1,6 +1,6 @@
 from dataclasses import replace
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, localcontext
 import json
 from pathlib import Path
 import tempfile
@@ -432,6 +432,18 @@ class PortfolioTests(unittest.TestCase):
                     replace(obs,position_ref=safe_position_ref(PIN,"market-a","no"))):
             with self.subTest(bad=bad), self.assertRaises(ProviderError):
                 reconcile_cashout(bad, **proof_args)
+
+    def test_cashout_digest_preserves_fine_precision_under_caller_context(self):
+        ref = safe_position_ref(PIN, TRADE["market_id"], "yes")
+        obs = CashoutObservation(PIN, ref, "receipt-1", "4.000000000001", "4",
+                                 "100000000000000000000", "100000000000000000000.0000000000004",
+                                 "0.0000000000005", "0.0000000000001")
+        kwargs = dict(expected_scope=PIN, expected_position=ref, expected_receipt="receipt-1",
+                      expected_before=obs.position_before, expected_shares="0.000000000001")
+        normal = reconcile_cashout(obs, **kwargs)
+        with localcontext() as context:
+            context.prec = 2
+            self.assertEqual(reconcile_cashout(obs, **kwargs), normal)
 
     def test_r09_generic_order_digest_cannot_confirm_cashout(self):
         ref = safe_position_ref(PIN,"market-a","yes")

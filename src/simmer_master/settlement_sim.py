@@ -10,8 +10,8 @@ import hmac
 import json
 import re
 
-from .execution.sim_order import Order, ProviderSimPost, SimOrders, _require_lane
-from .execution.sim_preview import _positive_quantity
+from .execution.sim_order import Order, ProviderSimPost, SimOrders, SimPost, _require_lane
+from .execution.sim_preview import MAX_QUANTITY_CHARS, _positive_quantity
 from .policy import validate_sim_trade_market
 from .portfolio import (PortfolioReads, reject, safe_position_ref, verify_no_populated_other_venue,
                         verify_sim_projection_scope)
@@ -21,15 +21,18 @@ from .storage.journal import Journal
 
 _POS = re.compile(r"simpos_[a-f0-9]{64}")
 _RECEIPT = re.compile(r"[A-Za-z0-9_-]{1,128}")
-_QTY = re.compile(r"(?:0|[1-9][0-9]{0,11})(?:[.][0-9]{1,8})?")
+_QTY = re.compile(r"(?:0|[1-9][0-9]*)(?:[.][0-9]+)?")
 
 
 class SimClose:
     def __init__(self, portfolio, orders, *, observe_close=None):
         if type(portfolio) is not PortfolioReads or type(orders) is not SimOrders:
             raise ValueError("Scoped portfolio and order adapters required")
-        _require_lane(orders.post, orders.pin, orders.api_key)
         provider_lane = type(orders.post) is ProviderSimPost
+        if not provider_lane:
+            if type(orders.post) is not SimPost:
+                reject("BLOCKED_AUTHORIZATION")
+            orders.post.require_offline()
         if not (portfolio.client.fixture_mode is not provider_lane
                 and portfolio.client._sim_pin and portfolio.client._api_key
                 and portfolio.client._sim_pin == orders.pin
@@ -125,10 +128,13 @@ def reconcile_cashout(observation, *, expected_scope, expected_position, expecte
     shares = amount(expected_shares)
     gross, fee = amount(observation.gross_sim), amount(observation.fee_sim)
     opening, closing = amount(observation.balance_before), amount(observation.balance_after)
-    if (before != amount(expected_before) or shares <= 0 or before - after != shares
-            or gross <= 0 or gross > shares or fee > gross or closing - opening != gross - fee):
+    if (before != amount(expected_before) or shares <= 0 or Fraction(before) - Fraction(after) != shares
+            or gross <= 0 or gross > shares or fee > gross or Fraction(closing) - Fraction(opening) != Fraction(gross) - Fraction(fee)):
         reject("BLOCKED_PROVIDER_CONTRACT")
-    exact = [format(x.normalize(), "f") for x in (before, after, shares, opening, closing, gross, fee)]
+    exact = []
+    for value in (before, after, shares, opening, closing, gross, fee):
+        encoded = format(value, "f")
+        exact.append(encoded.rstrip("0").rstrip(".") if "." in encoded else encoded)
     record = ["fixture-cashout-v1", expected_scope, expected_position, expected_receipt, *exact]
     return hashlib.sha256(json.dumps(record, separators=(",", ":")).encode()).hexdigest()
 
@@ -148,7 +154,7 @@ class SettlementObservation:
 
 
 def amount(value):
-    if type(value) is not str or not _QTY.fullmatch(value):
+    if type(value) is not str or len(value) > MAX_QUANTITY_CHARS or not _QTY.fullmatch(value):
         reject("BLOCKED_PROVIDER_CONTRACT")
     return Decimal(value)
 
@@ -174,7 +180,7 @@ def reconcile_settlement(observation, *, expected_scope, observed_receipts):
             reject("BLOCKED_PROVIDER_CONTRACT")
         expected = before if observation.side==observation.resolved_outcome else Decimal(0)
     if (before<=0 or after!=0 or credit!=expected or
-            amount(observation.balance_after)-amount(observation.balance_before)!=credit):
+            Fraction(amount(observation.balance_after)) - Fraction(amount(observation.balance_before)) != credit):
         reject("BLOCKED_PROVIDER_CONTRACT")
     return hashlib.sha256(repr(observation).encode()).hexdigest()
 

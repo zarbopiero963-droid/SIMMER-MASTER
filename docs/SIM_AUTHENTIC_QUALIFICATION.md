@@ -56,8 +56,7 @@ journal o nuovo invio.
 
 `compare_sim_trade_observations` confronta il delta di posizione con le
 quote della riga del registro legata all'hash della ricevuta. La riga
-deve ricadere nominalmente tra le due osservazioni, con confronto dei
-timestamp a precisione nanosecondi. Il clock locale non è sincronizzato
+deve ricadere nominalmente tra la prima lettura della posizione e l’inizio della seconda osservazione. Il registro deve coprire fino alla seconda lettura della posizione. Un’operazione concorrente sullo stesso esito in quel tratto rende il confronto inconcludente. I timestamp sono confrontati al nanosecondo. Il clock locale non è sincronizzato
 con il provider in questa prova: la coincidenza temporale non dimostra
 causalità. Il costo del registro non è assunto lordo o netto e le
 commissioni non sono presunte nulle. Il riscontro del saldo resta
@@ -83,3 +82,5 @@ Non elenca le ricevute, non è uno strumento MCP, non scrive nel
 journal e non conclude saldo, commissioni o esecuzione.
 
 Il controllo aritmetico del lifecycle riceve dall’osservatore il numero di occorrenze della transazione nel registro completo per l’intervallo. Respinge conteggi mancanti o diversi da uno. In BUY il valore confrontato con la richiesta è l’addebito totale, lordo più commissione, mentre in SELL il valore è il numero di quote. Lo stato di riempimento totale richiede anche lo stato `filled` proveniente dall’osservazione. Questo percorso qualifica solo input normalizzati e resta in sola lettura.
+
+Il cashout verifica saldi, quote e commissioni esatte anche con un contesto Decimal ridotto. La costruzione dell’adattatore verifica l’abbinamento locale del trasporto e delle credenziali. Il preflight provider avviene prima di leggere la posizione e di nuovo ai confini dell’intento e dell’invio.
