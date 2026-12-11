@@ -29,9 +29,21 @@ fase e per origine fixture/provider, e non sovrascrivono una proiezione
 diversa. Gli importi esatti restano nella directory privata e non vanno
 pubblicati. Conservare separatamente il riferimento SHA-256 per riaprire
 la prova con `read_sim_accounting`; il digest non è una firma del provider.
-Il metodo non è collegato al ciclo d’invio MCP, non abbina ancora due
-ricevute per un verdetto, non attesta un riempimento o la causa del delta,
-e non cambia lo stato del journal.
+Il metodo non emette un verdetto, non attesta un riempimento o la causa
+del delta, e non cambia lo stato del journal.
+
+In STDIO il flag esplicito `--sim-provider-accounting` abilita la raccolta
+privata per l’intento SIM non-dry-run già qualificato; è disattivato per
+default e non concede permessi. BUY e SELL acquisiscono la rilevazione
+prima della claim durevole e la seconda solo se l’ack è già sul disco.
+Se la prima cattura fallisce il percorso non procede alla claim; se la
+seconda fallisce conserva l’ack e restituisce lo stato pendente con
+avviso. Due letture distinte per fase, con verifiche di identità; nessun
+dato contabile aggiuntivo nei risultati MCP. Un’interruzione dopo il
+salvataggio della prima osservazione può lasciare una prova già
+presente: non sovrascriverla né presumere che sia lecito ritentare.
+Il flag non verifica il registro, non riconcilia saldo o commissioni
+in automatico e non prova l’esecuzione autentica.
 
 `read_sim_accounting_pair` recupera due ricevute già registrate, con
 riferimenti hash distinti per fase, e verifica intento, account, mercato,

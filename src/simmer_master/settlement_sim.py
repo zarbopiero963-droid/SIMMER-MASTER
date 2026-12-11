@@ -40,6 +40,13 @@ class SimClose:
         self.portfolio, self.orders, self.observe_close = portfolio, orders, observe_close
 
     def call(self, *, position_ref: str, venue, dry_run, close_all, idempotency_key, shares=None):
+        return self._close(None, position_ref=position_ref, venue=venue, dry_run=dry_run,
+                           close_all=close_all, idempotency_key=idempotency_key, shares=shares)
+
+    def _call(self, args, *, before_claim=None):
+        return self._close(before_claim, **args)
+
+    def _close(self, before_claim, *, position_ref: str, venue, dry_run, close_all, idempotency_key, shares=None):
         if venue != "sim" or type(dry_run) is not bool:
             reject("POLICY_DENIED")
         if (type(close_all) is not bool or close_all != (shares is None)
@@ -82,7 +89,7 @@ class SimClose:
                     journal=self.orders.journal, pin=pin, api_key=self.orders.api_key,
                     identity=self.orders.identity, permit=self.orders.permit,
                     post=self.orders.post, attest=attest, limits=self.orders.limits,
-                ).call(**wire)
+                )._call(wire, before_claim=before_claim)
         reject("SCOPE_DENIED")
 
 

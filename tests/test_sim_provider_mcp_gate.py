@@ -59,7 +59,8 @@ class ProviderMCPStartup(unittest.TestCase):
             file.write_text(json.dumps(payload))
             file.chmod(0o600)
             argv = ["sim", "--evidence-dir", str(edir), "--build-sha", "1" * 40,
-                    "--journal-dir", str(jdir), "--sim-provider-intent-file", str(file)]
+                    "--journal-dir", str(jdir), "--sim-provider-intent-file", str(file),
+                    "--sim-provider-accounting"]
             env = {"SIMMER_MASTER_READ_AGENT_ID": "fixture-owner",
                    "SIMMER_MASTER_READ_API_KEY": "fixture-key",
                    "SIMMER_MASTER_ENABLE_PORTFOLIO": "1"}
@@ -70,6 +71,7 @@ class ProviderMCPStartup(unittest.TestCase):
                  patch("httpx.AsyncHTTPTransport", side_effect=AssertionError("unexpected write")):
                 main()
             (args, kwargs) = build.call_args
+            self.assertTrue(kwargs["sim_accounting_enabled"])
             orders = kwargs["sim_orders"]
             self.assertIs(type(orders.post), ProviderSimPost)
             self.assertIs(kwargs["sim_close"].orders, orders)
@@ -207,6 +209,121 @@ with patch("simmer_master.execution.sim_order._verify_provider_sim_scope"), \\
                             self.assertNotIn("mocked-trade", json.dumps(stored))
             self.assertEqual(order().market, args["market_id"])
             anyio.run(check)
+
+
+    def test_stdio_accounting_is_opt_in_and_brackets_only_one_attempt(self):
+        import json
+        import os
+        import sys
+
+        import anyio
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+
+        script = """
+import anyio,httpx,json,sys
+from decimal import Decimal
+from pathlib import Path
+from unittest.mock import patch
+from simmer_master.execution.sim_order import Order, ProviderSimPost, SimOrders
+from simmer_master.mcp_stdio import EvidenceStore,build_server,serve
+from simmer_master.portfolio import PortfolioReads
+from simmer_master.rest_reads import ProviderError, SimmerRestReads
+from simmer_master.settlement_sim import SimClose
+from simmer_master.storage.journal import Journal
+p=Path(sys.argv[1])
+case=sys.argv[2]
+record=json.loads(sys.argv[3])
+intent=Order.parse(record)
+pin="agent-a"
+j=Journal(p, pin)
+r=SimmerRestReads(api_key="fixture-bearer", authorised_sim_agent_id=pin, portfolio_enabled=True)
+portfolio=PortfolioReads(r)
+o=SimOrders(journal=j, pin=pin, api_key="fixture-bearer", permit=intent,
+            identity=lambda: {"agent_id":pin}, post=ProviderSimPost())
+operations=p/"sequence.log"
+def note(event):
+    with operations.open("a") as f: f.write(event+"\\n")
+def proj(self,path,venue):
+    assert self is r and venue=="sim"
+    after=bool(list(p.glob("sim-ack-*.json")))
+    phase="after" if after else "before"
+    note(phase+":"+path.rsplit("/",1)[1])
+    if case==phase:
+        raise ProviderError("UPSTREAM_UNAVAILABLE","fixture")
+    pos=2 if after and case!="sell" else 2 if not after and case=="sell" else 0
+    return pin, ({"sim":{"balance":10 if not after else Decimal("8.75")}} if path.endswith("portfolio")
+                 else {"positions":[{"venue":"sim","market_id":intent.market,"agent_id":pin,
+                                     "shares_yes":pos,"shares_no":0}]})
+def ack(req):
+    assert req.method=="POST"
+    wire=json.loads(req.content)
+    assert wire["venue"]=="sim" and wire["action"]==intent.action
+    assert len(list(p.glob("*-before-provider.json"))) == 1
+    assert not list(p.glob("sim-ack-*.json"))
+    note("post")
+    if case=="timeout":
+        raise httpx.ReadTimeout("fixture")
+    qty={"shares_bought":2,"cost":1.25} if intent.action=="buy" else {"shares_sold":1.25}
+    return httpx.Response(200,json={"success":True,"venue":"sim","action":intent.action,"side":"yes",
+       "market_id":intent.market,"dry_run":False,"trade_id":"mocked-trade","new_price":0.6,
+       "fill_status":"filled",**qty})
+with patch("simmer_master.execution.sim_order._verify_provider_sim_scope") as preflight, \\
+     patch.object(SimmerRestReads,"_read_explicit_sim_projection",proj), \\
+     patch("httpx.AsyncHTTPTransport",return_value=httpx.MockTransport(ack)):
+    closing=SimClose(portfolio,o) if case=="sell" else None
+    if case=="paused":
+        preflight.side_effect=[None,ProviderError("BLOCKED_AUTHORIZATION","pause",phase="local_preflight")]
+    anyio.run(serve,build_server(r, journal=j, evidence=EvidenceStore(p, "1"*40), sim_orders=o,
+                                portfolio=portfolio,sim_close=closing,sim_accounting_enabled=True))
+"""
+        from simmer_master.portfolio import safe_position_ref
+        market = "210bc615-3469-492a-be72-234d2ea660db"
+        for case in ("buy", "sell", "before", "after", "paused", "timeout"):
+            with self.subTest(case=case), TemporaryDirectory() as tmp:
+                directory = Path(tmp)
+                Journal(directory, "agent-a", create=True)
+                buy = case != "sell"
+                args = dict(market_id=market, side="yes", action="buy" if buy else "sell", venue="sim",
+                            dry_run=False, idempotency_key="test-key-00000001",
+                            **({"amount":"1.25"} if buy else {"shares":"1.25"}))
+                tool = "sm_sim_order" if buy else "sm_sim_close_position"
+                params = args if buy else dict(position_ref=safe_position_ref("agent-a", market, "yes"),
+                    venue="sim", dry_run=False, idempotency_key=args["idempotency_key"],
+                    close_all=False, shares="1.25")
+                spec = StdioServerParameters(command=sys.executable,
+                    args=["-c", script, str(directory), case, json.dumps(args)],
+                    env={"PYTHONPATH": os.environ.get("PYTHONPATH", "")})
+
+                async def check():
+                    with anyio.fail_after(10):
+                        async with stdio_client(spec) as (read, write):
+                            async with ClientSession(read, write) as client:
+                                await client.initialize()
+                                first = await client.call_tool(tool, params)
+                                if case in ("before", "paused", "timeout"):
+                                    self.assertTrue(first.isError, first.structuredContent)
+                                else:
+                                    self.assertFalse(first.isError, first.structuredContent)
+                                    self.assertEqual(first.structuredContent["status"], "pending")
+                                    self.assertIn("evidence_ref", first.structuredContent)
+                                    self.assertNotIn("mocked-trade", first.model_dump_json())
+                                if case in ("buy", "after", "timeout"):
+                                    repeat = await client.call_tool(tool, params)
+                                    self.assertEqual(repeat.structuredContent["error"]["code"], "AMBIGUOUS_COMMIT")
+                anyio.run(check)
+                seq = directory / "sequence.log"
+                observed = seq.read_text().splitlines() if seq.exists() else []
+                expected = {
+                    "paused": [],
+                    "before": ["before:portfolio"],
+                    "timeout": ["before:portfolio", "before:positions", "post"],
+                    "after": ["before:portfolio", "before:positions", "post", "after:portfolio"],
+                }.get(case, (["before:positions"] if case=="sell" else []) +
+                    ["before:portfolio", "before:positions", "post", "after:portfolio", "after:positions"])
+                self.assertEqual(observed, expected)
+                self.assertEqual(len(list(directory.glob("sim-ack-*.json"))), int(case in ("buy", "sell", "after")))
+                self.assertEqual(len(list(directory.glob("*-after-provider.json"))), int(case in ("buy", "sell")))
 
 
 class ProviderHistoryCorrelation(unittest.TestCase):

@@ -394,6 +394,9 @@ class SimOrders:
                    limits=parse_sim_operator_config(config))
 
     def call(self, **args):
+        return self._call(args)
+
+    def _call(self, args, *, before_claim=None):
         request = Order.parse(args)
         if not (type(self.pin) is str and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", self.pin)
                 and type(self.api_key) is str and re.fullmatch(r"[A-Za-z0-9._~+/-]{1,512}", self.api_key)
@@ -417,6 +420,10 @@ class SimOrders:
             op = self.journal.prepare(request.key, intent, venue="sim")
         except JournalDenied:
             deny("IDEMPOTENCY_CONFLICT")
+        if before_claim is not None:
+            if self.journal.sim_intent_checkpoint(op, intent) != (0, "PREPARED"):
+                raise AmbiguousOrder(op) from None
+            before_claim(op, request)
         if not self.journal.claim_sim_attempt(op, intent):
             raise AmbiguousOrder(op) from None
         response = None

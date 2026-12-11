@@ -391,7 +391,7 @@ def local_status(journal, operation_id):
 def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders=None, sim_fixture=False,
                  portfolio=None, sim_close=None, score_preview=None, fixture_orders=None, risk=None, events=None, agents=None, replay=None,
                  gateway_transport="stdio", automation=None, score_catalog=None, tool_scope=None,
-                 sdk_status_enabled=False, sim_catalog_page_enabled=False, sim_catalog_scan_enabled=False, sim_catalog_recovery_key=None, sim_market_observation_enabled=False, sim_market_history_archive=None, sim_venue_book_enabled=False, sim_market_book_archive=None):
+                 sim_accounting_enabled=False, sdk_status_enabled=False, sim_catalog_page_enabled=False, sim_catalog_scan_enabled=False, sim_catalog_recovery_key=None, sim_market_observation_enabled=False, sim_market_history_archive=None, sim_venue_book_enabled=False, sim_market_book_archive=None):
     authentic = isinstance(reads, SimmerRestReads) and not reads.fixture_mode
     if authentic and evidence is None:
         raise ValueError("Authentic reads require a locally resolvable evidence store")
@@ -507,6 +507,11 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                                   or type(sim_orders.post) not in (SimPost, ProviderSimPost)):
         raise ValueError("SIM order adapter requires the same scoped journal and evidence")
     provider_sim_orders = sim_orders is not None and type(sim_orders.post) is ProviderSimPost
+    if type(sim_accounting_enabled) is not bool or sim_accounting_enabled and (
+            not provider_sim_orders or sim_fixture or type(portfolio) is not PortfolioReads
+            or portfolio.client is not reads or type(sim_orders.permit) is not Order
+            or sim_orders.permit.dry_run is not False):
+        raise ValueError("SIM accounting requires the scoped provider SIM write profile")
     if provider_sim_orders:
         if gateway_transport != "stdio" or type(reads) is not SimmerRestReads or not authentic:
             raise ValueError("Provider SIM orders require the scoped local owner profile")
@@ -672,7 +677,15 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                     result = preview_fixture_order(arguments, fixture_scope="fixture-mcp")
                 else:
                     adapter = sim_close if name == SIM_CLOSE else sim_orders
-                    data = await anyio.to_thread.run_sync(lambda: adapter.call(**arguments))
+                    def execute_sim():
+                        if not sim_accounting_enabled:
+                            return adapter.call(**arguments)
+                        def before_claim(operation, intent):
+                            evidence.capture_sim_accounting(
+                                phase="before", operation=operation, intent=intent,
+                                journal=journal, portfolio=portfolio)
+                        return adapter._call(arguments, before_claim=before_claim)
+                    data = await anyio.to_thread.run_sync(execute_sim)
                     complete = data["state"] == "filled"
                     status = "preview" if data["state"] == "preview" else "ok" if complete else "pending"
                     # Injected HTTP transports are fixtures even when they exercise
@@ -695,6 +708,16 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                         except Exception:
                             # The order may already exist even if local evidence storage failed.
                             raise AmbiguousOrder(data["legs"][0]["leg_ref"]) from None
+                        if sim_accounting_enabled:
+                            try:
+                                await anyio.to_thread.run_sync(lambda: evidence.capture_sim_accounting(
+                                    phase="after", operation=data["legs"][0]["leg_ref"],
+                                    intent=sim_orders.permit, journal=journal, portfolio=portfolio))
+                            except Exception:
+                                # The durable acknowledgement remains valid. Missing accounting
+                                # evidence must not turn a pending write into a retry signal.
+                                result["warnings"] = ["No independently reconciled fill is asserted; "
+                                                      "post-attempt accounting evidence is unavailable."]
             except AmbiguousOrder as exc:
                 result = error("AMBIGUOUS_COMMIT")
                 if type(exc.operation_id) is str and OP.fullmatch(exc.operation_id):
@@ -897,6 +920,8 @@ def main():
                         help="Expose the explicit SIM catalogue page tool over STDIO only.")
     parser.add_argument("--sim-catalog-scan", action="store_true",
                         help="Expose the bounded explicit-SIM catalogue discovery tool over STDIO only.")
+    parser.add_argument("--sim-provider-accounting", action="store_true",
+                        help="Capture private before/after observations for the explicit SIM intent.")
     parser.add_argument("--sim-catalog-recovery-key-file", type=Path,
                         help="Enable local STDIO recovery using an existing owner-only 32-byte key.")
     parser.add_argument("--sim-market-observations", action="store_true",
@@ -934,6 +959,8 @@ def main():
         provider_intent = _load_provider_sim_intent(args.sim_provider_intent_file)
     except (OSError, ValueError):
         parser.error("Could not validate private SIM intent file")
+    if args.sim_provider_accounting and (provider_intent is None or provider_intent[1].dry_run):
+        parser.error("--sim-provider-accounting requires an explicit SIM write intent")
     if provider_intent is not None:
         pin, permit, limits = provider_intent
         if (not portfolio_enabled or args.journal_dir is None or args.journal_scope not in (None, pin)
@@ -1038,6 +1065,7 @@ def main():
                                   replay=ReplayTools(reads,args.replay_dir) if replay_enabled else None,
                                   score_preview=score_preview,fixture_orders=order_book,
                                   automation=ReplayWorker(args.offline_status_dir) if args.offline_status_dir else None,
+                                  sim_accounting_enabled=args.sim_provider_accounting,
                                   sdk_status_enabled=args.sdk_adapter_status,
                                   sim_catalog_page_enabled=args.sim_catalog_page,
                                   sim_catalog_scan_enabled=args.sim_catalog_scan,
