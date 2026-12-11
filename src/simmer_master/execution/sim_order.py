@@ -290,8 +290,8 @@ class SimPost:
         return order.wire()
 
     def send(self, order, key, *, pin=None):
-        _require_lane(self, pin, key)
-        SimPost._checked_wire(self, order, key)
+        # The async boundary validates the lane immediately before creating
+        # the transport. Do not fetch the same provider settings twice here.
         return anyio.run(SimPost._post, self, order, key, pin)
 
     async def _post(self, order, key, pin):

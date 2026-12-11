@@ -118,7 +118,7 @@ class TestProviderSimTransport(unittest.TestCase):
         identity.assert_not_called()
         self.assertEqual(journal.mock_calls, [])
 
-    def test_future_lane_builds_exact_buy_and_sell_and_never_redirects_or_retries(self):
+    def test_provider_send_runs_one_preflight_and_never_redirects_or_retries(self):
         provider = ProviderSimPost()
         for request in (order(), order("sell", "0.00123")):
             seen = []
@@ -130,7 +130,7 @@ class TestProviderSimTransport(unittest.TestCase):
                 response = provider.send(request, "fixture-bearer", pin="agent-a")
             self.assertEqual(response.status, 307)
             transport.assert_called_once_with(retries=0, trust_env=False)
-            self.assertEqual(gate.call_count, 2)
+            gate.assert_called_once_with("agent-a", "fixture-bearer")
             self.assertEqual(len(seen), 1)
             req = seen[0]
             self.assertEqual((req.method, str(req.url)),
