@@ -7,7 +7,7 @@ import anyio
 import httpx
 
 from simmer_master.execution.sim_order import (
-    Order, ProviderSimPost, SimOrders, project, _read_sim_write_settings,
+    HttpResponse, Order, ProviderSimPost, SimOrders, project, _read_sim_write_settings,
 )
 from simmer_master.portfolio import PortfolioReads, safe_position_ref
 from simmer_master.rest_reads import ProviderError
@@ -219,6 +219,26 @@ class TestProviderSimTransport(unittest.TestCase):
         self.assertEqual(observed["reconciliation"], "pending")
         journal.reconcile.assert_not_called()
         attest.assert_not_called()
+
+    def test_receipt_buy_has_no_unrelated_share_ceiling(self):
+        def receipt(**changes):
+            row = {"success": True, "trade_id": "trade-a", "market_id": "market-a",
+                   "side": "yes", "action": "buy", "venue": "sim", "dry_run": False,
+                   "shares_bought": 1000001, "cost": 1.25, "new_price": 0.000001,
+                   "fill_status": "filled"}
+            return HttpResponse(200, {"content-type": "application/json"},
+                                json.dumps(row | changes).encode())
+
+        self.assertEqual(project(receipt(), order()), ("trade-a", "1000001", None))
+        for changes in ({"cost": 1.26}, {"new_price": 1.01}, {"shares_bought": 0},
+                        {"shares_sold": 1}):
+            with self.subTest(changes=changes), self.assertRaises(ProviderError):
+                project(receipt(**changes), order())
+        sell = order("sell", "1000001")
+        self.assertEqual(project(receipt(action="sell", shares_bought=0, shares_sold=1000001),
+                                 sell), ("trade-a", "1000001", None))
+        with self.assertRaises(ProviderError):
+            project(receipt(action="sell", shares_bought=0, shares_sold=1000002), sell)
 
     def test_missing_server_scope_is_not_defaulted_from_request(self):
         req = order()

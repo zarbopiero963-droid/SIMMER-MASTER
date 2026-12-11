@@ -333,11 +333,12 @@ class ProviderSimPost(SimPost):
 
 
 
-def _number(value, *, min_value=Decimal(0), max_value=Decimal(1_000_000)):
+def _number(value, *, min_value=Decimal(0), max_value=None):
     if type(value) not in (int, Decimal):
         deny("BLOCKED_PROVIDER_CONTRACT")
     n = Decimal(value)
-    if not n.is_finite() or not min_value <= n <= max_value or abs(n.as_tuple().exponent) > 18:
+    if (not n.is_finite() or n < min_value or (max_value is not None and n > max_value)
+            or abs(n.as_tuple().exponent) > 18):
         deny("BLOCKED_PROVIDER_CONTRACT")
     s = format(n, "f")
     return s.rstrip("0").rstrip(".") if "." in s else s
@@ -361,12 +362,14 @@ def project(response, request):
     if (row.get("dry_run") is not False or type(trade_id) is not str
             or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", trade_id)):
         deny("BLOCKED_PROVIDER_CONTRACT")
+    # A BUY commits a spend, not a share count; price determines the latter.
+    # A SELL is explicitly bounded by the quantity the operator authorized.
     field = "shares_bought" if request.action == "buy" else "shares_sold"
     opposite = "shares_sold" if request.action == "buy" else "shares_bought"
     if opposite in row and _number(row[opposite]) != "0":
         deny("BLOCKED_PROVIDER_CONTRACT")
     quantity = _number(row.get(field), min_value=Decimal("0.000000000000000001"),
-                       max_value=Decimal(request.quantity) if request.action == "sell" else Decimal(1_000_000))
+                       max_value=Decimal(request.quantity) if request.action == "sell" else None)
     # Do not call post-trade market price an execution price.
     _number(row.get("new_price"), max_value=Decimal(1))
     full = row.get("fill_status") == "filled"
