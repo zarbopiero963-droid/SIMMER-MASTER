@@ -4,6 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from decimal import Decimal
+from fractions import Fraction
 import hashlib
 import hmac
 import json
@@ -295,3 +296,52 @@ def observe_sim_accounting(portfolio, *, intent, journal):
         None if balance is None else Amount.from_decimal(balance, Denomination(Unit.SIM)),
         None if holding is None else Amount.from_decimal(holding, Denomination(Unit.OUTCOME_SHARES, position)))
     return ObservedSimAccounting(intent_sha, began, balance_at, holding_at, snapshot, client.fixture_mode)
+
+
+def decode_sim_accounting_receipt(entry, *, expected_position):
+    """Decode a hash-verified private record, without asserting source or fill."""
+    if (type(entry) is not dict or set(entry) != {
+            "schema", "phase", "journal_checkpoint", "ack", "operation", "intent_sha256",
+            "scope_sha256", "position_ref", "fixture", "bounds_utc", "balance", "holding",
+            "build_sha", "evidence_class"} or not _POS.fullmatch(expected_position)
+            or entry["position_ref"] != expected_position
+            or any(type(entry[key]) is not str or re.fullmatch(r"[a-f0-9]{64}", entry[key]) is None
+                   for key in ("scope_sha256", "intent_sha256"))
+            or type(entry["fixture"]) is not bool
+            or type(entry["build_sha"]) is not str
+            or re.fullmatch(r"[a-f0-9]{40}", entry["build_sha"]) is None):
+        raise ValueError("Invalid private SIM accounting fields")
+
+    wire_times = entry["bounds_utc"]
+    if type(wire_times) is not list or len(wire_times) != 3:
+        raise ValueError("Invalid SIM accounting time bounds")
+    times = []
+    for value in wire_times:
+        if type(value) is not str or not 1 <= len(value) <= 32:
+            raise ValueError("Invalid SIM accounting timestamp")
+        stamp = datetime.fromisoformat(value)
+        if stamp.isoformat() != value or stamp.utcoffset() != timedelta(0):
+            raise ValueError("SIM accounting timestamp must be canonical UTC")
+        times.append(stamp)
+    if not times[0] <= times[1] <= times[2]:
+        raise ValueError("Reversed SIM accounting time bounds")
+
+    def decode(value, denomination):
+        if value is None:
+            return None
+        if type(value) is not dict or set(value) != {"unit", "scope", "numerator", "denominator"}:
+            raise ValueError("Invalid SIM accounting amount")
+        n, d = value["numerator"], value["denominator"]
+        if (type(n) is not str or re.fullmatch(r"0|[1-9][0-9]{0,35}", n) is None
+                or type(d) is not str or re.fullmatch(r"[1-9][0-9]{0,18}", d) is None):
+            raise ValueError("Invalid SIM accounting rational")
+        fraction = Fraction(int(n), int(d))
+        result = Amount(fraction, denomination)
+        if fraction >= 10**18 or 10**18 % fraction.denominator or result.wire() != value:
+            raise ValueError("Noncanonical or cross-unit SIM accounting amount")
+        return result
+
+    snapshot = SimAccountingSnapshot(entry["scope_sha256"], expected_position,
+        decode(entry["balance"], Denomination(Unit.SIM)),
+        decode(entry["holding"], Denomination(Unit.OUTCOME_SHARES, expected_position)))
+    return ObservedSimAccounting(entry["intent_sha256"], *times, snapshot, entry["fixture"])

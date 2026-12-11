@@ -35,10 +35,10 @@ from . import sim_catalog_venue_book_contract as venue_book_contract
 from . import sim_catalog_book_archive_contract as local_book_contract
 from .sim_catalog_book_archive import SimCatalogBookArchive
 from .rest_reads import ProviderError, SimmerRestReads
-from .storage.journal import Journal, OP
+from .storage.journal import Journal, OP, SCOPE
 from .storage.sim_accounting_receipts import read_accounting, write_accounting
 from .ops.replay_worker import ReplayWorker, TOOL as AUTOMATION_TOOL
-from .portfolio import PORTFOLIO_DISPATCH, PortfolioReads
+from .portfolio import PORTFOLIO_DISPATCH, PortfolioReads, safe_position_ref
 from .policy import sim_trade_window, validate_sim_trade_market
 from .risk.reads import RISK_DISPATCH, RiskReads
 from .events.alerts import AlertReads, EVENT_DISPATCH, LOCAL_EVENTS
@@ -46,7 +46,7 @@ from .events.feed import EventFeed
 from .agents import AgentViews, AGENT_DISPATCH, LOCAL_TOOL as LOCAL_AGENT_TOOL
 from .replay.tools import ReplayTools, REPLAY_DISPATCH, LOCAL_REPLAY
 from .financial_policy import FinancialBoundaryError, deny_tool, require_sim_process
-from .settlement_sim import SimClose, observe_sim_accounting
+from .settlement_sim import SimClose, decode_sim_accounting_receipt, observe_sim_accounting
 from .execution.dutching import ScorePreview
 from .execution.orders import FixtureOrders
 from .execution.batches import batch_preview
@@ -267,6 +267,26 @@ class EvidenceStore:
         if any(receipt.get(key) != value for key, value in expected.items()):
             raise ValueError("SIM accounting receipt binding mismatch")
         return receipt
+
+
+    def read_sim_accounting_pair(self, *, operation, intent, journal, pin, fixture,
+                                 before_ref, after_ref):
+        """Return ordered, typed observations, never a confirmation or retry permit."""
+        if (type(journal) is not Journal or type(pin) is not str or SCOPE.fullmatch(pin) is None
+                or hashlib.sha256(("sim/local/v1:" + pin).encode("ascii")).hexdigest() != journal.scope
+                or type(intent) is not Order or intent.market is None
+                or intent.side not in ("yes", "no") or intent.action not in ("buy", "sell")):
+            raise ValueError("An exact SIM accounting position and scope are required")
+        validate_sim_trade_market(intent.market)
+        position = safe_position_ref(pin, intent.market, intent.side)
+        records = [self.read_sim_accounting(phase=phase, operation=operation, intent=intent,
+                                           journal=journal, fixture=fixture, receipt_ref=ref)
+                   for phase, ref in (("before", before_ref), ("after", after_ref))]
+        before, after = [decode_sim_accounting_receipt(record, expected_position=position)
+                         for record in records]
+        if before.position_read_utc >= after.started_utc:
+            raise ValueError("SIM accounting observations overlap or are out of order")
+        return before, after
 
 
     def observe_sim_trade_reference(self, *, operation, intent, journal, portfolio, since, until):

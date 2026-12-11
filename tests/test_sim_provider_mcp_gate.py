@@ -430,6 +430,17 @@ class ProviderAccountingObservation(unittest.TestCase):
         def read(reference, phase="after", fixture=True):
             return reopened.read_sim_accounting(phase=phase, operation=op, intent=self.intent,
                 journal=Journal(self.root, self.pos["agent_id"]), fixture=fixture, receipt_ref=reference)
+        def pair(first=before_ref, second=after_ref, **changes):
+            kwargs = dict(operation=op, intent=self.intent, journal=self.journal,
+                pin=self.pos["agent_id"], fixture=True, before_ref=first, after_ref=second)
+            kwargs.update(changes)
+            return reopened.read_sim_accounting_pair(**kwargs)
+        self.assertEqual(pair(), (before, after))
+        for args in ((after_ref, before_ref), (before_ref, before_ref)):
+            with self.subTest(args=args), self.assertRaises(ValueError):
+                pair(*args)
+        with self.assertRaises(ValueError):
+            pair(pin="different-agent")
         record = read(after_ref)
         self.assertEqual(record["evidence_class"], "local_sim_accounting_fixture")
         self.assertEqual(record["build_sha"], "1" * 40)
@@ -514,3 +525,38 @@ assert record["build_sha"] == "1" * 40
         with self.assertRaises(OSError):
             store.read_sim_accounting(phase="before", operation=op, intent=self.intent,
                 journal=self.journal, fixture=True, receipt_ref=ref)
+
+
+    def test_pair_rejects_wrong_scope_amount_and_chronology_even_with_matching_hash(self):
+        import hashlib
+        import json
+        from simmer_master.mcp.registry import canonical
+
+        digest = hashlib.sha256(self.intent.wire()).hexdigest()
+        op = self.journal.prepare(self.intent.key, digest, venue="sim")
+        store = EvidenceStore(self.root, "1" * 40)
+        def capture(phase):
+            return store.capture_sim_accounting(phase=phase, operation=op, intent=self.intent,
+                journal=self.journal, portfolio=self.f.portfolio)
+        _, before_ref = capture("before")
+        self.assertTrue(self.journal.claim_sim_attempt(op, digest))
+        store.record_sim_acknowledgement(operation=op, intent_sha=digest,
+            receipt_ref="sha256:" + "a" * 64, journal=self.journal)
+        _, after_ref = capture("after")
+        path = self.root / f"sim-accounting-{op}-after-fixture.json"
+        original = json.loads(path.read_bytes())
+        for data in (
+            dict(original, position_ref="simpos_" + "0" * 64),
+            dict(original, holding=dict(original["holding"], unit="SIM", scope=None)),
+            dict(original, balance=dict(original["balance"], numerator="2", denominator="3")),
+            dict(original, bounds_utc=[self.now.isoformat()] * 3),
+            dict(original, bounds_utc=list(reversed(original["bounds_utc"]))),
+        ):
+            with self.subTest(fields=[key for key in data if data[key] != original[key]]):
+                wire = (canonical(data) + "\n").encode()
+                path.write_bytes(wire)
+                ref = "sha256:" + hashlib.sha256(wire).hexdigest()
+                with self.assertRaises(ValueError):
+                    store.read_sim_accounting_pair(operation=op, intent=self.intent, journal=self.journal,
+                        pin=self.pos["agent_id"], fixture=True, before_ref=before_ref, after_ref=ref)
+        self.assertEqual(self.journal.operation_status(op)["status"], "AMBIGUOUS")

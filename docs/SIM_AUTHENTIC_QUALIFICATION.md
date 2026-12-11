@@ -32,3 +32,12 @@ la prova con `read_sim_accounting`; il digest non è una firma del provider.
 Il metodo non è collegato al ciclo d’invio MCP, non abbina ancora due
 ricevute per un verdetto, non attesta un riempimento o la causa del delta,
 e non cambia lo stato del journal.
+
+`read_sim_accounting_pair` recupera due ricevute già registrate, con
+riferimenti hash distinti per fase, e verifica intento, account, mercato,
+esito, denominazioni e orari UTC locali non sovrapposti. Restituisce
+due osservazioni contabili, non un verdetto. La sequenza locale non
+dimostra il momento del fill, l'assenza di operazioni concorrenti o la
+causa delle variazioni; prima di una riconciliazione serve ancora il
+riscontro del registro e degli importi effettivi. Nessun aggiornamento al
+journal o nuovo invio.
