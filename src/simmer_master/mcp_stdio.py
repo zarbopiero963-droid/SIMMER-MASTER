@@ -373,12 +373,30 @@ class EvidenceStore:
     def compare_sim_trade_observations(self, *, operation, intent, journal, portfolio,
                                        fixture, before_ref, after_ref, since, until):
         """Read-only check of correlated SIM position deltas; no fill verdict."""
+        pin = self._sim_history_lane_pin(portfolio, fixture)
+        before, after = self.read_sim_accounting_pair(operation=operation, intent=intent,
+            journal=journal, pin=pin, fixture=fixture, before_ref=before_ref, after_ref=after_ref)
+        return self._compare_sim_history(operation, intent, journal, portfolio, fixture,
+                                         before, after, since, until)
+
+    def compare_indexed_sim_trade_observations(self, *, operation, intent, journal, portfolio,
+                                               fixture, since, until):
+        """Reopen the private index first, then compare with one scoped history page."""
+        pin = self._sim_history_lane_pin(portfolio, fixture)
+        before, after = self.reopen_indexed_sim_accounting(operation=operation, intent=intent,
+            journal=journal, pin=pin, fixture=fixture)
+        return self._compare_sim_history(operation, intent, journal, portfolio, fixture,
+                                         before, after, since, until)
+
+    @staticmethod
+    def _sim_history_lane_pin(portfolio, fixture):
         if (type(portfolio) is not PortfolioReads or type(portfolio.client) is not SimmerRestReads
                 or type(fixture) is not bool or fixture != portfolio.client.fixture_mode):
             raise ValueError("A matching SIM accounting and history lane is required")
-        pin = portfolio.client._sim_pin
-        before, after = self.read_sim_accounting_pair(operation=operation, intent=intent,
-            journal=journal, pin=pin, fixture=fixture, before_ref=before_ref, after_ref=after_ref)
+        return portfolio.client._sim_pin
+
+    def _compare_sim_history(self, operation, intent, journal, portfolio, fixture,
+                             before, after, since, until):
         window = sim_trade_window(since, until)
         if window is None or not window[0] <= before.position_read_utc < after.started_utc <= window[1]:
             raise ValueError("The SIM history window must cover the gap between observations")

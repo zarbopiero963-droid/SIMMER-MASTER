@@ -728,15 +728,25 @@ assert record["build_sha"] == "1" * 40
         history = dict(TRADE, market_id=self.market, side="no", action="buy",
                        shares=2.5, cost=80, created_at="2026-01-01T00:00:02.500000001Z")
 
-        def compare(**changes):
+        reopened = EvidenceStore(self.root, "2" * 40, create=False)
+
+        def compare(indexed=False, **changes):
             opts = dict(operation=op, intent=self.intent, journal=self.journal, portfolio=self.f.portfolio,
-                        fixture=True, before_ref=before_ref, after_ref=after_ref,
-                        since="2026-01-01T00:00:00Z", until="2026-01-01T00:00:10Z")
+                        fixture=True, since="2026-01-01T00:00:00Z", until="2026-01-01T00:00:10Z")
             opts.update(changes)
-            return store.compare_sim_trade_observations(**opts)
-        for changes in ({"fixture": False}, {"since": "2026-01-01T00:00:03Z"}):
-            with self.assertRaises(ValueError):
-                compare(**changes)
+            if indexed:
+                return reopened.compare_indexed_sim_trade_observations(**opts)
+            return store.compare_sim_trade_observations(
+                before_ref=before_ref, after_ref=after_ref, **opts)
+
+        with self.assertRaises(FileNotFoundError):
+            compare(indexed=True)
+        store.index_sim_accounting_pair(operation=op, intent=self.intent, journal=self.journal,
+            pin=self.pos["agent_id"], fixture=True, before_ref=before_ref, after_ref=after_ref)
+        for indexed in (False, True):
+            for changes in ({"fixture": False}, {"since": "2026-01-01T00:00:03Z"}):
+                with self.assertRaises(ValueError):
+                    compare(indexed=indexed, **changes)
         self.assertEqual(self.f.calls, [])
         for changes, history_status, between, position in (
             ({}, "matching_trade_reference", True, True),
@@ -749,8 +759,17 @@ assert record["build_sha"] == "1" * 40
             with self.subTest(changes=changes):
                 self.f.calls.clear()
                 self.f.payloads["/api/sdk/trades"] = {"trades":[dict(history, **changes)], "total_count":1}
-                self.assertEqual(compare(), {"history_status":history_status,
-                    "timestamp_between_local_reads":between, "position_matches":position,
-                    "balance_matches":None, "fixture":True})
-                self.assertEqual([x[0] for x in self.f.calls], ["/api/sdk/agents/me", "/api/sdk/trades"])
-                self.assertEqual(self.journal.operation_status(op)["status"], "AMBIGUOUS")
+                for indexed in (False, True):
+                    self.f.calls.clear()
+                    self.assertEqual(compare(indexed=indexed), {"history_status":history_status,
+                        "timestamp_between_local_reads":between, "position_matches":position,
+                        "balance_matches":None, "fixture":True})
+                    self.assertEqual([x[0] for x in self.f.calls], ["/api/sdk/agents/me", "/api/sdk/trades"])
+                    self.assertEqual(self.journal.operation_status(op)["status"], "AMBIGUOUS")
+        self.f.calls.clear()
+        before = self.root / f"sim-accounting-{op}-before-fixture.json"
+        before.write_bytes(before.read_bytes() + b" ")
+        with self.assertRaisesRegex(ValueError, "hash mismatch"):
+            compare(indexed=True)
+        self.assertEqual(self.f.calls, [])
+        self.assertEqual(self.journal.operation_status(op)["status"], "AMBIGUOUS")

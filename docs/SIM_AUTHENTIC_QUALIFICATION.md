@@ -74,3 +74,10 @@ Indice assente, incompleto o modificato non prova nulla. Una
 riscrittura coerente di tutti i file da parte del proprietario non
 è esclusa: questa è custodia locale, non una firma o un ancoraggio
 indipendente. Nessun nuovo strumento MCP, invio, retry o verdetto.
+
+La funzione locale in sola lettura
+`compare_indexed_sim_trade_observations` recupera indice e ricevute,
+poi confronta la posizione con una pagina di registro SIM entro una
+finestra dichiarata. Se la custodia non passa, non legge il provider.
+Non elenca le ricevute, non è uno strumento MCP, non scrive nel
+journal e non conclude saldo, commissioni o esecuzione.
