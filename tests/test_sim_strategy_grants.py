@@ -213,3 +213,17 @@ class StrategyAuthorizationTests(unittest.TestCase):
         for index in range(30, 32):
             orders.call(**(BASE | dict(idempotency_key=f"fixture-strategy-order-{index}")))
         self.assertEqual(len(self.calls), 2)
+
+    def test_budget_requires_aware_reader_and_all_authorized_limits(self):
+        legacy = r"^grant_[a-f0-9]{32}$"
+        self.assertRegex(self.issue(), legacy)
+        for buy, sell in (("2", None), (None, "1"), ("2", "1")):
+            grant = self.issue(total_buy_sim=buy, total_sell_shares=sell)
+            self.assertNotRegex(grant, legacy)
+            with self.journal.connect() as conn:
+                if buy and sell:
+                    conn.execute("UPDATE sim_strategy_budgets SET total_buy_sim=NULL WHERE grant_id=?", (grant,))
+                else:
+                    conn.execute("DELETE FROM sim_strategy_budgets WHERE grant_id=?", (grant,))
+            with self.assertRaisesRegex(JournalDenied, "inconsistent"):
+                self.journal.sim_strategy_grant_status(grant)

@@ -18,7 +18,7 @@ OP = re.compile(r"op_[0-9a-f]{32}")
 RECORD = re.compile(r"(?:op_|review_)[0-9a-f]{32}")
 KEY = re.compile(r"[A-Za-z0-9_-]{16,128}")
 SCOPE = re.compile(r"[A-Za-z0-9_-]{1,128}")
-GRANT = re.compile(r"grant_[a-f0-9]{32}")
+GRANT = re.compile(r"(?:grant|budget_b|budget_s|budget_bs)_[a-f0-9]{32}")
 DB = "operations.sqlite3"
 RESTORED_INSPECTION = 0x534D5235
 
@@ -280,7 +280,9 @@ class Journal:
             )
         except ValueError:
             raise JournalDenied("Invalid SIM strategy quantity limit") from None
-        grant = "grant_" + uuid4().hex
+        # Legacy readers must reject grants whose cumulative constraints they cannot enforce.
+        actions = ("b" if buy_budget else "") + ("s" if sell_budget else "")
+        grant = (f"budget_{actions}_" if actions else "grant_") + uuid4().hex
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             conn.execute("""
@@ -341,6 +343,11 @@ class Journal:
             limits = conn.execute("""
                 SELECT total_buy_sim, total_sell_shares FROM sim_strategy_budgets WHERE grant_id=?
             """, (grant_id,)).fetchone()
+        if grant_id.startswith("budget_"):
+            buy, sell = limits or (None, None)
+            actions = ("b" if buy else "") + ("s" if sell else "")
+            if not grant_id.startswith(f"budget_{actions}_"):
+                raise JournalDenied("Missing or inconsistent SIM strategy budget")
         return dict(zip(("grant_id", "strategy", "market", "side", "max_buy_sim", "max_sell_shares",
                          "starts_at", "expires_at", "revoked_at", "total_buy_sim", "total_sell_shares"),
                         (*row, *(limits or (None, None)))))
