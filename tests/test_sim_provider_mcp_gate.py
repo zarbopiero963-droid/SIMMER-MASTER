@@ -425,12 +425,30 @@ class ProviderAccountingObservation(unittest.TestCase):
         after, after_ref = capture("after")
         self.assertLess(before.position_read_utc, after.started_utc)
         self.assertNotEqual(before_ref, after_ref)
-        record = json.loads((self.root / (after_ref.split(":")[1] + ".json")).read_text())
-        self.assertEqual(record["tool"], "sim_accounting_checkpoint")
+        reopened = EvidenceStore(self.root, "2" * 40, create=False)
+
+        def read(reference, phase="after", fixture=True):
+            return reopened.read_sim_accounting(phase=phase, operation=op, intent=self.intent,
+                journal=Journal(self.root, self.pos["agent_id"]), fixture=fixture, receipt_ref=reference)
+        record = read(after_ref)
         self.assertEqual(record["evidence_class"], "local_sim_accounting_fixture")
-        self.assertFalse(record["complete"])
-        self.assertNotIn("balance", record)
-        self.assertNotIn("holding", record)
+        self.assertEqual(record["build_sha"], "1" * 40)
+        self.assertEqual(record["balance"], after.snapshot.balance.wire())
+        self.assertEqual(record["holding"], after.snapshot.holding.wire())
+        self.assertEqual(read(before_ref, "before")["holding"], before.snapshot.holding.wire())
+        file = self.root / f"sim-accounting-{op}-after-fixture.json"
+        self.assertEqual(file.stat().st_mode & 0o777, 0o600)
+        with self.assertRaises(FileNotFoundError):
+            read(after_ref, fixture=False)
+        with self.assertRaises(ValueError):
+            read(before_ref)
+        with self.assertRaisesRegex(ValueError, "Conflicting"):
+            capture("after")
+        self.assertEqual(read(after_ref), record)
+        record["holding"] = None
+        file.write_text(json.dumps(record))
+        with self.assertRaisesRegex(ValueError, "hash mismatch"):
+            read(after_ref)
         self.assertEqual(self.journal.operation_status(op)["status"], "AMBIGUOUS")
 
     def test_accounting_rejects_attempt_consumed_during_reads(self):
@@ -458,3 +476,41 @@ class ProviderAccountingObservation(unittest.TestCase):
             store.capture_sim_accounting(phase="before", operation=op, intent=self.intent,
                                          journal=self.journal, portfolio=self.f.portfolio)
         self.assertEqual(self.f.calls, [])
+
+    def test_accounting_reopens_in_fresh_process_and_refuses_symlink(self):
+        import hashlib
+        import os
+        import subprocess
+        import sys
+
+        digest = hashlib.sha256(self.intent.wire()).hexdigest()
+        op = self.journal.prepare(self.intent.key, digest, venue="sim")
+        store = EvidenceStore(self.root, "1" * 40)
+        _, ref = store.capture_sim_accounting(phase="before", operation=op, intent=self.intent,
+            journal=self.journal, portfolio=self.f.portfolio)
+        script = """
+import sys
+from pathlib import Path
+from simmer_master.execution.sim_order import Order
+from simmer_master.mcp_stdio import EvidenceStore
+from simmer_master.storage.journal import Journal
+root, pin, market, op, ref = sys.argv[1:]
+intent = Order(market, "no", "buy", "2.5", "fixture-key-0001", False)
+record = EvidenceStore(Path(root), "2" * 40, create=False).read_sim_accounting(
+    phase="before", operation=op, intent=intent, journal=Journal(root, pin),
+    fixture=True, receipt_ref=ref)
+assert record["holding"]["numerator"] == "0"
+assert record["balance"]["unit"] == "SIM"
+assert record["build_sha"] == "1" * 40
+"""
+        result = subprocess.run([sys.executable, "-B", "-c", script, str(self.root),
+            self.pos["agent_id"], self.market, op, ref],
+            env=os.environ.copy(), capture_output=True, timeout=12, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        file = self.root / f"sim-accounting-{op}-before-fixture.json"
+        moved = self.root / "moved.json"
+        file.rename(moved)
+        file.symlink_to(moved.name)
+        with self.assertRaises(OSError):
+            store.read_sim_accounting(phase="before", operation=op, intent=self.intent,
+                journal=self.journal, fixture=True, receipt_ref=ref)

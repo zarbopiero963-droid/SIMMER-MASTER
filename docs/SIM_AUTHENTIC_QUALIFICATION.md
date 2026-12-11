@@ -19,14 +19,16 @@ Il confronto contabile Python `compare_sim_accounting` usa il nucleo monetario c
 
 `observe_sim_accounting` raccoglie in Python, senza invii, saldo e posizione SIM in due letture distinte con autenticazione dell’agente, hash dell’intento e orari UTC locali. Non presume che le due letture siano atomiche o che la causa del delta sia l’ordine. Preserva uno zero solo quando il provider lo riporta nella posizione dello stesso mercato ed esito; una riga omessa resta sconosciuta. Non salva né espone la rilevazione via MCP.
 
-`EvidenceStore.capture_sim_accounting` aggiunge una ricevuta privata con
-il digest della proiezione e della fase osservata. Richiede un intento
-`PREPARED` prima del tentativo oppure un tentativo `AMBIGUOUS` con ricevuta
-persistente di invio per la fase successiva. Rilegge il checkpoint prima e
-dopo le due GET; se lo stato cambia durante la lettura, non pubblica la
-ricevuta. La proiezione include orari locali, intento, scope, posizione,
-denominazioni e il marcatore fixture. La ricevuta distingue fixture e lettura
-del provider anche senza accedere alla proiezione. Saldo e quote non compaiono nel file
-di evidenza. È un metodo Python, non ancora collegato al ciclo di invio
-MCP: non attesta un riempimento, una correlazione temporale lato provider
-o la causa di un delta, e non cambia lo stato del journal.
+`EvidenceStore.capture_sim_accounting` aggiunge una ricevuta con
+proiezione contabile e fase osservata, legate al digest dell’intento.
+Richiede un intento `PREPARED` prima del tentativo oppure un tentativo
+`AMBIGUOUS` con ricevuta persistente di invio per la fase successiva.
+Rilegge il checkpoint prima e dopo le due GET; se lo stato cambia durante
+la lettura, non pubblica la ricevuta. I file owner-only sono distinti per
+fase e per origine fixture/provider, e non sovrascrivono una proiezione
+diversa. Gli importi esatti restano nella directory privata e non vanno
+pubblicati. Conservare separatamente il riferimento SHA-256 per riaprire
+la prova con `read_sim_accounting`; il digest non è una firma del provider.
+Il metodo non è collegato al ciclo d’invio MCP, non abbina ancora due
+ricevute per un verdetto, non attesta un riempimento o la causa del delta,
+e non cambia lo stato del journal.
