@@ -166,7 +166,7 @@ def _preflight_denied(reason):
 
 
 def _read_sim_write_settings(pin, key):
-    """Fixed authenticated GETs only; return neither credentials nor raw settings."""
+    """Read fixed authenticated GETs; return only after validating both pause sources."""
     deadline = monotonic() + 6
     transport = httpx.HTTPTransport(retries=0, trust_env=False)
     headers = {"Authorization": "Bearer " + key, "Accept": "application/json",
@@ -198,7 +198,6 @@ def _read_sim_write_settings(pin, key):
             settings = fetch(client, "/api/sdk/settings")
             if "trading_paused" in settings and settings["trading_paused"] is not False:
                 _preflight_denied("Provider account and agent pause settings disagree; no SIM order was sent.")
-            settings["trading_paused"] = account["trading_paused"]
             identity = fetch(client, "/api/sdk/agents/me")
     except ProviderError as exc:
         if exc.phase == "local_preflight":
@@ -213,8 +212,7 @@ def _verify_provider_sim_scope(pin, key):
     # This examines fresh service facts, not an operator flag, dry-run, custom
     # header, or asserted wallet balance. POST itself keeps fixed venue=sim.
     settings, identity = _read_sim_write_settings(pin, key)
-    if settings.get("trading_paused") is not False:
-        _preflight_denied("Provider trading pause state is not explicitly off.")
+    # The reader enforces the account pause and rejects conflicting SDK settings.
     # Separate provider facts from the application's conservative no-LIVE policy.
     if settings.get("sdk_real_trading_enabled") is not False:
         _preflight_denied("Cannot establish no-LIVE: the provider SDK real-trading setting is not explicitly off.")
@@ -246,8 +244,8 @@ def _require_lane(post, pin, key):
 class SimPost:
     """Fixed HTTPS endpoint, bounded response, no redirects or ambient credentials.
 
-    Until the authentic SIM gate is cleared, only an exact MockTransport is
-    accepted. Dry-run is not assumed to be safe on the provider.
+    This exact class is fixture-only. The distinct ProviderSimPost lane
+    qualifies the authenticated provider profile and does not send previews.
     """
     def __init__(self, *, timeout=10, transport=None):
         if type(timeout) not in (int,float) or not 0 < timeout <= 20:

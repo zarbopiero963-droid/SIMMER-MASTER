@@ -25,6 +25,10 @@
 | `config/set-simmer-key.sh` | API key management script |
 | `config/simmer-mcp-wrapper.sh` | MCP wrapper |
 
+## Architettura: Simmer nativo, estensioni locali
+
+Usare MCP, SDK o REST ufficiali quando preservano esattamente il contratto richiesto. Strategie, dutching, cashout, rischio, backtest, H24, multi-agente e persistenza restano responsabilità di SIMMER MASTER. Rimuovere i gateway e i controlli locali solo quando nessuna protezione o funzionalità viene persa. Vedi la [direttiva e la matrice delle decisioni](docs/SIM_NATIVE_ARCHITECTURE.md).
+
 ## Condizione di rilascio: DEMO SIM autentico
 
 Il rilascio non è completo senza BUY e SELL realmente eseguiti tramite SIMMER MASTER MCP sul saldo virtuale Simmer. Vedi i [criteri di accettazione e le evidenze richieste](docs/SIM_CONFIGURATION_POLICY.md#criterio-di-rilascio-demo-sim-autentico). Letture API, mock, anteprime e CI non soddisfano questa condizione.

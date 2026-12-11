@@ -8,6 +8,10 @@ Segui la [MASTER CONTROL #88](https://github.com/zarbopiero963-droid/SIMMER-MAST
 - Due letture autenticate espressamente SIM, portafoglio e posizioni attive, usano solamente le GET con filtro SIM esatto e verifica d'identità. Il flag generale dell'agente non autorizza altri strumenti e non annulla queste due letture. Se il provider dichiara un ambito incompatibile, rifiutare la risposta, non sostituire i totali.
 - Mantenere separati i controlli sulle scritture e sulle letture non esplicitamente qualificate. Non inoltrare alcun ordine LIVE; nessuna prova dispositiva senza l'isolamento effettivo della venue virtuale. Registrare casi negativi e prove autentiche separatamente con SHA, ricevuta e revisione.
 
+## Semantica nativa Simmer
+
+Applicare la [direttiva nativa e il registro delle decisioni](docs/SIM_NATIVE_ARCHITECTURE.md). Eliminare soltanto la ridondanza dimostrata sul contratto e sul percorso effettivo, conservando copertura funzionale, autenticazione, autorizzazioni, pausa, SIM/LIVE, integrità, journal, idempotenza e riconciliazione. Un preflight positivo, anteprima o HTTP 200 in lettura non certifica un ordine.
+
 ## Flussi di qualifica indipendenti
 
 Sviluppo, regressioni OFFLINE e collaudi autentici SIM avanzano in parallelo quando le dipendenze lo permettono. Non attendere la fine delle 26 schede e non promuovere prove locali a HARD REAL. Per il SIM autentico scegliere dal catalogo mercati compatibili e variare importi virtuali, esiti e tagli nei limiti del provider e del saldo, senza ID, categorie o importi imposti dal motore. Continuare gli altri flussi se una prova autentica non è ammissibile; LIVE resta OFF.

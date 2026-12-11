@@ -23,29 +23,41 @@ def order(action="buy", quantity="1.25", dry_run=False):
 
 class TestProviderSimTransport(unittest.TestCase):
     def setUp(self):
-        reader = patch("simmer_master.execution.sim_order._read_sim_write_settings",
-                       return_value=({"trading_paused": True}, {}))
-        self.settings = reader.start()
+        self.documents = {"/api/sdk/user/settings": {"trading_paused": True}}
+        def respond(req):
+            self.assertEqual(req.method, "GET")
+            self.assertEqual(req.url.host, "api.simmer.markets")
+            return httpx.Response(200, stream=httpx.ByteStream(json.dumps(self.documents[req.url.path]).encode()),
+                                  headers={"Content-Type": "application/json"})
+        self.settings = Mock(side_effect=respond)
+        reader = patch("httpx.HTTPTransport", return_value=httpx.MockTransport(self.settings))
+        reader.start()
         self.addCleanup(reader.stop)
 
+    def set_profile(self, *, paused, settings, identity):
+        self.documents = {
+            "/api/sdk/user/settings": {"trading_paused": paused},
+            "/api/sdk/settings": settings,
+            "/api/sdk/agents/me": identity,
+        }
+
     def test_functional_preflight_admits_only_explicit_same_agent_no_live(self):
-        base_settings = {"trading_paused": False, "sdk_real_trading_enabled": False}
+        base_settings = {"sdk_real_trading_enabled": False}
         base_identity = {"agent_id": "agent-a", "real_trading_enabled": False}
-        self.settings.return_value = (base_settings, base_identity)
+        self.set_profile(paused=False, settings=base_settings, identity=base_identity)
         ProviderSimPost().require_lane("agent-a", "fixture-bearer")
-        self.settings.return_value = (
-            base_settings | {"wallet_address": "fixture", "hyperliquid_wallet_address": "fixture"},
-            base_identity | {"per_agent_wallet_address": "fixture"},
-        )
+        self.set_profile(paused=False,
+            settings=base_settings | {"wallet_address": "fixture", "hyperliquid_wallet_address": "fixture"},
+            identity=base_identity | {"per_agent_wallet_address": "fixture"})
         ProviderSimPost().require_lane("agent-a", "fixture-bearer")
 
-        for settings, identity, reason in (
-            (base_settings | {"trading_paused": True}, base_identity, "trading pause"),
-            (base_settings | {"sdk_real_trading_enabled": True}, base_identity, "SDK real-trading setting"),
-            (base_settings, base_identity | {"real_trading_enabled": 1}, "agent real-trading flag"),
-            (base_settings, base_identity | {"agent_id": "other"}, "identity does not match"),
+        for paused, settings, identity, reason in (
+            (True, base_settings, base_identity, "trading pause"),
+            (False, base_settings | {"sdk_real_trading_enabled": True}, base_identity, "SDK real-trading setting"),
+            (False, base_settings, base_identity | {"real_trading_enabled": 1}, "agent real-trading flag"),
+            (False, base_settings, base_identity | {"agent_id": "other"}, "identity does not match"),
         ):
-            self.settings.return_value = (settings, identity)
+            self.set_profile(paused=paused, settings=settings, identity=identity)
             with self.subTest(reason=reason), self.assertRaisesRegex(ProviderError, reason) as err:
                 ProviderSimPost().require_lane("agent-a", "fixture-bearer")
             self.assertEqual(err.exception.phase, "local_preflight")
@@ -54,10 +66,10 @@ class TestProviderSimTransport(unittest.TestCase):
         for sdk in (False, True, None, 0):
             for paused in (False, True, None, 0):
                 for eligible in (False, True, None, 1):
-                    self.settings.return_value = (
-                        {"trading_paused": paused, "sdk_real_trading_enabled": sdk},
-                        {"agent_id": "agent-a", "real_trading_enabled": eligible},
-                    )
+                    self.set_profile(paused=paused,
+                        settings={"sdk_real_trading_enabled": sdk},
+                        identity={"agent_id": "agent-a", "real_trading_enabled": eligible})
+                    self.settings.reset_mock()
                     requests = []
                     def receive(request):
                         requests.append(request)
@@ -76,6 +88,9 @@ class TestProviderSimTransport(unittest.TestCase):
                             with self.assertRaises(ProviderError):
                                 provider.send(order(), "fixture-bearer", pin="agent-a")
                             self.assertFalse(requests)
+                        get_paths = [call.args[0].url.path for call in self.settings.call_args_list]
+                        self.assertEqual(get_paths, list(self.documents) if paused is False else
+                                         ["/api/sdk/user/settings"])
 
     def test_preflight_dispatches_only_one_get_when_paused(self):
         seen = []
@@ -104,7 +119,7 @@ class TestProviderSimTransport(unittest.TestCase):
 
         with patch("httpx.HTTPTransport", return_value=httpx.MockTransport(respond)):
             settings, identity = _read_sim_write_settings("agent-a", "fixture-bearer")
-        self.assertIs(settings["trading_paused"], False)
+        self.assertEqual(settings, {"sdk_real_trading_enabled": False})
         self.assertEqual(identity, {"agent_id": "agent-a"})
         self.assertEqual(seen, [("GET", path) for path in documents])
 
@@ -122,8 +137,9 @@ class TestProviderSimTransport(unittest.TestCase):
                                           headers={"Content-Type": "application/json"})
 
                 with patch("httpx.HTTPTransport", return_value=httpx.MockTransport(respond)), \
-                     self.assertRaises(ProviderError) as err:
-                    _read_sim_write_settings("agent-a", "fixture-bearer")
+                     patch("httpx.AsyncHTTPTransport") as post, self.assertRaises(ProviderError) as err:
+                    ProviderSimPost().send(order(), "fixture-bearer", pin="agent-a")
+                post.assert_not_called()
                 self.assertEqual(err.exception.phase, "local_preflight")
                 self.assertEqual(seen, [("GET", path) for path in
                                        ("/api/sdk/user/settings", "/api/sdk/settings")[:expected]])
