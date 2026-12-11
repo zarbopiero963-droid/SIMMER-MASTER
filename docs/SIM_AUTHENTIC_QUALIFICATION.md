@@ -81,3 +81,5 @@ poi confronta la posizione con una pagina di registro SIM entro una
 finestra dichiarata. Se la custodia non passa, non legge il provider.
 Non elenca le ricevute, non è uno strumento MCP, non scrive nel
 journal e non conclude saldo, commissioni o esecuzione.
+
+Il controllo aritmetico del lifecycle riceve dall’osservatore il numero di occorrenze della transazione nel registro completo per l’intervallo. Respinge conteggi mancanti o diversi da uno. In BUY il valore confrontato con la richiesta è l’addebito totale, lordo più commissione, mentre in SELL il valore è il numero di quote. Lo stato di riempimento totale richiede anche lo stato `filled` proveniente dall’osservazione. Questo percorso qualifica solo input normalizzati e resta in sola lettura.

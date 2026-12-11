@@ -17,6 +17,7 @@ on:
       - 'tests/test_sim_fixture_lifecycle.py'
       - 'tests/test_provider_sim_transport.py'
       - 'tests/test_sim_lifecycle.py'
+      - 'tests/test_sim_movement_candidate.py'
       - 'tests/test_sim_provider_mcp_gate.py'
       - 'tests/test_sim_operator_configuration.py'
       - 'src/simmer_master/replay/experiments.py'
@@ -32,6 +33,7 @@ on:
       - 'tests/pr06_sim_order_runtime_test.py'
       - 'src/simmer_master/execution/sim_order.py'
       - 'src/simmer_master/execution/sim_lifecycle.py'
+      - 'src/simmer_master/execution/sim_movement.py'
       - 'src/simmer_master/settlement_sim.py'
       - 'tests/test_hrm12_local_grant_quotas.py'
       - 'tests/r06_managed_accounting_test.py'
@@ -87,7 +89,7 @@ jobs:
           tmp="$(mktemp -d)"
           trap 'rm -rf -- "$tmp"' EXIT
           env -i "PATH=$PATH" "HOME=$tmp" "PYTHONPATH=$PWD/tests" \
-            python -m unittest test_sim_order_cross_process test_sim_ledger_reconciliation_oracle test_sim_fixture_lifecycle test_provider_sim_transport test_sim_lifecycle test_sim_provider_mcp_gate test_sim_operator_configuration pr06_sim_order_runtime_test fast.test_operating_mode_boundary -v
+            python -m unittest test_sim_order_cross_process test_sim_ledger_reconciliation_oracle test_sim_fixture_lifecycle test_provider_sim_transport test_sim_lifecycle test_sim_movement_candidate test_sim_provider_mcp_gate test_sim_operator_configuration pr06_sim_order_runtime_test fast.test_operating_mode_boundary -v
       - name: Qualify operator replay and local observation parameters
         run: PYTHONPATH=tests python -m unittest residual_r13_experiments_test test_sim_observation_config test_operator_policy fast.test_pr17_journal_policy hard.test_pr17_worker hard.test_r19_isolated -v
       - name: Qualify local managed accounting isolation offline

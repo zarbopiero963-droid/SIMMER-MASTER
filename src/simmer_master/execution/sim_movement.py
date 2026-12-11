@@ -5,6 +5,7 @@ A matching snapshot is necessary, not sufficient, for authentic certification.
 """
 from decimal import Decimal
 from dataclasses import dataclass
+from fractions import Fraction
 
 
 @dataclass(frozen=True)
@@ -50,11 +51,10 @@ def verify_movement(movement: SimMovement, *, expected_trade_id: str,
             balance_before, balance_after, shares_before, shares_after) < 0:
         return False
     # Integer ratios avoid rounding under the ambient Decimal context.
-    from fractions import Fraction
     q, cash, fee, b0, b1, s0, s1 = map(Fraction, values)
     if movement.action == "buy":
-        return cash < 0 and -cash >= fee and b1 - b0 == cash and s1 - s0 == q
-    return cash + fee >= 0 and b1 - b0 == cash and s1 - s0 == -q
+        return 0 < -cash - fee <= q and b1 - b0 == cash and s1 - s0 == q
+    return cash >= 0 and 0 < cash + fee <= q and b1 - b0 == cash and s1 - s0 == -q
 
 
 def verify_authorized_fill(movement: SimMovement, *, authorized_quantity: Decimal,
@@ -75,9 +75,11 @@ def verify_authorized_fill(movement: SimMovement, *, authorized_quantity: Decima
         return False
     if movement.action == "buy":
         actual = movement.cash_delta.copy_negate()
-        if actual <= 0 or actual < movement.fee:
+        if actual <= 0 or actual <= movement.fee:
             return False
     elif movement.action == "sell":
+        if movement.cash_delta < 0:
+            return False
         actual = movement.shares
     else:
         return False

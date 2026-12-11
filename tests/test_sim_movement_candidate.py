@@ -13,7 +13,7 @@ class SimMovementTests(unittest.TestCase):
                     ledger_occurrences=1)
         self.assertTrue(verify_movement(m, **args))
         for changes in (dict(venue="polymarket"), dict(agent_id="other"), dict(trade_id="other"),
-                        dict(shares=D("NaN")), dict(fee=D("-1")), dict(cash_delta=D("-2"))):
+                        dict(shares=D("NaN")), dict(shares=D("0.5")), dict(fee=D("1.05")), dict(fee=D("-1")), dict(cash_delta=D("-2"))):
             with self.subTest(changes=changes):
                 self.assertFalse(verify_movement(replace(m, **changes), **args))
         for changes in (dict(ledger_occurrences=2), dict(balance_after=D("9")),

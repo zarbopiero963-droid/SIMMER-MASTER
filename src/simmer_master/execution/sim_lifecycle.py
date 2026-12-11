@@ -12,6 +12,7 @@ from hashlib import sha256
 import json
 import re
 
+from .sim_movement import SimMovement, verify_isolated_fill, verify_authorized_fill
 from .sim_order import Order, deny
 
 
@@ -75,6 +76,7 @@ class FillObservation:
     balance_after: str
     ledger_sha256: str
     execution_status: str  # Normalized from authoritative evidence, never assumed.
+    ledger_occurrences: int | None = None  # Verified by the observer over complete history.
 
 
 @dataclass(frozen=True)
@@ -116,15 +118,20 @@ def reconcile_fill(order: Order, expected: FillBinding, observation: FillObserva
     ))
     # Bounded inputs have at most 36 digits. Do not inherit caller limits.
     with localcontext(Context(prec=80, Emax=999999, Emin=-999999)):
-        _require(shares > 0 and 0 < gross <= shares)
-        requested = _amount(order.quantity)
-        if order.action == "buy":
-            _require(gross <= requested and pos1 - pos0 == shares)
-            delta, complete = -(gross + fee), gross == requested
-        else:
-            _require(shares <= requested and fee <= gross and pos0 - pos1 == shares)
-            delta, complete = gross - fee, shares == requested
-        _require(cash1 - cash0 == delta)
+        requested = Decimal(order.quantity)
+        delta = (gross + fee).copy_negate() if order.action == "buy" else gross - fee
+        movement = SimMovement(
+            observation.binding.trade_id, observation.binding.scope, observation.market,
+            observation.side, observation.action, observation.venue, shares, delta, fee,
+        )
+        _require(verify_isolated_fill(
+            movement, authorized_quantity=requested, require_full=False,
+            expected_trade_id=expected.trade_id, expected_agent_id=expected.scope,
+            expected_market_id=order.market, expected_side=order.side, expected_action=order.action,
+            balance_before=cash0, balance_after=cash1, shares_before=pos0, shares_after=pos1,
+            ledger_occurrences=observation.ledger_occurrences,
+        ))
+        complete = verify_authorized_fill(movement, authorized_quantity=requested, require_full=True)
         record = _digest_input(expected, order, observation, (shares, gross, fee, pos0, pos1, cash0, cash1))
         digest = sha256(json.dumps(record, separators=(",", ":"), ensure_ascii=True).encode("ascii")).hexdigest()
         return ReconciledFill(digest, _decimal(gross), _decimal(fee), _decimal(delta),
@@ -132,9 +139,9 @@ def reconcile_fill(order: Order, expected: FillBinding, observation: FillObserva
 
 
 def _digest_input(expected, order, observation, values):
-    return ["sim-fill-accounting-v1", expected.scope, expected.operation_id, expected.intent_sha256,
+    return ["sim-fill-accounting-v2", expected.scope, expected.operation_id, expected.intent_sha256,
             expected.trade_id, order.market, order.side, order.action, "sim",
-            observation.ledger_sha256, observation.execution_status, *map(_decimal, values)]
+            observation.ledger_sha256, observation.ledger_occurrences, observation.execution_status, *map(_decimal, values)]
 
 
 @dataclass(frozen=True)

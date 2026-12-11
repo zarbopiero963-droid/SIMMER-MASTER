@@ -18,13 +18,13 @@ def step(n, action, quantity, shares, gross, fee, start_qty, end_qty, start_cash
                              }))
     binding = FillBinding("sim-test-agent", f"op_{n:032x}", sha256(order.wire()).hexdigest(), f"trade-{n}")
     obs = FillObservation(binding, "sim", order.market, order.side, order.action, shares, gross, fee,
-                          start_qty, end_qty, start_cash, end_cash, f"{n:064x}", "filled")
+                          start_qty, end_qty, start_cash, end_cash, f"{n:064x}", "filled", ledger_occurrences=1)
     return order, binding, obs
 
 
 def scenario():
     return (
-        step(1, "buy", "2", "4", "2", "0.10", "0", "4", "100", "97.90"),
+        step(1, "buy", "2.10", "4", "2", "0.10", "0", "4", "100", "97.90"),
         step(2, "sell", "1", "1", "0.70", "0.05", "4", "3", "97.90", "98.55"),
         step(3, "sell", "3", "3", "2.40", "0.15", "3", "0", "98.55", "100.80"),
     )
@@ -55,6 +55,8 @@ class LifecycleProof(unittest.TestCase):
             replace(obs, execution_status=PretendString(obs.execution_status)),
             replace(obs, binding=replace(binding, trade_id=PretendString(binding.trade_id))),
             replace(obs, fee_sim=None),
+            replace(obs, ledger_occurrences=None),
+            replace(obs, ledger_occurrences=2),
             replace(obs, balance_after="97.91"),
             replace(obs, binding=replace(binding, scope="other-agent")),
             replace(obs, binding=replace(binding, trade_id="some-other-trade")),
@@ -95,3 +97,11 @@ class LifecycleProof(unittest.TestCase):
         base = reconcile_fill(order, binding, obs)
         self.assertEqual(base.digest, reconcile_fill(order, binding, replace(obs, gross_sim="2.000")).digest)
         self.assertNotEqual(base.digest, reconcile_fill(order, binding, replace(obs, ledger_sha256="f"*64)).digest)
+
+    def test_buy_spend_binds_total_debit_including_fee(self):
+        def opening(limit):
+            return step(1, "buy", limit, "4", "2", "0.10", "0", "4", "100", "97.90")
+
+        self.assert_contract_denied(reconcile_fill, *opening("2.09"))
+        self.assertTrue(reconcile_fill(*opening("2.10")).complete_request)
+        self.assertFalse(reconcile_fill(*opening("2.11")).complete_request)
