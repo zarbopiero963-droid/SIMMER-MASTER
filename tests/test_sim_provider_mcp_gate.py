@@ -207,3 +207,76 @@ with patch("simmer_master.execution.sim_order._verify_provider_sim_scope"), \\
                             self.assertNotIn("mocked-trade", json.dumps(stored))
             self.assertEqual(order().market, args["market_id"])
             anyio.run(check)
+
+
+class ProviderHistoryCorrelation(unittest.TestCase):
+    def setUp(self):
+        import hashlib
+        from pr07_portfolio_runtime_test import Fixture, PIN, TRADE
+        from simmer_master.execution.sim_order import Order, ref
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        self.evidence = EvidenceStore(root / "evidence", "1" * 40)
+        self.journal = Journal(root, PIN, create=True)
+        self.market = "210bc615-3469-492a-be72-234d2ea660db"
+        self.intent = Order(self.market, "yes", "sell", "2.5", "fixture-key-0001", False)
+        intent_sha = hashlib.sha256(self.intent.wire()).hexdigest()
+        self.op = self.journal.prepare(self.intent.key, intent_sha, venue="sim")
+        self.journal.claim_sim_attempt(self.op, intent_sha)
+        self.evidence.record_sim_acknowledgement(operation=self.op, intent_sha=intent_sha,
+            receipt_ref=ref(b"simmer-sim-trade:trade-1"), journal=self.journal)
+        self.f = Fixture()
+        self.row = dict(TRADE, market_id=self.market)
+        self.ledger([self.row])
+        self.window = {"since": "2025-12-31T23:59:00Z", "until": "2026-01-01T00:01:00Z"}
+
+    def ledger(self, rows, total=None):
+        self.f.payloads["/api/sdk/trades"] = {"trades": rows, "total_count": len(rows) if total is None else total}
+
+    def observe(self, **overrides):
+        args = dict(operation=self.op, intent=self.intent, journal=self.journal,
+                    portfolio=self.f.portfolio, **self.window)
+        args.update(overrides)
+        return self.evidence.observe_sim_trade_reference(**args)
+
+    def test_exact_hash_uses_only_two_scoped_gets_and_does_not_promote(self):
+        before = self.journal.operation_status(self.op)
+        self.assertEqual(self.observe(), "matching_trade_reference")
+        self.assertEqual(before, self.journal.operation_status(self.op))
+        self.assertEqual(self.f.calls, [("/api/sdk/agents/me", {}), ("/api/sdk/trades",
+            {"agent_id": [self.row["agent_id"]], "venue": ["sim"], "limit": ["50"], "offset": ["0"],
+             "market_id": [self.market], **{k:[v] for k,v in self.window.items()}})])
+
+    def test_identical_trade_details_do_not_substitute_for_reference(self):
+        self.ledger([dict(self.row, trade_id="unrelated-trade")])
+        self.assertEqual(self.observe(), "not_observed_in_window")
+        self.ledger([], total=51)
+        self.assertEqual(self.observe(), "history_page_incomplete")
+
+    def test_wrong_side_action_or_quantity_and_missing_quantity(self):
+        for changes in ({"side": "no"}, {"action": "buy"}, {"shares": 2.500001}, {"shares": 0}):
+            self.ledger([dict(self.row, **changes)])
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                self.observe()
+        self.ledger([dict(self.row, shares=None)])
+        self.assertEqual(self.observe(), "insufficient_history_quantity")
+
+    def test_agent_venue_window_and_duplicate_rows_are_refused(self):
+        for rows in ([dict(self.row, agent_id="other-agent")], [dict(self.row, venue="polymarket")],
+                     [dict(self.row, created_at="2026-01-01T00:01:00.000000001Z")], [self.row, self.row]):
+            self.ledger(rows)
+            with self.subTest(rows=rows), self.assertRaises(ProviderError):
+                self.observe()
+
+    def test_missing_receipt_bad_scope_and_open_window_make_no_requests(self):
+        from dataclasses import replace
+        for changes, error in (({"since": None, "until": None}, ValueError),
+                               ({"intent": replace(self.intent, dry_run=True)}, ValueError),
+                               ({"intent": replace(self.intent, side="no")}, ValueError),
+                               ({"operation": "op_" + "a" * 32}, OSError)):
+            with self.subTest(changes=changes), self.assertRaises(error):
+                self.observe(**changes)
+        self.f.reads._sim_pin = "other-agent"
+        with self.assertRaises(ValueError):
+            self.observe()
+        self.assertEqual(self.f.calls, [])

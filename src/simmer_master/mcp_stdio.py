@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from decimal import Decimal
 import hashlib
 import hmac
 import json
@@ -37,6 +38,7 @@ from .rest_reads import ProviderError, SimmerRestReads
 from .storage.journal import Journal, OP
 from .ops.replay_worker import ReplayWorker, TOOL as AUTOMATION_TOOL
 from .portfolio import PORTFOLIO_DISPATCH, PortfolioReads
+from .policy import sim_trade_window, validate_sim_trade_market
 from .risk.reads import RISK_DISPATCH, RiskReads
 from .events.alerts import AlertReads, EVENT_DISPATCH, LOCAL_EVENTS
 from .events.feed import EventFeed
@@ -50,7 +52,7 @@ from .execution.batches import batch_preview
 from .markets.correct_score import fixture_book
 from .markets.score_provider import ScoreCatalogReads
 from .execution.sim_order import (AmbiguousOrder, Order, ProviderSimPost, SimOrders, SimPost,
-                                  _reject_config_number, _unique_config_pairs, parse_sim_operator_config)
+                                  _reject_config_number, _unique_config_pairs, parse_sim_operator_config, ref)
 from .execution.sim_preview import PreviewRejected, preview_fixture_order
 
 DISPATCH = {
@@ -195,6 +197,46 @@ class EvidenceStore:
             return expected
         except (ValueError, AttributeError, RecursionError):
             raise ValueError("Invalid SIM acknowledgement evidence") from None
+
+
+    def observe_sim_trade_reference(self, *, operation, intent, journal, portfolio, since, until):
+        """Read one bounded SIM history page for a previously recorded acknowledgement.
+
+        A match is correlation only. This never updates the journal, confirms an
+        execution, reconciles accounting, or authorizes another write.
+        """
+        if (type(intent) is not Order or intent.dry_run is not False
+                or type(journal) is not Journal or type(portfolio) is not PortfolioReads
+                or type(portfolio.client) is not SimmerRestReads):
+            raise ValueError("A scoped SIM acknowledgement and portfolio are required")
+        pin = portfolio.client._sim_pin
+        if type(pin) is not str or journal.scope != hashlib.sha256(
+                ("sim/local/v1:" + pin).encode("ascii")).hexdigest():
+            raise ValueError("SIM history and journal scopes differ")
+        if sim_trade_window(since, until) is None:
+            raise ValueError("A bounded SIM history window is required")
+        validate_sim_trade_market(intent.market)
+        if intent.market is None:
+            raise ValueError("A SIM history market is required")
+        digest = hashlib.sha256(intent.wire()).hexdigest()
+        receipt = self.read_sim_acknowledgement(operation=operation, intent_sha=digest, journal=journal)
+        feed = portfolio.trades(venue="sim", page_size=50, since=since, until=until, market_id=intent.market)
+        for row in feed["records"]:
+            observed = ref(("simmer-sim-trade:" + row["record_id"]).encode("ascii"))
+            if not hmac.compare_digest(observed, receipt["provider_receipt_ref"]):
+                continue
+            fields = {f["field_id"]: f["value"] for f in row["fields"]}
+            if (fields["market_id"], fields["side"], fields["action"]) != (
+                    intent.market, intent.side, intent.action):
+                raise ValueError("SIM history conflicts with the acknowledged intent")
+            shares = fields.get("shares")
+            if shares is None:
+                return "insufficient_history_quantity"
+            quantity = Decimal(shares)
+            if quantity <= 0 or (intent.action == "sell" and quantity > Decimal(intent.quantity)):
+                raise ValueError("SIM history quantity conflicts with the acknowledged intent")
+            return "matching_trade_reference"
+        return "history_page_incomplete" if feed["page"]["truncated"] else "not_observed_in_window"
 
 
 STATUS_TOOL = "sm_operation_status"
