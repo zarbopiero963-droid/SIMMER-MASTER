@@ -55,3 +55,30 @@ def verify_movement(movement: SimMovement, *, expected_trade_id: str,
     if movement.action == "buy":
         return cash < 0 and -cash >= fee and b1 - b0 == cash and s1 - s0 == q
     return cash + fee >= 0 and b1 - b0 == cash and s1 - s0 == -q
+
+
+def verify_authorized_fill(movement: SimMovement, *, authorized_quantity: Decimal,
+                           require_full: bool = False) -> bool:
+    """Validate an isolated fill against the authorized BUY spend or SELL shares.
+
+    BUY cash_delta must represent total debited cash, including fees.
+    This check does not grant execution permission or authenticate a receipt.
+    """
+    if type(movement) is not SimMovement or movement.venue != "sim":
+        return False
+    if type(require_full) is not bool:
+        return False
+    values = (authorized_quantity, movement.shares, movement.cash_delta, movement.fee)
+    if any(type(v) is not Decimal or not v.is_finite() for v in values):
+        return False
+    if authorized_quantity <= 0 or movement.shares <= 0 or movement.fee < 0:
+        return False
+    if movement.action == "buy":
+        actual = movement.cash_delta.copy_negate()
+        if actual <= 0 or actual < movement.fee:
+            return False
+    elif movement.action == "sell":
+        actual = movement.shares
+    else:
+        return False
+    return actual == authorized_quantity if require_full else actual <= authorized_quantity
