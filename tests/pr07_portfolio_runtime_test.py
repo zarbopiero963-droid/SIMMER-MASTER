@@ -416,6 +416,49 @@ class PortfolioTests(unittest.TestCase):
                 with self.assertRaises(ProviderError):
                     close.call(**dict(args,position_ref=safe_position_ref("other","market-a","yes")))
 
+    def test_strategy_cashout_keeps_grant_and_specific_attestation(self):
+        from time import time
+
+        with tempfile.TemporaryDirectory() as tmp:
+            journal = Journal(Path(tmp), PIN, create=True)
+            now = int(time())
+            grant_id = journal.issue_sim_strategy_grant(
+                agent=PIN, strategy="strategy-a", market="market-a", side="yes",
+                max_sell_shares="4.5", starts_at=now - 10, expires_at=now + 60,
+            )
+            position = safe_position_ref(PIN, "market-a", "yes")
+            posts = []
+            def respond(request):
+                quantity = json.loads(request.content)["shares"]
+                posts.append(quantity)
+                return httpx.Response(200, json=dict(
+                    TRADE, trade_id=f"strategy-close-{len(posts)}", dry_run=False, success=True,
+                    shares_sold=quantity, new_price=.6, fill_status="filled",
+                ))
+
+            adapter = SimOrders.for_strategy(
+                journal=journal, pin=PIN, api_key=KEY, strategy="strategy-a", grant_id=grant_id,
+                identity=lambda: self.f.payloads["/api/sdk/agents/me"],
+                post=SimPost(transport=httpx.MockTransport(respond)), attest=lambda *_: "a" * 64,
+            )
+            for close_all, shares, status in ((False, "1", "pending"), (True, None, "confirmed")):
+                observer = None
+                if close_all:
+                    def observer(order, trade_id):
+                        self.assertEqual(order.quantity, "4.5")
+                        self.assertEqual(trade_id, "strategy-close-2")
+                        return CashoutObservation(
+                            PIN, position, trade_id, "4.5", "0", "100", "100.9", "1", "0.1",
+                        )
+                result = SimClose(self.f.portfolio, adapter, observe_close=observer).call(
+                    position_ref=position, venue="sim", dry_run=False, close_all=close_all,
+                    idempotency_key=f"strategy-close-{close_all}", shares=shares,
+                )
+                self.assertEqual(result["reconciliation"], status)
+                claim = journal.sim_strategy_claim(result["legs"][0]["leg_ref"])
+                self.assertEqual(claim["grant_id"], grant_id)
+            self.assertEqual(posts, [1, 4.5])
+
     def test_r09_cashout_exact_net_delta_and_ownership(self):
         ref = safe_position_ref(PIN, "market-a", "yes")
         obs = CashoutObservation(PIN, ref, "receipt-1", "4.5", "2.25",

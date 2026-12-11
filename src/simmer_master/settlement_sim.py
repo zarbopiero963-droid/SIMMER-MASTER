@@ -94,11 +94,18 @@ class SimClose:
                     )
                 # A generic order digest is not evidence that a specific position and
                 # SIM balance were reconciled. Use a separate paired-snapshot observer.
-                return SimOrders(
+                dependencies = dict(
                     journal=self.orders.journal, pin=pin, api_key=self.orders.api_key,
-                    identity=self.orders.identity, permit=self.orders.permit,
-                    post=self.orders.post, attest=attest, limits=self.orders.limits,
-                )._call(wire, before_claim=before_claim)
+                    identity=self.orders.identity, post=self.orders.post,
+                    attest=attest, limits=self.orders.limits,
+                )
+                if self.orders.strategy_grant is None:
+                    close_orders = SimOrders(**dependencies, permit=self.orders.permit)
+                else:
+                    strategy, grant_id = self.orders.strategy_grant
+                    close_orders = SimOrders.for_strategy(**dependencies, strategy=strategy,
+                                                          grant_id=grant_id)
+                return close_orders._call(wire, before_claim=before_claim)
         reject("SCOPE_DENIED")
 
 
