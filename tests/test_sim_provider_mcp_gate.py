@@ -560,3 +560,52 @@ assert record["build_sha"] == "1" * 40
                     store.read_sim_accounting_pair(operation=op, intent=self.intent, journal=self.journal,
                         pin=self.pos["agent_id"], fixture=True, before_ref=before_ref, after_ref=ref)
         self.assertEqual(self.journal.operation_status(op)["status"], "AMBIGUOUS")
+
+    def test_comparison_uses_correlated_shares_but_does_not_infer_cost_or_fees(self):
+        import hashlib
+        from pr07_portfolio_runtime_test import TRADE
+        from simmer_master.execution.sim_order import ref
+
+        digest = hashlib.sha256(self.intent.wire()).hexdigest()
+        op = self.journal.prepare(self.intent.key, digest, venue="sim")
+        store = EvidenceStore(self.root, "1" * 40)
+
+        def capture(phase):
+            return store.capture_sim_accounting(phase=phase, operation=op, intent=self.intent,
+                journal=self.journal, portfolio=self.f.portfolio)
+        _, before_ref = capture("before")
+        self.assertTrue(self.journal.claim_sim_attempt(op, digest))
+        store.record_sim_acknowledgement(operation=op, intent_sha=digest,
+            receipt_ref=ref(b"simmer-sim-trade:trade-1"), journal=self.journal)
+        self.pos["shares_no"] = 2.5
+        _, after_ref = capture("after")
+        self.f.calls.clear()
+        history = dict(TRADE, market_id=self.market, side="no", action="buy",
+                       shares=2.5, cost=80, created_at="2026-01-01T00:00:02.500000001Z")
+
+        def compare(**changes):
+            opts = dict(operation=op, intent=self.intent, journal=self.journal, portfolio=self.f.portfolio,
+                        fixture=True, before_ref=before_ref, after_ref=after_ref,
+                        since="2026-01-01T00:00:00Z", until="2026-01-01T00:00:10Z")
+            opts.update(changes)
+            return store.compare_sim_trade_observations(**opts)
+        for changes in ({"fixture": False}, {"since": "2026-01-01T00:00:03Z"}):
+            with self.assertRaises(ValueError):
+                compare(**changes)
+        self.assertEqual(self.f.calls, [])
+        for changes, history_status, between, position in (
+            ({}, "matching_trade_reference", True, True),
+            ({"shares": 1.5}, "matching_trade_reference", True, False),
+            ({"shares": None}, "insufficient_history_quantity", True, None),
+            ({"trade_id": "unrelated"}, "not_observed_in_window", None, None),
+            ({"created_at": "2026-01-01T00:00:01.999999999Z"}, "matching_trade_reference", False, None),
+            ({"created_at": "2026-01-01T00:00:03.000000001Z"}, "matching_trade_reference", False, None),
+        ):
+            with self.subTest(changes=changes):
+                self.f.calls.clear()
+                self.f.payloads["/api/sdk/trades"] = {"trades":[dict(history, **changes)], "total_count":1}
+                self.assertEqual(compare(), {"history_status":history_status,
+                    "timestamp_between_local_reads":between, "position_matches":position,
+                    "balance_matches":None, "fixture":True})
+                self.assertEqual([x[0] for x in self.f.calls], ["/api/sdk/agents/me", "/api/sdk/trades"])
+                self.assertEqual(self.journal.operation_status(op)["status"], "AMBIGUOUS")

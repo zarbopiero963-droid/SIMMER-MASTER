@@ -38,7 +38,7 @@ from .rest_reads import ProviderError, SimmerRestReads
 from .storage.journal import Journal, OP, SCOPE
 from .storage.sim_accounting_receipts import read_accounting, write_accounting
 from .ops.replay_worker import ReplayWorker, TOOL as AUTOMATION_TOOL
-from .portfolio import PORTFOLIO_DISPATCH, PortfolioReads, safe_position_ref
+from .portfolio import PORTFOLIO_DISPATCH, PortfolioReads, _timestamp_utc_key, safe_position_ref
 from .policy import sim_trade_window, validate_sim_trade_market
 from .risk.reads import RISK_DISPATCH, RiskReads
 from .events.alerts import AlertReads, EVENT_DISPATCH, LOCAL_EVENTS
@@ -46,7 +46,9 @@ from .events.feed import EventFeed
 from .agents import AgentViews, AGENT_DISPATCH, LOCAL_TOOL as LOCAL_AGENT_TOOL
 from .replay.tools import ReplayTools, REPLAY_DISPATCH, LOCAL_REPLAY
 from .financial_policy import FinancialBoundaryError, deny_tool, require_sim_process
-from .settlement_sim import SimClose, decode_sim_accounting_receipt, observe_sim_accounting
+from .settlement_sim import (SimClose, SimExecutionAmounts, compare_sim_accounting,
+                             decode_sim_accounting_receipt, observe_sim_accounting)
+from .sim_monetary_units import Amount, Denomination, Unit
 from .execution.dutching import ScorePreview
 from .execution.orders import FixtureOrders
 from .execution.batches import batch_preview
@@ -295,6 +297,11 @@ class EvidenceStore:
         A match is correlation only. This never updates the journal, confirms an
         execution, reconciles accounting, or authorizes another write.
         """
+        status, _, _ = self._sim_trade_reference(operation=operation, intent=intent, journal=journal,
+                                                 portfolio=portfolio, since=since, until=until)
+        return status
+
+    def _sim_trade_reference(self, *, operation, intent, journal, portfolio, since, until):
         if (type(intent) is not Order or intent.dry_run is not False
                 or type(journal) is not Journal or type(portfolio) is not PortfolioReads
                 or type(portfolio.client) is not SimmerRestReads):
@@ -321,12 +328,43 @@ class EvidenceStore:
                 raise ValueError("SIM history conflicts with the acknowledged intent")
             shares = fields.get("shares")
             if shares is None:
-                return "insufficient_history_quantity"
+                return "insufficient_history_quantity", None, fields["created_at"]
             quantity = Decimal(shares)
             if quantity <= 0 or (intent.action == "sell" and quantity > Decimal(intent.quantity)):
                 raise ValueError("SIM history quantity conflicts with the acknowledged intent")
-            return "matching_trade_reference"
-        return "history_page_incomplete" if feed["page"]["truncated"] else "not_observed_in_window"
+            return "matching_trade_reference", shares, fields["created_at"]
+        status = "history_page_incomplete" if feed["page"]["truncated"] else "not_observed_in_window"
+        return status, None, None
+
+    def compare_sim_trade_observations(self, *, operation, intent, journal, portfolio,
+                                       fixture, before_ref, after_ref, since, until):
+        """Read-only check of correlated SIM position deltas; no fill verdict."""
+        if (type(portfolio) is not PortfolioReads or type(portfolio.client) is not SimmerRestReads
+                or type(fixture) is not bool or fixture != portfolio.client.fixture_mode):
+            raise ValueError("A matching SIM accounting and history lane is required")
+        pin = portfolio.client._sim_pin
+        before, after = self.read_sim_accounting_pair(operation=operation, intent=intent,
+            journal=journal, pin=pin, fixture=fixture, before_ref=before_ref, after_ref=after_ref)
+        window = sim_trade_window(since, until)
+        if window is None or not window[0] <= before.position_read_utc < after.started_utc <= window[1]:
+            raise ValueError("The SIM history window must cover the gap between observations")
+        status, shares, created = self._sim_trade_reference(operation=operation, intent=intent,
+            journal=journal, portfolio=portfolio, since=since, until=until)
+        between, position = None, None
+        if created is not None:
+            def key(stamp):
+                return stamp.replace(microsecond=0), stamp.microsecond * 1000
+
+            between = key(before.position_read_utc) <= _timestamp_utc_key(created) <= key(after.started_utc)
+        if shares is not None and between:
+            position_ref = before.snapshot.position_ref
+            quantity = Amount.from_decimal(shares, Denomination(Unit.OUTCOME_SHARES, position_ref))
+            # The existing trade-row cost has no qualified gross/net semantics
+            # and there is no observed charged fee. Do not derive either.
+            movement = SimExecutionAmounts(journal.scope, position_ref, intent.action, quantity, None, None)
+            position = compare_sim_accounting(before.snapshot, after.snapshot, movement).position_matches
+        return {"history_status": status, "timestamp_between_local_reads": between,
+                "position_matches": position, "balance_matches": None, "fixture": fixture}
 
 
 STATUS_TOOL = "sm_operation_status"

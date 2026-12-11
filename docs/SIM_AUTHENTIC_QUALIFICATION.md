@@ -41,3 +41,13 @@ dimostra il momento del fill, l'assenza di operazioni concorrenti o la
 causa delle variazioni; prima di una riconciliazione serve ancora il
 riscontro del registro e degli importi effettivi. Nessun aggiornamento al
 journal o nuovo invio.
+
+`compare_sim_trade_observations` confronta il delta di posizione con le
+quote della riga del registro legata all'hash della ricevuta. La riga
+deve ricadere nominalmente tra le due osservazioni, con confronto dei
+timestamp a precisione nanosecondi. Il clock locale non è sincronizzato
+con il provider in questa prova: la coincidenza temporale non dimostra
+causalità. Il costo del registro non è assunto lordo o netto e le
+commissioni non sono presunte nulle. Il riscontro del saldo resta
+sconosciuto. La funzione restituisce solo un riscontro parziale e non
+cambia lo stato, pubblica strumenti o invia ordini.
