@@ -188,10 +188,17 @@ def _read_sim_write_settings(pin, key):
     try:
         with httpx.Client(trust_env=False, follow_redirects=False, transport=transport,
                           timeout=httpx.Timeout(2.0)) as client:
-            settings = fetch(client, "/api/sdk/settings")
-            # Refuse the documented global kill switch before any extra read.
-            if settings.get("trading_paused") is True:
+            # Simmer documents the global kill switch on user settings.
+            # Agent settings still supply the independent SDK/wallet checks.
+            account = fetch(client, "/api/sdk/user/settings")
+            if account.get("trading_paused") is True:
                 _preflight_denied("The account reports a trading pause; no SIM order was sent.")
+            if account.get("trading_paused") is not False:
+                _preflight_denied("Provider trading pause state is not explicitly off.")
+            settings = fetch(client, "/api/sdk/settings")
+            if "trading_paused" in settings and settings["trading_paused"] is not False:
+                _preflight_denied("Provider account and agent pause settings disagree; no SIM order was sent.")
+            settings["trading_paused"] = account["trading_paused"]
             identity = fetch(client, "/api/sdk/agents/me")
     except ProviderError as exc:
         if exc.phase == "local_preflight":

@@ -58,7 +58,46 @@ class TestProviderSimTransport(unittest.TestCase):
              self.assertRaisesRegex(ProviderError, "reports a trading pause"):
             _read_sim_write_settings("agent-a", "fixture-bearer")
         self.assertEqual([(r.method, str(r.url)) for r in seen],
-                         [("GET", "https://api.simmer.markets/api/sdk/settings")])
+                         [("GET", "https://api.simmer.markets/api/sdk/user/settings")])
+
+    def test_unpaused_account_is_authoritative_when_agent_omits_pause(self):
+        seen = []
+        documents = {
+            "/api/sdk/user/settings": {"trading_paused": False},
+            "/api/sdk/settings": {"sdk_real_trading_enabled": False},
+            "/api/sdk/agents/me": {"agent_id": "agent-a"},
+        }
+
+        def respond(req):
+            seen.append((req.method, req.url.path))
+            return httpx.Response(200, stream=httpx.ByteStream(json.dumps(documents[req.url.path]).encode()),
+                                  headers={"Content-Type": "application/json"})
+
+        with patch("httpx.HTTPTransport", return_value=httpx.MockTransport(respond)):
+            settings, identity = _read_sim_write_settings("agent-a", "fixture-bearer")
+        self.assertIs(settings["trading_paused"], False)
+        self.assertEqual(identity, {"agent_id": "agent-a"})
+        self.assertEqual(seen, [("GET", path) for path in documents])
+
+    def test_missing_ambiguous_or_conflicting_pause_stops_without_identity_or_post(self):
+        for account, agent, expected in (({}, None, 1),
+                                         ({"trading_paused": 0}, None, 1),
+                                         ({"trading_paused": False}, {"trading_paused": True}, 2)):
+            with self.subTest(account=account, agent=agent):
+                seen = []
+
+                def respond(req):
+                    seen.append((req.method, req.url.path))
+                    body = {"/api/sdk/user/settings": account, "/api/sdk/settings": agent}[req.url.path]
+                    return httpx.Response(200, stream=httpx.ByteStream(json.dumps(body).encode()),
+                                          headers={"Content-Type": "application/json"})
+
+                with patch("httpx.HTTPTransport", return_value=httpx.MockTransport(respond)), \
+                     self.assertRaises(ProviderError) as err:
+                    _read_sim_write_settings("agent-a", "fixture-bearer")
+                self.assertEqual(err.exception.phase, "local_preflight")
+                self.assertEqual(seen, [("GET", path) for path in
+                                       ("/api/sdk/user/settings", "/api/sdk/settings")[:expected]])
 
     def test_denial_is_before_client_identity_journal_or_connection(self):
         provider = ProviderSimPost()
