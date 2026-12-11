@@ -87,6 +87,41 @@ class ProviderMCPStartup(unittest.TestCase):
             build.assert_not_called()
 
 
+    def test_strategy_grant_cli_binds_the_private_journal_scope(self):
+        import os
+        import sys
+        from time import time
+        from simmer_master.mcp_stdio import main
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            evidence = root / "evidence"
+            evidence.mkdir(mode=0o700)
+            journal = Journal(root, "fixture-owner", create=True)
+            now = int(time())
+            grant_id = journal.issue_sim_strategy_grant(
+                agent="fixture-owner", strategy="strategy-a", market="market-a", side="no",
+                max_sell_shares="2.5", starts_at=now - 10, expires_at=now + 60,
+            )
+            argv = ["sim", "--evidence-dir", str(evidence), "--build-sha", "1" * 40,
+                    "--journal-dir", str(root), "--journal-scope", "fixture-owner",
+                    "--sim-provider-strategy-grant", grant_id, "--sim-provider-accounting"]
+            env = {"SIMMER_MASTER_READ_AGENT_ID": "fixture-owner",
+                   "SIMMER_MASTER_READ_API_KEY": "fixture-key",
+                   "SIMMER_MASTER_ENABLE_PORTFOLIO": "1"}
+            with patch.object(sys, "argv", argv), patch.dict(os.environ, env, clear=True), \
+                 patch("simmer_master.execution.sim_order._verify_provider_sim_scope") as preflight, \
+                 patch("simmer_master.mcp_stdio.anyio.run"), \
+                 patch("simmer_master.mcp_stdio.build_server", wraps=build_server) as build, \
+                 patch("httpx.AsyncHTTPTransport", side_effect=AssertionError("unexpected write")):
+                main()
+            orders = build.call_args.kwargs["sim_orders"]
+            self.assertEqual(orders.strategy_grant, ("strategy-a", grant_id))
+            self.assertIsNone(orders.permit)
+            self.assertIs(build.call_args.kwargs["sim_close"].orders, orders)
+            preflight.assert_called_once_with("fixture-owner", "fixture-key")
+
+
 class ProviderAcknowledgementStorage(unittest.TestCase):
     def test_receipt_survives_restart_without_certifying_or_retrying(self):
         import hashlib
@@ -232,15 +267,18 @@ from simmer_master.rest_reads import ProviderError, SimmerRestReads
 from simmer_master.settlement_sim import SimClose
 from simmer_master.storage.journal import Journal
 p=Path(sys.argv[1])
-case=sys.argv[2]
+case=sys.argv[2].removeprefix("strategy-")
+grant_id=sys.argv[4]
 record=json.loads(sys.argv[3])
 intent=Order.parse(record)
 pin="agent-a"
 j=Journal(p, pin)
 r=SimmerRestReads(api_key="fixture-bearer", authorised_sim_agent_id=pin, portfolio_enabled=True)
 portfolio=PortfolioReads(r)
-o=SimOrders(journal=j, pin=pin, api_key="fixture-bearer", permit=intent,
-            identity=lambda: {"agent_id":pin}, post=ProviderSimPost())
+dependencies=dict(journal=j, pin=pin, api_key="fixture-bearer",
+                  identity=lambda: {"agent_id":pin}, post=ProviderSimPost())
+o=(SimOrders.for_strategy(**dependencies, strategy="fixture-strategy", grant_id=grant_id)
+   if grant_id else SimOrders(**dependencies, permit=intent))
 operations=p/"sequence.log"
 def note(event):
     with operations.open("a") as f: f.write(event+"\\n")
@@ -279,11 +317,22 @@ with patch("simmer_master.execution.sim_order._verify_provider_sim_scope") as pr
 """
         from simmer_master.portfolio import safe_position_ref
         market = "210bc615-3469-492a-be72-234d2ea660db"
-        for case in ("buy", "sell", "before", "after", "paused", "timeout"):
-            with self.subTest(case=case), TemporaryDirectory() as tmp:
+        from time import time
+        for variant in ("buy", "sell", "before", "after", "paused", "timeout",
+                        "strategy-buy", "strategy-sell"):
+            with self.subTest(case=variant), TemporaryDirectory() as tmp:
                 directory = Path(tmp)
-                Journal(directory, "agent-a", create=True)
+                journal = Journal(directory, "agent-a", create=True)
+                case = variant.removeprefix("strategy-")
                 buy = case != "sell"
+                grant_id = ""
+                if variant != case:
+                    now = int(time())
+                    grant_id = journal.issue_sim_strategy_grant(
+                        agent="agent-a", strategy="fixture-strategy", market=market, side="yes",
+                        max_buy_sim="2" if buy else None, max_sell_shares=None if buy else "2",
+                        starts_at=now - 10, expires_at=now + 60,
+                    )
                 args = dict(market_id=market, side="yes", action="buy" if buy else "sell", venue="sim",
                             dry_run=False, idempotency_key="test-key-00000001",
                             **({"amount":"1.25"} if buy else {"shares":"1.25"}))
@@ -292,7 +341,7 @@ with patch("simmer_master.execution.sim_order._verify_provider_sim_scope") as pr
                     venue="sim", dry_run=False, idempotency_key=args["idempotency_key"],
                     close_all=False, shares="1.25")
                 spec = StdioServerParameters(command=sys.executable,
-                    args=["-c", script, str(directory), case, json.dumps(args)],
+                    args=["-c", script, str(directory), variant, json.dumps(args), grant_id],
                     env={"PYTHONPATH": os.environ.get("PYTHONPATH", "")})
 
                 async def check():
@@ -308,7 +357,12 @@ with patch("simmer_master.execution.sim_order._verify_provider_sim_scope") as pr
                                     self.assertEqual(first.structuredContent["status"], "pending")
                                     self.assertIn("evidence_ref", first.structuredContent)
                                     self.assertNotIn("mocked-trade", first.model_dump_json())
-                                if case in ("buy", "after", "timeout"):
+                                if grant_id and buy:
+                                    self.assertTrue(journal.revoke_sim_strategy_grant(grant_id))
+                                    second = await client.call_tool(
+                                        tool, dict(params, idempotency_key="test-key-00000002"))
+                                    self.assertEqual(second.structuredContent["error"]["code"], "BLOCKED_AUTHORIZATION")
+                                elif case in ("buy", "after", "timeout"):
                                     repeat = await client.call_tool(tool, params)
                                     self.assertEqual(repeat.structuredContent["error"]["code"], "AMBIGUOUS_COMMIT")
                 anyio.run(check)

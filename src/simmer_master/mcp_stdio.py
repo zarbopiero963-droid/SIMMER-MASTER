@@ -581,8 +581,7 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
     provider_sim_orders = sim_orders is not None and type(sim_orders.post) is ProviderSimPost
     if type(sim_accounting_enabled) is not bool or sim_accounting_enabled and (
             not provider_sim_orders or sim_fixture or type(portfolio) is not PortfolioReads
-            or portfolio.client is not reads or type(sim_orders.permit) is not Order
-            or sim_orders.permit.dry_run is not False):
+            or portfolio.client is not reads):
         raise ValueError("SIM accounting requires the scoped provider SIM write profile")
     if provider_sim_orders:
         if gateway_transport != "stdio" or type(reads) is not SimmerRestReads or not authentic:
@@ -750,17 +749,19 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                 else:
                     adapter = sim_close if name == SIM_CLOSE else sim_orders
                     def execute_sim():
-                        if not sim_accounting_enabled:
+                        if not provider_sim_orders:
                             return adapter.call(**arguments), None
-                        before = None
+                        attempted = None
                         def before_claim(operation, intent):
-                            nonlocal before
-                            _, digest = evidence.capture_sim_accounting(
-                                phase="before", operation=operation, intent=intent,
-                                journal=journal, portfolio=portfolio)
-                            before = operation, digest
-                        return adapter._call(arguments, before_claim=before_claim), before
-                    data, before = await anyio.to_thread.run_sync(execute_sim)
+                            nonlocal attempted
+                            before_ref = None
+                            if sim_accounting_enabled:
+                                _, before_ref = evidence.capture_sim_accounting(
+                                    phase="before", operation=operation, intent=intent,
+                                    journal=journal, portfolio=portfolio)
+                            attempted = operation, intent, before_ref
+                        return adapter._call(arguments, before_claim=before_claim), attempted
+                    data, attempted = await anyio.to_thread.run_sync(execute_sim)
                     complete = data["state"] == "filled"
                     status = "preview" if data["state"] == "preview" else "ok" if complete else "pending"
                     # Injected HTTP transports are fixtures even when they exercise
@@ -776,9 +777,11 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                     }
                     if not is_fixture:
                         try:
+                            operation, intent, before_ref = attempted
+                            if operation != data["legs"][0]["leg_ref"]:
+                                raise ValueError("SIM acknowledgement operation mismatch")
                             result["evidence_ref"] = evidence.record_sim_acknowledgement(
-                                operation=data["legs"][0]["leg_ref"],
-                                intent_sha=hashlib.sha256(sim_orders.permit.wire()).hexdigest(),
+                                operation=operation, intent_sha=hashlib.sha256(intent.wire()).hexdigest(),
                                 receipt_ref=data["receipt_ref"], journal=journal)
                         except Exception:
                             # The order may already exist even if local evidence storage failed.
@@ -786,15 +789,12 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                         if sim_accounting_enabled:
                             try:
                                 def capture_and_index():
-                                    operation = data["legs"][0]["leg_ref"]
-                                    if before is None or before[0] != operation:
-                                        raise ValueError("Missing SIM before observation reference")
                                     _, after_ref = evidence.capture_sim_accounting(
-                                        phase="after", operation=operation, intent=sim_orders.permit,
+                                        phase="after", operation=operation, intent=intent,
                                         journal=journal, portfolio=portfolio)
                                     evidence.index_sim_accounting_pair(
-                                        operation=operation, intent=sim_orders.permit, journal=journal,
-                                        pin=sim_orders.pin, fixture=False, before_ref=before[1],
+                                        operation=operation, intent=intent, journal=journal,
+                                        pin=sim_orders.pin, fixture=False, before_ref=before_ref,
                                         after_ref=after_ref)
                                 await anyio.to_thread.run_sync(capture_and_index)
                             except Exception:
@@ -996,7 +996,11 @@ def main():
     parser.add_argument("--pinned-sdk-sdist", type=Path)
     parser.add_argument("--journal-dir", type=Path)
     parser.add_argument("--journal-scope")
-    parser.add_argument("--sim-provider-intent-file", type=Path, help="Local owner-only file with one explicitly approved SIM intent.")
+    sim_authority = parser.add_mutually_exclusive_group()
+    sim_authority.add_argument("--sim-provider-intent-file", type=Path,
+                               help="Local owner-only file with one explicitly approved SIM intent.")
+    sim_authority.add_argument("--sim-provider-strategy-grant",
+                               help="Explicit SIM strategy grant ID in the owner's private journal.")
     parser.add_argument("--sim-order-fixture", action="store_true")
     parser.add_argument("--correct-score-fixture", action="store_true")
     parser.add_argument("--selected-score-read", action="store_true")
@@ -1043,11 +1047,14 @@ def main():
         provider_intent = _load_provider_sim_intent(args.sim_provider_intent_file)
     except (OSError, ValueError):
         parser.error("Could not validate private SIM intent file")
-    if args.sim_provider_accounting and (provider_intent is None or provider_intent[1].dry_run):
-        parser.error("--sim-provider-accounting requires an explicit SIM write intent")
-    if provider_intent is not None:
-        pin, permit, limits = provider_intent
-        if (not portfolio_enabled or args.journal_dir is None or args.journal_scope not in (None, pin)
+    strategy_grant_id = args.sim_provider_strategy_grant
+    provider_write = provider_intent is not None or strategy_grant_id is not None
+    if args.sim_provider_accounting and not provider_write:
+        parser.error("--sim-provider-accounting requires explicit SIM write authority")
+    if provider_write:
+        pin = provider_intent[0] if provider_intent is not None else args.journal_scope
+        if (pin is None or not portfolio_enabled or args.journal_dir is None
+                or args.journal_scope not in (None, pin)
                 or args.sim_order_fixture or args.correct_score_fixture or args.orders_fixture
                 or not os.environ.get("SIMMER_MASTER_READ_API_KEY")
                 or os.environ.get("SIMMER_MASTER_READ_AGENT_ID") != pin):
@@ -1098,7 +1105,7 @@ def main():
         args.event_feed_dir, args.sim_fleet_fixture_dir, args.replay_dir, args.offline_status_dir,
         args.sdk_adapter_status,
     ))
-    if archive_only or provider_intent is not None:
+    if archive_only or provider_write:
         try:
             evidence = EvidenceStore(args.evidence_dir, args.build_sha, create=False)
         except (ValueError, OSError):
@@ -1133,12 +1140,25 @@ def main():
     try:
         portfolio = PortfolioReads(reads) if portfolio_enabled else None
         orders = cashout = None
-        if provider_intent is not None:
-            orders = SimOrders(journal=journal, pin=pin, api_key=reads._api_key,
-                               identity=lambda: reads._pin_identity()[1], permit=permit,
-                               post=ProviderSimPost(), limits=limits)
-            if permit.action == "sell":
-                cashout = SimClose(portfolio, orders)
+        if provider_write:
+            dependencies = dict(journal=journal, pin=pin, api_key=reads._api_key,
+                                identity=lambda: reads._pin_identity()[1], post=ProviderSimPost())
+            if provider_intent is not None:
+                _, permit, limits = provider_intent
+                orders = SimOrders(**dependencies, permit=permit, limits=limits)
+                if permit.action == "sell":
+                    cashout = SimClose(portfolio, orders)
+            else:
+                try:
+                    grant = journal.sim_strategy_grant_status(strategy_grant_id)
+                    if grant is None:
+                        raise ValueError("Unknown grant")
+                    orders = SimOrders.for_strategy(**dependencies, strategy=grant["strategy"],
+                                                    grant_id=strategy_grant_id)
+                except (KeyError, ValueError):
+                    parser.error("Could not verify the private SIM strategy grant")
+                if grant["max_sell_shares"] is not None:
+                    cashout = SimClose(portfolio, orders)
         server = build_server(reads, evidence=evidence, catalog=catalog,
                                   score_catalog=ScoreCatalogReads(catalog) if args.selected_score_read else None,
                                   journal=journal, sim_fixture=args.sim_order_fixture,

@@ -19,3 +19,5 @@ Non chiudere il rilascio senza esecuzioni SIM autentiche tramite questo MCP e ri
 Una sola PR operativa delimitata alla volta, con CI e revisione indipendente sullo SHA esatto. Aprire la successiva solo dopo il merge; ricerca e test non conflittuali possono proseguire. Il DEMO autentico è un gate del rilascio finale, non di ogni merge di sviluppo. Registra evidenze, criteri e residui nella [#88](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88).
 
 Per la riconciliazione aritmetica BUY, confrontare con il budget autorizzato l’addebito netto comprensivo della commissione effettiva. Accettare il conteggio della transazione solo da un registro verificato e completo per l’intervallo richiesto.
+
+Un grant di strategia SIM proviene dall’operatore e dal journal privato. Verificare finestra, revoca e perimetro al consumo atomico del tentativo. La corrispondenza del grant non modifica gli entitlement Simmer o la pausa.

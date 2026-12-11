@@ -6,8 +6,10 @@ import re
 import sqlite3
 import stat
 from contextlib import contextmanager
+from decimal import Decimal
 from importlib.resources import files
 from pathlib import Path
+from time import time_ns
 from uuid import uuid4
 
 HEX = re.compile(r"[0-9a-f]{64}")
@@ -15,6 +17,7 @@ OP = re.compile(r"op_[0-9a-f]{32}")
 RECORD = re.compile(r"(?:op_|review_)[0-9a-f]{32}")
 KEY = re.compile(r"[A-Za-z0-9_-]{16,128}")
 SCOPE = re.compile(r"[A-Za-z0-9_-]{1,128}")
+GRANT = re.compile(r"grant_[a-f0-9]{32}")
 DB = "operations.sqlite3"
 RESTORED_INSPECTION = 0x534D5235
 
@@ -23,10 +26,18 @@ class JournalDenied(ValueError):
     """Fixed-message policy error."""
 
 
+class StrategyAuthorizationDenied(JournalDenied):
+    """The strategy grant is missing, inactive or out of scope."""
+
+
 def match(rule, value):
     if type(value) is not str or not rule.fullmatch(value):
         raise JournalDenied("Invalid journal identifier or digest")
     return value
+
+
+def journal_scope(agent):
+    return hashlib.sha256(("sim/local/v1:" + match(SCOPE, agent)).encode("ascii")).hexdigest()
 
 
 def private_dir(directory):
@@ -54,6 +65,16 @@ def inspection_only(conn):
     return value == (RESTORED_INSPECTION,)
 
 
+def _has_strategy_tables(conn):
+    count, = conn.execute(
+        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN "
+        "('sim_strategy_grants', 'sim_strategy_attempts')"
+    ).fetchone()
+    if count == 1:
+        raise JournalDenied("Incomplete SIM strategy authorization state")
+    return count == 2
+
+
 def verify_state(conn):
     inspection_only(conn)
     if (conn.execute("PRAGMA user_version").fetchone()[0] != 1
@@ -77,14 +98,23 @@ def verify_state(conn):
             match(HEX, value)
     for (digest,) in conn.execute("SELECT evidence_hash FROM operation_events"):
         match(HEX, digest)
+    if _has_strategy_tables(conn) and conn.execute("""
+        SELECT 1 FROM sim_strategy_attempts a
+          JOIN operations o ON a.operation=o.id
+          JOIN sim_strategy_grants g ON a.grant_id=g.grant_id
+          LEFT JOIN operation_events e ON a.operation=e.id AND e.seq=1
+         WHERE o.scope!=g.scope OR substr(o.id, 1, 3)!='op_'
+            OR (e.id IS NULL)!=(a.claimed_at IS NULL)
+            OR a.claimed_at<g.starts_at OR a.claimed_at>=g.expires_at
+         LIMIT 1
+    """).fetchone() is not None:
+        raise JournalDenied("Invalid SIM strategy claim history")
 
 
 class Journal:
     def __init__(self, directory, scope, *, create=False):
         self.root = private_dir(directory)
-        self.scope = hashlib.sha256(
-            ("sim/local/v1:" + match(SCOPE, scope)).encode("ascii")
-        ).hexdigest()
+        self.scope = journal_scope(scope)
         self.path = self.root / DB
         verify_files(self.root)
         if create:
@@ -121,11 +151,13 @@ class Journal:
         """Persist a local review that can never be claimed for dispatch."""
         return self._prepare(request_key, intent_hash, prefix="review_")
 
-    def _prepare(self, request_key, intent_hash, *, prefix):
+    def _prepare(self, request_key, intent_hash, *, prefix, strategy_claim=None):
         key = hashlib.sha256(match(KEY, request_key).encode("ascii")).hexdigest()
         match(HEX, intent_hash)
         with self.connect(write=False) as read:
             if inspection_only(read):
+                if strategy_claim is not None:
+                    raise JournalDenied("Restored journals cannot prepare strategy operations")
                 row = read.execute("SELECT id,intent_hash FROM operations WHERE scope=? AND request_hash=?",
                                    (self.scope, key)).fetchone()
                 if not row or row[1] != intent_hash or not row[0].startswith(prefix):
@@ -139,10 +171,18 @@ class Journal:
             if row:
                 if row[1] != intent_hash or not row[0].startswith(prefix):
                     raise JournalDenied("Idempotency conflict")
+                binding = self._strategy_binding(conn, row[0])
+                if (binding[:3] if binding else None) != strategy_claim:
+                    raise JournalDenied("Idempotency conflict")
                 return row[0]
             op = prefix + uuid4().hex
             conn.execute("INSERT INTO operations VALUES(?,?,?,?)", (op, self.scope, key, intent_hash))
             conn.execute("INSERT INTO operation_events VALUES(?,0,'PREPARED',?)", (op, intent_hash))
+            if strategy_claim is not None:
+                conn.execute(
+                    "INSERT INTO sim_strategy_attempts (operation, grant_id, action, quantity) VALUES(?,?,?,?)",
+                    (op, *strategy_claim),
+                )
             return op
 
     def _events(self, conn, op):
@@ -174,6 +214,8 @@ class Journal:
             if seq == 1 and rows[0][3] != digest:
                 raise JournalDenied("Attempt digest must match the prepared operation")
             if seq == len(rows):
+                if seq == 1 and self._strategy_binding(conn, op) is not None:
+                    raise JournalDenied("Strategy operation requires an authorized claim")
                 conn.execute("INSERT INTO operation_events VALUES(?,?,?,?)", (op, seq, state, digest))
             elif tuple(rows[seq][:3]) != (seq, state, digest):
                 raise JournalDenied("Checkpoint evidence conflict")
@@ -182,10 +224,12 @@ class Journal:
         """Persist before a potentially ambiguous action. This is not a dispatch permit."""
         self._append(op, 1, "AMBIGUOUS", attempt_hash)
 
-    def claim_sim_attempt(self, op, attempt_hash):
+    def claim_sim_attempt(self, op, attempt_hash, *, strategy_grant=None):
         """Atomically consume the single attempt before any transport call."""
         match(OP, op)
         match(HEX, attempt_hash)
+        if strategy_grant is not None:
+            match(GRANT, strategy_grant)
         with self.connect() as conn:
             conn.execute("BEGIN IMMEDIATE")
             rows = self._events(conn, op)
@@ -195,9 +239,154 @@ class Journal:
                 raise JournalDenied("Attempt digest must match the prepared operation")
             if len(rows) != 1:
                 return False
+            binding = self._strategy_binding(conn, op)
+            if strategy_grant is not None or binding is not None:
+                if binding is None or strategy_grant != binding[0] or binding[3] is not None:
+                    raise JournalDenied("Strategy claim does not match the prepared operation")
+                grant = self._strategy_grant(conn, strategy_grant)
+                now = time_ns() // 1_000_000_000
+                self._require_active_strategy_grant(grant, binding[1], binding[2], now=now)
+                conn.execute("UPDATE sim_strategy_attempts SET claimed_at=? WHERE operation=?", (now, op))
             conn.execute("INSERT INTO operation_events VALUES(?,1,'AMBIGUOUS',?)",
                          (op, attempt_hash))
         return True
+
+    def issue_sim_strategy_grant(self, *, agent, strategy, market, side, max_buy_sim=None,
+                                 max_sell_shares=None, starts_at, expires_at):
+        """Create a private, immutable SIM grant. Only a trusted operator may call this."""
+        from ..execution.sim_preview import _positive_quantity
+
+        if journal_scope(agent) != self.scope:
+            raise JournalDenied("Strategy grant belongs to another journal agent")
+        match(SCOPE, strategy)
+        match(SCOPE, market)
+        if type(side) is not str or side not in ("yes", "no"):
+            raise JournalDenied("Invalid strategy grant outcome")
+        if (type(starts_at) is not int or type(expires_at) is not int
+                or not 0 <= starts_at < expires_at <= (1 << 63) - 1):
+            raise JournalDenied("Invalid UTC strategy grant window")
+        if max_buy_sim is None and max_sell_shares is None:
+            raise JournalDenied("Strategy grant must permit a SIM action")
+        try:
+            buy = None if max_buy_sim is None else _positive_quantity(max_buy_sim)
+            sell = None if max_sell_shares is None else _positive_quantity(max_sell_shares)
+        except ValueError:
+            raise JournalDenied("Invalid SIM strategy quantity limit") from None
+        grant = "grant_" + uuid4().hex
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS sim_strategy_grants (
+                    grant_id TEXT PRIMARY KEY NOT NULL,
+                    scope TEXT NOT NULL, strategy TEXT NOT NULL, market TEXT NOT NULL,
+                    side TEXT NOT NULL CHECK(side IN ('yes', 'no')),
+                    max_buy_sim TEXT, max_sell_shares TEXT,
+                    starts_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
+                    revoked_at INTEGER,
+                    CHECK(max_buy_sim IS NOT NULL OR max_sell_shares IS NOT NULL),
+                    CHECK(0 <= starts_at AND starts_at < expires_at)
+                )
+            """)
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS sim_strategy_attempts (
+                    operation TEXT PRIMARY KEY NOT NULL REFERENCES operations(id),
+                    grant_id TEXT NOT NULL REFERENCES sim_strategy_grants(grant_id),
+                    action TEXT NOT NULL CHECK(action IN ('buy', 'sell')),
+                    quantity TEXT NOT NULL,
+                    claimed_at INTEGER
+                )
+            """)
+            conn.execute("""
+                INSERT INTO sim_strategy_grants VALUES(?,?,?,?,?,?,?,?,?,NULL)
+            """, (grant, self.scope, strategy, market, side, buy, sell, starts_at, expires_at))
+        return grant
+
+    def _strategy_grant(self, conn, grant_id):
+        match(GRANT, grant_id)
+        if not _has_strategy_tables(conn):
+            return None
+        row = conn.execute("""
+            SELECT grant_id, strategy, market, side, max_buy_sim, max_sell_shares,
+                   starts_at, expires_at, revoked_at
+              FROM sim_strategy_grants WHERE grant_id=? AND scope=?
+        """, (grant_id, self.scope)).fetchone()
+        if row is None:
+            return None
+        return dict(zip(("grant_id", "strategy", "market", "side", "max_buy_sim", "max_sell_shares",
+                         "starts_at", "expires_at", "revoked_at"), row))
+
+    @staticmethod
+    def _require_active_strategy_grant(grant, action, quantity, *, now):
+        if (grant is None or grant["revoked_at"] is not None
+                or not grant["starts_at"] <= now < grant["expires_at"]):
+            raise StrategyAuthorizationDenied("SIM strategy grant is not active")
+        limit = grant["max_buy_sim"] if action == "buy" else grant["max_sell_shares"]
+        if limit is None or Decimal(quantity) > Decimal(limit):
+            raise StrategyAuthorizationDenied("SIM strategy quantity exceeds its authorized limit")
+
+    @staticmethod
+    def _strategy_binding(conn, op):
+        if not _has_strategy_tables(conn):
+            return None
+        return conn.execute("""
+            SELECT grant_id, action, quantity, claimed_at FROM sim_strategy_attempts WHERE operation=?
+        """, (op,)).fetchone()
+
+    def authorize_sim_strategy(self, grant_id, *, agent, strategy, market, side, action, quantity):
+        """Check static scope and current status before reads; a claim checks again atomically."""
+        from ..execution.sim_preview import _positive_quantity
+
+        match(SCOPE, strategy)
+        match(SCOPE, market)
+        if (journal_scope(agent) != self.scope or type(action) is not str or action not in ("buy", "sell")
+                or type(side) is not str or side not in ("yes", "no")):
+            raise JournalDenied("Invalid SIM strategy request scope")
+        try:
+            quantity = _positive_quantity(quantity)
+        except ValueError:
+            raise JournalDenied("Invalid SIM strategy request quantity") from None
+        with self.connect(write=False) as conn:
+            grant = self._strategy_grant(conn, grant_id)
+        if grant is None or (grant["strategy"], grant["market"], grant["side"]) != (strategy, market, side):
+            raise StrategyAuthorizationDenied("SIM strategy request is outside the grant")
+        self._require_active_strategy_grant(grant, action, quantity, now=time_ns() // 1_000_000_000)
+        return quantity
+
+    def prepare_sim_strategy_attempt(self, request_key, intent_hash, grant_id, *, agent, strategy,
+                                     market, side, action, quantity):
+        quantity = self.authorize_sim_strategy(grant_id, agent=agent, strategy=strategy, market=market,
+                                               side=side, action=action, quantity=quantity)
+        return self._prepare(request_key, intent_hash, prefix="op_",
+                             strategy_claim=(grant_id, action, quantity))
+
+    def revoke_sim_strategy_grant(self, grant_id):
+        """Revoke this grant before its next claim. Prior claims remain in the journal."""
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            grant = self._strategy_grant(conn, grant_id)
+            if grant is None or grant["revoked_at"] is not None:
+                return False
+            now = time_ns() // 1_000_000_000
+            conn.execute("UPDATE sim_strategy_grants SET revoked_at=? WHERE grant_id=? AND scope=?",
+                         (now, grant_id, self.scope))
+            return True
+
+    def sim_strategy_grant_status(self, grant_id):
+        """Read the scoped policy and immutable revocation timestamp in private."""
+        with self.connect(write=False) as conn:
+            return self._strategy_grant(conn, grant_id)
+
+    def sim_strategy_claim(self, operation_id):
+        """Read the private strategy authorization used for a consumed attempt."""
+        match(OP, operation_id)
+        with self.connect(write=False) as conn:
+            rows = self._events(conn, operation_id)
+            if len(rows) < 2:
+                return None
+            binding = self._strategy_binding(conn, operation_id)
+        if binding is None or binding[3] is None:
+            return None
+        return dict(zip(("grant_id", "action", "quantity", "claimed_at"), binding))
 
     def sim_intent_checkpoint(self, op, attempt_hash):
         """Read a scoped, exact-intent checkpoint; absence is not PREPARED."""

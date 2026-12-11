@@ -372,3 +372,8 @@ riconciliazione integrale e del rapporto al proprietario. Il conteggio
 precedente di 8–12 PR non è un vincolo. Baseline V3.1 conservata.
 [Rapporto in corso](MASTER_RECONCILIATION_REPORT.md) ·
 [Roadmap residua non ancora determinata](MASTER_REMAINING_PR_ROADMAP.md).
+
+
+## PR #90 · Stato della tranche R33
+
+Le schede 04, 09, 10, 19, 21 e 22 ricevono il grant persistente STDIO, i controlli aritmetici sui movimenti e il recupero del contesto dell’intento per la ricevuta. I risultati offline sono registrati nella PR #90. Restano aperti il collaudo autentico, la parità fra superfici e la qualifica dei client e dell’automazione H24.

@@ -80,3 +80,35 @@ La [venue SIM](https://docs.simmer.markets/venues) non richiede un wallet reale.
 ### Precisione del REST SIM
 
 Il client SDK 0.27.3 arrotonda BUY a due decimali e SELL a cinque. Lo [schema OpenAPI](https://docs.simmer.markets/openapi.json) dei campi REST `amount` e `shares` dichiara numeri JSON senza imporre quella scala. Il gateway trasmette il decimale esatto e conserva il limite tecnico di 100 caratteri per quantità in notazione fissa. Il collaudo con trasporto controllato verifica la serializzazione. La scala ammessa in produzione resta da misurare con prove autorizzate.
+
+
+### Grant persistente per una strategia STDIO
+
+L’operatore configura il grant nel journal privato già associato all’agente,
+tramite `Journal.issue_sim_strategy_grant()`. Il grant identifica una strategia,
+un mercato, un esito, l’intervallo UTC (inizio incluso e fine esclusa, in
+secondi Unix) e ciascuna azione permessa. `max_buy_sim` limita il budget
+virtuale del singolo BUY e `max_sell_shares` le quote del singolo SELL. Usare
+`None` per l’azione da disabilitare. Emettere grant distinti per altri mercati
+o esiti. L’operatore può verificare il grant con `sim_strategy_grant_status()`
+e la registrazione di un tentativo con `sim_strategy_claim()`.
+
+Avviare lo stesso gateway proprietario con
+`--sim-provider-strategy-grant GRANT_ID --journal-dir PATH --journal-scope AGENT`,
+insieme alle opzioni esistenti per evidenze, SHA e portafoglio. Questa opzione è
+alternativa al file per un intento singolo. Ogni richiesta deve includere venue
+`sim`, quantità e un idempotency key distinto. La strategia e il grant provengono
+dalla configurazione di avvio, mentre mercato, esito, direzione e quantità del
+tool devono rientrare nel perimetro del grant. L’adattatore Python fidato può
+usare `SimOrders.for_strategy()` con lo stesso journal e lo stesso grant.
+
+`Journal.revoke_sim_strategy_grant()` revoca i tentativi futuri anche se il
+gateway è già avviato. La revoca e il consumo del tentativo sono serializzati
+nello stesso archivio. Un tentativo già consumato può avere esito ambiguo e
+richiede riconciliazione in sola lettura. Il permesso non riapre un tentativo
+consumato dopo un riavvio.
+
+Il grant è circoscritto alla singola operazione. Un budget aggregato, uno
+scheduler sul provider e una politica per dutching o trigger di rischio
+richiedono integrazione separata. Il preflight continua a richiedere identità,
+pausa disattivata ed entrambi i flag LIVE disattivati.

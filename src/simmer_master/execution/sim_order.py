@@ -15,7 +15,9 @@ import httpx
 from ..operating_mode import OperatingMode, select_profile
 from ..policy import PROVIDER_ORIGIN
 from ..rest_reads import HttpResponse, ProviderError, _MAX_BODY, _json_object, _status_error
-from ..storage.journal import JournalDenied
+from ..storage.journal import (
+    GRANT, SCOPE, Journal, JournalDenied, StrategyAuthorizationDenied, journal_scope, match,
+)
 from .sim_preview import MAX_QUANTITY_CHARS, _positive_quantity
 
 _ROUTE = PROVIDER_ORIGIN + "/api/sdk/trade"
@@ -384,6 +386,7 @@ class SimOrders:
         self.limits = SimOrderLimits() if limits is None else limits
         self.journal, self.pin, self.api_key = journal, pin, api_key
         self.identity, self.permit, self.post, self.attest = identity, permit, post, attest
+        self.strategy_grant = None
 
     @classmethod
     def from_operator_config(cls, config: bytes, *, journal, pin, api_key,
@@ -393,15 +396,42 @@ class SimOrders:
                    permit=permit, post=post, attest=attest,
                    limits=parse_sim_operator_config(config))
 
+    @classmethod
+    def for_strategy(cls, *, journal, pin, api_key, identity, post, strategy, grant_id,
+                     attest=None, limits=None):
+        """Bind an operator-selected persistent grant outside request data."""
+        if type(journal) is not Journal or journal_scope(pin) != journal.scope:
+            raise JournalDenied("Strategy orders require the agent's dedicated journal")
+        match(SCOPE, strategy)
+        match(GRANT, grant_id)
+        orders = cls(journal=journal, pin=pin, api_key=api_key, identity=identity, permit=None,
+                     post=post, attest=attest, limits=limits)
+        orders.strategy_grant = strategy, grant_id
+        return orders
+
     def call(self, **args):
         return self._call(args)
 
     def _call(self, args, *, before_claim=None):
         request = Order.parse(args)
+        strategy_grant = self.strategy_grant
         if not (type(self.pin) is str and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", self.pin)
                 and type(self.api_key) is str and re.fullmatch(r"[A-Za-z0-9._~+/-]{1,512}", self.api_key)
-                and type(self.post) in (SimPost, ProviderSimPost) and request == self.permit):
+                and type(self.post) in (SimPost, ProviderSimPost)):
             deny("BLOCKED_AUTHORIZATION")
+        if strategy_grant is None:
+            if request != self.permit:
+                deny("BLOCKED_AUTHORIZATION")
+        else:
+            if request.dry_run or self.permit is not None:
+                deny("BLOCKED_AUTHORIZATION")
+            strategy, grant_id = strategy_grant
+            scope = dict(agent=self.pin, strategy=strategy, market=request.market, side=request.side,
+                         action=request.action, quantity=request.quantity)
+            try:
+                self.journal.authorize_sim_strategy(grant_id, **scope)
+            except JournalDenied:
+                deny("BLOCKED_AUTHORIZATION")
         _require_lane(self.post, self.pin, self.api_key)
         self.limits.verify(request)
         SimPost._checked_wire(self.post, request, self.api_key)
@@ -417,14 +447,26 @@ class SimOrders:
             return self._result(request, "preview", None, None, None, None, False)
         intent = hashlib.sha256(request.wire()).hexdigest()
         try:
-            op = self.journal.prepare(request.key, intent, venue="sim")
+            if strategy_grant is None:
+                op = self.journal.prepare(request.key, intent, venue="sim")
+            else:
+                op = self.journal.prepare_sim_strategy_attempt(request.key, intent, grant_id, **scope)
+        except StrategyAuthorizationDenied:
+            deny("BLOCKED_AUTHORIZATION")
         except JournalDenied:
             deny("IDEMPOTENCY_CONFLICT")
         if before_claim is not None:
             if self.journal.sim_intent_checkpoint(op, intent) != (0, "PREPARED"):
                 raise AmbiguousOrder(op) from None
             before_claim(op, request)
-        if not self.journal.claim_sim_attempt(op, intent):
+        try:
+            if strategy_grant is None:
+                claimed = self.journal.claim_sim_attempt(op, intent)
+            else:
+                claimed = self.journal.claim_sim_attempt(op, intent, strategy_grant=grant_id)
+        except JournalDenied:
+            deny("BLOCKED_AUTHORIZATION")
+        if not claimed:
             raise AmbiguousOrder(op) from None
         response = None
         try:

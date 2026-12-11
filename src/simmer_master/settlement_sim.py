@@ -81,7 +81,9 @@ class SimClose:
                     reject("SCOPE_DENIED")
                 wire = dict(market_id=market,side=side,action="sell",shares=qty,venue="sim",
                             dry_run=dry_run,idempotency_key=idempotency_key)
-                Order.parse(wire)
+                if type(self.orders.post) is ProviderSimPost:
+                    return self.orders._call(wire, before_claim=before_claim)
+
                 def attest(request, receipt):
                     if self.observe_close is None:
                         return None
