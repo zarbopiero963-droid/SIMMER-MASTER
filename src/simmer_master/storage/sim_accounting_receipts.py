@@ -15,12 +15,17 @@ from ..mcp.registry import canonical
 _MAX_BYTES = 4096
 
 
-def _name(operation, phase, fixture):
+def _lane(operation, fixture):
     if (type(operation) is not str or OP.fullmatch(operation) is None
-            or type(phase) is not str or phase not in ("before", "after")
             or type(fixture) is not bool):
         raise ValueError("Invalid SIM accounting receipt identity")
-    lane = "fixture" if fixture else "provider"
+    return "fixture" if fixture else "provider"
+
+
+def _name(operation, phase, fixture):
+    if type(phase) is not str or phase not in ("before", "after"):
+        raise ValueError("Invalid SIM accounting phase")
+    lane = _lane(operation, fixture)
     return f"sim-accounting-{operation}-{phase}-{lane}.json"
 
 
@@ -50,10 +55,9 @@ def _read(directory, name):
         return data
 
 
-def write_accounting(path, operation, phase, fixture, entry):
+def _write(path, name, entry):
     import fcntl  # POSIX-only private receipt, not a startup dependency.
 
-    name = _name(operation, phase, fixture)
     raw = (canonical(entry) + "\n").encode()
     if not 1 <= len(raw) <= _MAX_BYTES:
         raise ValueError("SIM accounting receipt exceeds its private record format")
@@ -83,14 +87,7 @@ def write_accounting(path, operation, phase, fixture, entry):
     return "sha256:" + hashlib.sha256(raw).hexdigest()
 
 
-def read_accounting(path, operation, phase, fixture, receipt_ref):
-    name = _name(operation, phase, fixture)
-    with _dir(path) as directory:
-        raw = _read(directory, name)
-    expected = "sha256:" + hashlib.sha256(raw).hexdigest()
-    if (type(receipt_ref) is not str or re.fullmatch(r"sha256:[a-f0-9]{64}", receipt_ref) is None
-            or not hmac.compare_digest(receipt_ref, expected)):
-        raise ValueError("SIM accounting receipt hash mismatch")
+def _decode(raw):
     try:
         entry = json.loads(raw)
         if type(entry) is not dict or raw != (canonical(entry) + "\n").encode():
@@ -98,3 +95,31 @@ def read_accounting(path, operation, phase, fixture, receipt_ref):
     except (ValueError, RecursionError):
         raise ValueError("Invalid SIM accounting receipt format") from None
     return entry
+
+
+def write_accounting(path, operation, phase, fixture, entry):
+    return _write(path, _name(operation, phase, fixture), entry)
+
+
+def read_accounting(path, operation, phase, fixture, receipt_ref):
+    with _dir(path) as directory:
+        raw = _read(directory, _name(operation, phase, fixture))
+    expected = "sha256:" + hashlib.sha256(raw).hexdigest()
+    if (type(receipt_ref) is not str or re.fullmatch(r"sha256:[a-f0-9]{64}", receipt_ref) is None
+            or not hmac.compare_digest(receipt_ref, expected)):
+        raise ValueError("SIM accounting receipt hash mismatch")
+    return _decode(raw)
+
+
+def _index_name(operation, fixture):
+    lane = _lane(operation, fixture)
+    return f"sim-accounting-index-{operation}-{lane}.json"
+
+
+def write_accounting_index(path, operation, fixture, entry):
+    return _write(path, _index_name(operation, fixture), entry)
+
+
+def read_accounting_index(path, operation, fixture):
+    with _dir(path) as directory:
+        return _decode(_read(directory, _index_name(operation, fixture)))

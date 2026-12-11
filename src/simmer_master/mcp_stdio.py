@@ -36,7 +36,8 @@ from . import sim_catalog_book_archive_contract as local_book_contract
 from .sim_catalog_book_archive import SimCatalogBookArchive
 from .rest_reads import ProviderError, SimmerRestReads
 from .storage.journal import Journal, OP, SCOPE
-from .storage.sim_accounting_receipts import read_accounting, write_accounting
+from .storage.sim_accounting_receipts import (read_accounting, read_accounting_index,
+                                               write_accounting, write_accounting_index)
 from .ops.replay_worker import ReplayWorker, TOOL as AUTOMATION_TOOL
 from .portfolio import PORTFOLIO_DISPATCH, PortfolioReads, _timestamp_utc_key, safe_position_ref
 from .policy import sim_trade_window, validate_sim_trade_market
@@ -289,6 +290,39 @@ class EvidenceStore:
         if before.position_read_utc >= after.started_utc:
             raise ValueError("SIM accounting observations overlap or are out of order")
         return before, after
+
+
+    def _sim_accounting_index_binding(self, operation, intent, journal, fixture):
+        if (type(intent) is not Order or intent.dry_run is not False
+                or type(journal) is not Journal or type(fixture) is not bool):
+            raise ValueError("An exact SIM accounting index scope is required")
+        digest = hashlib.sha256(intent.wire()).hexdigest()
+        ack = self.read_sim_acknowledgement(operation=operation, intent_sha=digest, journal=journal)
+        return {"schema": "sim-accounting-index-v1", "operation": operation,
+                "intent_sha256": digest, "journal_scope_sha256": journal.scope,
+                "fixture": fixture,
+                "ack_ref": "sha256:" + hashlib.sha256((canonical(ack) + "\n").encode()).hexdigest()}
+
+    def index_sim_accounting_pair(self, *, operation, intent, journal, pin, fixture,
+                                  before_ref, after_ref):
+        """Keep two observed receipt digests together, without exposing them via MCP."""
+        binding = self._sim_accounting_index_binding(operation, intent, journal, fixture)
+        self.read_sim_accounting_pair(operation=operation, intent=intent, journal=journal, pin=pin,
+                                      fixture=fixture, before_ref=before_ref, after_ref=after_ref)
+        return write_accounting_index(self.path, operation, fixture,
+                                      dict(binding, before_ref=before_ref, after_ref=after_ref))
+
+    def reopen_indexed_sim_accounting(self, *, operation, intent, journal, pin, fixture):
+        """Read a private index and revalidate both preimages against stored hashes."""
+        binding = self._sim_accounting_index_binding(operation, intent, journal, fixture)
+        entry = read_accounting_index(self.path, operation, fixture)
+        before_ref, after_ref = entry.get("before_ref"), entry.get("after_ref")
+        if (entry.get("fixture") is not fixture
+                or entry != dict(binding, before_ref=before_ref, after_ref=after_ref)):
+            raise ValueError("SIM accounting index binding mismatch")
+        return self.read_sim_accounting_pair(operation=operation, intent=intent, journal=journal,
+                                             pin=pin, fixture=fixture,
+                                             before_ref=before_ref, after_ref=after_ref)
 
 
     def observe_sim_trade_reference(self, *, operation, intent, journal, portfolio, since, until):
@@ -679,13 +713,16 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                     adapter = sim_close if name == SIM_CLOSE else sim_orders
                     def execute_sim():
                         if not sim_accounting_enabled:
-                            return adapter.call(**arguments)
+                            return adapter.call(**arguments), None
+                        before = None
                         def before_claim(operation, intent):
-                            evidence.capture_sim_accounting(
+                            nonlocal before
+                            _, digest = evidence.capture_sim_accounting(
                                 phase="before", operation=operation, intent=intent,
                                 journal=journal, portfolio=portfolio)
-                        return adapter._call(arguments, before_claim=before_claim)
-                    data = await anyio.to_thread.run_sync(execute_sim)
+                            before = operation, digest
+                        return adapter._call(arguments, before_claim=before_claim), before
+                    data, before = await anyio.to_thread.run_sync(execute_sim)
                     complete = data["state"] == "filled"
                     status = "preview" if data["state"] == "preview" else "ok" if complete else "pending"
                     # Injected HTTP transports are fixtures even when they exercise
@@ -710,9 +747,18 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                             raise AmbiguousOrder(data["legs"][0]["leg_ref"]) from None
                         if sim_accounting_enabled:
                             try:
-                                await anyio.to_thread.run_sync(lambda: evidence.capture_sim_accounting(
-                                    phase="after", operation=data["legs"][0]["leg_ref"],
-                                    intent=sim_orders.permit, journal=journal, portfolio=portfolio))
+                                def capture_and_index():
+                                    operation = data["legs"][0]["leg_ref"]
+                                    if before is None or before[0] != operation:
+                                        raise ValueError("Missing SIM before observation reference")
+                                    _, after_ref = evidence.capture_sim_accounting(
+                                        phase="after", operation=operation, intent=sim_orders.permit,
+                                        journal=journal, portfolio=portfolio)
+                                    evidence.index_sim_accounting_pair(
+                                        operation=operation, intent=sim_orders.permit, journal=journal,
+                                        pin=sim_orders.pin, fixture=False, before_ref=before[1],
+                                        after_ref=after_ref)
+                                await anyio.to_thread.run_sync(capture_and_index)
                             except Exception:
                                 # The durable acknowledgement remains valid. Missing accounting
                                 # evidence must not turn a pending write into a retry signal.

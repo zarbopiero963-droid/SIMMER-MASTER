@@ -324,6 +324,34 @@ with patch("simmer_master.execution.sim_order._verify_provider_sim_scope") as pr
                 self.assertEqual(observed, expected)
                 self.assertEqual(len(list(directory.glob("sim-ack-*.json"))), int(case in ("buy", "sell", "after")))
                 self.assertEqual(len(list(directory.glob("*-after-provider.json"))), int(case in ("buy", "sell")))
+                paired = list(directory.glob("sim-accounting-index-*-provider.json"))
+                self.assertEqual(len(paired), int(case in ("buy", "sell")))
+                if paired:
+                    from simmer_master.execution.sim_order import Order
+                    from stat import S_IMODE
+                    index = json.loads(paired[0].read_bytes())
+                    self.assertEqual(S_IMODE(paired[0].stat().st_mode), 0o600)
+                    self.assertEqual(set(index), {"schema", "operation", "intent_sha256",
+                        "journal_scope_sha256", "fixture", "ack_ref", "before_ref", "after_ref"})
+                    recovery = EvidenceStore(directory, "2" * 40, create=False)
+                    custody = dict(operation=index["operation"], intent=Order.parse(args),
+                                   journal=Journal(directory, "agent-a"), pin="agent-a", fixture=False)
+                    pair = recovery.reopen_indexed_sim_accounting(**custody)
+                    self.assertEqual(len(pair), 2)
+                    with self.assertRaises(FileNotFoundError):
+                        recovery.reopen_indexed_sim_accounting(**dict(custody, fixture=True))
+                    from simmer_master.mcp.registry import canonical
+                    original = paired[0].read_bytes()
+                    for changed in (dict(index, ack_ref="sha256:" + "f"*64), dict(index, fixture=0)):
+                        paired[0].write_bytes((canonical(changed) + "\n").encode())
+                        with self.assertRaisesRegex(ValueError, "index binding mismatch"):
+                            recovery.reopen_indexed_sim_accounting(**custody)
+                    paired[0].write_bytes(original)
+                    before = directory / ("sim-accounting-" + index["operation"] + "-before-provider.json")
+                    before.write_bytes(before.read_bytes() + b" ")
+                    with self.assertRaisesRegex(ValueError, "hash mismatch"):
+                        recovery.reopen_indexed_sim_accounting(**custody)
+
 
 
 class ProviderHistoryCorrelation(unittest.TestCase):

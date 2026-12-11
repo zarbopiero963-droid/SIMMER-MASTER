@@ -63,3 +63,14 @@ causalità. Il costo del registro non è assunto lordo o netto e le
 commissioni non sono presunte nulle. Il riscontro del saldo resta
 sconosciuto. La funzione restituisce solo un riscontro parziale e non
 cambia lo stato, pubblica strumenti o invia ordini.
+
+`--sim-provider-accounting` conserva separatamente anche l’indice
+locale delle due ricevute complete, con i due hash, scope, intento
+e hash dell’ack già persistito. È immutabile nella stessa directory
+privata; non contiene saldi, quote o identificativi grezzi. Dopo il
+riavvio `reopen_indexed_sim_accounting` verifica l’indice contro
+l’ack del journal e controlla i due preimage contro i digest salvati.
+Indice assente, incompleto o modificato non prova nulla. Una
+riscrittura coerente di tutti i file da parte del proprietario non
+è esclusa: questa è custodia locale, non una firma o un ancoraggio
+indipendente. Nessun nuovo strumento MCP, invio, retry o verdetto.
