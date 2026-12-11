@@ -44,7 +44,7 @@
   "source_sha256": {
     "API_INVENTORY.json": "de3f1c6e90857488b576f5102726254f6c86cc26657dced7e63fe9b64eca319c",
     "contracts/mcp/tools-01.json": "8d857f7277d838ac00d339f0794378c77884373632edbfafe3d21236e4fc99fd",
-    "contracts/mcp/tools-02.json": "e25f197d2e0747ae73faf541dc8d84358ee0bd012dae6042c625f9586269cb97",
+    "contracts/mcp/tools-02.json": "c0c53054480792860f313e02fa8a0a0dc8edccd6d784812451fe98bc975b4eef",
     "contracts/mcp/tools-03.json": "42dbed61d2e132c2d7a99d5a179fac9477fa9523bef2981103fb2d87794c8528",
     "contracts/mcp/tools-04.json": "03eaed2ba7b13c284c65f2f648c4a3cbf8f9f30ff2bcf75c2846b8b16f9d360d",
     "contracts/mcp/tools-05.json": "d977082808334564c15174d772512931a613522820bd1d09b7efb2f80eb812ec",
@@ -57,7 +57,7 @@
     "src/simmer_master/pr04_tools.json": "22cd2f81ef9064aa1b14ee3b327b30546cb76e1d08eb4a939283456c01b06982",
     "src/simmer_master/pr05_tools.json": "2bfeb8adae89daa0bcad1343f4673dce4f4cd36f12970b514450f5cf7422175b",
     "src/simmer_master/pr06_tools.json": "e8800ff978791f79f61626c3401e3b2f95cb183f63c6cdf7f8fac9ea5a8d6802",
-    "src/simmer_master/pr07_tools.json": "659e690f64846df11c5a2931b9b7fd9491d51a29ef05f3543f61a18476511daf",
+    "src/simmer_master/pr07_tools.json": "d1d757690006289f0f5967d67c006e4130415a341807392fbeb343fc615d71f5",
     "src/simmer_master/pr08_tools.json": "5295e8355a2603c3f54a662b43e496ef0c3fdaecad35d2cd5ec4b4dc978c5778",
     "src/simmer_master/pr09_tools.json": "9002c730d11a304ded170eb55e0069d260ab93b0b9ac968625485bf28e66725f",
     "src/simmer_master/pr10_tools.json": "6da04391d78ef48e201521e0bce312e23e9945beb3fce56e90498b012471fcaa",

@@ -14,13 +14,14 @@ import re
 
 from .sim_movement import SimMovement, verify_isolated_fill, verify_authorized_fill
 from .sim_order import Order, deny
+from .sim_preview import MAX_QUANTITY_CHARS
 
 
 _SCOPE = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 _TRADE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _OP = re.compile(r"op_[a-f0-9]{32}")
 _SHA = re.compile(r"[a-f0-9]{64}")
-_AMOUNT = re.compile(r"(?:0|[1-9][0-9]{0,17})(?:\.[0-9]{1,18})?")
+_AMOUNT = re.compile(r"(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
 
 
 def _require(condition):
@@ -33,7 +34,7 @@ def _match(pattern, value):
 
 
 def _amount(value):
-    _require(_match(_AMOUNT, value))
+    _require(type(value) is str and len(value) <= MAX_QUANTITY_CHARS and _AMOUNT.fullmatch(value))
     return Decimal(value)
 
 
@@ -116,8 +117,8 @@ def reconcile_fill(order: Order, expected: FillBinding, observation: FillObserva
         observation.position_before, observation.position_after,
         observation.balance_before, observation.balance_after,
     ))
-    # Bounded inputs have at most 36 digits. Do not inherit caller limits.
-    with localcontext(Context(prec=80, Emax=999999, Emin=-999999)):
+    # Integer and fractional extremes can be combined in intermediate results.
+    with localcontext(Context(prec=2 * MAX_QUANTITY_CHARS + 2)):
         requested = Decimal(order.quantity)
         delta = (gross + fee).copy_negate() if order.action == "buy" else gross - fee
         movement = SimMovement(
@@ -164,7 +165,7 @@ def reconcile_round_trip(steps: tuple) -> ReconciledRoundTrip:
              and all(type(step) is tuple and len(step) == 3 for step in steps))
     digests, ops, orders, ids = [], set(), set(), set()
     prior = scope_market_side = None
-    with localcontext(Context(prec=80, Emax=999999, Emin=-999999)):
+    with localcontext(Context(prec=2 * MAX_QUANTITY_CHARS + 2)):
         gross_pnl = fee_total = Decimal(0)
         for i, (order, expected, observation) in enumerate(steps):
             fill = reconcile_fill(order, expected, observation)

@@ -34,6 +34,11 @@ def verify_movement(movement: SimMovement, *, expected_trade_id: str,
     """
     if type(movement) is not SimMovement:
         return False
+    if any(type(value) is not str for value in (
+        movement.trade_id, movement.agent_id, movement.market_id, movement.venue,
+        movement.side, movement.action, expected_side, expected_action,
+    )):
+        return False
     if (movement.venue != "sim" or movement.trade_id != expected_trade_id
             or movement.agent_id != expected_agent_id
             or movement.market_id != expected_market_id
@@ -75,7 +80,7 @@ def verify_authorized_fill(movement: SimMovement, *, authorized_quantity: Decima
         return False
     if movement.action == "buy":
         actual = movement.cash_delta.copy_negate()
-        if actual <= 0 or actual <= movement.fee:
+        if actual <= movement.fee:
             return False
     elif movement.action == "sell":
         if movement.cash_delta < 0:

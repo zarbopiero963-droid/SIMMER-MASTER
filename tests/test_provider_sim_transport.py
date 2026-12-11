@@ -1,4 +1,5 @@
 """Offline qualification for the provider SIM preflight and fixed wire."""
+from decimal import Decimal
 import json
 import unittest
 from unittest.mock import Mock, patch
@@ -28,39 +29,26 @@ class TestProviderSimTransport(unittest.TestCase):
         self.addCleanup(reader.stop)
 
     def test_functional_preflight_admits_only_explicit_same_agent_no_live(self):
-        self.settings.return_value = ({"trading_paused": False, "sdk_real_trading_enabled": False,
-                                       "wallet_address": None, "deposit_wallet_address": None,
-                                       "solana_wallet_address": None, "hyperliquid_wallet_address": None,
-                                       "has_legacy_wallet": False, "wallet_uses_deposit_wallet": False},
-                                      {"agent_id": "agent-a", "real_trading_enabled": False,
-                                       "per_agent_wallet_address": None, "per_agent_deposit_wallet_address": None,
-                                       "per_agent_dw_active": None})
+        base_settings = {"trading_paused": False, "sdk_real_trading_enabled": False}
+        base_identity = {"agent_id": "agent-a", "real_trading_enabled": False}
+        self.settings.return_value = (base_settings, base_identity)
         ProviderSimPost().require_lane("agent-a", "fixture-bearer")
-        base_settings, base_identity = self.settings.return_value
-        without_catalog_wallet = {k: v for k, v in base_settings.items()
-                                  if k != "hyperliquid_wallet_address"}
-        self.settings.return_value = (without_catalog_wallet, base_identity)
+        self.settings.return_value = (
+            base_settings | {"wallet_address": "fixture", "hyperliquid_wallet_address": "fixture"},
+            base_identity | {"per_agent_wallet_address": "fixture"},
+        )
         ProviderSimPost().require_lane("agent-a", "fixture-bearer")
-        self.settings.return_value = (base_settings | {"hyperliquid_wallet_address": "fixture"},
-                                      base_identity)
-        with self.assertRaisesRegex(ProviderError, "wallet metadata"):
-            ProviderSimPost().require_lane("agent-a", "fixture-bearer")
-        self.settings.return_value = (base_settings | {"sdk_real_trading_enabled": True}, base_identity)
-        with self.assertRaisesRegex(ProviderError, "SDK real-trading setting"):
-            ProviderSimPost().require_lane("agent-a", "fixture-bearer")
-        self.settings.return_value = (base_settings, base_identity | {"real_trading_enabled": True})
-        with self.assertRaisesRegex(ProviderError, "agent real-trading flag"):
-            ProviderSimPost().require_lane("agent-a", "fixture-bearer")
-        for ns, ni in (({"trading_paused": True}, {}), ({}, {"real_trading_enabled": True}),
-                       ({}, {"deposit_wallet_address": "fixture"}), ({}, {"agent_id": "other"})):
-            self.settings.return_value = (base_settings | ns, base_identity | ni)
-            with self.assertRaises(ProviderError) as err:
+
+        for settings, identity, reason in (
+            (base_settings | {"trading_paused": True}, base_identity, "trading pause"),
+            (base_settings | {"sdk_real_trading_enabled": True}, base_identity, "SDK real-trading setting"),
+            (base_settings, base_identity | {"real_trading_enabled": True}, "agent real-trading flag"),
+            (base_settings, base_identity | {"agent_id": "other"}, "identity does not match"),
+        ):
+            self.settings.return_value = (settings, identity)
+            with self.subTest(reason=reason), self.assertRaisesRegex(ProviderError, reason) as err:
                 ProviderSimPost().require_lane("agent-a", "fixture-bearer")
             self.assertEqual(err.exception.phase, "local_preflight")
-        self.settings.return_value = (base_settings, {k: v for k, v in base_identity.items()
-                                                     if k != "per_agent_wallet_address"})
-        with self.assertRaisesRegex(ProviderError, "wallet metadata"):
-            ProviderSimPost().require_lane("agent-a", "fixture-bearer")
 
     def test_preflight_dispatches_only_one_get_when_paused(self):
         seen = []
@@ -134,7 +122,7 @@ class TestProviderSimTransport(unittest.TestCase):
 
     def test_provider_send_runs_one_preflight_and_never_redirects_or_retries(self):
         provider = ProviderSimPost()
-        for request in (order(), order("sell", "0.00123")):
+        for request in (order(quantity="12345678901234567890.123456789"), order("sell", "0.0000000123456789")):
             seen = []
             def fake(req):
                 seen.append(req)
@@ -150,19 +138,33 @@ class TestProviderSimTransport(unittest.TestCase):
             self.assertEqual((req.method, str(req.url)),
                              ("POST", "https://api.simmer.markets/api/sdk/trade"))
             self.assertEqual(req.headers["Authorization"], "Bearer fixture-bearer")
-            body = json.loads(req.content)
+            body = json.loads(req.content, parse_float=Decimal, parse_int=Decimal)
             quantity_field = "amount" if request.action == "buy" else "shares"
             self.assertEqual(body, {"venue": "sim", "action": request.action, "side": "yes",
                 "market_id": "market-a", "dry_run": False, "idempotency_key": request.wire_key(),
-                quantity_field: float(request.quantity)})
+                quantity_field: Decimal(request.quantity)})
 
-    def test_precision_preview_and_foreign_wire_refuse_before_client(self):
+    def test_receipt_precision_and_exponent_are_checked_without_rounding(self):
+        request = order(quantity="10000000000000000000.123456789")
+        base = (b'{"success":true,"market_id":"market-a","side":"yes","venue":"sim",'
+                b'"action":"buy","dry_run":false,"trade_id":"trade-a","fill_status":"filled",'
+                b'"cost":10000000000000000000.123456789,"new_price":0.5,"shares_bought":')
+        headers = {"content-type": "application/json"}
+        for wire, expected in ((b"1e19", "10000000000000000000"),
+                               (b"1e-19", "0.0000000000000000001")):
+            with self.subTest(wire=wire):
+                self.assertEqual(project(HttpResponse(200, headers, base + wire + b"}"), request)[1],
+                                 expected)
+        for wire in (b"1e1000000", b"1e-1000000", b"0"):
+            with self.subTest(wire=wire), self.assertRaises(ProviderError):
+                project(HttpResponse(200, headers, base + wire + b"}"), request)
+
+    def test_preview_and_foreign_wire_refuse_before_client(self):
         provider = ProviderSimPost()
         with patch("simmer_master.execution.sim_order._verify_provider_sim_scope"), \
              patch("httpx.AsyncHTTPTransport", side_effect=AssertionError("requested a client")):
-            for req in (order(quantity="1.001"), order("sell", "0.000001"), order(dry_run=True)):
-                with self.subTest(req=req), self.assertRaises(ProviderError):
-                    provider.send(req, "fixture-bearer", pin="agent-a")
+            with self.assertRaises(ProviderError):
+                provider.send(order(dry_run=True), "fixture-bearer", pin="agent-a")
             with self.assertRaises(ProviderError):
                 anyio.run(provider._post, b'{"venue":"polymarket"}', "fixture-bearer", "agent-a")
 

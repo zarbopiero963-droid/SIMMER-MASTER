@@ -11,6 +11,7 @@ import json
 import re
 
 from .execution.sim_order import Order, ProviderSimPost, SimOrders, _require_lane
+from .execution.sim_preview import _positive_quantity
 from .policy import validate_sim_trade_market
 from .portfolio import (PortfolioReads, reject, safe_position_ref, verify_no_populated_other_venue,
                         verify_sim_projection_scope)
@@ -53,8 +54,11 @@ class SimClose:
                 or type(position_ref) is not str or not _POS.fullmatch(position_ref)
                 or type(idempotency_key) is not str or not re.fullmatch(r"[A-Za-z0-9_-]{16,128}",idempotency_key)):
             reject("VALIDATION_ERROR")
-        if shares is not None and (type(shares) is not str or not _QTY.fullmatch(shares) or Decimal(shares)<=0):
-            reject("VALIDATION_ERROR")
+        if shares is not None:
+            try:
+                shares = _positive_quantity(shares)
+            except ValueError:
+                reject("VALIDATION_ERROR")
         pin = self.orders.pin
         _require_lane(self.orders.post, pin, self.orders.api_key)
         if type(self.orders.post) is ProviderSimPost:
