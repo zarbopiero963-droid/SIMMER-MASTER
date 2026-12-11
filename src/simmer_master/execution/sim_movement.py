@@ -82,3 +82,23 @@ def verify_authorized_fill(movement: SimMovement, *, authorized_quantity: Decima
     else:
         return False
     return actual == authorized_quantity if require_full else actual <= authorized_quantity
+
+
+def verify_isolated_fill(movement: SimMovement, *, authorized_quantity: Decimal,
+                         require_full: bool, expected_trade_id: str,
+                         expected_agent_id: str, expected_market_id: str,
+                         expected_side: str, expected_action: str,
+                         balance_before: Decimal, balance_after: Decimal,
+                         shares_before: Decimal, shares_after: Decimal,
+                         ledger_occurrences: int) -> bool:
+    """Combine arithmetic and authorization bounds; not provider authentication."""
+    return verify_movement(
+        movement, expected_trade_id=expected_trade_id,
+        expected_agent_id=expected_agent_id, expected_market_id=expected_market_id,
+        expected_side=expected_side, expected_action=expected_action,
+        balance_before=balance_before, balance_after=balance_after,
+        shares_before=shares_before, shares_after=shares_after,
+        ledger_occurrences=ledger_occurrences,
+    ) and verify_authorized_fill(
+        movement, authorized_quantity=authorized_quantity, require_full=require_full,
+    )
