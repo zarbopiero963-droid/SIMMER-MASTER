@@ -107,7 +107,7 @@ class ScopedSdkReads(unittest.TestCase):
                 self.assertEqual((error.exception.code, error.exception.status), (code, status))
                 self.assertEqual(len(self.calls), 2)
         self.calls.clear()
-        self.payload["/api/sdk/agents/me"]["real_trading_enabled"] = True
+        self.payload["/api/sdk/agents/me"]["agent_id"] = "other-agent"
         with self.assertRaises(ProviderError) as error:
             PortfolioReads(self.adapter()).portfolio(venue="sim")
         self.assertEqual(error.exception.code, "SCOPE_DENIED")

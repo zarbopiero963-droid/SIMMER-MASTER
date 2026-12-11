@@ -406,7 +406,8 @@ class EvidenceStore:
                              before, after, since, until):
         window = sim_trade_window(since, until)
         if window is None or not (
-            window[0] <= before.position_read_utc < after.started_utc <= after.position_read_utc <= window[1]
+            window[0] <= before.balance_read_utc <= before.position_read_utc
+            < after.started_utc <= after.position_read_utc <= window[1]
         ):
             raise ValueError("The SIM history window must cover both position read boundaries")
         status, shares, created, complete, other_times = self._sim_trade_reference(operation=operation, intent=intent,
@@ -421,7 +422,9 @@ class EvidenceStore:
         position_status = "not_comparable"
         if not complete:
             position_status = "history_page_incomplete"
-        elif between and any(lower <= other <= key(after.position_read_utc) for other in other_times):
+        elif between and any(
+            key(before.balance_read_utc) <= other <= key(after.position_read_utc) for other in other_times
+        ):
             position_status = "competing_position_trades"
         elif shares is not None and between:
             position_status = "compared"

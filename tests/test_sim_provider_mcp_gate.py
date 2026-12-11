@@ -76,7 +76,7 @@ class ProviderMCPStartup(unittest.TestCase):
             self.assertIs(type(orders.post), ProviderSimPost)
             self.assertIs(kwargs["sim_close"].orders, orders)
             self.assertEqual((orders.permit.side, orders.permit.quantity), ("no", "1.25"))
-            self.assertEqual(preflight.call_count, 2)
+            self.assertEqual(preflight.call_count, 1)
             run.assert_called_once()
 
             file.chmod(0o644)
@@ -745,7 +745,8 @@ assert record["build_sha"] == "1" * 40
             pin=self.pos["agent_id"], fixture=True, before_ref=before_ref, after_ref=after_ref)
         for indexed in (False, True):
             for changes in ({"fixture": False}, {"since": "2026-01-01T00:00:03Z"},
-                            {"until": "2026-01-01T00:00:03Z"}):
+                            {"until": "2026-01-01T00:00:03Z"},
+                            {"since": "2026-01-01T00:00:02Z"}):
                 with self.assertRaises(ValueError):
                     compare(indexed=indexed, **changes)
         self.assertEqual(self.f.calls, [])
@@ -773,6 +774,9 @@ assert record["build_sha"] == "1" * 40
              2, "competing_position_trades"),
             ([history, dict(history, trade_id="after-start", action="sell",
                             created_at="2026-01-01T00:00:03.000000001Z")],
+             2, "competing_position_trades"),
+            ([history, dict(history, trade_id="before-read-completed", action="sell",
+                            created_at="2026-01-01T00:00:01.999999999Z")],
              2, "competing_position_trades"),
             ([history], 2, "history_page_incomplete"),
         ):
