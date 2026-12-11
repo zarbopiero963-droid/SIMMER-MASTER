@@ -331,7 +331,7 @@ class EvidenceStore:
         A match is correlation only. This never updates the journal, confirms an
         execution, reconciles accounting, or authorizes another write.
         """
-        status, _, _ = self._sim_trade_reference(operation=operation, intent=intent, journal=journal,
+        status, _, _, _, _ = self._sim_trade_reference(operation=operation, intent=intent, journal=journal,
                                                  portfolio=portfolio, since=since, until=until)
         return status
 
@@ -352,23 +352,30 @@ class EvidenceStore:
         digest = hashlib.sha256(intent.wire()).hexdigest()
         receipt = self.read_sim_acknowledgement(operation=operation, intent_sha=digest, journal=journal)
         feed = portfolio.trades(venue="sim", page_size=50, since=since, until=until, market_id=intent.market)
+        complete = not feed["page"]["truncated"]
+        matched, other_position_times = None, []
         for row in feed["records"]:
             observed = ref(("simmer-sim-trade:" + row["record_id"]).encode("ascii"))
-            if not hmac.compare_digest(observed, receipt["provider_receipt_ref"]):
-                continue
             fields = {f["field_id"]: f["value"] for f in row["fields"]}
+            if not hmac.compare_digest(observed, receipt["provider_receipt_ref"]):
+                if (fields["market_id"], fields["side"]) == (intent.market, intent.side):
+                    other_position_times.append(_timestamp_utc_key(fields["created_at"]))
+                continue
             if (fields["market_id"], fields["side"], fields["action"]) != (
                     intent.market, intent.side, intent.action):
                 raise ValueError("SIM history conflicts with the acknowledged intent")
             shares = fields.get("shares")
             if shares is None:
-                return "insufficient_history_quantity", None, fields["created_at"]
+                matched = "insufficient_history_quantity", None, fields["created_at"]
+                continue
             quantity = Decimal(shares)
             if quantity <= 0 or (intent.action == "sell" and quantity > Decimal(intent.quantity)):
                 raise ValueError("SIM history quantity conflicts with the acknowledged intent")
-            return "matching_trade_reference", shares, fields["created_at"]
-        status = "history_page_incomplete" if feed["page"]["truncated"] else "not_observed_in_window"
-        return status, None, None
+            matched = "matching_trade_reference", shares, fields["created_at"]
+        if matched is None:
+            status = "not_observed_in_window" if complete else "history_page_incomplete"
+            matched = status, None, None
+        return (*matched, complete, tuple(other_position_times))
 
     def compare_sim_trade_observations(self, *, operation, intent, journal, portfolio,
                                        fixture, before_ref, after_ref, since, until):
@@ -400,15 +407,22 @@ class EvidenceStore:
         window = sim_trade_window(since, until)
         if window is None or not window[0] <= before.position_read_utc < after.started_utc <= window[1]:
             raise ValueError("The SIM history window must cover the gap between observations")
-        status, shares, created = self._sim_trade_reference(operation=operation, intent=intent,
+        status, shares, created, complete, other_times = self._sim_trade_reference(operation=operation, intent=intent,
             journal=journal, portfolio=portfolio, since=since, until=until)
         between, position = None, None
-        if created is not None:
-            def key(stamp):
-                return stamp.replace(microsecond=0), stamp.microsecond * 1000
+        def key(stamp):
+            return stamp.replace(microsecond=0), stamp.microsecond * 1000
 
-            between = key(before.position_read_utc) <= _timestamp_utc_key(created) <= key(after.started_utc)
-        if shares is not None and between:
+        lower, upper = key(before.position_read_utc), key(after.started_utc)
+        if created is not None:
+            between = lower <= _timestamp_utc_key(created) <= upper
+        position_status = "not_comparable"
+        if not complete:
+            position_status = "history_page_incomplete"
+        elif between and any(lower <= other <= upper for other in other_times):
+            position_status = "competing_position_trades"
+        elif shares is not None and between:
+            position_status = "compared"
             position_ref = before.snapshot.position_ref
             quantity = Amount.from_decimal(shares, Denomination(Unit.OUTCOME_SHARES, position_ref))
             # The existing trade-row cost has no qualified gross/net semantics
@@ -416,7 +430,8 @@ class EvidenceStore:
             movement = SimExecutionAmounts(journal.scope, position_ref, intent.action, quantity, None, None)
             position = compare_sim_accounting(before.snapshot, after.snapshot, movement).position_matches
         return {"history_status": status, "timestamp_between_local_reads": between,
-                "position_matches": position, "balance_matches": None, "fixture": fixture}
+                "position_matches": position, "position_comparison_status": position_status,
+                "balance_matches": None, "fixture": fixture}
 
 
 STATUS_TOOL = "sm_operation_status"

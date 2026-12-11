@@ -763,9 +763,27 @@ assert record["build_sha"] == "1" * 40
                     self.f.calls.clear()
                     self.assertEqual(compare(indexed=indexed), {"history_status":history_status,
                         "timestamp_between_local_reads":between, "position_matches":position,
+                        "position_comparison_status":"compared" if position is not None else "not_comparable",
                         "balance_matches":None, "fixture":True})
                     self.assertEqual([x[0] for x in self.f.calls], ["/api/sdk/agents/me", "/api/sdk/trades"])
                     self.assertEqual(self.journal.operation_status(op)["status"], "AMBIGUOUS")
+        for records, total, expected in (
+            ([history, dict(history, trade_id="another-trade", action="sell")],
+             2, "competing_position_trades"),
+            ([history], 2, "history_page_incomplete"),
+        ):
+            self.f.payloads["/api/sdk/trades"] = {"trades": records, "total_count": total}
+            self.f.calls.clear()
+            # Each scenario is a separate observation window for the fixture's budget.
+            from collections import defaultdict, deque
+            with patch.object(self.f.portfolio.client, "_requests", defaultdict(deque)):
+                got = compare(indexed=True)
+            self.assertEqual(got["history_status"], "matching_trade_reference")
+            self.assertIsNone(got["position_matches"])
+            self.assertEqual(got["position_comparison_status"], expected)
+            self.assertIsNone(got["balance_matches"])
+            self.assertEqual([x[0] for x in self.f.calls], ["/api/sdk/agents/me", "/api/sdk/trades"])
+            self.assertEqual(self.journal.operation_status(op)["status"], "AMBIGUOUS")
         self.f.calls.clear()
         before = self.root / f"sim-accounting-{op}-before-fixture.json"
         before.write_bytes(before.read_bytes() + b" ")
