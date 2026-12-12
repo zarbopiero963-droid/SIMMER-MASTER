@@ -1,0 +1,29 @@
+# SIMMER from ChatGPT via the existing Agent37 instance
+
+This is an extension of the private read-only bridge. It does not open a port, install another MCP server, or add a new ChatGPT plugin. The existing transport uses the persistent Agent37 instance and the account's existing plugin connection, not a temporary sandbox. Keep credentials on the instance and never copy them into the chat or repository.
+
+| Command | Arguments | Backing implementation | Result |
+| --- | --- | --- | --- |
+| `read.mjs tools` | none | Official MCP 3.5.13 discovery | Allowlisted native tools |
+| `read.mjs portfolio` | none | `get_portfolio` | SIM balance and available SIM P&L only |
+| `read.mjs positions` | none | `get_positions`, venue SIM | Current SIM positions |
+| `read.mjs markets` | optional search text | `simmer_get_markets`, venue SIM | Small active market search |
+| `extended.mjs commands` | none | Local | Machine-readable command list |
+| `extended.mjs catalog` | JSON: `q,tags,sort,limit,offset,tradeable_only,market_id` | [Simmer List Markets](https://docs.simmer.markets/api-reference/list-markets) | Capped discovery window, page metadata, indicative probabilities; not executable quotes |
+| `extended.mjs history` | JSON: `market_id,limit,offset,since,until` | [Simmer Get Trades](https://docs.simmer.markets/api-reference/get-trades) | Only SIM, bound to verified agent; reads no real-venue history |
+| `extended.mjs status` | none | [Simmer account settings](https://docs.simmer.markets/api/overview#settings) | Pause observation and bridge capability, not a permission attestation |
+| `extended.mjs plan` | JSON: `market_id,side,action,quantity` | Offline, no credential load | Exact decimal intent and local fingerprint; no order ID, no submission, not an idempotency guarantee |
+
+Example on the persistent instance, using its non-root account and the existing deployment:
+
+```sh
+node "$HOME/.simmer-chat-readonly/extended.mjs" catalog '{"tags":"sports","sort":"volume","limit":5,"offset":0}'
+node "$HOME/.simmer-chat-readonly/extended.mjs" history '{"limit":5,"offset":0}'
+node "$HOME/.simmer-chat-readonly/extended.mjs" commands
+```
+
+Use the reported `next_offset` when present. A capped window is not the whole catalog; narrow the filters before paging. A missing trade-history field is not an inferred value. An empty authenticated history page is not proof of a fill or of pagination with records. Market probability is not the fill price or a SIM order book. Batch, cashout, strategies, autonomous exits, trade recovery and authenticated accounting are **not exposed for execution here**. The official MCP tool inventory and the 24 HARD REAL gates are separate counts. Neither this bridge nor Agent37 command execution certifies any new trading gate.
+
+## Verify
+
+`node --test integrations/agent37-sim-chat/extended.test.mjs` uses fixtures only. Smoke tests on the private instance returned two pages with four distinct market IDs, a sports-filtered page, a successfully scoped empty trade-history page and a fresh pause observation. The staged extension did not replace the existing MCP bridge. The ordinary Android chat connection has been reported working for the portfolio read; the added commands were verified through the same Agent37 persistent-instance action, not separately through Android. No service is exposed and no write credentials are handed to the chat. 

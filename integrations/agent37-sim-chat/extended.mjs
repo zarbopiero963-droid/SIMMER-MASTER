@@ -1,0 +1,144 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import os from 'node:os';
+import { createHash } from 'node:crypto';
+import { pathToFileURL } from 'node:url';
+const origin = 'https://api.simmer.markets';
+const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const amount = /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/;
+const keys = {
+ catalog:['q','tags','sort','limit','offset','tradeable_only','market_id'],
+ history:['limit','offset','market_id','since','until'],
+ plan:['market_id','side','action','quantity'],
+ status:[], commands:[]
+};
+const native = ['tools','portfolio','positions','markets'];
+const usages = {catalog:'{\"q\":\"football\",\"tags\":\"sports\",\"limit\":5,\"offset\":0}',history:'{\"limit\":10,\"offset\":0}',plan:'{\"market_id\":\"<UUID>\",\"side\":\"yes\",\"action\":\"buy\",\"quantity\":\"1.25\"}'};
+function reject(message) { throw new Error(message); }
+const str = (v,max=250) => typeof v==='string' ? v.slice(0,max) : undefined;
+const scalar = v => typeof v==='number' && Number.isFinite(v) ? v : typeof v==='string' && v.length<=96 && /^-?(?:[0-9]+)(?:\.[0-9]+)?$/.test(v) ? v : undefined;
+function query(op,a) {
+ const p = new URLSearchParams({venue:'sim'});
+ for (const [k,v] of Object.entries(a)) {
+  if (k==='limit' || k==='offset') {
+   const upper = k==='limit' ? (op==='catalog'?500:200) : Number.MAX_SAFE_INTEGER;
+   if (!Number.isSafeInteger(v) || v<(k==='limit'?1:0) || v>upper) reject('Invalid '+k);
+  } else if (k==='market_id') {
+   if (typeof v!=='string'||!uuid.test(v)) reject('Invalid market_id');
+  } else if (k==='since'||k==='until') {
+   if (typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(v)||!Number.isFinite(Date.parse(v))) reject('Invalid UTC timestamp');
+  } else if (k==='q'||k==='tags') {
+   if (typeof v!=='string'||v.length<2||v.length>150||/[\u0000-\u001f]/u.test(v)) reject('Invalid '+k);
+  } else if (k==='sort'&&!['volume','created'].includes(v)) reject('Invalid sort');
+  else if (k==='tradeable_only'&&typeof v!=='boolean') reject('Invalid tradeable_only');
+  p.set(k==='market_id'&&op==='catalog'?'ids':k,String(v));
+ }
+ if(a.since&&a.until&&Date.parse(a.since)>Date.parse(a.until))reject('Reversed UTC interval');
+ if(!p.has('limit'))p.set('limit','10');
+ if(!p.has('offset'))p.set('offset','0');
+ return p;
+}
+function credentials() {
+ const f=path.join(os.homedir(),'.config/simmer/credentials.env');
+ const meta=fs.lstatSync(f);
+ if(!meta.isFile()||meta.uid!==process.getuid()||(meta.mode&0o077)||meta.size>32768)reject('No private credential file');
+ const matches=fs.readFileSync(f,'utf8').split(/\r?\n/).flatMap(l=>{
+  const m=l.match(/^\s*(?:export\s+)?SIMMER_API_KEY\s*=\s*(.*?)\s*$/);
+  return m?[m[1].replace(/^(['"])(.*)\1$/,'$2')]:[];
+ });
+ if(matches.length!==1||!/^[A-Za-z0-9._-]{8,512}$/.test(matches[0]))reject('Invalid credential format');
+ return matches[0];
+}
+function reader(key,fetcher) {
+ return async (route,query) => {
+  if(!['/api/sdk/agents/me','/api/sdk/trades','/api/sdk/markets','/api/sdk/user/settings'].includes(route))reject('Route not allowlisted');
+  if(['/api/sdk/trades','/api/sdk/markets'].includes(route)&&query?.get('venue')!=='sim')reject('SIM scope required');
+  const u=new URL(route,origin); if(query)u.search=query.toString();
+  const r=await fetcher(u,{method:'GET',redirect:'error',headers:{Authorization:'Bearer '+key,Accept:'application/json'},signal:AbortSignal.timeout(10000)});
+  if(r.status!==200)reject('Simmer GET HTTP '+r.status);
+  const chunks=[];let size=0;
+  if(!r.body)reject('SIM response body missing');
+  for await(const b of r.body){size+=b.length;if(size>2097152)reject('Response exceeds read budget; reduce page size');chunks.push(b);}
+  const data=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  if(!data||typeof data!=='object')reject('Invalid response');
+  return data;
+ };
+}
+function projectCatalog(data,p) {
+ if(!Array.isArray(data.markets)||data.markets.length>Number(p.get('limit')))reject('Invalid markets page');
+ const ids=new Set();
+ const rows=data.markets.map(x=>{
+  if(!x||!uuid.test(x.id)||ids.has(x.id)||(x.venue!=null&&x.venue!=='sim')||
+    (p.has('ids')&&x.id!==p.get('ids')))reject('Market response outside requested scope');
+  ids.add(x.id);
+  return {market_id:x.id,question:str(x.question),status:str(x.status,24),
+   indicative_yes_probability:scalar(x.current_probability),resolves_at:str(x.resolves_at,48),
+   sim_tradeable:typeof x.sim_tradeable==='boolean'?x.sim_tradeable:undefined,
+   tags:Array.isArray(x.tags)?x.tags.slice(0,20).map(t=>str(t,40)).filter(Boolean):undefined};
+ });
+ const total = Number.isSafeInteger(data.total)&&data.total>=0?data.total:undefined;
+ const offset=Number(p.get('offset'));
+ return {kind:'sim_catalog_page',venue:'sim',offset,limit:Number(p.get('limit')),returned:rows.length,
+   total_window:total,capped:typeof data.capped_at_limit==='boolean'?data.capped_at_limit:undefined,
+   truncated:typeof data.truncated==='boolean'?data.truncated:undefined,empty_reason:str(data.empty_reason,50),
+   next_offset:!p.has('ids')&&rows.length>0&&total!=null&&offset+rows.length<total?offset+rows.length:null,
+   executable_quote:false,rows};
+}
+export async function run(op,args={},fetcher=globalThis.fetch,key) {
+ if(!Object.hasOwn(keys,op)||!args||Object.getPrototypeOf(args)!==Object.prototype||Object.keys(args).some(k=>!keys[op].includes(k)))reject('Invalid command or arguments');
+ if(op==='commands')return {native_mcp:native,official_rest:['catalog','history','status'],
+   local_only:['plan'],examples:usages,live_enabled:false,submit_available:false,order_book_sim:'not exposed'};
+ if(op==='plan'){
+  if(typeof args.market_id!=='string'||!uuid.test(args.market_id)||!['yes','no'].includes(args.side)||
+      !['buy','sell'].includes(args.action)||typeof args.quantity!=='string'||args.quantity.length>100||
+      !amount.test(args.quantity)||!/[1-9]/.test(args.quantity))reject('Invalid plan');
+  const intent={venue:'sim',market_id:args.market_id,side:args.side,action:args.action,
+   [args.action==='buy'?'amount_sim':'shares']:args.quantity};
+  return {kind:'local_only_no_order',intent,fingerprint:createHash('sha256').update(JSON.stringify(intent)).digest('hex'),
+   execution:'blocked',order_id:null};
+ }
+ const get=reader(key??credentials(),fetcher);
+ if(op==='status'){
+  const d=await get('/api/sdk/user/settings');
+  if(typeof d.trading_paused!=='boolean')reject('Pause state unavailable');
+  return {kind:'provider_read',venue:'sim',trading_paused:d.trading_paused,
+   sdk_real_trading_enabled:typeof d.sdk_real_trading_enabled==='boolean'?d.sdk_real_trading_enabled:undefined,
+   submit_available:false,live_enabled:false};
+ }
+ const p=query(op,args);
+ if(op==='catalog'){
+  p.set('status','active');
+  return projectCatalog(await get('/api/sdk/markets',p),p);
+ }
+ const identity=await get('/api/sdk/agents/me');
+ if(typeof identity.agent_id!=='string'||!uuid.test(identity.agent_id))reject('SIM agent not verified');
+ p.set('agent_id',identity.agent_id);
+ const d=await get('/api/sdk/trades',p);
+ const list=d.trades, ids=new Set();
+ if(!Array.isArray(list)||list.length>Number(p.get('limit')))reject('Invalid history page');
+ const rows=list.map(x=>{
+  const id=x?.trade_id??x?.id;
+  if(!x||x.venue!=='sim'||x.agent_id!==identity.agent_id||typeof id!=='string'||!uuid.test(id)||ids.has(id)||
+     (args.market_id&&x.market_id!==args.market_id))reject('History response outside requested scope');
+  ids.add(id);
+  return {trade_id:id,market_id:uuid.test(x.market_id)?x.market_id:undefined,side:str(x.side,8),action:str(x.action,8),
+   created_at:str(x.created_at,48),fill_status:str(x.fill_status,24),shares:scalar(x.shares),
+   price:scalar(x.price),cost:scalar(x.cost),fee:scalar(x.fee)};
+ });
+ const total=Number.isSafeInteger(d.total)&&d.total>=0?d.total:undefined;
+ const offset=Number(p.get('offset'));
+ return {kind:'sim_history_page',venue:'sim',offset,limit:Number(p.get('limit')),returned:rows.length,
+  total_reported:total,next_offset:rows.length>0&&total!=null&&offset+rows.length<total?offset+rows.length:null,
+  rows};
+}
+if(process.argv[1]&&pathToFileURL(path.resolve(process.argv[1])).href===import.meta.url){
+ try{
+  const [op,raw='{}',...extra]=process.argv.slice(2);
+  if(extra.length||raw.length>2048)reject('Invalid command arguments');
+  let params;try{params=JSON.parse(raw);}catch{reject('Invalid JSON arguments');}
+  console.log(JSON.stringify(await run(op,params)));
+ }catch(e){const safe=e instanceof SyntaxError?'Invalid provider JSON':e.message;
+  console.error(JSON.stringify({ok:false,error:/^[A-Za-z0-9 ',;_-]{1,125}$/.test(safe)?safe:'Read unavailable',order_sent:false}));
+  process.exitCode=2;
+ }
+}
