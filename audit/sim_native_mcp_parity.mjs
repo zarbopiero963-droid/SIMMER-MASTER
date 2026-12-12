@@ -10,7 +10,7 @@ const pkg = JSON.parse(await readFile(join(root, "package.json"), "utf8"));
 assert.equal(pkg.name, "simmer-mcp");
 assert.equal(pkg.version, "3.5.13");
 
-function fixture(t, { reject = false, readsUnavailable = false } = {}) {
+function fixture(t, { reject = false, readsUnavailable = false, tradeReply, tradeError } = {}) {
     const calls = [];
     const origin = "https://simmer-fixture.invalid";
     t.mock.method(globalThis, "fetch", async (url, init) => {
@@ -28,6 +28,8 @@ function fixture(t, { reject = false, readsUnavailable = false } = {}) {
             case "GET /api/sdk/positions":
                 return Response.json({ positions: [] }, { status: readsUnavailable ? 503 : 200 });
             case "POST /api/sdk/trade":
+                if (tradeError) throw tradeError;
+                if (tradeReply !== undefined) return Response.json(tradeReply);
                 return reject ? Response.json({ detail: "fixture denial" }, { status: 403 })
                     : Response.json({ success: true, trade_id: "fixture-only" });
             default:
@@ -94,4 +96,33 @@ test("a provider denial remains a denial even after positive native preflight", 
     const result = await executeTrade(new SimmerApi("fixture", origin, pkg.version), buy, ctx);
     assert.equal(result.isError, true);
     assert.equal(calls.filter(c => c.method === "POST").length, 1);
+});
+
+
+// HTTP acceptance, a fill, and a provably final local journal decision are
+// distinct. Only the first two are represented by this native response.
+test("native SIM MCP preserves pending status without looking up a fill", async t => {
+    const reply = { success: true, trade_id: "fixture-pending", fill_status: "submitted",
+        shares_filled: 0, cost: 0 };
+    const { calls, origin } = fixture(t, { tradeReply: reply });
+    const { SimmerApi } = await dist("api.js");
+    const { executeTrade } = await dist("trade-primitives.js");
+    const result = await executeTrade(new SimmerApi("fixture", origin, pkg.version), buy, ctx);
+    assert.notEqual(result.isError, true);
+    assert.deepEqual(JSON.parse(result.content[0].text.replace(/^Trade result:\s*/, "")), reply);
+    assert.equal(calls.length, 4);
+    assert.equal(calls.filter(c => c.method === "POST").length, 1);
+    assert.deepEqual(calls.at(-1), { method: "POST", pathname: "/api/sdk/trade", body: buy });
+});
+
+test("native SIM MCP does not resend a trade when transport returns no response", async t => {
+    const { calls, origin } = fixture(t, { tradeError: new TypeError("fixture response lost") });
+    const { SimmerApi } = await dist("api.js");
+    const { executeTrade } = await dist("trade-primitives.js");
+    const result = await executeTrade(new SimmerApi("fixture", origin, pkg.version), buy, ctx);
+    assert.equal(result.isError, true);
+    assert.doesNotMatch(JSON.stringify(result), /trade_id|fill_status/);
+    assert.equal(calls.length, 4);
+    assert.equal(calls.filter(c => c.method === "POST").length, 1);
+    assert.deepEqual(calls.at(-1), { method: "POST", pathname: "/api/sdk/trade", body: buy });
 });
