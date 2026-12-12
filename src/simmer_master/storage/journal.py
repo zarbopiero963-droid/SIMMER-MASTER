@@ -532,6 +532,30 @@ class Journal:
             rows = self._events(conn, op)
         return rows[-1][:2] if rows and rows[0][3] == attempt_hash else None
 
+    def inspect_sim_fixture_legs(self, legs):
+        """Read exact fixture attempt/receipt bindings from one journal snapshot."""
+        result = {}
+        with self.connect(write=False) as conn:
+            conn.execute("BEGIN")
+            for key, op, intent, receipt in legs:
+                key_hash = hashlib.sha256(match(KEY, key).encode("ascii")).hexdigest()
+                match(OP, op)
+                match(HEX, intent)
+                row = conn.execute(
+                    "SELECT request_hash FROM operations WHERE id=? AND scope=?",
+                    (op, self.scope),
+                ).fetchone()
+                events = self._events(conn, op)
+                if row != (key_hash,) or not events or events[0][3] != intent:
+                    raise JournalDenied("Fixture leg is outside the exact journal intent")
+                if receipt is not None:
+                    match(HEX, receipt)
+                    if (self._sim_receipt_conflicted(conn, receipt)
+                            or self._acknowledgement_rows(conn, op, receipt) != [(op, receipt, 0)]):
+                        raise JournalDenied("Fixture evidence lacks an exclusive journal receipt")
+                result[key] = events[-1][1]
+        return result
+
     def has_sim_attempt(self, op, attempt_hash):
         """Check the durable intent/attempt binding without changing the state."""
         checkpoint = self.sim_intent_checkpoint(op, attempt_hash)

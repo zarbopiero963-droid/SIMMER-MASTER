@@ -1,10 +1,11 @@
 """Exact SIM batch mapping and local preview/recovery. No HTTP dispatcher."""
 from decimal import Decimal
+from hashlib import sha256
 
 from .orders import _KEY, fail, fingerprint, ident, preview_result
 from .sim_order import Order
 from .sim_preview import _positive_quantity
-from ..storage.journal import JournalDenied
+from ..storage.journal import OP, Journal, JournalDenied
 
 
 def batch_plan(trades,*,venue,dry_run,idempotency_key):
@@ -65,8 +66,7 @@ def _exact_observed_quantity(value):
         fail("BLOCKED_PROVIDER_CONTRACT")
 
 
-def reconcile_simulated(legs, rows):
-    """Reconcile isolated fixture execution only; never infer fills from acknowledgements."""
+def _reconcile_simulated(legs, rows):
     _checked_legs(legs, dry_run=False)
     if type(rows) is not list or len(rows) > len(legs):
         fail("BLOCKED_PROVIDER_CONTRACT")
@@ -102,8 +102,49 @@ def reconcile_simulated(legs, rows):
                 fail("BLOCKED_PROVIDER_CONTRACT")
         elif any(r.get(k) is not None for k in ("receipt", "spent", "filled_shares")):
             fail("BLOCKED_PROVIDER_CONTRACT")
-        by_market[market] = "unknown" if state == "ack" else state
-    return {leg: by_market.get(o.market, "unknown") for leg, o in legs}
+        by_market[market] = ("unknown" if state == "ack" else state, r.get("receipt"))
+    return {leg: by_market.get(o.market, ("unknown", None)) for leg, o in legs}
+
+
+def reconcile_simulated(legs, rows):
+    """Reconcile isolated fixture execution only; never infer fills from acknowledgements."""
+    return {key: state for key, (state, _) in _reconcile_simulated(legs, rows).items()}
+
+
+def reconcile_simulated_checkpoints(legs, rows, *, journal, operations):
+    """Compare fixture observations with exact persisted leg bindings, without advancing state."""
+    observations = _reconcile_simulated(legs, rows)
+    if type(journal) is not Journal or type(operations) is not dict:
+        fail("VALIDATION_ERROR")
+    if set(operations) - set(observations):
+        fail("BLOCKED_PROVIDER_CONTRACT")
+    bindings, seen = [], set()
+    for key, order in legs:
+        state, receipt = observations[key]
+        if key not in operations:
+            if state != "unknown":
+                fail("BLOCKED_PROVIDER_CONTRACT")
+            continue
+        op = operations[key]
+        if type(op) is not str or not OP.fullmatch(op) or op in seen:
+            fail("BLOCKED_PROVIDER_CONTRACT")
+        seen.add(op)
+        intent_digest = sha256(order.wire()).hexdigest()
+        receipt_digest = (sha256(("simmer-sim-trade:" + receipt).encode("ascii")).hexdigest()
+                          if receipt is not None else None)
+        bindings.append((key, op, intent_digest, receipt_digest))
+    try:
+        checkpoints = journal.inspect_sim_fixture_legs(bindings)
+    except JournalDenied:
+        fail("BLOCKED_PROVIDER_CONTRACT")
+    result = {}
+    for key, (state, _) in observations.items():
+        checkpoint = checkpoints.get(key)
+        if ((state.startswith("observed_") and checkpoint not in ("AMBIGUOUS", "CONFIRMED"))
+                or (state == "rejected" and checkpoint != "REJECTED")):
+            fail("BLOCKED_PROVIDER_CONTRACT")
+        result[key] = {"fixture_observation": state, "journal_state": checkpoint}
+    return result
 
 
 def batch_preview(journal,*,trades,venue,dry_run,idempotency_key):
