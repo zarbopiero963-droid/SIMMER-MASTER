@@ -13,6 +13,7 @@ import { nativeMarketContext, nativePreflight } from './native-preflight.mjs';
 import { planAccountPause } from './account-pause.mjs';
 import {streamRead,streamWatch} from './public-stream.mjs';
 import {readContinuity} from './stream-supervisor.mjs';
+import { discoverBridgeProfiles, requireSimBridgeDispatch } from './bridge-profiles.mjs';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const native = (command) => async (args) => {
@@ -132,8 +133,7 @@ export function describe(row) {
 export function localRows() { return [{id:'local:plan',surface:'local',name:'plan',official:false},{id:'local:sim_trade_history_evidence',surface:'local',name:'sim_trade_history_evidence',official:false,source:'Simmer authenticated trade history plus exact receipt ID match'},{id:'local:sim_evidence_snapshot',surface:'local',name:'sim_evidence_snapshot',official:false,source:'Simmer authenticated portfolio and active position reads'},{id:'local:polymarket_event',surface:'local',name:'polymarket_event',official:false,source:'Polymarket Gamma public API'},{id:'local:polymarket_market',surface:'local',name:'polymarket_market',official:false,source:'Polymarket Gamma and Simmer market check'},{id:'local:simmer_import_plan',surface:'local',name:'simmer_import_plan',official:false,source:'Simmer import contract, preview only'},{id:'local:polymarket_fixture_search',surface:'local',name:'polymarket_fixture_search',official:false,source:'Polymarket Gamma public search'}, {id:'local:account_pause_preview',surface:'local',name:'account_pause_preview',official:false,source:'Simmer global settings read and local preview'}, ...['status','snapshot','history','continuity','watch'].map(op=>({id:'local:polymarket_stream_'+op,surface:'local',name:'polymarket_stream_'+op,official:false,source:'Polymarket public WebSocket cache'}))]; }
 export async function call(input, execute) {
   if(!plain(input)||Object.keys(input).some(k=>!['mode','id','args'].includes(k)))fail('INVALID_ARGUMENTS');
-  if(input.mode!=='SIM'&&input.mode!=='LIVE')fail('EXPLICIT_MODE_REQUIRED');
-  if(input.mode==='LIVE')fail('LIVE_DISABLED');
+  requireSimBridgeDispatch(input.mode);
   const h=handlers.get(input.id);
   if(!h)fail('OPERATION_NOT_EXPOSED');
   const args=input.args??{};
@@ -149,6 +149,7 @@ async function cli() {
   let input;
   try { input=JSON.parse(raw); } catch { fail('INVALID_ARGUMENTS'); }
   if(op==='call')return await call(input);
+  if(op==='profiles')return discoverBridgeProfiles(input);
   if(!plain(input))fail('INVALID_ARGUMENTS');
   const snapshot=JSON.parse(await readFile(path.join(dir,'registry.json'),'utf8'));
   if(snapshot.version!==1||!Array.isArray(snapshot.operations))fail('REGISTRY_UNAVAILABLE');
