@@ -15,8 +15,10 @@ import httpx
 from ..operating_mode import OperatingMode, select_profile
 from ..policy import PROVIDER_ORIGIN
 from ..rest_reads import HttpResponse, ProviderError, _MAX_BODY, _json_object, _status_error
-from ..storage.journal import JournalDenied
-from .sim_preview import _positive_quantity
+from ..storage.journal import (
+    GRANT, SCOPE, Journal, JournalDenied, StrategyAuthorizationDenied, journal_scope, match,
+)
+from .sim_preview import MAX_QUANTITY_CHARS, _positive_quantity
 
 _ROUTE = PROVIDER_ORIGIN + "/api/sdk/trade"
 _BASE = {"market_id", "action", "side", "venue", "dry_run", "idempotency_key"}
@@ -66,8 +68,6 @@ class Order:
             qty = _positive_quantity(args[quantity_field])
         except ValueError:
             deny("VALIDATION_ERROR")
-        if len(qty.partition(".")[2]) > 6:
-            deny("VALIDATION_ERROR")
         return cls(market, side, action, qty, key, args["dry_run"])
 
     def wire_key(self):
@@ -75,14 +75,22 @@ class Order:
         prefix = "sm-preview-" if self.dry_run else "sm-order-"
         return prefix + hashlib.sha256(self.key.encode("ascii")).hexdigest()
 
-    def wire(self):
-        fields = {"market_id": self.market, "side": self.side, "action": self.action,
-                  "venue": "sim", "dry_run": self.dry_run, "idempotency_key": self.wire_key()}
+    def _render_wire(self, *, single):
+        # Both call sites already revalidate the Order before rendering.
+        # Keep key order stable: the original bytes bind journal intents.
+        if single:
+            fields = {"market_id": self.market, "side": self.side, "action": self.action,
+                      "venue": "sim", "dry_run": self.dry_run, "idempotency_key": self.wire_key()}
+        else:
+            fields = {"market_id": self.market, "action": self.action, "side": self.side}
         name = "amount" if self.action == "buy" else "shares"
         # Provider schema uses a JSON number. Render an exactly validated decimal
         # rather than rounding through float or passing an upstream string.
-        return (json.dumps(fields, sort_keys=True, separators=(",", ":"), ensure_ascii=True)[:-1]
+        return (json.dumps(fields, sort_keys=single, separators=(",", ":"), ensure_ascii=True)[:-1]
                 + ',"' + name + '":' + self.quantity + "}").encode("ascii")
+
+    def wire(self):
+        return self._render_wire(single=True)
 
 
 @dataclass(frozen=True)
@@ -166,7 +174,7 @@ def _preflight_denied(reason):
 
 
 def _read_sim_write_settings(pin, key):
-    """Fixed authenticated GETs only; return neither credentials nor raw settings."""
+    """Read fixed authenticated GETs; return only after validating both pause sources."""
     deadline = monotonic() + 6
     transport = httpx.HTTPTransport(retries=0, trust_env=False)
     headers = {"Authorization": "Bearer " + key, "Accept": "application/json",
@@ -188,10 +196,16 @@ def _read_sim_write_settings(pin, key):
     try:
         with httpx.Client(trust_env=False, follow_redirects=False, transport=transport,
                           timeout=httpx.Timeout(2.0)) as client:
-            settings = fetch(client, "/api/sdk/settings")
-            # Refuse the documented global kill switch before any extra read.
-            if settings.get("trading_paused") is True:
+            # Simmer documents the global kill switch on user settings.
+            # SDK settings supply the separate real-trading flag.
+            account = fetch(client, "/api/sdk/user/settings")
+            if account.get("trading_paused") is True:
                 _preflight_denied("The account reports a trading pause; no SIM order was sent.")
+            if account.get("trading_paused") is not False:
+                _preflight_denied("Provider trading pause state is not explicitly off.")
+            settings = fetch(client, "/api/sdk/settings")
+            if "trading_paused" in settings and settings["trading_paused"] is not False:
+                _preflight_denied("Provider account and agent pause settings disagree; no SIM order was sent.")
             identity = fetch(client, "/api/sdk/agents/me")
     except ProviderError as exc:
         if exc.phase == "local_preflight":
@@ -206,29 +220,17 @@ def _verify_provider_sim_scope(pin, key):
     # This examines fresh service facts, not an operator flag, dry-run, custom
     # header, or asserted wallet balance. POST itself keeps fixed venue=sim.
     settings, identity = _read_sim_write_settings(pin, key)
-    if settings.get("trading_paused") is not False:
-        _preflight_denied("Provider trading pause state is not explicitly off.")
-    if settings.get("sdk_real_trading_enabled") is not False or identity.get("real_trading_enabled") is not False:
-        _preflight_denied("Provider trading flags do not establish the no-LIVE profile.")
+    # The reader enforces the account pause and rejects conflicting SDK settings.
+    # Separate provider facts from the application's conservative no-LIVE policy.
+    if settings.get("sdk_real_trading_enabled") is not False:
+        _preflight_denied("Cannot establish no-LIVE: the provider SDK real-trading setting is not explicitly off.")
+    # Agent eligibility for a real venue does not select the literal SIM route.
+    if type(identity.get("real_trading_enabled")) is not bool:
+        _preflight_denied("Invalid provider agent real-trading flag.")
     actual = identity.get("agent_id")
     if (type(actual) is not str or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", actual)
             or not hmac.compare_digest(actual, pin)):
         _preflight_denied("Provider identity does not match the authorized SIM agent.")
-    required_settings = ("wallet_address", "deposit_wallet_address", "solana_wallet_address",
-                         "hyperliquid_wallet_address")
-    required_identity = ("per_agent_wallet_address", "per_agent_deposit_wallet_address")
-    wallet_fields = required_settings + required_identity
-    wallet_flags = ("has_legacy_wallet", "wallet_uses_deposit_wallet", "per_agent_dw_active")
-    if (any(field not in settings for field in required_settings)
-            or any(field not in identity for field in required_identity)
-            or settings.get("has_legacy_wallet") is not False
-            or settings.get("wallet_uses_deposit_wallet") is not False
-            or "per_agent_dw_active" not in identity
-            or any(profile.get(field) is not None
-                   for profile in (settings, identity) for field in wallet_fields)
-            or any(field in profile and profile[field] is not False and profile[field] is not None
-                   for profile in (settings, identity) for field in wallet_flags)):
-        _preflight_denied("Provider wallet metadata does not match the no-wallet SIM profile.")
 
 
 def _require_lane(post, pin, key):
@@ -250,8 +252,8 @@ def _require_lane(post, pin, key):
 class SimPost:
     """Fixed HTTPS endpoint, bounded response, no redirects or ambient credentials.
 
-    Until the authentic SIM gate is cleared, only an exact MockTransport is
-    accepted. Dry-run is not assumed to be safe on the provider.
+    This exact class is fixture-only. The distinct ProviderSimPost lane
+    qualifies the authenticated provider profile and does not send previews.
     """
     def __init__(self, *, timeout=10, transport=None):
         if type(timeout) not in (int,float) or not 0 < timeout <= 20:
@@ -272,19 +274,13 @@ class SimPost:
         if order != Order.parse(dict(market_id=order.market, side=order.side, action=order.action,
                             idempotency_key=order.key, dry_run=order.dry_run, venue="sim", **quantity)):
             deny("VALIDATION_ERROR")
-        if type(self) is ProviderSimPost:
-            if order.dry_run:
-                deny("POLICY_DENIED")
-            # Match the pinned SDK precision without silently changing the
-            # user's authorized notional (BUY) or share quantity (SELL).
-            places = 2 if order.action == "buy" else 5
-            if len(order.quantity.partition(".")[2]) > places:
-                deny("VALIDATION_ERROR")
+        if type(self) is ProviderSimPost and order.dry_run:
+            deny("POLICY_DENIED")
         return order.wire()
 
     def send(self, order, key, *, pin=None):
-        _require_lane(self, pin, key)
-        SimPost._checked_wire(self, order, key)
+        # The async boundary validates the lane immediately before creating
+        # the transport. Do not fetch the same provider settings twice here.
         return anyio.run(SimPost._post, self, order, key, pin)
 
     async def _post(self, order, key, pin):
@@ -326,14 +322,25 @@ class ProviderSimPost(SimPost):
 
 
 
-def _number(value, *, min_value=Decimal(0), max_value=Decimal(1_000_000)):
+def _number(value, *, positive=False, max_value=None):
     if type(value) not in (int, Decimal):
         deny("BLOCKED_PROVIDER_CONTRACT")
     n = Decimal(value)
-    if not n.is_finite() or not min_value <= n <= max_value or abs(n.as_tuple().exponent) > 18:
+    if not n.is_finite() or n < 0 or (max_value is not None and n > max_value):
         deny("BLOCKED_PROVIDER_CONTRACT")
-    s = format(n, "f")
-    return s.rstrip("0").rstrip(".") if "." in s else s
+    if n.is_zero():
+        if positive:
+            deny("BLOCKED_PROVIDER_CONTRACT")
+        return "0"
+    # Bound fixed-point expansion before formatting an untrusted JSON exponent.
+    if not -(MAX_QUANTITY_CHARS - 2) <= n.adjusted() < MAX_QUANTITY_CHARS:
+        deny("BLOCKED_PROVIDER_CONTRACT")
+    encoded = format(n, "f")
+    if "." in encoded:
+        encoded = encoded.rstrip("0").rstrip(".")
+    if len(encoded) > MAX_QUANTITY_CHARS:
+        deny("BLOCKED_PROVIDER_CONTRACT")
+    return encoded
 
 
 def project(response, request):
@@ -354,19 +361,21 @@ def project(response, request):
     if (row.get("dry_run") is not False or type(trade_id) is not str
             or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", trade_id)):
         deny("BLOCKED_PROVIDER_CONTRACT")
+    # A BUY commits a spend, not a share count; price determines the latter.
+    # A SELL is explicitly bounded by the quantity the operator authorized.
     field = "shares_bought" if request.action == "buy" else "shares_sold"
     opposite = "shares_sold" if request.action == "buy" else "shares_bought"
     if opposite in row and _number(row[opposite]) != "0":
         deny("BLOCKED_PROVIDER_CONTRACT")
-    quantity = _number(row.get(field), min_value=Decimal("0.000000000000000001"),
-                       max_value=Decimal(request.quantity) if request.action == "sell" else Decimal(1_000_000))
+    quantity = _number(row.get(field), positive=True,
+                       max_value=Decimal(request.quantity) if request.action == "sell" else None)
     # Do not call post-trade market price an execution price.
     _number(row.get("new_price"), max_value=Decimal(1))
     full = row.get("fill_status") == "filled"
     if request.action == "sell":
         full = full and Decimal(quantity) == Decimal(request.quantity)
     else:
-        spend = Decimal(_number(row.get("cost"), min_value=Decimal("0.000000000000000001"),
+        spend = Decimal(_number(row.get("cost"), positive=True,
                                 max_value=Decimal(request.quantity)))
         full = full and spend == Decimal(request.quantity)
     return trade_id, quantity if full else None, None
@@ -384,6 +393,7 @@ class SimOrders:
         self.limits = SimOrderLimits() if limits is None else limits
         self.journal, self.pin, self.api_key = journal, pin, api_key
         self.identity, self.permit, self.post, self.attest = identity, permit, post, attest
+        self.strategy_grant = None
 
     @classmethod
     def from_operator_config(cls, config: bytes, *, journal, pin, api_key,
@@ -393,12 +403,42 @@ class SimOrders:
                    permit=permit, post=post, attest=attest,
                    limits=parse_sim_operator_config(config))
 
+    @classmethod
+    def for_strategy(cls, *, journal, pin, api_key, identity, post, strategy, grant_id,
+                     attest=None, limits=None):
+        """Bind an operator-selected persistent grant outside request data."""
+        if type(journal) is not Journal or journal_scope(pin) != journal.scope:
+            raise JournalDenied("Strategy orders require the agent's dedicated journal")
+        match(SCOPE, strategy)
+        match(GRANT, grant_id)
+        orders = cls(journal=journal, pin=pin, api_key=api_key, identity=identity, permit=None,
+                     post=post, attest=attest, limits=limits)
+        orders.strategy_grant = strategy, grant_id
+        return orders
+
     def call(self, **args):
+        return self._call(args)
+
+    def _call(self, args, *, before_claim=None):
         request = Order.parse(args)
+        strategy_grant = self.strategy_grant
         if not (type(self.pin) is str and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", self.pin)
                 and type(self.api_key) is str and re.fullmatch(r"[A-Za-z0-9._~+/-]{1,512}", self.api_key)
-                and type(self.post) in (SimPost, ProviderSimPost) and request == self.permit):
+                and type(self.post) in (SimPost, ProviderSimPost)):
             deny("BLOCKED_AUTHORIZATION")
+        if strategy_grant is None:
+            if request != self.permit:
+                deny("BLOCKED_AUTHORIZATION")
+        else:
+            if request.dry_run or self.permit is not None:
+                deny("BLOCKED_AUTHORIZATION")
+            strategy, grant_id = strategy_grant
+            scope = dict(agent=self.pin, strategy=strategy, market=request.market, side=request.side,
+                         action=request.action, quantity=request.quantity)
+            try:
+                self.journal.authorize_sim_strategy(grant_id, **scope)
+            except JournalDenied:
+                deny("BLOCKED_AUTHORIZATION")
         _require_lane(self.post, self.pin, self.api_key)
         self.limits.verify(request)
         SimPost._checked_wire(self.post, request, self.api_key)
@@ -414,10 +454,26 @@ class SimOrders:
             return self._result(request, "preview", None, None, None, None, False)
         intent = hashlib.sha256(request.wire()).hexdigest()
         try:
-            op = self.journal.prepare(request.key, intent, venue="sim")
+            if strategy_grant is None:
+                op = self.journal.prepare(request.key, intent, venue="sim")
+            else:
+                op = self.journal.prepare_sim_strategy_attempt(request.key, intent, grant_id, **scope)
+        except StrategyAuthorizationDenied:
+            deny("BLOCKED_AUTHORIZATION")
         except JournalDenied:
             deny("IDEMPOTENCY_CONFLICT")
-        if not self.journal.claim_sim_attempt(op, intent):
+        if before_claim is not None:
+            if self.journal.sim_intent_checkpoint(op, intent) != (0, "PREPARED"):
+                raise AmbiguousOrder(op) from None
+            before_claim(op, request)
+        try:
+            if strategy_grant is None:
+                claimed = self.journal.claim_sim_attempt(op, intent)
+            else:
+                claimed = self.journal.claim_sim_attempt(op, intent, strategy_grant=grant_id)
+        except JournalDenied:
+            deny("BLOCKED_AUTHORIZATION")
+        if not claimed:
             raise AmbiguousOrder(op) from None
         response = None
         try:

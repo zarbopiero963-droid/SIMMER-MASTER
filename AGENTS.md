@@ -8,8 +8,22 @@ Segui la [MASTER CONTROL #88](https://github.com/zarbopiero963-droid/SIMMER-MAST
 - Due letture autenticate espressamente SIM, portafoglio e posizioni attive, usano solamente le GET con filtro SIM esatto e verifica d'identità. Il flag generale dell'agente non autorizza altri strumenti e non annulla queste due letture. Se il provider dichiara un ambito incompatibile, rifiutare la risposta, non sostituire i totali.
 - Mantenere separati i controlli sulle scritture e sulle letture non esplicitamente qualificate. Non inoltrare alcun ordine LIVE; nessuna prova dispositiva senza l'isolamento effettivo della venue virtuale. Registrare casi negativi e prove autentiche separatamente con SHA, ricevuta e revisione.
 
+## Semantica nativa Simmer
+
+Applicare la [direttiva nativa e il registro delle decisioni](docs/SIM_NATIVE_ARCHITECTURE.md). Eliminare soltanto la ridondanza dimostrata sul contratto e sul percorso effettivo, conservando copertura funzionale, autenticazione, autorizzazioni, pausa, SIM/LIVE, integrità, journal, idempotenza e riconciliazione. Un preflight positivo, anteprima o HTTP 200 in lettura non certifica un ordine.
+
 ## Flussi di qualifica indipendenti
 
 Sviluppo, regressioni OFFLINE e collaudi autentici SIM avanzano in parallelo quando le dipendenze lo permettono. Non attendere la fine delle 26 schede e non promuovere prove locali a HARD REAL. Per il SIM autentico scegliere dal catalogo mercati compatibili e variare importi virtuali, esiti e tagli nei limiti del provider e del saldo, senza ID, categorie o importi imposti dal motore. Continuare gli altri flussi se una prova autentica non è ammissibile; LIVE resta OFF.
 
 Non chiudere il rilascio senza esecuzioni SIM autentiche tramite questo MCP e riconciliazione verificata. Registrare gli impedimenti in #87 e #88 senza promuovere le prove OFFLINE. Per il [criterio di rilascio](docs/SIM_CONFIGURATION_POLICY.md#criterio-di-rilascio-demo-sim-autentico) usare risultati del provider, non il successo di una lettura. Non modificare la pausa dell'account e mantenere LIVE OFF.
+
+## Integrazione sequenziale
+
+Una sola PR operativa delimitata alla volta, con CI e revisione indipendente sullo SHA esatto. Aprire la successiva solo dopo il merge; ricerca e test non conflittuali possono proseguire. Il DEMO autentico è un gate del rilascio finale, non di ogni merge di sviluppo. Registra evidenze, criteri e residui nella [#88](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88).
+
+Per la riconciliazione aritmetica BUY, confrontare con il budget autorizzato l’addebito netto comprensivo della commissione effettiva. Accettare il conteggio della transazione solo da un registro verificato e completo per l’intervallo richiesto.
+
+Un grant di strategia SIM proviene dall’operatore e dal journal privato. Verificare finestra, revoca e perimetro al consumo atomico del tentativo. La corrispondenza del grant non modifica gli entitlement Simmer o la pausa.
+
+Conservare il consumo cumulativo al claim anche dopo timeout. Non reinviare un ordine in base al solo esito del confronto automatico con lo storico.

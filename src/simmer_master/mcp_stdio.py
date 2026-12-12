@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from decimal import Decimal
 import hashlib
 import hmac
 import json
@@ -34,23 +35,28 @@ from . import sim_catalog_venue_book_contract as venue_book_contract
 from . import sim_catalog_book_archive_contract as local_book_contract
 from .sim_catalog_book_archive import SimCatalogBookArchive
 from .rest_reads import ProviderError, SimmerRestReads
-from .storage.journal import Journal, OP
+from .storage.journal import Journal, OP, SCOPE
+from .storage.sim_accounting_receipts import (read_accounting, read_accounting_index,
+                                               write_accounting, write_accounting_index)
 from .ops.replay_worker import ReplayWorker, TOOL as AUTOMATION_TOOL
-from .portfolio import PORTFOLIO_DISPATCH, PortfolioReads
+from .portfolio import PORTFOLIO_DISPATCH, PortfolioReads, _timestamp_utc_key, safe_position_ref
+from .policy import sim_trade_window, validate_sim_trade_market
 from .risk.reads import RISK_DISPATCH, RiskReads
 from .events.alerts import AlertReads, EVENT_DISPATCH, LOCAL_EVENTS
 from .events.feed import EventFeed
 from .agents import AgentViews, AGENT_DISPATCH, LOCAL_TOOL as LOCAL_AGENT_TOOL
 from .replay.tools import ReplayTools, REPLAY_DISPATCH, LOCAL_REPLAY
 from .financial_policy import FinancialBoundaryError, deny_tool, require_sim_process
-from .settlement_sim import SimClose
+from .settlement_sim import (SimClose, SimExecutionAmounts, compare_sim_accounting,
+                             decode_sim_accounting_receipt, observe_sim_accounting)
+from .sim_monetary_units import Amount, Denomination, Unit
 from .execution.dutching import ScorePreview
 from .execution.orders import FixtureOrders
 from .execution.batches import batch_preview
 from .markets.correct_score import fixture_book
 from .markets.score_provider import ScoreCatalogReads
 from .execution.sim_order import (AmbiguousOrder, Order, ProviderSimPost, SimOrders, SimPost,
-                                  _reject_config_number, _unique_config_pairs, parse_sim_operator_config)
+                                  _reject_config_number, _unique_config_pairs, parse_sim_operator_config, ref)
 from .execution.sim_preview import PreviewRejected, preview_fixture_order
 
 DISPATCH = {
@@ -124,6 +130,327 @@ class EvidenceStore:
         return "sha256:" + digest
 
 
+    def _sim_receipt_body(self, operation, intent_sha, receipt_ref, journal):
+        if (type(journal) is not Journal or type(operation) is not str or OP.fullmatch(operation) is None
+                or type(intent_sha) is not str or re.fullmatch(r"[a-f0-9]{64}", intent_sha) is None
+                or type(receipt_ref) is not str or re.fullmatch(r"sha256:[a-f0-9]{64}", receipt_ref) is None
+                or not journal.has_sim_attempt(operation, intent_sha)):
+            raise ValueError("Invalid SIM acknowledgement binding")
+        return {"evidence_class": "local_sim_provider_acknowledgement_unreconciled",
+                "build_sha": self.sha, "operation_id": operation, "intent_sha256": intent_sha,
+                "provider_receipt_ref": receipt_ref, "journal_scope_sha256": journal.scope}
+
+    def record_sim_acknowledgement(self, *, operation, intent_sha, receipt_ref, journal):
+        """Persist a redacted provider response reference, never a fill or a retry permit."""
+        entry = self._sim_receipt_body(operation, intent_sha, receipt_ref, journal)
+        raw = (canonical(entry) + "\n").encode()
+        # Serialize owner-side publication, then atomically rename a single-link
+        # file. A process killed after publication cannot leave the receipt
+        # unreadable due to a second hard link. No existing receipt is replaced.
+        import fcntl
+        target = self.path / ("sim-ack-" + operation + ".json")
+        temp = self.path / ("." + operation + "-" + os.urandom(8).hex() + ".tmp")
+        directory_fd = os.open(self.path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            info = os.fstat(directory_fd)
+            if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) != 0o700:
+                raise ValueError("Invalid private directory for SIM acknowledgement")
+            fcntl.flock(directory_fd, fcntl.LOCK_EX)
+            existing = os.path.lexists(target)
+            consistent = journal.bind_sim_acknowledgement(operation, intent_sha, receipt_ref[7:])
+            if not consistent:
+                raise OSError("SIM acknowledgement conflict")
+            if not existing:
+                fd = os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+                try:
+                    with os.fdopen(fd, "wb") as stream:
+                        stream.write(raw)
+                        stream.flush()
+                        os.fsync(stream.fileno())
+                    os.replace(temp, target)
+                finally:
+                    temp.unlink(missing_ok=True)
+            if self.read_sim_acknowledgement(operation=operation, intent_sha=intent_sha,
+                                             journal=journal) != entry:
+                raise OSError("SIM acknowledgement conflict")
+            os.fsync(directory_fd)
+        finally:
+            os.close(directory_fd)
+        return "sha256:" + hashlib.sha256(raw).hexdigest()
+
+    def read_sim_acknowledgement(self, *, operation, intent_sha, journal):
+        if type(operation) is not str or OP.fullmatch(operation) is None:
+            raise ValueError("Invalid SIM acknowledgement lookup")
+        fd = os.open(self.path / ("sim-ack-" + operation + ".json"),
+                     os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                    or info.st_mode & 0o077 or info.st_nlink != 1 or not 1 <= info.st_size <= 1024):
+                raise ValueError("Invalid private SIM acknowledgement file")
+            raw = stream.read(1025)
+            if len(raw) != info.st_size:
+                raise ValueError("SIM acknowledgement size mismatch")
+        try:
+            data = json.loads(raw)
+            expected = self._sim_receipt_body(operation, intent_sha, data.get("provider_receipt_ref"), journal)
+            # Later builds may read receipts from earlier builds, while the
+            # original build stays in the digest and cannot be overwritten.
+            build = data.get("build_sha")
+            if type(build) is not str or re.fullmatch(r"[a-f0-9]{40}", build) is None:
+                raise ValueError()
+            expected["build_sha"] = build
+            if data != expected or raw != (canonical(expected) + "\n").encode():
+                raise ValueError()
+            if not journal.sim_acknowledgement_consistent(operation, expected["provider_receipt_ref"][7:]):
+                raise ValueError()
+            return expected
+        except (ValueError, AttributeError, RecursionError):
+            raise ValueError("Invalid SIM acknowledgement evidence") from None
+
+
+    def capture_sim_accounting(self, *, phase, operation, intent, journal, portfolio):
+        """Store a private observation bracketed by journal checks.
+
+        PREPARED means no attempt had been consumed by the final check. The
+        after phase requires a durable, scope-bound acknowledgement first.
+        Neither the digest nor the journal establishes provider-side causality.
+        """
+        if (phase not in ("before", "after") or type(intent) is not Order
+                or intent.dry_run is not False or type(journal) is not Journal):
+            raise ValueError("An exact SIM accounting phase and intent are required")
+        digest = hashlib.sha256(intent.wire()).hexdigest()
+
+        def window():
+            checkpoint = journal.sim_intent_checkpoint(operation, digest)
+            if phase == "before" and checkpoint == (0, "PREPARED"):
+                return checkpoint, None
+            if phase == "after" and checkpoint == (1, "AMBIGUOUS"):
+                return checkpoint, self.read_sim_acknowledgement(
+                    operation=operation, intent_sha=digest, journal=journal)
+            raise ValueError("SIM accounting observation is outside its journal phase")
+
+        check = window()
+        observation = observe_sim_accounting(portfolio, intent=intent, journal=journal)
+        if window() != check:
+            raise ValueError("SIM accounting phase changed during observation")
+        snapshot = observation.snapshot
+        entry = {"schema": "sim-accounting-checkpoint-v1", "phase": phase,
+                 "journal_checkpoint": check[0], "ack": check[1],
+                 "operation": operation, "intent_sha256": digest,
+                 "scope_sha256": snapshot.scope_sha256, "position_ref": snapshot.position_ref,
+                 "fixture": observation.fixture,
+                 "bounds_utc": [time.isoformat() for time in (observation.started_utc,
+                     observation.balance_read_utc, observation.position_read_utc)],
+                 "balance": None if snapshot.balance is None else snapshot.balance.wire(),
+                 "holding": None if snapshot.holding is None else snapshot.holding.wire()}
+        entry.update(build_sha=self.sha, evidence_class=self._accounting_class(observation.fixture))
+        evidence_ref = write_accounting(self.path, operation, phase, observation.fixture, entry)
+        return observation, evidence_ref
+
+    @staticmethod
+    def _accounting_class(fixture):
+        return "local_sim_accounting_fixture" if fixture else "local_sim_accounting_provider_read"
+
+    def read_sim_accounting(self, *, phase, operation, intent, journal, fixture, receipt_ref):
+        """Recover one private observation against its previously saved hash."""
+        if (type(intent) is not Order or intent.dry_run is not False
+                or type(journal) is not Journal or type(fixture) is not bool):
+            raise ValueError("An exact SIM accounting intent and lane are required")
+        digest = hashlib.sha256(intent.wire()).hexdigest()
+        checkpoint = journal.sim_intent_checkpoint(operation, digest)
+        if checkpoint is None:
+            raise ValueError("No matching SIM accounting intent")
+        receipt = read_accounting(self.path, operation, phase, fixture, receipt_ref)
+        expected = {"schema": "sim-accounting-checkpoint-v1", "phase": phase,
+                    "operation": operation, "intent_sha256": digest,
+                    "scope_sha256": journal.scope, "fixture": fixture,
+                    "evidence_class": self._accounting_class(fixture)}
+        if phase == "before":
+            expected.update(journal_checkpoint=[0, "PREPARED"], ack=None)
+        elif checkpoint[0] >= 1:
+            expected.update(journal_checkpoint=[1, "AMBIGUOUS"], ack=self.read_sim_acknowledgement(
+                operation=operation, intent_sha=digest, journal=journal))
+        else:
+            raise ValueError("No matching SIM accounting attempt")
+        if any(receipt.get(key) != value for key, value in expected.items()):
+            raise ValueError("SIM accounting receipt binding mismatch")
+        return receipt
+
+
+    def read_sim_accounting_pair(self, *, operation, intent, journal, pin, fixture,
+                                 before_ref, after_ref):
+        """Return ordered, typed observations, never a confirmation or retry permit."""
+        if (type(journal) is not Journal or type(pin) is not str or SCOPE.fullmatch(pin) is None
+                or hashlib.sha256(("sim/local/v1:" + pin).encode("ascii")).hexdigest() != journal.scope
+                or type(intent) is not Order or intent.market is None
+                or intent.side not in ("yes", "no") or intent.action not in ("buy", "sell")):
+            raise ValueError("An exact SIM accounting position and scope are required")
+        validate_sim_trade_market(intent.market)
+        position = safe_position_ref(pin, intent.market, intent.side)
+        records = [self.read_sim_accounting(phase=phase, operation=operation, intent=intent,
+                                           journal=journal, fixture=fixture, receipt_ref=ref)
+                   for phase, ref in (("before", before_ref), ("after", after_ref))]
+        before, after = [decode_sim_accounting_receipt(record, expected_position=position)
+                         for record in records]
+        if before.position_read_utc >= after.started_utc:
+            raise ValueError("SIM accounting observations overlap or are out of order")
+        return before, after
+
+
+    def _sim_accounting_index_binding(self, operation, intent, journal, fixture):
+        if (type(intent) is not Order or intent.dry_run is not False
+                or type(journal) is not Journal or type(fixture) is not bool):
+            raise ValueError("An exact SIM accounting index scope is required")
+        digest = hashlib.sha256(intent.wire()).hexdigest()
+        ack = self.read_sim_acknowledgement(operation=operation, intent_sha=digest, journal=journal)
+        return {"schema": "sim-accounting-index-v1", "operation": operation,
+                "intent_sha256": digest, "journal_scope_sha256": journal.scope,
+                "fixture": fixture,
+                "ack_ref": "sha256:" + hashlib.sha256((canonical(ack) + "\n").encode()).hexdigest()}
+
+    def index_sim_accounting_pair(self, *, operation, intent, journal, pin, fixture,
+                                  before_ref, after_ref):
+        """Keep two observed receipt digests together, without exposing them via MCP."""
+        binding = self._sim_accounting_index_binding(operation, intent, journal, fixture)
+        self.read_sim_accounting_pair(operation=operation, intent=intent, journal=journal, pin=pin,
+                                      fixture=fixture, before_ref=before_ref, after_ref=after_ref)
+        return write_accounting_index(self.path, operation, fixture,
+                                      dict(binding, before_ref=before_ref, after_ref=after_ref))
+
+    def reopen_indexed_sim_accounting(self, *, operation, intent, journal, pin, fixture):
+        """Read a private index and revalidate both preimages against stored hashes."""
+        binding = self._sim_accounting_index_binding(operation, intent, journal, fixture)
+        entry = read_accounting_index(self.path, operation, fixture)
+        before_ref, after_ref = entry.get("before_ref"), entry.get("after_ref")
+        if (entry.get("fixture") is not fixture
+                or entry != dict(binding, before_ref=before_ref, after_ref=after_ref)):
+            raise ValueError("SIM accounting index binding mismatch")
+        return self.read_sim_accounting_pair(operation=operation, intent=intent, journal=journal,
+                                             pin=pin, fixture=fixture,
+                                             before_ref=before_ref, after_ref=after_ref)
+
+
+    def observe_sim_trade_reference(self, *, operation, intent, journal, portfolio, since, until):
+        """Read one bounded SIM history page for a previously recorded acknowledgement.
+
+        A match is correlation only. This never updates the journal, confirms an
+        execution, reconciles accounting, or authorizes another write.
+        """
+        status, _, _, _, _ = self._sim_trade_reference(operation=operation, intent=intent, journal=journal,
+                                                 portfolio=portfolio, since=since, until=until)
+        return status
+
+    def _sim_trade_reference(self, *, operation, intent, journal, portfolio, since, until):
+        if (type(intent) is not Order or intent.dry_run is not False
+                or type(journal) is not Journal or type(portfolio) is not PortfolioReads
+                or type(portfolio.client) is not SimmerRestReads):
+            raise ValueError("A scoped SIM acknowledgement and portfolio are required")
+        pin = portfolio.client._sim_pin
+        if type(pin) is not str or journal.scope != hashlib.sha256(
+                ("sim/local/v1:" + pin).encode("ascii")).hexdigest():
+            raise ValueError("SIM history and journal scopes differ")
+        if sim_trade_window(since, until) is None:
+            raise ValueError("A bounded SIM history window is required")
+        validate_sim_trade_market(intent.market)
+        if intent.market is None:
+            raise ValueError("A SIM history market is required")
+        digest = hashlib.sha256(intent.wire()).hexdigest()
+        receipt = self.read_sim_acknowledgement(operation=operation, intent_sha=digest, journal=journal)
+        feed = portfolio.trades(venue="sim", page_size=50, since=since, until=until, market_id=intent.market)
+        complete = not feed["page"]["truncated"]
+        matched, other_position_times = None, []
+        for row in feed["records"]:
+            observed = ref(("simmer-sim-trade:" + row["record_id"]).encode("ascii"))
+            fields = {f["field_id"]: f["value"] for f in row["fields"]}
+            if not hmac.compare_digest(observed, receipt["provider_receipt_ref"]):
+                if (fields["market_id"], fields["side"]) == (intent.market, intent.side):
+                    other_position_times.append(_timestamp_utc_key(fields["created_at"]))
+                continue
+            if (fields["market_id"], fields["side"], fields["action"]) != (
+                    intent.market, intent.side, intent.action):
+                raise ValueError("SIM history conflicts with the acknowledged intent")
+            shares = fields.get("shares")
+            if shares is None:
+                matched = "insufficient_history_quantity", None, fields["created_at"]
+                continue
+            quantity = Decimal(shares)
+            if quantity <= 0 or (intent.action == "sell" and quantity > Decimal(intent.quantity)):
+                raise ValueError("SIM history quantity conflicts with the acknowledged intent")
+            matched = "matching_trade_reference", shares, fields["created_at"]
+        if matched is None:
+            status = "not_observed_in_window" if complete else "history_page_incomplete"
+            matched = status, None, None
+        return (*matched, complete, tuple(other_position_times))
+
+    def compare_sim_trade_observations(self, *, operation, intent, journal, portfolio,
+                                       fixture, before_ref, after_ref, since, until):
+        """Read-only check of correlated SIM position deltas; no fill verdict."""
+        pin = self._sim_history_lane_pin(portfolio, fixture)
+        before, after = self.read_sim_accounting_pair(operation=operation, intent=intent,
+            journal=journal, pin=pin, fixture=fixture, before_ref=before_ref, after_ref=after_ref)
+        return self._compare_sim_history(operation, intent, journal, portfolio, fixture,
+                                         before, after, since, until)
+
+    def compare_indexed_sim_trade_observations(self, *, operation, intent, journal, portfolio,
+                                               fixture, since=None, until=None):
+        """Reopen the private index first, then compare with one scoped history page."""
+        pin = self._sim_history_lane_pin(portfolio, fixture)
+        before, after = self.reopen_indexed_sim_accounting(operation=operation, intent=intent,
+            journal=journal, pin=pin, fixture=fixture)
+        if since is None and until is None:
+            from datetime import timedelta, timezone
+            def utc_second(value):
+                return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            since = utc_second(before.started_utc)
+            until = utc_second(after.position_read_utc + timedelta(seconds=1))
+        return self._compare_sim_history(operation, intent, journal, portfolio, fixture,
+                                         before, after, since, until)
+
+    @staticmethod
+    def _sim_history_lane_pin(portfolio, fixture):
+        if (type(portfolio) is not PortfolioReads or type(portfolio.client) is not SimmerRestReads
+                or type(fixture) is not bool or fixture != portfolio.client.fixture_mode):
+            raise ValueError("A matching SIM accounting and history lane is required")
+        return portfolio.client._sim_pin
+
+    def _compare_sim_history(self, operation, intent, journal, portfolio, fixture,
+                             before, after, since, until):
+        window = sim_trade_window(since, until)
+        if window is None or not (
+            window[0] <= before.balance_read_utc <= before.position_read_utc
+            < after.started_utc <= after.position_read_utc <= window[1]
+        ):
+            raise ValueError("The SIM history window must cover both position read boundaries")
+        status, shares, created, complete, other_times = self._sim_trade_reference(operation=operation, intent=intent,
+            journal=journal, portfolio=portfolio, since=since, until=until)
+        between, position = None, None
+        def key(stamp):
+            return stamp.replace(microsecond=0), stamp.microsecond * 1000
+
+        lower, upper = key(before.position_read_utc), key(after.started_utc)
+        if created is not None:
+            between = lower <= _timestamp_utc_key(created) <= upper
+        position_status = "not_comparable"
+        if not complete:
+            position_status = "history_page_incomplete"
+        elif between and any(
+            key(before.balance_read_utc) <= other <= key(after.position_read_utc) for other in other_times
+        ):
+            position_status = "competing_position_trades"
+        elif shares is not None and between:
+            position_status = "compared"
+            position_ref = before.snapshot.position_ref
+            quantity = Amount.from_decimal(shares, Denomination(Unit.OUTCOME_SHARES, position_ref))
+            # The existing trade-row cost has no qualified gross/net semantics
+            # and there is no observed charged fee. Do not derive either.
+            movement = SimExecutionAmounts(journal.scope, position_ref, intent.action, quantity, None, None)
+            position = compare_sim_accounting(before.snapshot, after.snapshot, movement).position_matches
+        return {"history_status": status, "timestamp_between_local_reads": between,
+                "position_matches": position, "position_comparison_status": position_status,
+                "balance_matches": None, "fixture": fixture}
+
+
 STATUS_TOOL = "sm_operation_status"
 SIM_TOOL = "sm_sim_order"
 SIM_CLOSE = "sm_sim_close_position"
@@ -148,7 +475,7 @@ def local_status(journal, operation_id):
 def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders=None, sim_fixture=False,
                  portfolio=None, sim_close=None, score_preview=None, fixture_orders=None, risk=None, events=None, agents=None, replay=None,
                  gateway_transport="stdio", automation=None, score_catalog=None, tool_scope=None,
-                 sdk_status_enabled=False, sim_catalog_page_enabled=False, sim_catalog_scan_enabled=False, sim_catalog_recovery_key=None, sim_market_observation_enabled=False, sim_market_history_archive=None, sim_venue_book_enabled=False, sim_market_book_archive=None):
+                 sim_accounting_enabled=False, sdk_status_enabled=False, sim_catalog_page_enabled=False, sim_catalog_scan_enabled=False, sim_catalog_recovery_key=None, sim_market_observation_enabled=False, sim_market_history_archive=None, sim_venue_book_enabled=False, sim_market_book_archive=None):
     authentic = isinstance(reads, SimmerRestReads) and not reads.fixture_mode
     if authentic and evidence is None:
         raise ValueError("Authentic reads require a locally resolvable evidence store")
@@ -264,6 +591,10 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                                   or type(sim_orders.post) not in (SimPost, ProviderSimPost)):
         raise ValueError("SIM order adapter requires the same scoped journal and evidence")
     provider_sim_orders = sim_orders is not None and type(sim_orders.post) is ProviderSimPost
+    if type(sim_accounting_enabled) is not bool or sim_accounting_enabled and (
+            not provider_sim_orders or sim_fixture or type(portfolio) is not PortfolioReads
+            or portfolio.client is not reads):
+        raise ValueError("SIM accounting requires the scoped provider SIM write profile")
     if provider_sim_orders:
         if gateway_transport != "stdio" or type(reads) is not SimmerRestReads or not authentic:
             raise ValueError("Provider SIM orders require the scoped local owner profile")
@@ -429,7 +760,20 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                     result = preview_fixture_order(arguments, fixture_scope="fixture-mcp")
                 else:
                     adapter = sim_close if name == SIM_CLOSE else sim_orders
-                    data = await anyio.to_thread.run_sync(lambda: adapter.call(**arguments))
+                    def execute_sim():
+                        if not provider_sim_orders:
+                            return adapter.call(**arguments), None
+                        attempted = None
+                        def before_claim(operation, intent):
+                            nonlocal attempted
+                            before_ref = None
+                            if sim_accounting_enabled:
+                                _, before_ref = evidence.capture_sim_accounting(
+                                    phase="before", operation=operation, intent=intent,
+                                    journal=journal, portfolio=portfolio)
+                            attempted = operation, intent, before_ref
+                        return adapter._call(arguments, before_claim=before_claim), attempted
+                    data, attempted = await anyio.to_thread.run_sync(execute_sim)
                     complete = data["state"] == "filled"
                     status = "preview" if data["state"] == "preview" else "ok" if complete else "pending"
                     # Injected HTTP transports are fixtures even when they exercise
@@ -445,10 +789,44 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                     }
                     if not is_fixture:
                         try:
-                            result["evidence_ref"] = evidence.record(name, request_id, data, complete)
+                            operation, intent, before_ref = attempted
+                            if operation != data["legs"][0]["leg_ref"]:
+                                raise ValueError("SIM acknowledgement operation mismatch")
+                            result["evidence_ref"] = evidence.record_sim_acknowledgement(
+                                operation=operation, intent_sha=hashlib.sha256(intent.wire()).hexdigest(),
+                                receipt_ref=data["receipt_ref"], journal=journal)
                         except Exception:
                             # The order may already exist even if local evidence storage failed.
                             raise AmbiguousOrder(data["legs"][0]["leg_ref"]) from None
+                        if sim_accounting_enabled:
+                            try:
+                                def capture_and_index():
+                                    _, after_ref = evidence.capture_sim_accounting(
+                                        phase="after", operation=operation, intent=intent,
+                                        journal=journal, portfolio=portfolio)
+                                    evidence.index_sim_accounting_pair(
+                                        operation=operation, intent=intent, journal=journal,
+                                        pin=sim_orders.pin, fixture=False, before_ref=before_ref,
+                                        after_ref=after_ref)
+                                await anyio.to_thread.run_sync(capture_and_index)
+                            except Exception:
+                                # The durable acknowledgement remains valid. Missing accounting
+                                # evidence must not turn a pending write into a retry signal.
+                                result["warnings"] = ["No independently reconciled fill is asserted; "
+                                                      "post-attempt accounting evidence is unavailable."]
+                            else:
+                                def compare_history():
+                                    return evidence.compare_indexed_sim_trade_observations(
+                                        operation=operation, intent=intent, journal=journal,
+                                        portfolio=portfolio, fixture=False)
+                                try:
+                                    comparison = await anyio.to_thread.run_sync(compare_history)
+                                    reason = comparison["position_comparison_status"]
+                                    if reason == "compared":
+                                        reason = "matched" if comparison["position_matches"] else "mismatch"
+                                    result["warnings"].append("SIM ledger position: " + reason)
+                                except Exception:
+                                    result["warnings"].append("SIM ledger comparison unavailable or inconsistent.")
             except AmbiguousOrder as exc:
                 result = error("AMBIGUOUS_COMMIT")
                 if type(exc.operation_id) is str and OP.fullmatch(exc.operation_id):
@@ -643,7 +1021,11 @@ def main():
     parser.add_argument("--pinned-sdk-sdist", type=Path)
     parser.add_argument("--journal-dir", type=Path)
     parser.add_argument("--journal-scope")
-    parser.add_argument("--sim-provider-intent-file", type=Path, help="Local owner-only file with one explicitly approved SIM intent.")
+    sim_authority = parser.add_mutually_exclusive_group()
+    sim_authority.add_argument("--sim-provider-intent-file", type=Path,
+                               help="Local owner-only file with one explicitly approved SIM intent.")
+    sim_authority.add_argument("--sim-provider-strategy-grant",
+                               help="Explicit SIM strategy grant ID in the owner's private journal.")
     parser.add_argument("--sim-order-fixture", action="store_true")
     parser.add_argument("--correct-score-fixture", action="store_true")
     parser.add_argument("--selected-score-read", action="store_true")
@@ -651,6 +1033,8 @@ def main():
                         help="Expose the explicit SIM catalogue page tool over STDIO only.")
     parser.add_argument("--sim-catalog-scan", action="store_true",
                         help="Expose the bounded explicit-SIM catalogue discovery tool over STDIO only.")
+    parser.add_argument("--sim-provider-accounting", action="store_true",
+                        help="Capture private before/after observations for the explicit SIM intent.")
     parser.add_argument("--sim-catalog-recovery-key-file", type=Path,
                         help="Enable local STDIO recovery using an existing owner-only 32-byte key.")
     parser.add_argument("--sim-market-observations", action="store_true",
@@ -688,9 +1072,14 @@ def main():
         provider_intent = _load_provider_sim_intent(args.sim_provider_intent_file)
     except (OSError, ValueError):
         parser.error("Could not validate private SIM intent file")
-    if provider_intent is not None:
-        pin, permit, limits = provider_intent
-        if (not portfolio_enabled or args.journal_dir is None or args.journal_scope not in (None, pin)
+    strategy_grant_id = args.sim_provider_strategy_grant
+    provider_write = provider_intent is not None or strategy_grant_id is not None
+    if args.sim_provider_accounting and not provider_write:
+        parser.error("--sim-provider-accounting requires explicit SIM write authority")
+    if provider_write:
+        pin = provider_intent[0] if provider_intent is not None else args.journal_scope
+        if (pin is None or not portfolio_enabled or args.journal_dir is None
+                or args.journal_scope not in (None, pin)
                 or args.sim_order_fixture or args.correct_score_fixture or args.orders_fixture
                 or not os.environ.get("SIMMER_MASTER_READ_API_KEY")
                 or os.environ.get("SIMMER_MASTER_READ_AGENT_ID") != pin):
@@ -741,7 +1130,7 @@ def main():
         args.event_feed_dir, args.sim_fleet_fixture_dir, args.replay_dir, args.offline_status_dir,
         args.sdk_adapter_status,
     ))
-    if archive_only or provider_intent is not None:
+    if archive_only or provider_write:
         try:
             evidence = EvidenceStore(args.evidence_dir, args.build_sha, create=False)
         except (ValueError, OSError):
@@ -776,12 +1165,25 @@ def main():
     try:
         portfolio = PortfolioReads(reads) if portfolio_enabled else None
         orders = cashout = None
-        if provider_intent is not None:
-            orders = SimOrders(journal=journal, pin=pin, api_key=reads._api_key,
-                               identity=lambda: reads._pin_identity()[1], permit=permit,
-                               post=ProviderSimPost(), limits=limits)
-            if permit.action == "sell":
-                cashout = SimClose(portfolio, orders)
+        if provider_write:
+            dependencies = dict(journal=journal, pin=pin, api_key=reads._api_key,
+                                identity=lambda: reads._pin_identity()[1], post=ProviderSimPost())
+            if provider_intent is not None:
+                _, permit, limits = provider_intent
+                orders = SimOrders(**dependencies, permit=permit, limits=limits)
+                if permit.action == "sell":
+                    cashout = SimClose(portfolio, orders)
+            else:
+                try:
+                    grant = journal.sim_strategy_grant_status(strategy_grant_id)
+                    if grant is None:
+                        raise ValueError("Unknown grant")
+                    orders = SimOrders.for_strategy(**dependencies, strategy=grant["strategy"],
+                                                    grant_id=strategy_grant_id)
+                except (KeyError, ValueError):
+                    parser.error("Could not verify the private SIM strategy grant")
+                if grant["max_sell_shares"] is not None:
+                    cashout = SimClose(portfolio, orders)
         server = build_server(reads, evidence=evidence, catalog=catalog,
                                   score_catalog=ScoreCatalogReads(catalog) if args.selected_score_read else None,
                                   journal=journal, sim_fixture=args.sim_order_fixture,
@@ -792,6 +1194,7 @@ def main():
                                   replay=ReplayTools(reads,args.replay_dir) if replay_enabled else None,
                                   score_preview=score_preview,fixture_orders=order_book,
                                   automation=ReplayWorker(args.offline_status_dir) if args.offline_status_dir else None,
+                                  sim_accounting_enabled=args.sim_provider_accounting,
                                   sdk_status_enabled=args.sdk_adapter_status,
                                   sim_catalog_page_enabled=args.sim_catalog_page,
                                   sim_catalog_scan_enabled=args.sim_catalog_scan,

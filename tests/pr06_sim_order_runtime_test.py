@@ -115,7 +115,7 @@ class SimOrderTests(unittest.TestCase):
         cases = [
             ({"venue":"polymarket"},"POLICY_DENIED"), ({"side":"yes/no"},"VALIDATION_ERROR"),
             ({"dry_run":0},"POLICY_DENIED"), ({"amount":"1e3"},"VALIDATION_ERROR"),
-            ({"amount":"0.0000001"},"VALIDATION_ERROR"), ({"wallet_address":"opaque"},"VALIDATION_ERROR"),
+            ({"amount":"0." + "0" * 98 + "1"},"VALIDATION_ERROR"), ({"wallet_address":"opaque"},"VALIDATION_ERROR"),
             ({"order_type":"FAK"},"VALIDATION_ERROR"), ({"amount":"2"},"BLOCKED_AUTHORIZATION"),
         ]
         for delta, expected in cases:

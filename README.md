@@ -9,23 +9,12 @@
 
 ## Structure
 
-```
-SIMMER-MASTER/
-├── src/              # Source code for agents
-├── mcp/             # MCP server integration
-├── sdk/             # Python SDK scripts
-├── rest/            # REST API clients
-├── execution/       # Execution orchestration
-├── risk/            # Risk analysis & monitoring
-├── markets/         # Market data & inventory
-├── tests/           # Test suites
-├── benchmarks/      # Performance benchmarks
-├── automation/      # Automation scripts
-├── audit/           # Audit reports (Phase 4, 4-bis, 5, 5a, 5b)
-├── docs/            # Documentation (Simmer docs, memory logs)
-├── config/          # Configuration files
-└── .github/workflows/  # CI/CD pipelines
-```
+| Percorso | Componenti |
+| --- | --- |
+| `src/simmer_master/` | Adattatori REST e SDK, gateway MCP STDIO/HTTP, esecuzione, rischio, replay e persistenza |
+| `config/`, `ops/` | Profili operatore, avvio locale, hosting e installazione portabile |
+| `contracts/`, `roadmap/` | Schemi, schede e criteri di qualifica |
+| `tests/`, `audit/`, `evidence/` | Suite di collaudo, censimenti e registri nominativi |
 
 ## Key Artifacts
 
@@ -35,6 +24,10 @@ SIMMER-MASTER/
 | `docs/` | Simmer documentation, llms-full.txt, skill.md |
 | `config/set-simmer-key.sh` | API key management script |
 | `config/simmer-mcp-wrapper.sh` | MCP wrapper |
+
+## Architettura: Simmer nativo, estensioni locali
+
+Usare MCP, SDK o REST ufficiali quando preservano esattamente il contratto richiesto. Strategie, dutching, cashout, rischio, backtest, H24, multi-agente e persistenza restano responsabilità di SIMMER MASTER. Rimuovere i gateway e i controlli locali solo quando nessuna protezione o funzionalità viene persa. Vedi la [direttiva e la matrice delle decisioni](docs/SIM_NATIVE_ARCHITECTURE.md).
 
 ## Condizione di rilascio: DEMO SIM autentico
 
@@ -47,7 +40,7 @@ I tetti locali di replay e osservazione del rischio possono usare una [policy ge
 - **Nessuna modalità predefinita.** L’operatore sceglie esplicitamente `SIM` o `LIVE`. Una scelta mancante, incoerente con la venue o non autorizzata viene rifiutata. L’indicazione `LIVE` non abilita ordini reali.
 - **SIM e LIVE non si sostituiscono mai.** Il profilo attuale resta LIVE OFF. Per gli ordini SIM, indicare esplicitamente `venue: "sim"`; un timeout o un esito incerto non cambia la modalità e non autorizza il reinvio.
 - **I massimali sono scelti dall’operatore, entro quelli del fornitore.** L’adattatore SIM accetta `SimOrderLimits.from_mapping({"max_buy_sim": "25", "max_sell_shares": "100"})` nel punto di configurazione fidato che costruisce `SimOrders`. I numeri sono un esempio: l’importo BUY è in SIM, il limite SELL è in quote. Se un massimale locale è omesso, non viene sostituito con un tetto arbitrario. Restano vincoli di precisione, identità, provider e autorizzazione. I parametri MCP non cambiano la policy. In un’integrazione fidata, `SimOrders.from_operator_config()` legge il [profilo JSON esplicito](config/sim-operator.example.json), validato prima di costruire l’adattatore. Non attribuisce permessi né attiva il provider.
-- **Stato corrente:** qualificazione in corso, non rilascio. Il trasporto SIM autentico resta bloccato alla registrazione finché non è qualificato; non c’è un’opzione CLI per abilitarlo. Nessuna modifica alla pausa o alle impostazioni Simmer. I risultati storici Atlas non certificano la configurazione corrente.
+- **Stato corrente:** qualificazione in corso, non rilascio. L’entrypoint STDIO distingue l’intento singolo dal grant persistente della strategia. Entrambi richiedono un profilo proprietario e superano il preflight Simmer prima di inviare. Il collaudo autentico rimane aperto.
 
 I profili SIM si importano/esportano in JSON v1 senza segreti. Il backtest locale accetta un budget di scenari e finestra; il monitor locale SIM accetta soglie, stato di sospensione e freschezza espliciti. Questi controlli non inviano ordini.
 
@@ -56,8 +49,8 @@ Vedi [politica di configurazione](docs/SIM_CONFIGURATION_POLICY.md), [matrice pe
 ## See Also
 
 - [PROJECT_STATE.md](PROJECT_STATE.md) — Full project state
-- [MEMORY.md](MEMORY.md) — Long-term memory
-- [memory/2026-12-02.md](memory/2026-12-02.md) — Daily log
+- [MEMORY.md](docs/MEMORY.md) — Long-term memory
+- [memory/2026-12-02.md](docs/memory/2026-12-02.md) — Daily log
 
 ## Registro di certificazione MCP (PR #87)
 
@@ -66,3 +59,9 @@ Vedi [politica di configurazione](docs/SIM_CONFIGURATION_POLICY.md), [matrice pe
 HARD REAL: **9/24**, limitati agli ambienti e agli SHA indicati nel [registro nominativo](evidence/provider-coverage-20261209/HARD_REAL_CERTIFICATION_REGISTER.json). HRM-08 riguarda due letture native STDIO; non certifica client remoti o scritture SIM. HRM-12 dimostra quote separate tra due autorizzazioni locali di sola lettura nello stesso processo.
 
 [MASTER CONTROL #88](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88) governa la roadmap e il [registro documentale](evidence/provider-coverage-20261209/MASTER_TRACEABILITY.md). La PR #87 conserva le certificazioni.
+
+**Integrazione e rilascio sono distinti.** Si integra una sola PR operativa delimitata alla volta dopo CI e revisione indipendente sullo SHA esatto. Il DEMO autentico rimane obbligatorio per il rilascio, non per ogni merge di sviluppo. Le verifiche non conflittuali procedono in parallelo e sono registrate nella [MASTER CONTROL #88](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88).
+
+La riconciliazione aritmetica SIM confronta il budget BUY con il totale addebitato, commissione inclusa, e richiede un riscontro univoco nel registro. Il [manuale di qualifica](docs/SIM_AUTHENTIC_QUALIFICATION.md) descrive le evidenze necessarie per un verdetto sul provider.
+
+I grant SIM consentono limiti cumulativi distinti per spesa BUY e quote SELL. Con contabilità attiva, STDIO confronta anche la posizione con lo storico dopo la ricevuta. La corrispondenza delle quote lascia aperta la verifica di saldo e commissioni.

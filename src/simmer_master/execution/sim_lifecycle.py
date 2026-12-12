@@ -12,14 +12,17 @@ from hashlib import sha256
 import json
 import re
 
+from .sim_movement import SimMovement, verify_isolated_fill, verify_authorized_fill
 from .sim_order import Order, deny
+from .sim_preview import MAX_QUANTITY_CHARS
+from ..storage.journal import Journal, JournalDenied
 
 
 _SCOPE = re.compile(r"[A-Za-z0-9_.-]{1,128}")
 _TRADE = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _OP = re.compile(r"op_[a-f0-9]{32}")
 _SHA = re.compile(r"[a-f0-9]{64}")
-_AMOUNT = re.compile(r"(?:0|[1-9][0-9]{0,17})(?:\.[0-9]{1,18})?")
+_AMOUNT = re.compile(r"(?:0|[1-9][0-9]*)(?:\.[0-9]+)?")
 
 
 def _require(condition):
@@ -32,7 +35,7 @@ def _match(pattern, value):
 
 
 def _amount(value):
-    _require(_match(_AMOUNT, value))
+    _require(type(value) is str and len(value) <= MAX_QUANTITY_CHARS and _AMOUNT.fullmatch(value))
     return Decimal(value)
 
 
@@ -75,6 +78,7 @@ class FillObservation:
     balance_after: str
     ledger_sha256: str
     execution_status: str  # Normalized from authoritative evidence, never assumed.
+    ledger_occurrences: int | None = None  # Verified by the observer over complete history.
 
 
 @dataclass(frozen=True)
@@ -114,17 +118,22 @@ def reconcile_fill(order: Order, expected: FillBinding, observation: FillObserva
         observation.position_before, observation.position_after,
         observation.balance_before, observation.balance_after,
     ))
-    # Bounded inputs have at most 36 digits. Do not inherit caller limits.
-    with localcontext(Context(prec=80, Emax=999999, Emin=-999999)):
-        _require(shares > 0 and 0 < gross <= shares)
-        requested = _amount(order.quantity)
-        if order.action == "buy":
-            _require(gross <= requested and pos1 - pos0 == shares)
-            delta, complete = -(gross + fee), gross == requested
-        else:
-            _require(shares <= requested and fee <= gross and pos0 - pos1 == shares)
-            delta, complete = gross - fee, shares == requested
-        _require(cash1 - cash0 == delta)
+    # Integer and fractional extremes can be combined in intermediate results.
+    with localcontext(Context(prec=2 * MAX_QUANTITY_CHARS + 2)):
+        requested = Decimal(order.quantity)
+        delta = (gross + fee).copy_negate() if order.action == "buy" else gross - fee
+        movement = SimMovement(
+            observation.binding.trade_id, observation.binding.scope, observation.market,
+            observation.side, observation.action, observation.venue, shares, delta, fee,
+        )
+        _require(verify_isolated_fill(
+            movement, authorized_quantity=requested, require_full=False,
+            expected_trade_id=expected.trade_id, expected_agent_id=expected.scope,
+            expected_market_id=order.market, expected_side=order.side, expected_action=order.action,
+            balance_before=cash0, balance_after=cash1, shares_before=pos0, shares_after=pos1,
+            ledger_occurrences=observation.ledger_occurrences,
+        ))
+        complete = verify_authorized_fill(movement, authorized_quantity=requested, require_full=True)
         record = _digest_input(expected, order, observation, (shares, gross, fee, pos0, pos1, cash0, cash1))
         digest = sha256(json.dumps(record, separators=(",", ":"), ensure_ascii=True).encode("ascii")).hexdigest()
         return ReconciledFill(digest, _decimal(gross), _decimal(fee), _decimal(delta),
@@ -132,9 +141,9 @@ def reconcile_fill(order: Order, expected: FillBinding, observation: FillObserva
 
 
 def _digest_input(expected, order, observation, values):
-    return ["sim-fill-accounting-v1", expected.scope, expected.operation_id, expected.intent_sha256,
+    return ["sim-fill-accounting-v2", expected.scope, expected.operation_id, expected.intent_sha256,
             expected.trade_id, order.market, order.side, order.action, "sim",
-            observation.ledger_sha256, observation.execution_status, *map(_decimal, values)]
+            observation.ledger_sha256, observation.ledger_occurrences, observation.execution_status, *map(_decimal, values)]
 
 
 @dataclass(frozen=True)
@@ -153,11 +162,15 @@ def reconcile_round_trip(steps: tuple) -> ReconciledRoundTrip:
     FillObservation) triple in execution order. Shared wallet activity or an
     uncorroborated/partial fill leaves this round trip unqualified.
     """
+    return _reconcile_round_trip(steps)[0]
+
+
+def _reconcile_round_trip(steps):
     _require(type(steps) is tuple and 2 <= len(steps) <= 16
              and all(type(step) is tuple and len(step) == 3 for step in steps))
     digests, ops, orders, ids = [], set(), set(), set()
     prior = scope_market_side = None
-    with localcontext(Context(prec=80, Emax=999999, Emin=-999999)):
+    with localcontext(Context(prec=2 * MAX_QUANTITY_CHARS + 2)):
         gross_pnl = fee_total = Decimal(0)
         for i, (order, expected, observation) in enumerate(steps):
             fill = reconcile_fill(order, expected, observation)
@@ -181,5 +194,27 @@ def reconcile_round_trip(steps: tuple) -> ReconciledRoundTrip:
         net_pnl = gross_pnl - fee_total
         _require(prior[0] == 0 and prior[1] - starting_cash == net_pnl)
         digest = sha256(("sim-round-trip-v1:" + ":".join(digests)).encode("ascii")).hexdigest()
-        return ReconciledRoundTrip(digest, len(digests), _decimal(fee_total), _decimal(gross_pnl),
-                                   _decimal(net_pnl))
+        result = ReconciledRoundTrip(digest, len(digests), _decimal(fee_total), _decimal(gross_pnl),
+                                     _decimal(net_pnl))
+        return result, digests
+
+
+def reconcile_simulated_round_trip(steps, *, journal):
+    """Report a closed fixture position only when its proof is already in the journal.
+
+    No persistence, authenticity claim or permission to dispatch follows from
+    this check. It uses a single read snapshot to detect intervening conflicts.
+    """
+    _require(type(journal) is Journal)
+    result, digests = _reconcile_round_trip(steps)
+    bindings, observations = [], {}
+    for (order, expected, _), digest in zip(steps, digests):
+        _require(expected.scope == journal.scope)
+        receipt_digest = sha256(("simmer-sim-trade:" + expected.trade_id).encode("ascii")).hexdigest()
+        bindings.append((order.key, expected.operation_id, expected.intent_sha256, receipt_digest))
+        observations[order.key] = digest
+    try:
+        journal.inspect_sim_fixture_legs(bindings, confirmed_observations=observations)
+    except JournalDenied:
+        deny("BLOCKED_PROVIDER_CONTRACT")
+    return result

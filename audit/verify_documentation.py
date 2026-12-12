@@ -3,13 +3,19 @@ import argparse
 import csv
 import hashlib
 import json
+import os
 import re
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlparse
+from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
+ATLAS_COMMIT = '36eb9e487d5d57803a9992f663820072ce5fc231'
+ATLAS_MANIFEST_SHA256 = '5f542b1f25fe4ba4e12dd4b88cf30e028da1a228c8d22ddb860417147b7b0410'
+ATLAS_ARCHIVE = ROOT / 'evidence' / 'atlas-historical' / (ATLAS_COMMIT + '.zip')
 VERBS = {'get', 'put', 'post', 'delete', 'options', 'head', 'patch', 'trace'}
 UPSTREAM_HOSTS = {'docs.simmer.markets', 'simmer.markets', 'www.simmer.markets', 'registry.npmjs.org',
                   'files.pythonhosted.org', 'codeload.github.com'}
@@ -40,6 +46,31 @@ def resolve(root, pointer):
 def verify_content(row, data):
     assert len(data) == int(row['bytes']) and digest(data) == row['sha256'], row['url']
 
+def verify_atlas_blob(row, archive):
+    # A shallow checkout can lack inherited objects for files revised since Atlas.
+    # Preserve those historical bytes separately to keep the check offline.
+    path = row['path']
+    expected_bytes = int(row['bytes'])
+    if path in archive.namelist():
+        entry = archive.getinfo(path)
+        if entry.file_size != expected_bytes:
+            raise ValueError(f'Atlas archive entry has the wrong length for {path}')
+        data = archive.read(entry)
+    else:
+        blob = subprocess.run(
+            ['git', '--no-replace-objects', 'cat-file', 'blob', row['git_blob_sha1']],
+            cwd=ROOT, env={**os.environ, 'GIT_NO_LAZY_FETCH': '1'},
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, check=False,
+        )
+        if blob.returncode:
+            raise ValueError(f'Atlas blob is missing for {path}')
+        data = blob.stdout
+    header = f'blob {len(data)}\0'.encode('ascii')
+    if (len(data) != expected_bytes or digest(data) != row['sha256']
+            or hashlib.sha1(header + data).hexdigest() != row['git_blob_sha1']):
+        raise ValueError(f'Atlas blob checksum mismatch for {path}')
+
+
 def verify_upstream(row):
     # The published manifest is the allowlist. Reject other hosts even on redirect.
     from urllib.request import HTTPRedirectHandler, build_opener
@@ -68,7 +99,10 @@ def main():
     origin = json.loads(rawbytes)
     matrix = records('MCP_EXTENSION_MATRIX.csv')
     plans = records('PLAN_REQUIREMENTS_MATRIX.csv')
-    atlas = records('ATLAS_TREE_INTEGRITY.csv')
+    manifest = 'ATLAS_TREE_INTEGRITY.csv'
+    if digest((ROOT / manifest).read_bytes()) != ATLAS_MANIFEST_SHA256:
+        raise ValueError(f'Atlas tree manifest checksum mismatch for {ATLAS_COMMIT}')
+    atlas = records(manifest)
     assert len(dr) == len({r['url'] for r in dr}) == 99
     assert len({r['verified_repo_path'] for r in mapped}) == len(mapped) == 92
     assert len(pages) == len(set(r['url'] for r in pages)) == 92
@@ -77,13 +111,12 @@ def main():
     assert len(atlas) == len({r['path'] for r in atlas}) == 156
     for row in mapped:
         verify_content(row, (ROOT / row['verified_repo_path']).read_bytes())
-    # Compare exact inherited files, except docs explicitly revised by the audit PR.
-    revised = {'MATRIX_MASTER.md', 'ARCHITECTURE.md', 'PROJECT_STATE.md'}
-    for row in atlas:
-        if row['path'] not in revised:
-            data = (ROOT / row['path']).read_bytes()
-            assert len(data) == int(row['bytes']) and digest(data) == row['sha256'], row['path']
-            assert hashlib.sha1(f'blob {len(data)}\0'.encode() + data).hexdigest() == row['git_blob_sha1'], row['path']
+    with ZipFile(ATLAS_ARCHIVE) as archive:
+        archived = archive.namelist()
+        if len(archived) != len(set(archived)) or not set(archived) <= {r['path'] for r in atlas}:
+            raise ValueError('Atlas archive contains an unexpected entry')
+        for row in atlas:
+            verify_atlas_blob(row, archive)
     assert digest(rawbytes) == src['sha256']
     items = {(p, verb.upper()): op for p, path in origin['paths'].items()
              for verb, op in path.items() if verb in VERBS}

@@ -44,6 +44,51 @@ class ReviewRegressions(unittest.TestCase):
                 {}, timeout, None, status_only,
             )
 
+    def test_route_and_target_share_one_application_policy_decision(self):
+        from simmer_master import policy
+        from simmer_master.rest_reads import HttpResponse
+
+        client = SimmerRestReads(transport=lambda *args: HttpResponse(200, {}, b""))
+        with patch.object(policy, "require_read", wraps=policy.require_read) as check:
+            self.assertEqual(client.health()["http_status"], 200)
+        check.assert_called_once_with("GET", "/api/sdk/health", {}, catalog=False,
+                                      portfolio=False, risk=False, events=False, skills=False)
+
+    def test_wire_policy_checks_parsed_event_and_skill_filters_once(self):
+        from simmer_master import policy, rest_reads
+
+        cases = (
+            ("/api/sdk/alerts?include_triggered=true", {"include_triggered": "true"}, {"events": True}),
+            ("/api/sdk/alerts/triggered?hours=17", {"hours": "17"}, {"events": True}),
+            ("/api/sdk/webhooks", {}, {"events": True}),
+            ("/api/sdk/skills?category=weather", {"category": "weather"}, {"skills": True}),
+        )
+        for path, query, flags in cases:
+            with self.subTest(path=path), \
+                    patch.object(rest_reads, "require_read", wraps=policy.require_read) as check, \
+                    patch.object(rest_reads, "_read_with_deadline") as send:
+                rest_reads._provider_https("GET", policy.PROVIDER_ORIGIN + path, {}, 1, **flags)
+                check.assert_called_once()
+                self.assertEqual(check.call_args.args[2], query)
+                send.assert_awaited_once()
+
+    def test_wire_policy_denies_invalid_events_skills_and_public_credentials(self):
+        from simmer_master import policy, rest_reads
+
+        cases = (
+            ("/api/sdk/alerts?include_triggered=true&include_triggered=false", {}, {"events": True}),
+            ("/api/sdk/alerts/triggered?hours=0", {}, {"events": True}),
+            ("/api/sdk/webhooks?limit=1", {}, {"events": True}),
+            ("/api/sdk/skills?category=private", {}, {"skills": True}),
+            ("/api/sdk/skills?category=weather", {"Authorization": "Bearer fixture"}, {"skills": True}),
+            ("/api/sdk/skills/featured?category=trading", {}, {"catalog": True}),
+        )
+        for path, headers, flags in cases:
+            with self.subTest(path=path), patch.object(rest_reads, "_read_with_deadline") as send:
+                with self.assertRaises(policy.PolicyViolation):
+                    rest_reads._provider_https("GET", policy.PROVIDER_ORIGIN + path, headers, 1, **flags)
+                send.assert_not_awaited()
+
     def test_deadline_cancels_stream_and_closes_response(self):
         body = Body([(0, b"a"), (.025, b"b"), (.025, b"c"), (.025, b"d")])
         with self.assertRaises(TimeoutError):

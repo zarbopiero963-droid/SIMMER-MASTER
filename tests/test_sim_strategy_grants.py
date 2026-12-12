@@ -1,0 +1,229 @@
+"""Offline qualification of the private, durable strategy order grant."""
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Barrier
+from time import time
+import unittest
+from unittest.mock import patch
+
+import httpx
+
+from simmer_master.execution.sim_order import AmbiguousOrder, Order, SimOrders, SimPost
+from simmer_master.rest_reads import ProviderError
+from simmer_master.storage.journal import Journal, JournalDenied
+from simmer_master.storage.portable_journal import capture_sqlite, restore_sqlite_inspection
+
+
+AGENT = "fixture-agent"
+STRATEGY = "fixture-strategy"
+MARKET = "fixture-market"
+BASE = dict(market_id=MARKET, side="yes", action="buy", amount="2.1250001",
+            venue="sim", dry_run=False, idempotency_key="fixture-strategy-order-01")
+
+
+class StrategyAuthorizationTests(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name)
+        self.journal = Journal(self.root, AGENT, create=True)
+        self.calls = []
+        self.now = int(time())
+
+    def issue(self, **overrides):
+        policy = dict(agent=AGENT, strategy=STRATEGY, market=MARKET, side="yes", max_buy_sim="2.1250001",
+                      max_sell_shares="3", starts_at=self.now - 10, expires_at=self.now + 300)
+        return self.journal.issue_sim_strategy_grant(**(policy | overrides))
+
+    def orders(self, grant, *, journal=None, agent=AGENT, strategy=STRATEGY, timeout=False):
+        def submit(request):
+            order = json.loads(request.content)
+            self.calls.append(order)
+            if timeout:
+                raise httpx.ReadTimeout("fixture")
+            response = {field: order[field] for field in ("market_id", "side", "action", "venue", "dry_run")}
+            response.update(success=True, trade_id=f"trade-{len(self.calls)}", new_price=0.5,
+                            fill_status="filled")
+            if order["action"] == "buy":
+                response.update(shares_bought=4, cost=order["amount"])
+            else:
+                response.update(shares_sold=order["shares"])
+            return httpx.Response(200, json=response)
+
+        return SimOrders.for_strategy(
+            journal=journal or self.journal, pin=agent, api_key="fixture-auth",
+            identity=lambda: dict(agent_id=agent, real_trading_enabled=False),
+            post=SimPost(transport=httpx.MockTransport(submit)), strategy=strategy, grant_id=grant,
+        )
+
+    def assert_denied(self, orders, **request):
+        with self.assertRaises(ProviderError) as error:
+            orders.call(**request)
+        self.assertIn(error.exception.code, ("BLOCKED_AUTHORIZATION", "POLICY_DENIED"))
+
+    def test_exact_buy_and_sell_survive_reopen_and_are_auditable(self):
+        grant = self.issue()
+        reopened = Journal(self.root, AGENT)
+        orders = self.orders(grant, journal=reopened)
+        buy = orders.call(**BASE)
+        sell_args = {key: value for key, value in BASE.items() if key != "amount"}
+        sell_args.update(action="sell", shares="3", idempotency_key="fixture-strategy-order-02")
+        sell = orders.call(**sell_args)
+        for result, action, quantity in ((buy, "buy", "2.1250001"), (sell, "sell", "3")):
+            operation = result["legs"][0]["leg_ref"]
+            audit = reopened.sim_strategy_claim(operation)
+            self.assertEqual((audit["grant_id"], audit["action"], audit["quantity"]), (grant, action, quantity))
+            self.assertEqual(reopened.operation_status(operation)["status"], "AMBIGUOUS")
+        self.assertEqual([call["venue"] for call in self.calls], ["sim", "sim"])
+        self.assertEqual(reopened.sim_strategy_grant_status(grant)["max_buy_sim"], "2.1250001")
+
+    def test_strategy_scope_time_units_and_live_fail_closed(self):
+        grant = self.issue(max_sell_shares=None)
+        orders = self.orders(grant)
+        for fields in ({"market_id": "wrong"}, {"side": "no"}, {"amount": "2.1250002"},
+                       {"dry_run": True}, {"venue": "live"}):
+            with self.subTest(fields=fields):
+                self.assert_denied(orders, **(BASE | fields))
+        sell = {key: value for key, value in BASE.items() if key != "amount"}
+        self.assert_denied(orders, **(sell | dict(action="sell", shares="0.1")))
+        self.assert_denied(self.orders(grant, strategy="other-strategy"), **BASE)
+        self.assert_denied(self.orders(self.issue(starts_at=self.now + 60)), **BASE)
+        self.assert_denied(self.orders(self.issue(expires_at=self.now - 1)), **BASE)
+        with self.assertRaises(JournalDenied):
+            self.orders(grant, agent="other-agent")
+        with self.assertRaises(JournalDenied):
+            self.issue(agent="other-agent")
+        self.assertFalse(self.calls)
+
+    def test_revocation_between_prepare_and_claim_survives_restart(self):
+        grant = self.issue()
+        reopened = Journal(self.root, AGENT)
+        reported = []
+
+        def revoke(operation, _request):
+            self.assertTrue(reopened.revoke_sim_strategy_grant(grant))
+            self.assertFalse(reopened.revoke_sim_strategy_grant(grant))
+            reported.append(operation)
+
+        with self.assertRaises(ProviderError) as error:
+            self.orders(grant)._call(BASE, before_claim=revoke)
+        self.assertEqual(error.exception.code, "BLOCKED_AUTHORIZATION")
+        operation, = reported
+        digest = sha256(Order.parse(BASE).wire()).hexdigest()
+        self.assertIsNone(reopened.sim_strategy_claim(operation))
+        self.assertEqual(reopened.operation_status(operation)["status"], "PREPARED")
+        self.assertIsNotNone(reopened.sim_strategy_grant_status(grant)["revoked_at"])
+        with self.assertRaises(JournalDenied):
+            reopened.claim_sim_attempt(operation, digest)
+        with self.assertRaises(JournalDenied):
+            reopened.prepare(BASE["idempotency_key"], digest, venue="sim")
+        self.assert_denied(self.orders(grant, journal=reopened), **BASE)
+        self.assertFalse(self.calls)
+
+    def test_expiry_is_checked_at_claim_after_observation(self):
+        grant = self.issue(expires_at=self.now + 1)
+        with patch("simmer_master.storage.journal.time_ns", side_effect=[
+            self.now * 1_000_000_000, self.now * 1_000_000_000, (self.now + 1) * 1_000_000_000,
+        ]):
+            self.assert_denied(self.orders(grant), **BASE)
+        self.assertFalse(self.calls)
+
+    def test_concurrent_duplicate_and_timeout_cannot_retry(self):
+        grant = self.issue()
+        ready = Barrier(2)
+
+        def attempt(_):
+            orders = self.orders(grant, journal=Journal(self.root, AGENT), timeout=True)
+            ready.wait(timeout=5)
+            with self.assertRaises(AmbiguousOrder):
+                orders.call(**BASE)
+
+        with ThreadPoolExecutor(2) as pool:
+            list(pool.map(attempt, range(2)))
+        self.assertEqual(len(self.calls), 1)
+        with self.assertRaises(AmbiguousOrder):
+            self.orders(grant, journal=Journal(self.root, AGENT)).call(**BASE)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_portable_inspection_does_not_restore_dispatch_authority(self):
+        grant = self.issue()
+        result = self.orders(grant).call(**BASE)
+        snapshot, digest = capture_sqlite(self.journal)
+        with TemporaryDirectory() as restored:
+            journal = restore_sqlite_inspection(snapshot, digest, Path(restored), AGENT)
+            self.assertIsNone(journal.sim_strategy_grant_status(grant))
+            operation = result["legs"][0]["leg_ref"]
+            self.assertEqual(journal.operation_status(operation)["status"], "AMBIGUOUS")
+            self.assert_denied(self.orders(grant, journal=journal), **BASE)
+        self.assertEqual(len(self.calls), 1)
+
+    def test_exact_cumulative_limits_and_denominations_survive_restart(self):
+        grant = self.issue(total_buy_sim="0.3", total_sell_shares="0.7")
+        for index, amount in enumerate(("0.1", "0.2"), start=10):
+            orders = self.orders(grant, journal=Journal(self.root, AGENT))
+            orders.call(**(BASE | dict(amount=amount, idempotency_key=f"fixture-strategy-order-{index}")))
+        self.assert_denied(self.orders(grant), **(BASE | dict(
+            amount="0.00000000000000000001", idempotency_key="fixture-strategy-order-12")))
+        sell = {key: value for key, value in BASE.items() if key != "amount"}
+        sell.update(action="sell", shares="0.7", idempotency_key="fixture-strategy-order-13")
+        self.orders(grant).call(**sell)
+        self.assert_denied(self.orders(grant), **(sell | dict(
+            shares="0.1", idempotency_key="fixture-strategy-order-14")))
+        reopened = Journal(self.root, AGENT)
+        policy = reopened.sim_strategy_grant_status(grant)
+        self.assertEqual((policy["total_buy_sim"], policy["total_sell_shares"]), ("0.3", "0.7"))
+        self.assertEqual([call["action"] for call in self.calls], ["buy", "buy", "sell"])
+
+    def test_distinct_concurrent_intents_compete_for_single_budget(self):
+        grant = self.issue(total_buy_sim="0.3")
+        ready = Barrier(2)
+
+        def attempt(index):
+            orders = self.orders(grant, journal=Journal(self.root, AGENT), timeout=True)
+            args = BASE | dict(amount="0.2", idempotency_key=f"fixture-strategy-order-{index}")
+            try:
+                orders._call(args, before_claim=lambda *_: ready.wait(timeout=5))
+            except ProviderError as error:
+                return error.code
+            self.fail("Fixture order or denied claim unexpectedly returned success")
+
+        with ThreadPoolExecutor(2) as pool:
+            codes = list(pool.map(attempt, range(20, 22)))
+        self.assertCountEqual(codes, ["BLOCKED_AUTHORIZATION", "AMBIGUOUS_COMMIT"])
+        self.assertEqual(len(self.calls), 1)
+        self.assert_denied(self.orders(grant), **(BASE | dict(
+            amount="0.11", idempotency_key="fixture-strategy-order-22")))
+        self.assertEqual(len(self.calls), 1)
+
+    def test_legacy_grant_and_new_budget_grant_coexist(self):
+        legacy = self.issue()
+        self.assertIsNone(self.journal.sim_strategy_grant_status(legacy)["total_buy_sim"])
+        with self.assertRaises(JournalDenied):
+            self.issue(total_sell_shares="1", max_sell_shares=None)
+        with self.assertRaises(JournalDenied):
+            self.issue(total_buy_sim="0")
+        budgeted = self.issue(total_buy_sim="1")
+        reopened = Journal(self.root, AGENT)
+        self.assertEqual(reopened.sim_strategy_grant_status(budgeted)["total_buy_sim"], "1")
+        self.assertIsNone(reopened.sim_strategy_grant_status(legacy)["total_sell_shares"])
+        orders = self.orders(legacy, journal=reopened)
+        for index in range(30, 32):
+            orders.call(**(BASE | dict(idempotency_key=f"fixture-strategy-order-{index}")))
+        self.assertEqual(len(self.calls), 2)
+
+    def test_budget_requires_aware_reader_and_all_authorized_limits(self):
+        legacy = r"^grant_[a-f0-9]{32}$"
+        self.assertRegex(self.issue(), legacy)
+        for buy, sell in (("2", None), (None, "1"), ("2", "1")):
+            grant = self.issue(total_buy_sim=buy, total_sell_shares=sell)
+            self.assertNotRegex(grant, legacy)
+            with self.journal.connect() as conn:
+                if buy and sell:
+                    conn.execute("UPDATE sim_strategy_budgets SET total_buy_sim=NULL WHERE grant_id=?", (grant,))
+                else:
+                    conn.execute("DELETE FROM sim_strategy_budgets WHERE grant_id=?", (grant,))
+            with self.assertRaisesRegex(JournalDenied, "inconsistent"):
+                self.journal.sim_strategy_grant_status(grant)

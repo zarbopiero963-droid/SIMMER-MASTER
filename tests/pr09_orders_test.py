@@ -1,6 +1,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from decimal import Decimal
+from decimal import Decimal, localcontext
+from hashlib import sha256
 import json
 from pathlib import Path
 import sys
@@ -11,7 +12,10 @@ import anyio
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
-from simmer_master.execution.batches import batch_plan, batch_preview, batch_wire, reconcile_simulated
+from simmer_master.execution.batches import (batch_plan, batch_preview, batch_wire,
+                                            reconcile_simulated, reconcile_simulated_accounting,
+                                            reconcile_simulated_checkpoints)
+from simmer_master.execution.sim_lifecycle import FillBinding, FillObservation
 from simmer_master.execution.orders import FixtureOrders, Limit
 from simmer_master.rest_reads import ProviderError
 from simmer_master.storage.journal import Journal
@@ -95,6 +99,31 @@ class Orders(unittest.TestCase):
         self.assertEqual(p["state"],"preview")
         self.assertEqual(len(reopened.open()["records"]),1)
 
+    def test_single_and_batch_wire_retain_exact_journal_bytes(self):
+        import hashlib
+
+        buy = "2.123456789012345678"
+        sell = "3.234567890123456789"
+        trades = [dict(TRADES[0], amount=buy), dict(TRADES[1], shares=sell)]
+        for dry_run in (True, False):
+            with self.subTest(dry_run=dry_run):
+                mode = "true" if dry_run else "false"
+                legs = batch_plan(**dict(BATCH, trades=trades, dry_run=dry_run))
+                expected = (
+                    f'{{"venue":"sim","dry_run":{mode},"atomic":false,"trades":['
+                    f'{{"market_id":"market-a","action":"buy","side":"yes","amount":{buy}}},'
+                    f'{{"market_id":"market-b","action":"sell","side":"no","shares":{sell}}}]}}'
+                )
+                self.assertEqual(batch_wire(legs, dry_run=dry_run), expected.encode("ascii"))
+                for (idempotency_key, order), field, qty in zip(legs, ("amount", "shares"), (buy, sell)):
+                    prefix = "sm-preview-" if dry_run else "sm-order-"
+                    key = prefix + hashlib.sha256(idempotency_key.encode("ascii")).hexdigest()
+                    expected_single = (
+                        f'{{"action":"{order.action}","dry_run":{mode},"idempotency_key":"{key}",'
+                        f'"market_id":"{order.market}","side":"{order.side}","venue":"sim","{field}":{qty}}}'
+                    )
+                    self.assertEqual(order.wire(), expected_single.encode("ascii"))
+
     def test_batch_numeric_exact_attribution_and_preview_idempotency(self):
         legs=batch_plan(**BATCH)
         wire=json.loads(batch_wire(legs,dry_run=True),parse_float=Decimal)
@@ -117,6 +146,36 @@ class Orders(unittest.TestCase):
         for rows in ([row,row],[dict(row,receipt=None)],[dict(row,venue="polymarket")]):
             with self.assertRaises(ProviderError):
                 reconcile_simulated(legs,rows)
+
+    def test_batch_reconciliation_has_wire_precision_and_uses_leg_bounds(self):
+        from decimal import Inexact, Rounded, localcontext
+
+        buy = "0.001234567890123456789"
+        sell = "700.123456789012345679"
+        partial = "700.123456789012345678"
+        trades = [dict(TRADES[0], amount=buy), dict(TRADES[1], shares=sell)]
+        legs = batch_plan(**dict(BATCH, trades=trades, dry_run=False))
+        bought = dict(venue="sim", market_id="market-a", side="yes", action="buy",
+                      state="observed_fill", receipt="receipt-buy", spent=buy,
+                      filled_shares="0.003345678901234567891")
+        sold = dict(venue="sim", market_id="market-b", side="no", action="sell",
+                    state="observed_partial", receipt="receipt-sell", filled_shares=partial)
+        with localcontext() as ctx:
+            ctx.prec = 3
+            ctx.traps[Inexact] = ctx.traps[Rounded] = True
+            self.assertEqual(list(reconcile_simulated(legs, [sold, bought]).values()),
+                             ["observed_fill", "observed_partial"])
+            self.assertEqual(reconcile_simulated(legs, [
+                dict(sold, filled_shares=sell, state="observed_fill")
+            ])[legs[1][0]], "observed_fill")
+            for row in (dict(bought, spent="0.001234567890123456790"),
+                        dict(sold, filled_shares="700.123456789012345680"),
+                        dict(sold, filled_shares=sell),
+                        dict(bought, filled_shares="1e-9"), dict(sold, filled_shares="0"),
+                        dict(sold, filled_shares=0.25), dict(sold, filled_shares="1"*101)):
+                with self.subTest(row=row), self.assertRaises(ProviderError) as err:
+                    reconcile_simulated(legs, [row])
+                self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
 
     def test_r08_batch_mixed_partial_rejected_and_missing(self):
         third = dict(market_id="market-c", action="buy", side="no", amount="1")
@@ -149,6 +208,192 @@ class Orders(unittest.TestCase):
             reconcile_simulated(legs, [first, second])
         with self.assertRaises(ProviderError):
             reconcile_simulated(legs, [dict(first, spent="2.01")])
+
+    def _fixture_checkpoints(self, *, consume=True, bind=True):
+        legs = batch_plan(**dict(BATCH, dry_run=False))
+        operations = {}
+        for (key, order), receipt in zip(legs, ("receipt-buy", "receipt-sell")):
+            intent = sha256(order.wire()).hexdigest()
+            op = self.journal.prepare(key, intent, venue="sim")
+            operations[key] = op
+            if consume:
+                self.assertTrue(self.journal.claim_sim_attempt(op, intent))
+                if bind:
+                    digest = sha256(("simmer-sim-trade:" + receipt).encode()).hexdigest()
+                    self.assertTrue(self.journal.bind_sim_acknowledgement(op, intent, digest))
+        return legs, operations
+
+    def _fixture_buy(self, **overrides):
+        return dict({"market_id": "market-a", "action": "buy", "side": "yes", "venue": "sim",
+                     "state": "observed_fill", "receipt": "receipt-buy", "spent": "2",
+                     "filled_shares": "4"}, **overrides)
+
+    def test_fixture_batch_binds_journal_after_restart_without_resolving_attempt(self):
+        legs, operations = self._fixture_checkpoints()
+        reopened = Journal(self.root, "orders-fixture")
+        buy, sell = operations
+        statuses = [reopened.operation_status(op) for op in operations.values()]
+        first = self._fixture_buy()
+        second = dict(market_id="market-b", action="sell", side="no", venue="sim",
+                      state="observed_partial", receipt="receipt-sell", filled_shares="1.25")
+        result = reconcile_simulated_checkpoints(legs, [second, first], journal=reopened,
+                                                operations=operations)
+        self.assertEqual(result, {
+            buy: {"fixture_observation": "observed_fill", "journal_state": "AMBIGUOUS"},
+            sell: {"fixture_observation": "observed_partial", "journal_state": "AMBIGUOUS"},
+        })
+        self.assertEqual([reopened.operation_status(op) for op in operations.values()], statuses)
+        self.assertEqual(reconcile_simulated_checkpoints(
+            legs, [], journal=reopened, operations={}
+        )[buy], {"fixture_observation": "unknown", "journal_state": None})
+        ack = dict(market_id="market-a", action="buy", side="yes", venue="sim", state="ack")
+        self.assertEqual(reconcile_simulated_checkpoints(
+            legs, [ack], journal=reopened, operations=operations
+        )[buy], {"fixture_observation": "unknown", "journal_state": "AMBIGUOUS"})
+
+    def test_fixture_batch_rejects_missing_or_swapped_receipts_and_checkpoints(self):
+        legs, operations = self._fixture_checkpoints()
+        buy, sell = operations
+        variants = [
+            (self._fixture_buy(receipt="unknown"), operations, self.journal),
+            (self._fixture_buy(receipt="receipt-sell"), operations, self.journal),
+            (self._fixture_buy(), {sell: operations[sell]}, self.journal),
+            (self._fixture_buy(), {buy: operations[sell], sell: operations[buy]}, self.journal),
+            (self._fixture_buy(), {buy: operations[buy], sell: operations[buy]}, self.journal),
+            (self._fixture_buy(), operations, Journal(self.root, "other-account")),
+        ]
+        for n, (row, bindings, journal) in enumerate(variants):
+            with self.subTest(case=n), self.assertRaises(ProviderError) as err:
+                reconcile_simulated_checkpoints(legs, [row], journal=journal, operations=bindings)
+            self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
+
+    def test_fixture_batch_requires_both_exact_request_key_and_wire_digest(self):
+        legs = batch_plan(**dict(BATCH, dry_run=False))
+        key, order = legs[0]
+        intent = sha256(order.wire()).hexdigest()
+        receipt = sha256(b"simmer-sim-trade:receipt-buy").hexdigest()
+        for stored_key, stored_intent in (("other-fixture-key", intent), (key, "1"*64)):
+            with tempfile.TemporaryDirectory() as isolated:
+                journal = Journal(isolated, "orders-fixture", create=True)
+                self._assert_fixture_intent_mismatch(journal, legs, key, stored_key, stored_intent, receipt)
+
+    def _assert_fixture_intent_mismatch(self, journal, legs, key, stored_key, stored_intent, receipt):
+        op = journal.prepare(stored_key, stored_intent, venue="sim")
+        self.assertTrue(journal.claim_sim_attempt(op, stored_intent))
+        self.assertTrue(journal.bind_sim_acknowledgement(op, stored_intent, receipt))
+        with self.subTest(stored_key=stored_key), self.assertRaises(ProviderError) as err:
+            reconcile_simulated_checkpoints(legs, [self._fixture_buy()], journal=journal,
+                                            operations={key: op})
+        self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
+
+    def test_fixture_batch_rejection_needs_recorded_verdict_and_cannot_override_it(self):
+        legs, operations = self._fixture_checkpoints()
+        op = next(iter(operations.values()))
+        row = dict(market_id="market-a", action="buy", side="yes", venue="sim", state="rejected")
+        with self.assertRaises(ProviderError):
+            reconcile_simulated_checkpoints(legs, [row], journal=self.journal, operations=operations)
+        self.journal.reconcile(op, verdict="REJECTED", observation_hash="3"*64)
+        result = reconcile_simulated_checkpoints(legs, [row], journal=self.journal, operations=operations)
+        self.assertEqual(next(iter(result.values())),
+                         {"fixture_observation": "rejected", "journal_state": "REJECTED"})
+        with self.assertRaises(ProviderError):
+            reconcile_simulated_checkpoints(legs, [self._fixture_buy()], journal=self.journal,
+                                            operations=operations)
+
+    def test_fixture_batch_binds_receipt_after_consumption_and_refuses_conflicted_receipts(self):
+        legs, operations = self._fixture_checkpoints(consume=False)
+        key, order = legs[0]
+        op = operations[key]
+        intent = sha256(order.wire()).hexdigest()
+        receipt = sha256(b"simmer-sim-trade:receipt-buy").hexdigest()
+        for phase in ("prepared", "consumed", "conflicted"):
+            if phase == "consumed":
+                self.assertTrue(self.journal.claim_sim_attempt(op, intent))
+            if phase == "conflicted":
+                self.assertTrue(self.journal.bind_sim_acknowledgement(op, intent, receipt))
+                self.assertFalse(self.journal.bind_sim_acknowledgement(op, intent, "5"*64))
+            with self.subTest(phase=phase), self.assertRaises(ProviderError):
+                reconcile_simulated_checkpoints(legs, [self._fixture_buy()], journal=self.journal,
+                                                operations=operations)
+
+    def _fixture_accounting_inputs(self):
+        legs, operations = self._fixture_checkpoints()
+        bought = self._fixture_buy()
+        sold = dict(market_id="market-b", action="sell", side="no", venue="sim",
+                    state="observed_partial", receipt="receipt-sell", filled_shares="1.25")
+        ledger = {}
+        for (key, order), receipt, shares, gross, fee, pos0, pos1, cash0, cash1 in (
+            (legs[0], "receipt-buy", "4", "1.875", "0.125", "0", "4", "10", "8"),
+            (legs[1], "receipt-sell", "1.25", "0.7", "0.1", "3.25", "2", "8", "8.6"),
+        ):
+            binding = FillBinding(self.journal.scope, operations[key],
+                                  sha256(order.wire()).hexdigest(), receipt)
+            ledger[key] = FillObservation(binding, "sim", order.market, order.side, order.action,
+                                          shares, gross, fee, pos0, pos1, cash0, cash1, "1"*64,
+                                          "filled" if order.action == "buy" else "partial", 1)
+        return legs, operations, [sold, bought], ledger
+
+    def test_fixture_batch_accounting_reuses_exact_lifecycle_for_buy_and_partial_sell(self):
+        legs, operations, rows, ledger = self._fixture_accounting_inputs()
+        reopened = Journal(self.root, "orders-fixture")
+        with localcontext() as ctx:
+            ctx.prec = 1
+            ctx.Emax, ctx.Emin = 1, -1
+            result = reconcile_simulated_accounting(legs, rows, journal=reopened,
+                                                    operations=operations, ledger=ledger)
+        buy, sell = result.values()
+        self.assertEqual((buy["fixture_accounting"].cash_delta_sim, buy["fixture_accounting"].fee_sim,
+                          buy["fixture_accounting"].complete_request), ("-2", "0.125", True))
+        self.assertEqual((sell["fixture_accounting"].cash_delta_sim, sell["fixture_accounting"].fee_sim,
+                          sell["fixture_accounting"].position_after,
+                          sell["fixture_accounting"].complete_request), ("0.6", "0.1", "2", False))
+        self.assertEqual({x["journal_state"] for x in result.values()}, {"AMBIGUOUS"})
+        self.assertEqual([reopened.operation_status(o)["status"] for o in operations.values()],
+                         ["AMBIGUOUS", "AMBIGUOUS"])
+
+    def test_fixture_batch_accounting_refuses_mismatches_and_unknown_ledger_entries(self):
+        legs, operations, rows, ledger = self._fixture_accounting_inputs()
+        buy, sell = (key for key, _ in legs)
+        base = ledger[buy]
+        for n, corrupt in enumerate((
+            replace(base, binding=replace(base.binding, operation_id=operations[sell])),
+            replace(base, binding=replace(base.binding, scope="other-tenant")),
+            replace(base, fee_sim=None),
+            replace(base, ledger_occurrences=2),
+            replace(base, balance_after="8.01"),
+            replace(base, shares="3", position_after="3"),  # Internally consistent but different fill.
+            replace(base, execution_status="partial"),
+        )):
+            with self.subTest(case=n), self.assertRaises(ProviderError) as err:
+                reconcile_simulated_accounting(legs, rows, journal=self.journal,
+                                                operations=operations, ledger={buy: corrupt})
+            self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
+        with self.assertRaises(ProviderError):
+            reconcile_simulated_accounting(legs, rows[1:], journal=self.journal,
+                                            operations=operations, ledger=ledger)
+        with self.assertRaises(ProviderError):
+            reconcile_simulated_accounting(legs, rows, journal=self.journal,
+                                            operations=operations, ledger={"wrong-leg": base})
+        result = reconcile_simulated_accounting(legs, rows[1:], journal=self.journal,
+                                                operations=operations, ledger={buy: base})
+        self.assertIsNone(result[sell]["fixture_accounting"])
+        self.assertEqual(result[sell]["fixture_observation"], "unknown")
+
+    def test_fixture_batch_partial_buy_net_cash_matches_receipt_and_excludes_overbudget(self):
+        legs, operations, rows, ledger = self._fixture_accounting_inputs()
+        key = legs[0][0]
+        row = dict(rows[1], spent="1.75", state="observed_partial")
+        observation = replace(ledger[key], gross_sim="1.625", balance_after="8.25",
+                              execution_status="partial")
+        result = reconcile_simulated_accounting(legs, [row], journal=self.journal,
+                                                operations=operations, ledger={key: observation})
+        self.assertEqual(result[key]["fixture_accounting"].cash_delta_sim, "-1.75")
+        for bad in (replace(observation, fee_sim="0.5", balance_after="7.875"),
+                    replace(observation, fee_sim="0.25", balance_after="8.125")):
+            with self.subTest(fee=bad.fee_sim), self.assertRaises(ProviderError) as err:
+                reconcile_simulated_accounting(legs, [row], journal=self.journal,
+                                                operations=operations, ledger={key: bad})
+            self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
 
     def test_r08_cancel_remainder_preserves_partial_fill_and_replay(self):
         order = self.book.submit(KEY, BASE, available="1", quote="0.5")

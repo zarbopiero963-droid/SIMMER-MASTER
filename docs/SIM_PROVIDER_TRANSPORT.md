@@ -1,6 +1,6 @@
 # Trasporto ordini SIM del provider: qualifica e attivazione
 
-Questo percorso riguarda il saldo virtuale nativo di Simmer, non una simulazione locale né un ordine LIVE. Il trasporto di fixture rimane separato. Gli entrypoint pubblicati non attivano il trasporto di scrittura del provider. Non si può abilitarlo con una variabile d'ambiente, una chiave generica, un valore `real_trading_enabled` o un risultato `dry_run`.
+Questo percorso riguarda il saldo virtuale nativo di Simmer, non una simulazione locale né un ordine LIVE. Il trasporto di fixture rimane separato. L'avvio standard non abilita la scrittura. Il profilo proprietario STDIO opt-in ha un percorso provider condizionale; il listener HTTP non lo espone. Vedi la [direttiva nativa](SIM_NATIVE_ARCHITECTURE.md). Non si può abilitarlo con una variabile d'ambiente, una chiave generica, un valore `real_trading_enabled` o un risultato `dry_run`.
 
 ## Contratto di invio
 

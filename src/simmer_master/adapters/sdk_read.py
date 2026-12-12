@@ -294,7 +294,7 @@ class GuardedSdkBriefing:
 
 
 def _route_plan(path, query):
-    """Match only query shapes preserved exactly by the pinned SDK."""
+    """Map supported operations without surrendering the caller's wire query."""
     import re
     from decimal import Decimal
     if not query:
@@ -304,6 +304,27 @@ def _route_plan(path, query):
         match = re.fullmatch(r"/api/sdk/markets/([A-Za-z0-9_-]{1,128})", path)
         if match and match[1] not in {"check", "opportunities", "importable", "import", "order", "orders", "trade"}:
             return "get_market_by_id", {"market_id": match[1]}
+    if path == "/api/sdk/markets" and {"status", "limit", "venue", "offset"} <= query.keys() <= {
+        "status", "limit", "venue", "offset", "q", "tags", "sort", "tradeable_only",
+    } and query["venue"] == "sim" and query.get("tradeable_only") in (None, "false"):
+        kwargs = {key: value for key, value in query.items() if key not in {"offset", "tradeable_only"}}
+        kwargs["limit"] = int(kwargs["limit"])
+        if "tradeable_only" in query:
+            kwargs["tradeable_only"] = False
+        return "get_markets", kwargs
+    history = re.fullmatch(r"/api/sdk/markets/([A-Za-z0-9_-]{1,128})/history", path)
+    if history and query.keys() <= {"hours", "interval"}:
+        return "get_price_history", {"market_id": history[1]}
+    if path == "/api/sdk/positions" and query == {"venue": "sim", "status": "active"}:
+        return "get_positions", {"venue": "sim"}
+    if path == "/api/sdk/trades" and {"venue", "agent_id", "limit", "offset"} <= query.keys() <= {
+        "venue", "agent_id", "limit", "offset", "market_id", "since", "until",
+    } and query["venue"] == "sim" and ("since" in query) == ("until" in query):
+        # The SDK has no agent_id parameter. The already validated REST
+        # transport retains the exact pinned agent filter on the actual wire.
+        kwargs = {key: value for key, value in query.items() if key != "agent_id"}
+        kwargs.update(limit=int(kwargs["limit"]), offset=int(kwargs["offset"]))
+        return "get_trades", kwargs
     if path == "/api/sdk/portfolio" and query == {"venue": "sim"}:
         return "get_portfolio", {"venue": "sim"}
     if path == "/api/sdk/alerts" and query.keys() == {"include_triggered"} and query["include_triggered"] in ("true", "false"):
@@ -347,6 +368,23 @@ class GuardedSdkRouteReads:
             # not a fallback after SDK rejection or failure.
             return send()
         method_name, kwargs = plan
+        # The pinned SDK owns the history method/path, but cannot express
+        # hours/interval. The already-authorized sender keeps those exact REST
+        # filters; the SDK itself must emit no query for this operation.
+        if method_name == "get_price_history":
+            sdk_query = {}
+        elif method_name == "get_markets":
+            # Pagination is REST-only in this SDK. Preserve the authorized
+            # offset on the actual wire, not on the native SDK invocation.
+            sdk_query = {key: value for key, value in query.items() if key != "offset"}
+        elif method_name == "get_positions":
+            # The SDK takes venue but has no status argument; preserve that
+            # filter on the pre-authorized REST request.
+            sdk_query = {"venue": "sim"}
+        elif method_name == "get_trades":
+            sdk_query = {key: value for key, value in query.items() if key != "agent_id"}
+        else:
+            sdk_query = query
         attempted = False
         observed = None
 
@@ -365,7 +403,7 @@ class GuardedSdkRouteReads:
                     values[key] = str(value)
                 else:
                     raise SDKGuardError("Pinned SDK emitted an unsupported parameter.")
-            if values != query:
+            if values != sdk_query:
                 raise SDKGuardError("Pinned SDK changed the authorized query.")
             attempted = True
             response = send()
@@ -373,9 +411,41 @@ class GuardedSdkRouteReads:
                 raise _status_error(response)
             decoded = _json_object(response)
             observed = response
+            if method_name == "get_markets" and type(decoded.get("markets")) is not list:
+                # The original response still reaches catalogue validation, so
+                # malformed lists retain the application's existing error code.
+                return {**decoded, "markets": []}
+            if method_name == "get_trades" and type(decoded.get("trades")) is not list:
+                # The SDK iterates this value. Preserve malformed originals
+                # for the existing portfolio projection to reject consistently.
+                return {"trades": []}
+            if method_name == "get_positions":
+                # SDK position hydration also maintains a real-venue holder
+                # cache. Provide only SIM identifiers to the sessionless
+                # receiver, not provider fields related to signing or wallets.
+                # The actual portfolio projection uses the unmodified response.
+                rows = decoded.get("positions")
+                return {"positions": [
+                    {"market_id": row["market_id"], "venue": "sim"}
+                    for row in rows
+                    if type(row) is dict and row.get("venue") == "sim"
+                    and type(row.get("market_id")) is str
+                ] if type(rows) is list else []}
             return decoded
 
         receiver = SimpleNamespace(_request=request, _parse_market=self._upstream._parse_market)
+        if method_name == "get_markets":
+            # Hydrating real-venue SDK signing metadata is not part of this
+            # SIM catalogue read. Keep raw rows for the existing projection.
+            receiver._parse_market = lambda row: row
+            receiver._list_response = self._upstream._list_response
+        elif method_name == "get_positions":
+            from types import MethodType
+            # SDK live=True selects API reads rather than its in-memory
+            # portfolio. There is no session, key, signer or write method here.
+            receiver.live = True
+            receiver._get_api_positions = MethodType(self._upstream._get_api_positions, receiver)
+            receiver._list_response = self._upstream._list_response
         try:
             getattr(self._upstream, method_name)(receiver, **kwargs)
         except (KeyError, TypeError, ArithmeticError, AttributeError):

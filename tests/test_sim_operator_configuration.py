@@ -78,12 +78,17 @@ class SimOperatorConfiguration(unittest.TestCase):
         identity = Mock()
         journal = Mock()
         service = self.make_order(CONFIG, post=ProviderSimPost(), journal=journal, identity=identity)
+        seen = []
+        def paused(req):
+            seen.append((req.method, str(req.url)))
+            return httpx.Response(200, stream=httpx.ByteStream(b'{"trading_paused":true}'),
+                                  headers={"Content-Type": "application/json"})
         with patch("httpx.AsyncHTTPTransport") as transport, patch(
-                "simmer_master.execution.sim_order._read_sim_write_settings",
-                return_value=({"trading_paused": True}, {})):
+                "httpx.HTTPTransport", return_value=httpx.MockTransport(paused)):
             with self.assertRaises(ProviderError) as err:
                 service.call(**REQUEST)
         self.assertEqual(err.exception.code, "BLOCKED_AUTHORIZATION")
         transport.assert_not_called()
+        self.assertEqual(seen, [("GET", "https://api.simmer.markets/api/sdk/user/settings")])
         identity.assert_not_called()
         self.assertEqual(journal.mock_calls, [])

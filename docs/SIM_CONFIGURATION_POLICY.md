@@ -59,7 +59,7 @@ Il controllo locale di qualifica rifiuta prima del journal e della rete con fase
 
 Il flag STDIO `--sim-provider-intent-file` richiede un file regolare privato dell'operatore, un journal già inizializzato sullo stesso agente, una directory evidenze privata e il profilo portfolio esplicitamente abilitato. Il file contiene `schema_version: "1"`, `agent_id`, il `profile` SIM già descritto e un singolo `intent` esatto, con quantità decimale espressa come stringa e chiave di idempotenza. Non contiene credenziali. Il bearer e il pin provengono dal profilo esistente. Un permesso SELL può collegare anche la chiusura: quantità, mercato, esito e chiave devono corrispondere comunque all'intento. Non vale per HTTP e non ammette fixture ordini nello stesso processo.
 
-Prima di registrare o inviare, il codice legge solo le impostazioni e l'identità ufficiali, senza redirect. Pausa attiva, LIVE non esplicitamente disabilitato, identità diversa o metadati wallet incompleti non abilitano l'invio. Questo è un controllo conservativo del profilo corrente, non richiede una nuova chiave, non modifica impostazioni e non sostituisce le verifiche di Simmer alla ricezione. Il POST ammesso dalla policy conserva solo `venue="sim"`, senza fallback o ritentativi automatici. Finché il provider non rende il profilo idoneo, il DEMO resta bloccato; test offline e preflight GET non certificano la scrittura o il suo esito contabile.
+Prima di registrare o inviare, il codice legge solo le impostazioni e l'identità ufficiali, senza redirect. Pausa attiva, stato della pausa sconosciuto o discordante, flag SDK LIVE non esplicitamente disabilitato o identità diversa bloccano l'invio. I metadati wallet non sono richiesti; il flag per-agente deve essere booleano, ma il suo valore non seleziona la venue. Questo è un controllo conservativo del profilo corrente, non richiede una nuova chiave, non modifica impostazioni e non sostituisce le verifiche di Simmer alla ricezione. Il POST ammesso dalla policy conserva solo `venue="sim"`, senza fallback o ritentativi automatici. Finché il provider non rende il profilo idoneo, il DEMO resta bloccato; test offline e preflight GET non certificano la scrittura o il suo esito contabile.
 
 ## Criterio di rilascio: DEMO SIM autentico
 
@@ -68,3 +68,47 @@ Il rilascio finale richiede un ciclo BUY/SELL realmente eseguito dal nostro MCP 
 - Coprire YES e NO, più posizioni, più categorie scelte dal catalogo, importi virtuali differenti anche decimali, chiusure parziali e totali. Collezionare prove separate per dutching e uscite di rischio, dove ufficialmente supportati o effettivamente implementati e qualificati dal motore.
 - Per ogni caso conservare saldo iniziale e finale, importo e quantità eseguiti, venue e mercato, ordine/operazione, posizioni, commissioni e P&L riconciliati e riscontro nel registro del provider. Conservare i dettagli sensibili in privato e pubblicare nella #87 e nella #88 solamente ricevute redatte, SHA esatto, CI ed esito della revisione.
 - La pausa dell'account non si modifica senza autorizzazione distinta. Se il percorso non è ammissibile, il requisito rimane aperto: documentare il blocco, proseguire le attività indipendenti e non attribuire al provider un rifiuto che non ha restituito. Una GET riuscita non è un ordine.
+
+### Fonte del controllo della pausa account
+
+Prima di una scrittura SIM, il trasporto legge in sola lettura `GET /api/sdk/user/settings`, la fonte documentata della pausa globale. La pausa deve essere esplicitamente `false` lì. `GET /api/sdk/settings` resta necessario per il flag LIVE SDK, ma non deve duplicare il campo della pausa; un eventuale valore in conflitto blocca l'invio. Un blocco in questa fase è locale: non equivale a un rifiuto del provider di un ordine SIM. Il trasporto non cambia impostazioni, non avvia il client SDK e non può effettuare fallback verso LIVE.
+
+### Flag LIVE e metadati wallet
+
+La [venue SIM](https://docs.simmer.markets/venues) non richiede un wallet reale. Il trasporto controlla separatamente `sdk_real_trading_enabled` ([impostazioni SDK](https://docs.simmer.markets/api-reference/get-settings)) e `real_trading_enabled` ([identità agente](https://docs.simmer.markets/api-reference/get-agent-me)): il profilo locale richiede il primo a `false`. Il secondo deve essere booleano. Entrambi i valori sono compatibili con il percorso REST a venue fissa SIM. La guida delle venue cita il flag agente per Kalshi e indica come requisito SIM la chiave API. Non è documentata una precedenza tra i due flag per il SIM. Il preflight SIM usa i flag e l'identità. I metadati wallet, incluso Hyperliquid che ha un catalogo in sola lettura, sono estranei all'autorizzazione SIM. Nel client SDK 0.27.3 il percorso di verifica e firma del wallet è condizionato alla venue reale.
+
+### Precisione del REST SIM
+
+Il client SDK 0.27.3 arrotonda BUY a due decimali e SELL a cinque. Lo [schema OpenAPI](https://docs.simmer.markets/openapi.json) dei campi REST `amount` e `shares` dichiara numeri JSON senza imporre quella scala. Il gateway trasmette il decimale esatto e conserva il limite tecnico di 100 caratteri per quantità in notazione fissa. Il collaudo con trasporto controllato verifica la serializzazione. La scala ammessa in produzione resta da misurare con prove autorizzate.
+
+
+### Grant persistente per una strategia STDIO
+
+L’operatore configura il grant nel journal privato già associato all’agente,
+tramite `Journal.issue_sim_strategy_grant()`. Il grant identifica una strategia,
+un mercato, un esito, l’intervallo UTC (inizio incluso e fine esclusa, in
+secondi Unix) e ciascuna azione permessa. `max_buy_sim` limita il budget
+virtuale del singolo BUY e `max_sell_shares` le quote del singolo SELL. Usare
+`None` per l’azione da disabilitare. Emettere grant distinti per altri mercati
+o esiti. L’operatore può verificare il grant con `sim_strategy_grant_status()`
+e la registrazione di un tentativo con `sim_strategy_claim()`.
+
+Avviare lo stesso gateway proprietario con
+`--sim-provider-strategy-grant GRANT_ID --journal-dir PATH --journal-scope AGENT`,
+insieme alle opzioni esistenti per evidenze, SHA e portafoglio. Questa opzione è
+alternativa al file per un intento singolo. Ogni richiesta deve includere venue
+`sim`, quantità e un idempotency key distinto. La strategia e il grant provengono
+dalla configurazione di avvio, mentre mercato, esito, direzione e quantità del
+tool devono rientrare nel perimetro del grant. L’adattatore Python fidato può
+usare `SimOrders.for_strategy()` con lo stesso journal e lo stesso grant.
+
+`Journal.revoke_sim_strategy_grant()` revoca i tentativi futuri anche se il
+gateway è già avviato. La revoca e il consumo del tentativo sono serializzati
+nello stesso archivio. Un tentativo già consumato può avere esito ambiguo e
+richiede riconciliazione in sola lettura. Il permesso non riapre un tentativo
+consumato dopo un riavvio.
+
+Il grant è circoscritto alla singola operazione. Un budget aggregato, uno
+scheduler sul provider e una politica per dutching o trigger di rischio
+richiedono integrazione separata. Il preflight continua a richiedere identità,
+pausa disattivata, SDK LIVE disattivato e flag agente booleano.
