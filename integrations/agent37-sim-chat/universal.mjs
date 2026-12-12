@@ -9,7 +9,7 @@ import { reference } from './native-reference.mjs';
 import { ReadFailure } from './read-resilience.mjs';
 import { eventLookup, marketLookup, searchFixtures } from './polymarket-reference.mjs';
 import { freeDailyLimit, prepareImport } from './import-plan.mjs';
-import { nativePreflight } from './native-preflight.mjs';
+import { nativeMarketContext, nativePreflight } from './native-preflight.mjs';
 import {streamRead,streamWatch} from './public-stream.mjs';
 import {readContinuity} from './stream-supervisor.mjs';
 
@@ -37,6 +37,8 @@ const stream=op=>async args=>{
  catch(e){throw new ReadFailure(e.message==='INVALID_ARGUMENTS'?'INVALID_ARGUMENTS':'STREAM_NOT_READY');}
 };
 const handlers = new Map([
+ ['mcp:simmer_get_market_context',binding(args=>nativeMarketContext(args),'READ',{...obj({market_id:text}),required:['market_id']},
+  ['kind','requested_venue','market','sim_position','estimate_scope','sim_estimates','executable_quote','execution_authorized'])],
  ['local:polymarket_stream_status',binding(stream('status'),'LOCAL_PUBLIC_CACHE',obj({}),['source','scope','cache_stale','watchlist','channels','history_entries'])],
  ['local:polymarket_stream_snapshot',binding(stream('snapshot'),'LOCAL_PUBLIC_CACHE',obj({token_id:text,game_id:text,depth:{...limit,maximum:100}}),['source','scope','cache_stale','found','fresh','book','game'])],
  ['local:polymarket_stream_history',binding(stream('history'),'LOCAL_PUBLIC_CACHE',obj({token_id:text,game_id:text,limit:{...limit,maximum:100}}),['source','scope','cache_stale','rows','may_have_gaps'])],

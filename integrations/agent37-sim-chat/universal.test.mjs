@@ -347,3 +347,17 @@ test('bridge exposes only local public streaming bindings and does not infer a 2
  }
  await assert.rejects(call({mode:'SIM',id:'local:polymarket_stream_watch',args:{tokens:[],game_ids:[],endpoint:'ws://other'}},never),{code:'INVALID_ARGUMENTS'});
 });
+
+test('native market context verifies UUID and does not mislabel Polymarket estimates or real positions as SIM',async()=>{
+ const {nativeMarketContext}=await import('./native-preflight.mjs');
+ const market_id='11111111-1111-1111-1111-111111111111';
+ const fixture={market:{id:market_id,status:'active',current_probability:.6},position:{has_position:true},positions:{sim:null,polymarket:{shares:10}},
+  slippage:{venue:'polymarket',estimates:[{shares:999}]}};
+ const reply=x=>({content:[{type:'text',text:JSON.stringify(x)}]});
+ const result=await nativeMarketContext({market_id},async id=>{assert.equal(id,market_id);return reply(fixture);});
+ assert.equal(result.estimate_scope,'NON_SIM_ESTIMATES_WITHHELD');assert.equal(result.sim_estimates,null);
+ assert.equal(result.sim_position,null);assert.equal(result.executable_quote,false);
+ await assert.rejects(nativeMarketContext({market_id},async()=>reply({market:{id:'wrong'}})),{code:'READ_INVALID_RESPONSE'});
+ await assert.rejects(nativeMarketContext({market_id,venue:'polymarket'},never),{code:'INVALID_ARGUMENTS'});
+ await assert.rejects(call({mode:'LIVE',id:'mcp:simmer_get_market_context',args:{market_id}},never),{code:'LIVE_DISABLED'});
+});

@@ -118,3 +118,5 @@ The user-owned background service must start with an exclusive `flock` on its pr
 ```sh
 node "$HOME/.simmer-chat-readonly/universal.mjs" call '{"mode":"SIM","id":"local:polymarket_stream_status"}'
 ```
+
+The native MCP `simmer_get_market_context` binding requests `venue=sim` for exactly one Simmer UUID and returns only the named SIM position view plus selected market metadata. The provider can still label slippage estimates as Polymarket; the bridge does not expose those as SIM estimates. Catalog probability is reference data and is not an executable quote, stake approval, or evidence that the account may trade.
