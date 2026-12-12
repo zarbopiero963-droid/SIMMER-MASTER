@@ -80,3 +80,11 @@ node "$HOME/.simmer-chat-readonly/universal.mjs" call '{"mode":"SIM","id":"rest:
 ```
 
 [Simmer's guide](https://docs.simmer.markets/venues#discovering-polymarket-markets) documents an authenticated import from the Polymarket market URL, with 10/day on Free, distinct from the free registry check. Import is a write and not exposed here. Neither a public listing nor an imported mirror automatically establishes current SIM eligibility, pause semantics or an executable quote. No use of x402.
+
+### Match one Polymarket market to the Simmer registry
+
+Use `local:polymarket_market` with exactly one of `slug` (market slug, not event slug) and `gamma_market_id` (numeric string). The bridge calls [Gamma's market-by-ID](https://docs.polymarket.com/api-reference/markets/get-market-by-id) or [market-by-slug](https://docs.polymarket.com/api-reference/markets/get-market-by-slug) without a key, validates the requested identity, and passes its condition ID to the existing Simmer read. Registry status is `PRESENT`, `ABSENT` or `UNVERIFIED`; a failed Simmer check still returns the public market but never reports absence. The result does not qualify SIM execution, quotes, or importability.
+
+```sh
+node "$HOME/.simmer-chat-readonly/universal.mjs" call '{"mode":"SIM","id":"local:polymarket_market","args":{"gamma_market_id":"7584715"}}'
+```

@@ -202,3 +202,32 @@ test('public event lookup validates identity and never forwards Simmer credentia
  await assert.rejects(eventLookup({slug:'wrong-slug'},async()=>Response.json(fixture)),{code:'READ_INVALID_RESPONSE'});
  await assert.rejects(eventLookup({slug:'https://other.invalid'},never),/Invalid event lookup/);
 });
+
+test('direct market lookup binds Gamma identity to the Simmer check and preserves absence',async()=>{
+ const {marketLookup}=await import('./polymarket-reference.mjs');
+ const condition='0x'+'b'.repeat(64), fixture={id:'45',slug:'a-fixture-home',conditionId:condition};
+ for(const [args,pathname] of [[{slug:fixture.slug},'/markets/slug/'+fixture.slug],[{gamma_market_id:'45'},'/markets/45']]){
+  let checks=0;
+  const got=await marketLookup(args,async selector=>{
+   checks++;assert.deepEqual(selector,{condition_id:condition});
+   return {exists:false,market_id:null};
+  },async(u,o)=>{
+   assert.equal(u.origin,'https://gamma-api.polymarket.com');assert.equal(u.pathname,pathname);
+   assert.equal(o.method,'GET');assert.equal(o.redirect,'error');assert.equal(new Headers(o.headers).has('Authorization'),false);
+   return Response.json(fixture);
+  });
+  assert.equal(checks,1);assert.equal(got.registry.status,'ABSENT');assert.equal(got.registry.exists,false);
+  assert.equal(got.sim_tradeable,null);assert.equal(got.import_performed,false);
+ }
+});
+test('direct lookup keeps registry failures separate and rejects a Gamma identity mismatch',async()=>{
+ const {marketLookup}=await import('./polymarket-reference.mjs');
+ const {ReadFailure}=await import('./read-resilience.mjs');
+ const fixture={id:'45',slug:'a-fixture-home',conditionId:'0x'+'a'.repeat(64)};
+ const fixtureFetch=async()=>Response.json(fixture);
+ const got=await marketLookup({gamma_market_id:'45'},async()=>{throw new ReadFailure('READ_ACCESS_DENIED',403);},fixtureFetch);
+ assert.deepEqual(got.registry,{status:'UNVERIFIED',exists:null,simmer_market_id:null,error:'READ_ACCESS_DENIED',http_status:403});
+ await assert.rejects(marketLookup({gamma_market_id:'46'},never,fixtureFetch),{code:'READ_INVALID_RESPONSE'});
+ await assert.rejects(marketLookup({slug:'../x'},never,never),{code:'INVALID_ARGUMENTS'});
+ await assert.rejects(call({mode:'LIVE',id:'local:polymarket_market',args:{gamma_market_id:'45'}},never),{code:'LIVE_DISABLED'});
+});
