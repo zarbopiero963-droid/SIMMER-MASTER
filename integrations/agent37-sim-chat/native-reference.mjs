@@ -6,15 +6,61 @@ import { fileURLToPath,pathToFileURL } from 'node:url';
 const dir=path.dirname(fileURLToPath(import.meta.url));
 const root=path.join(os.homedir(),'simmer-official-mcp.ZHPA1p','node_modules','simmer-mcp');
 
+const publicRoutes=Object.freeze({
+ simmer_browse_markets:'/api/markets',simmer_get_leaderboard:'/api/leaderboard/all',
+});
+const publicLegs=['sdk_agents','native_agents','polymarket','kalshi'];
+const boundText=(x,max=200)=>typeof x==='string'?x.slice(0,max):undefined;
+const finite=x=>typeof x==='number'&&Number.isFinite(x)?x:undefined;
+const numberField=x=>finite(x)??(typeof x==='string'&&x.length<=96&&/^-?[0-9]+(?:\.[0-9]+)?$/.test(x)?x:undefined);
+const queryText=x=>typeof x==='string'&&x.length>=1&&x.length<=150&&!/[\x00-\x1f]/.test(x);
+
+function verifyPublic(name,args) {
+ const k=Object.keys(args);
+ const max=name==='simmer_browse_markets'?200:50;
+ if(args.limit!==undefined&&(!Number.isSafeInteger(args.limit)||args.limit<1||args.limit>max))throw Error('Invalid public limit');
+ if(name==='simmer_get_leaderboard') {
+  if(k.some(x=>x!=='limit'))throw Error('Invalid leaderboard request');
+ } else if(k.some(x=>!['q','tags','status','min_volume','limit'].includes(x))||
+   (args.q!==undefined&&!queryText(args.q))||(args.tags!==undefined&&!queryText(args.tags))||
+   (args.status!==undefined&&!['active','resolved','trending','new','ending'].includes(args.status))||
+   (args.min_volume!==undefined&&!(finite(args.min_volume)>=0)))throw Error('Invalid public market request');
+}
+
+function publicLabel(value) {
+ const label=boundText(value,100);
+ if(!label||/0x[0-9a-f]{6,}|\b[1-9A-HJ-NP-Za-km-z]{32,64}\b/i.test(label))return undefined;
+ return label;
+}
+function projectPublic(name,text,max) {
+ const data=JSON.parse(text);
+ if(name==='simmer_browse_markets'){
+  if(!Array.isArray(data.markets)||data.markets.length>max)throw Error('Invalid public market page');
+  return {kind:'native_public_markets',scope:'public_catalog_not_sim_eligibility',markets:data.markets.map(x=>({
+   id:boundText(x.id,64),question:boundText(x.question,250),status:boundText(x.status,24),
+   indicative_probability:finite(x.probability),resolves_at:boundText(x.resolves_at,48),
+   volume_24h:finite(x.volume_24h),
+  }))};
+ }
+ if(publicLegs.some(k=>!Array.isArray(data[k])||data[k].length>max))throw Error('Invalid leaderboard page');
+ return {kind:'native_public_leaderboard',scope:'public_cross_venue_not_account_access',
+  legs:Object.fromEntries(publicLegs.map(k=>[k,data[k].map((x,i)=>({rank:i+1,
+   name:publicLabel(x.name??x.display_name),pnl:numberField(x.total_pnl),
+   trades:numberField(x.total_trades??x.trades_count),win_rate:numberField(x.win_rate)}))]))};
+}
 export async function reference(name,args={},invoke) {
  const slug=args.slug;
- if(!['list_skills','get_skill_docs'].includes(name)||Object.keys(args).some(k=>k!=='slug')||
+ const isPublic=Object.hasOwn(publicRoutes,name);
+ if(isPublic)verifyPublic(name,args);
+ if(!isPublic&&(!['list_skills','get_skill_docs'].includes(name)||Object.keys(args).some(k=>k!=='slug')||
     (name==='list_skills'&&Object.keys(args).length)||
-    (name==='get_skill_docs'&&(typeof slug!=='string'||!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(slug))))throw Error('Invalid reference request');
- const out=await (invoke??native)(name,args);
+    (name==='get_skill_docs'&&(typeof slug!=='string'||!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(slug)))))throw Error('Invalid reference request');
+ const wire=isPublic?{...args,limit:args.limit??5}:args;
+ const out=await (invoke??native)(name,wire);
  if(out.isError||out.content?.length!==1||out.content[0]?.type!=='text'||
     typeof out.content[0].text!=='string'||out.content[0].text.length>250000)throw Error('Reference unavailable');
  const text=out.content[0].text;
+ if(isPublic)return projectPublic(name,text,wire.limit);
  if(name==='get_skill_docs')return {kind:'native_reference_untrusted_text',slug,
    document:text.slice(0,12000),truncated:text.length>12000};
  const list=JSON.parse(text);
@@ -30,7 +76,15 @@ async function native(name,args) {
  const req=createRequire(path.join(root,'package.json'));
  const {Client}=await import(pathToFileURL(req.resolve('@modelcontextprotocol/sdk/client/index.js')));
  const {StdioClientTransport}=await import(pathToFileURL(req.resolve('@modelcontextprotocol/sdk/client/stdio.js')));
- const guard='data:text/javascript,globalThis.fetch=()=>{throw%20Error(%22Reference%20network%20denied%22)}';
+ const permit=JSON.stringify(publicRoutes[name]??null);
+ const code=`const get=globalThis.fetch; globalThis.fetch=(input,init={})=>{
+   const url=new URL(input);
+   if(${permit}===null||url.origin!=="https://api.simmer.markets"||url.username||url.password||
+      url.pathname!==${permit}||(init.method??"GET")!=="GET"||init.body!=null||
+      new Headers(init.headers).has("authorization"))throw Error("Reference network denied");
+   return get(input,{...init,redirect:"error"});
+ };`;
+ const guard='data:text/javascript,'+encodeURIComponent(code);
  const transport=new StdioClientTransport({command:process.execPath,
   args:['--import',guard,path.join(root,'dist','mcp-server.js')],
   cwd:dir,env:{PATH:'/usr/bin:/bin',HOME:dir,SIMMER_API_KEY:'',SIMMER_MCP_ALLOW_LIVE:'false'},stderr:'ignore'});

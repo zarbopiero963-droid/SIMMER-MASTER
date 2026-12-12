@@ -69,3 +69,28 @@ test('server-schema-only administrative and payment paths are not permission gra
     await assert.rejects(call({mode:'SIM',id},never),{code:'OPERATION_NOT_EXPOSED'});
   }
 });
+
+test('native public projection is separate from SIM eligibility and strips wallet data',async()=>{
+ const {reference}=await import('./native-reference.mjs');
+ const out=await reference('simmer_get_leaderboard',{limit:1},async(n,wire)=>{
+  assert.equal(n,'simmer_get_leaderboard');assert.deepEqual(wire,{limit:1});
+  const row={name:'Public',total_pnl:'1.20',wallet_address:'not-released',id:'not-released'};
+  return {content:[{type:'text',text:JSON.stringify({sdk_agents:[row],native_agents:[],polymarket:[{name:'Wallet 0x1111111111111111111111111111111111111111'}],kalshi:[]})}]};
+ });
+ assert.equal(out.scope,'public_cross_venue_not_account_access');
+ assert.equal(out.legs.polymarket[0].name,undefined);
+ assert.deepEqual(out.legs.sdk_agents,[{rank:1,name:'Public',pnl:'1.20',trades:undefined,win_rate:undefined}]);
+ await assert.rejects(call({mode:'SIM',id:'mcp:simmer_browse_markets',args:{venue:'polymarket'}},never),
+   {code:'INVALID_ARGUMENTS'});
+ await assert.rejects(reference('simmer_browse_markets',{limit:201},never),/Invalid public limit/);
+});
+test('account-wide monitor scope preserves an unknown venue and never grants execution',async()=>{
+ const {run}=await import('./extended.mjs');
+ const r=await run('monitors',{},async(u,o)=>{
+  assert.equal(u.pathname,'/api/sdk/positions/monitors');assert.equal(o.method,'GET');
+  return Response.json({settings:[{venue:'sim'},{market_id:'not-released'}]});
+ },'fixture');
+ assert.deepEqual(r.by_venue,{sim:1,polymarket:0,kalshi:0,unstated:1});
+ assert.equal(r.all_returned_venues_declared,false);assert.equal(r.execution_authorized,false);
+ assert.equal(JSON.stringify(r).includes('not-released'),false);
+});

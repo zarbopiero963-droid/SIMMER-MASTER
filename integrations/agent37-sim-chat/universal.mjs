@@ -21,12 +21,15 @@ const native = (command) => async (args) => {
 const rest = command => args => run(command,args);
 const binding = (handler, kind, schema, output) => Object.freeze({
   run:handler, kind, schema, output, modes:['SIM'],
-  proof:kind==='LOCAL_ONLY'?'OFFLINE_PASS':kind==='REFERENCE'?'NATIVE_LOCAL_PASS':'PROVIDER_READ_PASS'
+  proof:kind==='LOCAL_ONLY'?'OFFLINE_PASS':kind==='REFERENCE'?'NATIVE_LOCAL_PASS':kind==='PUBLIC_REFERENCE'?'PUBLIC_PROVIDER_READ_PASS':'PROVIDER_READ_PASS'
 });
 const obj = props => ({type:'object',additionalProperties:false,properties:props});
 const text = {type:'string'};
 const limit = {type:'integer',minimum:1}, offset = {type:'integer',minimum:0};
 const handlers = new Map([
+ ['mcp:simmer_browse_markets',binding(args=>reference('simmer_browse_markets',args),'PUBLIC_REFERENCE',obj({q:text,tags:text,limit:{...limit,maximum:200},status:{enum:['active','resolved','trending','new','ending']},min_volume:{type:'number',minimum:0}}),['kind','scope','markets'])],
+ ['mcp:simmer_get_leaderboard',binding(args=>reference('simmer_get_leaderboard',args),'PUBLIC_REFERENCE',obj({limit:{...limit,maximum:50}}),['kind','scope','legs'])],
+ ['rest:GET /api/sdk/positions/monitors',binding(rest('monitors'),'READ',obj({}),['kind','monitors','by_venue','all_returned_venues_declared','execution_authorized'])],
  ['mcp:list_skills',binding(args=>reference('list_skills',args),'REFERENCE',obj({}),['kind','items'])],
  ['mcp:get_skill_docs',binding(args=>reference('get_skill_docs',args),'REFERENCE',{...obj({slug:text}),required:['slug']},['kind','slug','document','truncated'])],
  ['rest:GET /api/sdk/agents/me',binding(rest('identity'),'READ',obj({}),['identity_verified','agent_name','plan_reported','agent_real_trading_enabled'])],
@@ -61,8 +64,8 @@ export function describe(row) {
   const peers=related.find(group=>group.includes(row.id))?.filter(id=>id!==row.id);
   return {...row,classification,related_not_equivalent:peers,bridge:!b?'NOT_EXPOSED':b.kind, modes:b?.modes??[],input_schema:b?.schema,
     output_fields:b?.output,proof:b?.proof??'DISCOVERY_ONLY',
-    free:b?.kind==='LOCAL_ONLY'?'NOT_APPLICABLE':b?.kind==='REFERENCE'?'KEYLESS_NATIVE_REFERENCE':b?'OBSERVED_FOR_CURRENT_READ_PROFILE':'NOT_QUALIFIED',
-    permissions:b?.kind==='LOCAL_ONLY'?['local_prepare']:b?.kind==='REFERENCE'?['keyless_reference']:b?['existing_profile_read']:[],
+    free:b?.kind==='LOCAL_ONLY'?'NOT_APPLICABLE':b?.kind==='REFERENCE'?'KEYLESS_NATIVE_REFERENCE':b?.kind==='PUBLIC_REFERENCE'?'KEYLESS_PUBLIC_DATA':b?'OBSERVED_FOR_CURRENT_READ_PROFILE':'NOT_QUALIFIED',
+    permissions:b?.kind==='LOCAL_ONLY'?['local_prepare']:b?.kind==='REFERENCE'?['keyless_reference']:b?.kind==='PUBLIC_REFERENCE'?['keyless_public_read']:b?['existing_profile_read']:[],
     errors:b?['EXPLICIT_MODE_REQUIRED','LIVE_DISABLED','INVALID_ARGUMENTS','OPERATION_FAILED']:['OPERATION_NOT_EXPOSED']};
 }
 export function localRows() { return [{id:'local:plan',surface:'local',name:'plan',official:false}]; }
