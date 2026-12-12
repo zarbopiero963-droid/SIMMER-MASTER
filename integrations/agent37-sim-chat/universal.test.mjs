@@ -231,3 +231,53 @@ test('direct lookup keeps registry failures separate and rejects a Gamma identit
  await assert.rejects(marketLookup({slug:'../x'},never,never),{code:'INVALID_ARGUMENTS'});
  await assert.rejects(call({mode:'LIVE',id:'local:polymarket_market',args:{gamma_market_id:'45'}},never),{code:'LIVE_DISABLED'});
 });
+
+test('SIM import plan binds selected conditions to one event, deduplicates and never drafts present or closed markets',async()=>{
+ const {prepareImport}=await import('./import-plan.mjs');
+ const [a,b,c,x]=['a','b','c','d'].map(ch=>'0x'+ch.repeat(64));
+ const fixture={id:'123',slug:'league-fixture',title:'Fixture',markets:[
+  {id:'41',slug:'market-one',conditionId:a},{id:'42',slug:'market-two',conditionId:b},
+  {id:'43',slug:'market-three',conditionId:c,closed:true}]};
+ const seen=[], waits=[];
+ const opts={wait:async()=>waits.push(true),fetcher:async(url,o)=>{
+  assert.equal(url.href,'https://gamma-api.polymarket.com/events/123');
+  assert.equal(o.method,'GET');assert.equal(new Headers(o.headers).has('Authorization'),false);
+  return Response.json(fixture);
+ }};
+ const result=await prepareImport({event_id:'123',condition_ids:[a,a.toUpperCase(),b,c,x],reported_remaining:0},async({condition_id})=>{
+  seen.push(condition_id);
+  return condition_id===b?{exists:true,market_id:'11111111-1111-1111-1111-111111111111'}:{exists:false,market_id:null};
+ },opts);
+ assert.deepEqual(seen,[a,b,c]);assert.equal(waits.length,2);
+ assert.deepEqual(result.rows.map(row=>row.status),['ABSENT_CANDIDATE','ALREADY_PRESENT','PUBLIC_MARKET_CLOSED','NOT_IN_EVENT']);
+ assert.equal(result.duplicate_inputs_removed,1);assert.equal(result.registry_checks,3);
+ assert.deepEqual(result.draft,{polymarket_url:'https://polymarket.com/event/league-fixture',shared:false,market_ids:[a]});
+ assert.equal(result.quota.provider_remaining,null);assert.equal(result.quota.state,'EXCEEDS_REPORTED_REMAINING');
+ assert.equal(result.execution_authorized,false);assert.equal(result.import_performed,false);
+});
+test('SIM import plan stops after rate limit, distinguishes unknown quota and rejects mode or sharing override',async()=>{
+ const {prepareImport}=await import('./import-plan.mjs');
+ const {ReadFailure}=await import('./read-resilience.mjs');
+ const [a,b]=['a','b'].map(ch=>'0x'+ch.repeat(64));
+ let calls=0;
+ const r=await prepareImport({event_slug:'a-fixture',condition_ids:[a,b]},async()=>{
+  ++calls;throw new ReadFailure('READ_RATE_LIMITED',429);
+ },{wait:never,fetcher:async()=>Response.json({id:'123',slug:'a-fixture',markets:[
+  {id:'41',slug:'market-one',conditionId:a},{id:'42',slug:'market-two',conditionId:b}]})});
+ assert.equal(calls,1);assert.equal(r.draft,null);
+ assert.deepEqual(r.rows.map(x=>[x.status,x.exists]),[['UNVERIFIED',null],['NOT_CHECKED',null]]);
+ assert.equal(r.quota.state,'UNVERIFIED');
+ await assert.rejects(prepareImport({event_id:'123',condition_ids:[]},never,{fetcher:never}),{code:'INVALID_ARGUMENTS'});
+ await assert.rejects(prepareImport({event_id:'123',condition_ids:[a],shared:true},never,{fetcher:never}),{code:'INVALID_ARGUMENTS'});
+ await assert.rejects(call({mode:'LIVE',id:'local:simmer_import_plan',args:{event_id:'123',condition_ids:[a]}},never),{code:'LIVE_DISABLED'});
+ await assert.rejects(call({mode:'SIM',id:'rest:POST /api/sdk/markets/import'},never),{code:'OPERATION_NOT_EXPOSED'});
+});
+test('SIM preview for multiple absent markets uses only the explicitly selected condition IDs',async()=>{
+ const {prepareImport}=await import('./import-plan.mjs');
+ const ids=['a','b','c'].map(ch=>'0x'+ch.repeat(64)), fixture={id:'123',slug:'a-fixture',markets:ids.map((conditionId,i)=>({id:String(41+i),slug:'market-'+i,conditionId}))};
+ const r=await prepareImport({event_id:'123',condition_ids:[ids[2],ids[0]],reported_remaining:2},
+  async()=>({exists:false,market_id:null}),{wait:async()=>{},fetcher:async()=>Response.json(fixture)});
+ assert.deepEqual(r.draft.market_ids,[ids[2],ids[0]]);
+ assert.equal(r.quota.state,'WITHIN_REPORTED_REMAINING');
+ assert.equal(r.individual_importability_verified,false);
+});

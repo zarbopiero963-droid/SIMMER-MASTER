@@ -88,3 +88,13 @@ Use `local:polymarket_market` with exactly one of `slug` (market slug, not event
 ```sh
 node "$HOME/.simmer-chat-readonly/universal.mjs" call '{"mode":"SIM","id":"local:polymarket_market","args":{"gamma_market_id":"7584715"}}'
 ```
+
+### Prepare a Polymarket import, without sending it
+
+First find the match group using `local:polymarket_event` (event slug or ID), then choose the condition IDs you want. Feed the exact group into `local:simmer_import_plan` with `event_slug` or `event_id`, and `condition_ids` (one or several; up to one Free daily allowance per preview). Run a separate preview for each related event group. The preview binds the selections to that event, deduplicates condition IDs and checks presence using the [free official registry read](https://docs.simmer.markets/api-reference/check-market-exists). It distinguishes missing selections, closed public listings, existing Simmer entries and failed checks. A rate-limit or permission error stops further reads within the preview.
+
+```sh
+node "$HOME/.simmer-chat-readonly/universal.mjs" call '{"mode":"SIM","id":"local:simmer_import_plan","args":{"event_id":"1507991","condition_ids":["0x02378e1f0a3758fef8a42cf69ccbd8eb64000300000000000000000000000000"]}}'
+```
+
+The [official import contract](https://docs.simmer.markets/api-reference/import-market) documents explicit selectors and `shared:false` for an SDK-only SIM listing; the draft always sets that value and never selects all outcomes by default. It excludes already-present and unverified rows. The [Free ceiling](https://docs.simmer.markets/venues#discovering-polymarket-markets) is 10/day. No documented read-only remaining-quota response was identified: the import documentation lists its quota headers on the write. `provider_remaining` is therefore null. If you have an independently observed count, pass `reported_remaining` for an arithmetic comparison only; it is not provider verification or a reservation. The bridge sends no POST, creates no market, triggers no payment and does not qualify individual importability, executable prices or SIM orders.

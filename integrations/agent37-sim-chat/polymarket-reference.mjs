@@ -14,6 +14,14 @@ export async function eventLookup(args={},fetcher=globalThis.fetch){
  const {slug,event_id,offset=0,limit=20}=args;
  if((slug!==undefined?!slugOK(slug):!idOK(event_id))||
     !Number.isSafeInteger(limit)||limit<1||limit>100||!Number.isSafeInteger(offset)||offset<0)throw Error('Invalid event lookup');
+ const event=await loadEvent({slug,event_id},fetcher);
+ const count=event.markets.length;
+ return {...event,next_offset:offset+limit<count?offset+limit:null,markets:event.markets.slice(offset,offset+limit)};
+}
+
+export async function loadEvent({slug,event_id},fetcher=globalThis.fetch){
+ if((slug===undefined)===(event_id===undefined)||(slug!==undefined?!slugOK(slug):!idOK(event_id)))
+  throw new ReadFailure('INVALID_ARGUMENTS');
  const target=new URL(slug!==undefined?'/events/slug/'+slug:'/events/'+event_id,origin);
  const j=await gammaGet(target,fetcher);
  if(!idOK(j?.id)||!slugOK(j?.slug)||!Array.isArray(j?.markets)||j.markets.length>1000||
@@ -28,8 +36,7 @@ export async function eventLookup(args={},fetcher=globalThis.fetch){
  }
  return {kind:'public_polymarket_event',scope:'public_reference_not_simmer_eligibility',event_id:j.id,slug:j.slug,
   title:bounded(j.title,200),start_time:bounded(j.startTime,48),active:boolean(j.active),closed:boolean(j.closed),
-  market_count:accepted.length,child_events_included:false,executable_quotes:false,next_offset:offset+limit<accepted.length?offset+limit:null,
-  markets:accepted.slice(offset,offset+limit)};
+  market_count:accepted.length,child_events_included:false,executable_quotes:false,markets:accepted};
 }
 
 async function gammaGet(target,fetcher){
