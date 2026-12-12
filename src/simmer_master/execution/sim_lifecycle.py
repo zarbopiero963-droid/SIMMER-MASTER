@@ -15,6 +15,7 @@ import re
 from .sim_movement import SimMovement, verify_isolated_fill, verify_authorized_fill
 from .sim_order import Order, deny
 from .sim_preview import MAX_QUANTITY_CHARS
+from ..storage.journal import Journal, JournalDenied
 
 
 _SCOPE = re.compile(r"[A-Za-z0-9_.-]{1,128}")
@@ -161,6 +162,10 @@ def reconcile_round_trip(steps: tuple) -> ReconciledRoundTrip:
     FillObservation) triple in execution order. Shared wallet activity or an
     uncorroborated/partial fill leaves this round trip unqualified.
     """
+    return _reconcile_round_trip(steps)[0]
+
+
+def _reconcile_round_trip(steps):
     _require(type(steps) is tuple and 2 <= len(steps) <= 16
              and all(type(step) is tuple and len(step) == 3 for step in steps))
     digests, ops, orders, ids = [], set(), set(), set()
@@ -189,5 +194,27 @@ def reconcile_round_trip(steps: tuple) -> ReconciledRoundTrip:
         net_pnl = gross_pnl - fee_total
         _require(prior[0] == 0 and prior[1] - starting_cash == net_pnl)
         digest = sha256(("sim-round-trip-v1:" + ":".join(digests)).encode("ascii")).hexdigest()
-        return ReconciledRoundTrip(digest, len(digests), _decimal(fee_total), _decimal(gross_pnl),
-                                   _decimal(net_pnl))
+        result = ReconciledRoundTrip(digest, len(digests), _decimal(fee_total), _decimal(gross_pnl),
+                                     _decimal(net_pnl))
+        return result, digests
+
+
+def reconcile_simulated_round_trip(steps, *, journal):
+    """Report a closed fixture position only when its proof is already in the journal.
+
+    No persistence, authenticity claim or permission to dispatch follows from
+    this check. It uses a single read snapshot to detect intervening conflicts.
+    """
+    _require(type(journal) is Journal)
+    result, digests = _reconcile_round_trip(steps)
+    bindings, observations = [], {}
+    for (order, expected, _), digest in zip(steps, digests):
+        _require(expected.scope == journal.scope)
+        receipt_digest = sha256(("simmer-sim-trade:" + expected.trade_id).encode("ascii")).hexdigest()
+        bindings.append((order.key, expected.operation_id, expected.intent_sha256, receipt_digest))
+        observations[order.key] = digest
+    try:
+        journal.inspect_sim_fixture_legs(bindings, confirmed_observations=observations)
+    except JournalDenied:
+        deny("BLOCKED_PROVIDER_CONTRACT")
+    return result

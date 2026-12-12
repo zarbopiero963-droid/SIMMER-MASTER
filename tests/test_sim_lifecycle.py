@@ -2,13 +2,15 @@
 from dataclasses import replace
 from decimal import localcontext
 from hashlib import sha256
+import tempfile
 import unittest
 
 from simmer_master.execution.sim_lifecycle import (
-    FillBinding, FillObservation, reconcile_fill, reconcile_round_trip,
+    FillBinding, FillObservation, reconcile_fill, reconcile_round_trip, reconcile_simulated_round_trip,
 )
 from simmer_master.execution.sim_order import Order
 from simmer_master.rest_reads import ProviderError
+from simmer_master.storage.journal import Journal
 
 
 def step(n, action, quantity, shares, gross, fee, start_qty, end_qty, start_cash, end_cash):
@@ -91,6 +93,64 @@ class LifecycleProof(unittest.TestCase):
         drifted = replace(obs, balance_before="98.56", balance_after="100.81")
         self.assertEqual(reconcile_fill(order, binding, drifted).cash_delta_sim, "2.25")
         self.assert_contract_denied(reconcile_round_trip, (opening, partial, (order, binding, drifted)))
+
+    def _record_fixture_cycle(self, *, incomplete=False):
+        root = tempfile.TemporaryDirectory()
+        self.addCleanup(root.cleanup)
+        journal = Journal(root.name, "sim-journal-fixture", create=True)
+        steps = []
+        for n, (order, _, obs) in enumerate(scenario()):
+            intent = sha256(order.wire()).hexdigest()
+            op = journal.prepare(order.key, intent, venue="sim")
+            self.assertTrue(journal.claim_sim_attempt(op, intent))
+            expected = FillBinding(journal.scope, op, intent, obs.binding.trade_id)
+            obs = replace(obs, binding=expected)
+            receipt = sha256(("simmer-sim-trade:" + expected.trade_id).encode()).hexdigest()
+            self.assertTrue(journal.bind_sim_acknowledgement(op, intent, receipt))
+            if not incomplete or n != 2:
+                proof = reconcile_fill(order, expected, obs)
+                journal.reconcile(op, verdict="CONFIRMED", observation_hash=proof.digest)
+            steps.append((order, expected, obs))
+        return root.name, tuple(steps)
+
+    def test_fixture_pnl_reopens_journal_and_requires_exact_closed_confirmations(self):
+        root, steps = self._record_fixture_cycle()
+        journal = Journal(root, "sim-journal-fixture")
+        before = [journal.operation_status(b.operation_id) for _, b, _ in steps]
+        result = reconcile_simulated_round_trip(steps, journal=journal)
+        self.assertEqual((result.trade_count, result.fees_sim, result.gross_pnl_sim, result.net_pnl_sim),
+                         (3, "0.3", "1.1", "0.8"))
+        self.assertEqual(before, [journal.operation_status(b.operation_id) for _, b, _ in steps])
+        self.assertEqual([x["status"] for x in before], ["CONFIRMED"]*3)
+        self.assertEqual(reconcile_round_trip(steps), result)
+
+    def test_fixture_pnl_does_not_promote_ambiguous_or_accept_an_altered_proof(self):
+        root, steps = self._record_fixture_cycle(incomplete=True)
+        journal = Journal(root, "sim-journal-fixture")
+        self.assertEqual(reconcile_round_trip(steps).net_pnl_sim, "0.8")
+        with self.assertRaises(ProviderError) as err:
+            reconcile_simulated_round_trip(steps, journal=journal)
+        self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
+        self.assertEqual(journal.operation_status(steps[-1][1].operation_id)["status"], "AMBIGUOUS")
+        root, steps = self._record_fixture_cycle()
+        journal = Journal(root, "sim-journal-fixture")
+        order, binding, obs = steps[1]
+        edited = (steps[0], (order, binding, replace(obs, ledger_sha256="b"*64)), steps[2])
+        self.assertEqual(reconcile_round_trip(edited).net_pnl_sim, "0.8")
+        for candidate, source in ((edited, journal), (steps, Journal(root, "other-tenant"))):
+            with self.assertRaises(ProviderError) as err:
+                reconcile_simulated_round_trip(candidate, journal=source)
+            self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
+
+    def test_fixture_pnl_excludes_a_previously_confirmed_but_now_conflicted_receipt(self):
+        root, steps = self._record_fixture_cycle()
+        journal = Journal(root, "sim-journal-fixture")
+        _, binding, _ = steps[-1]
+        self.assertFalse(journal.bind_sim_acknowledgement(binding.operation_id, binding.intent_sha256, "e"*64))
+        self.assertEqual(journal.operation_status(binding.operation_id)["status"], "CONFIRMED")
+        with self.assertRaises(ProviderError) as err:
+            reconcile_simulated_round_trip(steps, journal=journal)
+        self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
 
     def test_digest_binds_ledger_and_normalizes_numeric_values(self):
         order, binding, obs = scenario()[0]

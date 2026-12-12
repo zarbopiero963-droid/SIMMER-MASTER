@@ -532,8 +532,10 @@ class Journal:
             rows = self._events(conn, op)
         return rows[-1][:2] if rows and rows[0][3] == attempt_hash else None
 
-    def inspect_sim_fixture_legs(self, legs):
-        """Read exact fixture attempt/receipt bindings from one journal snapshot."""
+    def inspect_sim_fixture_legs(self, legs, *, confirmed_observations=None):
+        """Read fixture bindings, optionally requiring all exact terminal evidence."""
+        if confirmed_observations is not None and type(confirmed_observations) is not dict:
+            raise JournalDenied("Invalid fixture observation bindings")
         result = {}
         with self.connect(write=False) as conn:
             conn.execute("BEGIN")
@@ -553,7 +555,13 @@ class Journal:
                     if (self._sim_receipt_conflicted(conn, receipt)
                             or self._acknowledgement_rows(conn, op, receipt) != [(op, receipt, 0)]):
                         raise JournalDenied("Fixture evidence lacks an exclusive journal receipt")
+                if confirmed_observations is not None:
+                    digest = match(HEX, confirmed_observations.get(key))
+                    if receipt is None or tuple(events[-1][:3]) != (2, "CONFIRMED", digest):
+                        raise JournalDenied("Fixture observation is not the committed confirmation")
                 result[key] = events[-1][1]
+        if confirmed_observations is not None and set(confirmed_observations) != set(result):
+            raise JournalDenied("Unexpected fixture observation bindings")
         return result
 
     def has_sim_attempt(self, op, attempt_hash):
