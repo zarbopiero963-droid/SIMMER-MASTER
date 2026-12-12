@@ -26,6 +26,7 @@
 | `config/simmer-mcp-wrapper.sh` | MCP wrapper |
 
 ## Architettura: Simmer nativo, estensioni locali
+## Historical status (2026-12-02; not current certification)
 
 Usare MCP, SDK o REST ufficiali quando preservano esattamente il contratto richiesto. Strategie, dutching, cashout, rischio, backtest, H24, multi-agente e persistenza restano responsabilità di SIMMER MASTER. Rimuovere i gateway e i controlli locali solo quando nessuna protezione o funzionalità viene persa. Vedi la [direttiva e la matrice delle decisioni](docs/SIM_NATIVE_ARCHITECTURE.md).
 
@@ -65,3 +66,16 @@ HARD REAL: **9/24**, limitati agli ambienti e agli SHA indicati nel [registro no
 La riconciliazione aritmetica SIM confronta il budget BUY con il totale addebitato, commissione inclusa, e richiede un riscontro univoco nel registro. Il [manuale di qualifica](docs/SIM_AUTHENTIC_QUALIFICATION.md) descrive le evidenze necessarie per un verdetto sul provider.
 
 I grant SIM consentono limiti cumulativi distinti per spesa BUY e quote SELL. Con contabilità attiva, STDIO confronta anche la posizione con lo storico dopo la ricevuta. La corrispondenza delle quote lascia aperta la verifica di saldo e commissioni.
+- [MEMORY.md](MEMORY.md) — Long-term memory
+- [memory/2026-12-02.md](memory/2026-12-02.md) — Daily log
+
+## Governance permanente — sviluppo sequenziale
+
+Mandato del proprietario, 11 dicembre 2026. Fonte operativa: [MASTER CONTROL #88](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88#issuecomment-7604132327).
+
+- Una sola PR operativa aperta alla volta, con perimetro delimitato, criteri di accettazione, test, revisione indipendente sullo SHA esatto e merge prima della successiva.
+- Integrare la PR #87 alla prima occasione tecnicamente idonea; non accumulare tutte le 26 schede nella stessa PR. Registrare i residui in #88.
+- Il DEMO autentico via MCP, con BUY/SELL virtuali, identificativi provider e riconciliazione di saldo, posizioni e registro, è requisito obbligatorio del rilascio finale, non di ogni singola PR. Se non completato in #87, è priorità della prima PR successiva.
+- Non dichiarare PASS per prove non eseguite; nessun merge con regressioni o controlli di sicurezza falliti. Attività non conflittuali di ricerca e test possono procedere in parallelo.
+- Conservare la governance in AGENTS.md, README, roadmap e manuale operativo anche sui rami di sviluppo e nelle future integrazioni sul ramo principale.
+- Budget reale €0, LIVE OFF, solo $SIM autorizzati, nessuna modifica della pausa o dei permessi, nessuna interferenza FUTODDS. Rispettare le restrizioni effettive del provider.
