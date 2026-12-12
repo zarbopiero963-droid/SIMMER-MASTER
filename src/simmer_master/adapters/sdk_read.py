@@ -317,6 +317,14 @@ def _route_plan(path, query):
         return "get_price_history", {"market_id": history[1]}
     if path == "/api/sdk/positions" and query == {"venue": "sim", "status": "active"}:
         return "get_positions", {"venue": "sim"}
+    if path == "/api/sdk/trades" and {"venue", "agent_id", "limit", "offset"} <= query.keys() <= {
+        "venue", "agent_id", "limit", "offset", "market_id", "since", "until",
+    } and query["venue"] == "sim" and ("since" in query) == ("until" in query):
+        # The SDK has no agent_id parameter. The already validated REST
+        # transport retains the exact pinned agent filter on the actual wire.
+        kwargs = {key: value for key, value in query.items() if key != "agent_id"}
+        kwargs.update(limit=int(kwargs["limit"]), offset=int(kwargs["offset"]))
+        return "get_trades", kwargs
     if path == "/api/sdk/portfolio" and query == {"venue": "sim"}:
         return "get_portfolio", {"venue": "sim"}
     if path == "/api/sdk/alerts" and query.keys() == {"include_triggered"} and query["include_triggered"] in ("true", "false"):
@@ -373,6 +381,8 @@ class GuardedSdkRouteReads:
             # The SDK takes venue but has no status argument; preserve that
             # filter on the pre-authorized REST request.
             sdk_query = {"venue": "sim"}
+        elif method_name == "get_trades":
+            sdk_query = {key: value for key, value in query.items() if key != "agent_id"}
         else:
             sdk_query = query
         attempted = False
@@ -405,6 +415,10 @@ class GuardedSdkRouteReads:
                 # The original response still reaches catalogue validation, so
                 # malformed lists retain the application's existing error code.
                 return {**decoded, "markets": []}
+            if method_name == "get_trades" and type(decoded.get("trades")) is not list:
+                # The SDK iterates this value. Preserve malformed originals
+                # for the existing portfolio projection to reject consistently.
+                return {"trades": []}
             if method_name == "get_positions":
                 # SDK position hydration also maintains a real-venue holder
                 # cache. Provide only SIM identifiers to the sessionless

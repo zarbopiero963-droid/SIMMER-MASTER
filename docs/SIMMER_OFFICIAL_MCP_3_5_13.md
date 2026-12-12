@@ -14,7 +14,7 @@ Baseline SIMMER MASTER [20966ae](https://github.com/zarbopiero963-droid/SIMMER-M
 | Doppione completo di uno strumento dimostrato e rimosso | 0 |
 | **Totale** | **24** |
 
-Le deleghe SDK di questa tabella riguardano il catalogo, il portafoglio e le posizioni SIM attive. Lo storico prezzi è una delega SDK già integrata nel progetto ma non è uno dei 24 strumenti MCP osservati; non è sommato. Le quattro ridondanze rimosse a livello di singola responsabilità non sono tre strumenti MCP rimossi. I confronti sono per responsabilità e non attestano parità identica di schema, venue, fase o permessi. L'annotazione read-only viene misurata ma non usata come autorizzazione: briefing e context possono restare esclusi. La CI e le prove offline non attestano ordini o account.
+Le deleghe SDK di questa tabella riguardano il catalogo, il portafoglio e le posizioni SIM attive. Lo storico prezzi e il registro SIM filtrato ora delegato a `get_trades` sono integrazioni SDK del progetto, ma non corrispondono a strumenti dei 24 osservati nel MCP 3.5.13; non sono sommati. Le quattro ridondanze rimosse a livello di singola responsabilità non sono tre strumenti MCP rimossi. I confronti sono per responsabilità e non attestano parità identica di schema, venue, fase o permessi. L'annotazione read-only viene misurata ma non usata come autorizzazione: briefing e context possono restare esclusi. La CI e le prove offline non attestano ordini o account.
 
 | Strumento ufficiale | Decisione | Superficie SIMMER MASTER | Differenza decisiva |
 | --- | --- | --- | --- |

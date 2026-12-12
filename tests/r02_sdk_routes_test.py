@@ -8,7 +8,7 @@ from unittest.mock import patch
 from urllib.parse import parse_qsl, urlsplit
 
 from pr04_catalog_runtime_test import PAYLOADS
-from pr07_portfolio_runtime_test import BAL, POSITION
+from pr07_portfolio_runtime_test import BAL, POSITION, TRADE
 from pr11_events_test import ALERT, STAMP, WEBHOOK
 from simmer_master.catalog import CatalogReads
 from simmer_master.events.alerts import AlertReads
@@ -154,6 +154,68 @@ with patch.object(socket.socket, "connect", side_effect=AssertionError("network 
                         self.assertEqual(result.structuredContent["data"]["market"]["id"], "m1")
         with tempfile.TemporaryDirectory() as work:
             anyio.run(go, work)
+
+    def test_sim_trade_history_sdk_keeps_pinned_agent_on_wire_and_exact_pagination(self):
+        market = "27375333-3e8b-43d2-b234-c55e11675040"
+        since, until = "2025-12-31T23:59:00Z", "2026-01-01T00:01:00Z"
+        row = dict(TRADE, market_id=market, agent_id=PIN, holder_address="fixture-private")
+        scope = {"venue": "sim", "market_id": market, "since": since, "until": until, "page_size": 1}
+        first_query = {"venue": "sim", "agent_id": PIN, "market_id": market, "since": since,
+                       "until": until, "limit": "1", "offset": "0"}
+        self.payload["/api/sdk/trades"] = {"agent_id": PIN, "trades": [row], "total_count": 2}
+        sdk = self.adapter()
+        with patch.object(sdk._sdk_reads._upstream, "get_trades",
+                          wraps=sdk._sdk_reads._upstream.get_trades) as native:
+            first = PortfolioReads(sdk).trades(**scope)
+            second = PortfolioReads(sdk).trades(**scope, cursor=first["page"]["next_cursor"])
+        self.assertEqual(native.call_count, 2)
+        for offset, invocation in enumerate(native.call_args_list):
+            self.assertEqual(invocation.kwargs, {"venue": "sim", "limit": 1, "offset": offset,
+                             "market_id": market, "since": since, "until": until})
+        expected_calls = [("/api/sdk/agents/me", {}), ("/api/sdk/trades", first_query),
+                          ("/api/sdk/agents/me", {}), ("/api/sdk/trades", dict(first_query, offset="1"))]
+        self.assertEqual(self.calls, expected_calls)
+        self.calls.clear()
+        rest = PortfolioReads(self.adapter(False))
+        self.assertEqual(rest.trades(**scope), first)
+        self.assertEqual(rest.trades(**scope, cursor=first["page"]["next_cursor"]), second)
+        self.assertEqual(self.calls, expected_calls)
+        self.assertNotIn("fixture-private", str(first))
+        self.socket.assert_not_called()
+
+    def test_sim_trade_history_mixed_or_malformed_provider_data_has_no_sdk_fallback(self):
+        valid = dict(TRADE, agent_id=PIN)
+        for rows, total, top, expected in (
+            ([valid, dict(valid, trade_id="other", venue="kalshi")], 2, PIN, "BLOCKED_PROVIDER_CONTRACT"),
+            ([dict(valid, agent_id="other")], 1, PIN, "BLOCKED_PROVIDER_CONTRACT"),
+            ([valid, valid], 2, PIN, "BLOCKED_PROVIDER_CONTRACT"),
+            (3, 1, PIN, "BLOCKED_PROVIDER_CONTRACT"),
+            ([valid], None, PIN, "BLOCKED_PROVIDER_CONTRACT"),
+            ([valid], 1, "other", "SCOPE_DENIED"),
+        ):
+            self.payload["/api/sdk/trades"] = {"agent_id": top, "trades": rows, "total_count": total}
+            for enabled in (False, True):
+                self.calls.clear()
+                with self.subTest(rows=rows, enabled=enabled), self.assertRaises(ProviderError) as err:
+                    PortfolioReads(self.adapter(enabled)).trades(venue="sim")
+                self.assertEqual(err.exception.code, expected)
+                self.assertEqual(self.calls, [("/api/sdk/agents/me", {}), ("/api/sdk/trades",
+                                 {"venue": "sim", "agent_id": PIN, "limit": "50", "offset": "0"})])
+        self.socket.assert_not_called()
+
+    def test_sim_trade_history_rejects_sdk_instruction_to_widen_the_query(self):
+        sdk = self.adapter()
+        for drift in ({"venue": "all", "limit": 50, "offset": 0},
+                      {"venue": "sim", "limit": 50, "offset": 0, "include_failed": "true"},
+                      {"venue": "sim", "limit": 50, "offset": 0, "agent_id": "other"}):
+            self.calls.clear()
+            with (self.subTest(drift=drift),
+                  patch.object(sdk._sdk_reads._upstream, "get_trades",
+                               lambda obj, **kwargs: obj._request("GET", "/api/sdk/trades", params=drift)),
+                  self.assertRaises(ProviderError) as err):
+                PortfolioReads(sdk).trades(venue="sim")
+            self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
+            self.assertEqual(self.calls, [("/api/sdk/agents/me", {})])
 
     def test_active_sim_positions_delegate_with_unchanged_filters(self):
         sdk, rest = self.adapter(), self.adapter(False)
