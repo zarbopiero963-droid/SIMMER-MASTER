@@ -178,10 +178,13 @@ export function acceptSports(doc,data,cfg,now=stamp()){
  const id=typeof x?.gameId==='number'&&Number.isSafeInteger(x.gameId)?String(x.gameId):x?.gameId;
  const channel=doc.channels.sports;
  const identified=gid(id)&&typeof x.status==='string'&&x.status.trim().length>0&&text(x.status,64)!==null;
- const slugOnly=x?.gameId==null&&sportsSlug(x?.slug)&&
+ const metadataId=typeof x?.metadataGameId==='number'&&Number.isSafeInteger(x.metadataGameId)?
+   String(x.metadataGameId):x?.metadataGameId;
+ const hasMetadataId=typeof metadataId==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(metadataId);
+ const lifecycleWithoutGameId=x?.gameId==null&&(sportsSlug(x?.slug)||hasMetadataId)&&
    typeof x.live==='boolean'&&typeof x.ended==='boolean'&&typeof x.leagueAbbreviation==='string'&&
    x.leagueAbbreviation.trim().length>0&&text(x.leagueAbbreviation,30)!==null;
- if(!identified&&!slugOnly){channel.invalid_frames++;return false;}
+ if(!identified&&!lifecycleWithoutGameId){channel.invalid_frames++;return false;}
  channel.last_valid_data_ms=now;
  if(!identified||!cfg.game_ids.includes(id)){channel.outside_watchlist_frames++;return true;}
  const row={game_id:id,status:text(x.status,64),score:text(x.score,64),period:text(x.period,64),elapsed:text(x.elapsed,64),
@@ -258,7 +261,7 @@ function makeLane(name,{doc,getConfig,active,getWebSocket=()=>WebSocket,now=stam
   ws.addEventListener('error',()=>{if(g===generation)retryLater('CONNECTION_ERROR',opened);});
  }
  return {restart(){const open=c.state==='OPEN';reset();if(open){c.gaps++;c.last_gap_ms=now();}retry=0;connect();},
-  stop(){ended=true;reset();}};
+  stop(){const wasOpen=c.state==='OPEN';ended=true;reset();if(wasOpen){c.gaps++;c.last_gap_ms=now();}}};
 }
 
 export async function collect(dir=defaultDir,{getWebSocket,now=stamp}={}){

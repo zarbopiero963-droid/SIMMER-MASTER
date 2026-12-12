@@ -79,6 +79,7 @@ test('collector sends exact public subscription and sports pong; checkpoint on s
  const got=await streamRead('status',{},dir,()=>at);
  assert.equal(got.channels.market.state,'OFF');assert.equal(got.channels.sports.heartbeats,1);
  assert.equal(got.channels.market.connection_opened_ms,at);assert.equal(got.channels.market.connection_handshake_ms,0);
+ assert.equal(got.channels.market.gaps,1);assert.equal(got.channels.market.last_gap_ms,at);
  assert.equal(got.channels.sports.last_valid_data_ms,at);
  assert.equal((await streamRead('snapshot',{token_id:'1'},dir,()=>at)).fresh,false);
 });
@@ -123,4 +124,13 @@ test('market last_valid_data_ms tracks only accepted scoped frames, not malforme
  assert.equal(c.last_valid_data_ms,at+3);
  acceptMarket(d,change([{asset_id:primary,price:'0.50',size:'18',side:'BUY'}]),cfg,at+5);
  assert.equal(c.last_valid_data_ms,at+5);
+});
+
+test('Sports lifecycle metadataGameId is not substituted for the watched gameId',()=>{
+ const d=emptyDoc(),c=d.channels.sports;
+ const legitimate={metadataGameId:'123',leagueAbbreviation:'NBA',live:true,ended:false,period:'Q1',score:'2-1'};
+ assert.equal(acceptSports(d,legitimate,cfg,at),true);
+ assert.equal(acceptSports(d,{...legitimate,metadataGameId:'not a valid id'},cfg,at+1),false);
+ assert.equal(c.outside_watchlist_frames,1);assert.equal(c.invalid_frames,1);
+ assert.deepEqual(Object.keys(d.games),[]);assert.equal(d.history.length,0);
 });
