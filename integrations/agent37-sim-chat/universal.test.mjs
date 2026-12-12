@@ -396,3 +396,31 @@ test('account pause transport is fixed to official PATCH with no redirect or add
  });
  assert.equal(calls,1);assert.equal(code,204);
 });
+
+test('SIM evidence snapshot uses official venue filtering and keeps exact original wire decimals',async()=>{
+ const {run}=await import('./extended.mjs');
+ const market_id='11111111-1111-1111-1111-111111111111',agent='22222222-2222-2222-2222-222222222222';
+ let calls=[];
+ const r=await run('snapshot',{market_id},async(url,o)=>{
+  calls.push(url.pathname);assert.equal(url.origin,'https://api.simmer.markets');assert.equal(o.method,'GET');assert.equal(o.redirect,'error');
+  if(url.pathname==='/api/sdk/agents/me')return Response.json({agent_id:agent});
+  assert.equal(url.searchParams.get('venue'),'sim');
+  if(url.pathname==='/api/sdk/portfolio')
+   return new Response('{"sim":{"balance":9999.123456789012345678,"pnl":0,"positions_count":1},"polymarket":{"balance":999}}');
+  assert.equal(url.searchParams.get('status'),'active');
+  return new Response('{"agent_id":"'+agent+'","positions":[{"venue":"sim","market_id":"'+market_id+'","shares_yes":0.001234567890123456789,"shares_no":0}]}');
+ },'fixture');
+ assert.deepEqual(calls.sort(),['/api/sdk/agents/me','/api/sdk/portfolio','/api/sdk/positions']);
+ assert.equal(r.portfolio.balance_sim,'9999.123456789012345678');
+ assert.equal(r.position.shares_yes,'0.001234567890123456789');
+ assert.equal(r.position.shares_no,'0');assert.equal(r.atomic,false);assert.equal(r.execution_certified,false);
+});
+test('SIM active position observes absence without fabricating zero and rejects mixed-scope rows',async()=>{
+ const {run}=await import('./extended.mjs');
+ const market_id='11111111-1111-1111-1111-111111111111',agent='22222222-2222-2222-2222-222222222222';
+ const fake=positions=>async url=>url.pathname==='/api/sdk/agents/me'?Response.json({agent_id:agent}):Response.json({agent_id:agent,positions});
+ const empty=await run('positions',{market_id},fake([]),'fixture');
+ assert.equal(empty.state,'NOT_OBSERVED');assert.equal(empty.shares_yes,null);
+ await assert.rejects(run('positions',{market_id},fake([{venue:'polymarket',market_id,shares_yes:0,shares_no:0}]),'fixture'),{code:'READ_INVALID_RESPONSE'});
+ await assert.rejects(call({mode:'LIVE',id:'local:sim_evidence_snapshot',args:{market_id}},never),{code:'LIVE_DISABLED'});
+});

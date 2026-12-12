@@ -10,7 +10,7 @@ class TestAgent37SimChat(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node is required for the Agent37 bridge fixtures")
     def test_scoped_bridge_fixtures(self):
         root = Path(__file__).resolve().parents[1]
-        for name, count in (("extended.test.mjs", 5), ("universal.test.mjs", 32), ("public-stream.test.mjs", 10)):
+        for name, count in (("extended.test.mjs", 5), ("universal.test.mjs", 34), ("public-stream.test.mjs", 10)):
             with self.subTest(name=name):
                 got = subprocess.run(
                     [shutil.which("node"), "--test", "--test-reporter=tap",

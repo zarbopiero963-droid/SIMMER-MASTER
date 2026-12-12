@@ -10,6 +10,7 @@ const amount = /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/;
 const keys = {
  catalog:['q','tags','sort','limit','offset','tradeable_only','market_id'],
  history:['limit','offset','market_id','since','until'],
+ portfolio:[], positions:['market_id'], snapshot:['market_id'],
  plan:['market_id','side','action','quantity'],
  market_check:['condition_id','polymarket_slug','ticker'], status:[], settings:[], identity:[], monitors:[], commands:[]
 };
@@ -17,6 +18,7 @@ const native = ['tools','portfolio','positions','markets'];
 const usages = {catalog:'{\"q\":\"football\",\"tags\":\"sports\",\"limit\":5,\"offset\":0}',history:'{\"limit\":10,\"offset\":0}',plan:'{\"market_id\":\"<UUID>\",\"side\":\"yes\",\"action\":\"buy\",\"quantity\":\"1.25\"}'};
 function reject(message) { throw new Error(message); }
 const str = (v,max=250) => typeof v==='string' ? v.slice(0,max) : undefined;
+const wireDecimal=v=>typeof v==='string'&&v.length<=96&&/^-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/.test(v)?v:null;
 const scalar = v => typeof v==='number' && Number.isFinite(v) ? v : typeof v==='string' && v.length<=96 && /^-?(?:[0-9]+)(?:\.[0-9]+)?$/.test(v) ? v : undefined;
 function query(op,a) {
  const p = new URLSearchParams({venue:'sim'});
@@ -51,9 +53,9 @@ export function credentials() {
  return matches[0];
 }
 function reader(key,fetcher) {
- return async (route,query) => {
-  if(!['/api/sdk/agents/me','/api/sdk/trades','/api/sdk/markets','/api/sdk/user/settings','/api/sdk/settings','/api/sdk/positions/monitors','/api/sdk/markets/check'].includes(route))reject('Route not allowlisted');
-  if(['/api/sdk/trades','/api/sdk/markets'].includes(route)&&query?.get('venue')!=='sim')reject('SIM scope required');
+ return async (route,query,exactFields=null) => {
+  if(!['/api/sdk/agents/me','/api/sdk/trades','/api/sdk/markets','/api/sdk/user/settings','/api/sdk/settings','/api/sdk/positions/monitors','/api/sdk/markets/check','/api/sdk/portfolio','/api/sdk/positions'].includes(route))reject('Route not allowlisted');
+  if(['/api/sdk/trades','/api/sdk/markets','/api/sdk/portfolio','/api/sdk/positions'].includes(route)&&query?.get('venue')!=='sim')reject('SIM scope required');
   const u=new URL(route,origin); if(query)u.search=query.toString();
   const r=await readonlyFetch(fetcher,u,{method:'GET',redirect:'error',headers:{Authorization:'Bearer '+key,Accept:'application/json'},signal:AbortSignal.timeout(10000)});
   if(r.status!==200)throw statusFailure(r.status);
@@ -61,7 +63,8 @@ function reader(key,fetcher) {
   if(!r.body)reject('SIM response body missing');
   for await(const b of r.body){size+=b.length;if(size>2097152)reject('Response exceeds read budget; reduce page size');chunks.push(b);}
   let data;
-  try{data=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw new ReadFailure('READ_INVALID_RESPONSE');}
+  try{data=JSON.parse(Buffer.concat(chunks).toString('utf8'),exactFields?
+      (k,v,c)=>exactFields.has(k)&&typeof v==='number'?(c?.source??null):v:undefined);}catch{throw new ReadFailure('READ_INVALID_RESPONSE');}
   if(!data||typeof data!=='object')reject('Invalid response');
   return data;
  };
@@ -86,9 +89,33 @@ function projectCatalog(data,p) {
    next_offset:!p.has('ids')&&rows.length>0&&total!=null&&offset+rows.length<total?offset+rows.length:null,
    executable_quote:false,rows};
 }
+
+const portfolioFields=new Set(['balance','pnl']);
+const positionFields=new Set(['shares_yes','shares_no']);
+function invalid(){throw new ReadFailure('READ_INVALID_RESPONSE');}
+function simPortfolio(data,requested_at,observed_at) {
+ const sim=data?.sim;
+ const balance=wireDecimal(sim?.balance);
+ if(balance===null||balance.startsWith('-'))invalid();
+ return {kind:'provider_read_sim_portfolio',venue:'sim',requested_at_utc:requested_at,observed_at_utc:observed_at,
+  balance_sim:balance,pnl_sim:wireDecimal(sim.pnl),position_count:Number.isSafeInteger(sim.positions_count)&&sim.positions_count>=0?sim.positions_count:null,
+  pnl_stale:typeof sim.pnl_stale==='boolean'?sim.pnl_stale:null,execution_certified:false};
+}
+function simPositions(data,identity,market_id,requested_at,observed_at) {
+ if(typeof identity?.agent_id!=='string'||!uuid.test(identity.agent_id)||data?.agent_id!==identity.agent_id||
+    !Array.isArray(data.positions)||data.positions.length>10000)invalid();
+ if(data.positions.some(x=>x?.venue!=='sim'||typeof x.market_id!=='string'||!uuid.test(x.market_id)))invalid();
+ const matching=data.positions.filter(x=>x.market_id===market_id);
+ if(matching.length>1)invalid();
+ const row=matching[0];
+ const yes=wireDecimal(row?.shares_yes),no=wireDecimal(row?.shares_no);
+ if(row&&(!yes||!no||yes.startsWith('-')||no.startsWith('-')))invalid();
+ return {kind:'provider_read_sim_active_position',venue:'sim',identity_verified:true,market_id,requested_at_utc:requested_at,observed_at_utc:observed_at,
+  state:row?'OBSERVED':'NOT_OBSERVED',shares_yes:yes,shares_no:no,execution_certified:false};
+}
 export async function run(op,args={},fetcher=globalThis.fetch,key) {
  if(!Object.hasOwn(keys,op)||!args||Object.getPrototypeOf(args)!==Object.prototype||Object.keys(args).some(k=>!keys[op].includes(k)))reject('Invalid command or arguments');
- if(op==='commands')return {native_mcp:native,official_rest:['catalog','history','status','settings','identity','monitors','market_check'],
+ if(op==='commands')return {native_mcp:native,official_rest:['catalog','history','status','settings','identity','monitors','market_check','portfolio','positions'],
    local_only:['plan'],examples:usages,live_enabled:false,submit_available:false,order_book_sim:'not exposed'};
  if(op==='plan'){
   if(typeof args.market_id!=='string'||!uuid.test(args.market_id)||!['yes','no'].includes(args.side)||
@@ -99,7 +126,26 @@ export async function run(op,args={},fetcher=globalThis.fetch,key) {
   return {kind:'local_only_no_order',intent,fingerprint:createHash('sha256').update(JSON.stringify(intent)).digest('hex'),
    execution:'blocked',order_id:null};
  }
+ if(['positions','snapshot'].includes(op)&&(typeof args.market_id!=='string'||!uuid.test(args.market_id)))
+  throw new ReadFailure('INVALID_ARGUMENTS');
  const get=reader(key??credentials(),fetcher);
+ const now=()=>new Date().toISOString();
+ const readPortfolio=async()=>{
+  const requested=now();
+  return simPortfolio(await get('/api/sdk/portfolio',new URLSearchParams({venue:'sim'}),portfolioFields),requested,now());
+ };
+ const readPosition=async()=>{
+  const requested=now();
+  const [identity,positions]=await Promise.all([get('/api/sdk/agents/me'),
+   get('/api/sdk/positions',new URLSearchParams({venue:'sim',status:'active'}),positionFields)]);
+  return simPositions(positions,identity,args.market_id,requested,now());
+ };
+ if(op==='portfolio')return await readPortfolio();
+ if(op==='positions')return await readPosition();
+ if(op==='snapshot'){
+  const [portfolio,position]=await Promise.all([readPortfolio(),readPosition()]);
+  return {kind:'simmer_sim_evidence_snapshot',venue:'sim',atomic:false,execution_certified:false,portfolio,position};
+ }
  if(op==='market_check'){
   if(Object.keys(args).length!==1)reject('Select exactly one market identifier');
   const p=new URLSearchParams();
