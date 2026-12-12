@@ -126,3 +126,30 @@ test("native SIM MCP does not resend a trade when transport returns no response"
     assert.equal(calls.filter(c => c.method === "POST").length, 1);
     assert.deepEqual(calls.at(-1), { method: "POST", pathname: "/api/sdk/trade", body: buy });
 });
+
+for (const reportedScope of [
+    { market_id: "fixture-cashout", venue: "sim" },
+    { market_id: "fixture-unrelated", venue: "polymarket" },
+]) {
+    test("native cashout partial receipt is not scope-attested: " + reportedScope.venue, async t => {
+        const input = { market_id: "fixture-cashout", side: "no", action: "sell",
+            shares: 0.125, venue: "sim", dry_run: false };
+        const reply = { success: true, trade_id: "fixture-partial-cashout",
+            ...reportedScope, side: "no", action: "sell", fill_status: "partial",
+            shares_sold: "0.075", proceeds: "0.042", fee: "0.001" };
+        const { calls, origin } = fixture(t, { tradeReply: reply });
+        const { SimmerApi } = await dist("api.js");
+        const { executeTrade } = await dist("trade-primitives.js");
+        const result = await executeTrade(new SimmerApi("fixture", origin, pkg.version), input, ctx);
+        assert.notEqual(result.isError, true);
+        // The native handler preserves even a receipt with conflicting scope;
+        // it does not certify the position, fill, net balance, or ownership.
+        assert.deepEqual(JSON.parse(result.content[0].text.replace(/^Trade result:\s*/, "")), reply);
+        assert.deepEqual(calls.filter(c => c.method === "POST"),
+            [{ method: "POST", pathname: "/api/sdk/trade", body: input }]);
+        assert.equal(calls.at(-1).method, "POST");
+        assert.deepEqual(calls.slice(0, -1).map(c => c.method + " " + c.pathname).sort(), [
+            "GET /api/sdk/agents/me", "GET /api/sdk/briefing", "GET /api/sdk/positions",
+        ]);
+    });
+}

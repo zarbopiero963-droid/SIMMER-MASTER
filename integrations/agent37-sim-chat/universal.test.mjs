@@ -361,3 +361,38 @@ test('native market context verifies UUID and does not mislabel Polymarket estim
  await assert.rejects(nativeMarketContext({market_id,venue:'polymarket'},never),{code:'INVALID_ARGUMENTS'});
  await assert.rejects(call({mode:'LIVE',id:'mcp:simmer_get_market_context',args:{market_id}},never),{code:'LIVE_DISABLED'});
 });
+
+test('account pause has no resume request and requires exact expected state',async()=>{
+ const {accountPause}=await import('./account-pause.mjs');
+ const paused=async()=>({trading_paused:true,sdk_real_trading_enabled:false});
+ const state=await accountPause({trading_paused:true,expected_trading_paused:true},paused,never);
+ assert.equal(state.outcome,'ALREADY_PAUSED');assert.equal(state.patch_attempted,false);
+ assert.equal((await accountPause({trading_paused:false,expected_trading_paused:true},paused,never)).outcome,'RESUME_ISOLATION_UNVERIFIED');
+ assert.equal((await accountPause({trading_paused:true,expected_trading_paused:false},paused,never)).outcome,'STALE_EXPECTATION');
+ await assert.rejects(accountPause({trading_paused:true,expected_trading_paused:true,sdk_real_trading_enabled:true},never,never),{code:'INVALID_ARGUMENTS'});
+ await assert.rejects(call({mode:'LIVE',id:'local:account_pause_preview',args:{}},never),{code:'LIVE_DISABLED'});
+ await assert.rejects(call({mode:'SIM',id:'rest:PATCH /api/sdk/user/settings',args:{}},never),{code:'OPERATION_NOT_EXPOSED'});
+ assert.equal((await accountPause({trading_paused:true,expected_trading_paused:false},async()=>({trading_paused:false}),never,true)).outcome,'OPERATOR_APPROVAL_REQUIRED');
+});
+test('account pause executes a single fixture mutation and requires independent readback',async()=>{
+ const {accountPause}=await import('./account-pause.mjs');
+ let reads=0,sends=0;
+ const r=await accountPause({trading_paused:true,expected_trading_paused:false},async()=>({trading_paused:++reads>1}),async()=>{++sends;return 200;});
+ assert.equal(r.outcome,'PAUSED_CONFIRMED');assert.equal(r.after,true);assert.equal(r.patch_attempted,true);assert.equal(sends,1);assert.equal(reads,2);
+ reads=0;
+ const s=await accountPause({trading_paused:true,expected_trading_paused:false},async()=>{++reads;return {trading_paused:false};},async()=>{throw Error('timeout');});
+ assert.equal(s.outcome,'WRITE_UNCERTAIN');assert.equal(s.after,null);assert.equal(reads,1);
+});
+
+test('account pause transport is fixed to official PATCH with no redirect or additional settings',async()=>{
+ const {transportPauseOnly}=await import('./account-pause.mjs');
+ let calls=0;
+ const code=await transportPauseOnly('fixture-credential',async(url,o)=>{
+  calls++;assert.equal(url,'https://api.simmer.markets/api/sdk/user/settings');
+  assert.equal(o.method,'PATCH');assert.equal(o.redirect,'error');
+  assert.deepEqual(JSON.parse(o.body),{trading_paused:true});
+  assert.equal(o.headers.Authorization,'Bearer fixture-credential');
+  return {status:204};
+ });
+ assert.equal(calls,1);assert.equal(code,204);
+});

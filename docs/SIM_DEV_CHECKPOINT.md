@@ -33,3 +33,6 @@ Questa coda non esegue nulla da sola. Le routine di sviluppo possono riprendere 
 
 
 **Settima ripresa programmata (slot 12:00 UTC):** due letture ufficiali per il singolo mercato, Gamma per ID o slug e registro Simmer per condition ID. Una lettura Simmer fallita restituisce UNVERIFIED, non ABSENT; non importa né dichiara negoziabile il mercato. Campione passivo Agent37: 12:01:39 UTC, 24 strumenti censiti, LIVE OFF, nessun accesso al provider per il registro locale. Il primo tentativo ha respinto il selettore maiuscolo; esito positivo con la sintassi documentata in minuscolo. Non è una prova H24.
+
+
+**Tranche successiva G21:** sul MCP ufficiale fissato 3.5.13 il SELL con quantità esplicita 0,125 invia un solo POST al trasporto fixture. La risposta parziale 0,075 viene restituita dal wrapper nativo anche quando dichiara un mercato e un venue diversi. Il test dimostra l'assenza di convalida interna della ricevuta, non che il provider faccia una scrittura sbagliata. Nessuna lettura del journal/ledger dopo l'ACK in questo percorso nativo. Conservare journal, verifica della ricevuta, non ripetizione durante gli esiti ambigui e riconciliazione indipendente. Nessun POST a Simmer, nessuna promozione DEMO; prossimo: collegare il risultato del trasporto al verificatore che preserva scope e idempotenza, sempre su fixture prima della qualifica provider.

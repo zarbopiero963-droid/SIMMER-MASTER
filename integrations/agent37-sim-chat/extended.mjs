@@ -153,7 +153,12 @@ export async function run(op,args={},fetcher=globalThis.fetch,key) {
   if(typeof d.trading_paused!=='boolean')reject('Pause state unavailable');
   return {kind:'provider_read',venue:'sim',trading_paused:d.trading_paused,
    sdk_real_trading_enabled:typeof d.sdk_real_trading_enabled==='boolean'?d.sdk_real_trading_enabled:undefined,
-   submit_available:false,live_enabled:false};
+   max_trades_per_day:Number.isSafeInteger(d.max_trades_per_day)&&d.max_trades_per_day>=0?d.max_trades_per_day:null,
+   max_position_usd:scalar(d.max_position_usd)??null,
+   default_stop_loss_pct:scalar(d.default_stop_loss_pct)??null,
+   default_take_profit_pct:scalar(d.default_take_profit_pct)??null,
+   auto_risk_monitor_enabled:typeof d.auto_risk_monitor_enabled==='boolean'?d.auto_risk_monitor_enabled:null,
+   scope:'account_global',submit_available:false,live_enabled:false};
  }
  const p=query(op,args);
  if(op==='catalog'){
