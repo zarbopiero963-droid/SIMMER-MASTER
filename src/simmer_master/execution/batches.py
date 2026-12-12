@@ -3,6 +3,7 @@ from decimal import Decimal
 from hashlib import sha256
 
 from .orders import _KEY, fail, fingerprint, ident, preview_result
+from .sim_lifecycle import FillBinding, FillObservation, reconcile_fill
 from .sim_order import Order
 from .sim_preview import _positive_quantity
 from ..storage.journal import OP, Journal, JournalDenied
@@ -144,6 +145,35 @@ def reconcile_simulated_checkpoints(legs, rows, *, journal, operations):
                 or (state == "rejected" and checkpoint != "REJECTED")):
             fail("BLOCKED_PROVIDER_CONTRACT")
         result[key] = {"fixture_observation": state, "journal_state": checkpoint}
+    return result
+
+
+def reconcile_simulated_accounting(legs, rows, *, journal, operations, ledger):
+    """Match isolated per-leg fixture ledger observations; never attest a batch total."""
+    result = reconcile_simulated_checkpoints(legs, rows, journal=journal, operations=operations)
+    if type(ledger) is not dict or set(ledger) - set(result):
+        fail("BLOCKED_PROVIDER_CONTRACT")
+    by_market = {row["market_id"]: row for row in rows}
+    for key, order in legs:
+        result[key]["fixture_accounting"] = None
+        if key not in ledger:
+            continue
+        row = by_market.get(order.market)
+        observation = ledger[key]
+        state = result[key]["fixture_observation"]
+        if state not in ("observed_fill", "observed_partial") or type(observation) is not FillObservation:
+            fail("BLOCKED_PROVIDER_CONTRACT")
+        expected = FillBinding(journal.scope, operations[key], sha256(order.wire()).hexdigest(),
+                               row["receipt"])
+        fill = reconcile_fill(order, expected, observation)
+        full = state == "observed_fill"
+        if (observation.execution_status != ("filled" if full else "partial")
+                or fill.complete_request is not full
+                or Decimal(observation.shares) != Decimal(row["filled_shares"])
+                or (order.action == "buy"
+                    and Decimal(fill.cash_delta_sim).copy_negate() != Decimal(row["spent"]))):
+            fail("BLOCKED_PROVIDER_CONTRACT")
+        result[key]["fixture_accounting"] = fill
     return result
 
 

@@ -1,6 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -13,7 +13,9 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from simmer_master.execution.batches import (batch_plan, batch_preview, batch_wire,
-                                            reconcile_simulated, reconcile_simulated_checkpoints)
+                                            reconcile_simulated, reconcile_simulated_accounting,
+                                            reconcile_simulated_checkpoints)
+from simmer_master.execution.sim_lifecycle import FillBinding, FillObservation
 from simmer_master.execution.orders import FixtureOrders, Limit
 from simmer_master.rest_reads import ProviderError
 from simmer_master.storage.journal import Journal
@@ -313,6 +315,85 @@ class Orders(unittest.TestCase):
             with self.subTest(phase=phase), self.assertRaises(ProviderError):
                 reconcile_simulated_checkpoints(legs, [self._fixture_buy()], journal=self.journal,
                                                 operations=operations)
+
+    def _fixture_accounting_inputs(self):
+        legs, operations = self._fixture_checkpoints()
+        bought = self._fixture_buy()
+        sold = dict(market_id="market-b", action="sell", side="no", venue="sim",
+                    state="observed_partial", receipt="receipt-sell", filled_shares="1.25")
+        ledger = {}
+        for (key, order), receipt, shares, gross, fee, pos0, pos1, cash0, cash1 in (
+            (legs[0], "receipt-buy", "4", "1.875", "0.125", "0", "4", "10", "8"),
+            (legs[1], "receipt-sell", "1.25", "0.7", "0.1", "3.25", "2", "8", "8.6"),
+        ):
+            binding = FillBinding(self.journal.scope, operations[key],
+                                  sha256(order.wire()).hexdigest(), receipt)
+            ledger[key] = FillObservation(binding, "sim", order.market, order.side, order.action,
+                                          shares, gross, fee, pos0, pos1, cash0, cash1, "1"*64,
+                                          "filled" if order.action == "buy" else "partial", 1)
+        return legs, operations, [sold, bought], ledger
+
+    def test_fixture_batch_accounting_reuses_exact_lifecycle_for_buy_and_partial_sell(self):
+        legs, operations, rows, ledger = self._fixture_accounting_inputs()
+        reopened = Journal(self.root, "orders-fixture")
+        with localcontext() as ctx:
+            ctx.prec = 1
+            ctx.Emax, ctx.Emin = 1, -1
+            result = reconcile_simulated_accounting(legs, rows, journal=reopened,
+                                                    operations=operations, ledger=ledger)
+        buy, sell = result.values()
+        self.assertEqual((buy["fixture_accounting"].cash_delta_sim, buy["fixture_accounting"].fee_sim,
+                          buy["fixture_accounting"].complete_request), ("-2", "0.125", True))
+        self.assertEqual((sell["fixture_accounting"].cash_delta_sim, sell["fixture_accounting"].fee_sim,
+                          sell["fixture_accounting"].position_after,
+                          sell["fixture_accounting"].complete_request), ("0.6", "0.1", "2", False))
+        self.assertEqual({x["journal_state"] for x in result.values()}, {"AMBIGUOUS"})
+        self.assertEqual([reopened.operation_status(o)["status"] for o in operations.values()],
+                         ["AMBIGUOUS", "AMBIGUOUS"])
+
+    def test_fixture_batch_accounting_refuses_mismatches_and_unknown_ledger_entries(self):
+        legs, operations, rows, ledger = self._fixture_accounting_inputs()
+        buy, sell = (key for key, _ in legs)
+        base = ledger[buy]
+        for n, corrupt in enumerate((
+            replace(base, binding=replace(base.binding, operation_id=operations[sell])),
+            replace(base, binding=replace(base.binding, scope="other-tenant")),
+            replace(base, fee_sim=None),
+            replace(base, ledger_occurrences=2),
+            replace(base, balance_after="8.01"),
+            replace(base, shares="3", position_after="3"),  # Internally consistent but different fill.
+            replace(base, execution_status="partial"),
+        )):
+            with self.subTest(case=n), self.assertRaises(ProviderError) as err:
+                reconcile_simulated_accounting(legs, rows, journal=self.journal,
+                                                operations=operations, ledger={buy: corrupt})
+            self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
+        with self.assertRaises(ProviderError):
+            reconcile_simulated_accounting(legs, rows[1:], journal=self.journal,
+                                            operations=operations, ledger=ledger)
+        with self.assertRaises(ProviderError):
+            reconcile_simulated_accounting(legs, rows, journal=self.journal,
+                                            operations=operations, ledger={"wrong-leg": base})
+        result = reconcile_simulated_accounting(legs, rows[1:], journal=self.journal,
+                                                operations=operations, ledger={buy: base})
+        self.assertIsNone(result[sell]["fixture_accounting"])
+        self.assertEqual(result[sell]["fixture_observation"], "unknown")
+
+    def test_fixture_batch_partial_buy_net_cash_matches_receipt_and_excludes_overbudget(self):
+        legs, operations, rows, ledger = self._fixture_accounting_inputs()
+        key = legs[0][0]
+        row = dict(rows[1], spent="1.75", state="observed_partial")
+        observation = replace(ledger[key], gross_sim="1.625", balance_after="8.25",
+                              execution_status="partial")
+        result = reconcile_simulated_accounting(legs, [row], journal=self.journal,
+                                                operations=operations, ledger={key: observation})
+        self.assertEqual(result[key]["fixture_accounting"].cash_delta_sim, "-1.75")
+        for bad in (replace(observation, fee_sim="0.5", balance_after="7.875"),
+                    replace(observation, fee_sim="0.25", balance_after="8.125")):
+            with self.subTest(fee=bad.fee_sim), self.assertRaises(ProviderError) as err:
+                reconcile_simulated_accounting(legs, [row], journal=self.journal,
+                                                operations=operations, ledger={key: bad})
+            self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
 
     def test_r08_cancel_remainder_preserves_partial_fill_and_replay(self):
         order = self.book.submit(KEY, BASE, available="1", quote="0.5")
