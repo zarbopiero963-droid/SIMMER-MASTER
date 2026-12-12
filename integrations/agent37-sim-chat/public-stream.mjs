@@ -23,7 +23,7 @@ const price=x=>dec(x)&&/^(?:0(?:\.\d+)?|1)$/.test(decimalKey(x));
 const bool=x=>typeof x==='boolean'?x:null;
 const ms=x=>(typeof x==='string'&&/^\d{13}$/.test(x)||Number.isSafeInteger(x)&&x>=1000000000000&&x<=9999999999999)?Number(x):null;
 const stamp=()=>Date.now();
-const emptyChannel=()=>({state:'OFF',started_ms:null,last_frame_ms:null,last_valid_data_ms:null,last_pong_ms:null,heartbeats:0,connections:0,gaps:0,last_gap_ms:null,invalid_frames:0,last_error:null,revision:0});
+const emptyChannel=()=>({state:'OFF',started_ms:null,connection_opened_ms:null,connection_handshake_ms:null,last_frame_ms:null,last_valid_data_ms:null,last_pong_ms:null,heartbeats:0,connections:0,gaps:0,last_gap_ms:null,invalid_frames:0,outside_watchlist_frames:0,last_error:null,revision:0});
 const emptyDoc=()=>({schema:1,source:'POLYMARKET_PUBLIC_STREAM',scope:'PUBLIC_REFERENCE_NOT_SIM',sim_executable:false,started_ms:stamp(),checkpoint_ms:null,channels:{market:emptyChannel(),sports:emptyChannel()},books:Object.create(null),games:Object.create(null),history:[]});
 
 export function configOf(x){
@@ -82,6 +82,7 @@ const quote=(b)=>{
 function append(doc,row){
  doc.history.push(row);while(doc.history.length>maxHistory)doc.history.shift();
 }
+const marketData=(doc,now)=>{doc.channels.market.last_valid_data_ms=now;};
 function bookEvent(doc,e,cfg,now){
  const id=e?.asset_id;
  if(!token(id)||!watched(cfg,id))return;
@@ -92,11 +93,12 @@ function bookEvent(doc,e,cfg,now){
  if(!b||!a){if(prev)prev.synced=false;doc.channels.market.invalid_frames++;return;}
  const hash=text(e.hash,128);
  if(hash&&prev?.synced&&validSync(doc,id)&&prev.hash===hash){
-  prev.received_ms=now;return;
+  prev.received_ms=now;marketData(doc,now);return;
  }
  const entry={revision:doc.channels.market.revision,synced:true,bids:Object.fromEntries(b),asks:Object.fromEntries(a),
   hash,source_ms:incoming,received_ms:now,last_trade:null,tick_size:price(e.tick_size)?e.tick_size:null};
  doc.books[id]=entry;
+ marketData(doc,now);
  append(doc,{type:'book_snapshot',token_id:id,at_ms:now,source_ms:incoming,...quote(entry)});
 }
 function changeEvent(doc,e,cfg,now){
@@ -113,13 +115,14 @@ function changeEvent(doc,e,cfg,now){
   const side=c.side==='BUY'?b.bids:b.asks,hash=text(c.hash,128);
   const px=decimalKey(c.price),size=decimalKey(c.size);
   if(size==='0'){
-   if(!Object.hasOwn(side,px))continue;
+   if(!Object.hasOwn(side,px)){marketData(doc,now);continue;}
    delete side[px];
   }else{
-   if(side[px]===size)continue;
+   if(side[px]===size){marketData(doc,now);continue;}
    side[px]=size;
   }
   if(Object.keys(side).length>maxLevels){b.synced=false;continue;}
+  marketData(doc,now);
   b.hash=hash;b.source_ms=incoming??b.source_ms;b.received_ms=now;
   changed.set(id,b);
  }
@@ -130,6 +133,7 @@ function lifecycle(doc,e,cfg,now){
       !e.assets_ids.every(token))return;
  for(const id of new Set(e.assets_ids)){
   if(!watched(cfg,id))continue;
+  marketData(doc,now);
   const source_ms=ms(e.timestamp);
   const marker={type:e.event_type,token_id:id,condition_id:e.market.toLowerCase(),source_ms};
   if(e.event_type==='new_market'){
@@ -153,22 +157,33 @@ export function acceptMarket(doc,data,cfg,now=stamp()){
   if(!token(id)||!watched(cfg,id)||!validSync(doc,id))continue;
   const b=books(doc,id);
   if(e.event_type==='last_trade_price'&&price(e.price)&&dec(e.size)){
+   marketData(doc,now);
    const last={price:e.price,size:e.size,side:['BUY','SELL'].includes(e.side)?e.side:null,source_ms:ms(e.timestamp)};
    if(JSON.stringify(last)===JSON.stringify(b.last_trade))continue;
    b.last_trade=last;
    append(doc,{type:'last_trade',token_id:id,at_ms:now,...last});
   }
-  if(e.event_type==='tick_size_change'&&price(e.new_tick_size))b.tick_size=e.new_tick_size;
+  if(e.event_type==='tick_size_change'&&price(e.new_tick_size)){b.tick_size=e.new_tick_size;marketData(doc,now);}
   if(e.event_type==='best_bid_ask'&&price(e.best_bid)&&price(e.best_ask)){
+   marketData(doc,now);
    const top={bid:decimalKey(e.best_bid),ask:decimalKey(e.best_ask),spread:price(e.spread)?decimalKey(e.spread):null,source_ms:ms(e.timestamp)};
    if(JSON.stringify(top)!==JSON.stringify(b.provider_top)){b.provider_top=top;append(doc,{type:'provider_top',token_id:id,at_ms:now,...top});}
   }
  }
 }
+// The wire also emits slug-only lifecycle records, not safely joinable to a watched game ID.
+const sportsSlug=x=>typeof x==='string'&&x.length<=160&&/^[a-z0-9]+(?:-[a-z0-9]+)+$/i.test(x);
 export function acceptSports(doc,data,cfg,now=stamp()){
  const x=data?.topic==='sports'?data.payload:data;
  const id=typeof x?.gameId==='number'&&Number.isSafeInteger(x.gameId)?String(x.gameId):x?.gameId;
- if(!gid(id)||!cfg.game_ids.includes(id))return;
+ const channel=doc.channels.sports;
+ const identified=gid(id)&&typeof x.status==='string'&&x.status.trim().length>0&&text(x.status,64)!==null;
+ const slugOnly=x?.gameId==null&&sportsSlug(x?.slug)&&
+   typeof x.live==='boolean'&&typeof x.ended==='boolean'&&typeof x.leagueAbbreviation==='string'&&
+   x.leagueAbbreviation.trim().length>0&&text(x.leagueAbbreviation,30)!==null;
+ if(!identified&&!slugOnly){channel.invalid_frames++;return false;}
+ channel.last_valid_data_ms=now;
+ if(!identified||!cfg.game_ids.includes(id)){channel.outside_watchlist_frames++;return true;}
  const row={game_id:id,status:text(x.status,64),score:text(x.score,64),period:text(x.period,64),elapsed:text(x.elapsed,64),
   live:bool(x.live),ended:bool(x.ended),home_team:text(x.homeTeam,100),away_team:text(x.awayTeam,100),
   league:text(x.leagueAbbreviation,30)};
@@ -177,6 +192,7 @@ export function acceptSports(doc,data,cfg,now=stamp()){
  doc.games[id]={...row,revision:doc.channels.sports.revision,received_ms:now};
  if(!previous||Object.keys(row).some(k=>row[k]!==previous[k]))
   append(doc,{type:'sports_update',at_ms:now,...row});
+ return true;
 }
 export {emptyDoc};
 
@@ -200,7 +216,7 @@ function makeLane(name,{doc,getConfig,active,getWebSocket=()=>WebSocket,now=stam
  function connect(){
   if(ended||!active())return;
   const g=++generation;
-  c.state='CONNECTING';c.started_ms=now();c.last_frame_ms=null;c.last_valid_data_ms=null;c.last_pong_ms=null;
+  c.state='CONNECTING';c.started_ms=now();c.connection_opened_ms=null;c.connection_handshake_ms=null;c.last_frame_ms=null;c.last_valid_data_ms=null;c.last_pong_ms=null;
   let opened=false;
   try{const WS=getWebSocket();ws=new WS(endpoints[name]);}
   catch{retryLater('CONNECT_FAILED',opened);return;}
@@ -208,7 +224,7 @@ function makeLane(name,{doc,getConfig,active,getWebSocket=()=>WebSocket,now=stam
   ws.addEventListener('open',()=>{
    if(g!==generation)return;
    clearTimeout(timeout);timeout=null;
-   c.state='OPEN';c.connections++;c.last_error=null;c.revision++;opened=true;
+   c.state='OPEN';c.connection_opened_ms=now();c.connection_handshake_ms=Math.max(0,c.connection_opened_ms-c.started_ms);c.connections++;c.last_error=null;c.revision++;opened=true;
    const socket=ws;
    if(name==='market'){
     try{socket.send(JSON.stringify({type:'market',assets_ids:getConfig().tokens,custom_feature_enabled:true}));}
@@ -235,13 +251,7 @@ function makeLane(name,{doc,getConfig,active,getWebSocket=()=>WebSocket,now=stam
    try{
     const j=JSON.parse(body);
     if(name==='market')acceptMarket(doc,j,getConfig(),now());
-    else {
-     const x=j?.topic==='sports'?j.payload:j;
-     const id=typeof x?.gameId==='number'&&Number.isSafeInteger(x.gameId)?String(x.gameId):x?.gameId;
-     if(!gid(id)||text(x.status,64)===null){c.invalid_frames++;return;}
-     c.last_valid_data_ms=now();retry=0;
-     acceptSports(doc,j,getConfig(),now());
-    }
+    else if(acceptSports(doc,j,getConfig(),now()))retry=0;
    }catch{c.invalid_frames++;}
   });
   ws.addEventListener('close',()=>{if(g===generation)retryLater('CONNECTION_CLOSED',opened);});

@@ -78,6 +78,7 @@ test('collector sends exact public subscription and sports pong; checkpoint on s
  await close();
  const got=await streamRead('status',{},dir,()=>at);
  assert.equal(got.channels.market.state,'OFF');assert.equal(got.channels.sports.heartbeats,1);
+ assert.equal(got.channels.market.connection_opened_ms,at);assert.equal(got.channels.market.connection_handshake_ms,0);
  assert.equal(got.channels.sports.last_valid_data_ms,at);
  assert.equal((await streamRead('snapshot',{token_id:'1'},dir,()=>at)).fresh,false);
 });
@@ -96,4 +97,30 @@ test('lifecycle events must contain a watched asset and do not leak unrelated id
  acceptMarket(d,e,cfg,at);acceptMarket(d,e,cfg,at);
  acceptMarket(d,{...e,assets_ids:['555']},cfg,at);
  assert.deepEqual(d.history,[{type:'market_resolved',token_id:'1',condition_id:market,source_ms:at,watched_outcome_won:false,winning_outcome:'No',at_ms:at}]);
+});
+
+test('sports health separates legitimate slug-only and other-game frames from invalid frames',()=>{
+ const d=emptyDoc(),c=d.channels.sports;
+ assert.equal(acceptSports(d,{slug:'nba-test-2026-12-12',leagueAbbreviation:'NBA',live:true,ended:false,score:'1-0'},cfg,at),true);
+ assert.equal(acceptSports(d,{gameId:124,status:'Live',score:'8-9'},cfg,at+1),true);
+ assert.equal(acceptSports(d,{gameId:123,slug:'nba-test-2026-12-12',leagueAbbreviation:'NBA',live:true,ended:false},cfg,at+2),false);
+ assert.equal(acceptSports(d,{slug:'just-no-match'},cfg,at+3),false);
+ assert.equal(c.invalid_frames,2);assert.equal(c.outside_watchlist_frames,2);
+ assert.equal(c.last_valid_data_ms,at+1);
+ assert.equal(Object.keys(d.games).length,0);assert.equal(d.history.length,0);
+ assert.equal(acceptSports(d,{gameId:123,status:'Live',score:'0-1'},cfg,at+4),true);
+ assert.equal(d.games['123'].score,'0-1');assert.equal(c.last_valid_data_ms,at+4);
+});
+test('market last_valid_data_ms tracks only accepted scoped frames, not malformed or older data',()=>{
+ const d=emptyDoc(),c=d.channels.market;
+ acceptMarket(d,{...snapshot,asset_id:'555'},cfg,at);
+ acceptMarket(d,{...snapshot,bids:[{price:'bad',size:'15'}]},cfg,at+1);
+ acceptMarket(d,'PONG',cfg,at+2);
+ assert.equal(c.last_valid_data_ms,null);
+ acceptMarket(d,snapshot,cfg,at+3);
+ assert.equal(c.last_valid_data_ms,at+3);
+ acceptMarket(d,{...snapshot,timestamp:'1769999999999'},cfg,at+4);
+ assert.equal(c.last_valid_data_ms,at+3);
+ acceptMarket(d,change([{asset_id:primary,price:'0.50',size:'18',side:'BUY'}]),cfg,at+5);
+ assert.equal(c.last_valid_data_ms,at+5);
 });

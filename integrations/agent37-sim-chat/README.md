@@ -120,3 +120,5 @@ node "$HOME/.simmer-chat-readonly/universal.mjs" call '{"mode":"SIM","id":"local
 ```
 
 The native MCP `simmer_get_market_context` binding requests `venue=sim` for exactly one Simmer UUID and returns only the named SIM position view plus selected market metadata. The provider can still label slippage estimates as Polymarket; the bridge does not expose those as SIM estimates. Catalog probability is reference data and is not an executable quote, stake approval, or evidence that the account may trade.
+
+Market status distinguishes connection handshake `connection_handshake_ms`, heartbeat `last_pong_ms`, last accepted watched data `last_valid_data_ms`, and quote age in the book snapshot `age_ms`. `apparent_source_lag_ms` is receipt minus provider timestamp, subject to clock skew. The checkpoint's `cache_stale` is not quote age: use the per-book `fresh` and `book_synchronized` together. Sports uses `outside_watchlist_frames` for recognized public messages not attached to a watched game, separate from `invalid_frames`. A valid Sports transport frame may be for another game; check the selected game's snapshot before reporting a score.
