@@ -1,0 +1,9 @@
+{
+  "artifact_id": 15922070347,
+  "artifact_sha256": "4b5310db1c1c80fda7d6d2e0125604ed413828f8563763e3e0f394f272951a71",
+  "commit": "a522229cea57d8ab6b10c91b06ace4ce6eb9d99b",
+  "development_merge": "46d01ef2939a5833b62c0965190d9325471de623",
+  "tree": "33bf33f09d482b4b3abaabd3f985256721a9db47",
+  "wheel_sha256": "e326cd3a5e6cc45c7eec05dc5eed94c1ad288495c764c909e60b7920e316dc71",
+  "workflow_run_id": 47493877366
+}

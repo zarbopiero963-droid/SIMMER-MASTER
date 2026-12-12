@@ -1,0 +1,28 @@
+{
+  "audited_sha": "5f618579e6e2670e592dca27076f9e8cb75700db",
+  "authenticated_calls": 0,
+  "canonical_advertised_at_least_once": 85,
+  "canonical_not_advertised": 52,
+  "keys_by_kind": {
+    "CANONICAL_MCP": 137,
+    "INVENTORY": 367,
+    "OPERATIONAL_SUPPLEMENT": 1
+  },
+  "mcp_client_version": "1.29.0",
+  "profile_counts": {
+    "http_loopback": 4,
+    "stdio_default": 4,
+    "stdio_journal": 5,
+    "stdio_offline_worker": 5,
+    "stdio_order_fixtures": 83,
+    "stdio_reads_opt_in": 76,
+    "stdio_score_legacy": 7,
+    "stdio_score_maximin": 7
+  },
+  "scope": "initialize/tools/list only, local, no provider or tool calls",
+  "supplement_advertised": [
+    "sm_sim_fleet_accounting"
+  ],
+  "tool_invocations": 0,
+  "union": 86
+}

@@ -1,0 +1,12 @@
+{
+  "commit": "5f618579e6e2670e592dca27076f9e8cb75700db",
+  "git_tree": "aab31d3fd65d7315f6370b9931fe857bbfc3f36d",
+  "not_runtime_discovery": true,
+  "provider": "NOT_RUN",
+  "python_tracked": 172,
+  "semantic_code_audit": "OPEN",
+  "test_declarations": 258,
+  "test_declarations_sha256": "8649616a59a1d1e563284df8e191981103077a8991689885428f4246ea959842",
+  "tracked_census_sha256": "8af9365e83bdd224b0086af90b4b3a90985ea461cf456259c486819668e46c10",
+  "tracked_entries": 559
+}

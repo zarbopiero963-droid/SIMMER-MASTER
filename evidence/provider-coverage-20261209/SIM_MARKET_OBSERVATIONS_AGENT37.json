@@ -1,0 +1,99 @@
+{
+  "initial_native_history_mismatch": {
+    "status": "NATIVE_TOOL_ERROR",
+    "case": "external_price_history",
+    "code": "SCHEMA_MISMATCH",
+    "responses": [
+      {
+        "role": "identity",
+        "http": 200
+      },
+      {
+        "role": "admission",
+        "http": 200
+      },
+      {
+        "role": "detail",
+        "http": 200
+      },
+      {
+        "role": "identity",
+        "http": 200
+      },
+      {
+        "role": "admission",
+        "http": 200
+      },
+      {
+        "role": "history",
+        "http": 200
+      }
+    ]
+  },
+  "fixed_native_observation": {
+    "status": "PASS_AUTHENTIC_NATIVE_SCOPED_MARKET_OBSERVATIONS",
+    "utc": "2026-12-09T18:35:45.427635+00:00",
+    "exact_candidate": "0906d750dc255504cf3c0f51bfcc94e7b00cfcd7",
+    "tree": "826a879d2550d637c2e77ecfee405f8c82b4974f",
+    "mcp": "1.29.0",
+    "protocol": "2025-11-25",
+    "scope": "Same pinned Free identity; explicit SIM catalogue admission before fixed metadata or external history GET; native MCP Python STDIO.",
+    "identity_get": 2,
+    "admission_get": 2,
+    "detail_get": 1,
+    "history_get": 1,
+    "negative_gateway_denials": 4,
+    "negative_provider_dispatches": 0,
+    "provider_writes": 0,
+    "results": [
+      {
+        "view": "detail",
+        "known_fields": [
+          "current_probability",
+          "event_id",
+          "event_name",
+          "event_ref",
+          "external_price_yes",
+          "id",
+          "import_source",
+          "outcome",
+          "outcome_name",
+          "question",
+          "resolves_at",
+          "status",
+          "tags",
+          "volume_24h"
+        ],
+        "wire_values_match": true
+      },
+      {
+        "view": "external_price_history",
+        "status": "observed",
+        "provider_points": 7,
+        "timestamp_basis": "provider_offset_not_attested",
+        "returned_points": 7,
+        "interval_minutes": 60,
+        "yes_comparisons": 7,
+        "no_comparisons": 7,
+        "wire_values_match": true
+      }
+    ],
+    "same_wire_only": true,
+    "sdk_parity": "NOT_RUN",
+    "catalogue_completeness": "NOT_ESTABLISHED"
+  },
+  "independent_rest": {
+    "status": "PASS_BOUNDED_HISTORY_REST_PARITY",
+    "exact_candidate": "0906d750dc255504cf3c0f51bfcc94e7b00cfcd7",
+    "direct_http": 200,
+    "matched_points": 7,
+    "exact_order_and_points_equal": true,
+    "yes_equal": 7,
+    "no_equal": 7,
+    "timestamp_strings_equal_for_common": 7,
+    "identity_reads": 2,
+    "admission_reads": 1,
+    "history_reads": 1,
+    "writes": 0
+  }
+}

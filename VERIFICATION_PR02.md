@@ -1,0 +1,16 @@
+# PR02 · Verifica effettiva di supporto e permessi (sola lettura)
+
+Verifica sul repository SIMMER-MASTER: prima privato, poi reso pubblico dal proprietario, 2 dicembre 2026 UTC. Base documentale: d67b111619393e6165eacc3d18b6c3a28d27d5bc. Nessuna impostazione, etichetta, workflow, check, app, segreto, ramo protetto o permesso è stato creato o modificato.
+
+| Prova effettiva | Risultato | Esito |
+|---|---|---|
+| GET repository e branch via GitHub | Repository privato (proprietario personale, default `master`). `master`, `fix/matrix-review-v1` e ramo documentale risultano `protected=false`; default `enforcement_level=off`, zero required context. | Nessuna protezione osservata. |
+| GET `/repos/{owner}/{repo}/rulesets` con connettore | HTTP 403; GitHub chiede Pro oppure di rendere pubblico il repository per abilitare la funzione. | `BLOCKED_PLAN` per enforcement dei ruleset nel repository privato quando era privato; nome del piano di fatturazione non accertato. |
+| GET `/repos/{owner}/{repo}/branches/master/protection` | HTTP 403 «Resource not accessible by integration», distinto dal 403 di entitlement sopra. | Lettura amministrativa `BLOCKED_AUTHORIZATION` per questa integrazione; non implica che l'utente non abbia accesso. |
+| Check runs su SHA base, elenco Actions | Un check CodeRabbit `skipped`; zero run Actions restituiti. | Non prova nessuno degli otto check o la protezione effettiva. |
+| Connettore GitHub della sessione | Lettura repository/PR/check e aggiornamento documentale disponibili; nessuna azione dedicata alla pubblicazione di check runs esposta. I GET a /actions/permissions e /user non risultano supportati dal connettore. | Lettura verificata; scrittura di check, App di Atlas e App del revisore non dimostrate. |
+| Identità indipendente H24 | Nessun token, GitHub App, check run con `Checks: write` o test di pubblicazione/revoca del revisore è stato mostrato o collaudato. | `BLOCKED_AUTHORIZATION / NOT_RUN`; non dedurre capacità da commenti, dalla lettura o da un'automazione ChatGPT generica. |
+
+**Ricontrollo dopo il cambio di visibilità effettuato dal proprietario:** GitHub restituisce `visibility=public`; `GET /rulesets` è riuscito con lista vuota; tutti e tre i branch risultano ancora `protected=false`. Il blocco di piano per l'accesso alla funzione non è più osservato nel repository pubblico, ma manca la configurazione; il GET amministrativo `/branches/master/protection` mantiene il 403 per l'integrazione. Non è stato eseguito alcun tentativo di scrittura di impostazioni. Nessun required check è stato reso effettivo con questo cambio.
+
+GitHub documenta che [la protezione dei rami privati richiede un piano compatibile](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-protected-branches/about-protected-branches) e che [la scrittura di Check Runs richiede una GitHub App](https://docs.github.com/en/rest/checks/runs). La PR02 deve dimostrare la configurazione effettiva con sorgenti autorizzate e SHA/ref esatto in staging. Se non è possibile far rispettare tutti i controlli senza spesa o cambio di visibilità, **nessun merge autonomo**. Un controllo locale o un commento non sostituisce la protezione lato GitHub. Non acquistare nulla, non modificare la visibilità, non escludere gli amministratori dall'enforcement per aggirarlo.

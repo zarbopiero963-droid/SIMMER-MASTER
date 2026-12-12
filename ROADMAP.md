@@ -2,6 +2,8 @@
 
 ## Roadmap del Progetto
 
+> **Aggiornamento permanente (2026-12-02 19:03 UTC):** Google Drive **NON** è più un requisito obbligatorio. Il repository privato GitHub `zarbopiero963-droid/SIMMER-MASTER` è l'**archivio ufficiale unico** per documentazione originale Simmer, traduzione italiana, API Reference, Python SDK, MCP Reference, schemi JSON/OpenAPI, Matrice MASTER, Manifest SHA-256, report di audit, codice sorgente, test, benchmark, roadmap, Issue e Pull Request. La documentazione originale è conservata rispettando le licenze applicabili. PrimeClaws rimane l'ambiente di sviluppo ed esecuzione.
+
 ### Fasi Completate
 
 | Fase | Descrizione | Stato |
@@ -21,14 +23,16 @@
 
 | Fase | Descrizione | Stato |
 |------|-------------|-------|
-| Fase 0B — Google Drive | Setup repository documentale permanente su Google Drive | 🔄 IN CORSO |
+| Fase 0B — Google Drive | **Soppressa** — non più obbligatoria | ❌ Soppressa |
+| Fase 0C — Documentazione Ufficiale Simmer | Acquisizione in corso | 🔄 In corso |
+| Fase 0D — Traduzione Documentazione Italiana | Da avviare dopo 0C | ⏸️ In attesa |
 
 ### Fasi Future (Mandato Permanente)
 
 | Fase | Descrizione | Stato | Note |
 |------|-------------|-------|------|
-| Fase 0C | Documentazione Ufficiale Simmer | ⏸️ Bloccata | Attende approvazione |
-| Fase 0D | Traduzione Documentazione Italiana | ⏸️ Bloccata | Attende approvazione |
+| Fase 0C | Documentazione Ufficiale Simmer | 🔄 In corso | Acquisizione da docs.simmer.markets |
+| Fase 0D | Traduzione Documentazione Italiana | ⏸️ In attesa | Dopo completamento 0C |
 | Fase 1-5 | Audit Completati | ✅ Completato | Già effettuati |
 | Fase 6 | MCP Universale - Sviluppo | ⏸️ Da iniziare | Dopo completamento Fase 0 |
 | Fase 7 | PrimeClaws Deployment | ⏸️ Da iniziare | Installazione riproducibile da GitHub |
@@ -43,6 +47,8 @@
 - ✅ Nessun motore di pronostici
 - ✅ Single concurrent operation
 - ✅ Rispondere sempre in italiano
+- ✅ Google Drive soppresso da requisiti (mandato permanente)
+- ✅ GitHub repository privato è l'archivio ufficiale unico
 - ❌ Non iniziare Fase 6 prima di completare Fase 0
 - ❌ Non acquisire documentazione ufficiale prima di Fase 0C
 - ❌ Non tradurre prima di Fase 0D
@@ -53,3 +59,7 @@
 - **Test Agent ID:** 855336ad-0bec-4e5f-b92f-3ca0336b75a7
 - **Budget:** max 100 SIM per collaudo (1% di 10.000)
 - **Trading Paused:** true
+
+Per PR-09 e PR-10, la tranche R33 verifica offline il limite BUY comprensivo di commissioni e rifiuta i conteggi di registro mancanti o duplicati. Rimane aperto il collegamento della verifica al riscontro contabile autentico.
+
+PR #90 in corso. Il controllo automatico delle quote dopo il POST richiede ancora una prova autentica con registro completo, commissioni osservate e P&L verificabile.

@@ -1,0 +1,11 @@
+# PR-06 — acquisition metadata and a public alternative book
+
+[Sanitized receipt](SIM_MARKET_PROVENANCE_AND_BOOK_PILOT_AGENT37.json) · Exact metadata runtime `d5b6f520808c16577259ee84adeadefc92f7abcc` · [Linux CI offline](https://github.com/zarbopiero963-droid/SIMMER-MASTER/actions/runs/48376450840). 63 offline tests passed, one optional test skipped. Separate static review found no blocker for this scoped use.
+
+The native Simmer observation output now attaches the documentable source/method, exact market, outcome basis and units, keeping the local gateway read time separate from provider observation time. No timestamp is invented (history remains offset-unattested) and 24-hour volume units are left unknown. The native verification used one Free market and matched the provider wire; it is not newly independent SDK or REST parity.
+
+## Official external Polymarket pilot (not an MCP book yet)
+
+Simmer market detail previously admitted through the explicit SIM catalogue supplied both Polymarket token identifiers and import source. [Market by token](https://docs.polymarket.com/api-reference/markets/get-market-by-token) verified their shared condition; [CLOB market info](https://docs.polymarket.com/api-reference/markets/get-clob-market-info) independently verified the labeled YES/NO pair. The two public [order book GETs](https://docs.polymarket.com/api-reference/market-data/get-order-book) each matched both the condition and selected outcome token. Four GETs HTTP 200, no Simmer credential sent to Polymarket, no orders or account changes. Each outcome supplied 47 distinct price-size levels across the two sides. Raw timestamp appeared as 13 digits and ages are recorded under the millisecond interpretation used by the pilot; no freshness guarantee for a later order. This is displayed depth on one venue for one precisely mapped market, not SIM liquidity, depth for all Simmer markets, actual fills, nor observed slippage.
+
+The Python book-weighted calculator is offline-only, with exact rational arithmetic, explicit shares/notional units, and stale/unattested/no-liquidity states. It is not exposed as MCP or connected to this public pilot yet. Do not equate 24-hour volume, displayed sizes, hypothetical allocation and realized execution. No new HARD REAL credit.

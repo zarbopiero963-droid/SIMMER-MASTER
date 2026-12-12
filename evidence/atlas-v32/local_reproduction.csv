@@ -1,0 +1,5 @@
+commit,suite,discovery,sdk_pin_enabled,discovered,passed,skipped,sha256_local_log,provenance
+d980603739163e341325c97a01fa61973c438640,fast,tests/fast,True,19,19,0,32573a0d7464622aebc237015e58ffacdcbbdcacd48f5792ddcccac3b0bee4e5,"independent offline reproduction; sanitized counts, no raw logs"
+d980603739163e341325c97a01fa61973c438640,hard,tests/hard,True,21,21,0,6d6a07547d0f275aa4597716ec909960a463f0c27d86ff57432d6624f0ab74fd,"independent offline reproduction; sanitized counts, no raw logs"
+d980603739163e341325c97a01fa61973c438640,root,tests -p *_test.py,True,174,174,0,8e805014379fb6245ef05fd363b878e390fb5c14bfaaa53700e5e9a21357c753,"independent offline reproduction; sanitized counts, no raw logs"
+d980603739163e341325c97a01fa61973c438640,root-noenv,tests -p *_test.py,False,174,159,15,38cb77a21f44fce0f73f02d2418c0036688b4a8c5dc26fae3680ade79c31fdb6,"independent offline reproduction; sanitized counts, no raw logs"

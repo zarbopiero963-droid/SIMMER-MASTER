@@ -1,0 +1,120 @@
+{
+  "revision": "V3.1",
+  "status": "DESIGN_ONLY_NOT_IMPLEMENTED",
+  "default": "DENY",
+  "pr02": {
+    "methods": [
+      "GET",
+      "HEAD"
+    ],
+    "discovery": [
+      "sm_get_health",
+      "sm_agent_status",
+      "sm_briefing",
+      "sm_get_version_check"
+    ],
+    "allow_any_mutation": false,
+    "allow_post_diagnostic": false
+  },
+  "sim_write_tools": [
+    "sm_sim_order",
+    "sm_sim_batch",
+    "sm_sim_dutch_order",
+    "sm_sim_close_position",
+    "sm_delete_orders_order_id"
+  ],
+  "never_relay": [
+    "DELETE /api/sdk/orders",
+    "DELETE /api/sdk/markets/{market_id}/orders",
+    "POST /api/sdk/copytrading/execute"
+  ],
+  "mandatory_verified_predicates": [
+    "tool_enabled",
+    "route_allowlisted",
+    "sim_profile",
+    "owned_target",
+    "explicit_sim",
+    "provider_contract_verified",
+    "entitlement_verified",
+    "quota_budget_available",
+    "write_approved",
+    "writer_fence_valid",
+    "journal_available",
+    "intent_persisted",
+    "egress_isolated",
+    "real_wallet_credentials_absent"
+  ],
+  "intent_bind": [
+    "account",
+    "tenant",
+    "environment",
+    "venue",
+    "tool",
+    "target",
+    "action",
+    "validated_decimal_payload_digest",
+    "idempotency_key"
+  ],
+  "states": {
+    "new": "RECORD_BEFORE_SEND",
+    "same_intent_replayed": "RETURN_STORED_RECEIPT",
+    "same_key_different_intent": "DENY_IDEMPOTENCY_CONFLICT",
+    "ambiguous_commit": "RECONCILE_READ_ONLY_NO_RETRY",
+    "withdrawn_or_expired": "DENY",
+    "submitted_without_fill": "PENDING_NOT_FILLED",
+    "provider_confirmed": "RECONCILE_BEFORE_FINAL_SUCCESS"
+  },
+  "provenance": {
+    "provider_requires": [
+      "observed_response",
+      "scope_verified",
+      "evidence_resolved",
+      "sha_matches",
+      "schema_verified"
+    ],
+    "fixture_source": "local_fixture",
+    "derived_requires_signed_source_graph": true
+  },
+  "denied_modes": [
+    "live",
+    "polymarket",
+    "kalshi",
+    "sandbox",
+    "auto",
+    "all"
+  ],
+  "currency": "SIM",
+  "public_contract_does_not_authorize_execution": true,
+  "sim_write_dispatch": {
+    "sm_sim_order": {
+      "eligible_routes": [
+        "POST /api/sdk/trade"
+      ],
+      "require": "Explicit venue=sim; server verifies the observed contract for the authenticated principal."
+    },
+    "sm_sim_close_position": {
+      "eligible_routes": [
+        "POST /api/sdk/trade"
+      ],
+      "require": "Own verified SIM position; action=sell; bound to its side, market and shares."
+    },
+    "sm_sim_dutch_order": {
+      "eligible_routes": [
+        "POST /api/sdk/trade"
+      ],
+      "require": "One authorized SIM BUY per verified leg with derived idempotency; halt on ambiguity, no atomicity or compensation assumption."
+    },
+    "sm_sim_batch": {
+      "eligible_routes": [
+        "POST /api/sdk/trades/batch"
+      ],
+      "require": "SIM preservation proven for every leg; no forwarding until venue routing and per-leg ownership are independently proven; no automated fallback."
+    },
+    "sm_delete_orders_order_id": {
+      "eligible_routes": [
+        "DELETE /api/sdk/orders/{order_id}"
+      ],
+      "require": "Future only: verified account/tenant+SIM owner, exact immutable order ID; if provider does not enforce those fences at cancellation, keep route disabled."
+    }
+  }
+}

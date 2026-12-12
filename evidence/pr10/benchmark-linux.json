@@ -1,0 +1,48 @@
+{
+  "scope": "local_sl_tp_observation_no_execution",
+  "series": [
+    {
+      "concurrency": 1,
+      "n": 1000,
+      "p50_ms": 0.005,
+      "p95_ms": 0.006,
+      "p99_ms": 0.043
+    },
+    {
+      "concurrency": 1,
+      "n": 1000,
+      "p50_ms": 0.005,
+      "p95_ms": 0.006,
+      "p99_ms": 0.01
+    },
+    {
+      "concurrency": 1,
+      "n": 1000,
+      "p50_ms": 0.005,
+      "p95_ms": 0.006,
+      "p99_ms": 0.048
+    },
+    {
+      "concurrency": 4,
+      "n": 1000,
+      "p50_ms": 0.005,
+      "p95_ms": 0.008,
+      "p99_ms": 0.077
+    },
+    {
+      "concurrency": 4,
+      "n": 1000,
+      "p50_ms": 0.005,
+      "p95_ms": 0.006,
+      "p99_ms": 0.029
+    },
+    {
+      "concurrency": 4,
+      "n": 1000,
+      "p50_ms": 0.005,
+      "p95_ms": 0.008,
+      "p99_ms": 0.073
+    }
+  ],
+  "max_rss_kib_linux": 13824
+}

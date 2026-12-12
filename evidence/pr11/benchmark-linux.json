@@ -1,0 +1,48 @@
+{
+  "scope": "local_sqlite_replay_50_records",
+  "series": [
+    {
+      "concurrency": 1,
+      "n": 1000,
+      "p50_ms": 0.268,
+      "p95_ms": 0.581,
+      "p99_ms": 1.183
+    },
+    {
+      "concurrency": 1,
+      "n": 1000,
+      "p50_ms": 0.262,
+      "p95_ms": 0.6,
+      "p99_ms": 0.87
+    },
+    {
+      "concurrency": 1,
+      "n": 1000,
+      "p50_ms": 0.264,
+      "p95_ms": 1.303,
+      "p99_ms": 2.942
+    },
+    {
+      "concurrency": 4,
+      "n": 1000,
+      "p50_ms": 3.159,
+      "p95_ms": 7.452,
+      "p99_ms": 9.859
+    },
+    {
+      "concurrency": 4,
+      "n": 1000,
+      "p50_ms": 3.325,
+      "p95_ms": 6.754,
+      "p99_ms": 8.5
+    },
+    {
+      "concurrency": 4,
+      "n": 1000,
+      "p50_ms": 2.947,
+      "p95_ms": 7.332,
+      "p99_ms": 9.477
+    }
+  ],
+  "max_rss_kib_linux": 25472
+}

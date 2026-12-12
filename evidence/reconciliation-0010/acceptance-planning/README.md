@@ -1,0 +1,12 @@
+# SM-DEC-0010 · Accettazione REST, profili e lacune candidate
+
+Codice esaminato: `5f618579e6e2670e592dca27076f9e8cb75700db`. Nessun cambiamento applicativo, nessuna chiamata Simmer.
+
+- [Accettazione delle 88 operazioni REST](REST_TEST_REVIEW.tsv): **24** con asserzione mock sulla rotta esatta, **56** con prova correlata/fixture/diniego e **8** con solo controllo generico di schema. Per ogni metodo e rotta sono indicati prova esistente e caso positivo/negativo residuo. Zero prove autentiche.
+- [Vista di accettazione delle 505 chiavi](test_acceptance_summary.json): unisce la matrice, l'overlay MCP e l'audit REST. I criteri per gli altri gruppi sono una base per definire casi, non confermano che tutte le prove esistenti siano sufficienti. L'artefatto CI contiene `MASTER_TEST_ACCEPTANCE_DRAFT.csv`.
+- [17 requisiti infrastruttura/piani](PLAN_WALLET_HOST_REVIEW.tsv): snapshot documentali, prove software portabili distinte dall'installazione e dai limiti account effettivi. Pro scelto come profilo, non acquistato né convalidato sul conto.
+- [8 ulteriori famiglie di lacune](ADDITIONAL_GAP_CANDIDATES.tsv) nel [registro](../../../MASTER_GAP_REGISTER.csv), oltre alle 12 famiglie iniziali e agli otto rilievi Atlas. Non sono un conteggio di PR né ancora un registro esaustivo. Nella [matrice test](../../../MASTER_TEST_COVERAGE.csv) le 21 voci hanno uno stato con perimetro riportato; autenticità, 24 ore consecutive e audit indipendente rimangono NOT_RUN.
+
+**Guardrail per collaudo autentico:** l'archivio [FAQ](../../../docs_acquired/FAQ.md) documenta auto-riscatto server-side per wallet gestito in particolari percorsi, inclusi briefing/context. L'[API Overview](../../../docs_acquired/API_Overview.md) distingue le impostazioni del client dalle uscite del monitor server-side. Il solo verbo GET o la disabilitazione del codice client non provano assenza di effetti. Non invocare questi percorsi per scoprire che cosa fanno: verificare prima la separazione SIM e l'impossibilità di effetti reali, altrimenti bloccarli. Non cambiare account o impostazioni per questa tranche.
+
+Restano da risolvere i legami e l'applicabilità dove l'evidenza è ancora indiretta, per chiudere il registro e assegnare la sequenza finale. Il piano [HARD_REAL_MCP](../closure-plan/HARD_REAL_CASE_PLAN.tsv) è disponibile per 24 casi: **0/24 eseguiti**. Nessuna autorizzazione al rilascio o a test esterni, LIVE OFF.

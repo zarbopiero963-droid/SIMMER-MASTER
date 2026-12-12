@@ -1,0 +1,29 @@
+{
+  "status": "PASS_SCOPED_NATIVE_GATEWAY_RECONNECT_OBSERVATION",
+  "utc": "2026-12-09T17:36:23.064329+00:00",
+  "exact_candidate": "6f4025147442e7477d1309822503c894575c1ff9",
+  "tree": "ded0dccb495cbc671983ec0fbf810b2c63696d88",
+  "mcp": "1.29.0",
+  "protocol": "2025-11-25",
+  "scope": "Same ephemeral local operator grant across independent native Python Streamable HTTP clients on isolated stateless TLS loopback; then revoked before a third distinct TCP connection. No account grant changed.",
+  "fresh_scoped_native_client_reads": 2,
+  "structured_scope_match": true,
+  "independent_tcp_connections": 3,
+  "client_tls_verified": true,
+  "client_tls_hostname_verification": "loopback IP SAN with dedicated test trust only",
+  "public_health_https_provider_status": [
+    200,
+    200
+  ],
+  "fresh_connection_refused_after_revocation": 401,
+  "revoked_provider_dispatches": 0,
+  "provider_writes": 0,
+  "excluded": [
+    "external issuer integration",
+    "persistent MCP state (server is stateless)",
+    "production issuer revocation",
+    "SIM writes",
+    "remote ingress"
+  ],
+  "harness_sha256": "f8099acb56f5fcbc35be59bb1e1c57a7dd2324510b0b9f338c2e1468463f32b8"
+}

@@ -1,0 +1,48 @@
+{
+  "scope": "local_financial_default_deny",
+  "series": [
+    {
+      "concurrency": 1,
+      "n": 1000,
+      "p50_ms": 0.001,
+      "p95_ms": 0.001,
+      "p99_ms": 0.001
+    },
+    {
+      "concurrency": 1,
+      "n": 1000,
+      "p50_ms": 0.001,
+      "p95_ms": 0.001,
+      "p99_ms": 0.001
+    },
+    {
+      "concurrency": 1,
+      "n": 1000,
+      "p50_ms": 0.001,
+      "p95_ms": 0.001,
+      "p99_ms": 0.001
+    },
+    {
+      "concurrency": 4,
+      "n": 1000,
+      "p50_ms": 0.001,
+      "p95_ms": 0.001,
+      "p99_ms": 0.001
+    },
+    {
+      "concurrency": 4,
+      "n": 1000,
+      "p50_ms": 0.001,
+      "p95_ms": 0.001,
+      "p99_ms": 0.001
+    },
+    {
+      "concurrency": 4,
+      "n": 1000,
+      "p50_ms": 0.001,
+      "p95_ms": 0.001,
+      "p99_ms": 0.001
+    }
+  ],
+  "max_rss_kib_linux": 15360
+}

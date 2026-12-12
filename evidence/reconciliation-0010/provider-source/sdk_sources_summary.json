@@ -1,0 +1,10 @@
+{
+  "audited_sha": "5f618579e6e2670e592dca27076f9e8cb75700db",
+  "evidence": "static source identity only; no project implementation or provider call inferred",
+  "sdk_archive_sha256": "28890f7244afed4444f98fe05822924d00483b0d1a91591953334305bbaefdf0",
+  "source_modules": 35,
+  "symbol_counts": {
+    "FUNCTION": 88,
+    "METHOD": 135
+  }
+}

@@ -1,0 +1,54 @@
+name: R06 scoped managed-fixture accounting (offline)
+on:
+  push:
+    branches: ['dot/residual-r06-managed-accounting']
+permissions:
+  contents: read
+jobs:
+  qualification:
+    name: ci/residual-r06-managed-accounting
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install gateway and pinned read-test SDK
+        run: |
+          set -euo pipefail
+          python -m pip install . 'requests>=2.32.4,<3'
+          sdk="$RUNNER_TEMP/simmer_sdk-0.27.3.tar.gz"
+          curl --fail --silent --show-error --max-time 40 --output "$sdk" https://files.pythonhosted.org/packages/3e/b3/12e2726989d1197adf00376a46155d283fc7097f744376b19649d59e3018/simmer_sdk-0.27.3.tar.gz
+          echo "28890f7244afed4444f98fe05822924d00483b0d1a91591953334305bbaefdf0  $sdk" | sha256sum --check
+          python -m pip install --no-deps "$sdk"
+      - name: Offline qualification and exact-SHA manifest
+        run: |
+          set -euo pipefail
+          unset SIMMER_MASTER_READ_API_KEY SIMMER_API_KEY WALLET_PRIVATE_KEY SIMMER_PRIVATE_KEY SOLANA_PRIVATE_KEY OWS_WALLET
+          export SIMMER_SDK_SDIST="$RUNNER_TEMP/simmer_sdk-0.27.3.tar.gz"
+          export SIMMER_SDK_RUNTIME_TEST=1 SIMMER_PR17_REQUIRE_NOTIFY=1
+          out="$RUNNER_TEMP/r06"
+          mkdir "$out"
+          git rev-parse HEAD > "$out/commit.txt"
+          {
+            python -m unittest discover -s tests/fast -v
+            python -m unittest discover -s tests/hard -v
+            python -m unittest discover -s tests -p '*_test.py' -v
+            python audit/verify_v31.py .
+            python audit/verify_operational_contracts.py
+            python scripts/pr02_scan_delta.py
+            python scripts/pr12_benchmark.py
+            python scripts/pr19_benchmark.py
+          } 2>&1 | tee "$out/offline.log"
+          (cd "$out" && sha256sum commit.txt offline.log > SHA256SUMS)
+      - name: Publish R06 offline evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: residual-r06-${{ github.sha }}
+          path: ${{ runner.temp }}/r06/
+          if-no-files-found: error
+          retention-days: 7

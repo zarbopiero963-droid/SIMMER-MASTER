@@ -1,0 +1,3 @@
+id,roadmap_pr,tool,development_state,external_certification
+SPORT-CORRECT-SCORE,PR08,sm_correct_score_catalog,LOCAL_RULE_VALIDATOR_AND_FIXTURE,DEFERRED
+DUTCHING,PR08,sm_sim_dutch_order,LOCAL_PREVIEW_NO_DISPATCH,DEFERRED

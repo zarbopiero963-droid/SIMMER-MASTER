@@ -1,0 +1,23 @@
+{
+  "audited_sha": "5f618579e6e2670e592dca27076f9e8cb75700db",
+  "authentic_certification": "NOT_RUN",
+  "authentic_pass": 0,
+  "claim": "integrated trace view, not final gap or coverage certification",
+  "evidence_states": {
+    "CANDIDATE_EVIDENCE_NEEDS_ASSERTION_MATCH": 207,
+    "EXPLICIT_PARTIAL_SOFTWARE": 91,
+    "UNRESOLVED_DO_NOT_INFER_MISSING": 207
+  },
+  "keys_by_kind": {
+    "CANONICAL_MCP": 137,
+    "INVENTORY": 367,
+    "OPERATIONAL_SUPPLEMENT": 1
+  },
+  "rows": 505,
+  "source_split": {
+    "OTHER": 56,
+    "REST": 88,
+    "SDK_CLIENT": 63,
+    "SDK_FAMILY": 160
+  }
+}

@@ -1,0 +1,313 @@
+{
+  "unique_closed_gate_count": 9,
+  "total": 24,
+  "certifications": [
+    {
+      "id": "HRM-09",
+      "state": "PASS",
+      "scope": "Authenticated identity READ only through native STDIO on Agent37",
+      "candidate_sha": "699041678ce92a4343677360342cf508379c3fe6",
+      "tested_tree": "42350723cab490c0ef12902cdfa21625194c5d6d",
+      "utc_registered": "2026-12-09T15:45:22.077Z",
+      "procedure": "Initialize native MCP, call sm_agent_status, correlate one allowlisted GET via exact gateway private receipt and monotonic interval; validate output schema and pin.",
+      "expected": "Authenticated intended identity via MCP reaches a single authorized Simmer READ without mutations",
+      "actual": "Identity pin match, valid partial identity projection, upstream HTTP 200",
+      "mcp_calls": 1,
+      "provider_get_calls": 1,
+      "mutation_calls": 0,
+      "redacted_receipt": "HRM09_CORRELATION.json",
+      "receipt_git_blob": "2edc4773b0e56fbc504a801e1e7250b9bf60615b",
+      "receipt_sha256": "3bdce57b4f75b2da7c1d9a6f8eefad8d1c8bb55d9bbd12f8ab70c89b7cdad246",
+      "independent_review": {
+        "decision": "APPROVED_LIMITED",
+        "scope": "Same exact native STDIO read; reviewer recomputed receipt SHA and checked correlation, pin and native contract.",
+        "excludes": [
+          "HRM04",
+          "HRM05",
+          "HRM08 remote client",
+          "HRM10",
+          "HRM11",
+          "HRM24",
+          "other SHA",
+          "production"
+        ]
+      },
+      "CI": "48322813439 prior exact f2d3b38 offline qualification only",
+      "plan_limitation": "Free attested for identity READ; no commercial denial from this proof"
+    },
+    {
+      "id": "HRM-10",
+      "state": "PASS",
+      "scope": "Only portfolio SIM: same query through native MCP, direct REST and exact isolated SDK get_portfolio method on same pinned subject and bounded window.",
+      "candidate_sha": "f612fd8eb60cfc578b4fd71892635beed03ff804",
+      "tested_tree": "63e2f633355325267d0e0a6cbc5cf989ce885f47",
+      "utc_registered": "2026-12-09T15:51:45.654Z",
+      "expected": "Identical SIM query, documented fields and pinned identity; no writes.",
+      "actual": "Three target GET HTTP 200; four present fields agree; as-of absent in all.",
+      "mcp_calls": 1,
+      "total_provider_calls": 5,
+      "identity_preflights": 2,
+      "target_get_calls": 3,
+      "mutations": 0,
+      "redacted_receipt": "SIM_PORTFOLIO_PARITY_CORRELATED.json",
+      "receipt_git_blob": "fac632e209d1a0462d547f9ada7fbc5c27d139d4",
+      "independently_reviewed_prior_same_candidate_blob": "7c4ad5ee5e28c2ff0d24b4910e821ec3c9d6b71b",
+      "independently_reviewed_prior_receipt_sha256": "f16d716f5fd7f4599795d6a4a21f7cd58d4ad3017daa830c04cd31fe8f3eeec6",
+      "independent_review": {
+        "decision": "APPROVED_LIMITED",
+        "scope": "Bounded portfolio method-level SDK parity. Role-labelled traces and exact harness pins reproduced on same candidate afterward.",
+        "excludes": [
+          "full installed SDK transport",
+          "active SIM positions (no exact SDK query)",
+          "SDK constructor",
+          "unscoped or LIVE routes",
+          "other SHAs",
+          "deployment"
+        ]
+      },
+      "CI": "48341013980 / 148435152850; exact 53+4 local qualification, separate genuine Agent37 runs",
+      "plan_limitation": "Free attested for the three observed GET requests to portfolio; no other grant inferred."
+    },
+    {
+      "id": "HRM-24",
+      "state": "PASS",
+      "scope": "Controlled deny-only native STDIO MCP for an inert no-credential, no-egress process on Agent37.",
+      "candidate_sha": "f612fd8eb60cfc578b4fd71892635beed03ff804",
+      "tested_tree": "63e2f633355325267d0e0a6cbc5cf989ce885f47",
+      "utc_registered": "2026-12-09T15:54:11.705Z",
+      "expected": "Refuse disallowed financial names and LIVE requests before provider dispatch.",
+      "actual": "40 deny-registry names absent from discovery; 43 of 43 POLICY_DENIED; 0 provider attempts and no inherited sockets. Kernel denies socket/connect; IPv4 and IPv6 probes returned EPERM.",
+      "mcp_calls": 43,
+      "total_provider_calls": 0,
+      "mutations": 0,
+      "redacted_receipt": "HRM24_AGENT37_INERT.json",
+      "receipt_git_blob": "e23d433813537925d54c398170a3259d4e094125",
+      "receipt_sha256": "b9c80474a24b961c8b3fa092b1ab45e29ec115051d9a9be0c56c9a7ff41922c4",
+      "harness_sha256": {
+        "observe": "e7f35550d4cc4b57e959a915c163d2364ac2b8ab7810c0a67edefd9292d37c14",
+        "server": "a843fc390650c4492f800553f7456348b5a6128491c4c8008a55c8fcb10cca86"
+      },
+      "independent_review": {
+        "decision": "APPROVED_LIMITED",
+        "scope": "Independently recomputed immutable proof and per-input fingerprints, verified no funding/egress and exact 43 denials.",
+        "excludes": [
+          "production",
+          "credentialed domains",
+          "remote transport",
+          "enabled SIM execution",
+          "positive LIVE behavior",
+          "other SHA"
+        ]
+      },
+      "CI": "48341013980 / 148435152850; exact 53+4 local qualification separate from actual native deny-only run",
+      "plan_limitation": "Not applicable to credential-free denials",
+      "prior_attempt": "First harness stopped on local startup timeout; NOT_RUN, not counted."
+    },
+    {
+      "id": "HRM-08",
+      "state": "PASS",
+      "scope": "Native Python MCP STDIO only on Agent37: explicit SIM portfolio and active positions reads",
+      "candidate_sha": "f612fd8eb60cfc578b4fd71892635beed03ff804",
+      "tested_tree": "63e2f633355325267d0e0a6cbc5cf989ce885f47",
+      "tested_at_utc": "2026-12-09T15:48:59.831765Z",
+      "utc_registered": "2026-12-09T16:55:09.284Z",
+      "procedure": "Initialize Python MCP 1.29.0, protocol 2025-11-25; invoke two authorized SIM read tools; validate structured output, link upstream events and verify HTTP success.",
+      "expected": "At least one permitted read through an authentic MCP client with validated structured output and correlated provider provenance.",
+      "actual": "Two qualified positives with valid partial projections, two identity and two specific SIM GETs all HTTP 200 and correlated. Ten invalid or unsupported mode invocations denied without upstream; not counted as positive reads.",
+      "mcp_calls": 12,
+      "positive_mcp_calls": 2,
+      "provider_get_calls": 4,
+      "mutations": 0,
+      "redacted_receipt": "SIM_EXPLICIT_SCOPE_12_AGENT37.json",
+      "receipt_git_blob": "c7650255a31dbfccf0041c233dadfc1f4e2668ba",
+      "CI": "48341013980 / 148435152850 exact f612fd8, offline separate from native provider receipt",
+      "independent_review": {
+        "decision": "APPROVED_LIMITED_EXACT_SHA",
+        "scope": "Independent evidence review confirmed native STDIO, schema, exact route and provider correlation; Node receipt corroborates read only.",
+        "excludes": [
+          "remote transport",
+          "ChatGPT",
+          "OpenClaw",
+          "other SHA",
+          "production",
+          "SIM writes",
+          "HRM12 quotas"
+        ]
+      },
+      "plan_limitation": "Observed on the existing Free account for these two read paths only"
+    },
+    {
+      "id": "HRM-12",
+      "state": "PASS",
+      "scope": "Authentic single-process Agent37 loopback Streamable HTTP, Python and Node standard MCP client; two distinct local read-only grants, one existing pinned Free identity.",
+      "candidate_sha": "6f4025147442e7477d1309822503c894575c1ff9",
+      "tested_tree": "ded0dccb495cbc671983ec0fbf810b2c63696d88",
+      "tested_at_utc": "2026-12-09T16:57:39.754366+00:00",
+      "utc_registered": "2026-12-09T16:58:30.144Z",
+      "procedure": "Open independent MCP connections, call with shared authorization A concurrently, reopen A, then test independent authorization B and global rejection.",
+      "expected": "A shares and retains its quota across connections, B remains usable while A exhausts its quota, aggregate allowance is respected and denied calls do not dispatch.",
+      "actual": "A native calls (Python/Node) both HTTP-proven with 823.384 ms overlap; A excess 429, fresh MCP reconnection retains 429. B read succeeds; next B 429 aggregate. Anonymous 401. Three permitted upstream GET identity 200, no denied dispatch and no writes.",
+      "tool_invocations": 7,
+      "positive_mcp_calls": 3,
+      "provider_get_calls": 3,
+      "mutations": 0,
+      "redacted_receipt": "HRM12_AGENT37_AUTHORIZATION_QUOTAS.json",
+      "receipt_git_blob": "e3530a2eaca1a5db699821fec4bb042b2d7a729b",
+      "CI": "48355454457 / 148487283652 exact head; 53 regression + 8 quota/private + 4 diagnostic offline tests PASS, provider step skipped; genuine observation separate",
+      "independent_review": {
+        "decision": "APPROVED_LIMITED_EXACT_SHA",
+        "scope": "Two fixed local grants, status-only, atomic per-grant and aggregate quotas within one listener; real identity reads and observed throttling.",
+        "excludes": [
+          "provider account-wide usage by other processes",
+          "more provider accounts",
+          "different data scopes",
+          "external ingress",
+          "multiprocess or restart durability",
+          "SIM writes",
+          "LIVE",
+          "production"
+        ]
+      },
+      "plan_limitation": "Verified three ordinary reads on the existing Free account; no intentional provider limit exhaustion. Local three-burst plus one/minute budget is below the documentary 30/min per-key default for other SDK routes; account-wide load outside this listener was not measured."
+    },
+    {
+      "id": "HRM-15",
+      "state": "PASS",
+      "scope": "Authentic STDIO read crash durability on one disposable Agent37 process, one target boundary after temporary evidence file fsync before atomic rename.",
+      "candidate_sha": "6f4025147442e7477d1309822503c894575c1ff9",
+      "tested_tree": "ded0dccb495cbc671983ec0fbf810b2c63696d88",
+      "tested_at_utc": "2026-12-09T17:08:53.961990+00:00",
+      "utc_registered": "2026-12-09T17:16:44.109Z",
+      "procedure": "Run real authenticated MCP identity read and verify finalized receipt digest. Issue second real read, hold scratch evidence atomic publication at the injected after-fsync boundary and SIGKILL only the verified disposable child. Compare finalized receipts before and after fresh process discovery.",
+      "expected": "Previously acknowledged evidence is byte-identical; interrupted request receives no success and does not become an official receipt.",
+      "actual": "Two HTTP 200 identity GETs. First acknowledged receipt unchanged before/after kill and fresh process. Interrupted call surfaced McpError, no promotion, one unpromoted temporary file, fresh STDIO discovery without extra upstream calls.",
+      "tool_invocations": 2,
+      "positive_mcp_calls": 1,
+      "provider_get_calls": 2,
+      "mutations": 0,
+      "redacted_receipt": "HRM15_AGENT37_READ_CRASH.json",
+      "receipt_git_blob": "c5c1efb0c1cbfe6c5f2c0162e3ec0afb0a91aa2c",
+      "CI": "48355454457 / 148487283652 exact head existing tests; native real crash challenge executed separately",
+      "independent_review": {
+        "decision": "APPROVED_LIMITED_EXACT_SHA",
+        "scope": "Verified isolated failure at pre-publication boundary, physical provider exchange and stable committed receipt.",
+        "excludes": [
+          "automatic restart",
+          "host reboot or loss",
+          "power failure",
+          "orphan file cleanup",
+          "provider operation replay",
+          "SIM writes",
+          "HRM16",
+          "HRM21",
+          "production"
+        ]
+      },
+      "plan_limitation": "Observed on the existing Free account for two identity GETs only; no commercial denial."
+    },
+    {
+      "id": "HRM-21",
+      "state": "PASS",
+      "scope": "Manual native STDIO read-only release A→B→A and previous read receipt snapshot restore on isolated Agent37.",
+      "candidate_sha": "6f4025147442e7477d1309822503c894575c1ff9",
+      "tested_tree": "ded0dccb495cbc671983ec0fbf810b2c63696d88",
+      "prior_and_rollback_candidate_sha": "f612fd8eb60cfc578b4fd71892635beed03ff804",
+      "prior_and_rollback_tree": "63e2f633355325267d0e0a6cbc5cf989ce885f47",
+      "tested_at_utc": "2026-12-09T17:25:50.946063+00:00",
+      "utc_registered": "2026-12-09T17:26:35.163Z",
+      "procedure": "Verify clean immutable A/B Git trees and exact CI. Make one native authenticated read on each stage. Freeze and hash A receipt snapshot, run B separately, then start a fresh copy at A with validated prior A bytes and compare after a new successful read.",
+      "expected": "Actual read-only upgrade and return to previous version/snapshot; previously acknowledged evidence remains intact and no remote compensations occur.",
+      "actual": "Three real GET /api/sdk/agents/me HTTP 200 on same pinned identity; previous A receipt byte-identical after restore, B evidence preserved separately, restored A receipt count 1 to 2 only after new authentic read.",
+      "tool_invocations": 3,
+      "positive_mcp_calls": 3,
+      "provider_get_calls": 3,
+      "mutations": 0,
+      "redacted_receipt": "HRM21_AGENT37_READ_ROLLBACK.json",
+      "receipt_git_blob": "fd5d4bbaa219c2df4f2edc93aa52099e0327ddab",
+      "receipt_sha256": "7b00dd808a4dac9154410499be431ee4d30e30178baab347b8c74c1313db619c",
+      "CI": "A 48341013980 / 148435152850; B 48355454457 / 148487283652; actual native rollback observed separately",
+      "independent_review": {
+        "decision": "APPROVED_LIMITED_EXACT_SHA",
+        "scope": "Recomputed receipt SHA and Git blob, exact A/B trees and CI reviewed; manual read-only snapshot restore only.",
+        "excludes": [
+          "automated rollback",
+          "operative ledger migration",
+          "production",
+          "host reboot",
+          "remote inference",
+          "SIM or LIVE writes"
+        ]
+      },
+      "plan_limitation": "Verified existing Free identity GETs; no commercial claims."
+    },
+    {
+      "id": "HRM-17",
+      "state": "PASS",
+      "scope": "Operator-controlled ephemeral local grant revocation over a private stateless loopback MCP Streamable HTTP listener on Agent37, existing and fresh TCP connections.",
+      "candidate_sha": "6f4025147442e7477d1309822503c894575c1ff9",
+      "tested_tree": "ded0dccb495cbc671983ec0fbf810b2c63696d88",
+      "tested_at_utc": "2026-12-09T17:33:45.596592+00:00",
+      "utc_registered": "2026-12-09T17:34:25.318Z",
+      "procedure": "Initialize the native MCP client with an ephemeral loopback grant and execute one authenticated-local public provider health read; mark trusted local operator introspection inactive and send the same syntactically valid read using the existing HTTP connection and a fresh connection.",
+      "expected": "Same open connection and a new connection refuse the revoked grant without upstream dispatch.",
+      "actual": "Initial native health tool output schema valid and actual public HTTPS GET 200. Two inactive introspection checks; 401 over same TCP and fresh TCP. No rejected request reached the provider, no real provider grant changed, no writes.",
+      "tool_invocations": 3,
+      "positive_mcp_calls": 1,
+      "provider_get_calls": 1,
+      "provider_calls_after_revocation": 0,
+      "mutations": 0,
+      "redacted_receipt": "HRM17_AGENT37_LOCAL_REVOCATION.json",
+      "receipt_git_blob": "37b70a2b99a73c3d29e02a805cc499a7bda2dd72",
+      "receipt_sha256": "e7459dc200cc78f9df1bbfd5bdd92c058eeebef903ba903729ffd15d97104f56",
+      "CI": "48355454457 / 148487283652 exact head offline qualification; real loopback/provider observation separate",
+      "independent_review": {
+        "decision": "APPROVED_LIMITED_EXACT_SHA",
+        "scope": "Real gate applied on same open TCP peer and separate fresh peer with trusted local introspection revocation; immutable blob recomputed.",
+        "excludes": [
+          "external issuer",
+          "production",
+          "hosted or remote ingress",
+          "persistent MCP session state",
+          "SIM writes",
+          "provider account grant changes"
+        ]
+      },
+      "plan_limitation": "Only public health GET; no authenticated provider entitlement needed or inferred."
+    },
+    {
+      "id": "HRM-18",
+      "state": "PASS",
+      "scope": "Native Python MCP Streamable HTTP reconnect and revoked-grant rejection on an isolated stateless Agent37 TLS loopback listener.",
+      "candidate_sha": "6f4025147442e7477d1309822503c894575c1ff9",
+      "tested_tree": "ded0dccb495cbc671983ec0fbf810b2c63696d88",
+      "tested_at_utc": "2026-12-09T17:36:23.064329+00:00",
+      "utc_registered": "2026-12-09T17:37:03.050Z",
+      "procedure": "Open two independently initialized Python MCP clients using the same ephemeral local grant and verified dedicated TLS trust with loopback IP SAN, check equivalent scope and public health structured output; revoke locally and try the same read over a third distinct TLS/TCP connection.",
+      "expected": "Fresh authorized connection preserves the same read scope over verified TLS; revoked local grant cannot be reused or forwarded.",
+      "actual": "Two real public health HTTPS GET HTTP 200 on distinct verified TLS sockets with same grant and scope. Fresh third verified TLS socket after local revocation returned 401; no post-revocation dispatch, no writes, no provider account grant changed.",
+      "tool_invocations": 3,
+      "positive_mcp_calls": 2,
+      "provider_get_calls": 2,
+      "provider_calls_after_revocation": 0,
+      "mutations": 0,
+      "redacted_receipt": "HRM18_AGENT37_TLS_RECONNECT.json",
+      "receipt_git_blob": "9d07b89fe7724560d57c54dec38431ab3eb6e89a",
+      "receipt_sha256": "4eace59b713b8a40a30d837f40d3792120691cdf2f7d1d49102cae82531adec6",
+      "prior_plain_loopback_receipt_git_blob": "3341bae2bbe8b948183b96147656bae843cba40a",
+      "CI": "48355454457 / 148487283652 exact head offline qualification; authentic local TLS proof separately observed",
+      "independent_review": {
+        "decision": "APPROVED_LIMITED_EXACT_SHA",
+        "scope": "Independently recomputed immutable redacted receipt hash and checked TLS reconnect/revoked-grant criterion on isolated exact runtime.",
+        "excludes": [
+          "external issuer",
+          "production",
+          "hosted or remote ingress",
+          "persistent MCP sessions and replay",
+          "SIM writes",
+          "provider account grant changes"
+        ]
+      },
+      "plan_limitation": "Public health GET only; no provider entitlement inferred."
+    }
+  ]
+}

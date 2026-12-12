@@ -1,0 +1,4 @@
+# R09 — Portafoglio, cashout e settlement
+Base 2835842b2c0fcab9fa39beb9f1974ae202bd779c. Fonti archiviate: Portfolio.md, Positions.md, Get_Trades.md, Trade.md. Nessuna inferenza di disponibilità commerciale o commissione effettiva.
+Il cashout resta isolato: identità esplicita, account e fixture coerenti, solo il trasporto mock di R07. Un digest generico del livello ordini non conferma il cashout. Per un eseguito confermato nel modello sono necessari posizione e ricevuta corrispondenti, quantità esatta, saldi SIM pre/post e importi lordi e commissione espliciti. Dati mancanti, non coerenti o non attribuibili lasciano il journal ambiguo, senza reinvio.
+Regressioni: cashout parziale e totale, fee a otto decimali senza approssimazione, overclose e mismatch, ricevute, digest non pertinente, casi settlement win/loss/void e replay già coperti. Nessuna parità autentica attestata e nessun nuovo percorso esecutivo verso Simmer. LIVE OFF.

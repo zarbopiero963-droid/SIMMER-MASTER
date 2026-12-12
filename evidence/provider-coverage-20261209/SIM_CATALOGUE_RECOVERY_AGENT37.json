@@ -1,0 +1,30 @@
+{
+  "status": "PASS_AUTHENTIC_NATIVE_RECOVERY_TWO_PROCESSES",
+  "utc": "2026-12-09T18:25:20.767530+00:00",
+  "exact_candidate": "90881fbf0f7ffc764948c2f2c5d893b4237190b9",
+  "tree": "773bbca9b551e5384604ab20926791fc9ad18887",
+  "mcp": "1.29.0",
+  "protocol": "2025-11-25",
+  "first_process_observed_markets": 5,
+  "second_process_episode_markets": 10,
+  "same_episode": true,
+  "prior_episode_preserved": false,
+  "first_stop": "request_budget",
+  "second_stop": "request_budget",
+  "second_dispositions": [
+    "anchor_matched",
+    "accepted"
+  ],
+  "catalogue_offsets": [
+    0,
+    0,
+    5
+  ],
+  "identity_get": 3,
+  "catalogue_get": 3,
+  "negative_requests": 4,
+  "negative_dispatches": 0,
+  "writes": 0,
+  "snapshot_attested": false,
+  "sdk_parity": "NOT_APPLICABLE_PROJECT_RECOVERY"
+}

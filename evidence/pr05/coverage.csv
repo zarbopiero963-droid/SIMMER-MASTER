@@ -1,0 +1,2 @@
+id,roadmap_pr,tool,implementation,external_certification,rest_sdk_authentic_sim
+RECOVERY-IDEMPOTENCY,PR05,sm_operation_status,LOCAL_RUNTIME,DEFERRED,NOT_APPLICABLE_NO_PROVIDER_CALLS

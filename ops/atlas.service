@@ -1,0 +1,41 @@
+[Unit]
+Description=SIMMER PR02 isolated Atlas local handoff plane
+After=local-fs.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=notify
+NotifyAccess=main
+WatchdogSec=30s
+User=simmer-atlas
+Group=simmer-atlas
+WorkingDirectory=/opt/simmer-atlas
+StateDirectory=simmer-atlas
+StateDirectoryMode=0700
+RuntimeDirectory=simmer-atlas
+RuntimeDirectoryMode=0700
+ExecStart=/usr/bin/python3 -B -m qa.atlas.queue_worker --config /etc/simmer-atlas/config.json --key-dir ${CREDENTIALS_DIRECTORY} serve --inbox /var/lib/simmer-atlas/inbox
+LoadCredential=github-source:/etc/simmer-atlas/keys/github-source
+LoadCredential=requester:/etc/simmer-atlas/keys/requester
+LoadCredential=runner:/etc/simmer-atlas/keys/runner
+Restart=on-failure
+RestartSec=5s
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+# Local-only queue. The existing OpenClaw runner, not this unit, performs HTTPS.
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

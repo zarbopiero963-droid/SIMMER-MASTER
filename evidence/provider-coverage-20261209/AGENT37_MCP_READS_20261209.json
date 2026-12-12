@@ -1,0 +1,66 @@
+{
+  "observation_utc": "2026-12-09T15:39:00.677Z",
+  "candidate": "699041678ce92a4343677360342cf508379c3fe6",
+  "transport": "Agent37 real native STDIO and separate HTTPS REST controls",
+  "mcp_authenticated_identity": {
+    "code": null,
+    "is_error": false,
+    "schema": "PASS",
+    "source": "simmer_rest",
+    "status": "partial"
+  },
+  "mcp_input_negative": {
+    "tool": "sm_portfolio",
+    "case": "missing required venue",
+    "observed_error": true,
+    "output_schema": "PASS",
+    "provider_calls": 0,
+    "exact_error_unreported": true
+  },
+  "mcp_explicit_sim": {
+    "sm_portfolio": {
+      "code": "SCOPE_DENIED",
+      "is_error": true,
+      "schema": "PASS",
+      "source": null,
+      "status": "error"
+    },
+    "sm_positions": {
+      "code": "SCOPE_DENIED",
+      "is_error": true,
+      "schema": "PASS",
+      "source": null,
+      "status": "error"
+    }
+  },
+  "mcp_upstream_identity_attempts": 3,
+  "rest_sim_controls": {
+    "agents_me": {
+      "http": 200
+    },
+    "portfolio_sim": {
+      "http": 200,
+      "sim_bucket_shape": true
+    },
+    "positions_sim": {
+      "empty": true,
+      "http": 200,
+      "scope_shape": true
+    }
+  },
+  "plan_observation": "FREE",
+  "provider_live_observation": "ON",
+  "soak_at_admission": {
+    "utc": 1796830561,
+    "seq": 0,
+    "tool_count": 5,
+    "public_health": "PASS",
+    "unauthenticated_identity": "BLOCKED_AUTHORIZATION",
+    "local_diagnostic": "PASS",
+    "observed_latency_ms": 11.963
+  },
+  "no_financial_or_sim_write": true,
+  "provider_plan_denials_observed": 0,
+  "sdk_parity": "NOT_RUN",
+  "formal_hard_real_certificates": 0
+}

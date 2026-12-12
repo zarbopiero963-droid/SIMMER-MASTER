@@ -1,0 +1,22 @@
+{
+  "authentic_provider": "NOT_RUN",
+  "cases": {
+    "dutching": {
+      "inputs": 60000,
+      "seed": 248377917,
+      "sha256": "23688caabc6150de166e84dd4fd05a4535ad6a8b31fe7c65a23eeebaac185e62",
+      "unique": 60000
+    },
+    "settlement": {
+      "inputs": 40000,
+      "seed": 248377918,
+      "sha256": "48c79a435034eac17b251d2f673593c062c38864846a14ce92141f327f7ed89c",
+      "unique": 40000
+    }
+  },
+  "formula_version": "integer-oracle-v1",
+  "scope": "synthetic_only",
+  "status": "PASS",
+  "tolerance": "zero at modeled integer resolution",
+  "total_distinct": 100000
+}

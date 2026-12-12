@@ -1,0 +1,15 @@
+{
+  "reference_pages": 59,
+  "pages": 61,
+  "relation": {
+    "EXACT_ARCHIVED_METHOD_PATH": 59,
+    "CONTENT_GUIDE_NOT_PRIMARY_OPERATION": 2
+  },
+  "distinct_exact_primary_ops": 59,
+  "openapi_ops": 88,
+  "ops_without_primary_page_in_scope": 29,
+  "schema_different_pages": 0,
+  "primary_exact_openapi_sha256": "ae38aedafd82c48578d210b003bdbb3fc04c2a8b63bdf7716247e03d533bb4c1",
+  "archived_index_sha256": "f127c0b82c7675694332322aa2aec7d261238882f0a625be9d40fb262886dce7",
+  "legacy_trace_sha256": "127f0e5468abff33da6f8585b6e5e0cb3e8223d9e6ed7488405d2c4be7f997fa"
+}

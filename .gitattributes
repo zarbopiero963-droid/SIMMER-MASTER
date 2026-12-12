@@ -1,0 +1,3 @@
+# Preserve exact bytes for portable replay fingerprints, including core.autocrlf.
+/src/simmer_master/replay/synthetic-v1.json -text
+/src/simmer_master/ops/synthetic-v2.json -text

@@ -1,0 +1,22 @@
+{
+  "audited_sha": "5f618579e6e2670e592dca27076f9e8cb75700db",
+  "authentic_pass": 0,
+  "claim": "local assertion disposition, not compliance, test sufficiency or provider certification",
+  "evidence_classes": {
+    "OTHER|DOCUMENTATION_ONLY": 4,
+    "OTHER|EXACT_MCP_FIXTURE_ASSERTION": 8,
+    "OTHER|EXACT_MCP_NEGATIVE_ASSERTION": 5,
+    "OTHER|EXACT_STATIC_OR_COMPONENT": 11,
+    "OTHER|NO_EXACT_ASSERTION_FOUND": 2,
+    "OTHER|RELATED_OR_SUBSTITUTE_ONLY": 26,
+    "SDK_FAMILY|DENIAL_ASSERTION_ONLY": 3,
+    "SDK_FAMILY|DIRECT_NOT_APPLICABLE_HELPER": 89,
+    "SDK_FAMILY|NO_EXACT_ASSERTION": 49,
+    "SDK_FAMILY|RELATED_ASSERTION_NARROW": 19
+  },
+  "groups": {
+    "OTHER": 56,
+    "SDK_FAMILY": 160
+  },
+  "rows": 216
+}

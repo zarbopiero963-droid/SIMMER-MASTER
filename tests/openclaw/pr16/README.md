@@ -1,0 +1,8 @@
+# PR16 · External qualification (DEFERRED)
+
+No installation, tunnel, client account or public listener is enabled here. Run only on an authorized pinned, integrated candidate after PR26 and after the applicable access decisions. Record client/version/OS, exact SHA, transport, selected protocol, caller scope, authorization mode and whether upstream is fixture or actual. Never use an existing provider key as a transport token.
+
+1. For each client listed in [the matrix](../../../evidence/pr16/client-matrix.csv), use its native MCP configuration. Verify initialize, discovery and the actual invocation of `sm_get_health` through that client. Capture sanitized structured output, text parity, duration and fixture vs provider provenance; app-side logs or direct curl are not a substitute.
+2. On the local profile verify manifest transport and stable names, then test invalid/expired/missing grant and foreign access without a provider call. If allowed use a separate read-only Simmer profile and a pinned SIM principal for authenticated read parity. No order, wallet operation or charge.
+3. For an explicitly authorized hosted design, qualify real issuer metadata/discovery, client OAuth handshake, specific audience and subject, least privilege, transport encryption and proxy policy. Do not tunnel this development server. Hosted entry point and credentials are not provisioned. Verify external client scope denial, restart/reconnect and relevant rate limits. Record absent client access, plan, contract or consent as BLOCKED, never as PASS.
+4. Save digest, target/observed data and latency for each client on the same SHA. SDK/REST checks are complementary. Restart does not resume writes: this profile exposes reads only.

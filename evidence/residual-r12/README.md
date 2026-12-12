@@ -1,0 +1,7 @@
+# R12 — Eventi locali e ripresa del replay
+Base 806c8b599c9e6bb28c77c8a2d2071affdf0a2967.
+- Il cursore v2 vincola offset e contenuto dell'ultimo record. Conteggio, primo e ultimo numero verificano la continuità di tutto lo stream, anche prima dell'offset. Il controllo si svolge nella stessa transazione di lettura. Non è una firma contro manomissioni del DB e non sostituisce un backup verificato. L'upgrade richiede di ripartire senza cursore v1, deduplicando gli eventi già consumati; nessuna conversione silenziosa e nessuna modifica alle righe archiviate.
+- Il relay locale non è un WebSocket né prova di consegna autentica. L'archivio ufficiale Risk_Management.md, righe 9, 22 e 99, descrive tick WebSocket lato server e polling SDK per gli alert; non documenta URL, autenticazione, sottoscrizioni o resume per un WebSocket client. La via nativa resta BLOCKED_PROVIDER_CONTRACT. Create_Webhook.md, righe 5–16, documenta che trade.executed può essere emesso a invio o esecuzione: non è una ricevuta di fill. HMAC locale è un dialetto fixture, non parità provider.
+- Regressioni: gap antecedente al resume, contenuto cambiato allo stesso offset, v1 esplicitamente respinto, concorrenza, idempotenza e no relay. Nessun listener, registrazione, sottoscrizione, autenticazione Simmer o LIVE.
+
+Registro operativo collegato: [follow-up delle nove lacune R01–R11](../../MASTER_GAP_REGISTER_FOLLOWUP.md). La qualificazione locale R12 non chiude nessuna prova autentica elencata.

@@ -1,0 +1,10 @@
+# R06 · Contabilità condivisa e isolamento locale
+
+Base `77c1e4b65da5b563ff8d5829f00929b0c5a63727`, dipendenze R01/R05 e precedenti PR12/PR19. G-SHARED-LEDGER e decisione SM-DEC-0001. Il nuovo modo Python esplicito lega una singola contabilità SIM locale al profilo gestito: tenant, ledger, piano obiettivo e hash della rosa. Il binding locale non è una registrazione Simmer e non è una credenziale. Non è stato aggiunto un nuovo tool, endpoint, permesso o collegamento ad account.
+
+- Un profilo diverso, una rosa mutata, un agente non abbinato o un vecchio ledger con storia senza attribuzione non possono attivare quella contabilità. La vista MCP fixture esistente non legge un ledger gestito senza il perimetro del profilo.
+- Il rapporto per agente contiene le sole strategie di quell'agente e il suo riepilogo, non il saldo globale né i dati dei colleghi. I conteggi usano centesimi interi SIM; sommare le righe parent e figlie è scorretto. I budget sono limiti sul medesimo capitale, non wallet separati.
+- Le prenotazioni sono transazionali: sotto concorrenza si applicano insieme i limiti portafoglio, agente e strategia. Un esito ambiguo non libera il capitale; una riconciliazione discordante blocca le allocazioni. I ritorni sintetici non ampliano automaticamente il limite di spesa.
+- Fonte documentale archiviata: `docs_acquired/API_Overview.md`, quote trade 60/180/600 al minuto e rose 1/10/20 per Free/Pro/Elite. Sono tetti del piano obiettivo offline, non quote del conto verificate, non autorizzazione al trading. Stato entitlement `UNVERIFIED`; niente wallet dedicati, nuove registrazioni o chiavi.
+- Prove offline: rapporto per agente, gate di entitlement/scope, rifiuto della storia non attribuita, riconciliazione con oracolo aritmetico, 40 richieste concorrenti sul cap condiviso, suite e benchmark esistenti. Separare le prove locali da HARD_REAL_MCP, accessi o saldi effettivi: NOT_RUN. LIVE OFF.
+- Rollback: non riaprire un ledger gestito con codice che ignora il vincolo di profilo. Arrestare il profilo e conservare il journal per ispezione; non ripartire da una copia non qualificata.

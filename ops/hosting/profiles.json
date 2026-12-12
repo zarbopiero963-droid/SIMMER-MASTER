@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "profiles": {
+    "linux-vps": {
+      "reference": "https://www.freedesktop.org/software/systemd/man/latest/systemd.service.html",
+      "workload": "manual_native_replay",
+      "storage_proof": "private_owner_directory_restore",
+      "qualification": "R26_LOCAL_ONLY",
+      "stop_policy": "MANUAL_STOP",
+      "needs": ["host_identity", "capacity", "private_state", "restore_probe"]
+    },
+    "windows-vps": {
+      "reference": "https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/schtasks",
+      "workload": "manual_native_replay",
+      "storage_proof": "owner_acl_restore",
+      "qualification": "R26_HOSTED_CI_ONLY",
+      "stop_policy": "MANUAL_STOP",
+      "needs": ["host_identity", "capacity", "private_state", "restore_probe"]
+    },
+    "compose": {
+      "reference": "https://docs.docker.com/reference/compose-file/services/",
+      "workload": "compose_offline_replay",
+      "storage_proof": "named_volume_separate_restore",
+      "qualification": "R26_HOSTED_CI_ONLY",
+      "stop_policy": "MANUAL_STOP",
+      "needs": ["host_identity", "capacity", "private_state", "restore_probe"]
+    },
+    "render": {
+      "reference": "https://render.com/docs/service-types",
+      "workload": "worker_no_listener",
+      "storage_proof": "persistent_disk_same_instance_separate_restore",
+      "qualification": "DOCUMENTED_NOT_DEPLOYED",
+      "stop_policy": "BILLING_RECHECK_REQUIRED",
+      "needs": ["cost_approval", "private_registry", "persistent_storage", "restore_probe", "no_public_route", "residual_billing_check"]
+    },
+    "railway": {
+      "reference": "https://docs.railway.com/networking/private-networking",
+      "workload": "worker_no_listener",
+      "storage_proof": "attached_volume_separate_restore",
+      "qualification": "DOCUMENTED_NOT_DEPLOYED",
+      "stop_policy": "BILLING_RECHECK_REQUIRED",
+      "needs": ["cost_approval", "private_registry", "persistent_storage", "restore_probe", "no_public_route", "residual_billing_check"]
+    },
+    "fly": {
+      "reference": "https://fly.io/docs/reference/configuration/",
+      "workload": "machine_no_services",
+      "storage_proof": "single_machine_volume_separate_restore",
+      "qualification": "DOCUMENTED_NOT_DEPLOYED",
+      "stop_policy": "BILLING_RECHECK_REQUIRED",
+      "needs": ["cost_approval", "private_registry", "persistent_storage", "restore_probe", "no_public_route", "residual_billing_check"]
+    },
+    "koyeb": {
+      "reference": "https://www.koyeb.com/docs/reference/services",
+      "workload": "worker_no_listener",
+      "storage_proof": "qualify_volume_and_region_before_restore",
+      "qualification": "DOCUMENTED_NOT_DEPLOYED",
+      "stop_policy": "BILLING_RECHECK_REQUIRED",
+      "needs": ["cost_approval", "private_registry", "persistent_storage", "restore_probe", "no_public_route", "residual_billing_check"]
+    },
+    "digitalocean": {
+      "reference": "https://docs.digitalocean.com/products/app-platform/reference/app-spec/",
+      "workload": "worker_no_listener",
+      "storage_proof": "qualify_durable_store_before_restore",
+      "qualification": "DOCUMENTED_NOT_DEPLOYED",
+      "stop_policy": "BILLING_RECHECK_REQUIRED",
+      "needs": ["cost_approval", "private_registry", "persistent_storage", "restore_probe", "no_public_route", "residual_billing_check"]
+    },
+    "primeclaws": {
+      "reference": null,
+      "workload": "manual_native_replay",
+      "storage_proof": "confirm_service_identity_restore",
+      "qualification": "ACCOUNT_HOST_NOT_RECHECKED",
+      "stop_policy": "BILLING_RECHECK_REQUIRED",
+      "needs": ["cost_approval", "host_identity", "capacity", "private_state", "restore_probe", "no_public_route", "residual_billing_check"]
+    }
+  }
+}

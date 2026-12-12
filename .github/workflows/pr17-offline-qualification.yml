@@ -1,0 +1,111 @@
+name: PR17 offline recovery qualification
+on:
+  push:
+    branches: ['dot/pr17-offline-recovery']
+permissions:
+  contents: read
+jobs:
+  qualification:
+    name: ci/pr17-linux
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install gateway and exact read-test SDK
+        run: |
+          set -euo pipefail
+          python -m pip install . 'requests>=2.32.4,<3'
+          sdk="$RUNNER_TEMP/simmer_sdk-0.27.3.tar.gz"
+          curl --fail --silent --show-error --max-time 40 --output "$sdk" https://files.pythonhosted.org/packages/3e/b3/12e2726989d1197adf00376a46155d283fc7097f744376b19649d59e3018/simmer_sdk-0.27.3.tar.gz
+          echo "28890f7244afed4444f98fe05822924d00483b0d1a91591953334305bbaefdf0  $sdk" | sha256sum --check
+          python -m pip install --no-deps "$sdk"
+      - name: FAST, HARD, provider fixtures, SDK runtime, regression and policy
+        run: |
+          set -euo pipefail
+          unset SIMMER_API_KEY WALLET_PRIVATE_KEY SIMMER_PRIVATE_KEY SOLANA_PRIVATE_KEY OWS_WALLET
+          export SIMMER_SDK_SDIST="$RUNNER_TEMP/simmer_sdk-0.27.3.tar.gz"
+          export SIMMER_SDK_RUNTIME_TEST=1
+          export SIMMER_PR17_REQUIRE_NOTIFY=1
+          python -m unittest discover -s tests/fast -v
+          python -m unittest discover -s tests/hard -v
+          python -m unittest discover -s tests -p '*_test.py' -v
+          python audit/verify_v31.py .
+          python scripts/pr02_scan_delta.py
+          python scripts/pr05_benchmark.py
+          python scripts/pr06_benchmark.py
+          python scripts/pr07_benchmark.py
+          python scripts/pr08_benchmark.py
+          python scripts/pr09_benchmark.py
+          python scripts/pr10_benchmark.py
+          python scripts/pr11_benchmark.py
+          python scripts/pr12_benchmark.py
+          python scripts/pr13_benchmark.py
+          python scripts/pr14_benchmark.py
+          python scripts/pr15_benchmark.py
+          python scripts/pr17_benchmark.py
+      - name: Validate systemd template without installing units
+        run: |
+          set -euo pipefail
+          sed "s@/opt/simmer-master-offline/current/venv/bin/python@$(command -v python)@" ops/simmer-master.service > "$RUNNER_TEMP/simmer-master.service"
+          systemd-analyze verify "$RUNNER_TEMP/simmer-master.service"
+  windows:
+    name: ci/pr17-windows
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Install distribution
+        run: python -m pip install .
+      - name: Native worker kill, rollback and restart via PowerShell
+        run: python -m unittest discover -s tests -p pr17_worker_test.py -v
+  docker:
+    name: ci/pr17-docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Build and verify an isolated non-root container restart
+        run: |
+          set -euo pipefail
+          docker pull python:3.12-slim
+          base="$(docker image inspect python:3.12-slim --format '{{index .RepoDigests 0}}')"
+          [[ "$base" =~ @sha256:[0-9a-f]{64}$ ]]
+          echo "Base: $base"
+          docker build --build-arg "PYTHON_BASE=$base" --tag simmer-pr17-ci .
+          docker volume create simmer-pr17-state
+          trap 'docker rm -f simmer-pr17-worker >/dev/null 2>&1 || true; docker volume rm simmer-pr17-state >/dev/null 2>&1 || true' EXIT
+          python -c 'import json;data={"version":1,"mode":"offline_replay","jobs":[{"job_id":"alpha","interval_sec":86400,"dataset_ref":"pr14-synthetic-v1"}]};open("fixture-manifest.json","w").write(json.dumps(data))'
+          opt=(--network none --read-only --cap-drop ALL --security-opt no-new-privileges -v simmer-pr17-state:/state -v "$PWD/fixture-manifest.json:/config.json:ro")
+          art="$(printf '%064d' 1)"
+          cmd=(--manifest /config.json --artifact-sha256 "$art")
+          docker run --rm "${opt[@]}" simmer-pr17-ci init
+          docker run --rm "${opt[@]}" simmer-pr17-ci resume "${cmd[@]}"
+          docker run -d --name simmer-pr17-worker "${opt[@]}" simmer-pr17-ci run "${cmd[@]}"
+          for attempt in {1..20}; do docker exec simmer-pr17-worker python -m simmer_master.ops.cli --state-dir /state health && break; sleep 1; done
+          docker exec simmer-pr17-worker python -m simmer_master.ops.cli --state-dir /state health
+          prev="$(docker exec simmer-pr17-worker python -m simmer_master.ops.cli --state-dir /state status)"
+          docker restart -t 15 simmer-pr17-worker
+          for attempt in {1..20}; do docker exec simmer-pr17-worker python -m simmer_master.ops.cli --state-dir /state health && break; sleep 1; done
+          docker exec simmer-pr17-worker python -m simmer_master.ops.cli --state-dir /state health
+          after="$(docker exec simmer-pr17-worker python -m simmer_master.ops.cli --state-dir /state status)"
+          python - "$prev" "$after" <<'PY'
+          import json, sys
+          a,b = map(json.loads,sys.argv[1:])
+          assert a["total"] == 1
+          assert b["total"] == (1 if b["last_slot"]==a["last_slot"] else 2)
+          assert a["heartbeat"] <= b["heartbeat"] and not b["paused"]
+          print("Docker restart persisted unique offline receipt(s).")
+          PY

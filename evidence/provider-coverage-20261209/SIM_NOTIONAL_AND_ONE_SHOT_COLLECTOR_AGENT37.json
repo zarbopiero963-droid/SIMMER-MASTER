@@ -1,0 +1,92 @@
+{
+  "positive_native_notional": {
+    "status": "PASS_AUTHENTIC_NO_BID_CLAIM_NOTIONAL_MODEL",
+    "hypothetical_status": "MODELLED_FULL",
+    "outcome": "NO",
+    "book_side": "bids",
+    "stake_unit": "claim_notional",
+    "requested_stake": 100,
+    "levels_used": 4,
+    "commission_included": false,
+    "exact_independent_recalculation": true,
+    "percentage_recalculated": true,
+    "utc": "2026-12-09T18:55:28.841675+00:00",
+    "exact_candidate": "f7e3d5c638d6895775aa256ddcb69233c9295d42",
+    "tree": "d7a83834bcd2b0cdd3bb786e4e07f568e7f06ab9",
+    "provider_reads": [
+      {
+        "role": "identity",
+        "http": 200
+      },
+      {
+        "role": "admission",
+        "http": 200
+      },
+      {
+        "role": "detail",
+        "http": 200
+      },
+      {
+        "role": "token_condition",
+        "http": 200
+      },
+      {
+        "role": "condition_outcomes",
+        "http": 200
+      },
+      {
+        "role": "book_yes",
+        "http": 200
+      },
+      {
+        "role": "book_no",
+        "http": 200
+      }
+    ],
+    "negative_calls": 3,
+    "negative_dispatches": 0,
+    "book_results": [
+      {
+        "outcome": "YES",
+        "bids": 7,
+        "asks": 32,
+        "age_ms": 8557,
+        "spread_recomputed": true
+      },
+      {
+        "outcome": "NO",
+        "bids": 32,
+        "asks": 7,
+        "age_ms": 8557,
+        "spread_recomputed": true
+      }
+    ],
+    "same_condition_and_labeled_token_match": true,
+    "private_credentials_forwarded": false,
+    "snapshot_simultaneity": false,
+    "provider_writes": 0,
+    "execution_attested": false
+  },
+  "collector_first": {
+    "archived_batches": 1,
+    "attempted_markets": 1,
+    "estimated_max_gets": 3,
+    "observed_points": 7,
+    "outcome": "archived",
+    "progress_ref": "sha256:88a5fd4fdd95349170e6348678ae8b6373db979a45297cf1aa07b645c4de39f4",
+    "provider_coverage_attested": false,
+    "scheduler_installed": false,
+    "stale_reservations_marked_interrupted": 0
+  },
+  "immediate_replay": {
+    "archived_batches": 0,
+    "attempted_markets": 0,
+    "estimated_max_gets": 0,
+    "observed_points": 0,
+    "outcome": "not_due",
+    "progress_ref": "sha256:4a81bc3e9665ae78cada91ce7453f6c0378edf0e9c171a65c2d39c2f7513fd63",
+    "provider_coverage_attested": false,
+    "scheduler_installed": false,
+    "stale_reservations_marked_interrupted": 0
+  }
+}

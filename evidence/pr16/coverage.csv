@@ -1,0 +1,3 @@
+id,roadmap_pr,tool,development_state,external_certification
+MCP-HTTP,PR16,platform-internal,LOOPBACK_IMPLEMENTED_WITH_ISOLATED_AUTH,DEFERRED
+CLIENT-MATRIX,PR16,platform-internal,PYTHON_SDK_TESTED_LOCAL_OTHER_CLIENTS_UNVERIFIED,DEFERRED

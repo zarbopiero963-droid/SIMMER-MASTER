@@ -1,0 +1,38 @@
+{
+  "algorithm_version": "fixture-maximin-v1",
+  "budget_max_cents": 50000,
+  "budget_min_cents": 2,
+  "checks": {
+    "feasible": 96399,
+    "infeasible": 3601,
+    "missing_outcomes": 32147
+  },
+  "distinct": 100000,
+  "distinct_budgets": 49999,
+  "expected_tolerance_cents": 0,
+  "outcome_counts": [
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18,
+    19,
+    20
+  ],
+  "provenance": "OFFLINE_SYNTHETIC",
+  "provider_certification": "NOT_RUN",
+  "result_sha256": "81f9ea504544503ece761e4881607a961f4c0983808d53a4e9c76ae5f28802d2",
+  "seed": 905233
+}

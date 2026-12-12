@@ -1,0 +1,4 @@
+venue,url,observed_utc_date,sha256,scope
+polymarket,https://docs.polymarket.com/trading/fees.md,2026-12-04,4883108d06e9b84be70faf4e7ebce456a9bc351ccda4241c716123eeae9657d6,document_raw_bytes_not_account
+kalshi,https://docs.kalshi.com/getting_started/fee_rounding.md,2026-12-04,de3dc0453cfe2ff17b4694211464fa98b7d1f00ec64e4f1797c3ee05f0ea87ce,document_raw_bytes_not_account
+kalshi,https://kalshi.com/docs/kalshi-fee-schedule.pdf,2026-12-04,,public_search_only_direct_acquisition_rate_limited

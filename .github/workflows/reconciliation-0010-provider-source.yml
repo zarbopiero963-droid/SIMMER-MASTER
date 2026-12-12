@@ -1,0 +1,38 @@
+name: Reconciliation 0010 REST and SDK source trace
+on:
+  push:
+    branches: ['dot/reconciliation-0010-provider-source']
+permissions:
+  contents: read
+jobs:
+  audit:
+    name: ci/reconciliation-0010-provider-source
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Reproduce exact REST and archive-only SDK traces
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/simmer_sdk-0.27.3.tar.gz"
+          out="$RUNNER_TEMP/0010-provider"
+          curl --fail --silent --show-error --max-time 40 --output "$sdk" https://files.pythonhosted.org/packages/3e/b3/12e2726989d1197adf00376a46155d283fc7097f744376b19649d59e3018/simmer_sdk-0.27.3.tar.gz
+          python audit/reconciliation_rest.py --out "$out"
+          python audit/reconciliation_sdk_sources.py --sdist "$sdk" --out "$out"
+          cp evidence/reconciliation-0010/provider-source/generated.sha256 "$out/"
+          (cd "$out" && sha256sum --check generated.sha256)
+          cmp evidence/reconciliation-0010/provider-source/rest_summary.json "$out/rest_summary.json"
+          cmp evidence/reconciliation-0010/provider-source/sdk_sources_summary.json "$out/sdk_sources_summary.json"
+      - name: Publish source-trace evidence only
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: audit-provider-source-${{ github.sha }}
+          path: ${{ runner.temp }}/0010-provider/*
+          if-no-files-found: error
+          retention-days: 7

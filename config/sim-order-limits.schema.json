@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Optional local ceilings for SIM orders",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "max_buy_sim": {
+      "description": "Maximum virtual SIM amount per BUY; null means no additional local ceiling.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "maxLength": 100,
+          "pattern": "^(?:[1-9][0-9]*(?:\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*)$(?![\\s\\S])"
+        }
+      ]
+    },
+    "max_sell_shares": {
+      "description": "Maximum number of shares per SELL; null means no additional local ceiling.",
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "string",
+          "maxLength": 100,
+          "pattern": "^(?:[1-9][0-9]*(?:\\.[0-9]+)?|0\\.[0-9]*[1-9][0-9]*)$(?![\\s\\S])"
+        }
+      ]
+    }
+  }
+}

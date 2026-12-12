@@ -1,0 +1,20 @@
+{
+  "audit_code_sha": "5f618579e6e2670e592dca27076f9e8cb75700db",
+  "ci_head": "09f56e37a6ebcc982991e75dacd2c1575f61ef03",
+  "common_tree": "aab31d3fd65d7315f6370b9931fe857bbfc3f36d",
+  "distinct_declared_matched": 258,
+  "executions": 283,
+  "extra_runtime": 0,
+  "job_id": 145174156070,
+  "missing_static": 0,
+  "provider_certification": "NOT_RUN",
+  "repeat_executions": 25,
+  "run_id": 47371176233,
+  "semantic_coverage": "TO_REVIEW",
+  "skip_reported": 0,
+  "suite_executions": {
+    "FAST": 47,
+    "HARD": 62,
+    "ROOT": 174
+  }
+}

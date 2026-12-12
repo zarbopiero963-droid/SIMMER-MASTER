@@ -1,0 +1,230 @@
+{
+  "status": "PASS_AUTHENTIC_NATIVE_SIM_CATALOGUE",
+  "utc": "2026-12-09T18:12:16.122344+00:00",
+  "exact_candidate": "3e7e4191b039d6f9b60e633719e403967b457aed",
+  "tree": "39ed3d792d3c52240f866b277e20f5343c6b222d",
+  "mcp": "1.29.0",
+  "protocol": "2025-11-25",
+  "scope": "Same pinned Free identity; explicit SIM catalogue; native MCP Python STDIO; no credentials shared with client",
+  "mcp_tool_calls": 8,
+  "identity_get_calls": 4,
+  "catalogue_get_calls": 4,
+  "negative_gateway_denials": 4,
+  "negative_provider_dispatches": 0,
+  "provider_writes": 0,
+  "results": [
+    {
+      "case": "sports_tag",
+      "identity_http": 200,
+      "catalogue_http": 200,
+      "matches_provider_wire_projection": true,
+      "markets": 5,
+      "tag_count": 5,
+      "observed_numeric_summary": {
+        "external_price_yes": {
+          "present": 5,
+          "null": 0,
+          "zero": 0
+        },
+        "volume_24h": {
+          "present": 5,
+          "null": 0,
+          "zero": 0
+        },
+        "seconds_to_resolution": {
+          "present": 5,
+          "null": 0,
+          "zero": 0
+        }
+      },
+      "fields_present": [
+        "current_probability",
+        "event_id",
+        "event_name",
+        "event_ref",
+        "external_price_yes",
+        "has_fresh_venue_price",
+        "id",
+        "import_source",
+        "outcome",
+        "outcome_name",
+        "resolves_at",
+        "seconds_to_resolution",
+        "sim_tradeable",
+        "status",
+        "tags",
+        "volume_24h"
+      ],
+      "paging": {
+        "limit": 5,
+        "offset": 0,
+        "total": 993,
+        "next_offset": 5,
+        "truncated": true,
+        "capped_at_limit": true,
+        "status": "capped_window"
+      }
+    },
+    {
+      "case": "nba_text",
+      "identity_http": 200,
+      "catalogue_http": 200,
+      "matches_provider_wire_projection": true,
+      "markets": 5,
+      "tag_count": 3,
+      "observed_numeric_summary": {
+        "external_price_yes": {
+          "present": 5,
+          "null": 0,
+          "zero": 0
+        },
+        "volume_24h": {
+          "present": 5,
+          "null": 0,
+          "zero": 0
+        },
+        "seconds_to_resolution": {
+          "present": 5,
+          "null": 0,
+          "zero": 0
+        }
+      },
+      "fields_present": [
+        "current_probability",
+        "event_id",
+        "event_name",
+        "event_ref",
+        "external_price_yes",
+        "has_fresh_venue_price",
+        "id",
+        "import_source",
+        "outcome",
+        "outcome_name",
+        "resolves_at",
+        "seconds_to_resolution",
+        "sim_tradeable",
+        "status",
+        "tags",
+        "volume_24h"
+      ],
+      "paging": {
+        "limit": 5,
+        "offset": 0,
+        "total": 241,
+        "next_offset": 5,
+        "truncated": true,
+        "capped_at_limit": null,
+        "status": "capped_window"
+      }
+    },
+    {
+      "case": "premier_league_text",
+      "identity_http": 200,
+      "catalogue_http": 200,
+      "matches_provider_wire_projection": true,
+      "markets": 5,
+      "tag_count": 3,
+      "observed_numeric_summary": {
+        "external_price_yes": {
+          "present": 5,
+          "null": 0,
+          "zero": 0
+        },
+        "volume_24h": {
+          "present": 5,
+          "null": 0,
+          "zero": 0
+        },
+        "seconds_to_resolution": {
+          "present": 5,
+          "null": 0,
+          "zero": 0
+        }
+      },
+      "fields_present": [
+        "current_probability",
+        "event_id",
+        "event_name",
+        "event_ref",
+        "external_price_yes",
+        "has_fresh_venue_price",
+        "id",
+        "import_source",
+        "outcome",
+        "outcome_name",
+        "resolves_at",
+        "seconds_to_resolution",
+        "sim_tradeable",
+        "status",
+        "tags",
+        "volume_24h"
+      ],
+      "paging": {
+        "limit": 5,
+        "offset": 0,
+        "total": 74,
+        "next_offset": 5,
+        "truncated": true,
+        "capped_at_limit": null,
+        "status": "capped_window"
+      }
+    },
+    {
+      "case": "election_text",
+      "identity_http": 200,
+      "catalogue_http": 200,
+      "matches_provider_wire_projection": true,
+      "markets": 5,
+      "tag_count": 3,
+      "observed_numeric_summary": {
+        "external_price_yes": {
+          "present": 5,
+          "null": 0,
+          "zero": 0
+        },
+        "volume_24h": {
+          "present": 5,
+          "null": 0,
+          "zero": 0
+        },
+        "seconds_to_resolution": {
+          "present": 5,
+          "null": 0,
+          "zero": 0
+        }
+      },
+      "fields_present": [
+        "current_probability",
+        "event_id",
+        "event_name",
+        "event_ref",
+        "external_price_yes",
+        "has_fresh_venue_price",
+        "id",
+        "import_source",
+        "outcome",
+        "outcome_name",
+        "resolves_at",
+        "seconds_to_resolution",
+        "sim_tradeable",
+        "status",
+        "tags",
+        "volume_24h"
+      ],
+      "paging": {
+        "limit": 5,
+        "offset": 0,
+        "total": 883,
+        "next_offset": 5,
+        "truncated": true,
+        "capped_at_limit": null,
+        "status": "capped_window"
+      }
+    }
+  ],
+  "search_method": "EXACT_PROVIDER_TAG_OR_TEXT_LABEL_NOT_TAXONOMY",
+  "independent_rest_call": "NOT_RUN_THIS_RECEIPT_SAME_WIRE_PROJECTION_VERIFIED",
+  "sdk_parity": "NOT_RUN",
+  "catalogue_completeness": "NOT_ESTABLISHED",
+  "scope_note": "Free native MCP client and exact gateway compare against the same provider request. Counts only; no credentials, account identifiers, market identifiers or raw payloads. Numeric projection parity here is not separate REST/SDK parity."
+}

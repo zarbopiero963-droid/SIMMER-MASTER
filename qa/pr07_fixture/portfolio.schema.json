@@ -1,0 +1,171 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "PR07 synthetic SIM fixture",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "fixture_id": {
+      "$ref": "#/$defs/ref"
+    },
+    "source": {
+      "const": "local_fixture"
+    },
+    "currency": {
+      "const": "SIM"
+    },
+    "before": {
+      "$ref": "#/$defs/snapshot"
+    },
+    "after": {
+      "$ref": "#/$defs/snapshot"
+    },
+    "evidence": {
+      "type": "array",
+      "maxItems": 128,
+      "items": {
+        "$ref": "#/$defs/receipt"
+      },
+      "minItems": 1
+    }
+  },
+  "required": [
+    "fixture_id",
+    "source",
+    "currency",
+    "before",
+    "after",
+    "evidence"
+  ],
+  "$defs": {
+    "ref": {
+      "type": "string",
+      "pattern": "^fixture-[a-z0-9][a-z0-9-]{0,63}$"
+    },
+    "decimal": {
+      "type": "string",
+      "pattern": "^(?:0|[1-9][0-9]{0,11})(?:\\.[0-9]{1,8})?$"
+    },
+    "position": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "position_ref": {
+          "$ref": "#/$defs/ref"
+        },
+        "quantity": {
+          "$ref": "#/$defs/decimal"
+        }
+      },
+      "required": [
+        "position_ref",
+        "quantity"
+      ]
+    },
+    "snapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "account_ref": {
+          "$ref": "#/$defs/ref"
+        },
+        "balance": {
+          "$ref": "#/$defs/decimal"
+        },
+        "positions": {
+          "type": "array",
+          "maxItems": 128,
+          "items": {
+            "$ref": "#/$defs/position"
+          }
+        }
+      },
+      "required": [
+        "account_ref",
+        "balance",
+        "positions"
+      ]
+    },
+    "receipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "receipt_ref": {
+          "$ref": "#/$defs/ref"
+        },
+        "position_ref": {
+          "$ref": "#/$defs/ref"
+        },
+        "kind": {
+          "enum": [
+            "cashout",
+            "settlement"
+          ]
+        },
+        "quantity": {
+          "$ref": "#/$defs/decimal"
+        },
+        "gross_sim": {
+          "$ref": "#/$defs/decimal"
+        },
+        "fee_sim": {
+          "$ref": "#/$defs/decimal"
+        },
+        "outcome": {
+          "enum": [
+            "observed_fill",
+            "won",
+            "lost"
+          ]
+        }
+      },
+      "required": [
+        "receipt_ref",
+        "position_ref",
+        "kind",
+        "quantity",
+        "gross_sim",
+        "fee_sim",
+        "outcome"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "cashout"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "enum": [
+                  "observed_fill"
+                ]
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "kind": {
+                "const": "settlement"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "outcome": {
+                "enum": [
+                  "won",
+                  "lost"
+                ]
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

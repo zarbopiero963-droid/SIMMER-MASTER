@@ -1,0 +1,43 @@
+methods	status	reference_or_rest_id	proof_boundary
+readonly,get_briefing	EXACT_GUARDED_SDK_FIXTURE	tests/pr03_sdk_read_test.py:InstalledSdkParity.test_installed_constructor_and_briefing_match_rest_without_network	Pinned class is instantiated under constraints; _request is intercepted, risk execution disabled, and only scoped briefing uses the project transport; zero authentic effects.
+from_env,with_ows_wallet	RELATED_CONSTRUCTOR_GUARD_ONLY	tests/pr03_sdk_read_test.py:InstalledSdkParity.test_installed_constructor_and_briefing_match_rest_without_network	Proves the restricted constructor does not use ambient wallet credentials, not the general from_env/OWS constructor.
+preflight,ensure_can_trade	RELATED_PRECHECK_NOT_FULL_SDK	tests/pr03_sdk_read_test.py:InstalledSdkParity.test_no_provider_request_when_identity_not_authorized	Identity guard is one project precheck; not multi-route preflight, balance, provider constraints or permission to write.
+get_markets,find_markets	RELATED_PROJECT_REST	REST-GET/api/sdk/markets	Project query/projection fixture is not the installed SDK method or full search behavior.
+get_fast_markets	RELATED_PROJECT_REST	REST-GET/api/sdk/fast-markets	Project route/projection fixture not native SDK method parity.
+get_market_by_id	RELATED_PROJECT_REST	REST-GET/api/sdk/markets/{market_id}	Project route/projection fixture not native SDK method parity.
+get_price_history	RELATED_PROJECT_REST	REST-GET/api/sdk/markets/{market_id}/history	Project route/projection fixture not native SDK method parity.
+check_market_exists	RELATED_PROJECT_REST	REST-GET/api/sdk/markets/check	Project route/projection fixture not native SDK method parity.
+list_importable_markets	RELATED_PROJECT_REST	REST-GET/api/sdk/markets/importable	Project reads importability; no import or native SDK parity.
+get_positions,get_held_markets,get_total_pnl	RELATED_PROJECT_REST	REST-GET/api/sdk/positions	Project scoped positions fixture does not establish upstream position branches, held markets tags or total cross-venue P&L.
+get_portfolio	RELATED_PROJECT_REST	REST-GET/api/sdk/portfolio	SimmerMaster scoped projection, not broad SDK parity or real wallet entitlement.
+get_trades	RELATED_PROJECT_REST	REST-GET/api/sdk/trades	Project fixture not SDK method, cross-venue results or provider receipts.
+get_outcomes	RELATED_PROJECT_REST	REST-GET/api/sdk/outcomes	Related fixture/denial only; not a positive outcome test.
+get_market_context	RELATED_PROJECT_REST	REST-GET/api/sdk/context/{market_id}	Fail-closed scoped related test is not a provider context call; no unsafe wallet effect test.
+get_settings	RELATED_PROJECT_REST	REST-GET/api/sdk/user/settings	Project scoped read fixture, not managed account authority or full SDK behavior.
+update_settings	RELATED_PROJECT_REST	REST-PATCH/api/sdk/user/settings	Only related denial; no provider settings changes or native SDK behavior.
+set_monitor	RELATED_PROJECT_REST	REST-POST/api/sdk/positions/{market_id}/monitor	Local risk / policy denial not monitor creation.
+list_monitors	RELATED_PROJECT_REST	REST-GET/api/sdk/positions/monitors	Provider contract unsupported in this adapter; denial is not a list result.
+delete_monitor	RELATED_PROJECT_REST	REST-DELETE/api/sdk/positions/{market_id}/monitor	Local guard only, no deletion.
+get_alerts	RELATED_PROJECT_REST	REST-GET/api/sdk/alerts	Narrow metadata from fixture; not SDK method parity or delivery.
+get_triggered_alerts	RELATED_PROJECT_REST	REST-GET/api/sdk/alerts/triggered	Narrow metadata from fixture; not SDK method parity or delivery.
+list_webhooks	RELATED_PROJECT_REST	REST-GET/api/sdk/webhooks	Redacted metadata fixture not authentic subscriptions.
+create_alert	RELATED_PROJECT_REST	REST-POST/api/sdk/alerts	Related denial; no remote side effects.
+delete_alert	RELATED_PROJECT_REST	REST-DELETE/api/sdk/alerts/{alert_id}	Related denial; no remote side effects.
+register_webhook	RELATED_PROJECT_REST	REST-POST/api/sdk/webhooks	Related denial; no remote side effects.
+delete_webhook	RELATED_PROJECT_REST	REST-DELETE/api/sdk/webhooks/{webhook_id}	Related denial; no remote side effects.
+test_webhook	RELATED_PROJECT_REST	REST-POST/api/sdk/webhooks/test	Synthetic fixture is not provider POST or delivery.
+get_open_orders,cancel_order,cancel_market_orders,cancel_all_orders	RELATED_LOCAL_FIXTURE_AND_DENIAL	tests/pr09_orders_test.py:Orders.test_mcp_sdk_stdio_and_cancellation_gates	Finite local fixture; cancellation modes do not touch the actual book or prove SDK parity.
+import_market,import_kalshi_market,import_kalshi_event	RELATED_STATIC_MUTATION_EXCLUSION	tests/pr04_catalog_matrix_test.py:CatalogMatrix.test_mutation_paths_isolated_including_source_only_event	Exact documented write paths isolated from read; no install or successful import.
+trade	RELATED_SCOPED_SIM_TRANSPORT_MOCK	REST-POST/api/sdk/trade	Local injected project adapter with receipt mock, not SDK generic trade, CLI live business behavior or an actual fill.
+prepare_real_trade	RELATED_FINANCIAL_GUARD_ONLY	tests/pr13_boundary_test.py:FinanceRuntime.test_local_stdio_hides_all_future_names_and_rejects_writes	Future real paths intentionally unavailable; no preparation or order signing.
+get_candles	RELATED_LOCAL_REPLAY_ONLY	tests/pr14_replay_test.py:ReplayTest.test_exact_mid_candles_and_source_validation	Local midpoint candles are not upstream OHLCV or same dataset.
+get_paper_summary,check_conflict	RELATED_ACCOUNTING_ONLY	tests/pr12_shared_sim_test.py:SharedSimTest.test_pnl_receipt_scope_and_reconcile	Local shared balance and scope are not SDK paper portfolio or skill conflict logic.
+get_top_holders	RELATED_HANDLER_DENIAL_ONLY	tests/pr04_catalog_runtime_test.py:CatalogRuntimeTests.test_denials_produce_no_provider_request	Only local scoped handler denial; no direct provider wallet-shaped response.
+maker_rewards_status	RELATED_DORMANT_READ_MOCK	tests/hard/test_pr22_public_rewards.py:PR22RewardContract.test_public_exact_get_without_auth_or_client_data	Local mock of keyless CLOB reader, not wallet accrual or authenticated SDK parity.
+place_combo	RELATED_COMBO_CATALOG_ONLY	tests/hard/test_pr24_combo_catalog.py:TestComboCatalog.test_fixed_keyless_get	Keyless catalog fixture only; no provider quote, RFQ execution or SIM combo fill.
+redeem,auto_redeem	RELATED_LOCAL_REDEMPTION_REVIEW	tests/hard/test_pr23_redemption_review.py:PR23RedemptionReview.test_new_process_before_and_after_commit_never_redeems	Local review restart not on-chain redemption or same receipt.
+link_wallet,import_polymarket_wallet,activate_polymarket_dw,activate_combo_dw,wrap_on_dw,update_agent_wallet_creds	RELATED_LOCAL_WALLET_REVIEW	tests/hard/test_pr20_wallet_review.py:PR20WalletReview.test_cancel_terminal_and_no_sensitive_data_reflected	Aggregate wallet scope and redaction fixture, not counterpart-specific remote custody, wrap, credentials or activation.
+check_approvals,ensure_approvals,set_approvals	RELATED_LOCAL_APPROVAL_REVIEW	tests/hard/test_pr21_typed_review.py:PR21TypedReview.test_fresh_process_recomputes_same_review_without_signing	Typed local no-sign review only, no on-chain allowance or approval transaction proof.
+register_agent_wallet,get_agent_wallets	RELATED_LOCAL_REGISTRY	tests/hard/test_pr19_registry.py:WalletRegistryTest.test_concurrent_replay_shared_ledger_and_scoping	Local registry concurrency, not Elite registration or wallet account listing.
+get_agent_wallet_pnl	RELATED_LOCAL_WALLET_PROJECTION	tests/fast/test_pr22_wallet_views.py:PR22WalletViews.test_scoped_projection_preserves_null_units_and_provenance	Fixture SIM accounting not dedicated provider wallet P&L.
+check_for_updates	RELATED_DIFFERENT_VERSION_ROUTE	REST-GET/api/sdk/version-check	Provider compatibility projection is not a pinned SDK PyPI update check.

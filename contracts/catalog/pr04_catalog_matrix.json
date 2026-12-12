@@ -1,0 +1,905 @@
+{
+  "catalog_reads_documentary": [
+    {
+      "effective_entitlement": "NOT_RUN",
+      "gate": "SDK_AUTH_REQUIRED_REVIEW",
+      "http_response_keys": [
+        "200",
+        "422"
+      ],
+      "method": "GET",
+      "note": "SDK catalog, not market availability proof",
+      "parameters": [
+        {
+          "in": "query",
+          "name": "status",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "active",
+            "title": "Status"
+          }
+        },
+        {
+          "in": "query",
+          "name": "import_source",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Import Source"
+          }
+        },
+        {
+          "in": "query",
+          "name": "venue",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venue"
+          }
+        },
+        {
+          "in": "query",
+          "name": "q",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Q"
+          }
+        },
+        {
+          "in": "query",
+          "name": "ids",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Ids"
+          }
+        },
+        {
+          "in": "query",
+          "name": "tags",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tags"
+          }
+        },
+        {
+          "in": "query",
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        {
+          "in": "query",
+          "name": "offset",
+          "required": false,
+          "schema": {
+            "default": 0,
+            "title": "Offset",
+            "type": "integer"
+          }
+        },
+        {
+          "in": "query",
+          "name": "include_analytics_only",
+          "required": false,
+          "schema": {
+            "default": false,
+            "title": "Include Analytics Only",
+            "type": "boolean"
+          }
+        },
+        {
+          "in": "query",
+          "name": "sort",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort"
+          }
+        },
+        {
+          "in": "query",
+          "name": "max_hours_to_resolution",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Max Hours To Resolution"
+          }
+        },
+        {
+          "in": "query",
+          "name": "include",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Include"
+          }
+        },
+        {
+          "in": "query",
+          "name": "tradeable_only",
+          "required": false,
+          "schema": {
+            "default": true,
+            "title": "Tradeable Only",
+            "type": "boolean"
+          }
+        }
+      ],
+      "path": "/api/sdk/markets",
+      "rates_rpm_documented": {
+        "Elite": 600,
+        "Free": 60,
+        "Pro": 180
+      },
+      "source": "https://docs.simmer.markets/openapi.json#/paths/~1api~1sdk~1markets/get",
+      "source_type": "OPENAPI"
+    },
+    {
+      "effective_entitlement": "NOT_RUN",
+      "gate": "SDK_AUTH_REQUIRED_REVIEW",
+      "http_response_keys": [
+        "200",
+        "422"
+      ],
+      "method": "GET",
+      "note": "Preserve source/market identity",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "market_id",
+          "required": true,
+          "schema": {
+            "title": "Market Id",
+            "type": "string"
+          }
+        }
+      ],
+      "path": "/api/sdk/markets/{market_id}",
+      "rates_rpm_documented": {
+        "Elite": 300,
+        "Free": 30,
+        "Pro": 90
+      },
+      "source": "https://docs.simmer.markets/openapi.json#/paths/~1api~1sdk~1markets~1{market_id}/get",
+      "source_type": "OPENAPI"
+    },
+    {
+      "effective_entitlement": "NOT_RUN",
+      "gate": "SDK_AUTH_REQUIRED_REVIEW",
+      "http_response_keys": [
+        "200",
+        "422"
+      ],
+      "method": "GET",
+      "note": "Do not fill gaps or guess timestamp units",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "market_id",
+          "required": true,
+          "schema": {
+            "title": "Market Id",
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "hours",
+          "required": false,
+          "schema": {
+            "default": 24,
+            "title": "Hours",
+            "type": "integer"
+          }
+        },
+        {
+          "in": "query",
+          "name": "interval",
+          "required": false,
+          "schema": {
+            "default": 15,
+            "title": "Interval",
+            "type": "integer"
+          }
+        }
+      ],
+      "path": "/api/sdk/markets/{market_id}/history",
+      "rates_rpm_documented": {
+        "Elite": 300,
+        "Free": 30,
+        "Pro": 90
+      },
+      "source": "https://docs.simmer.markets/openapi.json#/paths/~1api~1sdk~1markets~1{market_id}~1history/get",
+      "source_type": "OPENAPI"
+    },
+    {
+      "effective_entitlement": "NOT_RUN",
+      "gate": "CONDITIONAL_PUBLIC_DATA_ONLY",
+      "http_response_keys": [
+        "200",
+        "422"
+      ],
+      "method": "GET",
+      "note": "Polymarket quote, never SIM fill, not a write",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "market_id",
+          "required": true,
+          "schema": {
+            "title": "Market Id",
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "side",
+          "required": true,
+          "schema": {
+            "description": "Outcome side: 'yes' or 'no'",
+            "title": "Side",
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "action",
+          "required": true,
+          "schema": {
+            "description": "Trade action: 'buy' or 'sell'",
+            "title": "Action",
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "apply_buffer",
+          "required": false,
+          "schema": {
+            "default": true,
+            "description": "Apply one-tick buffer to ensure crossing the spread",
+            "title": "Apply Buffer",
+            "type": "boolean"
+          }
+        }
+      ],
+      "path": "/api/sdk/markets/{market_id}/executable-price",
+      "rates_rpm_documented": {
+        "Elite": 300,
+        "Free": 30,
+        "Pro": 90
+      },
+      "source": "https://docs.simmer.markets/openapi.json#/paths/~1api~1sdk~1markets~1{market_id}~1executable-price/get",
+      "source_type": "OPENAPI"
+    },
+    {
+      "effective_entitlement": "NOT_RUN",
+      "gate": "CONDITIONAL_NO_PRONOSTICS",
+      "http_response_keys": [
+        "200",
+        "422"
+      ],
+      "method": "GET",
+      "note": "Upstream discovery metadata only; no recommendations or execution",
+      "parameters": [
+        {
+          "in": "query",
+          "name": "venue",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venue"
+          }
+        },
+        {
+          "in": "query",
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "default": 10,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        {
+          "in": "query",
+          "name": "min_divergence",
+          "required": false,
+          "schema": {
+            "default": 0.03,
+            "title": "Min Divergence",
+            "type": "number"
+          }
+        }
+      ],
+      "path": "/api/sdk/markets/opportunities",
+      "rates_rpm_documented": {
+        "Elite": 300,
+        "Free": 30,
+        "Pro": 90
+      },
+      "source": "https://docs.simmer.markets/openapi.json#/paths/~1api~1sdk~1markets~1opportunities/get",
+      "source_type": "OPENAPI"
+    },
+    {
+      "effective_entitlement": "NOT_RUN",
+      "gate": "SDK_AUTH_REQUIRED_REVIEW",
+      "http_response_keys": [
+        "200",
+        "422"
+      ],
+      "method": "GET",
+      "note": "No import quota; validate provider reference; never follow supplied URL",
+      "parameters": [
+        {
+          "in": "query",
+          "name": "url",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Polymarket or Kalshi market URL",
+            "title": "Url"
+          }
+        },
+        {
+          "in": "query",
+          "name": "condition_id",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Polymarket condition ID",
+            "title": "Condition Id"
+          }
+        },
+        {
+          "in": "query",
+          "name": "ticker",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Kalshi market ticker",
+            "title": "Ticker"
+          }
+        }
+      ],
+      "path": "/api/sdk/markets/check",
+      "rates_rpm_documented": {
+        "Elite": 300,
+        "Free": 30,
+        "Pro": 90
+      },
+      "source": "https://docs.simmer.markets/openapi.json#/paths/~1api~1sdk~1markets~1check/get",
+      "source_type": "OPENAPI"
+    },
+    {
+      "effective_entitlement": "NOT_RUN",
+      "gate": "SDK_AUTH_REQUIRED_REVIEW",
+      "http_response_keys": [
+        "200",
+        "422"
+      ],
+      "method": "GET",
+      "note": "List only; no import, no fallback",
+      "parameters": [
+        {
+          "in": "query",
+          "name": "min_volume",
+          "required": false,
+          "schema": {
+            "default": 10000,
+            "description": "Minimum 24h volume in USD (default $10k, floor $1k)",
+            "minimum": 0,
+            "title": "Min Volume",
+            "type": "number"
+          }
+        },
+        {
+          "in": "query",
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "default": 50,
+            "description": "Max markets to return",
+            "maximum": 100,
+            "minimum": 1,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        {
+          "in": "query",
+          "name": "category",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Filter by category (e.g., politics, crypto, sports). Polymarket only.",
+            "title": "Category"
+          }
+        },
+        {
+          "in": "query",
+          "name": "venue",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "'polymarket', 'kalshi', or omit for both",
+            "title": "Venue"
+          }
+        },
+        {
+          "in": "query",
+          "name": "q",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Keyword search on market title (min 2 chars)",
+            "title": "Q"
+          }
+        }
+      ],
+      "path": "/api/sdk/markets/importable",
+      "rates_rpm_documented": {
+        "Elite": 60,
+        "Free": 6,
+        "Pro": 18
+      },
+      "source": "https://docs.simmer.markets/openapi.json#/paths/~1api~1sdk~1markets~1importable/get",
+      "source_type": "OPENAPI"
+    },
+    {
+      "effective_entitlement": "NOT_RUN",
+      "gate": "SDK_AUTH_REQUIRED_REVIEW",
+      "http_response_keys": [
+        "200",
+        "422"
+      ],
+      "method": "GET",
+      "note": "Browse only",
+      "parameters": [
+        {
+          "in": "query",
+          "name": "asset",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Asset"
+          }
+        },
+        {
+          "in": "query",
+          "name": "window",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Window"
+          }
+        },
+        {
+          "in": "query",
+          "name": "venue",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Venue"
+          }
+        },
+        {
+          "in": "query",
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          }
+        },
+        {
+          "in": "query",
+          "name": "sort",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Sort"
+          }
+        },
+        {
+          "in": "query",
+          "name": "market_status",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Market Status"
+          }
+        }
+      ],
+      "path": "/api/sdk/fast-markets",
+      "rates_rpm_documented": {
+        "Elite": 300,
+        "Free": 30,
+        "Pro": 90
+      },
+      "source": "https://docs.simmer.markets/openapi.json#/paths/~1api~1sdk~1fast-markets/get",
+      "source_type": "OPENAPI"
+    },
+    {
+      "effective_entitlement": "NOT_RUN",
+      "gate": "BLOCKED_CROSS_VENUE_PRIVATE_DATA",
+      "http_response_keys": [
+        "200",
+        "422"
+      ],
+      "method": "GET",
+      "note": "Positions field includes all venues despite query filter",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "market_id",
+          "required": true,
+          "schema": {
+            "title": "Market Id",
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "my_probability",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Your probability estimate (0-1) for edge calculation",
+            "title": "My Probability"
+          }
+        },
+        {
+          "in": "query",
+          "name": "venue",
+          "required": false,
+          "schema": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": "all",
+            "description": "Venue filter for position lookup: 'all' (default), 'sim', 'polymarket', or 'kalshi'. Response always includes per-venue positions in the `positions` field.",
+            "title": "Venue"
+          }
+        }
+      ],
+      "path": "/api/sdk/context/{market_id}",
+      "rates_rpm_documented": {
+        "Elite": 200,
+        "Free": 20,
+        "Pro": 60
+      },
+      "source": "https://docs.simmer.markets/openapi.json#/paths/~1api~1sdk~1context~1{market_id}/get",
+      "source_type": "OPENAPI"
+    },
+    {
+      "effective_entitlement": "NOT_RUN",
+      "gate": "PUBLIC_DOC_ONLY",
+      "http_response_keys": [
+        "200",
+        "422"
+      ],
+      "method": "GET",
+      "note": "Public rankings only",
+      "parameters": [
+        {
+          "in": "query",
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "default": 20,
+            "title": "Limit",
+            "type": "integer"
+          }
+        }
+      ],
+      "path": "/api/leaderboard/all",
+      "rates_rpm_documented": null,
+      "source": "https://docs.simmer.markets/openapi.json#/paths/~1api~1leaderboard~1all/get",
+      "source_type": "OPENAPI"
+    },
+    {
+      "effective_entitlement": "NOT_RUN",
+      "gate": "PUBLIC_DOC_ONLY",
+      "http_response_keys": [
+        "200",
+        "422"
+      ],
+      "method": "GET",
+      "note": "Public rankings only",
+      "parameters": [
+        {
+          "in": "query",
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "default": 50,
+            "title": "Limit",
+            "type": "integer"
+          }
+        }
+      ],
+      "path": "/api/leaderboard/sdk-agents",
+      "rates_rpm_documented": null,
+      "source": "https://docs.simmer.markets/openapi.json#/paths/~1api~1leaderboard~1sdk-agents/get",
+      "source_type": "OPENAPI"
+    },
+    {
+      "effective_entitlement": "NOT_RUN",
+      "gate": "PUBLIC_DOC_ONLY",
+      "http_response_keys": [
+        "200",
+        "422"
+      ],
+      "method": "GET",
+      "note": "Data venue, not execution permission",
+      "parameters": [
+        {
+          "in": "path",
+          "name": "venue",
+          "required": true,
+          "schema": {
+            "title": "Venue",
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "trader_type",
+          "required": false,
+          "schema": {
+            "default": "all",
+            "title": "Trader Type",
+            "type": "string"
+          }
+        },
+        {
+          "in": "query",
+          "name": "limit",
+          "required": false,
+          "schema": {
+            "default": 20,
+            "title": "Limit",
+            "type": "integer"
+          }
+        }
+      ],
+      "path": "/api/leaderboard/{venue}",
+      "rates_rpm_documented": null,
+      "source": "https://docs.simmer.markets/openapi.json#/paths/~1api~1leaderboard~1{venue}/get",
+      "source_type": "OPENAPI"
+    }
+  ],
+  "mutations_disabled": [
+    {
+      "effective_entitlement": "NOT_RUN",
+      "gate": "REVIEW_NOT_EXECUTABLE",
+      "method": "POST",
+      "note": "OpenAPI: 10/minute and 10/day per agent; overview estimates below",
+      "overview_import_family_daily": {
+        "Elite": 250,
+        "Free": 10,
+        "Pro": 100
+      },
+      "overview_import_family_rpm": {
+        "Elite": 60,
+        "Free": 6,
+        "Pro": 18
+      },
+      "path": "/api/sdk/markets/import",
+      "source": "https://docs.simmer.markets/openapi.json#/paths/~1api~1sdk~1markets~1import/post",
+      "source_type": "OPENAPI"
+    },
+    {
+      "effective_entitlement": "NOT_RUN",
+      "gate": "REVIEW_NOT_EXECUTABLE",
+      "method": "POST",
+      "note": "OpenAPI: 10/minute and 10/day per agent, 50/day Pro; overview estimates below",
+      "overview_import_family_daily": {
+        "Elite": 250,
+        "Free": 10,
+        "Pro": 100
+      },
+      "overview_import_family_rpm": {
+        "Elite": 60,
+        "Free": 6,
+        "Pro": 18
+      },
+      "path": "/api/sdk/markets/import/kalshi",
+      "source": "https://docs.simmer.markets/openapi.json#/paths/~1api~1sdk~1markets~1import~1kalshi/post",
+      "source_type": "OPENAPI"
+    },
+    {
+      "effective_entitlement": "NOT_RUN",
+      "gate": "REVIEW_NOT_EXECUTABLE",
+      "method": "POST",
+      "note": "uncertified; OpenAPI path absent; no inherited quota",
+      "overview_import_family_daily": null,
+      "overview_import_family_rpm": null,
+      "path": "/api/sdk/markets/import/kalshi/event",
+      "source": "https://github.com/zarbopiero963-droid/SIMMER-MASTER/blob/8e0078ab90310c6bcb4ac3f9d722b2bad818f95b/roadmap/pr_specs/PR04.md",
+      "source_type": "SDK_SOURCE_ONLY"
+    }
+  ],
+  "non_rest_source_only": [
+    {
+      "gate": "PUBLIC_MCP_DOCUMENTED_NOT_REST_CONTRACT",
+      "observed_source_path": "/api/markets",
+      "source": "https://docs.simmer.markets/plugins/mcp-tools",
+      "tool": "simmer_browse_markets"
+    }
+  ],
+  "quota_source": "https://docs.simmer.markets/api/overview",
+  "spec_sha256": "ae38aedafd82c48578d210b003bdbb3fc04c2a8b63bdf7716247e03d533bb4c1",
+  "status": "OFFLINE_DOCUMENTED_ONLY"
+}

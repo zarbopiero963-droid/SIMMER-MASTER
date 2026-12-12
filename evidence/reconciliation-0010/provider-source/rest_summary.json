@@ -1,0 +1,21 @@
+{
+  "archived_openapi_sha256": "ae38aedafd82c48578d210b003bdbb3fc04c2a8b63bdf7716247e03d533bb4c1",
+  "audited_sha": "5f618579e6e2670e592dca27076f9e8cb75700db",
+  "authenticated_calls": 0,
+  "empty_json_200_schemas": 57,
+  "operations": 88,
+  "paths": 82,
+  "provider_contract_certified": 0,
+  "transport_observations": {
+    "DENIED_AUTHORIZATION_STUB": 14,
+    "DENIED_CONTRACT_STUB": 8,
+    "DENIED_REVIEW_STUB": 19,
+    "DORMANT_SCOPED_SIM_ADAPTER_CLI_PREVIEW_ONLY": 1,
+    "FIXTURE_NOT_EXACT_ROUTE": 3,
+    "LOCAL_DIAGNOSTIC_NO_POST": 1,
+    "LOCAL_FROM_DIFFERENT_ROUTE": 1,
+    "NO_EXACT_TRANSPORT_MAPPING_IN_AUDITED_GATEWAYS": 18,
+    "SCOPED_CLI_PROVIDER_READ": 21,
+    "SCOPED_PYTHON_READ_CLI_USES_DIFFERENT_ROUTE": 2
+  }
+}
