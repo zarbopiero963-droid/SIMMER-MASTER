@@ -69,3 +69,14 @@ For a single fixture, send `args.fixture = {"home":"Como","away":"Bologna","date
 ### Intermittent read failures
 
 A read can return an empty page only after a successful response. Selected official REST reads and keyless public MCP GET requests may make **one** additional attempt, on HTTP 502/503/504 or a known temporary connection error, within the original time budget. No retries on rate limits, permission errors, redirects, cancellation, or Retry-After beyond the short bounded window. The public call timeout honors the official provider handler’s longer budget. Recognized failures use structured read error codes (and provider status when known), never an empty page. The MCP wrappers do not reveal remote error bodies. No retry path for orders or settings mutations; those operations are not exposed through the bridge.
+
+### Look up an event or market by its official identifier
+
+`local:polymarket_event` uses Polymarket's public Gamma API without Simmer credentials. Choose exactly one of `slug` and `event_id`; numeric Gamma IDs are string parameters and are never substituted for Simmer UUIDs. The response describes **one event and its own markets**, not its grouped/child events; catalog prices are indicative, not CLOB quotes. Use `rest:GET /api/sdk/markets/check` with exactly one of `condition_id`, `polymarket_slug` or `ticker` to check the Simmer registry. `exists:false` means the identifier was not found there, not that importing it would fail. If found, confirm the Simmer UUID separately in the venue-filtered catalog using `market_id` and then check tradeability. No import or order is attempted.
+
+```sh
+node "$HOME/.simmer-chat-readonly/universal.mjs" call '{"mode":"SIM","id":"local:polymarket_event","args":{"slug":"sea-com-bol-2026-12-12"}}'
+node "$HOME/.simmer-chat-readonly/universal.mjs" call '{"mode":"SIM","id":"rest:GET /api/sdk/markets/check","args":{"polymarket_slug":"sea-com-bol-2026-12-12-com"}}'
+```
+
+[Simmer's guide](https://docs.simmer.markets/venues#discovering-polymarket-markets) documents an authenticated import from the Polymarket market URL, with 10/day on Free, distinct from the free registry check. Import is a write and not exposed here. Neither a public listing nor an imported mirror automatically establishes current SIM eligibility, pause semantics or an executable quote. No use of x402.

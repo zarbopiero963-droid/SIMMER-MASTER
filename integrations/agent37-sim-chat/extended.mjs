@@ -11,7 +11,7 @@ const keys = {
  catalog:['q','tags','sort','limit','offset','tradeable_only','market_id'],
  history:['limit','offset','market_id','since','until'],
  plan:['market_id','side','action','quantity'],
- status:[], settings:[], identity:[], monitors:[], commands:[]
+ market_check:['condition_id','polymarket_slug','ticker'], status:[], settings:[], identity:[], monitors:[], commands:[]
 };
 const native = ['tools','portfolio','positions','markets'];
 const usages = {catalog:'{\"q\":\"football\",\"tags\":\"sports\",\"limit\":5,\"offset\":0}',history:'{\"limit\":10,\"offset\":0}',plan:'{\"market_id\":\"<UUID>\",\"side\":\"yes\",\"action\":\"buy\",\"quantity\":\"1.25\"}'};
@@ -52,7 +52,7 @@ function credentials() {
 }
 function reader(key,fetcher) {
  return async (route,query) => {
-  if(!['/api/sdk/agents/me','/api/sdk/trades','/api/sdk/markets','/api/sdk/user/settings','/api/sdk/settings','/api/sdk/positions/monitors'].includes(route))reject('Route not allowlisted');
+  if(!['/api/sdk/agents/me','/api/sdk/trades','/api/sdk/markets','/api/sdk/user/settings','/api/sdk/settings','/api/sdk/positions/monitors','/api/sdk/markets/check'].includes(route))reject('Route not allowlisted');
   if(['/api/sdk/trades','/api/sdk/markets'].includes(route)&&query?.get('venue')!=='sim')reject('SIM scope required');
   const u=new URL(route,origin); if(query)u.search=query.toString();
   const r=await readonlyFetch(fetcher,u,{method:'GET',redirect:'error',headers:{Authorization:'Bearer '+key,Accept:'application/json'},signal:AbortSignal.timeout(10000)});
@@ -88,7 +88,7 @@ function projectCatalog(data,p) {
 }
 export async function run(op,args={},fetcher=globalThis.fetch,key) {
  if(!Object.hasOwn(keys,op)||!args||Object.getPrototypeOf(args)!==Object.prototype||Object.keys(args).some(k=>!keys[op].includes(k)))reject('Invalid command or arguments');
- if(op==='commands')return {native_mcp:native,official_rest:['catalog','history','status','settings','identity','monitors'],
+ if(op==='commands')return {native_mcp:native,official_rest:['catalog','history','status','settings','identity','monitors','market_check'],
    local_only:['plan'],examples:usages,live_enabled:false,submit_available:false,order_book_sim:'not exposed'};
  if(op==='plan'){
   if(typeof args.market_id!=='string'||!uuid.test(args.market_id)||!['yes','no'].includes(args.side)||
@@ -100,6 +100,25 @@ export async function run(op,args={},fetcher=globalThis.fetch,key) {
    execution:'blocked',order_id:null};
  }
  const get=reader(key??credentials(),fetcher);
+ if(op==='market_check'){
+  if(Object.keys(args).length!==1)reject('Select exactly one market identifier');
+  const p=new URLSearchParams();
+  if(Object.hasOwn(args,'condition_id')){
+   if(typeof args.condition_id!=='string'||!/^0x[0-9a-f]{64}$/i.test(args.condition_id))reject('Invalid condition ID');
+   p.set('condition_id',args.condition_id.toLowerCase());
+  }else if(Object.hasOwn(args,'polymarket_slug')){
+   if(typeof args.polymarket_slug!=='string'||! /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(args.polymarket_slug)||args.polymarket_slug.length>160)reject('Invalid Polymarket slug');
+   p.set('url','https://polymarket.com/event/'+args.polymarket_slug);
+  }else{
+   if(typeof args.ticker!=='string'||! /^[A-Z0-9][A-Z0-9._-]{1,127}$/.test(args.ticker))reject('Invalid Kalshi ticker');
+   p.set('ticker',args.ticker);
+  }
+  const d=await get('/api/sdk/markets/check',p);
+  if(typeof d.exists!=='boolean'||(d.exists&&(typeof d.market_id!=='string'||!uuid.test(d.market_id))))
+   throw new ReadFailure('READ_INVALID_RESPONSE');
+  return {kind:'simmer_market_check',selector:Object.keys(args)[0],exists:d.exists,
+   market_id:d.exists?d.market_id:null,sim_tradeable:null,import_performed:false};
+ }
  if(op==='monitors'){
   const d=await get('/api/sdk/positions/monitors');
   if(!Array.isArray(d.settings)||d.settings.length>1000)reject('Invalid monitor response');

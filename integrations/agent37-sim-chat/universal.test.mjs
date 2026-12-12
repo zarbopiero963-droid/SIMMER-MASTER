@@ -174,3 +174,31 @@ test('transient transport reset retries once but cancellation never retries',asy
  assert.equal(attempts,2);assert.equal(r.status,200);
  await assert.rejects(readonlyFetch(never,'https://fixture.invalid',{signal:AbortSignal.abort()},never),{code:'READ_TIMEOUT'});
 });
+
+test('market check uses exactly one validated identifier and does not infer DEMO tradeability',async()=>{
+ const {run}=await import('./extended.mjs');
+ const id='0x'+'b'.repeat(64);
+ const got=await run('market_check',{condition_id:id},async(u,o)=>{
+  assert.equal(u.pathname,'/api/sdk/markets/check');assert.equal(o.method,'GET');
+  assert.deepEqual([...u.searchParams],[['condition_id',id]]);
+  return Response.json({exists:false,api_key:'redact'});
+ },'fixture');
+ assert.deepEqual(got,{kind:'simmer_market_check',selector:'condition_id',exists:false,market_id:null,sim_tradeable:null,import_performed:false});
+ await assert.rejects(run('market_check',{condition_id:id,polymarket_slug:'a-fixture'},never,'fixture'),/Select exactly one/);
+ await assert.rejects(run('market_check',{polymarket_slug:'../unsafe'},never,'fixture'),/Invalid Polymarket slug/);
+ await assert.rejects(run('market_check',{condition_id:id},async()=>Response.json({exists:true,market_id:'7584715'}),'fixture'),{code:'READ_INVALID_RESPONSE'});
+});
+test('public event lookup validates identity and never forwards Simmer credentials',async()=>{
+ const {eventLookup}=await import('./polymarket-reference.mjs');
+ const fixture={id:'123',slug:'a-fixture',markets:[{id:'45',slug:'a-fixture-home',conditionId:'0x'+'a'.repeat(64),
+  outcomes:'["Yes","No"]',outcomePrices:'["0.615","0.385"]'}]};
+ const got=await eventLookup({event_id:'123'},async(u,o)=>{
+  assert.equal(u.href,'https://gamma-api.polymarket.com/events/123');assert.equal(o.method,'GET');
+  assert.equal(o.redirect,'error');assert.equal(new Headers(o.headers).has('Authorization'),false);
+  return Response.json(fixture);
+ });
+ assert.equal(got.executable_quotes,false);assert.equal(got.markets[0].gamma_market_id,'45');
+ assert.deepEqual(got.markets[0].indicative_prices,['0.615','0.385']);
+ await assert.rejects(eventLookup({slug:'wrong-slug'},async()=>Response.json(fixture)),{code:'READ_INVALID_RESPONSE'});
+ await assert.rejects(eventLookup({slug:'https://other.invalid'},never),/Invalid event lookup/);
+});
