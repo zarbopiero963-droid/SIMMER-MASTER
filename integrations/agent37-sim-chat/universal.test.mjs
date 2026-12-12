@@ -424,3 +424,25 @@ test('SIM active position observes absence without fabricating zero and rejects 
  await assert.rejects(run('positions',{market_id},fake([{venue:'polymarket',market_id,shares_yes:0,shares_no:0}]),'fixture'),{code:'READ_INVALID_RESPONSE'});
  await assert.rejects(call({mode:'LIVE',id:'local:sim_evidence_snapshot',args:{market_id}},never),{code:'LIVE_DISABLED'});
 });
+
+test('SIM receipt lookup searches one bounded authenticated history page and requests failed rows and preserves wire amounts',async()=>{
+ const {run}=await import('./extended.mjs');
+ const market_id='11111111-1111-1111-1111-111111111111',agent='22222222-2222-2222-2222-222222222222',trade_id='33333333-3333-3333-3333-333333333333';
+ const fake=filled=>async(url,o)=>{
+  assert.equal(o.method,'GET');
+  if(url.pathname==='/api/sdk/agents/me')return Response.json({agent_id:agent});
+  assert.equal(url.pathname,'/api/sdk/trades');assert.equal(url.searchParams.get('include_failed'),'true');
+  assert.equal(url.searchParams.get('agent_id'),agent);assert.equal(url.searchParams.get('market_id'),market_id);
+  assert.equal(url.searchParams.get('venue'),'sim');assert.equal(url.searchParams.has('trade_id'),false);
+  return new Response(filled?'{"total":2,"trades":[{"trade_id":"'+trade_id+'","agent_id":"'+agent+'","market_id":"'+market_id+'","venue":"sim","action":"sell","fill_status":"partial","shares":0.001234567890123456789,"proceeds":0.0007,"price":"0.501","fee":0}]}':'{"total":0,"trades":[]}');
+ };
+ const r=await run('history_evidence',{market_id,trade_id,limit:1},fake(true),'fixture');
+ assert.equal(r.state,'OBSERVED_IN_HISTORY');assert.equal(r.row.shares,'0.001234567890123456789');
+ assert.equal(r.row.proceeds,'0.0007');assert.equal(r.row.fee,'0');assert.equal(r.execution_certified,false);assert.equal(r.next_offset,1);
+ assert.equal(r.include_failed_requested,true);assert.equal(r.limit,1);
+ const absent=await run('history_evidence',{market_id,trade_id},fake(false),'fixture');
+ assert.equal(absent.state,'NOT_OBSERVED_IN_PAGE');assert.equal(absent.row,null);assert.equal(absent.execution_certified,false);
+ const failed=await run('history_evidence',{market_id,trade_id},async(url,o)=>url.pathname==='/api/sdk/agents/me'?
+  Response.json({agent_id:agent}):Response.json({trades:[{trade_id,market_id,agent_id:agent,venue:'sim',fill_status:'failed',failure_category:'fixture_denial'}]}),'fixture');
+ assert.equal(failed.row.fill_status,'failed');assert.equal(failed.row.failure_category,'fixture_denial');assert.equal(failed.row.shares,null);
+});

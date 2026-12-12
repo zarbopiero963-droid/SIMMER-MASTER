@@ -9,7 +9,8 @@ const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const amount = /^(?:0|[1-9][0-9]*)(?:\.[0-9]+)?$/;
 const keys = {
  catalog:['q','tags','sort','limit','offset','tradeable_only','market_id'],
- history:['limit','offset','market_id','since','until'],
+ history:['limit','offset','market_id','since','until','include_failed'],
+ history_evidence:['limit','offset','market_id','trade_id','since','until'],
  portfolio:[], positions:['market_id'], snapshot:['market_id'],
  plan:['market_id','side','action','quantity'],
  market_check:['condition_id','polymarket_slug','ticker'], status:[], settings:[], identity:[], monitors:[], commands:[]
@@ -33,7 +34,7 @@ function query(op,a) {
   } else if (k==='q'||k==='tags') {
    if (typeof v!=='string'||v.length<2||v.length>150||/[\u0000-\u001f]/u.test(v)) reject('Invalid '+k);
   } else if (k==='sort'&&!['volume','created'].includes(v)) reject('Invalid sort');
-  else if (k==='tradeable_only'&&typeof v!=='boolean') reject('Invalid tradeable_only');
+  else if ((k==='tradeable_only'||k==='include_failed')&&typeof v!=='boolean') reject('Invalid '+k);
   p.set(k==='market_id'&&op==='catalog'?'ids':k,String(v));
  }
  if(a.since&&a.until&&Date.parse(a.since)>Date.parse(a.until))reject('Reversed UTC interval');
@@ -92,6 +93,7 @@ function projectCatalog(data,p) {
 
 const portfolioFields=new Set(['balance','pnl']);
 const positionFields=new Set(['shares_yes','shares_no']);
+const historyFields=new Set(['shares','price','cost','fee','proceeds','shares_bought','shares_sold']);
 function invalid(){throw new ReadFailure('READ_INVALID_RESPONSE');}
 function simPortfolio(data,requested_at,observed_at) {
  const sim=data?.sim;
@@ -206,7 +208,14 @@ export async function run(op,args={},fetcher=globalThis.fetch,key) {
    auto_risk_monitor_enabled:typeof d.auto_risk_monitor_enabled==='boolean'?d.auto_risk_monitor_enabled:null,
    scope:'account_global',submit_available:false,live_enabled:false};
  }
- const p=query(op,args);
+ let searchArgs=args;
+ if(op==='history_evidence'){
+  const {trade_id,market_id,...bounds}=args;
+  if(typeof trade_id!=='string'||!uuid.test(trade_id)||typeof market_id!=='string'||!uuid.test(market_id))
+   throw new ReadFailure('INVALID_ARGUMENTS');
+  searchArgs={...bounds,market_id,include_failed:true};
+ }
+ const p=query(op==='history_evidence'?'history':op,searchArgs);
  if(op==='catalog'){
   p.set('status','active');
   return projectCatalog(await get('/api/sdk/markets',p),p);
@@ -214,7 +223,9 @@ export async function run(op,args={},fetcher=globalThis.fetch,key) {
  const identity=await get('/api/sdk/agents/me');
  if(typeof identity.agent_id!=='string'||!uuid.test(identity.agent_id))reject('SIM agent not verified');
  p.set('agent_id',identity.agent_id);
- const d=await get('/api/sdk/trades',p);
+ const requested=now();
+ const d=await get('/api/sdk/trades',p,historyFields);
+ const observed=now();
  const list=d.trades, ids=new Set();
  if(!Array.isArray(list)||list.length>Number(p.get('limit')))reject('Invalid history page');
  const rows=list.map(x=>{
@@ -223,14 +234,22 @@ export async function run(op,args={},fetcher=globalThis.fetch,key) {
      (args.market_id&&x.market_id!==args.market_id))reject('History response outside requested scope');
   ids.add(id);
   return {trade_id:id,market_id:uuid.test(x.market_id)?x.market_id:undefined,side:str(x.side,8),action:str(x.action,8),
-   created_at:str(x.created_at,48),fill_status:str(x.fill_status,24),shares:scalar(x.shares),
-   price:scalar(x.price),cost:scalar(x.cost),fee:scalar(x.fee)};
+   created_at:str(x.created_at,48),fill_status:str(x.fill_status,24),shares:wireDecimal(x.shares),
+   price:wireDecimal(x.price),cost:wireDecimal(x.cost),fee:wireDecimal(x.fee),
+   proceeds:wireDecimal(x.proceeds),shares_bought:wireDecimal(x.shares_bought),shares_sold:wireDecimal(x.shares_sold),
+   failure_category:str(x.failure_category,32)};
  });
  const total=Number.isSafeInteger(d.total)&&d.total>=0?d.total:undefined;
  const offset=Number(p.get('offset'));
+ const next=rows.length>0&&total!=null&&offset+rows.length<total?offset+rows.length:null;
+ if(op==='history_evidence'){
+  const row=rows.find(x=>x.trade_id===args.trade_id)??null;
+  return {kind:'sim_trade_history_evidence',venue:'sim',identity_verified:true,market_id:args.market_id,trade_id:args.trade_id,
+   state:row?'OBSERVED_IN_HISTORY':'NOT_OBSERVED_IN_PAGE',row,requested_at_utc:requested,observed_at_utc:observed,
+   offset,limit:Number(p.get('limit')),since:args.since??null,until:args.until??null,returned:rows.length,total_reported:total??null,next_offset:next,include_failed_requested:true,execution_certified:false};
+ }
  return {kind:'sim_history_page',venue:'sim',offset,limit:Number(p.get('limit')),returned:rows.length,
-  total_reported:total,next_offset:rows.length>0&&total!=null&&offset+rows.length<total?offset+rows.length:null,
-  rows};
+  total_reported:total,next_offset:next,rows};
 }
 if(process.argv[1]&&pathToFileURL(path.resolve(process.argv[1])).href===import.meta.url){
  try{
