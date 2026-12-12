@@ -446,3 +446,36 @@ test('SIM receipt lookup searches one bounded authenticated history page and req
   Response.json({agent_id:agent}):Response.json({trades:[{trade_id,market_id,agent_id:agent,venue:'sim',fill_status:'failed',failure_category:'fixture_denial'}]}),'fixture');
  assert.equal(failed.row.fill_status,'failed');assert.equal(failed.row.failure_category,'fixture_denial');assert.equal(failed.row.shares,null);
 });
+
+test('invocable-only discovery excludes undispatched keys and names local watchlist effects',async()=>{
+ const {listOperations}=await import('./universal.mjs');
+ const snapshot={version:1,operations:[
+  {id:'mcp:simmer_trade',surface:'mcp',official:true},
+  {id:'mcp:simmer_get_markets',surface:'mcp',official:true},
+  {id:'rest:PATCH /api/sdk/user/settings',surface:'rest',official:true}
+ ]};
+ const all=listOperations(snapshot,{surface:'mcp',limit:10});
+ assert.equal(all.total,2);assert.equal(all.invocable_count,1);
+ const live=listOperations(snapshot,{surface:'mcp',invocable_only:true,limit:10});
+ assert.deepEqual(live.rows.map(x=>x.id),['mcp:simmer_get_markets']);
+ assert.equal(live.rows[0].effect,'PROVIDER_READ');
+ const [watch]=listOperations(snapshot,{q:'stream_watch',invocable_only:true}).rows;
+ assert.equal(watch.effect,'LOCAL_CONFIG_WRITE');assert.deepEqual(watch.required_args,['tokens','game_ids']);
+ assert.throws(()=>listOperations(snapshot,{invocable_only:'true'}),{code:'INVALID_ARGUMENTS'});
+});
+test('descriptions give a structured SIM template only for actually invocable operations',()=>{
+ const trade=describe({id:'mcp:simmer_trade',surface:'mcp',official:true});
+ assert.equal(trade.invocation,undefined);assert.equal(trade.effect,'NOT_EXPOSED');
+ const history=describe(localRows().find(x=>x.id==='local:sim_trade_history_evidence'));
+ assert.equal(history.invocation.runner,'node');assert.equal(history.invocation.verb,'call');
+ assert.deepEqual(history.invocation.request_template,{mode:'SIM',id:'local:sim_trade_history_evidence',args:{}});
+ assert.deepEqual(history.invocation.required_args,['market_id','trade_id']);
+});
+
+test('command catalog lists exactly-one inputs and validates choices before dispatch',async()=>{
+ const market=describe(localRows().find(x=>x.id==='local:polymarket_market'));
+ assert.deepEqual(market.invocation.required_one_of,['slug','gamma_market_id']);
+ await assert.rejects(call({mode:'SIM',id:market.id,args:{slug:'fixture',gamma_market_id:'123'}},never),{code:'INVALID_ARGUMENTS'});
+ await assert.rejects(call({mode:'SIM',id:market.id,args:{}},never),{code:'INVALID_ARGUMENTS'});
+ assert.equal(await call({mode:'SIM',id:market.id,args:{gamma_market_id:'123'}},async()=>true),true);
+});

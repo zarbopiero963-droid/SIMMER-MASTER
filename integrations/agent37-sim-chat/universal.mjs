@@ -31,6 +31,7 @@ const binding = (handler, kind, schema, output) => Object.freeze({
   proof:kind==='LOCAL_ONLY'?'OFFLINE_PASS':kind==='REFERENCE'?'NATIVE_LOCAL_PASS':kind==='PUBLIC_REFERENCE'?'PUBLIC_PROVIDER_READ_PASS':'PROVIDER_READ_PASS'
 });
 const obj = props => ({type:'object',additionalProperties:false,properties:props});
+const oneOf=(schema,...names)=>({...schema,oneOf:names.map(name=>({required:[name]}))});
 const text = {type:'string'};
 const limit = {type:'integer',minimum:1}, offset = {type:'integer',minimum:0};
 const stream=op=>async args=>{
@@ -50,8 +51,8 @@ const handlers = new Map([
  ['mcp:simmer_get_market_context',binding(args=>nativeMarketContext(args),'READ',{...obj({market_id:text}),required:['market_id']},
   ['kind','requested_venue','market','sim_position','estimate_scope','sim_estimates','executable_quote','execution_authorized'])],
  ['local:polymarket_stream_status',binding(stream('status'),'LOCAL_PUBLIC_CACHE',obj({}),['source','scope','cache_stale','watchlist','channels','history_entries'])],
- ['local:polymarket_stream_snapshot',binding(stream('snapshot'),'LOCAL_PUBLIC_CACHE',obj({token_id:text,game_id:text,depth:{...limit,maximum:100}}),['source','scope','cache_stale','found','fresh','book','game'])],
- ['local:polymarket_stream_history',binding(stream('history'),'LOCAL_PUBLIC_CACHE',obj({token_id:text,game_id:text,limit:{...limit,maximum:100}}),['source','scope','cache_stale','rows','may_have_gaps'])],
+ ['local:polymarket_stream_snapshot',binding(stream('snapshot'),'LOCAL_PUBLIC_CACHE',oneOf(obj({token_id:text,game_id:text,depth:{...limit,maximum:100}}),'token_id','game_id'),['source','scope','cache_stale','found','fresh','book','game'])],
+ ['local:polymarket_stream_history',binding(stream('history'),'LOCAL_PUBLIC_CACHE',oneOf(obj({token_id:text,game_id:text,limit:{...limit,maximum:100}}),'token_id','game_id'),['source','scope','cache_stale','rows','may_have_gaps'])],
  ['local:polymarket_stream_continuity',binding(()=>readContinuity(),'LOCAL_PUBLIC_CACHE',obj({}),['source','coverage','samples','market','sports'])],
  ['local:polymarket_stream_watch',binding(async args=>{
   try{return await streamWatch(args);}
@@ -63,12 +64,12 @@ const handlers = new Map([
   {...obj({home:text,away:text,date:text,timezone:text,page:limit,limit:{...limit,maximum:50}}),required:['home','away','date']},
   ['kind','scope','date','timezone','page','next_page','provider_returned','kickoff_unknown','matches','related_groups_enumerated','sim_availability_verified'])],
  ['local:simmer_import_plan',binding(args=>prepareImport(args,rest('market_check')),'COMPOSITE_READ',
-  {...obj({event_slug:text,event_id:text,condition_ids:{type:'array',items:text,minItems:1,maxItems:freeDailyLimit},
-            reported_remaining:{type:'integer',minimum:0,maximum:freeDailyLimit}}),required:['condition_ids']},
+  oneOf({...obj({event_slug:text,event_id:text,condition_ids:{type:'array',items:text,minItems:1,maxItems:freeDailyLimit},
+            reported_remaining:{type:'integer',minimum:0,maximum:freeDailyLimit}}),required:['condition_ids']},'event_slug','event_id'),
   ['kind','mode','event','rows','duplicate_inputs_removed','registry_checks','quota','draft','individual_importability_verified','execution_authorized','import_performed'])],
- ['local:polymarket_market',binding(args=>marketLookup(args,rest('market_check')),'COMPOSITE_READ',obj({slug:text,gamma_market_id:text}),['kind','market','registry','sim_tradeable','executable_quotes','import_performed'])],
- ['local:polymarket_event',binding(args=>eventLookup(args),'PUBLIC_REFERENCE',obj({slug:text,event_id:text,limit:{...limit,maximum:100},offset}),['kind','event_id','slug','market_count','markets','next_offset'])],
- ['rest:GET /api/sdk/markets/check',binding(rest('market_check'),'READ',obj({condition_id:text,polymarket_slug:text,ticker:text}),['exists','market_id','sim_tradeable','import_performed'])],
+ ['local:polymarket_market',binding(args=>marketLookup(args,rest('market_check')),'COMPOSITE_READ',oneOf(obj({slug:text,gamma_market_id:text}),'slug','gamma_market_id'),['kind','market','registry','sim_tradeable','executable_quotes','import_performed'])],
+ ['local:polymarket_event',binding(args=>eventLookup(args),'PUBLIC_REFERENCE',oneOf(obj({slug:text,event_id:text,limit:{...limit,maximum:100},offset}),'slug','event_id'),['kind','event_id','slug','market_count','markets','next_offset'])],
+ ['rest:GET /api/sdk/markets/check',binding(rest('market_check'),'READ',oneOf(obj({condition_id:text,polymarket_slug:text,ticker:text}),'condition_id','polymarket_slug','ticker'),['exists','market_id','sim_tradeable','import_performed'])],
  ['mcp:simmer_browse_markets',binding(args=>reference('simmer_browse_markets',args),'PUBLIC_REFERENCE',obj({q:text,tags:text,limit:{...limit,maximum:200},status:{enum:['active','resolved','trending','new','ending']},min_volume:{type:'number',minimum:0},local_offset:offset,fixture:{...obj({home:text,away:text,date:text}),required:['home','away']}}),['kind','scope','provider_returned','duplicates_removed','matched_returned','next_local_offset','output_truncated','markets'])],
  ['mcp:simmer_get_leaderboard',binding(args=>reference('simmer_get_leaderboard',args),'PUBLIC_REFERENCE',obj({limit:{...limit,maximum:50}}),['kind','scope','legs'])],
  ['rest:GET /api/sdk/positions/monitors',binding(rest('monitors'),'READ',obj({}),['kind','monitors','by_venue','all_returned_venues_declared','execution_authorized'])],
@@ -97,6 +98,22 @@ const related = [
 function fail(code) { const e=new Error(code); e.code=code; throw e; }
 function plain(args) { return !!args && Object.getPrototypeOf(args)===Object.prototype; }
 
+function operationEffect(h){
+ if(!h)return 'NOT_EXPOSED';
+ if(h.kind==='LOCAL_WATCHLIST')return 'LOCAL_CONFIG_WRITE';
+ if(h.kind==='LOCAL_PUBLIC_CACHE'||h.kind==='REFERENCE')return 'LOCAL_READ';
+ if(h.kind==='LOCAL_ONLY')return 'LOCAL_PREVIEW';
+ if(h.kind==='SCOPED_ACCOUNT_PREVIEW')return 'PROVIDER_READ_PREVIEW';
+ if(h.kind==='PUBLIC_REFERENCE')return 'PUBLIC_READ';
+ if(h.kind==='READ'||h.kind==='COMPOSITE_READ')return 'PROVIDER_READ';
+ return 'UNCLASSIFIED';
+}
+function invocation(id,h){
+ if(!h||operationEffect(h)==='UNCLASSIFIED')return undefined;
+ return {runner:'node',script:path.join(dir,'universal.mjs'),verb:'call',
+  request_template:{mode:'SIM',id,args:{}},required_args:[...(h.schema.required??[])],
+  required_one_of:h.schema.oneOf?.map(x=>x.required[0])};
+}
 export function describe(row) {
   const b=handlers.get(row.id);
   const localStream=b?.kind==='LOCAL_PUBLIC_CACHE'||b?.kind==='LOCAL_WATCHLIST';
@@ -106,7 +123,7 @@ export function describe(row) {
     ?'RESTRICTED_NAMESPACE_NOT_EXPOSED':/^\/x402(?:\/|$)/.test(namespace)
       ?'PAYMENT_SCOPE_NOT_EXPOSED':b?.kind==='SCOPED_ACCOUNT_PREVIEW'?'QUALIFIED_PREVIEW':b?'QUALIFIED_READ':'SERVER_SCHEMA_ONLY_UNQUALIFIED'):undefined;
   const peers=related.find(group=>group.includes(row.id))?.filter(id=>id!==row.id);
-  return {...row,classification,related_not_equivalent:peers,bridge:!b?'NOT_EXPOSED':b.kind, modes:b?.modes??[],input_schema:b?.schema,
+  return {...row,classification,related_not_equivalent:peers,bridge:!b?'NOT_EXPOSED':b.kind,effect:operationEffect(b),invocation:invocation(row.id,b),modes:b?.modes??[],input_schema:b?.schema,
     output_fields:b?.output,proof:localStream?'LOCAL_RUNTIME_VERIFY_PER_CALL':b?.kind==='SCOPED_ACCOUNT_PREVIEW'?'NO_WRITE_PROVIDER_PROOF':b?.proof??'DISCOVERY_ONLY',
     free:localStream?'PUBLIC_FEED_NO_CREDENTIAL':b?.kind==='SCOPED_ACCOUNT_PREVIEW'?'WRITE_ENTITLEMENT_NOT_VERIFIED':b?.kind==='LOCAL_ONLY'?'NOT_APPLICABLE':b?.kind==='REFERENCE'?'KEYLESS_NATIVE_REFERENCE':b?.kind==='PUBLIC_REFERENCE'?'KEYLESS_PUBLIC_DATA':b?'OBSERVED_FOR_CURRENT_READ_PROFILE':'NOT_QUALIFIED',
     permissions:localStream?[b.kind==='LOCAL_WATCHLIST'?'local_watchlist_write':'local_cache_read']:b?.kind==='SCOPED_ACCOUNT_PREVIEW'?['existing_profile_read','account_pause_preview']:b?.kind==='LOCAL_ONLY'?['local_prepare']:b?.kind==='REFERENCE'?['keyless_reference']:b?.kind==='PUBLIC_REFERENCE'?['keyless_public_read']:b?['existing_profile_read']:[],
@@ -121,7 +138,8 @@ export async function call(input, execute) {
   if(!h)fail('OPERATION_NOT_EXPOSED');
   const args=input.args??{};
   if(!plain(args)||Object.keys(args).some(k=>!Object.hasOwn(h.schema.properties,k))||
-      (h.schema.required??[]).some(k=>!Object.hasOwn(args,k)))fail('INVALID_ARGUMENTS');
+      (h.schema.required??[]).some(k=>!Object.hasOwn(args,k))||
+      (h.schema.oneOf&&h.schema.oneOf.filter(x=>x.required.every(k=>Object.hasOwn(args,k))).length!==1))fail('INVALID_ARGUMENTS');
   try { return await (execute?execute(input.id,args):h.run(args)); }
   catch(e) { if(e instanceof ReadFailure)throw e; fail('OPERATION_FAILED'); }
 }
@@ -142,13 +160,25 @@ async function cli() {
     return describe(row);
   }
   if(op!=='list')fail('INVALID_ARGUMENTS');
-  const {surface,q='',offset=0,limit=20}=input;
+  return listOperations(snapshot,input);
+}
+export function listOperations(snapshot,input={}){
+  if(!plain(input)||Object.keys(input).some(k=>!['surface','q','offset','limit','invocable_only'].includes(k)))fail('INVALID_ARGUMENTS');
+  if(snapshot?.version!==1||!Array.isArray(snapshot.operations))fail('REGISTRY_UNAVAILABLE');
+  const {surface,q='',offset=0,limit=20,invocable_only=false}=input;
   if(surface!=null&&!['rest','mcp','sdk','local'].includes(surface)||typeof q!=='string'||q.length>120||
-      !Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(limit)||limit<1||limit>100)fail('INVALID_ARGUMENTS');
-  const hits=rows.filter(x=>(surface==null||x.surface===surface)&&x.id.toLowerCase().includes(q.toLowerCase()));
-  return {sources:snapshot.sources,counts:snapshot.counts,live_enabled:false,total: hits.length,
-    next_offset:offset+limit<hits.length?offset+limit:null,
-    rows:hits.slice(offset,offset+limit).map(x=>({id:x.id,official:x.official,bridge:describe(x).bridge,classification:describe(x).classification}))};
+      !Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(limit)||limit<1||limit>100||
+      typeof invocable_only!=='boolean')fail('INVALID_ARGUMENTS');
+  const all=[...snapshot.operations,...localRows()];
+  const matched=all.filter(x=>(surface==null||x.surface===surface)&&x.id.toLowerCase().includes(q.toLowerCase()));
+  const available=matched.filter(x=>handlers.has(x.id));
+  const hits=invocable_only?available:matched;
+  return {sources:snapshot.sources,counts:snapshot.counts,live_enabled:false,invocable_only,
+    invocable_count:available.length,total:hits.length,next_offset:offset+limit<hits.length?offset+limit:null,
+    rows:hits.slice(offset,offset+limit).map(x=>{
+      const d=describe(x);
+      return {id:x.id,official:x.official,bridge:d.bridge,effect:d.effect,classification:d.classification,required_args:d.invocation?.required_args,required_one_of:d.invocation?.required_one_of};
+    })};
 }
 if(process.argv[1]&&pathToFileURL(path.resolve(process.argv[1])).href===import.meta.url){
   try{console.log(JSON.stringify(await cli()));}
