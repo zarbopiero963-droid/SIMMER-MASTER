@@ -36,6 +36,7 @@ from . import sim_catalog_book_archive_contract as local_book_contract
 from .sim_catalog_book_archive import SimCatalogBookArchive
 from .rest_reads import ProviderError, SimmerRestReads
 from .storage.journal import Journal, OP, SCOPE
+from .storage.profile import open_profile_journal, select_namespace
 from .storage.sim_accounting_receipts import (read_accounting, read_accounting_index,
                                                write_accounting, write_accounting_index)
 from .ops.replay_worker import ReplayWorker, TOOL as AUTOMATION_TOOL
@@ -1019,7 +1020,13 @@ def main():
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--build-sha", required=True)
     parser.add_argument("--pinned-sdk-sdist", type=Path)
-    parser.add_argument("--journal-dir", type=Path)
+    state_root = parser.add_mutually_exclusive_group()
+    state_root.add_argument("--journal-dir", type=Path,
+                            help="Legacy explicit SIM journal directory (unmodified layout).")
+    state_root.add_argument("--journal-root", type=Path,
+                            help="Existing private root for agent/mode/venue scoped state.")
+    parser.add_argument("--operating-mode", choices=("SIM", "LIVE"))
+    parser.add_argument("--operating-venue")
     parser.add_argument("--journal-scope")
     sim_authority = parser.add_mutually_exclusive_group()
     sim_authority.add_argument("--sim-provider-intent-file", type=Path,
@@ -1054,8 +1061,32 @@ def main():
     parser.add_argument("--sdk-adapter-status", action="store_true",
                         help="Expose the opt-in local SDK adapter diagnostic over STDIO only.")
     args = parser.parse_args()
+    read_key = os.environ.get("SIMMER_MASTER_READ_API_KEY") or None
+    read_agent = os.environ.get("SIMMER_MASTER_READ_AGENT_ID") or None
     try:
         require_sim_process(os.environ)
+    except FinancialBoundaryError as exc:
+        parser.error(str(exc))
+    try:
+        namespaced = args.journal_root is not None
+        if namespaced or args.operating_mode is not None or args.operating_venue is not None:
+            if not namespaced or args.journal_scope is None:
+                raise ValueError("An explicit operating profile requires --journal-root and --journal-scope")
+            namespace = select_namespace(mode=args.operating_mode, venue=args.operating_venue,
+                                         agent=args.journal_scope)
+            if (read_key is not None or read_agent is not None) and (
+                    read_key is None or read_agent != namespace.agent):
+                raise ValueError("Authenticated read identity must match the selected profile agent")
+            namespaced_journal = open_profile_journal(args.journal_root, namespace,
+                                                       evidence=args.evidence_dir)
+            args.journal_dir = namespaced_journal.root
+        else:
+            namespaced_journal = None
+    except (OSError, sqlite3.Error):
+        parser.error("Could not open private profile state")
+    except ValueError as exc:
+        parser.error(str(exc))
+    try:
         recovery_key = _load_recovery_key(args.sim_catalog_recovery_key_file)
         catalog_enabled = enabled(os.environ, "SIMMER_MASTER_ENABLE_CATALOG")
         portfolio_enabled = enabled(os.environ, "SIMMER_MASTER_ENABLE_PORTFOLIO")
@@ -1074,6 +1105,10 @@ def main():
         parser.error("Could not validate private SIM intent file")
     strategy_grant_id = args.sim_provider_strategy_grant
     provider_write = provider_intent is not None or strategy_grant_id is not None
+    if namespaced_journal is not None and provider_write:
+        # A fresh journal for the same SIM agent could otherwise lose the
+        # legacy idempotency history. A qualified custody cutover is separate.
+        parser.error("Namespaced provider writes require a qualified journal cutover")
     if args.sim_provider_accounting and not provider_write:
         parser.error("--sim-provider-accounting requires explicit SIM write authority")
     if provider_write:
@@ -1081,8 +1116,7 @@ def main():
         if (pin is None or not portfolio_enabled or args.journal_dir is None
                 or args.journal_scope not in (None, pin)
                 or args.sim_order_fixture or args.correct_score_fixture or args.orders_fixture
-                or not os.environ.get("SIMMER_MASTER_READ_API_KEY")
-                or os.environ.get("SIMMER_MASTER_READ_AGENT_ID") != pin):
+                or read_key is None or read_agent != pin):
             parser.error("Provider SIM requires matching owner scope, a private journal and no order fixtures")
         args.journal_scope = pin
     if (args.journal_dir is None) != (args.journal_scope is None):
@@ -1118,7 +1152,9 @@ def main():
                                                  read_only=not args.sim_public_venue_book)
         except (ValueError, OSError, sqlite3.Error):
             parser.error("Could not open private market book archive")
-    journal = Journal(args.journal_dir, args.journal_scope) if args.journal_dir else None
+    journal = namespaced_journal
+    if journal is None and args.journal_dir:
+        journal = Journal(args.journal_dir, args.journal_scope)
     score_preview = ScorePreview(fixture_book(),journal,maximin_fixture=args.dutching_maximin_fixture) if args.correct_score_fixture else None
     order_book = FixtureOrders(journal) if args.orders_fixture else None
     archive_only = book_archive is not None and not any((
@@ -1158,8 +1194,8 @@ def main():
         pinned_sdk_sdist=args.pinned_sdk_sdist,
         catalog_enabled=catalog_enabled or args.sim_catalog_page or args.sim_catalog_scan or recovery_key is not None or args.sim_market_observations or args.sim_public_venue_book, portfolio_enabled=portfolio_enabled, risk_enabled=risk_enabled, events_enabled=events_enabled, skills_enabled=skills_enabled,
         public_health_proxy=os.environ.get("SIMMER_MASTER_PUBLIC_HEALTH_PROXY") or None,
-        api_key=os.environ.get("SIMMER_MASTER_READ_API_KEY") or None,
-        authorised_sim_agent_id=os.environ.get("SIMMER_MASTER_READ_AGENT_ID") or None,
+        api_key=read_key,
+        authorised_sim_agent_id=read_agent,
     )
     catalog = CatalogReads(reads) if catalog_enabled else None
     try:

@@ -395,6 +395,58 @@ class Orders(unittest.TestCase):
                                                 operations=operations, ledger={key: bad})
             self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
 
+    def test_nonatomic_mixed_accounting_survives_restart_without_retry_or_rollback(self):
+        legs = batch_plan(**dict(BATCH, dry_run=False, trades=[
+            *TRADES,
+            dict(market_id="market-rejected", action="buy", side="no", amount="1"),
+            dict(market_id="market-unobserved", action="sell", side="yes", shares="1"),
+        ]))
+        operations, digests = {}, {}
+        buy, partial, rejected, missing = (key for key, _ in legs)
+        receipt_by_leg = {buy: "fixture-buy", partial: "fixture-partial"}
+        for key, order in legs:
+            digests[key] = sha256(order.wire()).hexdigest()
+            operations[key] = self.journal.prepare(key, digests[key], venue="sim")
+            self.assertTrue(self.journal.claim_sim_attempt(operations[key], digests[key]))
+            if key in receipt_by_leg:
+                receipt = sha256(("simmer-sim-trade:" + receipt_by_leg[key]).encode()).hexdigest()
+                self.assertTrue(self.journal.bind_sim_acknowledgement(
+                    operations[key], digests[key], receipt))
+        self.journal.reconcile(operations[rejected], verdict="REJECTED", observation_hash="3"*64)
+        rows = [
+            dict(market_id="market-rejected", venue="sim", action="buy", side="no", state="rejected"),
+            dict(market_id="market-b", venue="sim", action="sell", side="no",
+                 state="observed_partial", receipt=receipt_by_leg[partial], filled_shares="1.25"),
+            self._fixture_buy(receipt=receipt_by_leg[buy]),
+        ]
+        ledger = {}
+        for (key, order), fields in zip(legs[:2], (
+            ("4", "1.875", "0.125", "0", "4", "10", "8"),
+            ("1.25", "0.7", "0.1", "3.25", "2", "8", "8.6"),
+        )):
+            pin = FillBinding(self.journal.scope, operations[key], digests[key], receipt_by_leg[key])
+            ledger[key] = FillObservation(pin, "sim", order.market, order.side, order.action,
+                                          *fields, "1"*64, "filled" if key == buy else "partial", 1)
+
+        reopened = Journal(self.root, "orders-fixture")
+        before = {key: reopened.operation_status(op) for key, op in operations.items()}
+        result = reconcile_simulated_accounting(legs, rows, journal=reopened,
+                                                operations=operations, ledger=ledger)
+        self.assertEqual(list(result), [buy, partial, rejected, missing])
+        self.assertEqual(result[rejected], {"fixture_observation": "rejected",
+                                          "journal_state": "REJECTED", "fixture_accounting": None})
+        self.assertEqual(result[missing], {"fixture_observation": "unknown",
+                                         "journal_state": "AMBIGUOUS", "fixture_accounting": None})
+        full, residual = (result[k]["fixture_accounting"] for k in (buy, partial))
+        self.assertEqual((full.cash_delta_sim, full.position_after, full.complete_request), ("-2", "4", True))
+        self.assertEqual((residual.cash_delta_sim, residual.position_after, residual.complete_request),
+                         ("0.6", "2", False))
+        self.assertEqual(result, reconcile_simulated_accounting(
+            legs, rows[::-1], journal=reopened, operations=operations, ledger=ledger))
+        for key, op in operations.items():
+            self.assertFalse(reopened.claim_sim_attempt(op, digests[key]))
+            self.assertEqual(reopened.operation_status(op), before[key])
+
     def test_r08_cancel_remainder_preserves_partial_fill_and_replay(self):
         order = self.book.submit(KEY, BASE, available="1", quote="0.5")
         fill_key, cancel_key = "fixture-r08-fill-0001", "fixture-r08-cancel-0001"

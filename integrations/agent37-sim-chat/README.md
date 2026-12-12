@@ -139,3 +139,12 @@ Observed Sports lifecycle events with `metadataGameId` and no `gameId` are also 
 ### Discover actually invocable commands
 
 Inventory and execution are distinct. Run `list '{"invocable_only":true,"limit":100}'` on Agent37 to see only deployed bindings; `surface` or `q` can narrow it. `describe` emits the structured SIM request template and its required arguments only when a binding is exposed. It does not populate required parameters for the caller. `effect` separates provider reads, public reads, local reads, local watchlist writes and previews. In particular `mcp:simmer_trade` and the provider settings PATCH are not exposed here; a discovery entry is not a permission grant.
+
+## Explicit per-call bridge profiles
+
+`node universal.mjs profiles` lists both profiles. Add `'{"mode":"SIM"}'` or `'{"mode":"LIVE"}'` to inspect one. Discovery neither selects a default nor saves configuration. Every `call` still requires its own exact mode.
+
+- `SIM` runs only the existing bridge allowlist, including existing reads and local previews. It does not expose a provider order route or certify provider entitlements.
+- `LIVE` is a discovery profile only. Calls return `LIVE_DISABLED` before selecting an operation or reading credentials. Neither an omitted mode nor a failed SIM call can use LIVE as a fallback.
+
+This selects only the local bridge route. It does not change Simmer's global pause, credential scope, account configuration, or server-side venue isolation.
