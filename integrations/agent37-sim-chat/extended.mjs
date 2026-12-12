@@ -10,7 +10,7 @@ const keys = {
  catalog:['q','tags','sort','limit','offset','tradeable_only','market_id'],
  history:['limit','offset','market_id','since','until'],
  plan:['market_id','side','action','quantity'],
- status:[], commands:[]
+ status:[], settings:[], identity:[], commands:[]
 };
 const native = ['tools','portfolio','positions','markets'];
 const usages = {catalog:'{\"q\":\"football\",\"tags\":\"sports\",\"limit\":5,\"offset\":0}',history:'{\"limit\":10,\"offset\":0}',plan:'{\"market_id\":\"<UUID>\",\"side\":\"yes\",\"action\":\"buy\",\"quantity\":\"1.25\"}'};
@@ -51,7 +51,7 @@ function credentials() {
 }
 function reader(key,fetcher) {
  return async (route,query) => {
-  if(!['/api/sdk/agents/me','/api/sdk/trades','/api/sdk/markets','/api/sdk/user/settings'].includes(route))reject('Route not allowlisted');
+  if(!['/api/sdk/agents/me','/api/sdk/trades','/api/sdk/markets','/api/sdk/user/settings','/api/sdk/settings'].includes(route))reject('Route not allowlisted');
   if(['/api/sdk/trades','/api/sdk/markets'].includes(route)&&query?.get('venue')!=='sim')reject('SIM scope required');
   const u=new URL(route,origin); if(query)u.search=query.toString();
   const r=await fetcher(u,{method:'GET',redirect:'error',headers:{Authorization:'Bearer '+key,Accept:'application/json'},signal:AbortSignal.timeout(10000)});
@@ -86,7 +86,7 @@ function projectCatalog(data,p) {
 }
 export async function run(op,args={},fetcher=globalThis.fetch,key) {
  if(!Object.hasOwn(keys,op)||!args||Object.getPrototypeOf(args)!==Object.prototype||Object.keys(args).some(k=>!keys[op].includes(k)))reject('Invalid command or arguments');
- if(op==='commands')return {native_mcp:native,official_rest:['catalog','history','status'],
+ if(op==='commands')return {native_mcp:native,official_rest:['catalog','history','status','settings','identity'],
    local_only:['plan'],examples:usages,live_enabled:false,submit_available:false,order_book_sim:'not exposed'};
  if(op==='plan'){
   if(typeof args.market_id!=='string'||!uuid.test(args.market_id)||!['yes','no'].includes(args.side)||
@@ -98,6 +98,24 @@ export async function run(op,args={},fetcher=globalThis.fetch,key) {
    execution:'blocked',order_id:null};
  }
  const get=reader(key??credentials(),fetcher);
+ if(op==='settings'){
+  const d=await get('/api/sdk/settings');
+  if(typeof d.sdk_real_trading_enabled!=='boolean')reject('SDK setting unavailable');
+  const flag=name=>typeof d[name]==='boolean'?d[name]:null;
+  const known=name=>Object.hasOwn(d,name)?(d[name]===null?'absent':typeof d[name]==='string'&&d[name]?'present':'unknown'):'unknown';
+  return {kind:'provider_read',sdk_real_trading_enabled:d.sdk_real_trading_enabled,
+   trading_paused:flag('trading_paused'),has_legacy_wallet:flag('has_legacy_wallet'),
+   polymarket_allowances_set:flag('polymarket_allowances_set'),
+   wallet_status:known('wallet_address'),deposit_wallet_status:known('deposit_wallet_address'),
+   solana_wallet_status:known('solana_wallet_address')};
+ }
+ if(op==='identity'){
+  const d=await get('/api/sdk/agents/me');
+  if(typeof d.agent_id!=='string'||!uuid.test(d.agent_id))reject('SIM agent not verified');
+  const plan=[d.plan,d.tier,d.account_tier,d.subscription_tier].find(x=>typeof x==='string'&&['free','pro','elite'].includes(x.toLowerCase()));
+  return {kind:'provider_read',identity_verified:true,agent_name:str(d.name,60),
+   plan_reported:plan?.toLowerCase()??null,agent_real_trading_enabled:typeof d.real_trading_enabled==='boolean'?d.real_trading_enabled:null};
+ }
  if(op==='status'){
   const d=await get('/api/sdk/user/settings');
   if(typeof d.trading_paused!=='boolean')reject('Pause state unavailable');

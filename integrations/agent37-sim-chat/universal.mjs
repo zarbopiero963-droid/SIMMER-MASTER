@@ -5,6 +5,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import path from 'node:path';
 import os from 'node:os';
 import { run } from './extended.mjs';
+import { reference } from './native-reference.mjs';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const native = (command) => async (args) => {
@@ -20,12 +21,16 @@ const native = (command) => async (args) => {
 const rest = command => args => run(command,args);
 const binding = (handler, kind, schema, output) => Object.freeze({
   run:handler, kind, schema, output, modes:['SIM'],
-  proof:kind==='LOCAL_ONLY'?'OFFLINE_PASS':'PROVIDER_READ_PASS'
+  proof:kind==='LOCAL_ONLY'?'OFFLINE_PASS':kind==='REFERENCE'?'NATIVE_LOCAL_PASS':'PROVIDER_READ_PASS'
 });
 const obj = props => ({type:'object',additionalProperties:false,properties:props});
 const text = {type:'string'};
 const limit = {type:'integer',minimum:1}, offset = {type:'integer',minimum:0};
 const handlers = new Map([
+ ['mcp:list_skills',binding(args=>reference('list_skills',args),'REFERENCE',obj({}),['kind','items'])],
+ ['mcp:get_skill_docs',binding(args=>reference('get_skill_docs',args),'REFERENCE',{...obj({slug:text}),required:['slug']},['kind','slug','document','truncated'])],
+ ['rest:GET /api/sdk/agents/me',binding(rest('identity'),'READ',obj({}),['identity_verified','agent_name','plan_reported','agent_real_trading_enabled'])],
+ ['rest:GET /api/sdk/settings',binding(rest('settings'),'READ',obj({}),['sdk_real_trading_enabled','trading_paused','wallet_status','deposit_wallet_status','solana_wallet_status'])],
  ['mcp:get_portfolio',binding(native('portfolio'),'READ',obj({}),['venue','balance_sim','pnl_sim'])],
  ['mcp:get_positions',binding(native('positions'),'READ',obj({}),['venue','returned','rows'])],
  ['mcp:simmer_get_markets',binding(native('markets'),'READ',obj({q:text}),['venue','returned','rows'])],
@@ -48,11 +53,16 @@ function plain(args) { return !!args && Object.getPrototypeOf(args)===Object.pro
 
 export function describe(row) {
   const b=handlers.get(row.id);
+  const namespace=row.surface==='rest'?row.id.split(' ')[1]:null;
+  const serverOnly=row.surface==='rest'&&row.documented===false;
+  const classification=serverOnly?(/^\/(?:api\/admin|api\/internal|internal)(?:\/|$)/.test(namespace)
+    ?'RESTRICTED_NAMESPACE_NOT_EXPOSED':/^\/x402(?:\/|$)/.test(namespace)
+      ?'PAYMENT_SCOPE_NOT_EXPOSED':b?'QUALIFIED_READ':'SERVER_SCHEMA_ONLY_UNQUALIFIED'):undefined;
   const peers=related.find(group=>group.includes(row.id))?.filter(id=>id!==row.id);
-  return {...row,related_not_equivalent:peers,bridge:!b?'NOT_EXPOSED':b.kind, modes:b?.modes??[],input_schema:b?.schema,
+  return {...row,classification,related_not_equivalent:peers,bridge:!b?'NOT_EXPOSED':b.kind, modes:b?.modes??[],input_schema:b?.schema,
     output_fields:b?.output,proof:b?.proof??'DISCOVERY_ONLY',
-    free:b?.kind==='LOCAL_ONLY'?'NOT_APPLICABLE':b?'OBSERVED_FOR_CURRENT_READ_PROFILE':'NOT_QUALIFIED',
-    permissions:b?.kind==='LOCAL_ONLY'?['local_prepare']:b?['existing_profile_read']:[],
+    free:b?.kind==='LOCAL_ONLY'?'NOT_APPLICABLE':b?.kind==='REFERENCE'?'KEYLESS_NATIVE_REFERENCE':b?'OBSERVED_FOR_CURRENT_READ_PROFILE':'NOT_QUALIFIED',
+    permissions:b?.kind==='LOCAL_ONLY'?['local_prepare']:b?.kind==='REFERENCE'?['keyless_reference']:b?['existing_profile_read']:[],
     errors:b?['EXPLICIT_MODE_REQUIRED','LIVE_DISABLED','INVALID_ARGUMENTS','OPERATION_FAILED']:['OPERATION_NOT_EXPOSED']};
 }
 export function localRows() { return [{id:'local:plan',surface:'local',name:'plan',official:false}]; }
@@ -91,7 +101,7 @@ async function cli() {
   const hits=rows.filter(x=>(surface==null||x.surface===surface)&&x.id.toLowerCase().includes(q.toLowerCase()));
   return {sources:snapshot.sources,counts:snapshot.counts,live_enabled:false,total: hits.length,
     next_offset:offset+limit<hits.length?offset+limit:null,
-    rows:hits.slice(offset,offset+limit).map(x=>({id:x.id,official:x.official,bridge:describe(x).bridge}))};
+    rows:hits.slice(offset,offset+limit).map(x=>({id:x.id,official:x.official,bridge:describe(x).bridge,classification:describe(x).classification}))};
 }
 if(process.argv[1]&&pathToFileURL(path.resolve(process.argv[1])).href===import.meta.url){
   try{console.log(JSON.stringify(await cli()));}

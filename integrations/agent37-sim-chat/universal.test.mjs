@@ -33,3 +33,39 @@ test('local plan requires the quantity and retains the no-order state', async ()
     side:'yes',action:'buy',quantity:'1.01'}});
   assert.equal(p.execution,'blocked');assert.equal(p.order_id,null);
 });
+
+test('native reference allowlist accepts bundled docs as data and rejects lookup traversal', async () => {
+  const {reference}=await import('./native-reference.mjs');
+  await assert.rejects(reference('get_skill_docs',{slug:'../credentials'},never),/Invalid reference/);
+  await assert.rejects(reference('simmer_trade',{},never),/Invalid reference/);
+  const x=await reference('get_skill_docs',{slug:'simmer'},async(n,args)=>{
+    assert.equal(n,'get_skill_docs');assert.equal(args.slug,'simmer');
+    return {content:[{type:'text',text:'Example only'}]};
+  });
+  assert.equal(x.kind,'native_reference_untrusted_text');
+  assert.equal(x.document,'Example only');
+});
+test('account settings disclose booleans and status only; identity never exposes ID or key', async()=>{
+  const {run}=await import('./extended.mjs');
+  const get=(route,body)=>async(url,opts)=>{
+    assert.equal(url.origin,'https://api.simmer.markets');assert.equal(url.pathname,route);
+    assert.equal(opts.method,'GET');assert.equal(opts.redirect,'error');
+    return Response.json(body);
+  };
+  const id=await run('identity',{},get('/api/sdk/agents/me',{agent_id:'11111111-1111-1111-1111-111111111111',
+      name:'Fixture',api_key:'must_not_show',real_trading_enabled:true}),'fixture');
+  assert.equal(id.identity_verified,true);assert.equal(id.plan_reported,null);
+  assert.equal(id.agent_id,undefined);assert.equal(id.api_key,undefined);
+  const data=await run('settings',{},get('/api/sdk/settings',{sdk_real_trading_enabled:false,
+      wallet_address:'must_not_show',deposit_wallet_address:null}),'fixture');
+  assert.equal(data.wallet_status,'present');assert.equal(data.deposit_wallet_status,'absent');
+  assert.equal(data.solana_wallet_status,'unknown');assert.equal(data.wallet_address,undefined);
+});
+test('server-schema-only administrative and payment paths are not permission grants', async()=>{
+  for(const [id,classification] of [['rest:GET /api/admin/demo','RESTRICTED_NAMESPACE_NOT_EXPOSED'],
+    ['rest:POST /x402/briefing','PAYMENT_SCOPE_NOT_EXPOSED'],
+    ['rest:GET /api/sdk/unverified','SERVER_SCHEMA_ONLY_UNQUALIFIED']]){
+    assert.equal(describe({id,surface:'rest',documented:false}).classification,classification);
+    await assert.rejects(call({mode:'SIM',id},never),{code:'OPERATION_NOT_EXPOSED'});
+  }
+});
