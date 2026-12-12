@@ -27,3 +27,17 @@ Use the reported `next_offset` when present. A capped window is not the whole ca
 ## Verify
 
 `node --test integrations/agent37-sim-chat/extended.test.mjs` uses fixtures only. Smoke tests on the private instance returned two pages with four distinct market IDs, a sports-filtered page, a successfully scoped empty trade-history page and a fresh pause observation. The staged extension did not replace the existing MCP bridge. The ordinary Android chat connection has been reported working for the portfolio read; the added commands were verified through the same Agent37 persistent-instance action, not separately through Android. No service is exposed and no write credentials are handed to the chat. 
+
+## Universal discovery and typed dispatch
+
+`universal.mjs` uses locally generated registry metadata for discovery, but uses a separate, fixed allowlist for execution. A new endpoint, newly documented method, MCP hint or user-supplied URL cannot create a callable operation. Arguments are JSON and a call must specify `mode:"SIM"` or `mode:"LIVE"`. In this deployment LIVE is denied before dispatch, and SIM trade/write calls are not exposed. No method is silently rerouted.
+
+```sh
+node "$HOME/.simmer-chat-readonly/universal.mjs" list '{"surface":"mcp","limit":25}'
+node "$HOME/.simmer-chat-readonly/universal.mjs" describe '{"id":"rest:POST /api/sdk/trade"}'
+node "$HOME/.simmer-chat-readonly/universal.mjs" call '{"mode":"SIM","id":"mcp:get_portfolio"}'
+```
+
+Generate `registry.json` offline from the [documentation OpenAPI](https://docs.simmer.markets/openapi.json), [server OpenAPI](https://api.simmer.markets/openapi.json), hash-pinned SDK 0.27.3 source archive and audited `docs/SIMMER_OFFICIAL_MCP_3_5_13.json` with `python3 build_registry.py DOCS SERVER SDK MCP REGISTRY_OUT`. Fetch and review the inputs before rebuilding; catalog refresh never enables a new permission. The deployed snapshot observed 88 documented REST operations (all in the server schema), 344 paths-methods in the server schema overall, 24 MCP tools and 248 public-name function/method declarations in the pinned SDK source. Server-only routes are **not** attested public provider contracts. SDK source declarations are not a list of qualified runtime functions or Free-plan entitlements. Metadata is never executed as a command. Related REST/MCP/SDK entries are links for comparison, not equivalent handlers or fallback routes.
+
+First deployment registration: 6 working read bindings via this bridge (3 native MCP and 3 official REST), plus a non-executive local plan; the broad discovery count is separate. Trade, pause mutation, credentials, wallets and alerts remain unwired. A tool marked `DISCOVERY_ONLY` or `NOT_EXPOSED` is not a promise of availability on Free. The local fingerprint is not provider idempotency.

@@ -1,0 +1,99 @@
+import { readFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import path from 'node:path';
+import os from 'node:os';
+import { run } from './extended.mjs';
+
+const dir = path.dirname(fileURLToPath(import.meta.url));
+const native = (command) => async (args) => {
+  if (Object.keys(args).length && (command !== 'markets' || Object.keys(args).some(k => k !== 'q')))
+    fail('INVALID_ARGUMENTS');
+  if (args.q != null && (typeof args.q !== 'string' || !/^[\p{L}\p{N} .,'-]{2,64}$/u.test(args.q)))
+    fail('INVALID_ARGUMENTS');
+  const { stdout } = await promisify(execFile)(process.execPath,
+    [path.join(dir, 'read.mjs'), command, ...(args.q == null ? [] : [args.q])],
+    { cwd: dir, env: { HOME: os.homedir(), PATH: '/usr/bin:/bin' }, timeout: 24000, maxBuffer: 150000 });
+  return JSON.parse(stdout);
+};
+const rest = command => args => run(command,args);
+const binding = (handler, kind, schema, output) => Object.freeze({
+  run:handler, kind, schema, output, modes:['SIM'],
+  proof:kind==='LOCAL_ONLY'?'OFFLINE_PASS':'PROVIDER_READ_PASS'
+});
+const obj = props => ({type:'object',additionalProperties:false,properties:props});
+const text = {type:'string'};
+const limit = {type:'integer',minimum:1}, offset = {type:'integer',minimum:0};
+const handlers = new Map([
+ ['mcp:get_portfolio',binding(native('portfolio'),'READ',obj({}),['venue','balance_sim','pnl_sim'])],
+ ['mcp:get_positions',binding(native('positions'),'READ',obj({}),['venue','returned','rows'])],
+ ['mcp:simmer_get_markets',binding(native('markets'),'READ',obj({q:text}),['venue','returned','rows'])],
+ ['rest:GET /api/sdk/markets',binding(rest('catalog'),'READ',obj({q:text,tags:text,sort:{enum:['volume','created']},limit:{...limit,maximum:500},offset,tradeable_only:{type:'boolean'},market_id:text}),['rows','next_offset','total_window','capped','executable_quote'])],
+ ['rest:GET /api/sdk/trades',binding(rest('history'),'READ',obj({market_id:text,limit:{...limit,maximum:200},offset,since:text,until:text}),['rows','next_offset','total_reported'])],
+ ['rest:GET /api/sdk/user/settings',binding(rest('status'),'READ',obj({}),['trading_paused','sdk_real_trading_enabled'])],
+ ['local:plan',binding(rest('plan'),'LOCAL_ONLY',{...obj({market_id:text,side:{enum:['yes','no']},action:{enum:['buy','sell']},quantity:text}),required:['market_id','side','action','quantity']},['intent','fingerprint','execution','order_id'])]
+]);
+// Related operations share a domain, not necessarily a signature, scope or guarantee.
+const related = [
+  ['rest:GET /api/sdk/markets','mcp:simmer_get_markets','sdk:simmer_sdk.client.SimmerClient.get_markets'],
+  ['rest:GET /api/sdk/positions','mcp:get_positions','sdk:simmer_sdk.client.SimmerClient.get_positions'],
+  ['rest:GET /api/sdk/portfolio','mcp:get_portfolio','sdk:simmer_sdk.client.SimmerClient.get_portfolio'],
+  ['rest:GET /api/sdk/trades','sdk:simmer_sdk.client.SimmerClient.get_trades'],
+  ['rest:POST /api/sdk/trade','mcp:simmer_trade','sdk:simmer_sdk.client.SimmerClient.trade'],
+  ['rest:GET /api/sdk/settings','sdk:simmer_sdk.client.SimmerClient.get_settings'],
+];
+function fail(code) { const e=new Error(code); e.code=code; throw e; }
+function plain(args) { return !!args && Object.getPrototypeOf(args)===Object.prototype; }
+
+export function describe(row) {
+  const b=handlers.get(row.id);
+  const peers=related.find(group=>group.includes(row.id))?.filter(id=>id!==row.id);
+  return {...row,related_not_equivalent:peers,bridge:!b?'NOT_EXPOSED':b.kind, modes:b?.modes??[],input_schema:b?.schema,
+    output_fields:b?.output,proof:b?.proof??'DISCOVERY_ONLY',
+    free:b?.kind==='LOCAL_ONLY'?'NOT_APPLICABLE':b?'OBSERVED_FOR_CURRENT_READ_PROFILE':'NOT_QUALIFIED',
+    permissions:b?.kind==='LOCAL_ONLY'?['local_prepare']:b?['existing_profile_read']:[],
+    errors:b?['EXPLICIT_MODE_REQUIRED','LIVE_DISABLED','INVALID_ARGUMENTS','OPERATION_FAILED']:['OPERATION_NOT_EXPOSED']};
+}
+export function localRows() { return [{id:'local:plan',surface:'local',name:'plan',official:false}]; }
+export async function call(input, execute) {
+  if(!plain(input)||Object.keys(input).some(k=>!['mode','id','args'].includes(k)))fail('INVALID_ARGUMENTS');
+  if(input.mode!=='SIM'&&input.mode!=='LIVE')fail('EXPLICIT_MODE_REQUIRED');
+  if(input.mode==='LIVE')fail('LIVE_DISABLED');
+  const h=handlers.get(input.id);
+  if(!h)fail('OPERATION_NOT_EXPOSED');
+  const args=input.args??{};
+  if(!plain(args)||Object.keys(args).some(k=>!Object.hasOwn(h.schema.properties,k))||
+      (h.schema.required??[]).some(k=>!Object.hasOwn(args,k)))fail('INVALID_ARGUMENTS');
+  try { return await (execute?execute(input.id,args):h.run(args)); }
+  catch { fail('OPERATION_FAILED'); }
+}
+async function cli() {
+  const [op,raw='{}',...extra]=process.argv.slice(2);
+  if(extra.length||raw.length>4096)fail('INVALID_ARGUMENTS');
+  let input;
+  try { input=JSON.parse(raw); } catch { fail('INVALID_ARGUMENTS'); }
+  if(op==='call')return await call(input);
+  if(!plain(input))fail('INVALID_ARGUMENTS');
+  const snapshot=JSON.parse(await readFile(path.join(dir,'registry.json'),'utf8'));
+  if(snapshot.version!==1||!Array.isArray(snapshot.operations))fail('REGISTRY_UNAVAILABLE');
+  const rows=[...snapshot.operations,...localRows()];
+  if(op==='describe'){
+    if(typeof input.id!=='string')fail('INVALID_ARGUMENTS');
+    const row=rows.find(x=>x.id===input.id);
+    if(!row)fail('UNKNOWN_OPERATION');
+    return describe(row);
+  }
+  if(op!=='list')fail('INVALID_ARGUMENTS');
+  const {surface,q='',offset=0,limit=20}=input;
+  if(surface!=null&&!['rest','mcp','sdk','local'].includes(surface)||typeof q!=='string'||q.length>120||
+      !Number.isSafeInteger(offset)||offset<0||!Number.isSafeInteger(limit)||limit<1||limit>100)fail('INVALID_ARGUMENTS');
+  const hits=rows.filter(x=>(surface==null||x.surface===surface)&&x.id.toLowerCase().includes(q.toLowerCase()));
+  return {sources:snapshot.sources,counts:snapshot.counts,live_enabled:false,total: hits.length,
+    next_offset:offset+limit<hits.length?offset+limit:null,
+    rows:hits.slice(offset,offset+limit).map(x=>({id:x.id,official:x.official,bridge:describe(x).bridge}))};
+}
+if(process.argv[1]&&pathToFileURL(path.resolve(process.argv[1])).href===import.meta.url){
+  try{console.log(JSON.stringify(await cli()));}
+  catch(e){console.error(JSON.stringify({ok:false,error:e.code&&/^[A-Z_]{1,48}$/.test(e.code)?e.code:'OPERATION_FAILED',order_sent:false}));process.exitCode=2;}
+}
