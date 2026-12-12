@@ -104,3 +104,7 @@ The [official import contract](https://docs.simmer.markets/api-reference/import-
 ```sh
 node "$HOME/.simmer-chat-readonly/universal.mjs" call '{"mode":"SIM","id":"local:polymarket_fixture_search","args":{"home":"Como","away":"Bologna","date":"2026-12-12"}}'
 ```
+
+### Native MCP preflight in SIM
+
+`mcp:simmer_preflight` now calls the official STDIO tool from the pinned Simmer MCP 3.5.13 install. The Python-backed skill runs the official SDK 0.27.3 preflight in read-only mode: the dedicated launcher pins the skill and SDK client bytes, restricts the SDK HTTP transport to three explicit GET routes with no redirects, and returns only a sanitized verdict. The Node subprocess cannot fetch. A positive verdict is **not** checking the account pause. The bridge reads the authoritative pause separately and reports whether all three SDK reads succeeded. With optional Simmer `market_id`, it reports catalog metadata in the SIM-filtered view, not permission to place an order. Missing or partial evidence is explicit. No market mutation, fallback or order exists on this MCP binding.

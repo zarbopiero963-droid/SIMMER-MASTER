@@ -9,6 +9,7 @@ import { reference } from './native-reference.mjs';
 import { ReadFailure } from './read-resilience.mjs';
 import { eventLookup, marketLookup, searchFixtures } from './polymarket-reference.mjs';
 import { freeDailyLimit, prepareImport } from './import-plan.mjs';
+import { nativePreflight } from './native-preflight.mjs';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const native = (command) => async (args) => {
@@ -30,6 +31,8 @@ const obj = props => ({type:'object',additionalProperties:false,properties:props
 const text = {type:'string'};
 const limit = {type:'integer',minimum:1}, offset = {type:'integer',minimum:0};
 const handlers = new Map([
+ ['mcp:simmer_preflight',binding(args=>nativePreflight(args),'READ',obj({market_id:text}),
+  ['kind','venue','native_status','ok_to_trade','native_blockers','trading_paused','sdk_real_trading_enabled','market','account_pause_applied_by_native_preflight','provider_write_authorization_verified','execution_authorized'])],
  ['local:polymarket_fixture_search',binding(args=>searchFixtures(args),'PUBLIC_REFERENCE',
   {...obj({home:text,away:text,date:text,timezone:text,page:limit,limit:{...limit,maximum:50}}),required:['home','away','date']},
   ['kind','scope','date','timezone','page','next_page','provider_returned','kickoff_unknown','matches','related_groups_enumerated','sim_availability_verified'])],

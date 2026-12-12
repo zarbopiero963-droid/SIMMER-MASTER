@@ -39,7 +39,7 @@ function query(op,a) {
  if(!p.has('offset'))p.set('offset','0');
  return p;
 }
-function credentials() {
+export function credentials() {
  const f=path.join(os.homedir(),'.config/simmer/credentials.env');
  const meta=fs.lstatSync(f);
  if(!meta.isFile()||meta.uid!==process.getuid()||(meta.mode&0o077)||meta.size>32768)reject('No private credential file');

@@ -307,3 +307,27 @@ test('public fixture search distinguishes null results from an invalid response'
  await assert.rejects(searchFixtures({...args,date:'2026-02-31'},never),{code:'INVALID_ARGUMENTS'});
  await assert.rejects(searchFixtures({...args,timezone:'Not/AZone'},never),{code:'INVALID_ARGUMENTS'});
 });
+
+test('native preflight keeps positive verdict separate from paused account and a SIM catalog match',async()=>{
+ const {nativePreflight}=await import('./native-preflight.mjs');
+ const market_id='11111111-1111-1111-1111-111111111111';
+ const r=await nativePreflight({market_id},async()=>({_meta:{result:{venue:'sim',ok_to_trade:true,reads_complete:true,blockers:[],agent_id:'redact'}}}),
+  async(op,args)=>{
+   if(op==='status')return {trading_paused:true,sdk_real_trading_enabled:false};
+   assert.equal(op,'catalog');assert.deepEqual(args,{market_id,limit:1,tradeable_only:true});
+   return {venue:'sim',rows:[{market_id,sim_tradeable:true}]};
+  });
+ assert.equal(r.native_status,'READS_COMPLETE');assert.equal(r.ok_to_trade,true);assert.equal(r.trading_paused,true);
+ assert.equal(r.market.provider_sim_tradeable,true);assert.equal(r.execution_authorized,false);
+ assert.equal(r.provider_write_authorization_verified,false);assert.equal(JSON.stringify(r).includes('redact'),false);
+});
+test('native preflight never interprets missing reads or out-of-scope output as authorization',async()=>{
+ const {nativePreflight}=await import('./native-preflight.mjs');
+ const r=await nativePreflight({},async()=>({_meta:{result:{venue:'sim',ok_to_trade:true,reads_complete:false,blockers:[]}}}),
+  async()=>{throw Error('provider read failed');});
+ assert.equal(r.native_status,'READS_INCOMPLETE');assert.equal(r.trading_paused,null);
+ const s=await nativePreflight({},async()=>({_meta:{result:{venue:'polymarket',ok_to_trade:true,reads_complete:true,blockers:[]}}}),async()=>({}));
+ assert.equal(s.native_status,'UNAVAILABLE');assert.equal(s.ok_to_trade,null);assert.equal(s.execution_authorized,false);
+ await assert.rejects(nativePreflight({extra_args:['--live']},never,never),{code:'INVALID_ARGUMENTS'});
+ await assert.rejects(call({mode:'LIVE',id:'mcp:simmer_preflight'},never),{code:'LIVE_DISABLED'});
+});
