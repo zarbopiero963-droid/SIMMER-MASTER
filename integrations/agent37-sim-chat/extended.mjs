@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
+import { readonlyFetch, statusFailure, ReadFailure } from './read-resilience.mjs';
 import { pathToFileURL } from 'node:url';
 const origin = 'https://api.simmer.markets';
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -54,12 +55,13 @@ function reader(key,fetcher) {
   if(!['/api/sdk/agents/me','/api/sdk/trades','/api/sdk/markets','/api/sdk/user/settings','/api/sdk/settings','/api/sdk/positions/monitors'].includes(route))reject('Route not allowlisted');
   if(['/api/sdk/trades','/api/sdk/markets'].includes(route)&&query?.get('venue')!=='sim')reject('SIM scope required');
   const u=new URL(route,origin); if(query)u.search=query.toString();
-  const r=await fetcher(u,{method:'GET',redirect:'error',headers:{Authorization:'Bearer '+key,Accept:'application/json'},signal:AbortSignal.timeout(10000)});
-  if(r.status!==200)reject('Simmer GET HTTP '+r.status);
+  const r=await readonlyFetch(fetcher,u,{method:'GET',redirect:'error',headers:{Authorization:'Bearer '+key,Accept:'application/json'},signal:AbortSignal.timeout(10000)});
+  if(r.status!==200)throw statusFailure(r.status);
   const chunks=[];let size=0;
   if(!r.body)reject('SIM response body missing');
   for await(const b of r.body){size+=b.length;if(size>2097152)reject('Response exceeds read budget; reduce page size');chunks.push(b);}
-  const data=JSON.parse(Buffer.concat(chunks).toString('utf8'));
+  let data;
+  try{data=JSON.parse(Buffer.concat(chunks).toString('utf8'));}catch{throw new ReadFailure('READ_INVALID_RESPONSE');}
   if(!data||typeof data!=='object')reject('Invalid response');
   return data;
  };
@@ -167,7 +169,7 @@ if(process.argv[1]&&pathToFileURL(path.resolve(process.argv[1])).href===import.m
   let params;try{params=JSON.parse(raw);}catch{reject('Invalid JSON arguments');}
   console.log(JSON.stringify(await run(op,params)));
  }catch(e){const safe=e instanceof SyntaxError?'Invalid provider JSON':e.message;
-  console.error(JSON.stringify({ok:false,error:/^[A-Za-z0-9 ',;_-]{1,125}$/.test(safe)?safe:'Read unavailable',order_sent:false}));
+  console.error(JSON.stringify({ok:false,error:/^[A-Za-z0-9 ',;_-]{1,125}$/.test(safe)?safe:'Read unavailable',http_status:e instanceof ReadFailure?e.httpStatus:undefined,order_sent:false}));
   process.exitCode=2;
  }
 }

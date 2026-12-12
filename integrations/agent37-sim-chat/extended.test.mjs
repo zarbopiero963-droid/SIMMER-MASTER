@@ -38,7 +38,7 @@ test('history pins current agent and refuses a different owner or venue',async()
 });
 test('rate limit and bad pause state do not cause retries or defaults',async()=>{
  let reads=0;
- await assert.rejects(run('status',{},async(u,o)=>{parse(u,o);reads++;return new Response('',{status:429});},'fixture-key'),/HTTP 429/);
+ await assert.rejects(run('status',{},async(u,o)=>{parse(u,o);reads++;return new Response('',{status:429});},'fixture-key'),{code:'READ_RATE_LIMITED',httpStatus:429});
  assert.equal(reads,1);
  await assert.rejects(run('status',{},async()=>Response.json({trading_paused:0}),'fixture-key'),/unavailable/);
 });

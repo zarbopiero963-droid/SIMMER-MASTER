@@ -3,6 +3,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { createRequire } from 'node:module';
 import { fileURLToPath,pathToFileURL } from 'node:url';
+import { ReadFailure,statusFailure,transportFailure } from './read-resilience.mjs';
 const dir=path.dirname(fileURLToPath(import.meta.url));
 const root=path.join(os.homedir(),'simmer-official-mcp.ZHPA1p','node_modules','simmer-mcp');
 
@@ -103,6 +104,10 @@ export async function reference(name,args={},invoke) {
    ?Math.min(200,localLimit+local_offset):localLimit}:args;
  if(name==='simmer_browse_markets'&&fixture&&!wire.q)wire.q=fixture.home;
  const out=await (invoke??native)(name,wire);
+ if(out.isError&&isPublic){const status=out._meta?.status_code;
+  if(Number.isInteger(status)&&status>=400&&status<=599)throw statusFailure(status);
+  throw new ReadFailure('READ_UNAVAILABLE');
+ }
  if(out.isError||out.content?.length!==1||out.content[0]?.type!=='text'||
     typeof out.content[0].text!=='string'||out.content[0].text.length>250000)throw Error('Reference unavailable');
  const text=out.content[0].text;
@@ -123,12 +128,13 @@ async function native(name,args) {
  const {Client}=await import(pathToFileURL(req.resolve('@modelcontextprotocol/sdk/client/index.js')));
  const {StdioClientTransport}=await import(pathToFileURL(req.resolve('@modelcontextprotocol/sdk/client/stdio.js')));
  const permit=JSON.stringify(publicRoutes[name]??null);
- const code=`const get=globalThis.fetch; globalThis.fetch=(input,init={})=>{
+ const moduleUrl=JSON.stringify(pathToFileURL(path.join(dir,'read-resilience.mjs')).href);
+ const code=`import { readonlyFetch } from ${moduleUrl}; const get=globalThis.fetch; globalThis.fetch=(input,init={})=>{
    const url=new URL(input);
    if(${permit}===null||url.origin!=="https://api.simmer.markets"||url.username||url.password||
       url.pathname!==${permit}||(init.method??"GET")!=="GET"||init.body!=null||
       new Headers(init.headers).has("authorization"))throw Error("Reference network denied");
-   return get(input,{...init,redirect:"error"});
+   return readonlyFetch(get,input,{...init,redirect:"error"});
  };`;
  const guard='data:text/javascript,'+encodeURIComponent(code);
  const transport=new StdioClientTransport({command:process.execPath,
@@ -137,6 +143,6 @@ async function native(name,args) {
  const client=new Client({name:'simmer-chat-reference',version:'1.0.0'});
  try{
   await client.connect(transport,{timeout:5000});
-  return await client.callTool({name,arguments:args},undefined,{timeout:5000});
- }finally{await client.close();}
+  return await client.callTool({name,arguments:args},undefined,{timeout:publicRoutes[name]?24000:5000});
+ }catch(e){throw transportFailure(e);}finally{await client.close();}
 }

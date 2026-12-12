@@ -65,3 +65,7 @@ node "$HOME/.simmer-chat-readonly/universal.mjs" call '{"mode":"SIM","id":"mcp:s
 ```
 
 For a single fixture, send `args.fixture = {"home":"Como","away":"Bologna","date":"2026-12-12"}`. The bridge narrows the returned window with both teams, excludes season-future titles, and uses an explicit event-start timestamp (Rome date) when present. It does not treat market resolution time as kickoff. Supply `tags` for competition filtering and `local_offset` for the next local window; deduplication happens before output paging. A new search can observe a different provider result window. If date evidence is missing, the result reports the unknown count, not a match. No inference of SIM tradeability or executable prices from public rows.
+
+### Intermittent read failures
+
+A read can return an empty page only after a successful response. Selected official REST reads and keyless public MCP GET requests may make **one** additional attempt, on HTTP 502/503/504 or a known temporary connection error, within the original time budget. No retries on rate limits, permission errors, redirects, cancellation, or Retry-After beyond the short bounded window. The public call timeout honors the official provider handler’s longer budget. Recognized failures use structured read error codes (and provider status when known), never an empty page. The MCP wrappers do not reveal remote error bodies. No retry path for orders or settings mutations; those operations are not exposed through the bridge.

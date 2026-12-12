@@ -128,3 +128,49 @@ test('fixture filters discard season futures, require real event date, deduplica
  assert.equal(data.matched_returned,2);assert.equal(data.next_local_offset,null);
  assert.equal(data.markets[0].id,'second');
 });
+
+test('bounded retry applies only to proven read failures',async()=>{
+ const {readonlyFetch}=await import('./read-resilience.mjs');
+ let attempts=0,waits=[];
+ const res=await readonlyFetch(async()=>new Response('',{status:++attempts===1?503:200}),
+  'https://fixture.invalid',{method:'GET'},async delay=>{waits.push(delay);});
+ assert.equal(res.status,200);assert.equal(attempts,2);assert.deepEqual(waits,[250]);
+ await assert.rejects(readonlyFetch(never,'https://fixture.invalid',{method:'POST'}),{code:'READ_METHOD_DENIED'});
+});
+test('rates, redirects and long Retry-After do not retry',async()=>{
+ const {readonlyFetch}=await import('./read-resilience.mjs');
+ for(const [status,header] of [[429,null],[503,'8'],[403,null],[404,null]]){
+  let n=0;
+  const r=await readonlyFetch(async()=>{n++;return new Response('',{status,headers:header?{'retry-after':header}:{}});},
+    'https://fixture.invalid',{},never);
+  assert.equal(r.status,status);assert.equal(n,1);
+ }
+ await assert.rejects(readonlyFetch(async()=>{throw new TypeError('unexpected redirect');},'https://fixture.invalid',{},never),{code:'READ_TRANSPORT_ERROR'});
+});
+test('preserves authenticated retry exhaustion and rate limit as errors, not empty output',async()=>{
+ const {run}=await import('./extended.mjs');
+ for(const [status,code,n] of [[503,'READ_UPSTREAM_UNAVAILABLE',1],[429,'READ_RATE_LIMITED',1]]){
+  let attempts=0;
+  await assert.rejects(run('catalog',{},async()=>{attempts++;return new Response('',{status,headers:{'retry-after':'8'}});},'fixture'),
+    e=>e.code===code&&e.httpStatus===status);
+  assert.equal(attempts,n);
+ }
+ const clean=await run('catalog',{},async()=>Response.json({markets:[],empty_reason:'no_matches'}),'fixture');
+ assert.equal(clean.returned,0);assert.equal(clean.empty_reason,'no_matches');
+});
+test('public MCP error metadata reaches the user without remote error text',async()=>{
+ const {reference}=await import('./native-reference.mjs');
+ await assert.rejects(reference('simmer_browse_markets',{q:'Como'},async()=>({
+   isError:true,_meta:{status_code:503},content:[{type:'text',text:'redact this body'}],
+ })),e=>e.code==='READ_UPSTREAM_UNAVAILABLE'&&e.httpStatus===503&&!e.message.includes('redact'));
+});
+test('transient transport reset retries once but cancellation never retries',async()=>{
+ const {readonlyFetch}=await import('./read-resilience.mjs');
+ let attempts=0;
+ const r=await readonlyFetch(async()=>{
+  if(++attempts===1)throw new TypeError('reset',{cause:{code:'ECONNRESET'}});
+  return new Response('ok');
+ },'https://fixture.invalid',{},async()=>{});
+ assert.equal(attempts,2);assert.equal(r.status,200);
+ await assert.rejects(readonlyFetch(never,'https://fixture.invalid',{signal:AbortSignal.abort()},never),{code:'READ_TIMEOUT'});
+});

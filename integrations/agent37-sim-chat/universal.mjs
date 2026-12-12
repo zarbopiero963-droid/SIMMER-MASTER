@@ -6,6 +6,7 @@ import path from 'node:path';
 import os from 'node:os';
 import { run } from './extended.mjs';
 import { reference } from './native-reference.mjs';
+import { ReadFailure } from './read-resilience.mjs';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const native = (command) => async (args) => {
@@ -66,7 +67,7 @@ export function describe(row) {
     output_fields:b?.output,proof:b?.proof??'DISCOVERY_ONLY',
     free:b?.kind==='LOCAL_ONLY'?'NOT_APPLICABLE':b?.kind==='REFERENCE'?'KEYLESS_NATIVE_REFERENCE':b?.kind==='PUBLIC_REFERENCE'?'KEYLESS_PUBLIC_DATA':b?'OBSERVED_FOR_CURRENT_READ_PROFILE':'NOT_QUALIFIED',
     permissions:b?.kind==='LOCAL_ONLY'?['local_prepare']:b?.kind==='REFERENCE'?['keyless_reference']:b?.kind==='PUBLIC_REFERENCE'?['keyless_public_read']:b?['existing_profile_read']:[],
-    errors:b?['EXPLICIT_MODE_REQUIRED','LIVE_DISABLED','INVALID_ARGUMENTS','OPERATION_FAILED']:['OPERATION_NOT_EXPOSED']};
+    errors:b?['EXPLICIT_MODE_REQUIRED','LIVE_DISABLED','INVALID_ARGUMENTS','READ_TIMEOUT','READ_RATE_LIMITED','READ_UPSTREAM_UNAVAILABLE','READ_NETWORK_UNAVAILABLE','READ_ACCESS_DENIED','READ_HTTP_ERROR','READ_INVALID_RESPONSE','READ_TRANSPORT_ERROR','OPERATION_FAILED']:['OPERATION_NOT_EXPOSED']};
 }
 export function localRows() { return [{id:'local:plan',surface:'local',name:'plan',official:false}]; }
 export async function call(input, execute) {
@@ -79,7 +80,7 @@ export async function call(input, execute) {
   if(!plain(args)||Object.keys(args).some(k=>!Object.hasOwn(h.schema.properties,k))||
       (h.schema.required??[]).some(k=>!Object.hasOwn(args,k)))fail('INVALID_ARGUMENTS');
   try { return await (execute?execute(input.id,args):h.run(args)); }
-  catch { fail('OPERATION_FAILED'); }
+  catch(e) { if(e instanceof ReadFailure)throw e; fail('OPERATION_FAILED'); }
 }
 async function cli() {
   const [op,raw='{}',...extra]=process.argv.slice(2);
@@ -108,5 +109,5 @@ async function cli() {
 }
 if(process.argv[1]&&pathToFileURL(path.resolve(process.argv[1])).href===import.meta.url){
   try{console.log(JSON.stringify(await cli()));}
-  catch(e){console.error(JSON.stringify({ok:false,error:e.code&&/^[A-Z_]{1,48}$/.test(e.code)?e.code:'OPERATION_FAILED',order_sent:false}));process.exitCode=2;}
+  catch(e){console.error(JSON.stringify({ok:false,error:e.code&&/^[A-Z_]{1,48}$/.test(e.code)?e.code:'OPERATION_FAILED',http_status:e instanceof ReadFailure?e.httpStatus:undefined,order_sent:false}));process.exitCode=2;}
 }
