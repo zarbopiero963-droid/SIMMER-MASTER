@@ -1,6 +1,6 @@
 import {constants} from 'node:fs';
 import {open,lstat,writeFile,rename,unlink} from 'node:fs/promises';
-import {randomUUID} from 'node:crypto';
+import {createHash,randomUUID} from 'node:crypto';
 import path from 'node:path';
 import os from 'node:os';
 import {fileURLToPath,pathToFileURL} from 'node:url';
@@ -12,6 +12,8 @@ export const endpoints=Object.freeze({
 export const defaultDir=path.join(os.homedir(),'.simmer-chat-readonly','public-stream-v1');
 const maxTokens=20,maxGames=20,maxLevels=1000,maxHistory=240,maxFrame=2_000_000;
 const maxFile=8_000_000;
+export const maxSameTimestampObservations=256;
+const clockKey=Symbol('book-replay-window');
 
 const token=x=>typeof x==='string'&&/^[1-9][0-9]{0,77}$/.test(x);
 const gid=x=>typeof x==='string'&&/^[1-9][0-9]{0,14}$/.test(x);
@@ -23,8 +25,8 @@ const price=x=>dec(x)&&/^(?:0(?:\.\d+)?|1)$/.test(decimalKey(x));
 const bool=x=>typeof x==='boolean'?x:null;
 const ms=x=>(typeof x==='string'&&/^\d{13}$/.test(x)||Number.isSafeInteger(x)&&x>=1000000000000&&x<=9999999999999)?Number(x):null;
 const stamp=()=>Date.now();
-const emptyChannel=()=>({state:'OFF',started_ms:null,connection_opened_ms:null,connection_handshake_ms:null,last_frame_ms:null,last_valid_data_ms:null,last_pong_ms:null,heartbeats:0,connections:0,gaps:0,last_gap_ms:null,invalid_frames:0,outside_watchlist_frames:0,last_error:null,revision:0});
-const emptyDoc=()=>({schema:1,source:'POLYMARKET_PUBLIC_STREAM',scope:'PUBLIC_REFERENCE_NOT_SIM',sim_executable:false,started_ms:stamp(),checkpoint_ms:null,channels:{market:emptyChannel(),sports:emptyChannel()},books:Object.create(null),games:Object.create(null),history:[]});
+const emptyChannel=()=>({state:'OFF',started_ms:null,connection_opened_ms:null,connection_handshake_ms:null,last_frame_ms:null,last_valid_data_ms:null,last_pong_ms:null,heartbeats:0,connections:0,gaps:0,last_gap_ms:null,invalid_frames:0,book_anomalies:0,outside_watchlist_frames:0,last_error:null,revision:0});
+const emptyDoc=()=>({schema:1,source:'POLYMARKET_PUBLIC_STREAM',scope:'PUBLIC_REFERENCE_NOT_SIM',sim_executable:false,started_ms:stamp(),checkpoint_ms:null,channels:{market:emptyChannel(),sports:emptyChannel()},books:Object.create(null),book_watermarks:Object.create(null),games:Object.create(null),history:[]});
 
 export function configOf(x){
  if(!x||Object.getPrototypeOf(x)!==Object.prototype||Object.keys(x).sort().join(',')!=='game_ids,tokens'||
@@ -83,50 +85,111 @@ function append(doc,row){
  doc.history.push(row);while(doc.history.length>maxHistory)doc.history.shift();
 }
 const marketData=(doc,now)=>{doc.channels.market.last_valid_data_ms=now;};
+// Timestamps are not sequence numbers. Keep only the newest observed timestamp,
+// scoped to this token and connection, and never persist replay fingerprints.
+const newerWindow=timestamp=>({timestamp,observations:new Set(),hadDelta:false});
+function advanceBookWatermark(doc,id,timestamp){
+ const prev=doc.book_watermarks[id]??null;
+ if(timestamp!==null&&(prev===null||timestamp>prev))doc.book_watermarks[id]=timestamp;
+}
+function digestBook(bids,asks){
+ return createHash('sha256').update(JSON.stringify([sort(bids,-1),sort(asks,1)])).digest('hex');
+}
+function taint(doc,b,reason,now){
+ if(!b||b.tainted)return false;
+ b.synced=false;
+ b.tainted=reason;
+ doc.channels.market.book_anomalies++;
+ doc.channels.market.last_book_anomaly_ms=now;
+ return true;
+}
 function bookEvent(doc,e,cfg,now){
  const id=e?.asset_id;
- if(!token(id)||!watched(cfg,id))return;
+ if(!token(id)||!watched(cfg,id))return false;
  const prev=books(doc,id);
+ const sameConnection=prev?.revision===doc.channels.market.revision;
  const incoming=ms(e.timestamp);
- if(prev?.revision===doc.channels.market.revision&&incoming!==null&&prev.source_ms!==null&&incoming<prev.source_ms)return;
+ const lastSeen=doc.book_watermarks[id]??null;
+ if(incoming!==null&&lastSeen!==null&&incoming<lastSeen)return false;
+ if(sameConnection&&prev.tainted&&(incoming===null||incoming===lastSeen))return false;
  const b=levels(e.bids),a=levels(e.asks);
- if(!b||!a){if(prev)prev.synced=false;doc.channels.market.invalid_frames++;return;}
- const hash=text(e.hash,128);
- if(hash&&prev?.synced&&validSync(doc,id)&&prev.hash===hash){
-  prev.received_ms=now;marketData(doc,now);return;
+ if(!b||!a||incoming===null){
+  doc.channels.market.invalid_frames++;
+  return sameConnection?taint(doc,prev,'INVALID_BOOK_SNAPSHOT',now):false;
  }
- const entry={revision:doc.channels.market.revision,synced:true,bids:Object.fromEntries(b),asks:Object.fromEntries(a),
-  hash,source_ms:incoming,received_ms:now,last_trade:null,tick_size:price(e.tick_size)?e.tick_size:null};
+ const current=incoming===lastSeen&&sameConnection;
+ const bids=Object.fromEntries(b),asks=Object.fromEntries(a);
+ const sig='book:'+digestBook(bids,asks);
+ const prevWindow=current?prev[clockKey]:null;
+ const window=prevWindow??newerWindow(incoming);
+ if(current){
+  const sameLevels=sig==='book:'+digestBook(prev.bids,prev.asks);
+  if(!sameLevels&&(window.observations.has(sig)||window.hadDelta))
+   return taint(doc,prev,'AMBIGUOUS_SAME_TIMESTAMP_SNAPSHOT',now);
+  if(!window.observations.has(sig)&&window.observations.size>=maxSameTimestampObservations)
+   return taint(doc,prev,'BOOK_REPLAY_WINDOW_EXHAUSTED',now);
+  if(sameLevels&&prev.synced){
+   window.observations.add(sig);
+   prev[clockKey]=window;
+   advanceBookWatermark(doc,id,incoming);
+   marketData(doc,now);return false;
+  }
+ }
+ window.observations.add(sig);
+ const entry={revision:doc.channels.market.revision,synced:true,bids,asks,[clockKey]:window,tainted:null,
+  hash:text(e.hash,128),source_ms:incoming,received_ms:now,last_trade:null,tick_size:price(e.tick_size)?e.tick_size:null};
  doc.books[id]=entry;
+ advanceBookWatermark(doc,id,incoming);
  marketData(doc,now);
  append(doc,{type:'book_snapshot',token_id:id,at_ms:now,source_ms:incoming,...quote(entry)});
+ return false;
 }
 function changeEvent(doc,e,cfg,now){
- if(!Array.isArray(e.price_changes)||e.price_changes.length>maxLevels){doc.channels.market.invalid_frames++;return;}
- const incoming=ms(e.timestamp), changed=new Map();
+ if(!Array.isArray(e.price_changes)||e.price_changes.length>maxLevels){doc.channels.market.invalid_frames++;return false;}
+ const incoming=ms(e.timestamp),changed=new Map();
+ let anomaly=false;
  for(const c of e.price_changes){
   const id=c?.asset_id;
   if(!token(id)||!watched(cfg,id)||!validSync(doc,id))continue;
   const b=books(doc,id);
-  if(incoming!==null&&b.source_ms!==null&&incoming<b.source_ms)continue;
-  if(!['BUY','SELL'].includes(c.side)||!price(c.price)||!dec(c.size)){
-   b.synced=false;doc.channels.market.invalid_frames++;continue;
+  const lastSeen=doc.book_watermarks[id]??null;
+  if(incoming!==null&&lastSeen!==null&&incoming<lastSeen)continue;
+  if(incoming===null||!['BUY','SELL'].includes(c.side)||!price(c.price)||!dec(c.size)){
+   doc.channels.market.invalid_frames++;
+   anomaly=taint(doc,b,'INVALID_BOOK_DELTA',now)||anomaly;
+   continue;
   }
+  if(incoming!==lastSeen||!b[clockKey])b[clockKey]=newerWindow(incoming);
+  const window=b[clockKey];
   const side=c.side==='BUY'?b.bids:b.asks,hash=text(c.hash,128);
-  const px=decimalKey(c.price),size=decimalKey(c.size);
-  if(size==='0'){
-   if(!Object.hasOwn(side,px)){marketData(doc,now);continue;}
-   delete side[px];
-  }else{
-   if(side[px]===size){marketData(doc,now);continue;}
-   side[px]=size;
+  const px=decimalKey(c.price),size=decimalKey(c.size),before=side[px]??'0';
+  // The documented hash is opaque, not a cursor. Normalize the semantic
+  // level write so that equal same-ms payloads remain identifiable.
+  const key=c.side+':'+px+':'+size;
+  if(window.observations.has(key)){
+   if(before!==size)anomaly=taint(doc,b,'AMBIGUOUS_SAME_TIMESTAMP_REPLAY',now)||anomaly;
+   else marketData(doc,now);
+   continue;
   }
-  if(Object.keys(side).length>maxLevels){b.synced=false;continue;}
+  if(window.observations.size>=maxSameTimestampObservations){
+   anomaly=taint(doc,b,'BOOK_REPLAY_WINDOW_EXHAUSTED',now)||anomaly;
+   continue;
+  }
+  window.observations.add(key);
+  window.hadDelta=true;
+  if(before===size){advanceBookWatermark(doc,id,incoming);marketData(doc,now);continue;}
+  if(size!=='0'&&before==='0'&&Object.keys(side).length>=maxLevels){
+   anomaly=taint(doc,b,'BOOK_LEVEL_LIMIT',now)||anomaly;
+   continue;
+  }
+  if(size==='0')delete side[px];else side[px]=size;
+  advanceBookWatermark(doc,id,incoming);
   marketData(doc,now);
-  b.hash=hash;b.source_ms=incoming??b.source_ms;b.received_ms=now;
+  b.hash=hash;b.source_ms=incoming;b.received_ms=now;
   changed.set(id,b);
  }
- for(const [id,b] of changed)append(doc,{type:'book_change',token_id:id,at_ms:now,source_ms:incoming,...quote(b)});
+ for(const [id,b] of changed)if(b.synced)append(doc,{type:'book_change',token_id:id,at_ms:now,source_ms:incoming,...quote(b)});
+ return anomaly;
 }
 function lifecycle(doc,e,cfg,now){
  if(!condition(e?.market)||!Array.isArray(e.assets_ids)||e.assets_ids.length>maxTokens||
@@ -148,10 +211,11 @@ function lifecycle(doc,e,cfg,now){
 }
 export function acceptMarket(doc,data,cfg,now=stamp()){
  const source=Array.isArray(data)?data:[data];
- if(source.length>maxLevels){doc.channels.market.invalid_frames++;return;}
+ if(source.length>maxLevels){doc.channels.market.invalid_frames++;return false;}
+ let anomaly=false;
  for(const e of source){
-  if(e?.event_type==='book'){bookEvent(doc,e,cfg,now);continue;}
-  if(e?.event_type==='price_change'){changeEvent(doc,e,cfg,now);continue;}
+  if(e?.event_type==='book'){anomaly=bookEvent(doc,e,cfg,now)||anomaly;continue;}
+  if(e?.event_type==='price_change'){anomaly=changeEvent(doc,e,cfg,now)||anomaly;continue;}
   if(e?.event_type==='new_market'||e?.event_type==='market_resolved'){lifecycle(doc,e,cfg,now);continue;}
   const id=e?.asset_id;
   if(!token(id)||!watched(cfg,id)||!validSync(doc,id))continue;
@@ -170,6 +234,7 @@ export function acceptMarket(doc,data,cfg,now=stamp()){
    if(JSON.stringify(top)!==JSON.stringify(b.provider_top)){b.provider_top=top;append(doc,{type:'provider_top',token_id:id,at_ms:now,...top});}
   }
  }
+ return anomaly;
 }
 // The wire also emits slug-only lifecycle records, not safely joinable to a watched game ID.
 const sportsSlug=x=>typeof x==='string'&&x.length<=160&&/^[a-z0-9]+(?:-[a-z0-9]+)+$/i.test(x);
@@ -199,7 +264,7 @@ export function acceptSports(doc,data,cfg,now=stamp()){
 }
 export {emptyDoc};
 
-function makeLane(name,{doc,getConfig,active,getWebSocket=()=>WebSocket,now=stamp}){
+function makeLane(name,{doc,getConfig,active,onAnomaly,getWebSocket=()=>WebSocket,now=stamp}){
  const c=doc.channels[name];
  let ws=null,timeout=null,heartbeat=null,retry=0,generation=0,ended=false;
  function clear(){clearTimeout(timeout);clearInterval(heartbeat);timeout=heartbeat=null;}
@@ -253,7 +318,12 @@ function makeLane(name,{doc,getConfig,active,getWebSocket=()=>WebSocket,now=stam
    }
    try{
     const j=JSON.parse(body);
-    if(name==='market')acceptMarket(doc,j,getConfig(),now());
+    if(name==='market'){
+     if(acceptMarket(doc,j,getConfig(),now())){
+      retryLater('BOOK_RESYNC_REQUIRED',opened);
+      onAnomaly?.();
+     }
+    }
     else if(acceptSports(doc,j,getConfig(),now()))retry=0;
    }catch{c.invalid_frames++;}
   });
@@ -273,6 +343,16 @@ export async function collect(dir=defaultDir,{getWebSocket,now=stamp}={}){
    const previous=await privateJson(path.join(dir,'checkpoint.json'));
    if(previous?.schema===1&&previous?.source===doc.source&&Array.isArray(previous.history)){
     doc.history=previous.history.slice(-maxHistory);
+    const saved=previous.book_watermarks;
+    if(saved!==undefined&&(saved===null||typeof saved!=='object'||Array.isArray(saved)||
+       Object.keys(saved).length>maxTokens))throw Error('INVALID_BOOK_WATERMARKS');
+    for(const id of cfg.tokens){
+     // Old checkpoint versions can provide only the cached book timestamp.
+     const explicit=saved!==undefined&&Object.hasOwn(saved,id);
+     const known=ms(explicit?saved[id]:previous.books?.[id]?.source_ms);
+     if(explicit&&known===null)throw Error('INVALID_BOOK_WATERMARKS');
+     if(known!==null)advanceBookWatermark(doc,id,known);
+    }
     for(const n of Object.keys(endpoints)){
      const prior=previous.channels?.[n];
      if(prior&&Number.isSafeInteger(prior.revision)&&Number.isSafeInteger(prior.gaps)){
@@ -283,13 +363,20 @@ export async function collect(dir=defaultDir,{getWebSocket,now=stamp}={}){
    }
   }catch(e){if(e.code!=='ENOENT')throw e;}
   const laneCfg=()=>cfg;
-  lanes={market:makeLane('market',{doc,getConfig:laneCfg,active:()=>cfg.tokens.length>0,getWebSocket,now}),
-   sports:makeLane('sports',{doc,getConfig:laneCfg,active:()=>cfg.game_ids.length>0,getWebSocket,now})};
-  const flush=async()=>{
-   doc.checkpoint_ms=now();
-   doc.watchlist={tokens:cfg.tokens,game_ids:cfg.game_ids};
-   await atomicJson(dir,'checkpoint.json',doc);
+  let pendingWrite=Promise.resolve();
+  const flush=()=>{
+   const commit=async()=>{
+    doc.checkpoint_ms=now();
+    doc.watchlist={tokens:cfg.tokens,game_ids:cfg.game_ids};
+    await atomicJson(dir,'checkpoint.json',doc);
+   };
+   const write=pendingWrite.then(commit);
+   pendingWrite=write.catch(()=>{});
+   return write;
   };
+  const onAnomaly=()=>{void flush().catch(()=>{doc.checkpoint_error='CHECKPOINT_WRITE_FAILED';});};
+  lanes={market:makeLane('market',{doc,getConfig:laneCfg,active:()=>cfg.tokens.length>0,onAnomaly,getWebSocket,now}),
+   sports:makeLane('sports',{doc,getConfig:laneCfg,active:()=>cfg.game_ids.length>0,getWebSocket,now})};
   await flush();
   lanes.market.restart();lanes.sports.restart();
   timer=setInterval(async()=>{
@@ -302,6 +389,7 @@ export async function collect(dir=defaultDir,{getWebSocket,now=stamp}={}){
     const changedSports=JSON.stringify(next.game_ids)!==JSON.stringify(cfg.game_ids);
     cfg=next;
     for(const id of Object.keys(doc.books))if(!cfg.tokens.includes(id))delete doc.books[id];
+    for(const id of Object.keys(doc.book_watermarks))if(!cfg.tokens.includes(id))delete doc.book_watermarks[id];
     for(const id of Object.keys(doc.games))if(!cfg.game_ids.includes(id))delete doc.games[id];
     if(changedMarket)lanes.market.restart();
     if(changedSports)lanes.sports.restart();
@@ -346,8 +434,10 @@ export async function streamRead(op,args={},dir=defaultDir,now=stamp){
  if(!row)return {...base,found:false,fresh:false};
  const msgAge=now()-row.received_ms,fresh=Boolean(current&&msgAge>=0&&msgAge<=30000);
  if(!useToken)return {...base,found:true,fresh,age_ms:msgAge,game:row};
+ if(row.tainted)return {...base,found:true,fresh:false,book_synchronized:false,book_taint_reason:row.tainted,
+  age_ms:msgAge,received_ms:row.received_ms,source_ms:row.source_ms};
  const latency=row.source_ms===null?null:row.received_ms-row.source_ms;
- return {...base,found:true,fresh,book_synchronized:current,age_ms:msgAge,received_ms:row.received_ms,source_ms:row.source_ms,
+ return {...base,found:true,fresh,book_synchronized:current,book_taint_reason:row.tainted??null,age_ms:msgAge,received_ms:row.received_ms,source_ms:row.source_ms,
   apparent_source_lag_ms:latency,book:{...quote(row),bid_levels:d.books[id].bids?Object.keys(row.bids).length:0,
    ask_levels:Object.keys(row.asks).length,bids:depthOf(row.bids,-1,depth),asks:depthOf(row.asks,1,depth),
    last_trade:row.last_trade,tick_size:row.tick_size,provider_top:row.provider_top??null}};
