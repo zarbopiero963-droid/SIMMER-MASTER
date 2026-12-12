@@ -7,7 +7,7 @@ import os from 'node:os';
 import { run } from './extended.mjs';
 import { reference } from './native-reference.mjs';
 import { ReadFailure } from './read-resilience.mjs';
-import { eventLookup, marketLookup } from './polymarket-reference.mjs';
+import { eventLookup, marketLookup, searchFixtures } from './polymarket-reference.mjs';
 import { freeDailyLimit, prepareImport } from './import-plan.mjs';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
@@ -30,6 +30,9 @@ const obj = props => ({type:'object',additionalProperties:false,properties:props
 const text = {type:'string'};
 const limit = {type:'integer',minimum:1}, offset = {type:'integer',minimum:0};
 const handlers = new Map([
+ ['local:polymarket_fixture_search',binding(args=>searchFixtures(args),'PUBLIC_REFERENCE',
+  {...obj({home:text,away:text,date:text,timezone:text,page:limit,limit:{...limit,maximum:50}}),required:['home','away','date']},
+  ['kind','scope','date','timezone','page','next_page','provider_returned','kickoff_unknown','matches','related_groups_enumerated','sim_availability_verified'])],
  ['local:simmer_import_plan',binding(args=>prepareImport(args,rest('market_check')),'COMPOSITE_READ',
   {...obj({event_slug:text,event_id:text,condition_ids:{type:'array',items:text,minItems:1,maxItems:freeDailyLimit},
             reported_remaining:{type:'integer',minimum:0,maximum:freeDailyLimit}}),required:['condition_ids']},
@@ -79,7 +82,7 @@ export function describe(row) {
     permissions:b?.kind==='LOCAL_ONLY'?['local_prepare']:b?.kind==='REFERENCE'?['keyless_reference']:b?.kind==='PUBLIC_REFERENCE'?['keyless_public_read']:b?['existing_profile_read']:[],
     errors:b?['EXPLICIT_MODE_REQUIRED','LIVE_DISABLED','INVALID_ARGUMENTS','READ_TIMEOUT','READ_RATE_LIMITED','READ_UPSTREAM_UNAVAILABLE','READ_NETWORK_UNAVAILABLE','READ_ACCESS_DENIED','READ_HTTP_ERROR','READ_INVALID_RESPONSE','READ_TRANSPORT_ERROR','OPERATION_FAILED']:['OPERATION_NOT_EXPOSED']};
 }
-export function localRows() { return [{id:'local:plan',surface:'local',name:'plan',official:false},{id:'local:polymarket_event',surface:'local',name:'polymarket_event',official:false,source:'Polymarket Gamma public API'},{id:'local:polymarket_market',surface:'local',name:'polymarket_market',official:false,source:'Polymarket Gamma and Simmer market check'},{id:'local:simmer_import_plan',surface:'local',name:'simmer_import_plan',official:false,source:'Simmer import contract, preview only'}]; }
+export function localRows() { return [{id:'local:plan',surface:'local',name:'plan',official:false},{id:'local:polymarket_event',surface:'local',name:'polymarket_event',official:false,source:'Polymarket Gamma public API'},{id:'local:polymarket_market',surface:'local',name:'polymarket_market',official:false,source:'Polymarket Gamma and Simmer market check'},{id:'local:simmer_import_plan',surface:'local',name:'simmer_import_plan',official:false,source:'Simmer import contract, preview only'},{id:'local:polymarket_fixture_search',surface:'local',name:'polymarket_fixture_search',official:false,source:'Polymarket Gamma public search'}]; }
 export async function call(input, execute) {
   if(!plain(input)||Object.keys(input).some(k=>!['mode','id','args'].includes(k)))fail('INVALID_ARGUMENTS');
   if(input.mode!=='SIM'&&input.mode!=='LIVE')fail('EXPLICIT_MODE_REQUIRED');

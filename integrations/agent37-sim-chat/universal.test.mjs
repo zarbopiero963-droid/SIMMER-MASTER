@@ -281,3 +281,29 @@ test('SIM preview for multiple absent markets uses only the explicitly selected 
  assert.equal(r.quota.state,'WITHIN_REPORTED_REMAINING');
  assert.equal(r.individual_importability_verified,false);
 });
+
+test('keyless fixture search checks both teams and kickoff date, not the resolution date',async()=>{
+ const {searchFixtures}=await import('./polymarket-reference.mjs');
+ const row=(id,title,startTime)=>({id,slug:'match-'+id,title,startTime,endDate:'2026-12-13T04:00:00Z'});
+ const r=await searchFixtures({home:'Como',away:'Bologna',date:'2026-12-13'},async(url,o)=>{
+  assert.equal(url.origin,'https://gamma-api.polymarket.com');assert.equal(url.pathname,'/public-search');
+  assert.equal(url.searchParams.get('q'),'Como Bologna');assert.equal(url.searchParams.get('search_profiles'),'false');
+  assert.equal(o.method,'GET');assert.equal(new Headers(o.headers).has('Authorization'),false);
+  return Response.json({events:[row('1','Como 1907 vs. Bologna FC','2026-12-12T23:15:00Z'),
+    row('1','Como 1907 vs. Bologna FC','2026-12-12T23:15:00Z'),row('2','Como vs Bologna','2026-12-12T00:15:00Z'),
+    row('3','Serie A Season Winner','2026-12-12T23:15:00Z'),row('4','Como vs Bologna',null),
+    row('5','Comoros vs Bologna','2026-12-12T23:15:00Z')],pagination:{hasMore:true}});
+ });
+ assert.deepEqual(r.matches.map(x=>x.event_id),['1']);assert.equal(r.kickoff_unknown,1);
+ assert.equal(r.provider_returned,6);assert.equal(r.next_page,2);
+ assert.equal(r.related_groups_enumerated,false);assert.equal(r.sim_availability_verified,false);
+});
+test('public fixture search distinguishes null results from an invalid response',async()=>{
+ const {searchFixtures}=await import('./polymarket-reference.mjs');
+ const args={home:'Como',away:'Bologna',date:'2026-12-12',timezone:'UTC'};
+ const r=await searchFixtures(args,async()=>Response.json({events:null,pagination:{hasMore:false}}));
+ assert.deepEqual(r.matches,[]);assert.equal(r.next_page,null);
+ await assert.rejects(searchFixtures(args,async()=>Response.json({pagination:{hasMore:false}})),{code:'READ_INVALID_RESPONSE'});
+ await assert.rejects(searchFixtures({...args,date:'2026-02-31'},never),{code:'INVALID_ARGUMENTS'});
+ await assert.rejects(searchFixtures({...args,timezone:'Not/AZone'},never),{code:'INVALID_ARGUMENTS'});
+});

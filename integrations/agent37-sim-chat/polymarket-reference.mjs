@@ -78,3 +78,44 @@ export async function marketLookup(args={},check,fetcher=globalThis.fetch){
  }
  return {kind:'polymarket_simmer_market_lookup',market,registry,sim_tradeable:null,executable_quotes:false,import_performed:false};
 }
+
+const teamName=x=>typeof x==='string'&&x.length>=2&&x.length<=64&&/^[\p{L}\p{M}\p{N} .,'’&-]+$/u.test(x)&&/[\p{L}\p{N}]/u.test(x);
+const tokens=x=>x.normalize('NFKD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
+const contains=(side,name)=>(' '+tokens(side)+' ').includes(' '+tokens(name)+' ');
+
+export async function searchFixtures(args={},fetcher=globalThis.fetch){
+ if(!args||Object.getPrototypeOf(args)!==Object.prototype||Object.keys(args).some(k=>!['home','away','date','timezone','page','limit'].includes(k)))
+  throw new ReadFailure('INVALID_ARGUMENTS');
+ const {home,away,date,timezone='Europe/Rome',page=1,limit=20}=args;
+ if(!teamName(home)||!teamName(away)||tokens(home)===tokens(away)||typeof date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(date)||
+    !Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date||
+    typeof timezone!=='string'||timezone.length>64||!Number.isSafeInteger(page)||page<1||!Number.isSafeInteger(limit)||limit<1||limit>50)
+  throw new ReadFailure('INVALID_ARGUMENTS');
+ let day;try{day=new Intl.DateTimeFormat('en-CA',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit'});}
+ catch{throw new ReadFailure('INVALID_ARGUMENTS');}
+ const target=new URL('/public-search',origin);
+ target.search=new URLSearchParams({q:home.trim()+' '+away.trim(),page,limit_per_type:limit,search_profiles:false,search_tags:false});
+ const result=await gammaGet(target,fetcher);
+ const rows=result?.events===null?[]:result?.events;
+ if(!Array.isArray(rows)||rows.length>300||typeof result?.pagination?.hasMore!=='boolean')
+  throw new ReadFailure('READ_INVALID_RESPONSE');
+ const byId=new Map();
+ let kickoff_unknown=0;
+ for(const e of rows){
+  if(typeof e?.title!=='string'||e.title.length>500||!idOK(e.id)||!slugOK(e.slug))
+   throw new ReadFailure('READ_INVALID_RESPONSE');
+  const sides=e.title.split(/\s+(?:vs\.?|v\.?|versus|at|[-–—])\s+/iu);
+  if(sides.length!==2||!((contains(sides[0],home)&&contains(sides[1],away))||
+    (contains(sides[1],home)&&contains(sides[0],away))))continue;
+  const kickoff=e.startTime;
+  if(typeof kickoff!=='string'||!/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)$/.test(kickoff)||!Number.isFinite(Date.parse(kickoff))){
+    kickoff_unknown++;continue;
+  }
+  const parts=Object.fromEntries(day.formatToParts(new Date(kickoff)).map(x=>[x.type,x.value]));
+  if(parts.year+'-'+parts.month+'-'+parts.day!==date)continue;
+  byId.set(e.id,{event_id:e.id,slug:e.slug,title:e.title,start_time:kickoff});
+ }
+ return {kind:'public_polymarket_fixture_search',scope:'matched_returned_search_page',date,timezone,
+  page,next_page:result.pagination.hasMore?page+1:null,provider_returned:rows.length,kickoff_unknown,
+  matches:[...byId.values()],related_groups_enumerated:false,sim_availability_verified:false};
+}
