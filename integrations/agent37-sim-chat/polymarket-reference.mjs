@@ -53,9 +53,13 @@ function marketRow(m){
  const outcomes=array(m.outcomes,40)?.map(x=>bounded(x,80))??null;
  let prices=array(m.outcomePrices,40)?.map(x=>typeof x==='string'&&/^(0(?:\.[0-9]+)?|1(?:\.0+)?)$/.test(x)&&x.length<=40?x:null)??null;
  if(outcomes?.length!==prices?.length)prices=null;
+ const ids=array(m.clobTokenIds,40);
+ const outcome_tokens=ids&&outcomes&&ids.length===outcomes.length&&new Set(ids).size===ids.length&&
+  ids.every(x=>typeof x==='string'&&/^[1-9][0-9]{0,77}$/.test(x)&&BigInt(x)<2n**256n)&&outcomes.every(x=>typeof x==='string')?
+  outcomes.map((outcome,i)=>({outcome,token_id:ids[i]})):null;
  return {gamma_market_id:m.id,condition_id:m.conditionId.toLowerCase(),slug:m.slug,question:bounded(m.question,300),
   type:bounded(m.sportsMarketType,64),line:typeof m.line==='number'&&Number.isFinite(m.line)?m.line:null,
-  outcomes,indicative_prices:prices,accepting_orders:boolean(m.acceptingOrders),closed:boolean(m.closed)};
+  outcomes,outcome_tokens,indicative_prices:prices,accepting_orders:boolean(m.acceptingOrders),closed:boolean(m.closed)};
 }
 export async function marketLookup(args={},check,fetcher=globalThis.fetch){
  if(!args||Object.getPrototypeOf(args)!==Object.prototype||Object.keys(args).length!==1||

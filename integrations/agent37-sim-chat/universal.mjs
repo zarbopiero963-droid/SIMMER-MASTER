@@ -10,6 +10,8 @@ import { ReadFailure } from './read-resilience.mjs';
 import { eventLookup, marketLookup, searchFixtures } from './polymarket-reference.mjs';
 import { freeDailyLimit, prepareImport } from './import-plan.mjs';
 import { nativePreflight } from './native-preflight.mjs';
+import {streamRead,streamWatch} from './public-stream.mjs';
+import {readContinuity} from './stream-supervisor.mjs';
 
 const dir = path.dirname(fileURLToPath(import.meta.url));
 const native = (command) => async (args) => {
@@ -30,7 +32,19 @@ const binding = (handler, kind, schema, output) => Object.freeze({
 const obj = props => ({type:'object',additionalProperties:false,properties:props});
 const text = {type:'string'};
 const limit = {type:'integer',minimum:1}, offset = {type:'integer',minimum:0};
+const stream=op=>async args=>{
+ try{return await streamRead(op,args);}
+ catch(e){throw new ReadFailure(e.message==='INVALID_ARGUMENTS'?'INVALID_ARGUMENTS':'STREAM_NOT_READY');}
+};
 const handlers = new Map([
+ ['local:polymarket_stream_status',binding(stream('status'),'LOCAL_PUBLIC_CACHE',obj({}),['source','scope','cache_stale','watchlist','channels','history_entries'])],
+ ['local:polymarket_stream_snapshot',binding(stream('snapshot'),'LOCAL_PUBLIC_CACHE',obj({token_id:text,game_id:text,depth:{...limit,maximum:100}}),['source','scope','cache_stale','found','fresh','book','game'])],
+ ['local:polymarket_stream_history',binding(stream('history'),'LOCAL_PUBLIC_CACHE',obj({token_id:text,game_id:text,limit:{...limit,maximum:100}}),['source','scope','cache_stale','rows','may_have_gaps'])],
+ ['local:polymarket_stream_continuity',binding(()=>readContinuity(),'LOCAL_PUBLIC_CACHE',obj({}),['source','coverage','samples','market','sports'])],
+ ['local:polymarket_stream_watch',binding(async args=>{
+  try{return await streamWatch(args);}
+  catch(e){throw new ReadFailure(e.message==='INVALID_ARGUMENTS'||e.message==='INVALID_STREAM_CONFIG'?'INVALID_ARGUMENTS':'STREAM_NOT_READY');}
+ },'LOCAL_WATCHLIST',{...obj({tokens:{type:'array',items:text,maxItems:20},game_ids:{type:'array',items:text,maxItems:20}}),required:['tokens','game_ids']},['source','scope','state','watchlist'])],
  ['mcp:simmer_preflight',binding(args=>nativePreflight(args),'READ',obj({market_id:text}),
   ['kind','venue','native_status','ok_to_trade','native_blockers','trading_paused','sdk_real_trading_enabled','market','account_pause_applied_by_native_preflight','provider_write_authorization_verified','execution_authorized'])],
  ['local:polymarket_fixture_search',binding(args=>searchFixtures(args),'PUBLIC_REFERENCE',
@@ -73,6 +87,7 @@ function plain(args) { return !!args && Object.getPrototypeOf(args)===Object.pro
 
 export function describe(row) {
   const b=handlers.get(row.id);
+  const localStream=b?.kind==='LOCAL_PUBLIC_CACHE'||b?.kind==='LOCAL_WATCHLIST';
   const namespace=row.surface==='rest'?row.id.split(' ')[1]:null;
   const serverOnly=row.surface==='rest'&&row.documented===false;
   const classification=serverOnly?(/^\/(?:api\/admin|api\/internal|internal)(?:\/|$)/.test(namespace)
@@ -80,12 +95,12 @@ export function describe(row) {
       ?'PAYMENT_SCOPE_NOT_EXPOSED':b?'QUALIFIED_READ':'SERVER_SCHEMA_ONLY_UNQUALIFIED'):undefined;
   const peers=related.find(group=>group.includes(row.id))?.filter(id=>id!==row.id);
   return {...row,classification,related_not_equivalent:peers,bridge:!b?'NOT_EXPOSED':b.kind, modes:b?.modes??[],input_schema:b?.schema,
-    output_fields:b?.output,proof:b?.proof??'DISCOVERY_ONLY',
-    free:b?.kind==='LOCAL_ONLY'?'NOT_APPLICABLE':b?.kind==='REFERENCE'?'KEYLESS_NATIVE_REFERENCE':b?.kind==='PUBLIC_REFERENCE'?'KEYLESS_PUBLIC_DATA':b?'OBSERVED_FOR_CURRENT_READ_PROFILE':'NOT_QUALIFIED',
-    permissions:b?.kind==='LOCAL_ONLY'?['local_prepare']:b?.kind==='REFERENCE'?['keyless_reference']:b?.kind==='PUBLIC_REFERENCE'?['keyless_public_read']:b?['existing_profile_read']:[],
+    output_fields:b?.output,proof:localStream?'LOCAL_RUNTIME_VERIFY_PER_CALL':b?.proof??'DISCOVERY_ONLY',
+    free:localStream?'PUBLIC_FEED_NO_CREDENTIAL':b?.kind==='LOCAL_ONLY'?'NOT_APPLICABLE':b?.kind==='REFERENCE'?'KEYLESS_NATIVE_REFERENCE':b?.kind==='PUBLIC_REFERENCE'?'KEYLESS_PUBLIC_DATA':b?'OBSERVED_FOR_CURRENT_READ_PROFILE':'NOT_QUALIFIED',
+    permissions:localStream?[b.kind==='LOCAL_WATCHLIST'?'local_watchlist_write':'local_cache_read']:b?.kind==='LOCAL_ONLY'?['local_prepare']:b?.kind==='REFERENCE'?['keyless_reference']:b?.kind==='PUBLIC_REFERENCE'?['keyless_public_read']:b?['existing_profile_read']:[],
     errors:b?['EXPLICIT_MODE_REQUIRED','LIVE_DISABLED','INVALID_ARGUMENTS','READ_TIMEOUT','READ_RATE_LIMITED','READ_UPSTREAM_UNAVAILABLE','READ_NETWORK_UNAVAILABLE','READ_ACCESS_DENIED','READ_HTTP_ERROR','READ_INVALID_RESPONSE','READ_TRANSPORT_ERROR','OPERATION_FAILED']:['OPERATION_NOT_EXPOSED']};
 }
-export function localRows() { return [{id:'local:plan',surface:'local',name:'plan',official:false},{id:'local:polymarket_event',surface:'local',name:'polymarket_event',official:false,source:'Polymarket Gamma public API'},{id:'local:polymarket_market',surface:'local',name:'polymarket_market',official:false,source:'Polymarket Gamma and Simmer market check'},{id:'local:simmer_import_plan',surface:'local',name:'simmer_import_plan',official:false,source:'Simmer import contract, preview only'},{id:'local:polymarket_fixture_search',surface:'local',name:'polymarket_fixture_search',official:false,source:'Polymarket Gamma public search'}]; }
+export function localRows() { return [{id:'local:plan',surface:'local',name:'plan',official:false},{id:'local:polymarket_event',surface:'local',name:'polymarket_event',official:false,source:'Polymarket Gamma public API'},{id:'local:polymarket_market',surface:'local',name:'polymarket_market',official:false,source:'Polymarket Gamma and Simmer market check'},{id:'local:simmer_import_plan',surface:'local',name:'simmer_import_plan',official:false,source:'Simmer import contract, preview only'},{id:'local:polymarket_fixture_search',surface:'local',name:'polymarket_fixture_search',official:false,source:'Polymarket Gamma public search'}, ...['status','snapshot','history','continuity','watch'].map(op=>({id:'local:polymarket_stream_'+op,surface:'local',name:'polymarket_stream_'+op,official:false,source:'Polymarket public WebSocket cache'}))]; }
 export async function call(input, execute) {
   if(!plain(input)||Object.keys(input).some(k=>!['mode','id','args'].includes(k)))fail('INVALID_ARGUMENTS');
   if(input.mode!=='SIM'&&input.mode!=='LIVE')fail('EXPLICIT_MODE_REQUIRED');

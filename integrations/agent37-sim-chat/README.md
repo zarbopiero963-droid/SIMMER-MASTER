@@ -108,3 +108,13 @@ node "$HOME/.simmer-chat-readonly/universal.mjs" call '{"mode":"SIM","id":"local
 ### Native MCP preflight in SIM
 
 `mcp:simmer_preflight` now calls the official STDIO tool from the pinned Simmer MCP 3.5.13 install. The Python-backed skill runs the official SDK 0.27.3 preflight in read-only mode: the dedicated launcher pins the skill and SDK client bytes, restricts the SDK HTTP transport to three explicit GET routes with no redirects, and returns only a sanitized verdict. The Node subprocess cannot fetch. A positive verdict is **not** checking the account pause. The bridge reads the authoritative pause separately and reports whether all three SDK reads succeeded. With optional Simmer `market_id`, it reports catalog metadata in the SIM-filtered view, not permission to place an order. Missing or partial evidence is explicit. No market mutation, fallback or order exists on this MCP binding.
+
+### Public Polymarket streams (not Simmer quotes)
+
+The existing bridge exposes `local:polymarket_stream_status`, `local:polymarket_stream_snapshot` (one `token_id` or `game_id`), `local:polymarket_stream_history` and `local:polymarket_stream_continuity`. `local:polymarket_stream_watch` replaces **only** the local collector watchlist with `tokens` and `game_ids`; it cannot import or trade. Market lookup supplies ordered `outcome_tokens` from Gamma when available. The [public Market and Sports channels](https://docs.polymarket.com/market-data/realtime-data) have no credentials here; no authenticated Polymarket user channel or paid Simmer Reactor. SIM mode is a bridge permission profile, not a claim that the data are Simmer quotes. Watchlist inputs are bounded; quote history retained in cache is bounded and not lossless.
+
+The user-owned background service must start with an exclusive `flock` on its private cache directory. It only opens outbound public WebSockets and restarts its child on exit with backoff. It records roughly one continuity observation per minute, independently of feature development. A 24h span of minute observations is not proof of tick completeness or recovery after a full VPS reboot. Status and snapshots report stale data rather than implying quotes remain current across a gap.
+
+```sh
+node "$HOME/.simmer-chat-readonly/universal.mjs" call '{"mode":"SIM","id":"local:polymarket_stream_status"}'
+```

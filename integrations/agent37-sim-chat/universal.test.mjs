@@ -191,7 +191,7 @@ test('market check uses exactly one validated identifier and does not infer DEMO
 test('public event lookup validates identity and never forwards Simmer credentials',async()=>{
  const {eventLookup}=await import('./polymarket-reference.mjs');
  const fixture={id:'123',slug:'a-fixture',markets:[{id:'45',slug:'a-fixture-home',conditionId:'0x'+'a'.repeat(64),
-  outcomes:'["Yes","No"]',outcomePrices:'["0.615","0.385"]'}]};
+  outcomes:'["Yes","No"]',outcomePrices:'["0.615","0.385"]',clobTokenIds:'["111","222"]'}]};
  const got=await eventLookup({event_id:'123'},async(u,o)=>{
   assert.equal(u.href,'https://gamma-api.polymarket.com/events/123');assert.equal(o.method,'GET');
   assert.equal(o.redirect,'error');assert.equal(new Headers(o.headers).has('Authorization'),false);
@@ -199,6 +199,7 @@ test('public event lookup validates identity and never forwards Simmer credentia
  });
  assert.equal(got.executable_quotes,false);assert.equal(got.markets[0].gamma_market_id,'45');
  assert.deepEqual(got.markets[0].indicative_prices,['0.615','0.385']);
+ assert.deepEqual(got.markets[0].outcome_tokens,[{outcome:'Yes',token_id:'111'},{outcome:'No',token_id:'222'}]);
  await assert.rejects(eventLookup({slug:'wrong-slug'},async()=>Response.json(fixture)),{code:'READ_INVALID_RESPONSE'});
  await assert.rejects(eventLookup({slug:'https://other.invalid'},never),/Invalid event lookup/);
 });
@@ -330,4 +331,19 @@ test('native preflight never interprets missing reads or out-of-scope output as 
  assert.equal(s.native_status,'UNAVAILABLE');assert.equal(s.ok_to_trade,null);assert.equal(s.execution_authorized,false);
  await assert.rejects(nativePreflight({extra_args:['--live']},never,never),{code:'INVALID_ARGUMENTS'});
  await assert.rejects(call({mode:'LIVE',id:'mcp:simmer_preflight'},never),{code:'LIVE_DISABLED'});
+});
+
+test('bridge exposes only local public streaming bindings and does not infer a 24h pass from startup',async()=>{
+ const {summarize}=await import('./stream-supervisor.mjs');
+ const row={at:100000,session:'12345678-1234-1234-1234-123456789012',cache_stale:false,
+  market:{state:'OPEN',gaps:0},sports:{state:'OFF',gaps:0}};
+ assert.equal(summarize([row],100020).market.window_observed_24h,false);
+ const s=summarize([row,{...row,at:165000,market:{state:'OPEN',gaps:1}}],165000);
+ assert.equal(s.market.observed_boundaries,1);assert.equal(s.market.open_samples,2);
+ for(const name of ['status','snapshot','history','continuity','watch']) {
+  const operation=localRows().find(x=>x.id==='local:polymarket_stream_'+name);
+  assert.ok(operation);assert.deepEqual(describe(operation).modes,['SIM']);
+  await assert.rejects(call({mode:'LIVE',id:operation.id},never),{code:'LIVE_DISABLED'});
+ }
+ await assert.rejects(call({mode:'SIM',id:'local:polymarket_stream_watch',args:{tokens:[],game_ids:[],endpoint:'ws://other'}},never),{code:'INVALID_ARGUMENTS'});
 });
