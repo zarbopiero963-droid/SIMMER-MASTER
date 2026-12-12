@@ -8,6 +8,8 @@ import os
 from pathlib import Path
 import re
 import sqlite3
+import stat
+from threading import RLock
 
 from ..storage.journal import KEY, SCOPE, match, private_dir, verify_files
 
@@ -16,6 +18,10 @@ _APP = 0x50415031
 _DECIMAL = re.compile(r"(?:0|[1-9][0-9]{0,17})(?:\.[0-9]{1,18})?")
 _TOKEN = re.compile(r"[A-Za-z0-9_.:-]{1,192}")
 _ZERO = Fraction(0)
+# POSIX closes on the header descriptor can drop this process's SQLite
+# advisory locks on the same inode. Serialize local transaction lifetimes;
+# SQLite still supplies isolation across processes.
+_LOCAL_CONNECTIONS = RLock()
 
 
 def _decimal(value):
@@ -104,20 +110,8 @@ class PaperLedger:
     """
 
     def __init__(self, root, account, *, mode, opening_cash, fee_rate, freshness_ms):
-        if mode != "PAPER" or type(mode) is not str:
-            raise ValueError("Explicit PAPER mode is required")
-        self.account = match(SCOPE, account)
-        self.initial, self.rate = _decimal(opening_cash), _decimal(fee_rate)
-        self.freshness = _ts(freshness_ms)
-        if self.rate >= 1:
-            raise ValueError("Invalid PAPER fee")
-        root = private_dir(root)
-        if root.resolve(strict=True) != root or root.stat().st_uid != os.geteuid():
-            raise ValueError("PAPER root must be private and owner controlled")
-        name = "paper-v1-" + _digest(self.account)
-        self.root = root
-        self.path = root / name
-        self._policy = _json([self.account, str(self.initial), str(self.rate), self.freshness])
+        self._configure(root, account, mode, opening_cash, fee_rate, freshness_ms)
+        self._read_only = False
         self.path.mkdir(mode=0o700, exist_ok=True)
         if private_dir(self.path).stat().st_uid != os.geteuid():
             raise ValueError("PAPER namespace is not owner controlled")
@@ -145,6 +139,32 @@ class PaperLedger:
                 con.execute("INSERT INTO metadata VALUES (?)", (self._policy,))
                 con.execute("INSERT INTO wallet VALUES (1, ?, '0')", (str(self.initial),))
 
+    def _configure(self, root, account, mode, opening_cash, fee_rate, freshness_ms):
+        if mode != "PAPER" or type(mode) is not str:
+            raise ValueError("Explicit PAPER mode is required")
+        self.account = match(SCOPE, account)
+        self.initial, self.rate = _decimal(opening_cash), _decimal(fee_rate)
+        self.freshness = _ts(freshness_ms)
+        if self.rate >= 1:
+            raise ValueError("Invalid PAPER fee")
+        root = private_dir(root)
+        if root.resolve(strict=True) != root or root.stat().st_uid != os.geteuid():
+            raise ValueError("PAPER root must be private and owner controlled")
+        name = "paper-v1-" + _digest(self.account)
+        self.root = root
+        self.path = root / name
+        self._policy = _json([self.account, str(self.initial), str(self.rate), self.freshness])
+
+    @classmethod
+    def open_existing(cls, root, account, *, mode, opening_cash, fee_rate, freshness_ms):
+        """Inspect one pre-existing namespace without initializing it or creating files."""
+        obj = cls.__new__(cls)
+        obj._configure(root, account, mode, opening_cash, fee_rate, freshness_ms)
+        obj._read_only = True
+        with obj._connect():
+            pass
+        return obj
+
     def _assert_namespace(self, con, initializing):
         app = con.execute("PRAGMA application_id").fetchone()[0]
         if initializing and not app:
@@ -152,8 +172,26 @@ class PaperLedger:
         if app != _APP or con.execute("SELECT policy FROM metadata").fetchall() != [(self._policy,)]:
             raise ValueError("PAPER policy or namespace mismatch")
 
+    @staticmethod
+    def _inspection_header(db, fd):
+        opened = os.fstat(fd)
+        current = db.lstat()
+        if (not stat.S_ISREG(opened.st_mode) or opened.st_uid != os.geteuid()
+                or opened.st_nlink != 1 or opened.st_mode & 0o177
+                or (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino)):
+            raise ValueError("PAPER inspection database identity changed")
+        header = os.pread(fd, 100, 0)
+        if (len(header) != 100 or header[:16] != b"SQLite format 3\x00"
+                or header[18:20] != b"\x01\x01"):
+            raise ValueError("PAPER inspection requires rollback journal mode")
+
     @contextmanager
     def _connect(self, *, initializing=False):
+        with _LOCAL_CONNECTIONS, self._local_connection(initializing=initializing) as con:
+            yield con
+
+    @contextmanager
+    def _local_connection(self, *, initializing):
         for directory in (self.root, self.path):
             if (private_dir(directory).stat().st_uid != os.geteuid()
                     or directory.resolve(strict=True) != directory):
@@ -162,18 +200,41 @@ class PaperLedger:
         db = self.path / _DB
         if db.stat().st_uid != os.geteuid():
             raise ValueError("PAPER database is not owner controlled")
-        con = sqlite3.connect(db.as_uri() + "?mode=rw", uri=True, isolation_level=None)
+        read_only = self._read_only
+        fd = con = None
         try:
-            con.execute("PRAGMA synchronous=FULL")
-            con.execute("BEGIN IMMEDIATE")
+            if read_only:
+                # A read-only SQLite connection may still create WAL shared
+                # memory. Inspect and bind the actual file before invoking it.
+                fd = os.open(db, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                self._inspection_header(db, fd)
+                for suffix in ("-wal", "-shm"):
+                    if (self.path / (_DB + suffix)).exists():
+                        raise ValueError("PAPER inspection requires rollback journal mode")
+            con = sqlite3.connect(db.as_uri() + ("?mode=ro" if read_only else "?mode=rw"),
+                                  uri=True, isolation_level=None)
+            if read_only:
+                self._inspection_header(db, fd)
+                if con.execute("PRAGMA journal_mode").fetchone() != ("delete",):
+                    raise ValueError("PAPER inspection requires rollback journal mode")
+                con.execute("BEGIN")
+            else:
+                con.execute("PRAGMA synchronous=FULL")
+                con.execute("BEGIN IMMEDIATE")
             self._assert_namespace(con, initializing)
+            if read_only:
+                self._inspection_header(db, fd)
             yield con
             con.commit()
         except BaseException:
-            con.rollback()
+            if con is not None:
+                con.rollback()
             raise
         finally:
-            con.close()
+            if con is not None:
+                con.close()
+            if fd is not None:
+                os.close(fd)
 
     def _wallet(self, con):
         return tuple(map(Fraction, con.execute("SELECT cash, realized FROM wallet").fetchone()))
@@ -192,8 +253,18 @@ class PaperLedger:
             return {"mode": "PAPER", "unit": "PAPER", "cash": str(cash), "realized_net": str(realized),
                     "positions": pos, "receipt_count": seq}
 
+    def receipt(self, sequence):
+        """Read a local receipt by sequence. Never expose the idempotency key."""
+        if type(sequence) is not int or not 1 <= sequence <= 2**53 - 1:
+            raise ValueError("Invalid PAPER receipt sequence")
+        with self._connect() as con:
+            row = con.execute("SELECT payload FROM receipts WHERE seq=?", (sequence,)).fetchone()
+            return json.loads(row[0]) if row else None
+
     def execute(self, *, key, token, side, quantity, limit_price, snapshot, now_ms):
         """Marketable limit order in shares; quantity may fill partially or not at all."""
+        if self._read_only:
+            raise ValueError("PAPER inspection cannot execute orders")
         key, token = match(KEY, key), match(_TOKEN, token)
         if type(side) is not str or side not in ("BUY", "SELL"):
             raise ValueError("Invalid PAPER side")
