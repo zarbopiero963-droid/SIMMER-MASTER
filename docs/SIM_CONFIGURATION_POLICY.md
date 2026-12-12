@@ -112,3 +112,39 @@ Il grant è circoscritto alla singola operazione. Un budget aggregato, uno
 scheduler sul provider e una politica per dutching o trigger di rischio
 richiedono integrazione separata. Il preflight continua a richiedere identità,
 pausa disattivata, SDK LIVE disattivato e flag agente booleano.
+
+### Stato locale per profilo esplicito (STDIO)
+
+L'ingresso opt-in `--journal-root ROOT --journal-scope AGENT --operating-mode SIM --operating-venue sim`
+richiede inoltre `--evidence-dir ROOT/profile-v1-ID/evidence`. L'identificatore di
+directory è il digest opaco di agente, modalità e venue, calcolato dall'API pura
+`simmer_master.storage.profile.select_namespace(mode=..., venue=..., agent=...).identifier`.
+
+L'operatore predispone una root privata di sua proprietà e i figli
+`profile-v1-ID/journal` e `profile-v1-ID/evidence` (0700). Il journal SIM si inizializza una volta
+con la normale procedura locale (`Journal(..., AGENT, create=True)`). Una partenza MCP non
+crea lo spazio mancante, non sostituisce un journal precedente e non migra alcunché:
+il riavvio deve usare esattamente lo stesso profilo e la stessa root. L'evidenza
+non può puntare a un figlio di un altro profilo o a un link simbolico. Questo
+controlla la custodia del percorso, non verifica crittograficamente il contenuto
+già presente: al primo avvio si usa una directory evidenze vuota, al riavvio
+solo quella custodita per lo stesso profilo, senza adottare ricevute importate.
+Se le letture autenticate sono configurate, sono obbligatori sia la chiave sia
+il pin del medesimo agente. Una configurazione incompleta o discordante si
+ferma prima di aprire il journal, registrare strumenti o creare il trasporto.
+La corrispondenza della configurazione non sostituisce la verifica esistente
+dell'identità riscontrata presso Simmer nelle letture autenticate. Gli stati SIM
+storici (incluse richieste ambigue e grant persistenti) restano nel journal
+precedente finché l'operatore non prepara un passaggio verificato, senza
+aprire due istanze esecutive per lo stesso agente. L'ingresso nuovo espone lo
+stato locale ma non abilita ordini provider: prima di consentirli serve un
+passaggio verificato del journal e della custodia delle chiavi di idempotenza,
+inclusi tentativi ambigui e grant, senza esecuzione parallela del percorso precedente.
+
+L'ingresso storico `--journal-dir ... --journal-scope ...` resta esclusivamente SIM
+e conserva layout, digest e interfaccia. Non è combinabile con il selettore nuovo.
+Il selettore riconosce le coppie LIVE/Polymarket e LIVE/Kalshi come distinte,
+ma STDIO rifiuta entrambe prima di aprire file, caricare il profilo esecutivo
+o creare trasporti; non prova SIM in alternativa. Nessun permesso provider
+deriva dalla selezione. Questa tranche riguarda il journal operativo e le sue
+evidenze su STDIO, non archivi dati, HTTP o configurazione LIVE eseguibile.

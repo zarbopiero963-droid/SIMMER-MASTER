@@ -29,7 +29,11 @@ test('book deltas require the current revision, canonicalize and ignore exact du
  d.channels.market.revision++;
  acceptMarket(d,change([{asset_id:primary,price:'0.51',size:'0',side:'BUY'}]),cfg,at+25);
  assert.equal(d.books[primary].bids['0.51'],'9');
- acceptMarket(d,snapshot,cfg,at+30);
+ acceptMarket(d,snapshot,cfg,at+30); // known older than the last delta, even on a new revision
+ assert.equal(d.books[primary].bids['0.51'],'9');
+ assert.notEqual(d.books[primary].revision,d.channels.market.revision);
+ acceptMarket(d,{...snapshot,timestamp:'1770000000040'},cfg,at+31);
+ assert.equal(d.books[primary].revision,d.channels.market.revision);
  assert.equal(d.books[primary].bids['0.51'],undefined);
 });
 test('sports only persists explicitly selected game IDs, without raw provider fields',()=>{

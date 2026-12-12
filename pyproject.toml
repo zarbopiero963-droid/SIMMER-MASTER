@@ -11,6 +11,7 @@ dependencies = ["mcp==1.29.0", "jsonschema==4.26.0", "httpx==0.28.1", "starlette
 
 [project.scripts]
 simmer-master-mcp = "simmer_master.mcp_stdio:main"
+simmer-master-paper-mcp = "simmer_master.paper_mcp_stdio:main"
 simmer-master-http = "simmer_master.mcp.http:main"
 simmer-master-offline = "simmer_master.ops.cli:main"
 

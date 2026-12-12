@@ -1,0 +1,433 @@
+"""Local PAPER accounting. No network, credential, provider, or dispatch surface."""
+from contextlib import contextmanager
+from dataclasses import dataclass
+from fractions import Fraction
+from hashlib import sha256
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import stat
+from threading import RLock
+
+from ..storage.journal import KEY, SCOPE, match, private_dir, verify_files
+
+_DB = "paper.sqlite3"
+_APP = 0x50415031
+_DECIMAL = re.compile(r"(?:0|[1-9][0-9]{0,17})(?:\.[0-9]{1,18})?")
+_TOKEN = re.compile(r"[A-Za-z0-9_.:-]{1,192}")
+_ZERO = Fraction(0)
+# POSIX closes on the header descriptor can drop this process's SQLite
+# advisory locks on the same inode. Serialize local transaction lifetimes;
+# SQLite still supplies isolation across processes.
+_LOCAL_CONNECTIONS = RLock()
+
+
+def _decimal(value):
+    return Fraction(match(_DECIMAL, value))
+
+
+def _digest(value):
+    return sha256(_json(value).encode("ascii")).hexdigest()
+
+
+def _json(value):
+    return json.dumps(value, separators=(",", ":"), sort_keys=True, ensure_ascii=True)
+
+
+def _ts(value):
+    if type(value) is not int or not 0 < value <= 2**53 - 1:
+        raise ValueError("Invalid PAPER timestamp")
+    return value
+
+
+def _levels(rows, *, descending):
+    if type(rows) not in (tuple, list):
+        raise ValueError("Invalid PAPER book sides")
+    parsed = {}
+    for row in rows:
+        if type(row) not in (tuple, list) or len(row) != 2:
+            raise ValueError("Invalid PAPER book level")
+        p, q = map(_decimal, row)
+        if not 0 < p <= 1 or q <= 0 or p in parsed:
+            raise ValueError("Invalid or duplicate PAPER price")
+        parsed[p] = q
+    return tuple(sorted(parsed.items(), reverse=descending))
+
+
+def _book(bids, asks):
+    bids, asks = _levels(bids, descending=True), _levels(asks, descending=False)
+    if bids and asks and bids[0][0] >= asks[0][0]:
+        raise ValueError("Locked or crossed PAPER book")
+    return bids, asks
+
+
+def _book_digest(snapshot, bids, asks):
+    return _digest([snapshot.ws_hash, [[str(p), str(q)] for p, q in bids],
+                    [[str(p), str(q)] for p, q in asks]])
+
+
+@dataclass(frozen=True)
+class Snapshot:
+    """Trusted collector input, not a credential or execution authority.
+
+    stream and REST observations must be independently acquired and validated
+    by the caller before admission. This constructor verifies their agreement,
+    not their authenticity; it shall not be exposed as an MCP order argument.
+    """
+    token: str
+    event_ms: int
+    ws_hash: str
+    rest_hash: str
+    rest_event_ms: int
+    ws_bids: tuple
+    ws_asks: tuple
+    rest_bids: tuple
+    rest_asks: tuple
+    market_status: str
+
+    def normalized(self, token, *, now_ms, freshness_ms):
+        if match(_TOKEN, self.token) != token or self.market_status != "OPEN":
+            raise ValueError("PAPER market is not eligible")
+        event_ms = _ts(self.event_ms)
+        if not 0 <= now_ms - event_ms <= freshness_ms:
+            raise ValueError("PAPER source stale or future-dated")
+        if (match(_TOKEN, self.ws_hash) != match(_TOKEN, self.rest_hash)
+                or _ts(self.rest_event_ms) != event_ms):
+            raise ValueError("PAPER source hashes differ")
+        ws = _book(self.ws_bids, self.ws_asks)
+        if ws != _book(self.rest_bids, self.rest_asks):
+            raise ValueError("PAPER source levels differ")
+        return ws
+
+
+class PaperLedger:
+    """Single custody namespace per local account; exact weighted-average basis.
+
+    The initial account cash is denominated in PAPER units, never $SIM or real
+    funds. Fee inputs are explicit modeled rates, not provider fee quotes.
+    """
+
+    def __init__(self, root, account, *, mode, opening_cash, fee_rate, freshness_ms):
+        self._configure(root, account, mode, opening_cash, fee_rate, freshness_ms)
+        self._read_only = False
+        self.path.mkdir(mode=0o700, exist_ok=True)
+        if private_dir(self.path).stat().st_uid != os.geteuid():
+            raise ValueError("PAPER namespace is not owner controlled")
+        db = self.path / _DB
+        try:
+            fd = os.open(db, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            pass
+        else:
+            os.close(fd)
+        with self._connect(initializing=True) as con:
+            app = con.execute("PRAGMA application_id").fetchone()[0]
+            if not app:
+                if con.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
+                    raise ValueError("Refusing to adopt foreign database")
+                for statement in (
+                    "CREATE TABLE metadata (policy TEXT NOT NULL)",
+                    "CREATE TABLE wallet (id INTEGER PRIMARY KEY CHECK(id=1), cash TEXT NOT NULL, realized TEXT NOT NULL)",
+                    "CREATE TABLE positions (token TEXT PRIMARY KEY, qty TEXT NOT NULL, basis TEXT NOT NULL)",
+                    "CREATE TABLE books (token TEXT PRIMARY KEY, stamp INTEGER NOT NULL, digest TEXT NOT NULL, consumed TEXT NOT NULL)",
+                    "CREATE TABLE receipts (seq INTEGER PRIMARY KEY, request_key TEXT UNIQUE NOT NULL, intent TEXT NOT NULL, payload TEXT NOT NULL, chain TEXT NOT NULL)",
+                ):
+                    con.execute(statement)
+                con.execute(f"PRAGMA application_id={_APP}")
+                con.execute("INSERT INTO metadata VALUES (?)", (self._policy,))
+                con.execute("INSERT INTO wallet VALUES (1, ?, '0')", (str(self.initial),))
+
+    def _configure(self, root, account, mode, opening_cash, fee_rate, freshness_ms):
+        if mode != "PAPER" or type(mode) is not str:
+            raise ValueError("Explicit PAPER mode is required")
+        self.account = match(SCOPE, account)
+        self.initial, self.rate = _decimal(opening_cash), _decimal(fee_rate)
+        self.freshness = _ts(freshness_ms)
+        if self.rate >= 1:
+            raise ValueError("Invalid PAPER fee")
+        root = private_dir(root)
+        if root.resolve(strict=True) != root or root.stat().st_uid != os.geteuid():
+            raise ValueError("PAPER root must be private and owner controlled")
+        name = "paper-v1-" + _digest(self.account)
+        self.root = root
+        self.path = root / name
+        self._policy = _json([self.account, str(self.initial), str(self.rate), self.freshness])
+
+    @classmethod
+    def open_existing(cls, root, account, *, mode, opening_cash, fee_rate, freshness_ms):
+        """Inspect one pre-existing namespace without initializing it or creating files."""
+        obj = cls.__new__(cls)
+        obj._configure(root, account, mode, opening_cash, fee_rate, freshness_ms)
+        obj._read_only = True
+        with obj._connect():
+            pass
+        return obj
+
+    def _assert_namespace(self, con, initializing):
+        app = con.execute("PRAGMA application_id").fetchone()[0]
+        if initializing and not app:
+            return
+        if app != _APP or con.execute("SELECT policy FROM metadata").fetchall() != [(self._policy,)]:
+            raise ValueError("PAPER policy or namespace mismatch")
+
+    @staticmethod
+    def _inspection_header(db, fd):
+        opened = os.fstat(fd)
+        current = db.lstat()
+        if (not stat.S_ISREG(opened.st_mode) or opened.st_uid != os.geteuid()
+                or opened.st_nlink != 1 or opened.st_mode & 0o177
+                or (opened.st_dev, opened.st_ino) != (current.st_dev, current.st_ino)):
+            raise ValueError("PAPER inspection database identity changed")
+        header = os.pread(fd, 100, 0)
+        if (len(header) != 100 or header[:16] != b"SQLite format 3\x00"
+                or header[18:20] != b"\x01\x01"):
+            raise ValueError("PAPER inspection requires rollback journal mode")
+
+    @contextmanager
+    def _connect(self, *, initializing=False):
+        with _LOCAL_CONNECTIONS, self._local_connection(initializing=initializing) as con:
+            yield con
+
+    @contextmanager
+    def _local_connection(self, *, initializing):
+        for directory in (self.root, self.path):
+            if (private_dir(directory).stat().st_uid != os.geteuid()
+                    or directory.resolve(strict=True) != directory):
+                raise ValueError("PAPER namespace is not owner controlled")
+        verify_files(self.path, _DB)
+        db = self.path / _DB
+        if db.stat().st_uid != os.geteuid():
+            raise ValueError("PAPER database is not owner controlled")
+        read_only = self._read_only
+        fd = con = None
+        try:
+            if read_only:
+                # A read-only SQLite connection may still create WAL shared
+                # memory. Inspect and bind the actual file before invoking it.
+                fd = os.open(db, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+                self._inspection_header(db, fd)
+                for suffix in ("-wal", "-shm"):
+                    if (self.path / (_DB + suffix)).exists():
+                        raise ValueError("PAPER inspection requires rollback journal mode")
+            con = sqlite3.connect(db.as_uri() + ("?mode=ro" if read_only else "?mode=rw"),
+                                  uri=True, isolation_level=None)
+            if read_only:
+                self._inspection_header(db, fd)
+                if con.execute("PRAGMA journal_mode").fetchone() != ("delete",):
+                    raise ValueError("PAPER inspection requires rollback journal mode")
+                con.execute("BEGIN")
+            else:
+                con.execute("PRAGMA synchronous=FULL")
+                con.execute("BEGIN IMMEDIATE")
+            self._assert_namespace(con, initializing)
+            if read_only:
+                self._inspection_header(db, fd)
+            yield con
+            con.commit()
+        except BaseException:
+            if con is not None:
+                con.rollback()
+            raise
+        finally:
+            if con is not None:
+                con.close()
+            if fd is not None:
+                os.close(fd)
+
+    def _wallet(self, con):
+        return tuple(map(Fraction, con.execute("SELECT cash, realized FROM wallet").fetchone()))
+
+    @staticmethod
+    def _position(con, token):
+        row = con.execute("SELECT qty, basis FROM positions WHERE token=?", (token,)).fetchone()
+        return tuple(map(Fraction, row)) if row else (_ZERO, _ZERO)
+
+    def state(self):
+        with self._connect() as con:
+            cash, realized = self._wallet(con)
+            pos = {k: {"quantity": q, "basis": b} for k, q, b in con.execute(
+                "SELECT token, qty, basis FROM positions ORDER BY token")}
+            seq = con.execute("SELECT count(*) FROM receipts").fetchone()[0]
+            return {"mode": "PAPER", "unit": "PAPER", "cash": str(cash), "realized_net": str(realized),
+                    "positions": pos, "receipt_count": seq}
+
+    def receipt(self, sequence):
+        """Read a local receipt by sequence. Never expose the idempotency key."""
+        if type(sequence) is not int or not 1 <= sequence <= 2**53 - 1:
+            raise ValueError("Invalid PAPER receipt sequence")
+        with self._connect() as con:
+            row = con.execute("SELECT payload FROM receipts WHERE seq=?", (sequence,)).fetchone()
+            return json.loads(row[0]) if row else None
+
+    def execute(self, *, key, token, side, quantity, limit_price, snapshot, now_ms):
+        """Marketable limit order in shares; quantity may fill partially or not at all."""
+        if self._read_only:
+            raise ValueError("PAPER inspection cannot execute orders")
+        key, token = match(KEY, key), match(_TOKEN, token)
+        if type(side) is not str or side not in ("BUY", "SELL"):
+            raise ValueError("Invalid PAPER side")
+        qty, limit = _decimal(quantity), _decimal(limit_price)
+        if qty <= 0 or not 0 < limit <= 1:
+            raise ValueError("Invalid PAPER order size or price limit")
+        intent = _digest([token, side, str(qty), str(limit)])
+        with self._connect() as con:
+            row = con.execute("SELECT intent, payload FROM receipts WHERE request_key=?", (key,)).fetchone()
+            if row:
+                if row[0] != intent:
+                    raise ValueError("PAPER key already used by another intent")
+                return json.loads(row[1])
+            if type(snapshot) is not Snapshot:
+                raise ValueError("A reconciled PAPER snapshot is required")
+            now_ms = _ts(now_ms)
+            bids, asks = snapshot.normalized(token, now_ms=now_ms, freshness_ms=self.freshness)
+            digest = _book_digest(snapshot, bids, asks)
+            row = con.execute("SELECT stamp, digest, consumed FROM books WHERE token=?", (token,)).fetchone()
+            consumed = {}
+            if row:
+                if snapshot.event_ms < row[0] or (snapshot.event_ms == row[0] and digest != row[1]):
+                    raise ValueError("Regressing or ambiguous PAPER snapshot")
+                previous = json.loads(row[2])
+                # Visible quantity at a surviving price does not prove that our
+                # hypothetical fills were replenished. Carry consumed depth,
+                # retaining at most the quantity in the new visible snapshot.
+                for side_name, levels_at_side in (("BUY", asks), ("SELL", bids)):
+                    for price, size in levels_at_side:
+                        level_key = side_name + ":" + str(price)
+                        if level_key in previous:
+                            consumed[level_key] = str(min(size, Fraction(previous[level_key])))
+            cash, realized = self._wallet(con)
+            owned, basis = self._position(con, token)
+            if side == "SELL" and qty > owned:
+                raise ValueError("Insufficient PAPER shares")
+            gross = filled = fee = _ZERO
+            fills = []
+            levels = asks if side == "BUY" else bids
+            quantum = Fraction(1, 10**18)
+            for price, size in levels:
+                if (side == "BUY" and price > limit) or (side == "SELL" and price < limit):
+                    break
+                level_key = side + ":" + str(price)
+                available = size - Fraction(consumed.get(level_key, "0"))
+                if available < 0:
+                    raise ValueError("Inconsistent PAPER consumed depth")
+                capacity = qty - filled
+                per_share_fee = self.rate * price * (1 - price)
+                if side == "BUY":
+                    affordable = (cash - gross - fee) / (price + per_share_fee)
+                    capacity = min(capacity, (affordable // quantum) * quantum)
+                take = min(available, capacity)
+                if take <= 0:
+                    continue
+                consumed[level_key] = str(size - available + take)
+                fills.append({"price": str(price), "quantity": str(take)})
+                filled += take
+                gross += price * take
+                fee += per_share_fee * take
+                if filled == qty:
+                    break
+            if side == "BUY":
+                cash -= gross + fee
+                owned += filled
+                basis += gross + fee
+                pnl = _ZERO
+            else:
+                released = basis * filled / owned
+                pnl = gross - fee - released
+                cash += gross - fee
+                realized += pnl
+                owned -= filled
+                basis -= released
+            if cash < 0 or min(owned, basis) < 0:
+                raise ValueError("PAPER accounting invariant failed")
+            con.execute("UPDATE wallet SET cash=?, realized=? WHERE id=1", (str(cash), str(realized)))
+            if owned:
+                con.execute("INSERT OR REPLACE INTO positions VALUES (?, ?, ?)", (token, str(owned), str(basis)))
+            else:
+                con.execute("DELETE FROM positions WHERE token=?", (token,))
+            con.execute("INSERT OR REPLACE INTO books VALUES (?, ?, ?, ?)",
+                        (token, snapshot.event_ms, digest, _json(consumed)))
+            seq, parent = con.execute("SELECT seq, chain FROM receipts ORDER BY seq DESC LIMIT 1").fetchone() or (0, "")
+            mark = levels[0][0] if levels else None
+            adverse = (gross - mark * filled if side == "BUY" else mark * filled - gross) if mark is not None else _ZERO
+            result = {"mode": "PAPER", "unit": "PAPER", "sequence": seq + 1,
+                      "token": token, "side": side, "status": "FILLED" if filled == qty else "PARTIAL" if filled else "UNFILLED",
+                      "quantity": str(filled), "gross": str(gross), "fee": str(fee), "slippage": str(adverse),
+                      "fee_model": "POLYMARKET_CURVE_UNROUNDED_LOCAL", "cash": str(cash), "net_realized_delta": str(pnl),
+                      "position_quantity": str(owned), "position_basis": str(basis),
+                      "source_timestamp_ms": snapshot.event_ms, "source_hash": snapshot.ws_hash,
+                      "book_sha256": digest, "fills": fills, "observed_at_ms": now_ms}
+            payload = _json(result)
+            chain = _digest([parent, key, intent, payload])
+            con.execute("INSERT INTO receipts VALUES (?, ?, ?, ?, ?)", (seq + 1, key, intent, payload, chain))
+            return result
+
+    def mark(self, snapshots, *, now_ms):
+        """Mark open positions to reconciled best BID, not executable liquidation."""
+        now_ms = _ts(now_ms)
+        if type(snapshots) is not dict:
+            raise ValueError("PAPER marks need token-keyed snapshots")
+        with self._connect() as con:
+            cash, realized = self._wallet(con)
+            unrealized = _ZERO
+            for token, qty, basis in con.execute("SELECT * FROM positions"):
+                snapshot = snapshots.get(token)
+                if type(snapshot) is not Snapshot:
+                    raise ValueError("A reconciled PAPER mark is required")
+                bids, asks = snapshot.normalized(token, now_ms=now_ms, freshness_ms=self.freshness)
+                watermark = con.execute("SELECT stamp, digest FROM books WHERE token=?", (token,)).fetchone()
+                if watermark and (snapshot.event_ms < watermark[0] or
+                        (snapshot.event_ms == watermark[0] and _book_digest(snapshot, bids, asks) != watermark[1])):
+                    raise ValueError("Regressing or ambiguous PAPER mark")
+                if not bids:
+                    raise ValueError("No PAPER bid for mark")
+                unrealized += Fraction(qty) * bids[0][0] - Fraction(basis)
+            return {"mode": "PAPER", "valuation": "BEST_BID_BEFORE_EXIT_FEE_NOT_EXECUTABLE",
+                    "cash": str(cash), "realized_net": str(realized), "unrealized": str(unrealized)}
+
+    def audit(self):
+        """Verify receipts/cash/realized basis; not attestation of mutable depth or custody."""
+        with self._connect() as con:
+            seq, parent, cash, realized, positions = 0, "", self.initial, _ZERO, {}
+            for n, key, intent, payload, chain in con.execute("SELECT * FROM receipts ORDER BY seq"):
+                seq += 1
+                if seq != n or chain != _digest([parent, key, intent, payload]):
+                    raise ValueError("PAPER receipt chain failed")
+                parent = chain
+                row = json.loads(payload)
+                token, side = row["token"], row["side"]
+                filled, gross, fee, pnl = map(Fraction, (row["quantity"], row["gross"], row["fee"], row["net_realized_delta"]))
+                owned, basis = positions.get(token, (_ZERO, _ZERO))
+                expected_fee = sum(Fraction(f["quantity"]) * self.rate * Fraction(f["price"]) *
+                                   (1 - Fraction(f["price"])) for f in row["fills"])
+                if (fee != expected_fee or filled < 0 or gross < 0 or
+                        sum(Fraction(f["quantity"]) for f in row["fills"]) != filled or
+                        sum(Fraction(f["price"]) * Fraction(f["quantity"]) for f in row["fills"]) != gross):
+                    raise ValueError("PAPER fill accounting failed")
+                if side == "BUY":
+                    owned += filled
+                    basis += gross + fee
+                    cash -= gross + fee
+                    expected = _ZERO
+                elif side == "SELL" and 0 <= filled <= owned and owned:
+                    released = basis * filled / owned
+                    expected = gross - fee - released
+                    owned -= filled
+                    basis -= released
+                    cash += gross - fee
+                else:
+                    raise ValueError("Invalid PAPER receipt order")
+                if expected != pnl or (owned, basis, cash) != tuple(map(
+                        Fraction, (row["position_quantity"], row["position_basis"], row["cash"]))):
+                    raise ValueError("PAPER receipt accounting failed")
+                realized += pnl
+                if owned:
+                    positions[token] = (owned, basis)
+                else:
+                    positions.pop(token, None)
+            stored = {k: (Fraction(q), Fraction(b)) for k, q, b in con.execute("SELECT * FROM positions")}
+            if (cash, realized) != self._wallet(con) or stored != positions:
+                raise ValueError("PAPER state does not match ledger")
+            return {"mode": "PAPER", "receipt_count": seq, "chain_sha256": parent or None,
+                    "cash": str(cash), "realized_net": str(realized)}
