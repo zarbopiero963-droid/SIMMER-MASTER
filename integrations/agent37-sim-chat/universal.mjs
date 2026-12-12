@@ -27,7 +27,7 @@ const obj = props => ({type:'object',additionalProperties:false,properties:props
 const text = {type:'string'};
 const limit = {type:'integer',minimum:1}, offset = {type:'integer',minimum:0};
 const handlers = new Map([
- ['mcp:simmer_browse_markets',binding(args=>reference('simmer_browse_markets',args),'PUBLIC_REFERENCE',obj({q:text,tags:text,limit:{...limit,maximum:200},status:{enum:['active','resolved','trending','new','ending']},min_volume:{type:'number',minimum:0}}),['kind','scope','markets'])],
+ ['mcp:simmer_browse_markets',binding(args=>reference('simmer_browse_markets',args),'PUBLIC_REFERENCE',obj({q:text,tags:text,limit:{...limit,maximum:200},status:{enum:['active','resolved','trending','new','ending']},min_volume:{type:'number',minimum:0},local_offset:offset,fixture:{...obj({home:text,away:text,date:text}),required:['home','away']}}),['kind','scope','provider_returned','duplicates_removed','matched_returned','next_local_offset','output_truncated','markets'])],
  ['mcp:simmer_get_leaderboard',binding(args=>reference('simmer_get_leaderboard',args),'PUBLIC_REFERENCE',obj({limit:{...limit,maximum:50}}),['kind','scope','legs'])],
  ['rest:GET /api/sdk/positions/monitors',binding(rest('monitors'),'READ',obj({}),['kind','monitors','by_venue','all_returned_venues_declared','execution_authorized'])],
  ['mcp:list_skills',binding(args=>reference('list_skills',args),'REFERENCE',obj({}),['kind','items'])],

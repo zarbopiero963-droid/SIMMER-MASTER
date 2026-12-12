@@ -21,10 +21,18 @@ function verifyPublic(name,args) {
  if(args.limit!==undefined&&(!Number.isSafeInteger(args.limit)||args.limit<1||args.limit>max))throw Error('Invalid public limit');
  if(name==='simmer_get_leaderboard') {
   if(k.some(x=>x!=='limit'))throw Error('Invalid leaderboard request');
- } else if(k.some(x=>!['q','tags','status','min_volume','limit'].includes(x))||
+ } else if(k.some(x=>!['q','tags','status','min_volume','limit','local_offset','fixture'].includes(x))||
    (args.q!==undefined&&!queryText(args.q))||(args.tags!==undefined&&!queryText(args.tags))||
    (args.status!==undefined&&!['active','resolved','trending','new','ending'].includes(args.status))||
    (args.min_volume!==undefined&&!(finite(args.min_volume)>=0)))throw Error('Invalid public market request');
+ if(name==='simmer_browse_markets') {
+  if(args.local_offset!==undefined&&(!Number.isSafeInteger(args.local_offset)||args.local_offset<0||args.local_offset>1000))throw Error('Invalid local offset');
+  const f=args.fixture;
+  if(f!==undefined&&(!f||Object.getPrototypeOf(f)!==Object.prototype||Object.keys(f).some(k=>!['home','away','date'].includes(k))||
+   !queryText(f.home)||!queryText(f.away)||!tokens(f.home).length||!tokens(f.away).length||f.home.toLowerCase()===f.away.toLowerCase()||
+   (f.date!==undefined&&(typeof f.date!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(f.date)||
+    !Number.isFinite(Date.parse(f.date+'T00:00:00Z'))||new Date(f.date+'T00:00:00Z').toISOString().slice(0,10)!==f.date))))throw Error('Invalid fixture filter');
+ }
 }
 
 function publicLabel(value) {
@@ -32,13 +40,47 @@ function publicLabel(value) {
  if(!label||/0x[0-9a-f]{6,}|\b[1-9A-HJ-NP-Za-km-z]{32,64}\b/i.test(label))return undefined;
  return label;
 }
-function projectPublic(name,text,max) {
+function tokens(value) { return String(value??'').normalize('NFKD').toLowerCase().match(/[\p{L}\p{N}]+/gu)??[]; }
+function startOn(row) {
+ const value=row.event_start_time??row.event_start_at??row.kickoff_at;
+ if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}T.*(?:Z|[+-]\d{2}:\d{2})$/i.test(value)||!Number.isFinite(Date.parse(value)))return undefined;
+ return value;
+}
+function italianDate(value) {
+ const parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Rome',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(value));
+ const obj=Object.fromEntries(parts.map(x=>[x.type,x.value]));return obj.year+'-'+obj.month+'-'+obj.day;
+}
+function projectPublic(name,text,max,query,offset=0,fixture) {
  const data=JSON.parse(text);
  if(name==='simmer_browse_markets'){
-  if(!Array.isArray(data.markets)||data.markets.length>max)throw Error('Invalid public market page');
-  return {kind:'native_public_markets',scope:'public_catalog_not_sim_eligibility',markets:data.markets.map(x=>({
-   id:boundText(x.id,64),question:boundText(x.question,250),status:boundText(x.status,24),
-   indicative_probability:finite(x.probability),resolves_at:boundText(x.resolves_at,48),
+  if(!Array.isArray(data.markets)||data.markets.length>1000)throw Error('Invalid public market page');
+  const requested=tokens(query);
+  const ids=new Set();
+  let duplicates=0,unverifiedFixtureDates=0;
+  const hits=data.markets.filter(x=>{
+   if(!x||typeof x!=='object')throw Error('Invalid public market row');
+   if(typeof x.id==='string'&&x.id){
+    if(ids.has(x.id)){duplicates++;return false;}
+    ids.add(x.id);
+   }
+   const words=new Set([...tokens(x.question),...tokens(x.event_name)]);
+   if(!requested.every(word=>words.has(word)))return false;
+   if(!fixture)return true;
+   if(![...tokens(fixture.home),...tokens(fixture.away)].every(word=>words.has(word)))return false;
+   if(/\b(champion(?:ship)?|(?:season|league) winner|finish (?:top|bottom))\b/i.test([x.event_name,x.question].join(' ')))return false;
+   if(!fixture.date)return true;
+   const start=startOn(x);
+   if(!start){unverifiedFixtureDates++;return false;}
+   return italianDate(start)===fixture.date;
+  });
+  return {kind:'native_public_markets',scope:'public_catalog_not_sim_eligibility',
+   provider_returned:data.markets.length,duplicates_removed:duplicates,matched_returned:hits.length,
+   local_offset:offset,next_local_offset:offset+max<hits.length?offset+max:null,
+   output_truncated:offset+max<hits.length,unverified_fixture_dates:unverifiedFixtureDates,
+   market_coverage:'provider_window_only',
+   markets:hits.slice(offset,offset+max).map(x=>({
+   id:boundText(x.id,64),question:boundText(x.question,250),event_name:boundText(x.event_name,200),status:boundText(x.status,24),
+   indicative_probability:finite(x.probability),event_start:startOn(x),resolves_at:boundText(x.resolves_at,48),
    volume_24h:finite(x.volume_24h),
   }))};
  }
@@ -55,12 +97,16 @@ export async function reference(name,args={},invoke) {
  if(!isPublic&&(!['list_skills','get_skill_docs'].includes(name)||Object.keys(args).some(k=>k!=='slug')||
     (name==='list_skills'&&Object.keys(args).length)||
     (name==='get_skill_docs'&&(typeof slug!=='string'||!/^[a-z0-9][a-z0-9_-]{0,62}$/.test(slug)))))throw Error('Invalid reference request');
- const wire=isPublic?{...args,limit:args.limit??5}:args;
+ const localLimit=args.limit??5;
+ const {local_offset=0,fixture,...upstream}=args;
+ const wire=isPublic?{...upstream,limit:name==='simmer_browse_markets'&&local_offset
+   ?Math.min(200,localLimit+local_offset):localLimit}:args;
+ if(name==='simmer_browse_markets'&&fixture&&!wire.q)wire.q=fixture.home;
  const out=await (invoke??native)(name,wire);
  if(out.isError||out.content?.length!==1||out.content[0]?.type!=='text'||
     typeof out.content[0].text!=='string'||out.content[0].text.length>250000)throw Error('Reference unavailable');
  const text=out.content[0].text;
- if(isPublic)return projectPublic(name,text,wire.limit);
+ if(isPublic)return projectPublic(name,text,localLimit,wire.q,local_offset,fixture);
  if(name==='get_skill_docs')return {kind:'native_reference_untrusted_text',slug,
    document:text.slice(0,12000),truncated:text.length>12000};
  const list=JSON.parse(text);

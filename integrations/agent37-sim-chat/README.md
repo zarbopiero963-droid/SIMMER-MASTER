@@ -55,3 +55,13 @@ The 256 schema-only REST operations are not 256 public contracts. Namespace insp
 Two additional MCP handlers run natively and keyless: `mcp:simmer_browse_markets` (public discovery, not SIM tradeability) and `mcp:simmer_get_leaderboard` (public statistics, not access to a real-money account). The reference process permits only GET to the single fixed documented public endpoint required by each handler, rejects redirects and Authorization headers in fetch, and projects the results without raw wallet fields; wallet-shaped public labels are suppressed. This is a fetch boundary for the pinned package, not an operating-system sandbox. Other reference calls still deny fetch entirely.
 
 `rest:GET /api/sdk/positions/monitors` returns redacted account-wide counts. Missing venue is reported as unstated, not SIM and not proof of permission to resume after a pause. The venue flag applies only to returned rows, not coverage of all possible account monitors. This addition neither creates a monitor nor changes the pause. The bridge now has seven invocable MCP functions, including two document references, six REST reads and one local plan. Provider smoke used two public catalog rows, four leaderboard legs and an account monitor scope read. It did not qualify orders, executable quotes or LIVE.
+
+### Searching one team or fixture
+
+Use `q` inside `args`; the public tool does not accept a `venue` parameter. Some grouped events make the provider return more rows than the requested limit. The bridge applies whole-word matching to returned titles and event names and then enforces the requested output limit. `provider_returned`, `matched_returned` and `output_truncated` describe only this response window. They are not a full catalog count, and a public match is not proof of SIM tradeability. Use the separate SIM-filtered REST catalog to confirm. Market probability is indicative and isn't an executable YES/NO quote.
+
+```sh
+node "$HOME/.simmer-chat-readonly/universal.mjs" call '{"mode":"SIM","id":"mcp:simmer_browse_markets","args":{"q":"Cagliari","status":"active","limit":5}}'
+```
+
+For a single fixture, send `args.fixture = {"home":"Como","away":"Bologna","date":"2026-12-12"}`. The bridge narrows the returned window with both teams, excludes season-future titles, and uses an explicit event-start timestamp (Rome date) when present. It does not treat market resolution time as kickoff. Supply `tags` for competition filtering and `local_offset` for the next local window; deduplication happens before output paging. A new search can observe a different provider result window. If date evidence is missing, the result reports the unknown count, not a match. No inference of SIM tradeability or executable prices from public rows.

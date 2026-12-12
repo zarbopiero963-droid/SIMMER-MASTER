@@ -94,3 +94,37 @@ test('account-wide monitor scope preserves an unknown venue and never grants exe
  assert.equal(r.all_returned_venues_declared,false);assert.equal(r.execution_authorized,false);
  assert.equal(JSON.stringify(r).includes('not-released'),false);
 });
+
+test('public grouped search accepts provider over-return and uses title or event word match',async()=>{
+ const {reference}=await import('./native-reference.mjs');
+ const items=[{id:'noise',question:'Unrelated championship winner'},
+  {id:'near',question:'Will Comoedienne win?'},
+  {id:'match1',question:'Home win?',event_name:'Como vs Bologna'},
+  {id:'match2',question:'Will Como win?'}];
+ const r=await reference('simmer_browse_markets',{q:'Como',limit:1},async(n,wire)=>{
+  assert.equal(n,'simmer_browse_markets');assert.deepEqual(wire,{q:'Como',limit:1});
+  return {content:[{type:'text',text:JSON.stringify({markets:items,limit_applied:1})}]};
+ });
+ assert.equal(r.provider_returned,4);assert.equal(r.matched_returned,2);
+ assert.equal(r.output_truncated,true);assert.equal(r.markets.length,1);
+ assert.equal(r.markets[0].id,'match1');assert.equal(r.markets[0].event_name,'Como vs Bologna');
+});
+
+test('fixture filters discard season futures, require real event date, deduplicate then paginate locally',async()=>{
+ const {reference}=await import('./native-reference.mjs');
+ const items=[
+  {id:'season',question:'Como Bologna Serie A Champion',event_start_time:'2026-12-12T19:45:00Z'},
+  {id:'unknown',question:'Como vs Bologna',resolves_at:'2026-12-12T19:45:00Z'},
+  {id:'first',question:'Home',event_name:'Como vs Bologna',event_start_time:'2026-12-12T19:45:00Z'},
+  {id:'first',question:'Home duplicate',event_name:'Como vs Bologna',event_start_time:'2026-12-12T19:45:00Z'},
+  {id:'second',question:'Draw',event_name:'Como vs Bologna',event_start_time:'2026-12-12T19:45:00Z'},
+ ];
+ const data=await reference('simmer_browse_markets',{limit:1,local_offset:1,
+  fixture:{home:'Como',away:'Bologna',date:'2026-12-12'}},async(n,wire)=>{
+  assert.deepEqual(wire,{limit:2,q:'Como'});
+  return {content:[{type:'text',text:JSON.stringify({markets:items})}]};
+ });
+ assert.equal(data.duplicates_removed,1);assert.equal(data.unverified_fixture_dates,1);
+ assert.equal(data.matched_returned,2);assert.equal(data.next_local_offset,null);
+ assert.equal(data.markets[0].id,'second');
+});
