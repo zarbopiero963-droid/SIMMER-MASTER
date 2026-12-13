@@ -10,6 +10,9 @@ on:
       - 'tests/test_sim_provider_mcp_gate.py'
       - 'tests/test_provider_sim_transport.py'
       - 'tests/test_sim_operator_configuration.py'
+      - 'audit/verify_full_coverage.py'
+      - 'FULL_COVERAGE_MATRIX.csv'
+      - 'docs/SIM_GATEWAY_PREVIEW_VERIFICATION.md'
 permissions:
   contents: read
 jobs:
@@ -48,6 +51,8 @@ jobs:
           };
           JS
           git rev-parse HEAD
+          env -i HOME="$tmp/home" PATH="$PATH" PYTHONPATH="$tmp" \
+            python audit/verify_full_coverage.py
           env -i HOME="$tmp/home" PATH="$PATH" NODE_OPTIONS="--require=$tmp/guard.cjs" \
             node --test integrations/agent37-sim-chat/*.test.mjs
           env -i HOME="$tmp/home" PATH="$PATH" PYTHONPATH="$tmp:$PWD/tests" \
