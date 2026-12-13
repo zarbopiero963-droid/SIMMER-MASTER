@@ -85,3 +85,17 @@ status e assenza di suggerimento di retry). I test di lettura possono
 trattare un 429 diversamente: un'attesa su una GET non è un permesso di
 ripetere una scrittura. Gli errori autentici di scrittura, le quote Free
 effettive e la parità delle scritture SDK/MCP restano **NOT_RUN**.
+
+## Conteggio e pagine vuote nello storico SIM
+
+Scheda `REST-GET/api/sdk/trades`, prova **offline** con trasporto fittizio.
+Se una pagina non contiene righe e `total_count` supera l'offset richiesto,
+`PortfolioReads.trades` restituisce `unverified`, mantiene `truncated=true`
+e non inventa un cursore. Il gateway `sm_get_trades` via MCP STDIO restituisce
+`partial` e `complete=false`; una pagina vuota al termine resta
+`empty_documented`. Si verifica anche il rifiuto di un conteggio non
+intero, negativo o inferiore a offset più righe ricevute quando non vuote.
+La correlazione con una ricevuta continua a richiedere una pagina non
+troncata; nessun esito nuovo sul server e nessuna garanzia di uno snapshot
+stabile attraverso pagine successive. Suite: `pr07_portfolio_runtime_test`
+e `test_sim_provider_mcp_gate`.

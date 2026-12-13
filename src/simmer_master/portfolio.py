@@ -294,8 +294,13 @@ class PortfolioReads:
         end = offset+len(rows)
         more = end < total
         next_cursor = f"v1.{end}.{self._cursor_signature(end, page_size, since=since, until=until, market_id=market_id)}" if more and rows and end<100000 else None
-        return typed("sdk-sim-agent-trades.safe-v1",rows,
-                     page(page_size,mode="opaque_cursor",total=total,more=more,cursor=next_cursor))
+        result = typed("sdk-sim-agent-trades.safe-v1", rows,
+                       page(page_size, mode="opaque_cursor", total=total, more=more, cursor=next_cursor))
+        # No rows means no safe forward cursor, not proof of an empty history
+        # when the provider's count says this page should have entries.
+        if more and not rows:
+            result["status"] = "unverified"
+        return result
 
     def jwt_only(self, **args):
         pin = self.client._sim_pin
