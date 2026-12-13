@@ -87,3 +87,15 @@ La review non parte da zero: ho letto anche i registri semantici già presenti s
 - `GENERAL_GUIDE_ADDED_3_SEMANTIC_REVIEW.csv` blob `e903a25891d4fcfe134e927b57e9a5404eb8b01d`: 3 aggiunte (2 exclude, 1 fold).
 
 Le 33 righe di `MASTER_PROPOSAL_RESOLUTION.csv` convergono questi 21 + 3 candidati guida e i candidati SDK supplementari; non sono 33 nuove feature già certificate. La colonna `other_static_semantic_review_refs` nella matrice di audit collega ogni gruppo alle revisioni statiche pertinenti. I riferimenti statici restano separati dalle prove autentiche e non cambiano il fatto che il registro canonico legacy mantenga 137 gruppi provvisori.
+
+
+## Riconciliazione dei registri legacy e dei loro SHA
+
+Ho confrontato i registri preesistenti. Non vanno fusi in un unico conteggio senza tenere conto della baseline:
+- `MASTER_RECONCILIATION_REPORT.md` e `MASTER_CERTIFICATION_MATRIX.csv` sono riferiti a `5f618579e6e2670e592dca27076f9e8cb75700db`; la matrice certificazioni ha 24/24 NOT_RUN.
+- `HARD_REAL_24_QUALIFICATION.csv` registra 9 PASS, 13 NOT_RUN, 2 BLOCKED; il JSON `HARD_REAL_CERTIFICATION_REGISTER.json` riassume 9/24 PASS, ma i nove gate hanno più candidate SHA e scope ristretti. Il vecchio 24/24 NOT_RUN è una fotografia precedente, non un aggiornamento di questo registro.
+- `MASTER_REMAINING_PR_ROADMAP.md` contiene 21 PR pianificate per la baseline 5f618; dichiara espressamente che non è il conteggio di PR aperte e non è un limite. Le R01–R34 successive sono state promosse a main via #95; quindi le 21 pianificate non sono le PR residue attuali.
+- `MASTER_GAP_REGISTER.csv` contiene 28 righe sullo stesso vecchio SHA, con 20 CANDIDATE_SCOPE_REVIEWED e 8 stati distinti di fix/parzialità/blocco/cleanup. `MASTER_GAP_REGISTER_FOLLOWUP.md` riporta F01–F09 aperte su una base R11; queste voci vanno riconciliate con R12–R34 e RE-001…RE-021 prima di riutilizzare il loro stato.
+- `MASTER_TEST_COVERAGE.csv` contiene 21 righe di suite, tutte sulla baseline 5f618; sono giudizi di copertura, non conteggi di esecuzioni o certificazioni provider.
+
+La tabella completa è in `REGISTRY_SNAPSHOT_RECONCILIATION.csv`. Questo spiega perché i registri legacy riportano numeri diversi: sono fotografie e perimetri diversi, non un singolo stato corrente. Il valore operativo attuale dei sette indicatori rimane da ricalcolare sullo stesso SHA e sulla stessa matrice semantica.
