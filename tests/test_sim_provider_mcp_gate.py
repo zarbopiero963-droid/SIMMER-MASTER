@@ -865,6 +865,57 @@ assert record["build_sha"] == "1" * 40
                         pin=self.pos["agent_id"], fixture=True, before_ref=before_ref, after_ref=ref)
         self.assertEqual(self.journal.operation_status(op)["status"], "AMBIGUOUS")
 
+    def test_sell_distinguishes_residual_explicit_zero_and_missing_position(self):
+        from datetime import timedelta
+        import hashlib
+        from pr07_portfolio_runtime_test import TRADE
+        from simmer_master.execution.sim_order import Order, ref
+
+        from simmer_master.mcp_stdio import _sim_accounting_warning
+
+        for final, sold, expected_match, expected_zero, warning in (
+            (0.000000000001, 4.499999999999, True, False,
+             "matched (nonzero residual in post-SELL position snapshot)"),
+            (0, 4.5, True, True, "matched (explicit zero in post-SELL position snapshot)"),
+            (None, 4.5, None, None, "not_comparable"),
+            (0, 4.499999999999, False, None, "mismatch"),
+            (0, None, None, None, "not_comparable"),
+        ):
+            with self.subTest(final=final, sold=sold):
+                f = type(self.f)()
+                ticks = iter(self.now + timedelta(seconds=i) for i in range(6))
+                f.portfolio.clock = lambda: next(ticks)
+                f.payloads["/api/sdk/positions"] = {"positions": [dict(self.pos)]}
+                with TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    journal = Journal(root, self.pos["agent_id"], create=True)
+                    store = EvidenceStore(root, "1" * 40)
+                    intent = Order(self.market, "yes", "sell", "4.5", "fixture-close-0001", False)
+                    digest = hashlib.sha256(intent.wire()).hexdigest()
+                    op = journal.prepare(intent.key, digest, venue="sim")
+                    context = dict(operation=op, intent=intent, journal=journal,
+                                   portfolio=f.portfolio)
+                    _, before = store.capture_sim_accounting(phase="before", **context)
+                    self.assertTrue(journal.claim_sim_attempt(op, digest))
+                    store.record_sim_acknowledgement(operation=op, intent_sha=digest,
+                        receipt_ref=ref(b"simmer-sim-trade:trade-1"), journal=journal)
+                    positions = [] if final is None else [dict(self.pos, shares_yes=final)]
+                    f.payloads["/api/sdk/positions"] = {"positions": positions}
+                    _, after = store.capture_sim_accounting(phase="after", **context)
+                    f.payloads["/api/sdk/trades"] = {"total_count":1, "trades":[
+                        dict(TRADE, market_id=self.market, shares=sold, cost=1.5, fee_rate_bps=0,
+                             created_at="2026-01-01T00:00:02.500000001Z")]}
+                    f.calls.clear()
+                    result = store.compare_sim_trade_observations(**context, fixture=True,
+                        before_ref=before, after_ref=after,
+                        since="2026-01-01T00:00:00Z", until="2026-01-01T00:00:10Z")
+                    self.assertIs(result["position_matches"], expected_match)
+                    self.assertIs(result["position_zero_observed"], expected_zero)
+                    self.assertEqual(_sim_accounting_warning(result), "SIM ledger position: " + warning)
+                    self.assertIsNone(result["balance_matches"])
+                    self.assertEqual([x[0] for x in f.calls], ["/api/sdk/agents/me", "/api/sdk/trades"])
+                    self.assertEqual(journal.operation_status(op)["status"], "AMBIGUOUS")
+
     def test_comparison_uses_correlated_shares_but_does_not_infer_cost_or_fees(self):
         import hashlib
         from pr07_portfolio_runtime_test import TRADE
@@ -885,7 +936,8 @@ assert record["build_sha"] == "1" * 40
         _, after_ref = capture("after")
         self.f.calls.clear()
         history = dict(TRADE, market_id=self.market, side="no", action="buy",
-                       shares=2.5, cost=80, created_at="2026-01-01T00:00:02.500000001Z")
+                       shares=2.5, cost=80, fee_rate_bps=0,
+                       created_at="2026-01-01T00:00:02.500000001Z")
 
         reopened = EvidenceStore(self.root, "2" * 40, create=False)
 
@@ -925,7 +977,7 @@ assert record["build_sha"] == "1" * 40
                     self.assertEqual(compare(indexed=indexed), {"history_status":history_status,
                         "timestamp_between_local_reads":between, "position_matches":position,
                         "position_comparison_status":"compared" if position is not None else "not_comparable",
-                        "balance_matches":None, "fixture":True})
+                        "position_zero_observed":None, "balance_matches":None, "fixture":True})
                     self.assertEqual([x[0] for x in self.f.calls], ["/api/sdk/agents/me", "/api/sdk/trades"])
                     self.assertEqual(self.journal.operation_status(op)["status"], "AMBIGUOUS")
         for records, total, expected in (

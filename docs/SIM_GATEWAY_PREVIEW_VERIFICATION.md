@@ -99,3 +99,19 @@ La correlazione con una ricevuta continua a richiedere una pagina non
 troncata; nessun esito nuovo sul server e nessuna garanzia di uno snapshot
 stabile attraverso pagine successive. Suite: `pr07_portfolio_runtime_test`
 e `test_sim_provider_mcp_gate`.
+
+## Commissioni e residuo dopo una vendita
+
+Prove **offline** per `REST-POST/api/sdk/trade`, `REST-GET/api/sdk/trades` e
+`REST-GET/api/sdk/positions`. Una quantità SELL correlata e un delta coerente
+possono accompagnarsi a un residuo positivo, anche minimo: non sono prova di
+cashout totale. Solo la posizione esplicitamente a zero nella rilettura può
+essere descritta come tale, e solo a delta coerente. Una riga assente, un delta
+incoerente o la quantità mancante non confermano la chiusura. Il gateway
+distingue l'osservazione non confrontabile da una discrepanza osservata.
+
+Il test inietta `fee_rate_bps: 0` nello storico, ma senza un addebito commissione
+osservato, né semantica lorda/netta attestata per `cost`: il confronto della
+cassa resta indeterminato. La prova del SELL non cambia stato del journal.
+Questo non certifica il saldo contabile, il P&L, una soglia dust del provider
+né il cashout integrale del ciclo DEMO già registrato.
