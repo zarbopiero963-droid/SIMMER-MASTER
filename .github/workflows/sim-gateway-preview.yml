@@ -9,6 +9,7 @@ on:
       - 'src/simmer_master/execution/sim_order.py'
       - 'tests/test_sim_provider_mcp_gate.py'
       - 'tests/test_provider_sim_transport.py'
+      - 'tests/test_sim_provider_restart.py'
       - 'tests/test_sim_operator_configuration.py'
       - 'audit/verify_full_coverage.py'
       - 'FULL_COVERAGE_MATRIX.csv'

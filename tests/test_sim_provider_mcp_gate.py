@@ -380,7 +380,10 @@ def ack(req):
     assert not list(p.glob("sim-ack-*.json"))
     note("post")
     if case=="timeout":
-        raise httpx.ReadTimeout("fixture")
+        raise httpx.ReadTimeout("fixture timeout private body", request=req)
+    if case in ("post-403", "post-429"):
+        return httpx.Response(int(case[5:]), headers={"Retry-After":"17"},
+                              json={"detail":"fixture private response"})
     qty={"shares_bought":2,"cost":1.25} if intent.action=="buy" else {"shares_sold":1.25}
     scope={} if case in ("buy", "sell") else {"venue":"sim","action":intent.action,"dry_run":False}
     return httpx.Response(200,json={"success":True,"side":"yes",
@@ -400,7 +403,7 @@ with patch("simmer_master.execution.sim_order._verify_provider_sim_scope") as pr
         market = "210bc615-3469-492a-be72-234d2ea660db"
         from time import time
         for variant in ("buy", "sell", "before", "after", "paused", "timeout",
-                        "strategy-buy", "strategy-sell"):
+                        "post-403", "post-429", "strategy-buy", "strategy-sell"):
             with self.subTest(case=variant), TemporaryDirectory() as tmp:
                 directory = Path(tmp)
                 journal = Journal(directory, "agent-a", create=True)
@@ -431,8 +434,20 @@ with patch("simmer_master.execution.sim_order._verify_provider_sim_scope") as pr
                             async with ClientSession(read, write) as client:
                                 await client.initialize()
                                 first = await client.call_tool(tool, params)
-                                if case in ("before", "paused", "timeout"):
+                                if case in ("before", "paused", "timeout", "post-403", "post-429"):
                                     self.assertTrue(first.isError, first.structuredContent)
+                                    if case in ("timeout", "post-403", "post-429"):
+                                        error = first.structuredContent["error"]
+                                        self.assertEqual(error["code"], "AMBIGUOUS_COMMIT")
+                                        self.assertNotIn("retry_after_ms", error)
+                                        self.assertNotIn("fixture private response", first.model_dump_json())
+                                        self.assertNotIn("fixture timeout private body", first.model_dump_json())
+                                        expected_http = (f"Provider HTTP status: {case[5:]}."
+                                                         if case.startswith("post-") else None)
+                                        if expected_http is None:
+                                            self.assertNotIn("Provider HTTP status", error["message"])
+                                        else:
+                                            self.assertIn(expected_http, error["message"])
                                 else:
                                     self.assertFalse(first.isError, first.structuredContent)
                                     self.assertEqual(first.structuredContent["status"], "pending")
@@ -447,9 +462,12 @@ with patch("simmer_master.execution.sim_order._verify_provider_sim_scope") as pr
                                     second = await client.call_tool(
                                         tool, dict(params, idempotency_key="test-key-00000002"))
                                     self.assertEqual(second.structuredContent["error"]["code"], "BLOCKED_AUTHORIZATION")
-                                elif case in ("buy", "after", "timeout"):
+                                elif case in ("buy", "after", "timeout", "post-403", "post-429"):
                                     repeat = await client.call_tool(tool, params)
                                     self.assertEqual(repeat.structuredContent["error"]["code"], "AMBIGUOUS_COMMIT")
+                                    self.assertNotIn("Provider HTTP status",
+                                                     repeat.structuredContent["error"]["message"])
+                                    self.assertNotIn("retry_after_ms", repeat.structuredContent["error"])
                 anyio.run(check)
                 seq = directory / "sequence.log"
                 observed = seq.read_text().splitlines() if seq.exists() else []
@@ -457,6 +475,8 @@ with patch("simmer_master.execution.sim_order._verify_provider_sim_scope") as pr
                     "paused": [],
                     "before": ["before:portfolio"],
                     "timeout": ["before:portfolio", "before:positions", "post"],
+                    "post-403": ["before:portfolio", "before:positions", "post"],
+                    "post-429": ["before:portfolio", "before:positions", "post"],
                     "after": ["before:portfolio", "before:positions", "post", "after:portfolio"],
                 }.get(case, (["before:positions"] if case=="sell" else []) +
                     ["before:portfolio", "before:positions", "post", "after:portfolio", "after:positions", "history"])

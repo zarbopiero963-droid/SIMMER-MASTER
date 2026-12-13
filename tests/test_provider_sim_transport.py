@@ -92,18 +92,32 @@ class TestProviderSimTransport(unittest.TestCase):
                         self.assertEqual(get_paths, list(self.documents))
 
     def test_preflight_http_denial_stops_before_reading_other_endpoints(self):
-        seen = []
+        args = dict(market_id="market-a", action="buy", side="yes", venue="sim",
+                    dry_run=False, amount="1.25", idempotency_key="test-key-00000001")
+        for status in (403, 429):
+            seen = []
 
-        def refused(req):
-            seen.append(req)
-            return httpx.Response(403, json={"detail": "fixture refusal"})
+            def refused(req):
+                seen.append(req)
+                return httpx.Response(status, headers={"Retry-After": "17"},
+                                      json={"detail": "fixture refusal"})
 
-        with patch("httpx.HTTPTransport", return_value=httpx.MockTransport(refused)), \
-             self.assertRaisesRegex(ProviderError, "Could not verify SIM write settings") as err:
-            _read_sim_write_settings("agent-a", "fixture-bearer")
-        self.assertEqual((err.exception.phase, err.exception.status), ("local_preflight", None))
-        self.assertEqual([(r.method, str(r.url)) for r in seen],
-                         [("GET", "https://api.simmer.markets/api/sdk/user/settings")])
+            journal, identity = Mock(), Mock()
+            app = SimOrders(journal=journal, pin="agent-a", api_key="fixture-bearer",
+                            identity=identity, permit=Order.parse(args), post=ProviderSimPost())
+            with self.subTest(status=status), \
+                 patch("httpx.HTTPTransport", return_value=httpx.MockTransport(refused)), \
+                 patch("httpx.AsyncHTTPTransport") as writer, \
+                 self.assertRaisesRegex(ProviderError, "Could not verify SIM write settings") as err:
+                app.call(**args)
+            self.assertEqual((err.exception.code, err.exception.phase, err.exception.status,
+                              err.exception.retry_after_ms),
+                             ("BLOCKED_AUTHORIZATION", "local_preflight", None, None))
+            self.assertEqual([(r.method, str(r.url)) for r in seen],
+                             [("GET", "https://api.simmer.markets/api/sdk/user/settings")])
+            writer.assert_not_called()
+            identity.assert_not_called()
+            self.assertEqual(journal.mock_calls, [])
 
     def test_settings_reader_returns_sdk_and_identity_documents(self):
         seen = []

@@ -65,3 +65,23 @@ e i numeri JSON alla precisione originale. Per entrambe il parser provider
 restituisce solo il riferimento provvisorio; il parser rigoroso rifiuta i
 campi di ambito mancanti. **2/2 forme**, rete bloccata. Questo non aggiunge una
 nuova esecuzione DEMO e non prova l'accuratezza del saldo o delle commissioni.
+
+## Errori e autorizzazioni della scrittura SIM
+
+Casi qualificati **offline** per la scheda `REST-POST/api/sdk/trade`.
+Il nome MCP sotto è quello del **gateway SIMMER MASTER**, non lo strumento
+nativo Simmer. Nessun limite è stato provocato sul conto Free.
+
+| Punto osservato | Fixture e numero di chiamate | Esito atteso e verificato |
+| --- | --- | --- |
+| GET del preflight a monte del journal | HTTP 403 o 429 sul primo GET delle impostazioni; un GET, zero POST | `BLOCKED_AUTHORIZATION` / `local_preflight`, senza stato HTTP di scrittura, senza hint di retry e senza claim. Il test non attribuisce al server un rifiuto dell'ordine. |
+| POST già tentato | HTTP 403 oppure 429 (con header `Retry-After`); un singolo POST fittizio per BUY/SELL e scenario | `AMBIGUOUS_COMMIT`; a livello adapter `provider_response` con HTTP osservato. Il gateway STDIO riporta solo il codice HTTP, non body, header o consigli di retry. |
+| POST già tentato | Timeout dopo il tentativo; un singolo POST fittizio per BUY/SELL | `AMBIGUOUS_COMMIT` senza inventare uno stato HTTP. Nessuna ricevuta o conferma dedotta. |
+| Stesso intento dopo riavvio | Per entrambe le azioni e i tre errori, nuovo processo riapre lo stesso journal; zero POST aggiuntivi | Stesso intento ancora ambiguo, chiave riusata con quantità diversa in conflitto. Nessuna pretesa di idempotenza osservata lato server. |
+
+Test: `test_provider_sim_transport` (preflight), `test_sim_provider_restart`
+(sei sottocasi su processi separati), `test_sim_provider_mcp_gate` (STDIO,
+status e assenza di suggerimento di retry). I test di lettura possono
+trattare un 429 diversamente: un'attesa su una GET non è un permesso di
+ripetere una scrittura. Gli errori autentici di scrittura, le quote Free
+effettive e la parità delle scritture SDK/MCP restano **NOT_RUN**.
