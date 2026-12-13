@@ -214,3 +214,23 @@ Letture solo GET tramite il bridge read-only Agent37, con identità Piero verifi
 Il registro JSON su main (`2266f024b4ee7b5865f472b4f9f90d6643bd84de`) riporta 9/24 PASS, 13 NOT_RUN, 2 BLOCKED. I nove PASS hanno scope limitati e SHA candidati storici; non certificano scritture SIM, LIVE, ChatGPT nativo o il main corrente. Nessun nuovo PASS è attribuito.
 
 Nessuna modifica a main, nessun merge, nessun ordine, cancellazione, registrazione agente, PATCH account, wallet, deposito, upgrade o deploy. #89 commerciale resta separata; LIVE OFF, Free, €0 e FUTODDS intatto.
+
+
+### Rerun indipendente completo delle regressioni Node
+
+- Sorgenti dei cinque file `*.test.mjs` prelevati dal branch PR #96, head `cdcc4962b01738e3de2cea375b6f0f4ff10e9353`.
+- Comando: `node --test *.test.mjs` in directory temporanea, HOME vuota, nessuna credenziale, `fetch` e connessioni TCP/TLS bloccate tramite preload.
+- Risultato: **69/69 PASS**, zero skip, zero fail. Log Agent37: `log_b_-WgQLp__9D`.
+- Questo riproduce esattamente il totale Node del workflow, ma non sostituisce la CI ufficiale né la suite Python.
+
+### Dettaglio CI Python e static audit
+
+Run 49120894443:
+- 200 test Python, 2 skip.
+- Regressioni contabili/di lifecycle passate: `test_sim_ledger_reconciliation_oracle`, `test_sim_close_quantity_check`, `test_sim_fixture_lifecycle`, `test_sim_lifecycle`, `test_sim_provider_mcp_gate`, `pr07_portfolio_runtime_test`, `pr09_orders_test`.
+- Il test `test_pinned_sdk_reads_use_same_scoped_rest_routes_in_fixtures` resta SKIP per sdist pinned assente. Il test SDK POST hook, anch'esso SKIP nel job, è stato eseguito separatamente con SDK 0.27.3 e ha superato la suite isolata 7/7.
+- Static audit ufficiale: `Collegamenti alle schede monetarie: 12/12`; `PASS statico: 367/367 voci baseline, 545 righe totali, 26 PR`. Il suo output dichiara espressamente che non è PASS di implementazione, provider, test HARD o SIM.
+
+### Stato HARD REAL verificato
+
+Il CSV usa il campo `result`, non `status`: 9 PASS, 13 NOT_RUN, 2 BLOCKED (24 totali). Nessun gate è stato promosso da questa tranche.
