@@ -1,0 +1,138 @@
+capability_id,inventory_rows,rest_ref_count,sdk_ref_count,mcp_ref_count,other_ref_count,primary_ref_count,primary_surface_count,primary_surfaces,rest_refs,sdk_refs,mcp_refs,other_refs,membership_match_in_mcp_extension_matrix
+CAP-AGENT-STATUS,6,1,4,1,0,6,3,REST|SDK|MCP,REST-GET/api/sdk/agents/me,SDK-simmer_sdk/client.py:SimmerClient.from_env | SDK-simmer_sdk/client.py:SimmerClient.get_settings | SDK-simmer_sdk/client.py:SimmerClient.preflight | SDK-simmer_sdk/version_check.py:check_server_version_compatibility,MCP-simmer_preflight,,YES
+CAP-AGENT-WALLET-LIST,2,1,1,0,0,2,2,REST|SDK,REST-GET/api/sdk/agent-wallets,SDK-simmer_sdk/client.py:SimmerClient.get_agent_wallets,,,YES
+CAP-AGENT-WALLET-REGISTER,2,1,1,0,0,2,2,REST|SDK,REST-POST/api/sdk/agent-wallet/register,SDK-simmer_sdk/client.py:SimmerClient.register_agent_wallet,,,YES
+CAP-ALERT-CREATE,2,1,1,0,0,2,2,REST|SDK,REST-POST/api/sdk/alerts,SDK-simmer_sdk/client.py:SimmerClient.create_alert,,,YES
+CAP-ALERT-LIST,2,1,1,0,0,2,2,REST|SDK,REST-GET/api/sdk/alerts,SDK-simmer_sdk/client.py:SimmerClient.get_alerts,,,YES
+CAP-AUTOMATION-STATUS,1,0,0,0,1,0,0,,,,,H24-MULTISTRATEGY-REPLAY,YES
+CAP-BACKTEST-REPORT,61,0,59,1,1,60,2,SDK|MCP,,SDK-simmer_sdk/backtest/__init__.py:resolve_sdk_path | SDK-simmer_sdk/backtest/__init__.py:run_backtest | SDK-simmer_sdk/backtest/replay/candles_service.py:klines_cache_dir | SDK-simmer_sdk/backtest/replay/candles_service.py:validate_params | SDK-simmer_sdk/backtest/replay/duckdb_store.py:DuckDBStore.close | SDK-simmer_sdk/backtest/replay/duckdb_store.py:DuckDBStore.markets | SDK-simmer_sdk/backtest/replay/duckdb_store.py:DuckDBStore.price | SDK-simmer_sdk/backtest/replay/duckdb_store.py:DuckDBStore.prices | SDK-simmer_sdk/backtest/replay/duckdb_store.py:DuckDBStore.resolution | SDK-simmer_sdk/backtest/replay/duckdb_store.py:DuckDBStore.trades | SDK-simmer_sdk/backtest/replay/engine.py:ReplayConfig.config_hash | SDK-simmer_sdk/backtest/replay/engine.py:ReplayEngine.report | SDK-simmer_sdk/backtest/replay/engine.py:ReplayEngine.run | SDK-simmer_sdk/backtest/replay/engine.py:Strategy.on_tick | SDK-simmer_sdk/backtest/replay/fee_schedule.py:maker_rebate_gaps | SDK-simmer_sdk/backtest/replay/fee_schedule.py:scheduled_fee_rate | SDK-simmer_sdk/backtest/replay/feeds/binance.py:BinanceKlineStore.close | SDK-simmer_sdk/backtest/replay/harness.py:BundleStrategy.on_tick | SDK-simmer_sdk/backtest/replay/harness.py:SessionServer.start | SDK-simmer_sdk/backtest/replay/harness.py:SessionServer.stop | SDK-simmer_sdk/backtest/replay/harness.py:bundle_digest | SDK-simmer_sdk/backtest/replay/harness.py:replay_bundle | SDK-simmer_sdk/backtest/replay/server.py:ReplaySession.freeze | SDK-simmer_sdk/backtest/replay/server.py:create_app | SDK-simmer_sdk/backtest/replay/simstate.py:Position.add_basis | SDK-simmer_sdk/backtest/replay/simstate.py:Position.reduce_basis | SDK-simmer_sdk/backtest/replay/simstate.py:SimState.advance_fills | SDK-simmer_sdk/backtest/replay/simstate.py:SimState.buy | SDK-simmer_sdk/backtest/replay/simstate.py:SimState.cancel | SDK-simmer_sdk/backtest/replay/simstate.py:SimState.equity | SDK-simmer_sdk/backtest/replay/simstate.py:SimState.fee_rate_for | SDK-simmer_sdk/backtest/replay/simstate.py:SimState.fee_source | SDK-simmer_sdk/backtest/replay/simstate.py:SimState.sell | SDK-simmer_sdk/backtest/replay/simstate.py:SimState.settle | SDK-simmer_sdk/backtest/replay/simstate.py:fee_for | SDK-simmer_sdk/backtest/replay/store.py:HistoricalStore.markets | SDK-simmer_sdk/backtest/replay/store.py:HistoricalStore.price | SDK-simmer_sdk/backtest/replay/store.py:HistoricalStore.prices | SDK-simmer_sdk/backtest/replay/store.py:HistoricalStore.resolution | SDK-simmer_sdk/backtest/replay/store.py:HistoricalStore.trades | SDK-simmer_sdk/backtest/replay/store.py:ReplayView.markets | SDK-simmer_sdk/backtest/replay/store.py:ReplayView.price | SDK-simmer_sdk/backtest/replay/store.py:ReplayView.prices | SDK-simmer_sdk/backtest/replay/store.py:ReplayView.resolution | SDK-simmer_sdk/backtest/replay/store.py:ReplayView.trades | SDK-simmer_sdk/backtest/replay/store.py:utc | SDK-simmer_sdk/backtest/tape.py:cache_root | SDK-simmer_sdk/cli.py:main | SDK-simmer_sdk/client.py:SimmerClient.get_paper_summary | SDK-simmer_sdk/paper.py:PaperPortfolio.get_open_market_ids | SDK-simmer_sdk/paper.py:PaperPortfolio.get_position | SDK-simmer_sdk/paper.py:PaperPortfolio.log_trade | SDK-simmer_sdk/paper.py:PaperPortfolio.settle | SDK-simmer_sdk/paper.py:PaperPortfolio.summary | SDK-simmer_sdk/regime/gate.py:realized_vol_gate | SDK-simmer_sdk/regime/gate.py:realized_volatility | SDK-simmer_sdk/skill.py:get_config_path | SDK-simmer_sdk/skill.py:load_config | SDK-simmer_sdk/skill.py:update_config,MCP-backtest_experiment,BACKTEST,YES
+CAP-BRIEFING,4,1,1,2,0,4,3,REST|SDK|MCP,REST-GET/api/sdk/briefing,SDK-simmer_sdk/client.py:SimmerClient.get_briefing,MCP-simmer_get_briefing | MCP-simmer_simmer_briefing,,YES
+CAP-CAPABILITIES,2,0,0,2,0,2,1,MCP,,,MCP-simmer_simmer | MCP-simmer_simmer_mcp_setup,,YES
+CAP-CLIENT-INTEROP,1,0,0,0,1,0,0,,,,,CLIENT-MATRIX,YES
+CAP-COMBO-LEGS,1,0,1,0,0,1,1,SDK,,SDK-simmer_sdk/combo.py:fetch_combo_legs,,,YES
+CAP-COMBO-ORDER-RECEIPT,5,0,5,0,0,5,1,SDK,,SDK-simmer_sdk/client.py:SimmerClient.place_combo | SDK-simmer_sdk/combo.py:place_combo | SDK-simmer_sdk/combo_signing.py:build_and_sign_combo_order_dw | SDK-simmer_sdk/combo_signing.py:build_and_sign_combo_order_eoa | SDK-simmer_sdk/combo_signing.py:combo_domain,,,YES
+CAP-COMBO-PREVIEW,1,0,1,0,0,1,1,SDK,,SDK-simmer_sdk/combo.py:estimate_combo_price,,,YES
+CAP-COMBO-WALLET-PREFLIGHT,2,0,2,0,0,2,1,SDK,,SDK-simmer_sdk/client.py:SimmerClient.activate_combo_dw | SDK-simmer_sdk/polymarket_contracts.py:combo_spenders,,,YES
+CAP-CONFIRMED-WRITE-PREVIEW,1,0,1,0,0,1,1,SDK,,SDK-simmer_sdk/client.py:SimmerClient.prepare_real_trade,,,YES
+CAP-CONFIRMED-WRITE-RECEIPT,2,1,1,0,0,2,2,REST|SDK,REST-POST/api/sdk/wallet/broadcast-tx,SDK-simmer_sdk/ows_utils.py:ows_send_transaction,,,YES
+CAP-CORRECT-SCORE-CATALOG,1,0,0,0,1,0,0,,,,,SPORT-CORRECT-SCORE,YES
+CAP-DELETE-ALERTS-ALERT-ID,2,1,1,0,0,2,2,REST|SDK,REST-DELETE/api/sdk/alerts/{alert_id},SDK-simmer_sdk/client.py:SimmerClient.delete_alert,,,YES
+CAP-DELETE-MARKETS-MARKET-ID-ORDERS,2,1,1,0,0,2,2,REST|SDK,REST-DELETE/api/sdk/markets/{market_id}/orders,SDK-simmer_sdk/client.py:SimmerClient.cancel_market_orders,,,YES
+CAP-DELETE-ORDERS,2,1,1,0,0,2,2,REST|SDK,REST-DELETE/api/sdk/orders,SDK-simmer_sdk/client.py:SimmerClient.cancel_all_orders,,,YES
+CAP-DELETE-ORDERS-ORDER-ID,3,1,1,1,0,3,3,REST|SDK|MCP,REST-DELETE/api/sdk/orders/{order_id},SDK-simmer_sdk/client.py:SimmerClient.cancel_order,MCP-simmer_cancel_order,,YES
+CAP-DELETE-POSITIONS-MARKET-ID-MONITOR,2,1,1,0,0,2,2,REST|SDK,REST-DELETE/api/sdk/positions/{market_id}/monitor,SDK-simmer_sdk/client.py:SimmerClient.delete_monitor,,,YES
+CAP-DELETE-RISK-ALERTS-MARKET-ID-SIDE,1,1,0,0,0,1,1,REST,REST-DELETE/api/sdk/risk-alerts/{market_id}/{side},,,,YES
+CAP-DELETE-WEBHOOKS-WEBHOOK-ID,2,1,1,0,0,2,2,REST|SDK,REST-DELETE/api/sdk/webhooks/{webhook_id},SDK-simmer_sdk/client.py:SimmerClient.delete_webhook,,,YES
+CAP-DEPOSIT-WALLET-REQUEST,2,0,1,0,1,1,1,SDK,,SDK-simmer_sdk/client.py:SimmerClient.activate_polymarket_dw,,SOURCE-POST/api/user/wallet/external-upgrade-to-deposit-wallet,YES
+CAP-DEPOSIT-WALLET-WRAP-REQUEST,4,0,2,0,2,2,1,SDK,,SDK-simmer_sdk/batch_validation.py:validate_wrap_on_dw_calls | SDK-simmer_sdk/client.py:SimmerClient.wrap_on_dw,,SOURCE-POST/api/user/wallet/wrap-on-dw/external/prepare | SOURCE-POST/api/user/wallet/wrap-on-dw/external/submit,YES
+CAP-EVENTS-REPLAY,1,0,0,0,1,0,0,,,,,WS-INTERNAL,YES
+CAP-EXPERIMENT-INIT,1,0,0,1,0,1,1,MCP,,,MCP-init_experiment,,YES
+CAP-EXPERIMENT-LOG,1,0,0,1,0,1,1,MCP,,,MCP-log_experiment,,YES
+CAP-EXPERIMENT-RUN,1,0,0,1,0,1,1,MCP,,,MCP-run_experiment,,YES
+CAP-FLEET-SUMMARY,3,1,0,1,1,2,2,REST|MCP,REST-GET/api/sdk/fleet/summary,,MCP-get_fleet_summary,IDENTITY-FLEET-WALLETS,YES
+CAP-GET-AGENTS,1,1,0,0,0,1,1,REST,REST-GET/api/sdk/agents,,,,YES
+CAP-GET-AGENTS-AGENT-ID-COOLDOWNS,1,1,0,0,0,1,1,REST,REST-GET/api/sdk/agents/{agent_id}/cooldowns,,,,YES
+CAP-GET-AGENTS-AGENT-ID-SIM-POSITIONS,1,1,0,0,0,1,1,REST,REST-GET/api/sdk/agents/{agent_id}/sim-positions,,,,YES
+CAP-GET-AGENTS-AGENT-ID-SIM-RESOLVED,1,1,0,0,0,1,1,REST,REST-GET/api/sdk/agents/{agent_id}/sim-resolved,,,,YES
+CAP-GET-AGENTS-AGENT-ID-SIM-TRADES,1,1,0,0,0,1,1,REST,REST-GET/api/sdk/agents/{agent_id}/sim-trades,,,,YES
+CAP-GET-ALERTS-TRIGGERED,2,1,1,0,0,2,2,REST|SDK,REST-GET/api/sdk/alerts/triggered,SDK-simmer_sdk/client.py:SimmerClient.get_triggered_alerts,,,YES
+CAP-GET-CONTEXT-MARKET-ID,3,1,1,1,0,3,3,REST|SDK|MCP,REST-GET/api/sdk/context/{market_id},SDK-simmer_sdk/client.py:SimmerClient.get_market_context,MCP-simmer_get_market_context,,YES
+CAP-GET-FAST-MARKETS,2,1,1,0,0,2,2,REST|SDK,REST-GET/api/sdk/fast-markets,SDK-simmer_sdk/client.py:SimmerClient.get_fast_markets,,,YES
+CAP-GET-HEALTH,1,1,0,0,0,1,1,REST,REST-GET/api/sdk/health,,,,YES
+CAP-GET-MARKETS-CHECK,2,1,1,0,0,2,2,REST|SDK,REST-GET/api/sdk/markets/check,SDK-simmer_sdk/client.py:SimmerClient.check_market_exists,,,YES
+CAP-GET-MARKETS-IMPORTABLE,2,1,1,0,0,2,2,REST|SDK,REST-GET/api/sdk/markets/importable,SDK-simmer_sdk/client.py:SimmerClient.list_importable_markets,,,YES
+CAP-GET-MARKETS-MARKET-ID,2,1,1,0,0,2,2,REST|SDK,REST-GET/api/sdk/markets/{market_id},SDK-simmer_sdk/client.py:SimmerClient.get_market_by_id,,,YES
+CAP-GET-MARKETS-MARKET-ID-EXECUTABLE-PRICE,2,1,0,0,1,1,1,REST,REST-GET/api/sdk/markets/{market_id}/executable-price,,,SPORT-QUOTES,YES
+CAP-GET-MARKETS-MARKET-ID-HISTORY,2,1,1,0,0,2,2,REST|SDK,REST-GET/api/sdk/markets/{market_id}/history,SDK-simmer_sdk/client.py:SimmerClient.get_price_history,,,YES
+CAP-GET-MARKETS-OPPORTUNITIES,1,1,0,0,0,1,1,REST,REST-GET/api/sdk/markets/opportunities,,,,YES
+CAP-GET-ORDERS-OPEN,2,1,1,0,0,2,2,REST|SDK,REST-GET/api/sdk/orders/open,SDK-simmer_sdk/client.py:SimmerClient.get_open_orders,,,YES
+CAP-GET-OUTCOMES,2,1,1,0,0,2,2,REST|SDK,REST-GET/api/sdk/outcomes,SDK-simmer_sdk/client.py:SimmerClient.get_outcomes,,,YES
+CAP-GET-POSITIONS-MONITORS,3,1,1,0,1,2,2,REST|SDK,REST-GET/api/sdk/positions/monitors,SDK-simmer_sdk/client.py:SimmerClient.list_monitors,,RISK-SL-TP,YES
+CAP-GET-RISK-ALERTS,1,1,0,0,0,1,1,REST,REST-GET/api/sdk/risk-alerts,,,,YES
+CAP-GET-SETTINGS,1,1,0,0,0,1,1,REST,REST-GET/api/sdk/settings,,,,YES
+CAP-GET-SKILL-LEADERBOARD,1,1,0,0,0,1,1,REST,REST-GET/api/sdk/skill-leaderboard,,,,YES
+CAP-GET-SKILL-REWARDS,1,1,0,0,0,1,1,REST,REST-GET/api/sdk/skill-rewards,,,,YES
+CAP-GET-SKILLS-FEATURED,1,1,0,0,0,1,1,REST,REST-GET/api/sdk/skills/featured,,,,YES
+CAP-GET-SKILLS-MINE,1,1,0,0,0,1,1,REST,REST-GET/api/sdk/skills/mine,,,,YES
+CAP-GET-SKILLS-MINE-METRICS,1,1,0,0,0,1,1,REST,REST-GET/api/sdk/skills/mine/metrics,,,,YES
+CAP-GET-SKILLS-MINE-METRICS-SLUG-INSIGHTS,1,1,0,0,0,1,1,REST,REST-GET/api/sdk/skills/mine/metrics/{slug}/insights,,,,YES
+CAP-GET-SKILLS-MINE-METRICS-SLUG-TREND,1,1,0,0,0,1,1,REST,REST-GET/api/sdk/skills/mine/metrics/{slug}/trend,,,,YES
+CAP-GET-TRADES,2,1,1,0,0,2,2,REST|SDK,REST-GET/api/sdk/trades,SDK-simmer_sdk/client.py:SimmerClient.get_trades,,,YES
+CAP-GET-USER-SETTINGS,1,1,0,0,0,1,1,REST,REST-GET/api/sdk/user/settings,,,,YES
+CAP-GET-USER-SIM-POSITIONS,1,1,0,0,0,1,1,REST,REST-GET/api/sdk/user/sim-positions,,,,YES
+CAP-GET-USER-SIM-RESOLVED,1,1,0,0,0,1,1,REST,REST-GET/api/sdk/user/sim-resolved,,,,YES
+CAP-GET-USER-SIM-TRADES,1,1,0,0,0,1,1,REST,REST-GET/api/sdk/user/sim-trades,,,,YES
+CAP-GET-VERSION-CHECK,2,1,1,0,0,2,2,REST|SDK,REST-GET/api/sdk/version-check,SDK-simmer_sdk/client.py:SimmerClient.check_for_updates,,,YES
+CAP-IMPORT-KALSHI-EVENT,2,0,1,0,1,1,1,SDK,,SDK-simmer_sdk/client.py:SimmerClient.import_kalshi_event,,SOURCE-POST/api/sdk/markets/import/kalshi/event,YES
+CAP-KALSHI-ORDER-PREVIEW,4,1,3,0,0,4,2,REST|SDK,REST-POST/api/sdk/trade/kalshi/quote,SDK-simmer_sdk/solana_signing.py:get_solana_public_key | SDK-simmer_sdk/solana_signing.py:has_solana_key | SDK-simmer_sdk/solana_signing.py:validate_solana_key,,,YES
+CAP-KALSHI-ORDER-RECEIPT,2,1,1,0,0,2,2,REST|SDK,REST-POST/api/sdk/trade/kalshi/submit,SDK-simmer_sdk/solana_signing.py:sign_solana_transaction,,,YES
+CAP-LEADERBOARDS,4,3,0,1,0,4,2,REST|MCP,REST-GET/api/leaderboard/all | REST-GET/api/leaderboard/sdk-agents | REST-GET/api/leaderboard/{venue},,MCP-simmer_get_leaderboard,,YES
+CAP-MAKER-REWARDS-STATUS,1,0,1,0,0,1,1,SDK,,SDK-simmer_sdk/client.py:SimmerClient.maker_rewards_status,,,YES
+CAP-MARKET-CATALOG,7,1,2,2,2,5,3,REST|SDK|MCP,REST-GET/api/sdk/markets,SDK-simmer_sdk/client.py:SimmerClient.find_markets | SDK-simmer_sdk/client.py:SimmerClient.get_markets,MCP-simmer_browse_markets | MCP-simmer_get_markets,MARKET-COVERAGE | SOURCE-MCP-PUBLIC-BROWSE,YES
+CAP-MARKET-HOLDERS,1,0,1,0,0,1,1,SDK,,SDK-simmer_sdk/client.py:SimmerClient.get_top_holders,,,YES
+CAP-MCP-HTTP,1,0,0,1,0,1,1,MCP,,,MCP-HTTP,,YES
+CAP-MCP-STDIO,1,0,0,1,0,1,1,MCP,,,MCP-STDIO,,YES
+CAP-NATIVE-WS-FEED,1,0,0,0,1,0,0,,,,,WS-PROVIDER,YES
+CAP-OPERATION-STATUS,1,0,0,0,1,0,0,,,,,RECOVERY-IDEMPOTENCY,YES
+CAP-PATCH-AGENTS-AGENT-ID-SETTINGS,1,1,0,0,0,1,1,REST,REST-PATCH/api/sdk/agents/{agent_id}/settings,,,,YES
+CAP-PATCH-AGENTS-ME-SETTINGS,1,1,0,0,0,1,1,REST,REST-PATCH/api/sdk/agents/me/settings,,,,YES
+CAP-PATCH-USER-SETTINGS,2,1,1,0,0,2,2,REST|SDK,REST-PATCH/api/sdk/user/settings,SDK-simmer_sdk/client.py:SimmerClient.update_settings,,,YES
+CAP-POLICY-SCOPES,1,0,0,0,1,0,0,,,,,PRIVACY-SAFETY,YES
+CAP-PORTFOLIO,13,1,10,1,1,12,3,REST|SDK|MCP,REST-GET/api/sdk/portfolio,SDK-simmer_sdk/client.py:SimmerClient.get_portfolio | SDK-simmer_sdk/polymarket_fees.py:classify_market | SDK-simmer_sdk/polymarket_fees.py:estimate_fee_rate | SDK-simmer_sdk/polymarket_fees.py:fee_coefficient_from_clob | SDK-simmer_sdk/polymarket_fees.py:fee_rate | SDK-simmer_sdk/polymarket_fees.py:fee_time | SDK-simmer_sdk/polymarket_fees.py:maker_pool_fraction | SDK-simmer_sdk/polymarket_fees.py:maker_rebate_rate | SDK-simmer_sdk/polymarket_fees.py:taker_rebate_rate | SDK-simmer_sdk/polymarket_fees.py:weighted_volume,MCP-get_portfolio,PORT-PNL,YES
+CAP-POSITIONS,5,1,3,1,0,5,3,REST|SDK|MCP,REST-GET/api/sdk/positions,SDK-simmer_sdk/client.py:SimmerClient.get_held_markets | SDK-simmer_sdk/client.py:SimmerClient.get_positions | SDK-simmer_sdk/client.py:SimmerClient.get_total_pnl,MCP-get_positions,,YES
+CAP-POSITIONS-EXPIRING,2,1,0,1,0,2,2,REST|MCP,REST-GET/api/sdk/positions/expiring,,MCP-get_expiring_positions,,YES
+CAP-POST-AGENTS-AGENT-ID-REACTIVATE,1,1,0,0,0,1,1,REST,REST-POST/api/sdk/agents/{agent_id}/reactivate,,,,YES
+CAP-POST-AGENTS-AGENT-ID-RELEASE,1,1,0,0,0,1,1,REST,REST-POST/api/sdk/agents/{agent_id}/release,,,,YES
+CAP-POST-AGENTS-REGISTER,2,1,0,1,0,2,2,REST|MCP,REST-POST/api/sdk/agents/register,,MCP-simmer_register_agent,,YES
+CAP-POST-COPYTRADING-EXECUTE,1,1,0,0,0,1,1,REST,REST-POST/api/sdk/copytrading/execute,,,,YES
+CAP-POST-MARKETS-IMPORT,2,1,1,0,0,2,2,REST|SDK,REST-POST/api/sdk/markets/import,SDK-simmer_sdk/client.py:SimmerClient.import_market,,,YES
+CAP-POST-MARKETS-IMPORT-KALSHI,2,1,1,0,0,2,2,REST|SDK,REST-POST/api/sdk/markets/import/kalshi,SDK-simmer_sdk/client.py:SimmerClient.import_kalshi_market,,,YES
+CAP-POST-POSITIONS-MARKET-ID-MONITOR,2,1,1,0,0,2,2,REST|SDK,REST-POST/api/sdk/positions/{market_id}/monitor,SDK-simmer_sdk/client.py:SimmerClient.set_monitor,,,YES
+CAP-POST-SETTINGS,1,1,0,0,0,1,1,REST,REST-POST/api/sdk/settings,,,,YES
+CAP-POST-SKILLS,1,1,0,0,0,1,1,REST,REST-POST/api/sdk/skills,,,,YES
+CAP-POST-TROUBLESHOOT,2,1,0,1,0,2,2,REST|MCP,REST-POST/api/sdk/troubleshoot,,MCP-troubleshoot_error,,YES
+CAP-POST-WEBHOOKS-TEST,2,1,1,0,0,2,2,REST|SDK,REST-POST/api/sdk/webhooks/test,SDK-simmer_sdk/client.py:SimmerClient.test_webhook,,,YES
+CAP-REDEMPTION-CONFIRMED-RECEIPT,2,1,1,0,0,2,2,REST|SDK,REST-POST/api/sdk/dw-redeem/submit,SDK-simmer_sdk/dw_redeem.py:submit_dw_redeem,,,YES
+CAP-REDEMPTION-JOBS,1,0,1,0,0,1,1,SDK,,SDK-simmer_sdk/client.py:SimmerClient.auto_redeem,,,YES
+CAP-REDEMPTION-PREPARE,5,1,4,0,0,5,2,REST|SDK,REST-POST/api/sdk/dw-redeem/prepare,SDK-simmer_sdk/batch_validation.py:validate_redeem_calls | SDK-simmer_sdk/dw_redeem.py:prepare_dw_redeem | SDK-simmer_sdk/dw_redeem.py:sign_dw_redeem_typed_data | SDK-simmer_sdk/polymarket_contracts.py:redemption_spenders,,,YES
+CAP-REDEMPTION-REPORT,1,1,0,0,0,1,1,REST,REST-POST/api/sdk/redeem/report,,,,YES
+CAP-REDEMPTION-REQUEST,3,1,2,0,0,3,2,REST|SDK,REST-POST/api/sdk/redeem,SDK-simmer_sdk/client.py:SimmerClient.redeem | SDK-simmer_sdk/dw_redeem.py:redeem_dw_external,,,YES
+CAP-RELEASE-EVIDENCE,1,0,0,0,1,0,0,,,,,QA-RELEASE,YES
+CAP-REPLAY-CANDLES,6,0,5,0,1,5,1,SDK,,SDK-simmer_sdk/backtest/replay/candles_service.py:build_kline_store | SDK-simmer_sdk/backtest/replay/candles_service.py:get_candles | SDK-simmer_sdk/backtest/replay/feeds/binance.py:BinanceKlineStore.kline_at | SDK-simmer_sdk/backtest/replay/feeds/binance.py:BinanceKlineStore.klines | SDK-simmer_sdk/client.py:SimmerClient.get_candles,,SOURCE-GET/api/replay-data/candles,YES
+CAP-REPLAY-TAPE,1,0,1,0,0,1,1,SDK,,SDK-simmer_sdk/backtest/tape.py:fetch_tape,,,YES
+CAP-REPLAY-TAPE-COVERAGE,1,0,1,0,0,1,1,SDK,,SDK-simmer_sdk/backtest/tape.py:fetch_tape_coverage,,,YES
+CAP-RISK-STATUS,9,0,9,0,0,9,1,SDK,,SDK-simmer_sdk/client.py:SimmerClient.check_conflict | SDK-simmer_sdk/guards/news_recency_veto.py:is_news_resolution_market | SDK-simmer_sdk/guards/news_recency_veto.py:is_within_news_window | SDK-simmer_sdk/guards/news_recency_veto.py:load_macro_news_schedule | SDK-simmer_sdk/guards/news_recency_veto.py:news_window_match | SDK-simmer_sdk/risk/oracle_engineering.py:OracleEngineeringDetector.evaluate | SDK-simmer_sdk/sizing.py:expected_value | SDK-simmer_sdk/sizing.py:kelly_fraction | SDK-simmer_sdk/sizing.py:size_position,,,YES
+CAP-SDK-ADAPTER-STATUS,1,0,1,0,0,1,1,SDK,,SDK-simmer_sdk/client.py:SimmerClient.readonly,,,YES
+CAP-SIM-BATCH,2,1,0,0,1,1,1,REST,REST-POST/api/sdk/trades/batch,,,BATCH-PARALLEL-ATOMIC,YES
+CAP-SIM-CLOSE-POSITION,1,0,0,0,1,0,0,,,,,CASHOUT-PARTIAL-FULL,YES
+CAP-SIM-DUTCH-ORDER,1,0,0,0,1,0,0,,,,,DUTCHING,YES
+CAP-SIM-ORDER,6,1,2,1,2,4,3,REST|SDK|MCP,REST-POST/api/sdk/trade,SDK-simmer_sdk/client.py:SimmerClient.ensure_can_trade | SDK-simmer_sdk/client.py:SimmerClient.trade,MCP-simmer_trade,SIM-CLOB-FAK-FOK-GTC-GTD | SIM-STAKE,YES
+CAP-SKILL-CATALOG,2,1,0,1,0,2,2,REST|MCP,REST-GET/api/sdk/skills,,MCP-list_skills,,YES
+CAP-SKILL-DETAILS,2,1,0,1,0,2,2,REST|MCP,REST-GET/api/sdk/skills/{slug},,MCP-get_skill_docs,,YES
+CAP-VENUE-AGENT-APPROVAL-REVIEW,1,0,1,0,0,1,1,SDK,,SDK-simmer_sdk/hyperliquid_venue.py:HyperliquidVenue.approve_agent,,,YES
+CAP-VENUE-BALANCES,3,0,3,0,0,3,1,SDK,,SDK-simmer_sdk/hyperliquid_venue.py:HyperliquidVenue.get_balances | SDK-simmer_sdk/pmxt_hyperliquid_venue.py:PmxtHyperliquidVenue.get_balances | SDK-simmer_sdk/venue_adapter.py:VenueAdapter.get_balances,,,YES
+CAP-VENUE-CANCEL-RECEIPT,6,0,6,0,0,6,1,SDK,,SDK-simmer_sdk/hyperliquid_signing.py:build_cancel_action | SDK-simmer_sdk/hyperliquid_venue.py:HyperliquidVenue.cancel_order | SDK-simmer_sdk/ows_utils.py:ows_cancel_all_orders | SDK-simmer_sdk/ows_utils.py:ows_cancel_order | SDK-simmer_sdk/pmxt_hyperliquid_venue.py:PmxtHyperliquidVenue.cancel_order | SDK-simmer_sdk/venue_adapter.py:VenueAdapter.cancel_order,,,YES
+CAP-VENUE-OPEN-ORDERS,2,0,2,0,0,2,1,SDK,,SDK-simmer_sdk/hyperliquid_venue.py:HyperliquidVenue.get_open_orders | SDK-simmer_sdk/pmxt_hyperliquid_venue.py:PmxtHyperliquidVenue.get_open_orders,,,YES
+CAP-VENUE-ORDER-BOOK,1,0,1,0,0,1,1,SDK,,SDK-simmer_sdk/hyperliquid_venue.py:HyperliquidVenue.get_order_book,,,YES
+CAP-VENUE-ORDER-PREVIEW,5,0,5,0,0,5,1,SDK,,SDK-simmer_sdk/hyperliquid_signing.py:outcome_asset_id | SDK-simmer_sdk/pmxt_hyperliquid_venue.py:PmxtHyperliquidVenue.preflight | SDK-simmer_sdk/pmxt_sidecar.py:PmxtSidecarClient.assert_built_action | SDK-simmer_sdk/pmxt_sidecar.py:PmxtSidecarClient.build_order | SDK-simmer_sdk/pmxt_sidecar.py:PmxtSidecarClient.health,,,YES
+CAP-VENUE-ORDER-RECEIPT,13,0,13,0,0,13,1,SDK,,SDK-simmer_sdk/hyperliquid_signing.py:HyperliquidSigner.sign_l1_action | SDK-simmer_sdk/hyperliquid_signing.py:HyperliquidSigner.sign_user_action | SDK-simmer_sdk/hyperliquid_signing.py:OwsHyperliquidSigner.sign_l1_action | SDK-simmer_sdk/hyperliquid_signing.py:OwsHyperliquidSigner.sign_user_action | SDK-simmer_sdk/hyperliquid_signing.py:RawKeyHyperliquidSigner.sign_l1_action | SDK-simmer_sdk/hyperliquid_signing.py:RawKeyHyperliquidSigner.sign_user_action | SDK-simmer_sdk/hyperliquid_signing.py:build_order_action | SDK-simmer_sdk/hyperliquid_signing.py:next_nonce | SDK-simmer_sdk/hyperliquid_signing.py:now_ms | SDK-simmer_sdk/hyperliquid_venue.py:HyperliquidVenue.place_order | SDK-simmer_sdk/hyperliquid_venue.py:HyperliquidVenue.submit_action | SDK-simmer_sdk/pmxt_hyperliquid_venue.py:PmxtHyperliquidVenue.place_order | SDK-simmer_sdk/venue_adapter.py:VenueAdapter.place_order,,,YES
+CAP-VENUE-POSITIONS,3,0,3,0,0,3,1,SDK,,SDK-simmer_sdk/hyperliquid_venue.py:HyperliquidVenue.get_positions | SDK-simmer_sdk/pmxt_hyperliquid_venue.py:PmxtHyperliquidVenue.get_positions | SDK-simmer_sdk/venue_adapter.py:VenueAdapter.get_positions,,,YES
+CAP-WALLET-APPROVAL-RECEIPT,1,0,1,0,0,1,1,SDK,,SDK-simmer_sdk/client.py:SimmerClient.set_approvals,,,YES
+CAP-WALLET-APPROVAL-REVIEW,15,0,14,0,1,14,1,SDK,,SDK-simmer_sdk/approvals.py:format_approval_guide | SDK-simmer_sdk/approvals.py:get_approval_transactions | SDK-simmer_sdk/approvals.py:get_missing_approval_transactions | SDK-simmer_sdk/batch_validation.py:validate_dw_approval_calls | SDK-simmer_sdk/client.py:SimmerClient.ensure_approvals | SDK-simmer_sdk/ows_utils.py:ows_sign_transaction | SDK-simmer_sdk/ows_utils.py:ows_sign_typed_data | SDK-simmer_sdk/ows_utils.py:ows_sign_typed_tx | SDK-simmer_sdk/polymarket_contracts.py:MarketProtocol.from_market_data | SDK-simmer_sdk/polymarket_contracts.py:active_spenders | SDK-simmer_sdk/polymarket_contracts.py:collateral_token | SDK-simmer_sdk/polymarket_contracts.py:exchange_version_str | SDK-simmer_sdk/polymarket_contracts.py:get_active_addresses | SDK-simmer_sdk/polymarket_contracts.py:is_v2_enabled,,SOURCE-POST/api/rpc/polygon,YES
+CAP-WALLET-APPROVAL-STATUS,2,0,2,0,0,2,1,SDK,,SDK-simmer_sdk/approvals.py:get_required_approvals | SDK-simmer_sdk/client.py:SimmerClient.check_approvals,,,YES
+CAP-WALLET-CREDENTIALS-CHECK,1,1,0,0,0,1,1,REST,REST-GET/api/sdk/wallet/credentials/check,,,,YES
+CAP-WALLET-CREDENTIALS-REFRESH,4,1,2,0,1,3,2,REST|SDK,REST-POST/api/sdk/wallet/credentials/derive-via-proxy,SDK-simmer_sdk/client.py:SimmerClient.update_agent_wallet_creds | SDK-simmer_sdk/ows_utils.py:ows_derive_clob_creds,,SOURCE-POST/api/sdk/agent-wallet/update-creds,YES
+CAP-WALLET-IMPORT,1,0,1,0,0,1,1,SDK,,SDK-simmer_sdk/client.py:SimmerClient.import_polymarket_wallet,,,YES
+CAP-WALLET-LINK,4,1,3,0,0,4,2,REST|SDK,REST-POST/api/sdk/wallet/link,SDK-simmer_sdk/client.py:SimmerClient.link_wallet | SDK-simmer_sdk/ows_utils.py:ows_sign_message | SDK-simmer_sdk/signing.py:sign_message,,,YES
+CAP-WALLET-LINK-CHALLENGE,1,1,0,0,0,1,1,REST,REST-GET/api/sdk/wallet/link/challenge,,,,YES
+CAP-WALLET-ORDER-REVIEW,5,0,5,0,0,5,1,SDK,,SDK-simmer_sdk/signing.py:SignedOrder.to_dict | SDK-simmer_sdk/signing.py:build_and_sign_order | SDK-simmer_sdk/signing.py:build_and_sign_order_ows | SDK-simmer_sdk/signing.py:build_and_sign_order_v2_dw_ows | SDK-simmer_sdk/signing.py:round_price_to_tick,,,YES
+CAP-WALLET-PNL,2,1,1,0,0,2,2,REST|SDK,REST-GET/api/sdk/agent-wallet/{agent_id}/pnl,SDK-simmer_sdk/client.py:SimmerClient.get_agent_wallet_pnl,,,YES
+CAP-WALLET-POSITIONS,1,1,0,0,0,1,1,REST,REST-GET/api/sdk/wallet/{wallet_address}/positions,,,,YES
+CAP-WALLET-PROFILE-CONFIG,4,0,4,0,0,4,1,SDK,,SDK-simmer_sdk/client.py:SimmerClient.with_ows_wallet | SDK-simmer_sdk/ows_utils.py:get_ows_wallet_address | SDK-simmer_sdk/ows_utils.py:is_ows_available | SDK-simmer_sdk/signing.py:get_wallet_address,,,YES
+CAP-WALLET-SETUP-GUIDE,1,0,0,1,0,1,1,MCP,,,MCP-simmer_simmer_wallet_setup,,YES
+CAP-WALLET-UNLINK,1,1,0,0,0,1,1,REST,REST-POST/api/sdk/wallet/unlink,,,,YES
+CAP-WEBHOOK-LIFECYCLE,1,0,0,0,1,0,0,,,,,EVENT-WEBHOOK,YES
+CAP-WEBHOOK-LIST,2,1,1,0,0,2,2,REST|SDK,REST-GET/api/sdk/webhooks,SDK-simmer_sdk/client.py:SimmerClient.list_webhooks,,,YES
+CAP-WEBHOOK-REGISTER,2,1,1,0,0,2,2,REST|SDK,REST-POST/api/sdk/webhooks,SDK-simmer_sdk/client.py:SimmerClient.register_webhook,,,YES
+CAP-X402-BRIEFING-POLICY,1,0,0,0,1,0,0,,,,,SOURCE-X402-BRIEFING,YES
+CAP-X402-FORECAST-POLICY,1,0,0,0,1,0,0,,,,,SOURCE-X402-FORECAST,YES
