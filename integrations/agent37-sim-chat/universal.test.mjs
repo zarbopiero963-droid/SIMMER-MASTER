@@ -431,7 +431,9 @@ test('account pause requires exact expected state; an authorized helper receives
  assert.equal(preview.execution_authorized,false);
  assert.equal(preview.before,true);assert.equal(preview.after,true);assert.equal(preview.requested,false);
  let attempts=0;
- const refused=await accountPause(args,paused,async target=>{attempts++;assert.equal(target,false);return 400;});
+ const deniedByDefault=await accountPause(args,paused,async()=>{attempts++;return 204;});
+ assert.equal(deniedByDefault.outcome,'OPERATOR_APPROVAL_REQUIRED');assert.equal(deniedByDefault.patch_attempted,false);assert.equal(deniedByDefault.execution_authorized,false);assert.equal(attempts,0);
+ const refused=await accountPause(args,paused,async target=>{attempts++;assert.equal(target,false);return 400;},false,true);
  assert.equal(attempts,1);assert.equal(refused.outcome,'PROVIDER_REJECTED');
  assert.equal(refused.provider_http_status,400);
  assert.equal((await accountPause({trading_paused:true,expected_trading_paused:false},paused,never)).outcome,'STALE_EXPECTATION');
@@ -475,10 +477,10 @@ test('public account preview dispatch performs exactly one GET and never attempt
 test('account pause executes a single fixture mutation and requires independent readback',async()=>{
  const {accountPause}=await import('./account-pause.mjs');
  let reads=0,sends=0;
- const r=await accountPause({trading_paused:true,expected_trading_paused:false},async()=>({trading_paused:++reads>1}),async()=>{++sends;return 200;});
+ const r=await accountPause({trading_paused:true,expected_trading_paused:false},async()=>({trading_paused:++reads>1}),async()=>{++sends;return 200;},false,true);
  assert.equal(r.outcome,'PAUSED_CONFIRMED');assert.equal(r.after,true);assert.equal(r.patch_attempted,true);assert.equal(sends,1);assert.equal(reads,2);
  reads=0;
- const s=await accountPause({trading_paused:true,expected_trading_paused:false},async()=>{++reads;return {trading_paused:false};},async()=>{throw Error('timeout');});
+ const s=await accountPause({trading_paused:true,expected_trading_paused:false},async()=>{++reads;return {trading_paused:false};},async()=>{throw Error('timeout');},false,true);
  assert.equal(s.outcome,'WRITE_UNCERTAIN');assert.equal(s.after,null);assert.equal(reads,1);
 });
 
