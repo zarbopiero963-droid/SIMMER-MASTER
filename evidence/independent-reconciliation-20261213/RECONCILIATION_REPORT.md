@@ -59,7 +59,7 @@ Tre gruppi presentano eterogeneità ad alta confidenza:
 - `CAP-PORTFOLIO`: 13 righe = 2 NATIVA + 10 NATIVA_SDK + 1 COMPOSITA. Le 10 SDK includono `get_portfolio` e 9 helper `polymarket_fees.py`: questi helper non sono nove endpoint portfolio.
 - `CAP-AGENT-STATUS`: 6 righe mescolano GET agente, `get_settings`, `from_env`, `preflight`, versione SDK e tool MCP. Identità agente, impostazioni utente, supporto client e workflow preflight devono essere separati.
 
-Le 23 collisioni REST includono 18 riferimenti associati anche al replay server locale. Escludendo il catch-all di `CAP-BACKTEST-REPORT`, restano 9 route condivise tra gruppi; 8 SDK symbol restano condivisi. Esempi: `GET /markets/{market_id}` associato anche a cancel-market-orders (probabile crosswalk errato); `GET /user/settings` associato ad Agent Status; `GET /briefing` associato a preflight e wallet import; `prepare_real_trade` associato al trade; `link_wallet` associato a challenge e link. Sono candidati da risolvere, non duplicati da sommare.
+Le 23 collisioni REST includono 18 riferimenti associati anche al replay server locale. Escludendo il catch-all di `CAP-BACKTEST-REPORT`, restano 9 route condivise tra gruppi; 7 altri helper SDK restano condivisi dopo aver escluso il catch-all `create_app` (8 collisioni SDK totali, di cui una è quel server replay locale). Esempi: `GET /markets/{market_id}` associato anche a cancel-market-orders (probabile crosswalk errato); `GET /user/settings` associato ad Agent Status; `GET /briefing` associato a preflight e wallet import; `prepare_real_trade` associato al trade; `link_wallet` associato a challenge e link. Sono candidati da risolvere, non duplicati da sommare.
 
 File findings: `SEMANTIC_GROUP_FINDINGS.csv`. Il denominatore resta NON DETERMINABILE: questo audit dimostra che la matrice corrente necessita di correzioni semantiche prima di essere usata per il totale.
 
@@ -71,3 +71,8 @@ Ho verificato i metadati GitHub delle PR roadmap: **R01–R34 (#55–#87, #90–
 PR #92 ha base `master` e non è parte della catena di promozione main. PR #93 e #94 sono state merge-ate in `develop/simmer-v31`; le loro modifiche sono state poi promosse da #95. PR #96 resta aperta, base `main`, non merged.
 
 È stato creato `PR_INTEGRATION_CHAIN.csv` con i 34 pacchetti R01–R34, i merge commit su develop e il collegamento alla promozione #95. La matrice RE ora associa ciascuna lacuna alla PR storica primaria pertinente quando la corrispondenza è supportata; RE-008 resta senza PR storica primaria dimostrata e deve essere tracciata sul codice prima di assegnare un numero. Le PR storiche sono deliverable già integrati, non PR residue automaticamente.
+
+
+## RE-008: codice locale presente, esecuzione provider non dimostrata
+
+Ho letto `src/simmer_master/strategy_jobs.py` su main: blob SHA `29ca4c3409b841fe905d2e8139c83c43088adb4e`. La classe `StrategyJobs` è un ledger/scheduler locale; la docstring dichiara esplicitamente che non esegue ordini. `schedule()` accetta `venue="sim"` ma crea un intento e una riserva locale; `record_fixture_settlement()` dichiara che la ricevuta è una fixture, non una ricevuta reale né un refresh del saldo. Quindi RE-008 non è "codice assente": software locale presente, operatività automatica provider SIM NOT_RUN. Master card primaria PR-15 (Reactor); non ho identificato con certezza una PR GitHub storica primaria per il file, quindi non ne invento una.
