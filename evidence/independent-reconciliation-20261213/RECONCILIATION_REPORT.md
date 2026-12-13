@@ -99,3 +99,8 @@ Ho confrontato i registri preesistenti. Non vanno fusi in un unico conteggio sen
 - `MASTER_TEST_COVERAGE.csv` contiene 21 righe di suite, tutte sulla baseline 5f618; sono giudizi di copertura, non conteggi di esecuzioni o certificazioni provider.
 
 La tabella completa è in `REGISTRY_SNAPSHOT_RECONCILIATION.csv`. Questo spiega perché i registri legacy riportano numeri diversi: sono fotografie e perimetri diversi, non un singolo stato corrente. Il valore operativo attuale dei sette indicatori rimane da ricalcolare sullo stesso SHA e sulla stessa matrice semantica.
+
+
+## Convergenza dei gap storici F01–F09 con RE-001…RE-021
+
+Ho aggiunto `F_GAP_TO_RE_CONVERGENCE.csv`: nove famiglie F01–F09 sono collegate alle RE pertinenti, alle card storiche e allo stato ereditato. Il collegamento è marcato `PROPOSED_RELATED_GAPS_NOT_FINAL_DEDUP`: una famiglia F può includere più RE e una RE può contribuire a più famiglie. Non sommare 9 + 21 e non convertirle in 30 PR. La matrice serve a deduplicare il lavoro prima di progettare nuove PR; la relazione finale richiede verifica dei criteri e delle prove sullo SHA corrente.
