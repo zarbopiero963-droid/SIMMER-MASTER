@@ -257,3 +257,27 @@ La baseline `reconciliation-0010` documenta 258/258 metodi di test riesaminati s
 Per `CAP-BACKTEST-REPORT`, 58/59 SDK symbols sono presenti nelle quattro `SDK_FAMILIES_0*.tsv` (35+8+10+5); il 59° `SimmerClient.get_paper_summary` è in `client-review.txt`. Il tool MCP `backtest_experiment` è un report locale offline, provato da PR14, non un backtest provider. L'analisi [CAP_BACKTEST_SPLIT_ANALYSIS.md](CAP_BACKTEST_SPLIT_ANALYSIS.md), blob `2a7db08c9fa4c00b097799c4e187b4dc00c3f35d`, propone otto figli e un alias escluso; stato SPLIT_CANDIDATE, REVIEW_REQUIRED. Nessuna promozione di PASS.
 
 La matrice corrente è `CAPABILITY_RECONCILIATION.csv`, blob `617c9cad609e2eda68f3501afe2f01b8ecc1078e`; il conteggio meccanico è corretto, ma la revisione semantica dei gruppi e la riconciliazione delle 21 RE restano aperte.
+
+
+### Limite della vista operativa 0010 e stato dei sette indicatori
+
+La vista master preesistente 0010 (`master_operational_summary.json`, blob `108b9242d0ce525c6ab096c76b4aff9cbce43ac5`; README blob `bf07d37bed45c3e7355f21b8127371469da2fbc1`) è una traccia di evidenze, non una certificazione finale:
+- 505 chiavi: 367 inventory, 137 canonical MCP, 1 operational supplement.
+- 91 collegamenti con prove software esplicite parziali; 207 con un riferimento candidato da verificare a livello di asserzione; 207 unresolved.
+- 0 prove autentiche registrate; `authentic_certification=NOT_RUN`.
+- I 207 unresolved non sono automaticamente missing; i 91 collegamenti parziali non sono 91 feature globali; 0 authentic PASS non equivale a zero codice implementato.
+- I 137 gruppi di `CAPABILITY_RECONCILIATION.csv` non vanno identificati automaticamente con i 137 canonical MCP keys senza crosswalk puntuale.
+
+Stato onesto dei sette indicatori richiesti:
+
+| Indicatore | Stato attuale |
+|---|---|
+| Gruppi unici | 137 provvisori; appartenenza ID riconciliata, semantica non chiusa |
+| Implementate | NON DETERMINABILE a livello globale; 5 stati IMPLEMENTED solo nel sottoinsieme dei 33 gruppi RE esaminati, uno locale |
+| Parziali | 14 nel sottoinsieme RE esaminato; 91 collegamenti software parziali nella vista 0010 sono un'altra unità di conteggio |
+| Mancanti | NON DETERMINABILE; unresolved non equivale a missing |
+| Limitate dal provider | NON DETERMINABILE; entitlement wallet/provider `NOT_ATTESTED` |
+| Percentuale | NON DETERMINABILE; denominatore semantico e classificazione finale non stabilizzati |
+| PR residue | NON DETERMINABILE; il master view e lo SDK test overlay dichiarano `remaining_pr_count=null` |
+
+Non convertire queste unità eterogenee in una percentuale unica. Prima serve il crosswalk 137 gruppi ↔ 137 canonical MCP ↔ 367 inventory ↔ 26 schede ↔ 21 RE, con una sola unità e una sola regola per indicatore.
