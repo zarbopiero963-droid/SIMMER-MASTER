@@ -13,6 +13,7 @@ import httpx
 
 from simmer_master.execution.sdk_sim_probe import invoke_pinned_sim_sdk
 from simmer_master.execution.sim_order import AmbiguousOrder, Order
+from simmer_master.portfolio import PortfolioReads
 from simmer_master.rest_reads import HttpResponse, ProviderError, SimmerRestReads
 from simmer_master.storage.journal import Journal
 
@@ -144,7 +145,12 @@ class SdkProbeTests(unittest.TestCase):
                 self.positions = payload
                 self.invoke(sell)
         self.assertEqual(self.http_calls, [])
-        self.positions = {"agent_id": "fixture-owner", "positions": [row]}
+        self.positions = {"agent_id": "fixture-owner",
+                          "positions": [row | {"resolves_at": "2028-07-01T14:00:00"}]}
+        # A quantity check may ignore expiry, but no expiry consumer may
+        # promote the same naive timestamp to a known time.
+        with self.assertRaises(ProviderError):
+            PortfolioReads._decode_positions("fixture-owner", json.loads(json.dumps(self.positions), parse_float=Decimal))
         self.invoke(sell)
         self.assertEqual(len(self.http_calls), 1)
         self.assertEqual(json.loads(self.http_calls[0].content, parse_float=Decimal)["shares"], Decimal("1.38891"))

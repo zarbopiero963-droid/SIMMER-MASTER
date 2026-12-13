@@ -55,7 +55,10 @@ def invoke_pinned_sim_sdk(*, order, approved, journal, agent, api_key):
         deny("SCOPE_DENIED")
     # Simmer may attest the owner in the authenticated response envelope,
     # rather than repeat it on each row. Explicit row conflicts still fail.
-    positions = PortfolioReads._decode_positions(agent, data, require_owner=data.get("agent_id") != agent)
+    # Only authorize from quantity and owner, not expiry analytics. In
+    # particular, do not reinterpret a provider timestamp without an offset.
+    positions = PortfolioReads._decode_positions(agent, data, require_owner=data.get("agent_id") != agent,
+                                                  include_resolves_at=False)
     held = {s: Decimal(q) for m, s, q, _ in positions if m == order.market}
     qty_held = held.get(order.side, Decimal(0))
     if (order.action == "buy" and held or order.action == "sell" and qty > qty_held):

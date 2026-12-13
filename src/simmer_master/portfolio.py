@@ -163,7 +163,7 @@ class PortfolioReads:
         return self._decode_positions(pin, raw, require_owner=require_owner)
 
     @staticmethod
-    def _decode_positions(pin, raw, *, require_owner=False, include_zero=False):
+    def _decode_positions(pin, raw, *, require_owner=False, include_zero=False, include_resolves_at=True):
         entries = raw.get("positions")
         if type(entries) is not list or len(entries)>1000:
             reject("BLOCKED_PROVIDER_CONTRACT")
@@ -183,7 +183,7 @@ class PortfolioReads:
                 if key in used:
                     reject("BLOCKED_PROVIDER_CONTRACT")
                 used.add(key)
-                asof = row.get("resolves_at")
+                asof = row.get("resolves_at") if include_resolves_at else None
                 output.append((market,side,shares,timestamp(asof) if asof is not None else None))
         return output
 
