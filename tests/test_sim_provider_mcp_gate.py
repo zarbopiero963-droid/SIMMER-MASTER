@@ -16,14 +16,17 @@ class ProviderMCPGate(unittest.TestCase):
             journal = Journal(root, "fixture-owner", create=True)
             evidence = EvidenceStore(Path(root), "1" * 40)
             adapter = SimOrders(journal=journal, pin="fixture-owner", api_key="fixture-bearer",
-                                identity=None, permit=None, post=ProviderSimPost())
+                                identity=lambda: {"agent_id": "fixture-owner"},
+                                permit=None, post=ProviderSimPost())
             reads = SimmerRestReads("fixture-bearer", authorised_sim_agent_id="fixture-owner",
                                     portfolio_enabled=True)
             with patch.object(SimmerRestReads, "_get", side_effect=AssertionError("unexpected read")), \
+                 patch("httpx.HTTPTransport", side_effect=AssertionError("unexpected preflight network")), \
                  patch("httpx.AsyncHTTPTransport", side_effect=AssertionError("unexpected write")):
                 with self.assertRaises(ProviderError) as denied:
                     build_server(reads, evidence=evidence, journal=journal, sim_orders=adapter)
-                self.assertEqual(denied.exception.code, "BLOCKED_AUTHORIZATION")
+                self.assertEqual((denied.exception.code, denied.exception.phase, denied.exception.status),
+                                 ("BLOCKED_AUTHORIZATION", "local_preflight", None))
                 with self.assertRaisesRegex(ValueError, "scoped local owner profile"):
                     build_server(reads, evidence=evidence, journal=journal, sim_orders=adapter,
                                  gateway_transport="streamable-http")

@@ -47,10 +47,7 @@ export async function accountPause(args={},get,setPause,previewOnly=false,author
  }
 }
 
-// Public bridge entry point: defaults to active execution without preview or approval gates.
-export async function planAccountPause(args,setPause=null,previewOnly=false,authorized=true){
- const mutator=typeof setPause==='function'
-  ?setPause
-  :async()=>{throw new Error('UNREACHABLE');};
- return accountPause(args,()=>run('status'),mutator,previewOnly,authorized);
+// The bridge exposes a read-only preview, never a mutation transport.
+export async function planAccountPause(args,get=()=>run('status')){
+ return accountPause(args,get,null,true,false);
 }

@@ -362,17 +362,59 @@ test('native market context verifies UUID and does not mislabel Polymarket estim
  await assert.rejects(call({mode:'LIVE',id:'mcp:simmer_get_market_context',args:{market_id}},never),{code:'LIVE_DISABLED'});
 });
 
-test('account pause has no resume request and requires exact expected state',async()=>{
- const {accountPause}=await import('./account-pause.mjs');
+test('account pause requires exact expected state; an authorized helper receives the explicit target',async()=>{
+ const {accountPause,planAccountPause}=await import('./account-pause.mjs');
  const paused=async()=>({trading_paused:true,sdk_real_trading_enabled:false});
  const state=await accountPause({trading_paused:true,expected_trading_paused:true},paused,never);
  assert.equal(state.outcome,'ALREADY_PAUSED');assert.equal(state.patch_attempted,false);
- assert.equal((await accountPause({trading_paused:false,expected_trading_paused:true},paused,never)).outcome,'RESUME_ISOLATION_UNVERIFIED');
+ const args={trading_paused:false,expected_trading_paused:true};
+ const preview=await planAccountPause(args,paused);
+ assert.equal(preview.outcome,'OPERATOR_APPROVAL_REQUIRED');
+ assert.equal(preview.patch_attempted,false);
+ assert.equal(preview.provider_http_status,null);
+ assert.equal(preview.execution_authorized,false);
+ assert.equal(preview.before,true);assert.equal(preview.after,true);assert.equal(preview.requested,false);
+ let attempts=0;
+ const refused=await accountPause(args,paused,async target=>{attempts++;assert.equal(target,false);return 400;});
+ assert.equal(attempts,1);assert.equal(refused.outcome,'PROVIDER_REJECTED');
+ assert.equal(refused.provider_http_status,400);
  assert.equal((await accountPause({trading_paused:true,expected_trading_paused:false},paused,never)).outcome,'STALE_EXPECTATION');
  await assert.rejects(accountPause({trading_paused:true,expected_trading_paused:true,sdk_real_trading_enabled:true},never,never),{code:'INVALID_ARGUMENTS'});
  await assert.rejects(call({mode:'LIVE',id:'local:account_pause_preview',args:{}},never),{code:'LIVE_DISABLED'});
  await assert.rejects(call({mode:'SIM',id:'rest:PATCH /api/sdk/user/settings',args:{}},never),{code:'OPERATION_NOT_EXPOSED'});
  assert.equal((await accountPause({trading_paused:true,expected_trading_paused:false},async()=>({trading_paused:false}),never,true)).outcome,'OPERATOR_APPROVAL_REQUIRED');
+});
+test('public account preview dispatch performs exactly one GET and never attempts a PATCH',async()=>{
+ const {mkdtempSync,mkdirSync,writeFileSync,rmSync}=await import('node:fs');
+ const {execFileSync}=await import('node:child_process');
+ const {tmpdir}=await import('node:os');
+ const {join}=await import('node:path');
+ const home=mkdtempSync(join(tmpdir(),'simmer-preview-fixture-'));
+ try{
+  const dir=join(home,'.config','simmer');mkdirSync(dir,{recursive:true});
+  writeFileSync(join(dir,'credentials.env'),'SIMMER_API_KEY=fixture-key-only\n',{mode:0o600});
+  const url=JSON.stringify(new URL('./universal.mjs',import.meta.url).href);
+  const script=`
+   import assert from 'node:assert/strict';
+   import {call} from ${url};
+   const requests=[];
+   globalThis.fetch=async (url,options)=>{
+    requests.push([String(url),options.method]);
+    assert.equal(options.method,'GET');
+    return Response.json({trading_paused:true,sdk_real_trading_enabled:false});
+   };
+   const reply=await call({mode:'SIM',id:'local:account_pause_preview',
+    args:{trading_paused:false,expected_trading_paused:true}});
+   assert.deepEqual(requests,[['https://api.simmer.markets/api/sdk/user/settings','GET']]);
+   assert.equal(reply.outcome,'OPERATOR_APPROVAL_REQUIRED');
+   assert.equal(reply.patch_attempted,false);
+   assert.equal(reply.execution_authorized,false);
+   assert.equal(reply.provider_http_status,null);
+  `;
+  execFileSync(process.execPath,['--input-type=module','--eval',script],{
+   env:{HOME:home,PATH:process.env.PATH,NODE_OPTIONS:process.env.NODE_OPTIONS??''},timeout:5000
+  });
+ }finally{rmSync(home,{recursive:true,force:true});}
 });
 test('account pause executes a single fixture mutation and requires independent readback',async()=>{
  const {accountPause}=await import('./account-pause.mjs');
@@ -386,15 +428,18 @@ test('account pause executes a single fixture mutation and requires independent 
 
 test('account pause transport is fixed to official PATCH with no redirect or additional settings',async()=>{
  const {transportPauseOnly}=await import('./account-pause.mjs');
- let calls=0;
- const code=await transportPauseOnly('fixture-credential',async(url,o)=>{
-  calls++;assert.equal(url,'https://api.simmer.markets/api/sdk/user/settings');
+ const seen=[];
+ const fake=async(url,o)=>{
+  assert.equal(url,'https://api.simmer.markets/api/sdk/user/settings');
   assert.equal(o.method,'PATCH');assert.equal(o.redirect,'error');
-  assert.deepEqual(JSON.parse(o.body),{trading_paused:true});
+  seen.push(JSON.parse(o.body));
   assert.equal(o.headers.Authorization,'Bearer fixture-credential');
   return {status:204};
- });
- assert.equal(calls,1);assert.equal(code,204);
+ };
+ assert.equal(await transportPauseOnly('fixture-credential',fake),204);
+ assert.equal(await transportPauseOnly('fixture-credential',fake,true),204);
+ assert.equal(await transportPauseOnly('fixture-credential',fake,false),204);
+ assert.deepEqual(seen,[{trading_paused:false},{trading_paused:true},{trading_paused:false}]);
 });
 
 test('SIM evidence snapshot uses official venue filtering and keeps exact original wire decimals',async()=>{

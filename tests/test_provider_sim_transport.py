@@ -23,7 +23,8 @@ def order(action="buy", quantity="1.25", dry_run=False):
 
 class TestProviderSimTransport(unittest.TestCase):
     def setUp(self):
-        self.documents = {"/api/sdk/user/settings": {"trading_paused": True}}
+        self.set_profile(paused=True, settings={"sdk_real_trading_enabled": False},
+                         identity={"agent_id": "different-agent", "real_trading_enabled": False})
         def respond(req):
             self.assertEqual(req.method, "GET")
             self.assertEqual(req.url.host, "api.simmer.markets")
@@ -41,7 +42,7 @@ class TestProviderSimTransport(unittest.TestCase):
             "/api/sdk/agents/me": identity,
         }
 
-    def test_functional_preflight_admits_only_explicit_same_agent_no_live(self):
+    def test_functional_preflight_requires_valid_matching_provider_identity(self):
         base_settings = {"sdk_real_trading_enabled": False}
         base_identity = {"agent_id": "agent-a", "real_trading_enabled": False}
         self.set_profile(paused=False, settings=base_settings, identity=base_identity)
@@ -52,8 +53,6 @@ class TestProviderSimTransport(unittest.TestCase):
         ProviderSimPost().require_lane("agent-a", "fixture-bearer")
 
         for paused, settings, identity, reason in (
-            (True, base_settings, base_identity, "trading pause"),
-            (False, base_settings | {"sdk_real_trading_enabled": True}, base_identity, "SDK real-trading setting"),
             (False, base_settings, base_identity | {"real_trading_enabled": 1}, "agent real-trading flag"),
             (False, base_settings, base_identity | {"agent_id": "other"}, "identity does not match"),
         ):
@@ -62,7 +61,7 @@ class TestProviderSimTransport(unittest.TestCase):
                 ProviderSimPost().require_lane("agent-a", "fixture-bearer")
             self.assertEqual(err.exception.phase, "local_preflight")
 
-    def test_agent_eligibility_cannot_select_live_or_override_sdk_or_pause(self):
+    def test_account_flags_cannot_change_explicit_sim_wire_or_override_provider_denial(self):
         for sdk in (False, True, None, 0):
             for paused in (False, True, None, 0):
                 for eligible in (False, True, None, 1):
@@ -73,14 +72,15 @@ class TestProviderSimTransport(unittest.TestCase):
                     requests = []
                     def receive(request):
                         requests.append(request)
-                        return httpx.Response(200, json={})
+                        return httpx.Response(403, json={"detail": "fixture refusal"})
 
                     with self.subTest(sdk=sdk, paused=paused, eligible=eligible), patch(
                         "httpx.AsyncHTTPTransport", return_value=httpx.MockTransport(receive)
                     ):
                         provider = ProviderSimPost()
-                        if sdk is False and paused is False and type(eligible) is bool:
-                            provider.send(order(), "fixture-bearer", pin="agent-a")
+                        if type(eligible) is bool:
+                            response = provider.send(order(), "fixture-bearer", pin="agent-a")
+                            self.assertEqual(response.status, 403)
                             self.assertEqual(len(requests), 1)
                             self.assertEqual(json.loads(requests[0].content)["venue"], "sim")
                             self.assertEqual(str(requests[0].url), "https://api.simmer.markets/api/sdk/trade")
@@ -89,22 +89,23 @@ class TestProviderSimTransport(unittest.TestCase):
                                 provider.send(order(), "fixture-bearer", pin="agent-a")
                             self.assertFalse(requests)
                         get_paths = [call.args[0].url.path for call in self.settings.call_args_list]
-                        self.assertEqual(get_paths, list(self.documents) if paused is False else
-                                         ["/api/sdk/user/settings"])
+                        self.assertEqual(get_paths, list(self.documents))
 
-    def test_preflight_dispatches_only_one_get_when_paused(self):
+    def test_preflight_http_denial_stops_before_reading_other_endpoints(self):
         seen = []
-        def paused(req):
+
+        def refused(req):
             seen.append(req)
-            return httpx.Response(200, stream=httpx.ByteStream(b'{"trading_paused":true}'),
-                                  headers={"Content-Type": "application/json"})
-        with patch("httpx.HTTPTransport", return_value=httpx.MockTransport(paused)), \
-             self.assertRaisesRegex(ProviderError, "reports a trading pause"):
+            return httpx.Response(403, json={"detail": "fixture refusal"})
+
+        with patch("httpx.HTTPTransport", return_value=httpx.MockTransport(refused)), \
+             self.assertRaisesRegex(ProviderError, "Could not verify SIM write settings") as err:
             _read_sim_write_settings("agent-a", "fixture-bearer")
+        self.assertEqual((err.exception.phase, err.exception.status), ("local_preflight", None))
         self.assertEqual([(r.method, str(r.url)) for r in seen],
                          [("GET", "https://api.simmer.markets/api/sdk/user/settings")])
 
-    def test_unpaused_account_is_authoritative_when_agent_omits_pause(self):
+    def test_settings_reader_returns_sdk_and_identity_documents(self):
         seen = []
         documents = {
             "/api/sdk/user/settings": {"trading_paused": False},
@@ -123,28 +124,22 @@ class TestProviderSimTransport(unittest.TestCase):
         self.assertEqual(identity, {"agent_id": "agent-a"})
         self.assertEqual(seen, [("GET", path) for path in documents])
 
-    def test_missing_ambiguous_or_conflicting_pause_stops_without_identity_or_post(self):
-        for account, agent, expected in (({}, None, 1),
-                                         ({"trading_paused": 0}, None, 1),
-                                         ({"trading_paused": False}, {"trading_paused": True}, 2)):
-            with self.subTest(account=account, agent=agent):
+    def test_invalid_provider_document_prevents_order_transport(self):
+        for body in (b'not-json', b'[]', b'null'):
+            with self.subTest(body=body):
                 seen = []
-
                 def respond(req):
                     seen.append((req.method, req.url.path))
-                    body = {"/api/sdk/user/settings": account, "/api/sdk/settings": agent}[req.url.path]
-                    return httpx.Response(200, stream=httpx.ByteStream(json.dumps(body).encode()),
+                    return httpx.Response(200, stream=httpx.ByteStream(body),
                                           headers={"Content-Type": "application/json"})
-
                 with patch("httpx.HTTPTransport", return_value=httpx.MockTransport(respond)), \
                      patch("httpx.AsyncHTTPTransport") as post, self.assertRaises(ProviderError) as err:
                     ProviderSimPost().send(order(), "fixture-bearer", pin="agent-a")
                 post.assert_not_called()
-                self.assertEqual(err.exception.phase, "local_preflight")
-                self.assertEqual(seen, [("GET", path) for path in
-                                       ("/api/sdk/user/settings", "/api/sdk/settings")[:expected]])
+                self.assertEqual((err.exception.phase, err.exception.status), ("local_preflight", None))
+                self.assertEqual(seen, [("GET", "/api/sdk/user/settings")])
 
-    def test_denial_is_before_client_identity_journal_or_connection(self):
+    def test_wrong_provider_agent_denies_before_order_client_identity_or_journal(self):
         provider = ProviderSimPost()
         identity = Mock(side_effect=AssertionError("identity not expected"))
         journal = Mock()

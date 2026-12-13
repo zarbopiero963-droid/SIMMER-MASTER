@@ -606,6 +606,15 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
         expected_scope = hashlib.sha256(("sim/local/v1:" + sim_orders.pin).encode("ascii")).hexdigest()
         if type(journal) is not Journal or journal.scope != expected_scope or type(evidence) is not EvidenceStore:
             raise ValueError("Provider SIM orders require dedicated durable journal and evidence")
+        # Establish local authorization before an authenticated provider read.
+        permit, grant = sim_orders.permit, sim_orders.strategy_grant
+        has_intent = type(permit) is Order and not permit.dry_run and grant is None
+        has_strategy = permit is None and type(grant) is tuple and len(grant) == 2 and all(
+            type(value) is str and value for value in grant
+        )
+        if not callable(sim_orders.identity) or not (has_intent or has_strategy):
+            raise ProviderError("BLOCKED_AUTHORIZATION", "An explicit SIM intent or strategy grant is required.",
+                                phase="local_preflight")
         # No tool registration before the provider capability is verified.
         sim_orders.post.require_lane(sim_orders.pin, sim_orders.api_key)
     if sim_fixture or sim_orders is not None:
