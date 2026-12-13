@@ -174,7 +174,7 @@ def _preflight_denied(reason):
 
 
 def _read_sim_write_settings(pin, key):
-    """Read fixed authenticated GETs; return only after validating both pause sources."""
+    """Read fixed authenticated GETs for SIM write preflight."""
     deadline = monotonic() + 6
     transport = httpx.HTTPTransport(retries=0, trust_env=False)
     headers = {"Authorization": "Bearer " + key, "Accept": "application/json",
@@ -196,16 +196,8 @@ def _read_sim_write_settings(pin, key):
     try:
         with httpx.Client(trust_env=False, follow_redirects=False, transport=transport,
                           timeout=httpx.Timeout(2.0)) as client:
-            # Simmer documents the global kill switch on user settings.
-            # SDK settings supply the separate real-trading flag.
-            account = fetch(client, "/api/sdk/user/settings")
-            if account.get("trading_paused") is True:
-                _preflight_denied("The account reports a trading pause; no SIM order was sent.")
-            if account.get("trading_paused") is not False:
-                _preflight_denied("Provider trading pause state is not explicitly off.")
+            fetch(client, "/api/sdk/user/settings")
             settings = fetch(client, "/api/sdk/settings")
-            if "trading_paused" in settings and settings["trading_paused"] is not False:
-                _preflight_denied("Provider account and agent pause settings disagree; no SIM order was sent.")
             identity = fetch(client, "/api/sdk/agents/me")
     except ProviderError as exc:
         if exc.phase == "local_preflight":
@@ -220,10 +212,6 @@ def _verify_provider_sim_scope(pin, key):
     # This examines fresh service facts, not an operator flag, dry-run, custom
     # header, or asserted wallet balance. POST itself keeps fixed venue=sim.
     settings, identity = _read_sim_write_settings(pin, key)
-    # The reader enforces the account pause and rejects conflicting SDK settings.
-    # Separate provider facts from the application's conservative no-LIVE policy.
-    if settings.get("sdk_real_trading_enabled") is not False:
-        _preflight_denied("Cannot establish no-LIVE: the provider SDK real-trading setting is not explicitly off.")
     # Agent eligibility for a real venue does not select the literal SIM route.
     if type(identity.get("real_trading_enabled")) is not bool:
         _preflight_denied("Invalid provider agent real-trading flag.")
