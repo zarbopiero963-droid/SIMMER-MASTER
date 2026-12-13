@@ -276,31 +276,36 @@ class SimPost:
         # Reconstruct the wire bytes inside the checked boundary; never accept
         # arbitrary JSON or caller-supplied headers, URL or native SDK.
         wire = SimPost._checked_wire(self, order, key)
-        # The provider lane never uses a configurable transport, CA path,
-        # proxy, signer, ambient environment, redirect or retry.
-        if type(self) is ProviderSimPost:
-            transport = httpx.AsyncHTTPTransport(retries=0, trust_env=False)
-        try:
-            with anyio.fail_after(self.timeout):
-                async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
-                      timeout=httpx.Timeout(self.timeout, connect=min(3.0,self.timeout)),
-                      transport=transport) as client:
-                    async with client.stream("POST", _ROUTE, content=wire, headers={
-                            "Authorization": "Bearer " + key, "Content-Type": "application/json",
-                            "Accept": "application/json", "Accept-Encoding": "identity"}) as response:
-                        data = bytearray()
-                        if response.status_code == 200:
-                            if response.headers.get("content-encoding", "identity").lower() != "identity":
-                                deny("BLOCKED_PROVIDER_CONTRACT")
-                            async for chunk in response.aiter_bytes(chunk_size=4096):
-                                data.extend(chunk)
-                                if len(data) > _MAX_BODY:
-                                    break
-                        return HttpResponse(response.status_code, dict(response.headers), bytes(data))
-        except (TimeoutError, httpx.TimeoutException):
-            deny("TIMEOUT")
-        except httpx.RequestError:
-            deny("UPSTREAM_UNAVAILABLE")
+        return await _fixed_sim_post(wire, key, self.timeout, fixture_transport=transport)
+
+
+async def _fixed_sim_post(wire, key, timeout, *, fixture_transport=None, capture_non_success=False):
+    """Fixed SIM HTTPS boundary; only called after an exact wire validation."""
+    # The provider lane never uses a configurable transport, CA path,
+    # proxy, signer, ambient environment, redirect or retry.
+    transport = (httpx.AsyncHTTPTransport(retries=0, trust_env=False)
+                 if fixture_transport is None else fixture_transport)
+    try:
+        with anyio.fail_after(timeout):
+            async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
+                  timeout=httpx.Timeout(timeout, connect=min(3.0,timeout)),
+                  transport=transport) as client:
+                async with client.stream("POST", _ROUTE, content=wire, headers={
+                        "Authorization": "Bearer " + key, "Content-Type": "application/json",
+                        "Accept": "application/json", "Accept-Encoding": "identity"}) as response:
+                    data = bytearray()
+                    if response.status_code == 200 or capture_non_success:
+                        if response.headers.get("content-encoding", "identity").lower() != "identity":
+                            deny("BLOCKED_PROVIDER_CONTRACT")
+                        async for chunk in response.aiter_bytes(chunk_size=4096):
+                            data.extend(chunk)
+                            if len(data) > _MAX_BODY:
+                                break
+                    return HttpResponse(response.status_code, dict(response.headers), bytes(data))
+    except (TimeoutError, httpx.TimeoutException):
+        deny("TIMEOUT")
+    except httpx.RequestError:
+        deny("UPSTREAM_UNAVAILABLE")
 
 
 class ProviderSimPost(SimPost):
