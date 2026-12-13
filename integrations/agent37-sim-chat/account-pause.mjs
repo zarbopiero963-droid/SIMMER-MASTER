@@ -10,7 +10,7 @@ export async function transportPauseOnly(key,fetcher,tradingPaused=false){
  return r.status;
 }
 
-export async function accountPause(args={},get,setPause,previewOnly=false,authorized=true){
+export async function accountPause(args={},get,setPause,previewOnly=true,authorized=false){
  if(!args||Object.getPrototypeOf(args)!==Object.prototype||Object.keys(args).length!==2||
     typeof args.trading_paused!=='boolean'||typeof args.expected_trading_paused!=='boolean')
   throw new ReadFailure('INVALID_ARGUMENTS');
