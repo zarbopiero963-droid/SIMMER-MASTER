@@ -14,11 +14,11 @@ Data audit: 2026-12-13. Repository: `zarbopiero963-droid/SIMMER-MASTER`.
 
 ## Revisione semantica dei 137 gruppi
 
-È stato generato `CAPABILITY_RECONCILIATION.csv` con una riga per ciascun gruppo. Per ogni ID contiene: etichetta, baseline kind, card owner, stato legacy, numero di righe inventario, conteggio e valori distinti REST/SDK/MCP, test richiesti e riferimenti di delivery/evidenza, SHA delle fonti. I 33 gruppi identificati nelle tranche puntuali hanno uno stato di revisione riportato e il commento sorgente; gli altri 104 sono esplicitamente `NOT_REVIEWED`.
+È stato generato `CAPABILITY_RECONCILIATION.csv` con una riga per ciascun gruppo. Per ogni ID contiene: etichetta, baseline kind, card owner, stato legacy, numero di righe inventario, conteggio e valori distinti REST/SDK/MCP, test richiesti e riferimenti di delivery/evidenza, SHA delle fonti. I 33 gruppi identificati nelle tranche puntuali hanno uno stato di revisione riportato e il commento sorgente; gli altri 104 non compaiono nelle tre tranche puntuali dei commenti RE; alcuni hanno revisioni statiche separate (SDK semantic split, leaderboard, guida generale) elencate nella nuova colonna `other_static_semantic_review_refs`. Queste revisioni statiche non sono prove di implementazione o certificazione.
 
 Stati nelle 33 righe CAP esaminate: `{"IMPLEMENTED":5,"PARTIAL":14,"MISSING":10,"NOT_APPLICABLE":4}`. In aggiunta, 2 candidati CAT supplementari sono stati valutati IMPLEMENTED nel solo ambito dichiarato (event discovery pubblico e book venue scoped); non appartengono ai 137 gruppi seed. Questi risultati appartengono a tre tranche selettive (catalogo/dati, rischio/eventi/settlement, account/ordini/settings), non sono un campione casuale e non si possono proiettare sul totale. Due candidati CAT aggiuntivi (event discovery pubblico e book venue scoped) sono distinti dai 137 seed e non vanno conteggiati automaticamente.
 
-La matrice di partenza ha 116 FUNCTIONAL_CANDIDATE, 16 SUPPORT_ONLY, 5 CONTROL_PLANE; tutti i 137 sono ancora marcati `LEGACY_GROUP_REQUIRES_REVIEW`. Le 33 decisioni candidate sono {"EXCLUDED":11,"FOLD":3,"RETAIN_AS_DISTINCT":18,"PENDING":1}; le 18 voci RETAIN_AS_DISTINCT hanno tutte `included_in_final_total=NO` perché auxiliary/static/not authenticated in quella review. Quindi non aggiungo 18 funzionalità al denominatore. Resta da verificare ogni equivalenza semantica e includere eventuali capacità atomiche assenti.
+La matrice di partenza ha 116 FUNCTIONAL_CANDIDATE, 16 SUPPORT_ONLY, 5 CONTROL_PLANE; tutti i 137 sono ancora marcati `LEGACY_GROUP_REQUIRES_REVIEW` nella matrice canonica legacy; questo stato non incorpora le revisioni statiche separate né le tranche RE successive. Le 33 decisioni candidate sono {"EXCLUDED":11,"FOLD":3,"RETAIN_AS_DISTINCT":18,"PENDING":1}; le 18 voci RETAIN_AS_DISTINCT hanno tutte `included_in_final_total=NO` perché auxiliary/static/not authenticated in quella review. Quindi non aggiungo 18 funzionalità al denominatore. Resta da verificare ogni equivalenza semantica e includere eventuali capacità atomiche assenti.
 
 ## Registro RE-001…RE-021
 
@@ -76,3 +76,14 @@ PR #92 ha base `master` e non è parte della catena di promozione main. PR #93 e
 ## RE-008: codice locale presente, esecuzione provider non dimostrata
 
 Ho letto `src/simmer_master/strategy_jobs.py` su main: blob SHA `29ca4c3409b841fe905d2e8139c83c43088adb4e`. La classe `StrategyJobs` è un ledger/scheduler locale; la docstring dichiara esplicitamente che non esegue ordini. `schedule()` accetta `venue="sim"` ma crea un intento e una riserva locale; `record_fixture_settlement()` dichiara che la ricevuta è una fixture, non una ricevuta reale né un refresh del saldo. Quindi RE-008 non è "codice assente": software locale presente, operatività automatica provider SIM NOT_RUN. Master card primaria PR-15 (Reactor); non ho identificato con certezza una PR GitHub storica primaria per il file, quindi non ne invento una.
+
+
+## Riconciliazione delle revisioni semantiche preesistenti
+
+La review non parte da zero: ho letto anche i registri semantici già presenti su main.
+- `SDK_SEMANTIC_SPLIT_REVIEW.csv` blob `bf4776874ac4afa5b6553e74a888e61d1bfe4117`: 23 record, tutti `STATIC_NOT_AUTHENTIC_THIS_REVIEW`. Include 7 candidati semantici nuovi, diverse attach/alias/support-only e un record esplicito `RESIDUAL-REPORT-GROUP` che lascia irrisolto il resto di `CAP-BACKTEST-REPORT`.
+- `MASTER_SEMANTIC_LEADERBOARDS_AND_PREVIEW.csv` blob `90f327824b3c39d37f3eca423a6f72055d0d50ec`: 5 decisioni, che distinguono leaderboard combinata, SDK agents, venue leaderboard, trade dry-run e PaperPortfolio locale.
+- `GENERAL_GUIDE_ORIGINAL_21_SEMANTIC_REVIEW.csv` blob `1e327d307348c18de7f086d0443b9c3cf0721e97`: 21 proposte (9 retain, 9 exclude, 2 fold, 1 pending).
+- `GENERAL_GUIDE_ADDED_3_SEMANTIC_REVIEW.csv` blob `e903a25891d4fcfe134e927b57e9a5404eb8b01d`: 3 aggiunte (2 exclude, 1 fold).
+
+Le 33 righe di `MASTER_PROPOSAL_RESOLUTION.csv` convergono questi 21 + 3 candidati guida e i candidati SDK supplementari; non sono 33 nuove feature già certificate. La colonna `other_static_semantic_review_refs` nella matrice di audit collega ogni gruppo alle revisioni statiche pertinenti. I riferimenti statici restano separati dalle prove autentiche e non cambiano il fatto che il registro canonico legacy mantenga 137 gruppi provvisori.
