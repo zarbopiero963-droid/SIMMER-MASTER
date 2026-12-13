@@ -45,3 +45,8 @@ Consequently, the previously reported 44/43 and 51 counts are not accepted as re
 - No PASS is inferred from a reference, SDK declaration, MCP discovery, fixture, PAPER result or provider documentation.
 
 No change to `main`, no PR opened, no merge, no provider write, no account change. LIVE remains OFF.
+
+
+## Corrected reconciliation matrix
+
+The historical placeholder-count version is retained in Git history. The current 137-row `CAPABILITY_RECONCILIATION.csv` has been rebuilt from exact `FULL_COVERAGE_MATRIX.csv` inventory IDs, using the [reference recount](MATRIX_REFERENCE_RECOUNT.csv). Current matrix blob SHA: `2035afc5874083f496546eaa7bef379606b7c31b`; commit: `d98874d240f66323deb2ce559db2c528c7ff0bc1`. Every row records the recount source blob and `EXACT_INVENTORY_ID_PREFIX` method. Semantic review states were not promoted by this mechanical correction.
