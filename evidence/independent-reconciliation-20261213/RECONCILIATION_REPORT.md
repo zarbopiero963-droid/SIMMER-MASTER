@@ -163,3 +163,53 @@ Creato `MCP_NATIVE_TOOL_MATRIX.csv`, una riga per tool con disponibilità, invoc
 ### Nota di riconciliazione sul conteggio multi-riferimento
 
 Il valore `44/137` riportato sopra è il risultato meccanico della scansione di `FULL_COVERAGE_MATRIX.csv` (367 righe INVENTORY) con split dei campi REST/SDK/MCP sul delimitatore `|` e rimozione dei placeholder. La stessa regola su `MCP_EXTENSION_MATRIX.csv` (367 righe) produce `43/137`. Il commento #88 7672553320 riporta `51/137`. Questi tre valori non sono conciliati: non si dichiara definitivo né 43, né 44, né 51 finché non viene fissata la regola di conteggio e verificata riga per riga la matrice canonica. La coda da 137 righe conserva i riferimenti per consentire il confronto. In particolare `CAP-BACKTEST-REPORT` ha 61 righe inventory; il campo SDK contiene 61 valori ma 2 sono placeholder (`non dedotto`, `vedi righe SDK`), quindi risultano 59 riferimenti SDK distinti effettivi nel calcolo normalizzato, non 61 metodi dimostrati. La separazione semantica resta aperta.
+
+
+## Aggiornamento indipendente — tranche 13/12/2026, ore 15:19 CET
+
+### Recount esatto delle matrici
+
+Il nuovo [recount per ID di inventario](MATRIX_REFERENCE_RECOUNT.md) e la [matrice CSV riproducibile](MATRIX_REFERENCE_RECOUNT.csv) usano esclusivamente le 367 righe `INVENTORY` di main, raggruppate per `capability_canonica`, e classificano i riferimenti per prefisso ID esatto.
+
+- FULL e MCP extension: 367/367 ID e 137/137 appartenenze identiche.
+- 88 REST, 223 SDK, 26 MCP, 30 riferimenti ausiliari/altro.
+- 68 gruppi con più di un riferimento primario; 52 gruppi con più di una superficie primaria.
+- I conteggi 44/43 e il precedente 51 non sono riproducibili con questa regola. L'artefatto precedente `CAPABILITY_RECONCILIATION.csv` conta placeholder come `non dedotto` nei campi MCP/REST/SDK: ad esempio CAP-AGENT-WALLET-LIST è 1 REST + 1 SDK + 0 MCP, non 1/1/1. CAP-BACKTEST-REPORT è 0 REST + 59 SDK + 1 MCP + 1 BACKTEST ausiliario, non 4/61/3.
+- Il denominatore 137 resta provvisorio: il recount dei riferimenti non certifica l'equivalenza semantica. Il report precedente continua a registrare 33 revisioni selettive e 104 gruppi senza revisione puntuale; i sette indicatori globali e le PR residue restano NON DETERMINABILI.
+
+### PR #96 — fail-closed
+
+- Head esatto: `cdcc4962b01738e3de2cea375b6f0f4ff10e9353`; base main `5dcfd508e595b00db20ba1e5d8a0783732cf2298`.
+- `accountPause` ora ha default `previewOnly=true, authorized=false`; il percorso `planAccountPause` resta preview-only e non espone un setter.
+- Il test verifica che un chiamante senza consenso non raggiunga il setter; le fixture mutative richiedono entrambi i flag espliciti.
+- GitHub Actions run [49120894443](https://github.com/zarbopiero963-droid/SIMMER-MASTER/actions/runs/49120894443), job 151101715568: completed/success, Node 69 test, Python 200 test, 2 skip. Non è un merge; PR #96 resta aperta.
+- Il rerun completo FAST/HARD sull'esatto checkout Agent37 non è stato eseguito: nessun checkout locale contiene questo SHA e il disco dell'host ha margine insufficiente per clonare/ricostruire il repository.
+
+### SDK 0.27.3 — prove isolate
+
+Ambiente: Agent37, package già presente in `/home/node/.simmer-sdk-qualification-21039ca/deps`, Python 3, nessuna installazione o rete.
+
+- Versione metadata: 0.27.3.
+- `simmer_sdk/client.py` SHA-256: `5afc42ba3976723ce79aaa25a1aa81d53579c3dacc3643f0cabcf1e0f34654c2`.
+- `simmer_sdk/paper.py` SHA-256: `0e8ad95e05e0e80b4f1bfe69a01cbc668ac9af0b68cce29b13e8e9e2cf1de73b`.
+- Suite `test_sdk_sim_guard`: 7/7 PASS, incluso `test_pinned_sdk_uses_both_exact_post_hooks_with_no_provider`; trasporto sostituito da fixture, socket di rete bloccati, nessuna credenziale provider.
+- Fixture di lettura SDK: 4/4 PASS per portfolio GET, trade-history GET, positions GET e ramo PAPER locale senza chiamata provider.
+- `SimmerClient.trade` non espone un parametro `idempotency_key`; la firma lo dimostra. `get_trades` accetta venue, limit, offset, market_id, since, until e include_failed, ma non un agent_id: il wrapper deve aggiungere l'identità già verificata. `get_positions` può restituire posizioni PAPER locali quando il client non è live e ha un paper portfolio; non equivale a una lettura provider.
+- Il test repository `test_pinned_sdk_reads_use_same_scoped_rest_routes_in_fixtures` resta SKIP: richiede l'sdist con SHA pin `28890f...`, non presente nella cache. I 4 test fixture sopra sono distinti e non sostituiscono quel test esatto.
+- Nessuna chiamata SDK mutativa è stata inviata al provider.
+
+### Contabilità SIM autentica — letture successive, non certificazione
+
+Letture solo GET tramite il bridge read-only Agent37, con identità Piero verificata e venue SIM. Evidenze Composio: history `log_uoV4hB1Ja_5i`, snapshot `log_eTe3XLHc-rmd`, pagina successiva `log_CoXHUsDEYBsz`.
+
+- BUY e SELL esatti sono entrambi `OBSERVED_IN_HISTORY`; la pagina iniziale ha restituito 2 righe e la pagina offset 2 ha restituito 0.
+- Il provider non ha restituito `total_reported`, `price`, `fee`, `proceeds` o `fill_status` per queste righe; `execution_certified=false`.
+- Le quantità osservate sono 2.926165620680303 BUY e 2.9261572093963624 SELL; residuo aritmetico 0.0000084112839406. I campi `cost` differiscono di -0.0000028606733622, ma senza fee/prezzo/proceeds espliciti non è un P&L netto certificabile.
+- Snapshot successivo: `atomic=false`, `execution_certified=false`, balance SIM 10000.0, P&L 0.0, position_count 2; la posizione per il mercato esatto è `NOT_OBSERVED`. Il conteggio di portafoglio non dimostra né chiusura né regolamento della posizione target.
+- Esito contabile: evidenza autentica di due righe storia, ma riconciliazione integrale BLOCKED/PARTIAL. Non dichiarare chiusura, fee, profitto o saldo esatto.
+
+### HARD REAL e vincoli
+
+Il registro JSON su main (`2266f024b4ee7b5865f472b4f9f90d6643bd84de`) riporta 9/24 PASS, 13 NOT_RUN, 2 BLOCKED. I nove PASS hanno scope limitati e SHA candidati storici; non certificano scritture SIM, LIVE, ChatGPT nativo o il main corrente. Nessun nuovo PASS è attribuito.
+
+Nessuna modifica a main, nessun merge, nessun ordine, cancellazione, registrazione agente, PATCH account, wallet, deposito, upgrade o deploy. #89 commerciale resta separata; LIVE OFF, Free, €0 e FUTODDS intatto.
