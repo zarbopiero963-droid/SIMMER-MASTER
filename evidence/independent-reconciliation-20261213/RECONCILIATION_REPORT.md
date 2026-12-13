@@ -62,3 +62,12 @@ Tre gruppi presentano eterogeneità ad alta confidenza:
 Le 23 collisioni REST includono 18 riferimenti associati anche al replay server locale. Escludendo il catch-all di `CAP-BACKTEST-REPORT`, restano 9 route condivise tra gruppi; 8 SDK symbol restano condivisi. Esempi: `GET /markets/{market_id}` associato anche a cancel-market-orders (probabile crosswalk errato); `GET /user/settings` associato ad Agent Status; `GET /briefing` associato a preflight e wallet import; `prepare_real_trade` associato al trade; `link_wallet` associato a challenge e link. Sono candidati da risolvere, non duplicati da sommare.
 
 File findings: `SEMANTIC_GROUP_FINDINGS.csv`. Il denominatore resta NON DETERMINABILE: questo audit dimostra che la matrice corrente necessita di correzioni semantiche prima di essere usata per il totale.
+
+
+## Verifica destinazioni PR e promozione a main
+
+Ho verificato i metadati GitHub delle PR roadmap: **R01–R34 (#55–#87, #90–#91) sono state merge-ate su `develop/simmer-v31`, non direttamente su main**. La promozione è avvenuta con **PR #95**, base `main`, head `develop/simmer-v31`, merge commit `5dcfd508e595b00db20ba1e5d8a0783732cf2298`, che coincide con la baseline main usata in questo audit. Quindi R01–R34 sono effettivamente presenti nella baseline main attraverso #95, ma la catena di integrazione va documentata: non dire che ciascuna PR roadmap è stata direttamente merge-ata su main.
+
+PR #92 ha base `master` e non è parte della catena di promozione main. PR #93 e #94 sono state merge-ate in `develop/simmer-v31`; le loro modifiche sono state poi promosse da #95. PR #96 resta aperta, base `main`, non merged.
+
+È stato creato `PR_INTEGRATION_CHAIN.csv` con i 34 pacchetti R01–R34, i merge commit su develop e il collegamento alla promozione #95. La matrice RE ora associa ciascuna lacuna alla PR storica primaria pertinente quando la corrispondenza è supportata; RE-008 resta senza PR storica primaria dimostrata e deve essere tracciata sul codice prima di assegnare un numero. Le PR storiche sono deliverable già integrati, non PR residue automaticamente.
