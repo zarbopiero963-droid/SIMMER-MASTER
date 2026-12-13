@@ -234,3 +234,15 @@ Run 49120894443:
 ### Stato HARD REAL verificato
 
 Il CSV usa il campo `result`, non `status`: 9 PASS, 13 NOT_RUN, 2 BLOCKED (24 totali). Nessun gate è stato promosso da questa tranche.
+
+
+### Coda dei 104 gruppi senza revisione puntuale
+
+La coda [SEMANTIC_REVIEW_QUEUE.csv](SEMANTIC_REVIEW_QUEUE.csv) è stata generata dai 104 record con `review_state=NOT_REVIEWED_IN_RE_COMMENT_TRANCHES`; blob SHA `47f9e83436e559c08d64987819530b35a850d12d`. Ogni riga conserva owner card, riferimenti esatti, test richiesti, delivery/evidence refs, SHA codice e blob di origine. Ordinamento di triage meccanico, non priorità di rilascio:
+
+- 30 gruppi multi-superficie REST/SDK/MCP;
+- 16 con più riferimenti nella stessa superficie;
+- 11 senza riferimenti primari REST/SDK/MCP;
+- 47 con un solo riferimento primario.
+
+Stati dei 33 gruppi già esaminati: 14 PARTIAL, 10 MISSING (inclusi i due sottostati specifici), 5 IMPLEMENTED (di cui uno solo locale), 4 NOT_APPLICABLE. Questi sono stati di revisione selettiva, non indicatori globali e non una percentuale di copertura. I sette indicatori definitivi e il numero di PR residue restano NON DETERMINABILI finché i 104 gruppi e tutte le 21 RE non sono chiusi con evidenze.
