@@ -28,7 +28,7 @@ def setup(payload, *, identity=None, market_status=200, enabled=True):
             data, status = payload, market_status
         else:
             raise AssertionError("Unexpected egress")
-        return HttpResponse(status, {"content-type": "application/json"}, json.dumps(data).encode())
+        return HttpResponse(status, {"content-type": "application/json"}, (data if isinstance(data, bytes) else json.dumps(data).encode()))
 
     reads = SimmerRestReads(api_key="fixture-not-a-token", authorised_sim_agent_id=AGENT,
                             catalog_enabled=enabled, transport=fixture)
@@ -141,6 +141,21 @@ class SimCatalogScopeTests(unittest.TestCase):
                 self.assertEqual(result["matched_before_tradeable_filter"],
                                  payload.get("matched_before_tradeable_filter"))
                 self.assertEqual(len(calls), 2)
+
+    def test_provider_probability_does_not_round_an_interior_value_to_certainty(self):
+        payload = json.dumps({"markets": [{**ROW, "external_price_yes": 0.25}]}).encode()
+        for key in ("current_probability", "external_price_yes"):
+            field = ('"' + key + '": ').encode()
+            for raw in (b"1e-500", b"0.99999999999999999999999999999"):
+                with self.subTest(key=key, raw=raw):
+                    scope, calls = setup(payload.replace(field + b"0.25", field + raw))
+                    self.assert_rejection("SCHEMA_MISMATCH", scope.page, venue="sim")
+                    self.assertEqual([call[3] for call in calls], ["/api/sdk/agents/me", "/api/sdk/markets"])
+        for raw, expected in ((b"0", 0), (b"1", 1), (b"0.25", 0.25)):
+            scope, _ = setup(payload.replace(b"0.25", raw))
+            row = scope.page(venue="sim")["markets"][0]
+            self.assertEqual((row["current_probability"], row["external_price_yes"]), (expected, expected))
+            self.assertFalse({"price", "bid", "ask", "quote_ts"} & set(row))
 
     def test_observed_numbers_preserve_absent_null_zero_and_server_signed_time(self):
         scope, _ = setup({"markets": [

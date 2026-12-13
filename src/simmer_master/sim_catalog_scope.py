@@ -51,12 +51,21 @@ def _optional_number(value, *, minimum=None, maximum=None):
     return value if type(value) is int else wire_value
 
 
+def _indicative_probability(value):
+    projected = _optional_number(value, minimum=0, maximum=1)
+    # Preserve genuine endpoints, but do not publish a rounded interior
+    # probability as a literal 0% or 100% in the numeric JSON contract.
+    if projected in (0, 1) and projected != value:
+        _fail()
+    return projected
+
+
 def _row(raw):
     if type(raw) is not dict:
         _fail()
     result = {key: _text(raw.get(key)) for key in ("id", "question", "status")}
-    p = raw.get("current_probability")
-    if type(p) not in (int, Decimal) or not 0 <= p <= 1:
+    p = _indicative_probability(raw.get("current_probability"))
+    if p is None:
         _fail()
     result["current_probability"] = float(p)
     # An explicit execution venue contradicting this GET's scope cannot be presented
@@ -74,8 +83,9 @@ def _row(raw):
             result[key] = None if raw[key] is None else _optional_bool(raw, key)
     # Observation metadata only: no inferred currency, executable book price,
     # liquidity, or locally computed countdown. Absent is distinct from null.
-    for key, bounds in (("external_price_yes", {"minimum": 0, "maximum": 1}),
-                        ("volume_24h", {"minimum": 0}), ("seconds_to_resolution", {})):
+    if "external_price_yes" in raw:
+        result["external_price_yes"] = _indicative_probability(raw["external_price_yes"])
+    for key, bounds in (("volume_24h", {"minimum": 0}), ("seconds_to_resolution", {})):
         if key in raw:
             result[key] = _optional_number(raw[key], **bounds)
     if "tags" in raw:
