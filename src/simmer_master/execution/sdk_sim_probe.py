@@ -53,7 +53,9 @@ def invoke_pinned_sim_sdk(*, order, approved, journal, agent, api_key):
     if (pin != agent or ("agent_id" in data and data["agent_id"] != agent)
             or any(data.get(k) for k in ("next_cursor", "has_more", "truncated"))):
         deny("SCOPE_DENIED")
-    positions = PortfolioReads._decode_positions(agent, data, require_owner=True)
+    # Simmer may attest the owner in the authenticated response envelope,
+    # rather than repeat it on each row. Explicit row conflicts still fail.
+    positions = PortfolioReads._decode_positions(agent, data, require_owner=data.get("agent_id") != agent)
     held = {s: Decimal(q) for m, s, q, _ in positions if m == order.market}
     qty_held = held.get(order.side, Decimal(0))
     if (order.action == "buy" and held or order.action == "sell" and qty > qty_held):

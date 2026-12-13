@@ -130,6 +130,25 @@ class SdkProbeTests(unittest.TestCase):
         self.assertEqual(self.http_calls, [])
         self.assertEqual(self.sdk_calls, [])
 
+    def test_sell_accepts_only_an_authenticated_matching_position_envelope(self):
+        sell = Order.parse({"market_id": "m1", "side": "yes", "action": "sell", "shares": "1.38891",
+                            "venue": "sim", "dry_run": False, "idempotency_key": "qa-envelope-sell"})
+        row = {"market_id": "m1", "venue": "sim", "shares_yes": 1.3889167891, "shares_no": 0}
+        for payload in (
+            {"positions": [row]},
+            {"agent_id": "someone-else", "positions": [row]},
+            {"agent_id": "fixture-owner", "positions": [row | {"agent_id": "someone-else"}]},
+            {"agent_id": "fixture-owner", "positions": [row | {"agent_id": None}]},
+        ):
+            with self.subTest(payload=payload), self.assertRaises(ProviderError):
+                self.positions = payload
+                self.invoke(sell)
+        self.assertEqual(self.http_calls, [])
+        self.positions = {"agent_id": "fixture-owner", "positions": [row]}
+        self.invoke(sell)
+        self.assertEqual(len(self.http_calls), 1)
+        self.assertEqual(json.loads(self.http_calls[0].content, parse_float=Decimal)["shares"], Decimal("1.38891"))
+
     def test_sell_position_must_be_owned_and_cannot_be_rounded_up(self):
         self.positions = {"positions": [{"agent_id": "someone-else", "market_id": "m1",
               "venue": "sim", "shares_yes": 1.3889167891, "shares_no": 0}]}
