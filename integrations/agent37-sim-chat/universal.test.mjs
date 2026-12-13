@@ -108,8 +108,26 @@ test('public grouped search accepts provider over-return and uses title or event
   return {content:[{type:'text',text:JSON.stringify({markets:items,limit_applied:1})}]};
  });
  assert.equal(r.provider_returned,4);assert.equal(r.matched_returned,2);
+ assert.equal(r.provider_requested_limit,1);assert.equal(r.provider_limit_exceeded,true);
+ assert.equal(r.local_limit,1);assert.equal(r.returned_count,1);
  assert.equal(r.output_truncated,true);assert.equal(r.markets.length,1);
  assert.equal(r.markets[0].id,'match1');assert.equal(r.markets[0].event_name,'Como vs Bologna');
+});
+
+test('browse distinguishes the actual upstream request from the local page limit',async()=>{
+ const {reference}=await import('./native-reference.mjs');
+ const items=[{id:'one',question:'One'},{id:'two',question:'Two'}];
+ let calls=0;
+ const r=await reference('simmer_browse_markets',{limit:1,local_offset:1},async(n,wire)=>{
+  calls++;assert.equal(n,'simmer_browse_markets');assert.deepEqual(wire,{limit:2});
+  return {content:[{type:'text',text:JSON.stringify({markets:items,limit_applied:999})}]};
+ });
+ assert.equal(calls,1);assert.equal(r.provider_requested_limit,2);
+ assert.equal(r.provider_returned,2);assert.equal(r.provider_limit_exceeded,false);
+ assert.equal(r.local_limit,1);assert.equal(r.returned_count,1);
+ assert.equal(r.markets[0].id,'two');assert.equal(r.next_local_offset,null);
+ const schema=describe({id:'mcp:simmer_browse_markets',surface:'mcp'}).output_fields;
+ for(const f of ['provider_requested_limit','provider_limit_exceeded','local_limit','returned_count'])assert.ok(schema.includes(f));
 });
 
 test('fixture filters discard season futures, require real event date, deduplicate then paginate locally',async()=>{

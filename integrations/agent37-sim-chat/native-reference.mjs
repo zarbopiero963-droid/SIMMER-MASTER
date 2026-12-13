@@ -51,7 +51,7 @@ function italianDate(value) {
  const parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Rome',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date(value));
  const obj=Object.fromEntries(parts.map(x=>[x.type,x.value]));return obj.year+'-'+obj.month+'-'+obj.day;
 }
-function projectPublic(name,text,max,query,offset=0,fixture) {
+function projectPublic(name,text,max,query,offset=0,fixture,providerLimit=max) {
  const data=JSON.parse(text);
  if(name==='simmer_browse_markets'){
   if(!Array.isArray(data.markets)||data.markets.length>1000)throw Error('Invalid public market page');
@@ -74,12 +74,15 @@ function projectPublic(name,text,max,query,offset=0,fixture) {
    if(!start){unverifiedFixtureDates++;return false;}
    return italianDate(start)===fixture.date;
   });
+  const selected=hits.slice(offset,offset+max);
   return {kind:'native_public_markets',scope:'public_catalog_not_sim_eligibility',
-   provider_returned:data.markets.length,duplicates_removed:duplicates,matched_returned:hits.length,
+   provider_requested_limit:providerLimit,provider_returned:data.markets.length,
+   provider_limit_exceeded:data.markets.length>providerLimit,
+   local_limit:max,returned_count:selected.length,duplicates_removed:duplicates,matched_returned:hits.length,
    local_offset:offset,next_local_offset:offset+max<hits.length?offset+max:null,
    output_truncated:offset+max<hits.length,unverified_fixture_dates:unverifiedFixtureDates,
    market_coverage:'provider_window_only',
-   markets:hits.slice(offset,offset+max).map(x=>({
+   markets:selected.map(x=>({
    id:boundText(x.id,64),question:boundText(x.question,250),event_name:boundText(x.event_name,200),status:boundText(x.status,24),
    indicative_probability:finite(x.probability),event_start:startOn(x),resolves_at:boundText(x.resolves_at,48),
    volume_24h:finite(x.volume_24h),
@@ -111,7 +114,7 @@ export async function reference(name,args={},invoke) {
  if(out.isError||out.content?.length!==1||out.content[0]?.type!=='text'||
     typeof out.content[0].text!=='string'||out.content[0].text.length>250000)throw Error('Reference unavailable');
  const text=out.content[0].text;
- if(isPublic)return projectPublic(name,text,localLimit,wire.q,local_offset,fixture);
+ if(isPublic)return projectPublic(name,text,localLimit,wire.q,local_offset,fixture,wire.limit);
  if(name==='get_skill_docs')return {kind:'native_reference_untrusted_text',slug,
    document:text.slice(0,12000),truncated:text.length>12000};
  const list=JSON.parse(text);

@@ -58,7 +58,7 @@ Two additional MCP handlers run natively and keyless: `mcp:simmer_browse_markets
 
 ### Searching one team or fixture
 
-Use `q` inside `args`; the public tool does not accept a `venue` parameter. Some grouped events make the provider return more rows than the requested limit. The bridge applies whole-word matching to returned titles and event names and then enforces the requested output limit. `provider_returned`, `matched_returned` and `output_truncated` describe only this response window. They are not a full catalog count, and a public match is not proof of SIM tradeability. Use the separate SIM-filtered REST catalog to confirm. Market probability is indicative and isn't an executable YES/NO quote.
+Use `q` inside `args`; the public tool does not accept a `venue` parameter. Some grouped events make the provider return more rows than the requested limit. The bridge applies whole-word matching to returned titles and event names and then enforces the requested output limit. `provider_requested_limit` is the actual request sent upstream (it can include the local offset). `provider_limit_exceeded` compares that request with `provider_returned`; it does not certify provider limit compliance. `local_limit`, `returned_count`, `matched_returned` and `output_truncated` describe only this response window. They are not a full catalog count, and a public match is not proof of SIM tradeability. Use the separate SIM-filtered REST catalog to confirm. Market probability is indicative and isn't an executable YES/NO quote.
 
 ```sh
 node "$HOME/.simmer-chat-readonly/universal.mjs" call '{"mode":"SIM","id":"mcp:simmer_browse_markets","args":{"q":"Cagliari","status":"active","limit":5}}'
