@@ -9,7 +9,7 @@ import { reference } from './native-reference.mjs';
 import { ReadFailure } from './read-resilience.mjs';
 import { eventLookup, marketLookup, searchFixtures } from './polymarket-reference.mjs';
 import { freeDailyLimit, prepareImport } from './import-plan.mjs';
-import { nativeMarketContext, nativePreflight } from './native-preflight.mjs';
+import { nativePreflight } from './native-preflight.mjs';
 import { planAccountPause } from './account-pause.mjs';
 import {streamRead,streamWatch} from './public-stream.mjs';
 import {readContinuity} from './stream-supervisor.mjs';
@@ -49,8 +49,6 @@ const handlers = new Map([
  ['local:account_pause_preview',binding(args=>planAccountPause(args),'SCOPED_ACCOUNT_PREVIEW',
   {...obj({trading_paused:{type:'boolean'},expected_trading_paused:{type:'boolean'}}),required:['trading_paused','expected_trading_paused']},
   ['kind','before','after','requested','sdk_real_trading_enabled','patch_attempted','provider_http_status','outcome','execution_authorized'])],
- ['mcp:simmer_get_market_context',binding(args=>nativeMarketContext(args),'READ',{...obj({market_id:text}),required:['market_id']},
-  ['kind','requested_venue','market','sim_position','estimate_scope','sim_estimates','executable_quote','execution_authorized'])],
  ['local:polymarket_stream_status',binding(stream('status'),'LOCAL_PUBLIC_CACHE',obj({}),['source','scope','cache_stale','watchlist','channels','history_entries'])],
  ['local:polymarket_stream_snapshot',binding(stream('snapshot'),'LOCAL_PUBLIC_CACHE',oneOf(obj({token_id:text,game_id:text,depth:{...limit,maximum:100}}),'token_id','game_id'),['source','scope','cache_stale','found','fresh','book','game'])],
  ['local:polymarket_stream_history',binding(stream('history'),'LOCAL_PUBLIC_CACHE',oneOf(obj({token_id:text,game_id:text,limit:{...limit,maximum:100}}),'token_id','game_id'),['source','scope','cache_stale','rows','may_have_gaps'])],
@@ -99,6 +97,11 @@ const related = [
 function fail(code) { const e=new Error(code); e.code=code; throw e; }
 function plain(args) { return !!args && Object.getPrototypeOf(args)===Object.prototype; }
 
+const unqualifiedContext = new Set([
+ 'mcp:simmer_get_market_context', 'rest:GET /api/sdk/context/{market_id}',
+ 'sdk:simmer_sdk.client.SimmerClient.get_market_context'
+]);
+
 function operationEffect(h){
  if(!h)return 'NOT_EXPOSED';
  if(h.kind==='LOCAL_WATCHLIST')return 'LOCAL_CONFIG_WRITE';
@@ -120,20 +123,22 @@ export function describe(row) {
   const localStream=b?.kind==='LOCAL_PUBLIC_CACHE'||b?.kind==='LOCAL_WATCHLIST';
   const namespace=row.surface==='rest'?row.id.split(' ')[1]:null;
   const serverOnly=row.surface==='rest'&&row.documented===false;
-  const classification=serverOnly?(/^\/(?:api\/admin|api\/internal|internal)(?:\/|$)/.test(namespace)
+  const contractBlocked=unqualifiedContext.has(row.id);
+  const classification=contractBlocked?'BLOCKED_PROVIDER_CONTRACT':serverOnly?(/^\/(?:api\/admin|api\/internal|internal)(?:\/|$)/.test(namespace)
     ?'RESTRICTED_NAMESPACE_NOT_EXPOSED':/^\/x402(?:\/|$)/.test(namespace)
       ?'PAYMENT_SCOPE_NOT_EXPOSED':b?.kind==='SCOPED_ACCOUNT_PREVIEW'?'QUALIFIED_PREVIEW':b?'QUALIFIED_READ':'SERVER_SCHEMA_ONLY_UNQUALIFIED'):undefined;
   const peers=related.find(group=>group.includes(row.id))?.filter(id=>id!==row.id);
   return {...row,classification,related_not_equivalent:peers,bridge:!b?'NOT_EXPOSED':b.kind,effect:operationEffect(b),invocation:invocation(row.id,b),modes:b?.modes??[],input_schema:b?.schema,
-    output_fields:b?.output,proof:localStream?'LOCAL_RUNTIME_VERIFY_PER_CALL':b?.kind==='SCOPED_ACCOUNT_PREVIEW'?'NO_WRITE_PROVIDER_PROOF':b?.proof??'DISCOVERY_ONLY',
+    output_fields:b?.output,proof:row.id==='mcp:simmer_preflight'?'INCOMPLETE_BY_POLICY':localStream?'LOCAL_RUNTIME_VERIFY_PER_CALL':b?.kind==='SCOPED_ACCOUNT_PREVIEW'?'NO_WRITE_PROVIDER_PROOF':b?.proof??'DISCOVERY_ONLY',
     free:localStream?'PUBLIC_FEED_NO_CREDENTIAL':b?.kind==='SCOPED_ACCOUNT_PREVIEW'?'WRITE_ENTITLEMENT_NOT_VERIFIED':b?.kind==='LOCAL_ONLY'?'NOT_APPLICABLE':b?.kind==='REFERENCE'?'KEYLESS_NATIVE_REFERENCE':b?.kind==='PUBLIC_REFERENCE'?'KEYLESS_PUBLIC_DATA':b?'OBSERVED_FOR_CURRENT_READ_PROFILE':'NOT_QUALIFIED',
     permissions:localStream?[b.kind==='LOCAL_WATCHLIST'?'local_watchlist_write':'local_cache_read']:b?.kind==='SCOPED_ACCOUNT_PREVIEW'?['existing_profile_read','account_pause_preview']:b?.kind==='LOCAL_ONLY'?['local_prepare']:b?.kind==='REFERENCE'?['keyless_reference']:b?.kind==='PUBLIC_REFERENCE'?['keyless_public_read']:b?['existing_profile_read']:[],
-    errors:b?['EXPLICIT_MODE_REQUIRED','LIVE_DISABLED','INVALID_ARGUMENTS','READ_TIMEOUT','READ_RATE_LIMITED','READ_UPSTREAM_UNAVAILABLE','READ_NETWORK_UNAVAILABLE','READ_ACCESS_DENIED','READ_HTTP_ERROR','READ_INVALID_RESPONSE','READ_TRANSPORT_ERROR','OPERATION_FAILED']:['OPERATION_NOT_EXPOSED']};
+    errors:b?['EXPLICIT_MODE_REQUIRED','LIVE_DISABLED','INVALID_ARGUMENTS','READ_TIMEOUT','READ_RATE_LIMITED','READ_UPSTREAM_UNAVAILABLE','READ_NETWORK_UNAVAILABLE','READ_ACCESS_DENIED','READ_HTTP_ERROR','READ_INVALID_RESPONSE','READ_TRANSPORT_ERROR','OPERATION_FAILED']:[contractBlocked?'BLOCKED_PROVIDER_CONTRACT':'OPERATION_NOT_EXPOSED']};
 }
 export function localRows() { return [{id:'local:plan',surface:'local',name:'plan',official:false},{id:'local:sim_trade_history_evidence',surface:'local',name:'sim_trade_history_evidence',official:false,source:'Simmer authenticated trade history plus exact receipt ID match'},{id:'local:sim_evidence_snapshot',surface:'local',name:'sim_evidence_snapshot',official:false,source:'Simmer authenticated portfolio and active position reads'},{id:'local:polymarket_event',surface:'local',name:'polymarket_event',official:false,source:'Polymarket Gamma public API'},{id:'local:polymarket_market',surface:'local',name:'polymarket_market',official:false,source:'Polymarket Gamma and Simmer market check'},{id:'local:simmer_import_plan',surface:'local',name:'simmer_import_plan',official:false,source:'Simmer import contract, preview only'},{id:'local:polymarket_fixture_search',surface:'local',name:'polymarket_fixture_search',official:false,source:'Polymarket Gamma public search'}, {id:'local:account_pause_preview',surface:'local',name:'account_pause_preview',official:false,source:'Simmer global settings read and local preview'}, ...['status','snapshot','history','continuity','watch'].map(op=>({id:'local:polymarket_stream_'+op,surface:'local',name:'polymarket_stream_'+op,official:false,source:'Polymarket public WebSocket cache'}))]; }
 export async function call(input, execute) {
   if(!plain(input)||Object.keys(input).some(k=>!['mode','id','args'].includes(k)))fail('INVALID_ARGUMENTS');
   requireSimBridgeDispatch(input.mode);
+  if(unqualifiedContext.has(input.id))fail('BLOCKED_PROVIDER_CONTRACT');
   const h=handlers.get(input.id);
   if(!h)fail('OPERATION_NOT_EXPOSED');
   const args=input.args??{};

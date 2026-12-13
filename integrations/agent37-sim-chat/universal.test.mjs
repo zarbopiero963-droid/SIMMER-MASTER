@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { call, describe, localRows } from './universal.mjs';
 
 const never = () => assert.fail('transport was invoked');
@@ -327,6 +329,8 @@ test('native preflight never interprets missing reads or out-of-scope output as 
  const r=await nativePreflight({},async()=>({_meta:{result:{venue:'sim',ok_to_trade:true,reads_complete:false,blockers:[]}}}),
   async()=>{throw Error('provider read failed');});
  assert.equal(r.native_status,'READS_INCOMPLETE');assert.equal(r.trading_paused,null);
+ assert.equal(r.ok_to_trade,null);
+ assert.equal(describe({id:'mcp:simmer_preflight',surface:'mcp'}).proof,'INCOMPLETE_BY_POLICY');
  const s=await nativePreflight({},async()=>({_meta:{result:{venue:'polymarket',ok_to_trade:true,reads_complete:true,blockers:[]}}}),async()=>({}));
  assert.equal(s.native_status,'UNAVAILABLE');assert.equal(s.ok_to_trade,null);assert.equal(s.execution_authorized,false);
  await assert.rejects(nativePreflight({extra_args:['--live']},never,never),{code:'INVALID_ARGUMENTS'});
@@ -348,18 +352,52 @@ test('bridge exposes only local public streaming bindings and does not infer a 2
  await assert.rejects(call({mode:'SIM',id:'local:polymarket_stream_watch',args:{tokens:[],game_ids:[],endpoint:'ws://other'}},never),{code:'INVALID_ARGUMENTS'});
 });
 
-test('native market context verifies UUID and does not mislabel Polymarket estimates or real positions as SIM',async()=>{
- const {nativeMarketContext}=await import('./native-preflight.mjs');
+test('unqualified context is classified and blocked before any bridge transport',async()=>{
  const market_id='11111111-1111-1111-1111-111111111111';
- const fixture={market:{id:market_id,status:'active',current_probability:.6},position:{has_position:true},positions:{sim:null,polymarket:{shares:10}},
-  slippage:{venue:'polymarket',estimates:[{shares:999}]}};
- const reply=x=>({content:[{type:'text',text:JSON.stringify(x)}]});
- const result=await nativeMarketContext({market_id},async id=>{assert.equal(id,market_id);return reply(fixture);});
- assert.equal(result.estimate_scope,'NON_SIM_ESTIMATES_WITHHELD');assert.equal(result.sim_estimates,null);
- assert.equal(result.sim_position,null);assert.equal(result.executable_quote,false);
- await assert.rejects(nativeMarketContext({market_id},async()=>reply({market:{id:'wrong'}})),{code:'READ_INVALID_RESPONSE'});
- await assert.rejects(nativeMarketContext({market_id,venue:'polymarket'},never),{code:'INVALID_ARGUMENTS'});
- await assert.rejects(call({mode:'LIVE',id:'mcp:simmer_get_market_context',args:{market_id}},never),{code:'LIVE_DISABLED'});
+ for(const id of ['mcp:simmer_get_market_context','rest:GET /api/sdk/context/{market_id}',
+                  'sdk:simmer_sdk.client.SimmerClient.get_market_context']){
+  const meta=describe({id,surface:id.split(':')[0],official:true});
+  assert.equal(meta.classification,'BLOCKED_PROVIDER_CONTRACT');
+  assert.equal(meta.bridge,'NOT_EXPOSED');
+  assert.equal(meta.invocation,undefined);
+  await assert.rejects(call({mode:'SIM',id,args:{market_id}},never),{code:'BLOCKED_PROVIDER_CONTRACT'});
+  await assert.rejects(call({mode:'LIVE',id,args:{market_id}},never),{code:'LIVE_DISABLED'});
+ }
+ for(const id of ['rest:GET /api/sdk/markets','rest:GET /api/sdk/positions']){
+  assert.equal(describe({id,surface:'rest',documented:true}).bridge,'READ');
+  await call({mode:'SIM',id,args:{market_id}},(op,args)=>{
+   assert.equal(op,id);assert.deepEqual(args,{market_id});
+  });
+ }
+});
+
+test('native preflight denies Node fetch even with obsolete context settings; Python excludes briefing',()=>{
+ const env={PATH:process.env.PATH,SIMMER_CHAT_CONTEXT_ID:'11111111-1111-1111-1111-111111111111'};
+ const guard=new URL('./preflight-node-get-only.mjs',import.meta.url).href;
+ const result=execFileSync(process.execPath,['--input-type=module','-e',`
+  let requests=0;
+  globalThis.fetch=()=>{requests++};
+  await import(${JSON.stringify(guard)});
+  try{fetch('https://api.simmer.markets/api/sdk/context/'+process.env.SIMMER_CHAT_CONTEXT_ID+'?venue=sim')}
+  catch(e){if(!e.message.startsWith('Denied:'))throw e}
+  if(requests!==0)throw Error('fetch reached transport');
+  process.stdout.write('0');
+ `],{env,encoding:'utf8'});
+ assert.equal(result,'0');
+ const launcher=fileURLToPath(new URL('./preflight-python.py',import.meta.url));
+ const resultPy=execFileSync('python3',['-I','-c',`
+import runpy, sys
+m = runpy.run_path(sys.argv[1])
+origin = 'https://api.simmer.markets'
+allowed = m['allowed']
+assert allowed('GET', origin + '/api/sdk/positions', None)
+assert allowed('GET', origin + '/api/sdk/agents/me', None)
+for path in ('/api/sdk/briefing', '/api/sdk/context/11111111-1111-1111-1111-111111111111?venue=sim'):
+    assert not allowed('GET', origin + path, None)
+assert '/api/sdk/briefing' in m['REQUIRED_NATIVE_READS']
+print('OK')
+ `,launcher],{env,encoding:'utf8'});
+ assert.equal(resultPy,'OK\n');
 });
 
 test('account pause requires exact expected state; an authorized helper receives the explicit target',async()=>{
