@@ -7,6 +7,8 @@ on:
       - 'integrations/agent37-sim-chat/**'
       - 'src/simmer_master/mcp_stdio.py'
       - 'src/simmer_master/portfolio.py'
+      - 'src/simmer_master/settlement_sim.py'
+      - 'tests/test_sim_close_quantity_check.py'
       - 'src/simmer_master/sim_catalog_scope.py'
       - 'src/simmer_master/catalog.py'
       - 'src/simmer_master/execution/sdk_sim_guard.py'
@@ -75,7 +77,7 @@ jobs:
             node --test integrations/agent37-sim-chat/*.test.mjs
           env -i HOME="$tmp/home" PATH="$PATH" PYTHONPATH="$tmp:$PWD/tests" \
             python -m unittest -v test_sim_order_cross_process test_sim_provider_restart \
-            test_sim_ledger_reconciliation_oracle test_sim_fixture_lifecycle test_provider_sim_transport \
+            test_sim_ledger_reconciliation_oracle test_sim_close_quantity_check test_sim_fixture_lifecycle test_provider_sim_transport \
             test_sim_lifecycle test_sim_movement_candidate test_sim_strategy_grants test_sim_provider_mcp_gate \
             test_sim_operator_configuration pr06_sim_order_runtime_test pr07_portfolio_runtime_test pr08_dutch_test pr09_orders_test fast.test_operating_mode_boundary \
             test_sim_catalog_scope test_sim_catalog_stdio r03_catalog_boundary_test test_sdk_sim_guard test_sdk_sim_probe test_native_mcp_relay

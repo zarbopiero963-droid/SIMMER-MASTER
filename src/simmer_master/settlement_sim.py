@@ -263,6 +263,52 @@ def compare_sim_accounting(before, after, fill):
     return SimAccountingCheck(position, balance)
 
 @dataclass(frozen=True)
+class SimCloseQuantityCheck:
+    reported_buy_minus_visible_before: Amount | None
+    visible_before_minus_requested: Amount | None
+    requested_minus_reported_sold: Amount | None
+    reported_buy_minus_reported_sold: Amount | None
+    reported_close_quantity_matches: bool | None
+
+
+def compare_sim_close_quantities(before, after, *, buy_fill, requested, sell_fill):
+    """Compare separately sourced quantities without assigning a cause or an ACK.
+
+    Buy and sell fills are supplied already correlated to this position by the
+    caller. A missing active row is not a zero holding. Signed discrepancies
+    are retained even if the order or the provider's report exceeded the
+    visible holding. This pure comparison makes no claim about realized P&L,
+    prior acquisitions, provider rounding, fees, or settlement.
+    """
+    if (type(before) is not SimAccountingSnapshot or type(after) is not SimAccountingSnapshot
+            or type(before.scope_sha256) is not str
+            or re.fullmatch(r"[a-f0-9]{64}", before.scope_sha256) is None
+            or type(before.position_ref) is not str or _POS.fullmatch(before.position_ref) is None
+            or (after.scope_sha256, after.position_ref) != (before.scope_sha256, before.position_ref)):
+        raise ValueError("SIM close observations have different or invalid scopes")
+    unit = Denomination(Unit.OUTCOME_SHARES, before.position_ref)
+    for name, value in (("visible_before", before.holding), ("visible_after", after.holding),
+                        ("buy_fill", buy_fill), ("requested", requested), ("sell_fill", sell_fill)):
+        if value is not None and (type(value) is not Amount or value.denomination != unit
+                                  or value.value < 0
+                                  or (name in {"buy_fill", "requested", "sell_fill"} and value.value == 0)):
+            raise ValueError("Invalid SIM close quantity or denomination")
+
+    def delta(left, right):
+        return None if left is None or right is None else left - right
+
+    # Compare against the visible pre-SELL holding, never the older BUY
+    # quantity. Explicit zero at the end and all exact quantities are required.
+    exact = None
+    if all(x is not None for x in (before.holding, after.holding, requested, sell_fill)):
+        exact = before.holding == requested == sell_fill and after.holding.value == 0
+    return SimCloseQuantityCheck(
+        delta(buy_fill, before.holding), delta(before.holding, requested),
+        delta(requested, sell_fill), delta(buy_fill, sell_fill), exact,
+    )
+
+
+@dataclass(frozen=True)
 class ObservedSimAccounting:
     intent_sha256: str
     started_utc: datetime
