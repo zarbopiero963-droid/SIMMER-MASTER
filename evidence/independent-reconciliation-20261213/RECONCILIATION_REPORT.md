@@ -16,7 +16,7 @@ Data audit: 2026-12-13. Repository: `zarbopiero963-droid/SIMMER-MASTER`.
 
 È stato generato `CAPABILITY_RECONCILIATION.csv` con una riga per ciascun gruppo. Per ogni ID contiene: etichetta, baseline kind, card owner, stato legacy, numero di righe inventario, conteggio e valori distinti REST/SDK/MCP, test richiesti e riferimenti di delivery/evidenza, SHA delle fonti. I 33 gruppi identificati nelle tranche puntuali hanno uno stato di revisione riportato e il commento sorgente; gli altri 104 sono esplicitamente `NOT_REVIEWED`.
 
-Stati nelle 33 righe esaminate: `{"IMPLEMENTED":7,"PARTIAL":14,"MISSING":10,"NOT_APPLICABLE":4}`. Questi risultati appartengono a tre tranche selettive (catalogo/dati, rischio/eventi/settlement, account/ordini/settings), non sono un campione casuale e non si possono proiettare sul totale. Due candidati CAT aggiuntivi (event discovery pubblico e book venue scoped) sono distinti dai 137 seed e non vanno conteggiati automaticamente.
+Stati nelle 33 righe CAP esaminate: `{"IMPLEMENTED":5,"PARTIAL":14,"MISSING":10,"NOT_APPLICABLE":4}`. In aggiunta, 2 candidati CAT supplementari sono stati valutati IMPLEMENTED nel solo ambito dichiarato (event discovery pubblico e book venue scoped); non appartengono ai 137 gruppi seed. Questi risultati appartengono a tre tranche selettive (catalogo/dati, rischio/eventi/settlement, account/ordini/settings), non sono un campione casuale e non si possono proiettare sul totale. Due candidati CAT aggiuntivi (event discovery pubblico e book venue scoped) sono distinti dai 137 seed e non vanno conteggiati automaticamente.
 
 La matrice di partenza ha 116 FUNCTIONAL_CANDIDATE, 16 SUPPORT_ONLY, 5 CONTROL_PLANE; tutti i 137 sono ancora marcati `LEGACY_GROUP_REQUIRES_REVIEW`. Le 33 decisioni candidate sono {"EXCLUDED":11,"FOLD":3,"RETAIN_AS_DISTINCT":18,"PENDING":1}; le 18 voci RETAIN_AS_DISTINCT hanno tutte `included_in_final_total=NO` perché auxiliary/static/not authenticated in quella review. Quindi non aggiungo 18 funzionalità al denominatore. Resta da verificare ogni equivalenza semantica e includere eventuali capacità atomiche assenti.
 
@@ -38,7 +38,7 @@ La matrice di partenza ha 116 FUNCTIONAL_CANDIDATE, 16 SUPPORT_ONLY, 5 CONTROL_P
 
 ## Conteggio parziale delle tranche (non globale)
 
-Tra le 33 capacità CAP selezionate: 5 IMPLEMENTED (una esplicitamente locale), 14 PARTIAL, 10 MISSING, 4 NOT_APPLICABLE nel perimetro Piero SIM. Denominatore tranche = 33; applicabili = 29; nessuna percentuale globale derivata. I due CAT supplementari sono trattati separatamente.
+Tra le 33 capacità CAP selezionate: 5 IMPLEMENTED (una esplicitamente locale), 14 PARTIAL, 10 MISSING, 4 NOT_APPLICABLE nel perimetro Piero SIM. Denominatore tranche = 33; applicabili = 29; nessuna percentuale globale derivata. I 2 CAT supplementari sono valutati a parte.
 
 ## Discrepanze CI
 
