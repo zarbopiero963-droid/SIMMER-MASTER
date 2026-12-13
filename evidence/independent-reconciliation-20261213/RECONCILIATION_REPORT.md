@@ -175,6 +175,7 @@ Il nuovo [recount per ID di inventario](MATRIX_REFERENCE_RECOUNT.md) e la [matri
 - 88 REST, 223 SDK, 26 MCP, 30 riferimenti ausiliari/altro.
 - 68 gruppi con più di un riferimento primario; 52 gruppi con più di una superficie primaria.
 - I conteggi 44/43 e il precedente 51 non sono riproducibili con questa regola. L'artefatto precedente `CAPABILITY_RECONCILIATION.csv` conta placeholder come `non dedotto` nei campi MCP/REST/SDK: ad esempio CAP-AGENT-WALLET-LIST è 1 REST + 1 SDK + 0 MCP, non 1/1/1. CAP-BACKTEST-REPORT è 0 REST + 59 SDK + 1 MCP + 1 BACKTEST ausiliario, non 4/61/3.
+- La matrice 137-righe è stata corretta nel branch audit: `CAPABILITY_RECONCILIATION.csv` blob `2035afc5874083f496546eaa7bef379606b7c31b`, commit `d98874d240f66323deb2ce559db2c528c7ff0bc1`; ogni riga registra il blob del recount e il metodo `EXACT_INVENTORY_ID_PREFIX`. La versione precedente resta nella storia Git.
 - Il denominatore 137 resta provvisorio: il recount dei riferimenti non certifica l'equivalenza semantica. Il report precedente continua a registrare 33 revisioni selettive e 104 gruppi senza revisione puntuale; i sette indicatori globali e le PR residue restano NON DETERMINABILI.
 
 ### PR #96 — fail-closed
