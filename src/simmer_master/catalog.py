@@ -218,7 +218,10 @@ class CatalogReads:
             fail("BLOCKED_PROVIDER_CONTRACT")
         if not 0 <= seconds <= 30 or abs(Decimal(str(seconds)) - age) > 5:
             fail("BLOCKED_PROVIDER_CONTRACT")
-        for field, expected in (("market_id", market_id), ("side", side), ("action", action)):
+        # OpenAPI binds this route to Polymarket but does not require the
+        # response to echo a venue. If present, it must agree with the route.
+        for field, expected in (("market_id", market_id), ("side", side), ("action", action),
+                                ("venue", "polymarket")):
             if field in data and data[field] != expected:
                 fail("SCOPE_DENIED")
         items = fields({"price": Decimal(data["price"])}, ("price",), {"price": "unit_fraction"})
