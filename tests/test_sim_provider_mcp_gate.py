@@ -382,9 +382,10 @@ def ack(req):
     if case=="timeout":
         raise httpx.ReadTimeout("fixture")
     qty={"shares_bought":2,"cost":1.25} if intent.action=="buy" else {"shares_sold":1.25}
-    return httpx.Response(200,json={"success":True,"venue":"sim","action":intent.action,"side":"yes",
-       "market_id":intent.market,"dry_run":False,"trade_id":"mocked-trade","new_price":0.6,
-       "fill_status":"filled",**qty})
+    scope={} if case in ("buy", "sell") else {"venue":"sim","action":intent.action,"dry_run":False}
+    return httpx.Response(200,json={"success":True,"side":"yes",
+       "market_id":intent.market,"trade_id":"mocked-trade","new_price":0.6,
+       "fill_status":None,**scope,**qty})
 with patch("simmer_master.execution.sim_order._verify_provider_sim_scope") as preflight, \\
      patch.object(SimmerRestReads,"_read_explicit_sim_trades",history), \\
      patch.object(SimmerRestReads,"_read_explicit_sim_projection",proj), \\
@@ -924,7 +925,9 @@ assert record["build_sha"] == "1" * 40
             from collections import defaultdict, deque
             with patch.object(self.f.portfolio.client, "_requests", defaultdict(deque)):
                 got = compare(indexed=True)
-            self.assertEqual(got["history_status"], "matching_trade_reference")
+            self.assertEqual(got["history_status"], "history_page_incomplete"
+                             if expected == "history_page_incomplete"
+                             else "matching_trade_reference")
             self.assertIsNone(got["position_matches"])
             self.assertEqual(got["position_comparison_status"], expected)
             self.assertIsNone(got["balance_matches"])

@@ -379,9 +379,10 @@ class EvidenceStore:
             if quantity <= 0 or (intent.action == "sell" and quantity > Decimal(intent.quantity)):
                 raise ValueError("SIM history quantity conflicts with the acknowledged intent")
             matched = "matching_trade_reference", shares, fields["created_at"]
-        if matched is None:
-            status = "not_observed_in_window" if complete else "history_page_incomplete"
-            matched = status, None, None
+        if not complete:
+            matched = "history_page_incomplete", None, None
+        elif matched is None:
+            matched = "not_observed_in_window", None, None
         return (*matched, complete, tuple(other_position_times))
 
     def compare_sim_trade_observations(self, *, operation, intent, journal, portfolio,

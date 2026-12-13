@@ -304,6 +304,43 @@ class TestProviderSimTransport(unittest.TestCase):
         self.assertEqual(raised.exception.code, "BLOCKED_PROVIDER_CONTRACT")
 
 
+    def test_provider_provisional_receipt_never_overrides_an_explicit_conflict(self):
+        from simmer_master.execution.sim_order import AmbiguousOrder, ref
+        req = order()
+        base = dict(success=True, trade_id="trade-a", market_id="market-a", side="yes",
+                    cost=1.249999, shares_bought=2.125, fill_status=None, new_price=0.6)
+        for changes in ({}, {"venue":"sim"}, {"action":"buy","dry_run":False},
+                        {"venue":"polymarket"}, {"venue":None}, {"dry_run":True},
+                        {"dry_run":0}, {"dry_run":None}, {"action":"sell"}, {"action":None},
+                        {"success":False}, {"trade_id":None}, {"trade_id":"a/b"},
+                        {"market_id":"market-b"}, {"side":"no"}, {"agent_id":"other"},
+                        {"agent_id":None}, {"shares_sold":1}, {"cost":1.26}):
+            with self.subTest(changes=changes):
+                journal = Mock()
+                journal.prepare.return_value = "op-a"
+                journal.claim_sim_attempt.side_effect = [True, False]
+                app = SimOrders(journal=journal, pin="agent-a", api_key="fixture-bearer",
+                                identity=lambda: {"agent_id": "agent-a"}, permit=req,
+                                post=ProviderSimPost())
+                args = dict(market_id="market-a", side="yes", action="buy", venue="sim",
+                            dry_run=False, idempotency_key="test-key-00000001", amount="1.25")
+                handler = Mock(side_effect=lambda _: httpx.Response(200, json=base | changes))
+                with patch("simmer_master.execution.sim_order._verify_provider_sim_scope"), \
+                     patch("httpx.AsyncHTTPTransport", return_value=httpx.MockTransport(handler)):
+                    if not changes or changes in ({"venue":"sim"}, {"action":"buy","dry_run":False}):
+                        got = app.call(**args)
+                        self.assertEqual((got["state"], got["reconciliation"]), ("submitted", "pending"))
+                        self.assertEqual(got["receipt_ref"], ref(b"simmer-sim-trade:trade-a"))
+                        self.assertIsNone(got["legs"][0]["filled_shares"])
+                        self.assertIsNone(got["legs"][0]["fill_price"])
+                    else:
+                        with self.assertRaises(AmbiguousOrder):
+                            app.call(**args)
+                    with self.assertRaises(AmbiguousOrder):
+                        app.call(**args)
+                handler.assert_called_once()
+                journal.reconcile.assert_not_called()
+
     def test_only_observed_provider_status_survives_ambiguous_commit(self):
         from simmer_master.execution.sim_order import AmbiguousOrder
         req = order()
