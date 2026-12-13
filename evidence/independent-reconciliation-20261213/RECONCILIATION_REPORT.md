@@ -48,3 +48,17 @@ Tra le 33 capacità CAP selezionate: 5 IMPLEMENTED (una esplicitamente locale), 
 ## Decisione di audit
 
 Non è ancora possibile dichiarare chiuso il progetto né quantificare le PR residue. Il primo deliverable è una baseline di lavoro riproducibile, con 137 gruppi, 33 revisioni selettive, 104 non revisionati e 21 gap tracciati. La fase successiva è esaminare i 104 gruppi restanti e le equivalenze uno-a-molti, poi assegnare i deliverable alle card e solo allora consolidare il numero di PR nuove. Nessun merge, nessuna scrittura SIM/account, LIVE OFF, Free, €0, #89 commerciale separata, FUTODDS intatto.
+
+
+## Nuova tranche: audit collisioni e gruppi eterogenei
+
+Il controllo incrociato deterministico di `MCP_EXTENSION_MATRIX.csv` (main blob `6411bed817498b3d9a349c616f20cc35361fe3a8`) trova **23 riferimenti REST** e **8 riferimenti SDK** assegnati a più ID canonici; nessuna collisione di nome tool MCP. Queste collisioni non sono tutte duplicati: possono essere crosswalk errato, workflow composto o alias. Sono registrate in `CROSSWALK_COLLISION_AUDIT.csv` e classificate senza forzare merge automatici.
+
+Tre gruppi presentano eterogeneità ad alta confidenza:
+- `CAP-BACKTEST-REPORT`: 61 righe = **59 NATIVA_SDK + 1 tool MCP + 1 COMPOSITA**. Comprende replay engine, store storico, SimState, PaperPortfolio, fee model, regime/volatility gate, skill config e server replay locale. La funzione `simmer_sdk/backtest/replay/server.py:create_app` registra 18 route locali di replay: non è una prova che la feature backtest possieda 18 endpoint provider.
+- `CAP-PORTFOLIO`: 13 righe = 2 NATIVA + 10 NATIVA_SDK + 1 COMPOSITA. Le 10 SDK includono `get_portfolio` e 9 helper `polymarket_fees.py`: questi helper non sono nove endpoint portfolio.
+- `CAP-AGENT-STATUS`: 6 righe mescolano GET agente, `get_settings`, `from_env`, `preflight`, versione SDK e tool MCP. Identità agente, impostazioni utente, supporto client e workflow preflight devono essere separati.
+
+Le 23 collisioni REST includono 18 riferimenti associati anche al replay server locale. Escludendo il catch-all di `CAP-BACKTEST-REPORT`, restano 9 route condivise tra gruppi; 8 SDK symbol restano condivisi. Esempi: `GET /markets/{market_id}` associato anche a cancel-market-orders (probabile crosswalk errato); `GET /user/settings` associato ad Agent Status; `GET /briefing` associato a preflight e wallet import; `prepare_real_trade` associato al trade; `link_wallet` associato a challenge e link. Sono candidati da risolvere, non duplicati da sommare.
+
+File findings: `SEMANTIC_GROUP_FINDINGS.csv`. Il denominatore resta NON DETERMINABILE: questo audit dimostra che la matrice corrente necessita di correzioni semantiche prima di essere usata per il totale.
