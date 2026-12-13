@@ -24,7 +24,7 @@
 | Groups with no primary REST/SDK/MCP reference | 13 |
 | Group memberships identical between the two matrices | 137/137 |
 
-The 30 remaining groups have exactly one primary reference; 16 additional groups have multiple references within one primary surface. The two matrices contain the same 367 inventory IDs under the same 137 canonical group IDs. This is a reference-count reconciliation, **not** proof that the 137 groups are semantically valid capabilities.
+The 56 groups not in the multi-reference or no-primary sets have exactly one primary reference; 16 groups have multiple references within one primary surface; 52 span multiple primary surfaces; 13 have no primary reference. These disjoint classes sum to 137. The two matrices contain the same 367 inventory IDs under the same 137 canonical group IDs. This is a reference-count reconciliation, **not** proof that the 137 groups are semantically valid capabilities.
 
 ## Reproduced defects in the previous audit recount
 
