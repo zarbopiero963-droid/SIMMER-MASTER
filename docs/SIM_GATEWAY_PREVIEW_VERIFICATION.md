@@ -115,3 +115,19 @@ osservato, né semantica lorda/netta attestata per `cost`: il confronto della
 cassa resta indeterminato. La prova del SELL non cambia stato del journal.
 Questo non certifica il saldo contabile, il P&L, una soglia dust del provider
 né il cashout integrale del ciclo DEMO già registrato.
+
+## Dutching e contabilità non atomica
+
+Qualifica **offline** collegata alla scheda `REST-POST/api/sdk/trades/batch`:
+il controllo locale delle gambe del dutching rifiuta riferimenti duplicati,
+valuta diversa da SIM, quote di budget non intere in centesimi e una somma
+delle poste diversa dal piano. Prima, una gamba duplicata poteva sovrascrivere
+silenziosamente la prima durante la lettura del piano. Le osservazioni
+sintetiche restano per singola gamba: parziale, annullata, eseguita o ignota.
+Nessuno stato certifica un saldo di gruppo, né una commissione non osservata.
+
+`pr08_dutch_test` ricontrolla anche `sm_sim_dutch_order` via STDIO: solo preview.
+`pr09_orders_test` conserva la prova separata di riapertura del journal con
+gambe miste, senza reinvio o compensazione. Il batch nativo resta non
+delegato: queste fixture non attestano né correlazione/idempotenza del
+provider né atomicità sul piano Free.

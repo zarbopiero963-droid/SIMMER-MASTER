@@ -8,8 +8,10 @@ on:
       - 'src/simmer_master/mcp_stdio.py'
       - 'src/simmer_master/portfolio.py'
       - 'src/simmer_master/execution/sim_order.py'
+      - 'src/simmer_master/execution/dutching.py'
       - 'tests/test_sim_provider_mcp_gate.py'
       - 'tests/pr07_portfolio_runtime_test.py'
+      - 'tests/pr08_dutch_test.py'
       - 'tests/test_provider_sim_transport.py'
       - 'tests/test_sim_provider_restart.py'
       - 'tests/test_sim_operator_configuration.py'
@@ -62,4 +64,4 @@ jobs:
             python -m unittest -v test_sim_order_cross_process test_sim_provider_restart \
             test_sim_ledger_reconciliation_oracle test_sim_fixture_lifecycle test_provider_sim_transport \
             test_sim_lifecycle test_sim_movement_candidate test_sim_strategy_grants test_sim_provider_mcp_gate \
-            test_sim_operator_configuration pr06_sim_order_runtime_test pr07_portfolio_runtime_test pr09_orders_test fast.test_operating_mode_boundary
+            test_sim_operator_configuration pr06_sim_order_runtime_test pr07_portfolio_runtime_test pr08_dutch_test pr09_orders_test fast.test_operating_mode_boundary
