@@ -175,7 +175,7 @@ Il nuovo [recount per ID di inventario](MATRIX_REFERENCE_RECOUNT.md) e la [matri
 - 88 REST, 223 SDK, 26 MCP, 30 riferimenti ausiliari/altro.
 - 68 gruppi con più di un riferimento primario; 52 gruppi con più di una superficie primaria.
 - I conteggi 44/43 e il precedente 51 non sono riproducibili con questa regola. L'artefatto precedente `CAPABILITY_RECONCILIATION.csv` conta placeholder come `non dedotto` nei campi MCP/REST/SDK: ad esempio CAP-AGENT-WALLET-LIST è 1 REST + 1 SDK + 0 MCP, non 1/1/1. CAP-BACKTEST-REPORT è 0 REST + 59 SDK + 1 MCP + 1 BACKTEST ausiliario, non 4/61/3.
-- La matrice 137-righe è stata corretta nel branch audit: `CAPABILITY_RECONCILIATION.csv` blob `2035afc5874083f496546eaa7bef379606b7c31b`, commit `d98874d240f66323deb2ce559db2c528c7ff0bc1`; ogni riga registra il blob del recount e il metodo `EXACT_INVENTORY_ID_PREFIX`. La versione precedente resta nella storia Git.
+- La matrice 137-righe è stata corretta nel branch audit: `CAPABILITY_RECONCILIATION.csv` blob `617c9cad609e2eda68f3501afe2f01b8ecc1078e`, commit `4eaaf675154aa3b4cf459952baae5d7aa0aa3f6c`; ogni riga registra il blob del recount e il metodo `EXACT_INVENTORY_ID_PREFIX`. La versione precedente resta nella storia Git.
 - Il denominatore 137 resta provvisorio: il recount dei riferimenti non certifica l'equivalenza semantica. Il report precedente continua a registrare 33 revisioni selettive e 104 gruppi senza revisione puntuale; i sette indicatori globali e le PR residue restano NON DETERMINABILI.
 
 ### PR #96 — fail-closed
@@ -246,3 +246,14 @@ La coda [SEMANTIC_REVIEW_QUEUE.csv](SEMANTIC_REVIEW_QUEUE.csv) è stata generata
 - 47 con un solo riferimento primario.
 
 Stati dei 33 gruppi già esaminati: 14 PARTIAL, 10 MISSING (inclusi i due sottostati specifici), 5 IMPLEMENTED (di cui uno solo locale), 4 NOT_APPLICABLE. Questi sono stati di revisione selettiva, non indicatori globali e non una percentuale di copertura. I sette indicatori definitivi e il numero di PR residue restano NON DETERMINABILI finché i 104 gruppi e tutte le 21 RE non sono chiusi con evidenze.
+
+
+### Chiarimento: revisione RE vs revisione statica preesistente
+
+`review_state=NOT_REVIEWED_IN_RE_COMMENT_TRANCHES` significa che il gruppo non ha una revisione puntuale nelle tranche di commenti RE; **non** significa che nessuna analisi statica esista. La coda aggiornata [SEMANTIC_REVIEW_QUEUE.csv](SEMANTIC_REVIEW_QUEUE.csv), blob `7c328de68f056fc6d6d5638ba1898a73c5f27d16`, ora conserva `other_static_semantic_review_refs` e il blob corrente della matrice per ogni gruppo.
+
+La baseline `reconciliation-0010` documenta 258/258 metodi di test riesaminati sinteticamente, ma zero prove autentiche; la vista SDK copre 63 metodi SimmerClient e 160 altri simboli con classificazioni statiche e limiti di test. Il crosswalk collega solo 28/367 inventory, 62/137 canonical e 1 supplement a quella tranche: i collegamenti restano parziali, non equivalenza semantica globale.
+
+Per `CAP-BACKTEST-REPORT`, 58/59 SDK symbols sono presenti nelle quattro `SDK_FAMILIES_0*.tsv` (35+8+10+5); il 59° `SimmerClient.get_paper_summary` è in `client-review.txt`. Il tool MCP `backtest_experiment` è un report locale offline, provato da PR14, non un backtest provider. L'analisi [CAP_BACKTEST_SPLIT_ANALYSIS.md](CAP_BACKTEST_SPLIT_ANALYSIS.md), blob `2a7db08c9fa4c00b097799c4e187b4dc00c3f35d`, propone otto figli e un alias escluso; stato SPLIT_CANDIDATE, REVIEW_REQUIRED. Nessuna promozione di PASS.
+
+La matrice corrente è `CAPABILITY_RECONCILIATION.csv`, blob `617c9cad609e2eda68f3501afe2f01b8ecc1078e`; il conteggio meccanico è corretto, ma la revisione semantica dei gruppi e la riconciliazione delle 21 RE restano aperte.
