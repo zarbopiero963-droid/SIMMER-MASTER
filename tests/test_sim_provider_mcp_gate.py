@@ -596,6 +596,9 @@ with patch("simmer_master.execution.sim_order._verify_provider_sim_scope") as pr
                                    journal=Journal(directory, "agent-a"), pin="agent-a", fixture=False)
                     pair = recovery.reopen_indexed_sim_accounting(**custody)
                     self.assertEqual(len(pair), 2)
+                    # 102-B: the pre-claim observation is bound in the journal.
+                    self.assertEqual(Journal(directory, "agent-a").sim_reconciliation_inputs(
+                        index["operation"], index["intent_sha256"])["before_ref"], index["before_ref"])
                     with self.assertRaises(FileNotFoundError):
                         recovery.reopen_indexed_sim_accounting(**dict(custody, fixture=True))
                     from simmer_master.mcp.registry import canonical

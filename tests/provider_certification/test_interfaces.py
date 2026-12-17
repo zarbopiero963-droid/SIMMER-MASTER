@@ -234,5 +234,49 @@ class RunSdkTests(unittest.TestCase):
             self.assertNotIn(forbidden, script)
 
 
+class McpAllowlistDefenceTests(unittest.TestCase):
+    """FU-100-T: the in-session allowlist refuses any tool outside the read set."""
+
+    def test_a_call_outside_the_allowlist_is_refused_before_it_is_sent(self):
+        from contextlib import asynccontextmanager
+        from unittest.mock import patch
+        import mcp
+        import mcp.client.stdio
+        called = []
+
+        @asynccontextmanager
+        async def fake_stdio(params):
+            yield None, None
+
+        class FakeSession:
+            def __init__(self, read, write):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *exc):
+                return False
+
+            async def initialize(self):
+                return SimpleNamespace(serverInfo=SimpleNamespace(name="fake", version="0"))
+
+            async def list_tools(self):
+                return SimpleNamespace(tools=[SimpleNamespace(name=t["name"], annotations=None) for t in TOOLS])
+
+            async def call_tool(self, tool, args):
+                called.append(tool)
+                raise AssertionError("no tool may be called")
+
+        credentials = SimpleNamespace(child_env=lambda: {})
+        with patch.object(mcp.client.stdio, "stdio_client", fake_stdio), \
+             patch.object(mcp, "ClientSession", FakeSession), \
+             patch.object(cert_interfaces, "MCP_READ_TOOLS", frozenset()):
+            with self.assertRaises(CertificationRefused) as raised:
+                cert_interfaces.run_mcp(["fake-server"], credentials, timeout=5)
+        self.assertEqual(raised.exception.code, "MCP_TOOL_NOT_ALLOWLISTED")
+        self.assertEqual(called, [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -541,8 +541,23 @@ class SimOrders:
             observed = response.status if type(self.post) is ProviderSimPost and type(response) is HttpResponse else None
             if type(observed) is not int or not 100 <= observed <= 599:
                 observed = None
+            # 102-B: a provider trade reference in an unaccepted response is
+            # kept as a lookup key for read-only reconciliation (ESITO INCERTO).
+            if type(self.post) is ProviderSimPost:
+                self._keep_uncertain_reference(op, intent, response)
             raise AmbiguousOrder(op, http_status=observed) from None
         receipt = ref(("simmer-sim-trade:" + trade_id).encode("ascii"))
+        if type(self.post) is ProviderSimPost:
+            # INVIATO: the accepted reference is bound exclusively to this
+            # attempt before anything is reported. A reference already bound
+            # elsewhere makes the outcome uncertain, never a second receipt.
+            # (The fixture lane is confirmed only by its offline attestation.)
+            try:
+                bound = self.journal.bind_sim_acknowledgement(op, intent, receipt[7:])
+            except Exception:
+                bound = False
+            if not bound:
+                raise AmbiguousOrder(op) from None
         try:
             # The fixture callback is not valid provider evidence. The
             # authenticated fill/ledger binding must be qualified separately.
@@ -553,6 +568,18 @@ class SimOrders:
         except Exception:
             pass  # The journal retains the ambiguous state. No compensation.
         return self._result(request, "submitted", op, receipt, None, None, False)
+
+    def _keep_uncertain_reference(self, op, intent, response):
+        """Best effort, local only: never raises, never sends, never retries."""
+        try:
+            if type(response) is not HttpResponse or response.status != 200:
+                return
+            trade_id = _json_object(response).get("trade_id")
+            if type(trade_id) is str and re.fullmatch(r"[A-Za-z0-9_-]{1,128}", trade_id):
+                digest = hashlib.sha256(("simmer-sim-trade:" + trade_id).encode("ascii")).hexdigest()
+                self.journal.record_sim_uncertain_receipt(op, intent, digest)
+        except Exception:
+            pass
 
     @staticmethod
     def _result(req, state, op, receipt, quantity, price, confirmed):
