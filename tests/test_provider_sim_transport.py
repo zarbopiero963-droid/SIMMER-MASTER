@@ -215,6 +215,87 @@ class TestProviderSimTransport(unittest.TestCase):
         identity.assert_not_called()
         self.assertEqual(journal.mock_calls, [])
 
+    def test_preflight_http_denial_stops_before_reading_other_endpoints(self):
+        args = dict(market_id="market-a", action="buy", side="yes", venue="sim",
+                    dry_run=False, amount="1.25", idempotency_key="test-key-00000001")
+        for status in (403, 429):
+            seen = []
+
+            def refused(req):
+                seen.append(req)
+                return httpx.Response(status, headers={"Retry-After": "17"},
+                                      json={"detail": "fixture refusal"})
+
+            journal, identity = Mock(), Mock()
+            app = SimOrders(journal=journal, pin="agent-a", api_key="fixture-bearer",
+                            identity=identity, permit=Order.parse(args), post=ProviderSimPost())
+            with self.subTest(status=status), \
+                 patch("httpx.HTTPTransport", return_value=httpx.MockTransport(refused)), \
+                 patch("httpx.AsyncHTTPTransport") as writer, \
+                 self.assertRaisesRegex(ProviderError, "Could not verify SIM write settings") as err:
+                app.call(**args)
+            self.assertEqual((err.exception.code, err.exception.phase, err.exception.status,
+                              err.exception.retry_after_ms),
+                             ("BLOCKED_AUTHORIZATION", "local_preflight", None, None))
+            self.assertEqual([(r.method, str(r.url)) for r in seen],
+                             [("GET", "https://api.simmer.markets/api/sdk/user/settings")])
+            writer.assert_not_called()
+            identity.assert_not_called()
+            self.assertEqual(journal.mock_calls, [])
+
+    def test_settings_reader_returns_sdk_and_identity_documents(self):
+        seen = []
+        documents = {
+            "/api/sdk/user/settings": {"trading_paused": False},
+            "/api/sdk/settings": {"sdk_real_trading_enabled": False},
+            "/api/sdk/agents/me": {"agent_id": "agent-a"},
+        }
+
+        def respond(req):
+            seen.append((req.method, req.url.path))
+            return httpx.Response(200, stream=httpx.ByteStream(json.dumps(documents[req.url.path]).encode()),
+                                  headers={"Content-Type": "application/json"})
+
+        with patch("httpx.HTTPTransport", return_value=httpx.MockTransport(respond)):
+            settings, identity = _read_sim_write_settings("agent-a", "fixture-bearer")
+        self.assertEqual(settings, {"sdk_real_trading_enabled": False})
+        self.assertEqual(identity, {"agent_id": "agent-a"})
+        self.assertEqual(seen, [("GET", path) for path in documents])
+
+    def test_invalid_provider_document_prevents_order_transport(self):
+        for body in (b'not-json', b'[]', b'null'):
+            with self.subTest(body=body):
+                seen = []
+                def respond(req):
+                    seen.append((req.method, req.url.path))
+                    return httpx.Response(200, stream=httpx.ByteStream(body),
+                                          headers={"Content-Type": "application/json"})
+                with patch("httpx.HTTPTransport", return_value=httpx.MockTransport(respond)), \
+                     patch("httpx.AsyncHTTPTransport") as post, self.assertRaises(ProviderError) as err:
+                    ProviderSimPost().send(order(), "fixture-bearer", pin="agent-a")
+                post.assert_not_called()
+                self.assertEqual((err.exception.phase, err.exception.status), ("local_preflight", None))
+                self.assertEqual(seen, [("GET", "/api/sdk/user/settings")])
+
+    def test_wrong_provider_agent_denies_before_order_client_identity_or_journal(self):
+        provider = ProviderSimPost()
+        identity = Mock(side_effect=AssertionError("identity not expected"))
+        journal = Mock()
+        app = SimOrders(journal=journal, pin="agent-a", api_key="fixture-bearer",
+                       identity=identity, permit=order(), post=provider)
+        with patch.dict("os.environ", {"ENABLE_PROVIDER_SIM": "yes", "WALLET_PRIVATE_KEY": "synthetic"}), \
+             patch("httpx.AsyncHTTPTransport", side_effect=AssertionError("socket path not expected")):
+            for fn in (lambda: provider.send(order(), "fixture-bearer", pin="agent-a"),
+                       lambda: anyio.run(provider._post, order(), "fixture-bearer", "agent-a"),
+                       lambda: app.call(market_id="market-a", side="yes", action="buy",
+                         venue="sim", dry_run=False, idempotency_key="test-key-00000001",
+                         amount="1.25")):
+                with self.assertRaises(ProviderError) as raised:
+                    fn()
+                self.assertEqual(raised.exception.code, "BLOCKED_AUTHORIZATION")
+        identity.assert_not_called()
+        self.assertEqual(journal.mock_calls, [])
+
     def test_provider_send_runs_one_preflight_and_never_redirects_or_retries(self):
         provider = ProviderSimPost()
         for request in (order(quantity="12345678901234567890.123456789"), order("sell", "0.0000000123456789")):
@@ -360,6 +441,43 @@ class TestProviderSimTransport(unittest.TestCase):
             project(observed, req)
         self.assertEqual(raised.exception.code, "BLOCKED_PROVIDER_CONTRACT")
 
+
+    def test_provider_provisional_receipt_never_overrides_an_explicit_conflict(self):
+        from simmer_master.execution.sim_order import AmbiguousOrder, ref
+        req = order()
+        base = dict(success=True, trade_id="trade-a", market_id="market-a", side="yes",
+                    cost=1.249999, shares_bought=2.125, fill_status=None, new_price=0.6)
+        for changes in ({}, {"venue":"sim"}, {"action":"buy","dry_run":False},
+                        {"venue":"polymarket"}, {"venue":None}, {"dry_run":True},
+                        {"dry_run":0}, {"dry_run":None}, {"action":"sell"}, {"action":None},
+                        {"success":False}, {"trade_id":None}, {"trade_id":"a/b"},
+                        {"market_id":"market-b"}, {"side":"no"}, {"agent_id":"other"},
+                        {"agent_id":None}, {"shares_sold":1}, {"cost":1.26}):
+            with self.subTest(changes=changes):
+                journal = Mock()
+                journal.prepare.return_value = "op-a"
+                journal.claim_sim_attempt.side_effect = [True, False]
+                app = SimOrders(journal=journal, pin="agent-a", api_key="fixture-bearer",
+                                identity=lambda: {"agent_id": "agent-a"}, permit=req,
+                                post=ProviderSimPost())
+                args = dict(market_id="market-a", side="yes", action="buy", venue="sim",
+                            dry_run=False, idempotency_key="test-key-00000001", amount="1.25")
+                handler = Mock(side_effect=lambda _: httpx.Response(200, json=base | changes))
+                with patch("simmer_master.execution.sim_order._verify_provider_sim_scope"), \
+                     patch("httpx.AsyncHTTPTransport", return_value=httpx.MockTransport(handler)):
+                    if not changes or changes in ({"venue":"sim"}, {"action":"buy","dry_run":False}):
+                        got = app.call(**args)
+                        self.assertEqual((got["state"], got["reconciliation"]), ("submitted", "pending"))
+                        self.assertEqual(got["receipt_ref"], ref(b"simmer-sim-trade:trade-a"))
+                        self.assertIsNone(got["legs"][0]["filled_shares"])
+                        self.assertIsNone(got["legs"][0]["fill_price"])
+                    else:
+                        with self.assertRaises(AmbiguousOrder):
+                            app.call(**args)
+                    with self.assertRaises(AmbiguousOrder):
+                        app.call(**args)
+                handler.assert_called_once()
+                journal.reconcile.assert_not_called()
 
     def test_only_observed_provider_status_survives_ambiguous_commit(self):
         from simmer_master.execution.sim_order import AmbiguousOrder

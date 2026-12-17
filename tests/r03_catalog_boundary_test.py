@@ -70,6 +70,66 @@ class MarketBoundary(unittest.TestCase):
             self.assertEqual(err.exception.code, code)
             self.assertEqual(len(f.calls), 2)
 
+    def test_executable_quote_never_relabels_an_explicit_different_venue(self):
+        f = FixtureReads()
+        now = datetime(2026, 12, 4, tzinfo=timezone.utc)
+        cat = CatalogReads(f.client, clock=lambda: now)
+        path = "/api/sdk/markets/m1/executable-price"
+        valid = dict(success=True, price=.71, quote_ts=now.isoformat(), quote_age_seconds=0)
+        expected = [("/api/sdk/agents/me", {}, True),
+                    (path, {"side": ["no"], "action": ["sell"], "apply_buffer": ["false"]}, True)]
+        for patch in ({}, {"venue": "polymarket"}):
+            f.calls.clear()
+            f.payloads[path] = valid | patch
+            result = cat.price(market_id="m1", side="no", action="sell", apply_buffer=False)
+            self.assertEqual(result["schema_id"], "polymarket-executable-quote")
+            self.assertEqual(result["records"][0]["fields"][0]["value"], "0.71")
+            self.assertEqual(f.calls, expected)
+        for venue in ("sim", "kalshi", None, True):
+            with self.subTest(venue=venue):
+                f.calls.clear()
+                f.payloads[path] = valid | {"venue": venue}
+                with self.assertRaises(ProviderError) as err:
+                    cat.price(market_id="m1", side="no", action="sell", apply_buffer=False)
+                self.assertEqual(err.exception.code, "SCOPE_DENIED")
+                self.assertEqual(f.calls, expected)
+
+    def test_stdio_quote_rejects_contradictory_venue_and_keeps_fixture_provenance(self):
+        root = Path(__file__).resolve().parents[1]
+        code = """
+import anyio
+from datetime import datetime, timezone
+from pr04_catalog_runtime_test import FixtureReads
+from simmer_master.catalog import CatalogReads
+from simmer_master.mcp_stdio import build_server, serve
+fixed = datetime(2026, 12, 4, tzinfo=timezone.utc)
+f = FixtureReads()
+f.payloads["/api/sdk/markets/m1/executable-price"] = lambda q: dict(
+    success=True, price=.71, quote_ts=fixed.isoformat(), quote_age_seconds=0,
+    venue="polymarket" if q.get("apply_buffer") == ["true"] else "sim")
+anyio.run(serve, build_server(f.client, catalog=CatalogReads(f.client, clock=lambda: fixed)))
+"""
+        async def go():
+            spec = StdioServerParameters(command=sys.executable, args=["-c", code],
+                env={"PYTHONPATH": f"{root/'src'}:{root/'tests'}"})
+            async with stdio_client(spec) as (read, write):
+                async with ClientSession(read, write) as session:
+                    await session.initialize()
+                    name = "sm_get_markets_market_id_executable_price"
+                    args = {"market_id": "m1", "side": "no", "action": "sell"}
+                    ok = await session.call_tool(name, args | {"apply_buffer": True})
+                    self.assertFalse(ok.isError, ok.structuredContent)
+                    self.assertEqual(ok.structuredContent["provenance"], "fixture")
+                    self.assertEqual(ok.structuredContent["status"], "partial")
+                    self.assertFalse(ok.structuredContent["complete"])
+                    refused = await session.call_tool(name, args | {"apply_buffer": False})
+                    self.assertTrue(refused.isError, refused.structuredContent)
+                    self.assertEqual(refused.structuredContent["error"]["code"], "SCOPE_DENIED")
+        async def bounded():
+            with anyio.fail_after(10):
+                await go()
+        anyio.run(bounded)
+
     def test_stdio_selected_score_is_partial_and_has_no_execution(self):
         root = Path(__file__).resolve().parents[1]
         code = """

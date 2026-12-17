@@ -1,0 +1,83 @@
+name: SIM gateway and preview (offline)
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/sim-gateway-preview.yml'
+      - 'integrations/agent37-sim-chat/**'
+      - 'src/simmer_master/mcp_stdio.py'
+      - 'src/simmer_master/portfolio.py'
+      - 'src/simmer_master/settlement_sim.py'
+      - 'tests/test_sim_close_quantity_check.py'
+      - 'src/simmer_master/sim_catalog_scope.py'
+      - 'src/simmer_master/catalog.py'
+      - 'src/simmer_master/execution/sdk_sim_guard.py'
+      - 'src/simmer_master/execution/sdk_sim_probe.py'
+      - 'src/simmer_master/execution/native_mcp_relay.py'
+      - 'tests/test_native_mcp_relay.py'
+      - 'tests/test_sdk_sim_probe.py'
+      - 'tests/test_sdk_sim_guard.py'
+      - 'tests/r03_catalog_boundary_test.py'
+      - 'tests/pr04_catalog_runtime_test.py'
+      - 'tests/hard/test_score_provider_read.py'
+      - 'tests/test_sim_catalog_scope.py'
+      - 'tests/test_sim_catalog_stdio.py'
+      - 'src/simmer_master/execution/sim_order.py'
+      - 'src/simmer_master/execution/dutching.py'
+      - 'tests/test_sim_provider_mcp_gate.py'
+      - 'tests/pr07_portfolio_runtime_test.py'
+      - 'tests/pr08_dutch_test.py'
+      - 'tests/test_provider_sim_transport.py'
+      - 'tests/test_sim_provider_restart.py'
+      - 'tests/test_sim_operator_configuration.py'
+      - 'audit/verify_full_coverage.py'
+      - 'FULL_COVERAGE_MATRIX.csv'
+      - 'docs/SIM_GATEWAY_PREVIEW_VERIFICATION.md'
+permissions:
+  contents: read
+jobs:
+  offline:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha }}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - run: python -m pip install .
+      - name: Run fixture suites without credentials or network
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          mkdir "$tmp/home"
+          cat >"$tmp/sitecustomize.py" <<'PY'
+          import socket
+          def blocked(*args, **kwargs):
+              raise RuntimeError("offline test: networking blocked")
+          socket.create_connection = blocked
+          socket.getaddrinfo = blocked
+          socket.socket.connect = blocked
+          socket.socket.connect_ex = blocked
+          PY
+          cat >"$tmp/guard.cjs" <<'JS'
+          globalThis.fetch = () => { throw Error('offline test: fetch blocked'); };
+          require('node:net').Socket.prototype.connect = () => {
+            throw Error('offline test: connection blocked');
+          };
+          JS
+          git rev-parse HEAD
+          env -i HOME="$tmp/home" PATH="$PATH" PYTHONPATH="$tmp" \
+            python audit/verify_full_coverage.py
+          env -i HOME="$tmp/home" PATH="$PATH" NODE_OPTIONS="--require=$tmp/guard.cjs" \
+            node --test integrations/agent37-sim-chat/*.test.mjs
+          env -i HOME="$tmp/home" PATH="$PATH" PYTHONPATH="$tmp:$PWD/tests" \
+            python -m unittest -v test_sim_order_cross_process test_sim_provider_restart \
+            test_sim_ledger_reconciliation_oracle test_sim_close_quantity_check test_sim_fixture_lifecycle test_provider_sim_transport \
+            test_sim_lifecycle test_sim_movement_candidate test_sim_strategy_grants test_sim_provider_mcp_gate \
+            test_sim_operator_configuration pr06_sim_order_runtime_test pr07_portfolio_runtime_test pr08_dutch_test pr09_orders_test fast.test_operating_mode_boundary \
+            test_sim_catalog_scope test_sim_catalog_stdio r03_catalog_boundary_test test_sdk_sim_guard test_sdk_sim_probe test_native_mcp_relay

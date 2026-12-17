@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { call, describe, localRows } from './universal.mjs';
 
 const never = () => assert.fail('transport was invoked');
@@ -106,8 +108,26 @@ test('public grouped search accepts provider over-return and uses title or event
   return {content:[{type:'text',text:JSON.stringify({markets:items,limit_applied:1})}]};
  });
  assert.equal(r.provider_returned,4);assert.equal(r.matched_returned,2);
+ assert.equal(r.provider_requested_limit,1);assert.equal(r.provider_limit_exceeded,true);
+ assert.equal(r.local_limit,1);assert.equal(r.returned_count,1);
  assert.equal(r.output_truncated,true);assert.equal(r.markets.length,1);
  assert.equal(r.markets[0].id,'match1');assert.equal(r.markets[0].event_name,'Como vs Bologna');
+});
+
+test('browse distinguishes the actual upstream request from the local page limit',async()=>{
+ const {reference}=await import('./native-reference.mjs');
+ const items=[{id:'one',question:'One'},{id:'two',question:'Two'}];
+ let calls=0;
+ const r=await reference('simmer_browse_markets',{limit:1,local_offset:1},async(n,wire)=>{
+  calls++;assert.equal(n,'simmer_browse_markets');assert.deepEqual(wire,{limit:2});
+  return {content:[{type:'text',text:JSON.stringify({markets:items,limit_applied:999})}]};
+ });
+ assert.equal(calls,1);assert.equal(r.provider_requested_limit,2);
+ assert.equal(r.provider_returned,2);assert.equal(r.provider_limit_exceeded,false);
+ assert.equal(r.local_limit,1);assert.equal(r.returned_count,1);
+ assert.equal(r.markets[0].id,'two');assert.equal(r.next_local_offset,null);
+ const schema=describe({id:'mcp:simmer_browse_markets',surface:'mcp'}).output_fields;
+ for(const f of ['provider_requested_limit','provider_limit_exceeded','local_limit','returned_count'])assert.ok(schema.includes(f));
 });
 
 test('fixture filters discard season futures, require real event date, deduplicate then paginate locally',async()=>{
@@ -327,6 +347,8 @@ test('native preflight never interprets missing reads or out-of-scope output as 
  const r=await nativePreflight({},async()=>({_meta:{result:{venue:'sim',ok_to_trade:true,reads_complete:false,blockers:[]}}}),
   async()=>{throw Error('provider read failed');});
  assert.equal(r.native_status,'READS_INCOMPLETE');assert.equal(r.trading_paused,null);
+ assert.equal(r.ok_to_trade,null);
+ assert.equal(describe({id:'mcp:simmer_preflight',surface:'mcp'}).proof,'INCOMPLETE_BY_POLICY');
  const s=await nativePreflight({},async()=>({_meta:{result:{venue:'polymarket',ok_to_trade:true,reads_complete:true,blockers:[]}}}),async()=>({}));
  assert.equal(s.native_status,'UNAVAILABLE');assert.equal(s.ok_to_trade,null);assert.equal(s.execution_authorized,false);
  await assert.rejects(nativePreflight({extra_args:['--live']},never,never),{code:'INVALID_ARGUMENTS'});
@@ -348,39 +370,116 @@ test('bridge exposes only local public streaming bindings and does not infer a 2
  await assert.rejects(call({mode:'SIM',id:'local:polymarket_stream_watch',args:{tokens:[],game_ids:[],endpoint:'ws://other'}},never),{code:'INVALID_ARGUMENTS'});
 });
 
-test('native market context verifies UUID and does not mislabel Polymarket estimates or real positions as SIM',async()=>{
- const {nativeMarketContext}=await import('./native-preflight.mjs');
+test('unqualified context is classified and blocked before any bridge transport',async()=>{
  const market_id='11111111-1111-1111-1111-111111111111';
- const fixture={market:{id:market_id,status:'active',current_probability:.6},position:{has_position:true},positions:{sim:null,polymarket:{shares:10}},
-  slippage:{venue:'polymarket',estimates:[{shares:999}]}};
- const reply=x=>({content:[{type:'text',text:JSON.stringify(x)}]});
- const result=await nativeMarketContext({market_id},async id=>{assert.equal(id,market_id);return reply(fixture);});
- assert.equal(result.estimate_scope,'NON_SIM_ESTIMATES_WITHHELD');assert.equal(result.sim_estimates,null);
- assert.equal(result.sim_position,null);assert.equal(result.executable_quote,false);
- await assert.rejects(nativeMarketContext({market_id},async()=>reply({market:{id:'wrong'}})),{code:'READ_INVALID_RESPONSE'});
- await assert.rejects(nativeMarketContext({market_id,venue:'polymarket'},never),{code:'INVALID_ARGUMENTS'});
- await assert.rejects(call({mode:'LIVE',id:'mcp:simmer_get_market_context',args:{market_id}},never),{code:'LIVE_DISABLED'});
+ for(const id of ['mcp:simmer_get_market_context','rest:GET /api/sdk/context/{market_id}',
+                  'sdk:simmer_sdk.client.SimmerClient.get_market_context']){
+  const meta=describe({id,surface:id.split(':')[0],official:true});
+  assert.equal(meta.classification,'BLOCKED_PROVIDER_CONTRACT');
+  assert.equal(meta.bridge,'NOT_EXPOSED');
+  assert.equal(meta.invocation,undefined);
+  await assert.rejects(call({mode:'SIM',id,args:{market_id}},never),{code:'BLOCKED_PROVIDER_CONTRACT'});
+  await assert.rejects(call({mode:'LIVE',id,args:{market_id}},never),{code:'LIVE_DISABLED'});
+ }
+ for(const id of ['rest:GET /api/sdk/markets','rest:GET /api/sdk/positions']){
+  assert.equal(describe({id,surface:'rest',documented:true}).bridge,'READ');
+  await call({mode:'SIM',id,args:{market_id}},(op,args)=>{
+   assert.equal(op,id);assert.deepEqual(args,{market_id});
+  });
+ }
 });
 
-test('account pause has no resume request and requires exact expected state',async()=>{
- const {accountPause}=await import('./account-pause.mjs');
+test('native preflight denies Node fetch even with obsolete context settings; Python excludes briefing',()=>{
+ const env={PATH:process.env.PATH,SIMMER_CHAT_CONTEXT_ID:'11111111-1111-1111-1111-111111111111'};
+ const guard=new URL('./preflight-node-get-only.mjs',import.meta.url).href;
+ const result=execFileSync(process.execPath,['--input-type=module','-e',`
+  let requests=0;
+  globalThis.fetch=()=>{requests++};
+  await import(${JSON.stringify(guard)});
+  try{fetch('https://api.simmer.markets/api/sdk/context/'+process.env.SIMMER_CHAT_CONTEXT_ID+'?venue=sim')}
+  catch(e){if(!e.message.startsWith('Denied:'))throw e}
+  if(requests!==0)throw Error('fetch reached transport');
+  process.stdout.write('0');
+ `],{env,encoding:'utf8'});
+ assert.equal(result,'0');
+ const launcher=fileURLToPath(new URL('./preflight-python.py',import.meta.url));
+ const resultPy=execFileSync('python3',['-I','-c',`
+import runpy, sys
+m = runpy.run_path(sys.argv[1])
+origin = 'https://api.simmer.markets'
+allowed = m['allowed']
+assert allowed('GET', origin + '/api/sdk/positions', None)
+assert allowed('GET', origin + '/api/sdk/agents/me', None)
+for path in ('/api/sdk/briefing', '/api/sdk/context/11111111-1111-1111-1111-111111111111?venue=sim'):
+    assert not allowed('GET', origin + path, None)
+assert '/api/sdk/briefing' in m['REQUIRED_NATIVE_READS']
+print('OK')
+ `,launcher],{env,encoding:'utf8'});
+ assert.equal(resultPy,'OK\n');
+});
+
+test('account pause has no resume request, requires exact expected state and is preview-only by default',async()=>{
+ // PR #99 semantics (pause-only; SIM-only resumption not demonstrated) with the
+ // PR #96 fail-closed default: without explicit flags the setter is never reached.
+ const {accountPause,planAccountPause}=await import('./account-pause.mjs');
  const paused=async()=>({trading_paused:true,sdk_real_trading_enabled:false});
+ const active=async()=>({trading_paused:false,sdk_real_trading_enabled:false});
  const state=await accountPause({trading_paused:true,expected_trading_paused:true},paused,never);
  assert.equal(state.outcome,'ALREADY_PAUSED');assert.equal(state.patch_attempted,false);
- assert.equal((await accountPause({trading_paused:false,expected_trading_paused:true},paused,never)).outcome,'RESUME_ISOLATION_UNVERIFIED');
+ assert.equal((await accountPause({trading_paused:false,expected_trading_paused:true},paused,never,false)).outcome,'RESUME_ISOLATION_UNVERIFIED');
+ const args={trading_paused:true,expected_trading_paused:false};
+ let attempts=0;
+ const deniedByDefault=await accountPause(args,active,async()=>{attempts++;return 204;});
+ assert.equal(deniedByDefault.outcome,'OPERATOR_APPROVAL_REQUIRED');assert.equal(deniedByDefault.patch_attempted,false);
+ assert.equal(deniedByDefault.execution_authorized,false);assert.equal(attempts,0);
+ const refused=await accountPause(args,active,async()=>{attempts++;return 400;},false);
+ assert.equal(attempts,1);assert.equal(refused.outcome,'PROVIDER_REJECTED');assert.equal(refused.provider_http_status,400);
  assert.equal((await accountPause({trading_paused:true,expected_trading_paused:false},paused,never)).outcome,'STALE_EXPECTATION');
  await assert.rejects(accountPause({trading_paused:true,expected_trading_paused:true,sdk_real_trading_enabled:true},never,never),{code:'INVALID_ARGUMENTS'});
  await assert.rejects(call({mode:'LIVE',id:'local:account_pause_preview',args:{}},never),{code:'LIVE_DISABLED'});
  await assert.rejects(call({mode:'SIM',id:'rest:PATCH /api/sdk/user/settings',args:{}},never),{code:'OPERATION_NOT_EXPOSED'});
- assert.equal((await accountPause({trading_paused:true,expected_trading_paused:false},async()=>({trading_paused:false}),never,true)).outcome,'OPERATOR_APPROVAL_REQUIRED');
+ assert.equal((await accountPause(args,active,never,true)).outcome,'OPERATOR_APPROVAL_REQUIRED');
+ assert.equal(typeof planAccountPause,'function');
+});
+test('public account preview dispatch performs exactly one GET and never attempts a PATCH',async()=>{
+ const {mkdtempSync,mkdirSync,writeFileSync,rmSync}=await import('node:fs');
+ const {execFileSync}=await import('node:child_process');
+ const {tmpdir}=await import('node:os');
+ const {join}=await import('node:path');
+ const home=mkdtempSync(join(tmpdir(),'simmer-preview-fixture-'));
+ try{
+  const dir=join(home,'.config','simmer');mkdirSync(dir,{recursive:true});
+  writeFileSync(join(dir,'credentials.env'),'SIMMER_API_KEY=fixture-key-only\n',{mode:0o600});
+  const url=JSON.stringify(new URL('./universal.mjs',import.meta.url).href);
+  const script=`
+   import assert from 'node:assert/strict';
+   import {call} from ${url};
+   const requests=[];
+   globalThis.fetch=async (url,options)=>{
+    requests.push([String(url),options.method]);
+    assert.equal(options.method,'GET');
+    return Response.json({trading_paused:false,sdk_real_trading_enabled:false});
+   };
+   const reply=await call({mode:'SIM',id:'local:account_pause_preview',
+    args:{trading_paused:true,expected_trading_paused:false}});
+   assert.deepEqual(requests,[['https://api.simmer.markets/api/sdk/user/settings','GET']]);
+   assert.equal(reply.outcome,'OPERATOR_APPROVAL_REQUIRED');
+   assert.equal(reply.patch_attempted,false);
+   assert.equal(reply.execution_authorized,false);
+   assert.equal(reply.provider_http_status,null);
+  `;
+  execFileSync(process.execPath,['--input-type=module','--eval',script],{
+   env:{HOME:home,PATH:process.env.PATH,NODE_OPTIONS:process.env.NODE_OPTIONS??''},timeout:5000
+  });
+ }finally{rmSync(home,{recursive:true,force:true});}
 });
 test('account pause executes a single fixture mutation and requires independent readback',async()=>{
  const {accountPause}=await import('./account-pause.mjs');
  let reads=0,sends=0;
- const r=await accountPause({trading_paused:true,expected_trading_paused:false},async()=>({trading_paused:++reads>1}),async()=>{++sends;return 200;});
+ const r=await accountPause({trading_paused:true,expected_trading_paused:false},async()=>({trading_paused:++reads>1}),async()=>{++sends;return 200;},false,true);
  assert.equal(r.outcome,'PAUSED_CONFIRMED');assert.equal(r.after,true);assert.equal(r.patch_attempted,true);assert.equal(sends,1);assert.equal(reads,2);
  reads=0;
- const s=await accountPause({trading_paused:true,expected_trading_paused:false},async()=>{++reads;return {trading_paused:false};},async()=>{throw Error('timeout');});
+ const s=await accountPause({trading_paused:true,expected_trading_paused:false},async()=>{++reads;return {trading_paused:false};},async()=>{throw Error('timeout');},false,true);
  assert.equal(s.outcome,'WRITE_UNCERTAIN');assert.equal(s.after,null);assert.equal(reads,1);
 });
 

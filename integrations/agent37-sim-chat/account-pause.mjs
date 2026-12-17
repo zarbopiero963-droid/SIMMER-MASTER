@@ -8,7 +8,8 @@ export async function transportPauseOnly(key,fetcher){
   body:JSON.stringify({trading_paused:true}),signal:AbortSignal.timeout(10000)});
  return r.status;
 }
-export async function accountPause(args={},get,setPause,previewOnly=false){
+// Fail closed (PR #96): a caller that omits previewOnly never reaches the setter.
+export async function accountPause(args={},get,setPause,previewOnly=true){
  if(!args||Object.getPrototypeOf(args)!==Object.prototype||Object.keys(args).length!==2||
     typeof args.trading_paused!=='boolean'||typeof args.expected_trading_paused!=='boolean')
   throw new ReadFailure('INVALID_ARGUMENTS');

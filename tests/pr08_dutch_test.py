@@ -3,6 +3,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import json
+import os
 from pathlib import Path
 import random
 import sys
@@ -112,13 +113,49 @@ class DutchTests(unittest.TestCase):
             with self.assertRaises(ProviderError):
                 reconcile_fixture_legs(plan,rows)
 
+    def test_fixture_plan_cannot_silently_overwrite_duplicate_or_overbudget_legs(self):
+        plan = self.plan()
+        first, *rest = plan["rows"]
+        second, *remaining = rest
+        for label, bad in (
+            ("duplicate", dict(plan, rows=[first, dict(first, stake_sim="19.00"), *rest])),
+            ("unallocated", dict(plan, rows=[dict(first, stake_sim="19.00"), *rest])),
+            ("overbudget", dict(plan, rows=[dict(first, stake_sim="21.00"), *rest])),
+            ("fractional cents", dict(plan, rows=[
+                dict(first, stake_sim="20.001"), dict(second, stake_sim="24.999"), *remaining])),
+            ("wrong currency", dict(plan, currency="USDC")),
+            ("empty plan", dict(plan, rows=[])),
+        ):
+            with self.subTest(label=label):
+                with self.assertRaises(ProviderError) as err:
+                    reconcile_fixture_legs(bad, [])
+                self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
+
+    def test_partial_canceled_and_missing_legs_remain_separate_without_cash_proof(self):
+        plan = self.plan()
+        partial = dict(leg_ref=IDS[0], state="partial", spent_sim="19.99", receipt_ref="fixture-part")
+        canceled = dict(leg_ref=IDS[1], state="canceled", spent_sim="0", receipt_ref=None)
+        filled = dict(leg_ref=IDS[2], state="filled", spent_sim="25.00", receipt_ref="fixture-full")
+        expected = {IDS[0]: "partial", IDS[1]: "canceled", IDS[2]: "filled", IDS[3]: "unknown"}
+        for rows in ([partial, canceled, filled], [filled, canceled, partial]):
+            self.assertEqual(reconcile_fixture_legs(plan, rows), expected)
+        with self.assertRaises(ProviderError) as err:
+            reconcile_fixture_legs(plan, [partial, dict(filled, receipt_ref=partial["receipt_ref"])])
+        self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
+        # A fill status here is not an accounting proof. Do not mix in amounts
+        # from unqualified fields or use an omitted fee as zero.
+        with self.assertRaises(ProviderError) as err:
+            reconcile_fixture_legs(plan, [dict(partial, fee_sim=None)])
+        self.assertEqual(err.exception.code, "VALIDATION_ERROR")
+
     def test_mcp_sdk_stdio_preview_only_and_schema(self):
         root=Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as tmp:
             Journal(Path(tmp),"score-fixture",create=True)
             spec=StdioServerParameters(command=sys.executable,args=["-m","simmer_master.mcp_stdio",
                     "--evidence-dir",tmp,"--build-sha","1"*40,"--journal-dir",tmp,
-                    "--journal-scope","score-fixture","--correct-score-fixture"],env={"PYTHONPATH":str(root/"src")})
+                    "--journal-scope","score-fixture","--correct-score-fixture"],
+                    env={"PYTHONPATH": os.pathsep.join(filter(None, (str(root/"src"), os.environ.get("PYTHONPATH"))))})
             async def verify():
                 with anyio.fail_after(15):
                     async with stdio_client(spec) as (read,write):

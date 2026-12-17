@@ -55,6 +55,15 @@ def main():
         if k in keys:
             for field in ('roadmap_pr','tool_simmer_master','delivery_v2','certificazione_v2','gate_v2'):
                 assert r[field] == mcp[k][field] == plans[k][field], (k,field)
+    profile_path = 'docs/SIM_GATEWAY_PREVIEW_VERIFICATION.md'
+    profile_anchor = 'schede-monetarie-per-operazione'
+    pointer = f'Scheda: {profile_path}#{profile_anchor}'
+    section = (ROOT / profile_path).read_text(encoding='utf-8')
+    assert '## Schede monetarie per operazione' in section
+    listed = re.findall(r'^\| `((?:REST|SDK|MCP)-[^`]+)` \|', section, re.M)
+    linked = {k for k in keys if pointer in full[k]['prove_v2']}
+    assert listed and len(set(listed)) == len(listed) and set(listed) == linked
+    print(f'Collegamenti alle schede monetarie: {len(linked)}/{len(linked)}.')
     print(f'PASS statico: {len(keys)}/367 voci baseline, {len(full)} righe totali, {len(groups)} PR.')
     print('Non costituisce PASS di implementazione, provider, test HARD o SIM.')
 

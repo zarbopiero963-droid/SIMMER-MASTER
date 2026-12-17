@@ -12,14 +12,17 @@ import sys
 from urllib.parse import urlsplit
 
 ORIGIN = "api.simmer.markets"
-READ_PATHS = frozenset({"/api/sdk/agents/me", "/api/sdk/briefing", "/api/sdk/positions"})
+REQUIRED_NATIVE_READS = frozenset({"/api/sdk/agents/me", "/api/sdk/briefing", "/api/sdk/positions"})
+# Briefing has no established effect-free provider contract. The native
+# verdict remains incomplete when this required read is withheld.
+ALLOWED_READS = REQUIRED_NATIVE_READS - {"/api/sdk/briefing"}
 SKILL_HASH = "a7894a27a546d74f42735e5aea54c91c1b5867970c3214fbb5600d6e55433f62"
 SDK_HASH = "5afc42ba3976723ce79aaa25a1aa81d53579c3dacc3643f0cabcf1e0f34654c2"
 
 def allowed(method, url, body):
     target = urlsplit(url)
     return (method == "GET" and body is None and target.scheme == "https"
-            and target.netloc == ORIGIN and target.path in READ_PATHS
+            and target.netloc == ORIGIN and target.path in ALLOWED_READS
             and not target.query and not target.fragment)
 
 def execute():
@@ -77,7 +80,7 @@ def execute():
         "venue": "sim",
         "ok_to_trade": source["ok_to_trade"],
         "blockers": [s for s in raw_blockers if re.fullmatch(r"[A-Z_]{1,48}", s)][:20],
-        "reads_complete": all(observed.get(p) == 200 for p in READ_PATHS),
+        "reads_complete": all(observed.get(p) == 200 for p in REQUIRED_NATIVE_READS),
     }
     print(json.dumps({"simmer_managed_output": sanitized}))
 

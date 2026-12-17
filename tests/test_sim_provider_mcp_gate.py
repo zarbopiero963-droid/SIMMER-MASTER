@@ -16,14 +16,17 @@ class ProviderMCPGate(unittest.TestCase):
             journal = Journal(root, "fixture-owner", create=True)
             evidence = EvidenceStore(Path(root), "1" * 40)
             adapter = SimOrders(journal=journal, pin="fixture-owner", api_key="fixture-bearer",
-                                identity=None, permit=None, post=ProviderSimPost())
+                                identity=lambda: {"agent_id": "fixture-owner"},
+                                permit=None, post=ProviderSimPost())
             reads = SimmerRestReads("fixture-bearer", authorised_sim_agent_id="fixture-owner",
                                     portfolio_enabled=True)
             with patch.object(SimmerRestReads, "_get", side_effect=AssertionError("unexpected read")), \
+                 patch("httpx.HTTPTransport", side_effect=AssertionError("unexpected preflight network")), \
                  patch("httpx.AsyncHTTPTransport", side_effect=AssertionError("unexpected write")):
                 with self.assertRaises(ProviderError) as denied:
                     build_server(reads, evidence=evidence, journal=journal, sim_orders=adapter)
-                self.assertEqual(denied.exception.code, "BLOCKED_AUTHORIZATION")
+                self.assertEqual((denied.exception.code, denied.exception.phase, denied.exception.status),
+                                 ("BLOCKED_AUTHORIZATION", "local_preflight", None))
                 with self.assertRaisesRegex(ValueError, "scoped local owner profile"):
                     build_server(reads, evidence=evidence, journal=journal, sim_orders=adapter,
                                  gateway_transport="streamable-http")
@@ -476,11 +479,15 @@ def ack(req):
     assert not list(p.glob("sim-ack-*.json"))
     note("post")
     if case=="timeout":
-        raise httpx.ReadTimeout("fixture")
+        raise httpx.ReadTimeout("fixture timeout private body", request=req)
+    if case in ("post-403", "post-429"):
+        return httpx.Response(int(case[5:]), headers={"Retry-After":"17"},
+                              json={"detail":"fixture private response"})
     qty={"shares_bought":2,"cost":1.25} if intent.action=="buy" else {"shares_sold":1.25}
-    return httpx.Response(200,json={"success":True,"venue":"sim","action":intent.action,"side":"yes",
-       "market_id":intent.market,"dry_run":False,"trade_id":"mocked-trade","new_price":0.6,
-       "fill_status":"filled",**qty})
+    scope={} if case in ("buy", "sell") else {"venue":"sim","action":intent.action,"dry_run":False}
+    return httpx.Response(200,json={"success":True,"side":"yes",
+       "market_id":intent.market,"trade_id":"mocked-trade","new_price":0.6,
+       "fill_status":None,**scope,**qty})
 with patch("simmer_master.execution.sim_order._verify_provider_sim_scope") as preflight, \\
      patch.object(SimmerRestReads,"_read_explicit_sim_trades",history), \\
      patch.object(SimmerRestReads,"_read_explicit_sim_projection",proj), \\
@@ -495,7 +502,7 @@ with patch("simmer_master.execution.sim_order._verify_provider_sim_scope") as pr
         market = "210bc615-3469-492a-be72-234d2ea660db"
         from time import time
         for variant in ("buy", "sell", "before", "after", "paused", "timeout",
-                        "strategy-buy", "strategy-sell"):
+                        "post-403", "post-429", "strategy-buy", "strategy-sell"):
             with self.subTest(case=variant), TemporaryDirectory() as tmp:
                 directory = Path(tmp)
                 journal = Journal(directory, "agent-a", create=True)
@@ -526,8 +533,20 @@ with patch("simmer_master.execution.sim_order._verify_provider_sim_scope") as pr
                             async with ClientSession(read, write) as client:
                                 await client.initialize()
                                 first = await client.call_tool(tool, params)
-                                if case in ("before", "paused", "timeout"):
+                                if case in ("before", "paused", "timeout", "post-403", "post-429"):
                                     self.assertTrue(first.isError, first.structuredContent)
+                                    if case in ("timeout", "post-403", "post-429"):
+                                        error = first.structuredContent["error"]
+                                        self.assertEqual(error["code"], "AMBIGUOUS_COMMIT")
+                                        self.assertNotIn("retry_after_ms", error)
+                                        self.assertNotIn("fixture private response", first.model_dump_json())
+                                        self.assertNotIn("fixture timeout private body", first.model_dump_json())
+                                        expected_http = (f"Provider HTTP status: {case[5:]}."
+                                                         if case.startswith("post-") else None)
+                                        if expected_http is None:
+                                            self.assertNotIn("Provider HTTP status", error["message"])
+                                        else:
+                                            self.assertIn(expected_http, error["message"])
                                 else:
                                     self.assertFalse(first.isError, first.structuredContent)
                                     self.assertEqual(first.structuredContent["status"], "pending")
@@ -542,9 +561,12 @@ with patch("simmer_master.execution.sim_order._verify_provider_sim_scope") as pr
                                     second = await client.call_tool(
                                         tool, dict(params, idempotency_key="test-key-00000002"))
                                     self.assertEqual(second.structuredContent["error"]["code"], "BLOCKED_AUTHORIZATION")
-                                elif case in ("buy", "after", "timeout"):
+                                elif case in ("buy", "after", "timeout", "post-403", "post-429"):
                                     repeat = await client.call_tool(tool, params)
                                     self.assertEqual(repeat.structuredContent["error"]["code"], "AMBIGUOUS_COMMIT")
+                                    self.assertNotIn("Provider HTTP status",
+                                                     repeat.structuredContent["error"]["message"])
+                                    self.assertNotIn("retry_after_ms", repeat.structuredContent["error"])
                 anyio.run(check)
                 seq = directory / "sequence.log"
                 observed = seq.read_text().splitlines() if seq.exists() else []
@@ -552,6 +574,8 @@ with patch("simmer_master.execution.sim_order._verify_provider_sim_scope") as pr
                     "paused": [],
                     "before": ["before:portfolio"],
                     "timeout": ["before:portfolio", "before:positions", "post"],
+                    "post-403": ["before:portfolio", "before:positions", "post"],
+                    "post-429": ["before:portfolio", "before:positions", "post"],
                     "after": ["before:portfolio", "before:positions", "post", "after:portfolio"],
                 }.get(case, (["before:positions"] if case=="sell" else []) +
                     ["before:portfolio", "before:positions", "post", "after:portfolio", "after:positions", "history"])
@@ -940,6 +964,57 @@ assert record["build_sha"] == "1" * 40
                         pin=self.pos["agent_id"], fixture=True, before_ref=before_ref, after_ref=ref)
         self.assertEqual(self.journal.operation_status(op)["status"], "AMBIGUOUS")
 
+    def test_sell_distinguishes_residual_explicit_zero_and_missing_position(self):
+        from datetime import timedelta
+        import hashlib
+        from pr07_portfolio_runtime_test import TRADE
+        from simmer_master.execution.sim_order import Order, ref
+
+        from simmer_master.mcp_stdio import _sim_accounting_warning
+
+        for final, sold, expected_match, expected_zero, warning in (
+            (0.000000000001, 4.499999999999, True, False,
+             "matched (nonzero residual in post-SELL position snapshot)"),
+            (0, 4.5, True, True, "matched (explicit zero in post-SELL position snapshot)"),
+            (None, 4.5, None, None, "not_comparable"),
+            (0, 4.499999999999, False, None, "mismatch"),
+            (0, None, None, None, "not_comparable"),
+        ):
+            with self.subTest(final=final, sold=sold):
+                f = type(self.f)()
+                ticks = iter(self.now + timedelta(seconds=i) for i in range(6))
+                f.portfolio.clock = lambda: next(ticks)
+                f.payloads["/api/sdk/positions"] = {"positions": [dict(self.pos)]}
+                with TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    journal = Journal(root, self.pos["agent_id"], create=True)
+                    store = EvidenceStore(root, "1" * 40)
+                    intent = Order(self.market, "yes", "sell", "4.5", "fixture-close-0001", False)
+                    digest = hashlib.sha256(intent.wire()).hexdigest()
+                    op = journal.prepare(intent.key, digest, venue="sim")
+                    context = dict(operation=op, intent=intent, journal=journal,
+                                   portfolio=f.portfolio)
+                    _, before = store.capture_sim_accounting(phase="before", **context)
+                    self.assertTrue(journal.claim_sim_attempt(op, digest))
+                    store.record_sim_acknowledgement(operation=op, intent_sha=digest,
+                        receipt_ref=ref(b"simmer-sim-trade:trade-1"), journal=journal)
+                    positions = [] if final is None else [dict(self.pos, shares_yes=final)]
+                    f.payloads["/api/sdk/positions"] = {"positions": positions}
+                    _, after = store.capture_sim_accounting(phase="after", **context)
+                    f.payloads["/api/sdk/trades"] = {"total_count":1, "trades":[
+                        dict(TRADE, market_id=self.market, shares=sold, cost=1.5, fee_rate_bps=0,
+                             created_at="2026-01-01T00:00:02.500000001Z")]}
+                    f.calls.clear()
+                    result = store.compare_sim_trade_observations(**context, fixture=True,
+                        before_ref=before, after_ref=after,
+                        since="2026-01-01T00:00:00Z", until="2026-01-01T00:00:10Z")
+                    self.assertIs(result["position_matches"], expected_match)
+                    self.assertIs(result["position_zero_observed"], expected_zero)
+                    self.assertEqual(_sim_accounting_warning(result), "SIM ledger position: " + warning)
+                    self.assertIsNone(result["balance_matches"])
+                    self.assertEqual([x[0] for x in f.calls], ["/api/sdk/agents/me", "/api/sdk/trades"])
+                    self.assertEqual(journal.operation_status(op)["status"], "AMBIGUOUS")
+
     def test_comparison_uses_correlated_shares_but_does_not_infer_cost_or_fees(self):
         import hashlib
         from pr07_portfolio_runtime_test import TRADE
@@ -960,7 +1035,8 @@ assert record["build_sha"] == "1" * 40
         _, after_ref = capture("after")
         self.f.calls.clear()
         history = dict(TRADE, market_id=self.market, side="no", action="buy",
-                       shares=2.5, cost=80, created_at="2026-01-01T00:00:02.500000001Z")
+                       shares=2.5, cost=80, fee_rate_bps=0,
+                       created_at="2026-01-01T00:00:02.500000001Z")
 
         reopened = EvidenceStore(self.root, "2" * 40, create=False)
 
@@ -1000,7 +1076,7 @@ assert record["build_sha"] == "1" * 40
                     self.assertEqual(compare(indexed=indexed), {"history_status":history_status,
                         "timestamp_between_local_reads":between, "position_matches":position,
                         "position_comparison_status":"compared" if position is not None else "not_comparable",
-                        "balance_matches":None, "fixture":True})
+                        "position_zero_observed":None, "balance_matches":None, "fixture":True})
                     self.assertEqual([x[0] for x in self.f.calls], ["/api/sdk/agents/me", "/api/sdk/trades"])
                     self.assertEqual(self.journal.operation_status(op)["status"], "AMBIGUOUS")
         for records, total, expected in (
@@ -1020,7 +1096,9 @@ assert record["build_sha"] == "1" * 40
             from collections import defaultdict, deque
             with patch.object(self.f.portfolio.client, "_requests", defaultdict(deque)):
                 got = compare(indexed=True)
-            self.assertEqual(got["history_status"], "matching_trade_reference")
+            self.assertEqual(got["history_status"], "history_page_incomplete"
+                             if expected == "history_page_incomplete"
+                             else "matching_trade_reference")
             self.assertIsNone(got["position_matches"])
             self.assertEqual(got["position_comparison_status"], expected)
             self.assertIsNone(got["balance_matches"])

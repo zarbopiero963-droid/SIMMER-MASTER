@@ -310,31 +310,36 @@ class SimPost:
         # Reconstruct the wire bytes inside the checked boundary; never accept
         # arbitrary JSON or caller-supplied headers, URL or native SDK.
         wire = SimPost._checked_wire(self, order, key)
-        # The provider lane never uses a configurable transport, CA path,
-        # proxy, signer, ambient environment, redirect or retry.
-        if type(self) is ProviderSimPost:
-            transport = httpx.AsyncHTTPTransport(retries=0, trust_env=False)
-        try:
-            with anyio.fail_after(self.timeout):
-                async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
-                      timeout=httpx.Timeout(self.timeout, connect=min(3.0,self.timeout)),
-                      transport=transport) as client:
-                    async with client.stream("POST", _ROUTE, content=wire, headers={
-                            "Authorization": "Bearer " + key, "Content-Type": "application/json",
-                            "Accept": "application/json", "Accept-Encoding": "identity"}) as response:
-                        data = bytearray()
-                        if response.status_code == 200:
-                            if response.headers.get("content-encoding", "identity").lower() != "identity":
-                                deny("BLOCKED_PROVIDER_CONTRACT")
-                            async for chunk in response.aiter_bytes(chunk_size=4096):
-                                data.extend(chunk)
-                                if len(data) > _MAX_BODY:
-                                    break
-                        return HttpResponse(response.status_code, dict(response.headers), bytes(data))
-        except (TimeoutError, httpx.TimeoutException):
-            deny("TIMEOUT")
-        except httpx.RequestError:
-            deny("UPSTREAM_UNAVAILABLE")
+        return await _fixed_sim_post(wire, key, self.timeout, fixture_transport=transport)
+
+
+async def _fixed_sim_post(wire, key, timeout, *, fixture_transport=None, capture_non_success=False):
+    """Fixed SIM HTTPS boundary; only called after an exact wire validation."""
+    # The provider lane never uses a configurable transport, CA path,
+    # proxy, signer, ambient environment, redirect or retry.
+    transport = (httpx.AsyncHTTPTransport(retries=0, trust_env=False)
+                 if fixture_transport is None else fixture_transport)
+    try:
+        with anyio.fail_after(timeout):
+            async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
+                  timeout=httpx.Timeout(timeout, connect=min(3.0,timeout)),
+                  transport=transport) as client:
+                async with client.stream("POST", _ROUTE, content=wire, headers={
+                        "Authorization": "Bearer " + key, "Content-Type": "application/json",
+                        "Accept": "application/json", "Accept-Encoding": "identity"}) as response:
+                    data = bytearray()
+                    if response.status_code == 200 or capture_non_success:
+                        if response.headers.get("content-encoding", "identity").lower() != "identity":
+                            deny("BLOCKED_PROVIDER_CONTRACT")
+                        async for chunk in response.aiter_bytes(chunk_size=4096):
+                            data.extend(chunk)
+                            if len(data) > _MAX_BODY:
+                                break
+                    return HttpResponse(response.status_code, dict(response.headers), bytes(data))
+    except (TimeoutError, httpx.TimeoutException):
+        deny("TIMEOUT")
+    except httpx.RequestError:
+        deny("UPSTREAM_UNAVAILABLE")
 
 
 class ProviderSimPost(SimPost):
@@ -366,22 +371,32 @@ def _number(value, *, positive=False, max_value=None):
 
 
 def project(response, request):
+    return _project(response, request)
+
+
+def _project(response, request, *, provider_pin=None):
     if response.status != 200:
         raise _status_error(response)
     row = _json_object(response)
-    # SDK defaults missing identity fields from the caller. Never assume that
-    # fallback proves the provider acknowledged this exact SIM operation.
+    # Scope is observed, never copied from the caller. A server that omits an
+    # echo can only supply a provisional history lookup reference.
     if (row.get("success") is not True or row.get("market_id") != request.market
-            or row.get("side") != request.side or row.get("venue") != "sim"
-            or row.get("action") != request.action):
+            or row.get("side") != request.side
+            or (provider_pin is not None and "agent_id" in row and row["agent_id"] != provider_pin)):
         deny("BLOCKED_PROVIDER_CONTRACT")
+    expected = {"venue": "sim", "action": request.action, "dry_run": request.dry_run}
+    missing_scope = False
+    for field, value in expected.items():
+        if field not in row and provider_pin is not None and request.dry_run is False:
+            missing_scope = True
+        elif type(row.get(field)) is not type(value) or row[field] != value:
+            deny("BLOCKED_PROVIDER_CONTRACT")
     if request.dry_run:
-        if row.get("dry_run") is not True or row.get("trade_id") is not None:
+        if row.get("trade_id") is not None:
             deny("BLOCKED_PROVIDER_CONTRACT")
         return None, None, None
     trade_id = row.get("trade_id")
-    if (row.get("dry_run") is not False or type(trade_id) is not str
-            or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", trade_id)):
+    if type(trade_id) is not str or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", trade_id):
         deny("BLOCKED_PROVIDER_CONTRACT")
     # A BUY commits a spend, not a share count; price determines the latter.
     # A SELL is explicitly bounded by the quantity the operator authorized.
@@ -400,7 +415,7 @@ def project(response, request):
         spend = Decimal(_number(row.get("cost"), positive=True,
                                 max_value=Decimal(request.quantity)))
         full = full and spend == Decimal(request.quantity)
-    return trade_id, quantity if full else None, None
+    return trade_id, quantity if full and not missing_scope else None, None
 
 
 class SimOrders:
@@ -516,7 +531,8 @@ class SimOrders:
         response = None
         try:
             response = SimPost.send(self.post, request, self.api_key, pin=self.pin)
-            trade_id, quantity, price = project(response, request)
+            trade_id, quantity, price = _project(
+                response, request, provider_pin=self.pin if type(self.post) is ProviderSimPost else None)
         except Exception:
             # Even a timeout, response drift or HTTP error ends this write
             # attempt. Never propagate an indication that automatic retry is safe.

@@ -380,9 +380,10 @@ class EvidenceStore:
             if quantity <= 0 or (intent.action == "sell" and quantity > Decimal(intent.quantity)):
                 raise ValueError("SIM history quantity conflicts with the acknowledged intent")
             matched = "matching_trade_reference", shares, fields["created_at"]
-        if matched is None:
-            status = "not_observed_in_window" if complete else "history_page_incomplete"
-            matched = status, None, None
+        if not complete:
+            matched = "history_page_incomplete", None, None
+        elif matched is None:
+            matched = "not_observed_in_window", None, None
         return (*matched, complete, tuple(other_position_times))
 
     def compare_sim_trade_observations(self, *, operation, intent, journal, portfolio,
@@ -426,7 +427,7 @@ class EvidenceStore:
             raise ValueError("The SIM history window must cover both position read boundaries")
         status, shares, created, complete, other_times = self._sim_trade_reference(operation=operation, intent=intent,
             journal=journal, portfolio=portfolio, since=since, until=until)
-        between, position = None, None
+        between = position = position_zero = None
         def key(stamp):
             return stamp.replace(microsecond=0), stamp.microsecond * 1000
 
@@ -448,9 +449,24 @@ class EvidenceStore:
             # and there is no observed charged fee. Do not derive either.
             movement = SimExecutionAmounts(journal.scope, position_ref, intent.action, quantity, None, None)
             position = compare_sim_accounting(before.snapshot, after.snapshot, movement).position_matches
+            if intent.action == "sell" and position is True:
+                position_zero = after.snapshot.holding.value == 0
         return {"history_status": status, "timestamp_between_local_reads": between,
                 "position_matches": position, "position_comparison_status": position_status,
-                "balance_matches": None, "fixture": fixture}
+                "position_zero_observed": position_zero, "balance_matches": None, "fixture": fixture}
+
+
+def _sim_accounting_warning(comparison):
+    reason = comparison["position_comparison_status"]
+    if reason == "compared":
+        matched = comparison["position_matches"]
+        reason = "matched" if matched is True else "mismatch" if matched is False else "not_comparable"
+        zero = comparison["position_zero_observed"]
+        if zero is True:
+            reason += " (explicit zero in post-SELL position snapshot)"
+        elif zero is False:
+            reason += " (nonzero residual in post-SELL position snapshot)"
+    return "SIM ledger position: " + reason
 
 
 STATUS_TOOL = "sm_operation_status"
@@ -607,6 +623,15 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
         expected_scope = hashlib.sha256(("sim/local/v1:" + sim_orders.pin).encode("ascii")).hexdigest()
         if type(journal) is not Journal or journal.scope != expected_scope or type(evidence) is not EvidenceStore:
             raise ValueError("Provider SIM orders require dedicated durable journal and evidence")
+        # Establish local authorization before an authenticated provider read.
+        permit, grant = sim_orders.permit, sim_orders.strategy_grant
+        has_intent = type(permit) is Order and not permit.dry_run and grant is None
+        has_strategy = permit is None and type(grant) is tuple and len(grant) == 2 and all(
+            type(value) is str and value for value in grant
+        )
+        if not callable(sim_orders.identity) or not (has_intent or has_strategy):
+            raise ProviderError("BLOCKED_AUTHORIZATION", "An explicit SIM intent or strategy grant is required.",
+                                phase="local_preflight")
         # No tool registration before the provider capability is verified.
         sim_orders.post.require_lane(sim_orders.pin, sim_orders.api_key)
     if sim_fixture or sim_orders is not None:
@@ -823,10 +848,7 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                                         portfolio=portfolio, fixture=False)
                                 try:
                                     comparison = await anyio.to_thread.run_sync(compare_history)
-                                    reason = comparison["position_comparison_status"]
-                                    if reason == "compared":
-                                        reason = "matched" if comparison["position_matches"] else "mismatch"
-                                    result["warnings"].append("SIM ledger position: " + reason)
+                                    result["warnings"].append(_sim_accounting_warning(comparison))
                                 except Exception:
                                     result["warnings"].append("SIM ledger comparison unavailable or inconsistent.")
             except AmbiguousOrder as exc:

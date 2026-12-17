@@ -126,7 +126,21 @@ def reconcile_fixture_legs(plan, observations):
     """
     if type(observations) is not list:
         deny("VALIDATION_ERROR")
-    expected = {r["leg_ref"]:r for r in plan["rows"]}
+    if (type(plan) is not dict or plan.get("currency") != "SIM"
+            or type(plan.get("rows")) is not list or not 2 <= len(plan["rows"]) <= 20):
+        deny("BLOCKED_PROVIDER_CONTRACT")
+    budget = positive(plan.get("budget_sim"), Decimal(".02"), Decimal("500"))
+    expected = {}
+    for leg in plan["rows"]:
+        if type(leg) is not dict:
+            deny("BLOCKED_PROVIDER_CONTRACT")
+        mid = ref(leg.get("leg_ref"))
+        stake = positive(leg.get("stake_sim"), _CENT, budget)
+        if mid in expected or (Fraction(stake) * 100).denominator != 1:
+            deny("BLOCKED_PROVIDER_CONTRACT")
+        expected[mid] = stake
+    if sum(map(Fraction, expected.values())) != Fraction(budget):
+        deny("BLOCKED_PROVIDER_CONTRACT")
     observed = {}
     seen_receipts = set()
     for row in observations:
@@ -135,7 +149,7 @@ def reconcile_fixture_legs(plan, observations):
         mid = ref(row["leg_ref"])
         if mid in observed or mid not in expected or row["state"] not in ("filled","partial","canceled"):
             deny("BLOCKED_PROVIDER_CONTRACT")
-        limit = Decimal(expected[mid]["stake_sim"])
+        limit = expected[mid]
         spent = positive(row["spent_sim"],Decimal(0),limit)
         r = row["receipt_ref"]
         if row["state"]=="canceled":

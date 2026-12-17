@@ -347,6 +347,42 @@ class PortfolioTests(unittest.TestCase):
                 p.trades(venue="sim",page_size=size,cursor=bad)
             self.assertEqual(err.exception.code,"VALIDATION_ERROR")
 
+    def test_trade_history_empty_nonterminal_page_is_unverified(self):
+        for offset, total, expected, truncated in (
+            (0, 0, "empty_documented", False),
+            (0, 2, "unverified", True),
+            (1, 2, "unverified", True),
+            (1, 1, "empty_documented", False),
+        ):
+            with self.subTest(offset=offset, total=total):
+                f = Fixture()
+                args = {"venue": "sim", "page_size": 1}
+                if offset:
+                    args["cursor"] = f.portfolio.trades(**args)["page"]["next_cursor"]
+                f.payloads["/api/sdk/trades"] = {"trades": [], "total_count": total}
+                f.calls.clear()
+                result = f.portfolio.trades(**args)
+                self.assertEqual((result["status"], result["records"]), (expected, []))
+                self.assertIs(result["page"]["truncated"], truncated)
+                self.assertIsNone(result["page"]["next_cursor"])
+                self.assertEqual(result["page"]["total"], total)
+                self.assertEqual(f.calls, [("/api/sdk/agents/me", {}), ("/api/sdk/trades",
+                    {"venue": ["sim"], "agent_id": [PIN], "limit": ["1"], "offset": [str(offset)]})])
+
+    def test_trade_history_refuses_count_inconsistent_with_nonempty_page(self):
+        for offset, total in ((0, 0), (1, 1), (0, -1), (0, True), (0, "2"), (0, None)):
+            with self.subTest(offset=offset, total=total):
+                f = Fixture()
+                args = {"venue": "sim", "page_size": 1}
+                if offset:
+                    args["cursor"] = f.portfolio.trades(**args)["page"]["next_cursor"]
+                f.payloads["/api/sdk/trades"] = {"trades": [TRADE], "total_count": total}
+                f.calls.clear()
+                with self.assertRaises(ProviderError) as err:
+                    f.portfolio.trades(**args)
+                self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
+                self.assertEqual([x[0] for x in f.calls], ["/api/sdk/agents/me", "/api/sdk/trades"])
+
     def test_venue_provider_shape_jwt_and_scope_fail_closed(self):
         p = self.f.portfolio
         with self.assertRaises(PolicyViolation):
@@ -590,12 +626,20 @@ class PortfolioTests(unittest.TestCase):
                 reconcile_settlement(item,expected_scope="scoped",observed_receipts=seen)
 
     def test_mcp_sdk_stdio_and_declared_gates(self):
-        run="""import anyio
+        run="""import socket
+def blocked(*args, **kwargs):
+    raise AssertionError("offline test: networking blocked")
+socket.create_connection = socket.getaddrinfo = blocked
+socket.socket.connect = socket.socket.connect_ex = blocked
+import anyio
 from pr07_portfolio_runtime_test import Fixture
 from simmer_master.mcp_stdio import build_server,serve
 f=Fixture()
 from pr07_portfolio_runtime_test import TRADE
-f.payloads["/api/sdk/trades"]={"trades":[dict(TRADE,market_id="4571389a-1234-4067-8abc-123456789abc")],"total_count":1}
+f.payloads["/api/sdk/trades"]=lambda query: (
+    {"trades": [], "total_count": 2} if query.get("limit") == ["2"] else
+    {"trades": [], "total_count": 0} if query.get("limit") == ["3"] else
+    {"trades":[dict(TRADE,market_id="4571389a-1234-4067-8abc-123456789abc")],"total_count":1})
 anyio.run(serve,build_server(f.reads,portfolio=f.portfolio))
 """
         root=Path(__file__).resolve().parents[1]
@@ -615,6 +659,19 @@ anyio.run(serve,build_server(f.reads,portfolio=f.portfolio))
                             result=await client.call_tool(name,args)
                             self.assertFalse(result.isError,(name,result.structuredContent))
                             self.assertEqual(result.structuredContent["provenance"],"fixture")
+                        for limit, data_status, truncated in (
+                            (2, "unverified", True), (3, "empty_documented", False),
+                        ):
+                            response = await client.call_tool("sm_get_trades", {"venue":"sim", "page_size":limit})
+                            self.assertFalse(response.isError, response.structuredContent)
+                            out = response.structuredContent
+                            self.assertEqual(out["provenance"], "fixture")
+                            if truncated:
+                                self.assertEqual((out["status"], out["complete"]), ("partial", False))
+                            self.assertEqual(out["data"]["status"], data_status)
+                            self.assertEqual(out["data"]["records"], [])
+                            self.assertIs(out["data"]["page"]["truncated"], truncated)
+                            self.assertIsNone(out["data"]["page"]["next_cursor"])
                         for name,args,code in [
                               ("sm_get_agents_agent_id_sim_positions",{"agent_id":"other"},"SCOPE_DENIED"),
                               ("sm_get_user_sim_positions",{},"BLOCKED_AUTHORIZATION"),
