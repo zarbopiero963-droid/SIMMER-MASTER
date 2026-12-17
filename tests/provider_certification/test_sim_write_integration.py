@@ -91,6 +91,52 @@ class RealWritePathTests(unittest.TestCase):
         self.assertEqual(posts, [])
         self.assertTrue(all(results[c] == "BLOCKED" for c in self.auth.cases))
 
+    def test_broken_local_guard_with_a_lost_repeat_is_a_fail(self):
+        """Real write path, local duplicate guard broken: the repeated BUY leaves the
+        process and fails with a connection error (AMBIGUOUS_COMMIT, no status,
+        history unchanged). Only the trade-POST count can tell, so it must say 1."""
+        from simmer_master.storage.journal import Journal
+        original_claim = Journal.claim_sim_attempt
+
+        def broken_claim(journal, op, attempt_hash, **kw):
+            return original_claim(journal, op, attempt_hash, **kw) or True
+        posts = []
+
+        def post(request):
+            posts.append(json.loads(request.content)["action"])
+            if len(posts) == 2:
+                raise httpx.ConnectError("connection lost")
+            return receipt(self.world, request)
+
+        mock_transport = httpx.MockTransport(post)
+        with patch("httpx.HTTPTransport", return_value=self.world.transport()), \
+             patch("httpx.AsyncHTTPTransport", return_value=mock_transport) as patched, \
+             patch.object(Journal, "claim_sim_attempt", broken_claim):
+            results = run_sim_write(self.ctx, self.auth, journal_dir=self.root / "journal",
+                                    kill_switch_path=self.root / "switch" / "state.json", pacer=self.pacer)
+            self.assertIs(httpx.AsyncHTTPTransport, patched)  # the counter restored the module
+        self.assertEqual(results["SW-LIFE-01"], "PASS")
+        self.assertEqual(results["SW-IDEM-01"], "FAIL")
+        self.assertEqual(posts, ["buy", "buy"])  # stopped: no SELL after the failed case
+        entry = [json.loads(line) for line in (self.root / "evidence" / "evidence.jsonl").read_text().splitlines()
+                 if json.loads(line)["case_id"] == "SW-IDEM-01"][0]
+        self.assertEqual((entry["evidence"]["code"], entry["evidence"]["provider_status"],
+                          entry["evidence"]["history_unchanged"], entry["evidence"]["trade_posts_built"]),
+                         ("AMBIGUOUS_COMMIT", None, True, 1))
+
+    def test_trade_post_counter_counts_and_always_restores(self):
+        from provider_certification.cert_sim_write import _count_trade_posts
+        original = httpx.AsyncHTTPTransport
+        with _count_trade_posts(httpx) as count:
+            httpx.AsyncHTTPTransport(retries=0)
+            httpx.AsyncHTTPTransport(retries=0)
+        self.assertEqual(count[0], 2)
+        self.assertIs(httpx.AsyncHTTPTransport, original)
+        with self.assertRaises(RuntimeError):
+            with _count_trade_posts(httpx):
+                raise RuntimeError("boom")
+        self.assertIs(httpx.AsyncHTTPTransport, original)
+
     def test_idempotency_is_per_order_intent_not_per_market(self):
         """Issue #101: two intents with identical market/side/amount but distinct keys
         are two orders (no false duplicate); only the reuse of one key is refused."""
