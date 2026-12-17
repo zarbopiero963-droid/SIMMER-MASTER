@@ -418,29 +418,28 @@ print('OK')
  assert.equal(resultPy,'OK\n');
 });
 
-test('account pause requires exact expected state; an authorized helper receives the explicit target',async()=>{
+test('account pause has no resume request, requires exact expected state and is preview-only by default',async()=>{
+ // PR #99 semantics (pause-only; SIM-only resumption not demonstrated) with the
+ // PR #96 fail-closed default: without explicit flags the setter is never reached.
  const {accountPause,planAccountPause}=await import('./account-pause.mjs');
  const paused=async()=>({trading_paused:true,sdk_real_trading_enabled:false});
+ const active=async()=>({trading_paused:false,sdk_real_trading_enabled:false});
  const state=await accountPause({trading_paused:true,expected_trading_paused:true},paused,never);
  assert.equal(state.outcome,'ALREADY_PAUSED');assert.equal(state.patch_attempted,false);
- const args={trading_paused:false,expected_trading_paused:true};
- const preview=await planAccountPause(args,paused);
- assert.equal(preview.outcome,'OPERATOR_APPROVAL_REQUIRED');
- assert.equal(preview.patch_attempted,false);
- assert.equal(preview.provider_http_status,null);
- assert.equal(preview.execution_authorized,false);
- assert.equal(preview.before,true);assert.equal(preview.after,true);assert.equal(preview.requested,false);
+ assert.equal((await accountPause({trading_paused:false,expected_trading_paused:true},paused,never,false)).outcome,'RESUME_ISOLATION_UNVERIFIED');
+ const args={trading_paused:true,expected_trading_paused:false};
  let attempts=0;
- const deniedByDefault=await accountPause(args,paused,async()=>{attempts++;return 204;});
- assert.equal(deniedByDefault.outcome,'OPERATOR_APPROVAL_REQUIRED');assert.equal(deniedByDefault.patch_attempted,false);assert.equal(deniedByDefault.execution_authorized,false);assert.equal(attempts,0);
- const refused=await accountPause(args,paused,async target=>{attempts++;assert.equal(target,false);return 400;},false,true);
- assert.equal(attempts,1);assert.equal(refused.outcome,'PROVIDER_REJECTED');
- assert.equal(refused.provider_http_status,400);
+ const deniedByDefault=await accountPause(args,active,async()=>{attempts++;return 204;});
+ assert.equal(deniedByDefault.outcome,'OPERATOR_APPROVAL_REQUIRED');assert.equal(deniedByDefault.patch_attempted,false);
+ assert.equal(deniedByDefault.execution_authorized,false);assert.equal(attempts,0);
+ const refused=await accountPause(args,active,async()=>{attempts++;return 400;},false);
+ assert.equal(attempts,1);assert.equal(refused.outcome,'PROVIDER_REJECTED');assert.equal(refused.provider_http_status,400);
  assert.equal((await accountPause({trading_paused:true,expected_trading_paused:false},paused,never)).outcome,'STALE_EXPECTATION');
  await assert.rejects(accountPause({trading_paused:true,expected_trading_paused:true,sdk_real_trading_enabled:true},never,never),{code:'INVALID_ARGUMENTS'});
  await assert.rejects(call({mode:'LIVE',id:'local:account_pause_preview',args:{}},never),{code:'LIVE_DISABLED'});
  await assert.rejects(call({mode:'SIM',id:'rest:PATCH /api/sdk/user/settings',args:{}},never),{code:'OPERATION_NOT_EXPOSED'});
- assert.equal((await accountPause({trading_paused:true,expected_trading_paused:false},async()=>({trading_paused:false}),never,true)).outcome,'OPERATOR_APPROVAL_REQUIRED');
+ assert.equal((await accountPause(args,active,never,true)).outcome,'OPERATOR_APPROVAL_REQUIRED');
+ assert.equal(typeof planAccountPause,'function');
 });
 test('public account preview dispatch performs exactly one GET and never attempts a PATCH',async()=>{
  const {mkdtempSync,mkdirSync,writeFileSync,rmSync}=await import('node:fs');
@@ -459,10 +458,10 @@ test('public account preview dispatch performs exactly one GET and never attempt
    globalThis.fetch=async (url,options)=>{
     requests.push([String(url),options.method]);
     assert.equal(options.method,'GET');
-    return Response.json({trading_paused:true,sdk_real_trading_enabled:false});
+    return Response.json({trading_paused:false,sdk_real_trading_enabled:false});
    };
    const reply=await call({mode:'SIM',id:'local:account_pause_preview',
-    args:{trading_paused:false,expected_trading_paused:true}});
+    args:{trading_paused:true,expected_trading_paused:false}});
    assert.deepEqual(requests,[['https://api.simmer.markets/api/sdk/user/settings','GET']]);
    assert.equal(reply.outcome,'OPERATOR_APPROVAL_REQUIRED');
    assert.equal(reply.patch_attempted,false);
@@ -486,18 +485,15 @@ test('account pause executes a single fixture mutation and requires independent 
 
 test('account pause transport is fixed to official PATCH with no redirect or additional settings',async()=>{
  const {transportPauseOnly}=await import('./account-pause.mjs');
- const seen=[];
- const fake=async(url,o)=>{
-  assert.equal(url,'https://api.simmer.markets/api/sdk/user/settings');
+ let calls=0;
+ const code=await transportPauseOnly('fixture-credential',async(url,o)=>{
+  calls++;assert.equal(url,'https://api.simmer.markets/api/sdk/user/settings');
   assert.equal(o.method,'PATCH');assert.equal(o.redirect,'error');
-  seen.push(JSON.parse(o.body));
+  assert.deepEqual(JSON.parse(o.body),{trading_paused:true});
   assert.equal(o.headers.Authorization,'Bearer fixture-credential');
   return {status:204};
- };
- assert.equal(await transportPauseOnly('fixture-credential',fake),204);
- assert.equal(await transportPauseOnly('fixture-credential',fake,true),204);
- assert.equal(await transportPauseOnly('fixture-credential',fake,false),204);
- assert.deepEqual(seen,[{trading_paused:false},{trading_paused:true},{trading_paused:false}]);
+ });
+ assert.equal(calls,1);assert.equal(code,204);
 });
 
 test('SIM evidence snapshot uses official venue filtering and keeps exact original wire decimals',async()=>{

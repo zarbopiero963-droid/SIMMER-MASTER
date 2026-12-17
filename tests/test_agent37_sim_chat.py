@@ -10,7 +10,7 @@ class TestAgent37SimChat(unittest.TestCase):
     @unittest.skipUnless(shutil.which("node"), "Node is required for the Agent37 bridge fixtures")
     def test_scoped_bridge_fixtures(self):
         root = Path(__file__).resolve().parents[1]
-        for name, count in (("extended.test.mjs", 5), ("universal.test.mjs", 38), ("public-stream.test.mjs", 10), ("bridge-profiles.test.mjs", 5), ("public-stream-replay.test.mjs", 8)):
+        for name, count in (("extended.test.mjs", 5), ("universal.test.mjs", 41), ("public-stream.test.mjs", 10), ("bridge-profiles.test.mjs", 5), ("public-stream-replay.test.mjs", 8)):
             with self.subTest(name=name):
                 got = subprocess.run(
                     [shutil.which("node"), "--test", "--test-reporter=tap",
@@ -25,9 +25,12 @@ class TestAgent37SimChat(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         allowed = run_path(str(root / "integrations/agent37-sim-chat/preflight-python.py"))["allowed"]
         base = "https://api.simmer.markets/api/sdk/"
-        for route in ("agents/me", "briefing", "positions"):
+        for route in ("agents/me", "positions"):
             self.assertTrue(allowed("GET", base + route, None))
+        # PR #96: briefing has no established effect-free provider contract,
+        # so the fixed preflight interpreter withholds it (deny by default).
         for method, url, body in (
+            ("GET", base + "briefing", None),
             ("POST", base + "positions", None),
             ("GET", base + "trade", None),
             ("GET", base + "positions?venue=polymarket", None),

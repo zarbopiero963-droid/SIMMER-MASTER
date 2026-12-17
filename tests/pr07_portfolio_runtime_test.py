@@ -495,6 +495,73 @@ class PortfolioTests(unittest.TestCase):
                 self.assertEqual(claim["grant_id"], grant_id)
             self.assertEqual(posts, [1, 4.5])
 
+    def test_strategy_cashout_is_stopped_by_halted_kill_switch_but_manual_is_not(self):
+        # PR-A: the local automation kill switch stops strategy-grant cashouts
+        # (SimClose -> SimOrders strategy lane) before journal and network,
+        # while a manual SIM cashout keeps working with the switch HALTED.
+        from time import time
+        from simmer_master.execution.sim_kill_switch import AutomationKillSwitch
+
+        position = safe_position_ref(PIN, "market-a", "yes")
+        with tempfile.TemporaryDirectory() as tmp:
+            switch = AutomationKillSwitch(Path(tmp) / "switch" / "sim-automation.json")
+            self.assertEqual(switch.set(True), "HALTED")
+            journal = Journal(Path(tmp), PIN, create=True)
+            now = int(time())
+            grant_id = journal.issue_sim_strategy_grant(
+                agent=PIN, strategy="strategy-a", market="market-a", side="yes",
+                max_sell_shares="4.5", starts_at=now - 10, expires_at=now + 60,
+            )
+            posts = []
+            def respond(request):
+                posts.append(json.loads(request.content))
+                return httpx.Response(200, json=dict(
+                    TRADE, trade_id=f"halt-close-{len(posts)}", dry_run=False, success=True,
+                    shares_sold=posts[-1]["shares"], new_price=.6, fill_status="filled",
+                ))
+            strategy = SimOrders.for_strategy(
+                journal=journal, pin=PIN, api_key=KEY, strategy="strategy-a", grant_id=grant_id,
+                identity=lambda: self.f.payloads["/api/sdk/agents/me"],
+                post=SimPost(transport=httpx.MockTransport(respond)), attest=lambda *_: "a" * 64,
+                kill_switch=switch,
+            )
+            for close_all, shares in ((False, "1"), (True, None)):
+                with patch.object(journal, "authorize_sim_strategy",
+                                  side_effect=AssertionError("journal must not be touched")), \
+                     patch.object(journal, "prepare", side_effect=AssertionError("no prepare")), \
+                     self.assertRaises(ProviderError) as raised:
+                    SimClose(self.f.portfolio, strategy).call(
+                        position_ref=position, venue="sim", dry_run=False, close_all=close_all,
+                        idempotency_key=f"halted-strategy-close-{close_all}", shares=shares,
+                    )
+                self.assertEqual((raised.exception.code, raised.exception.phase),
+                                 ("POLICY_DENIED", "local_kill_switch"))
+            self.assertEqual(posts, [])
+
+            key = "halted-manual-close-0001"
+            request = dict(market_id="market-a", side="yes", action="sell", venue="sim",
+                           dry_run=False, shares="1", idempotency_key=key)
+            manual = SimOrders(journal=journal, pin=PIN, api_key=KEY,
+                               identity=lambda: self.f.payloads["/api/sdk/agents/me"],
+                               permit=Order.parse(request),
+                               post=SimPost(transport=httpx.MockTransport(respond)),
+                               attest=lambda *_: "a" * 64, kill_switch=switch)
+            result = SimClose(self.f.portfolio, manual).call(
+                position_ref=position, venue="sim", dry_run=False, close_all=False,
+                idempotency_key=key, shares="1",
+            )
+            self.assertEqual(result["state"], "submitted")
+            self.assertEqual([(p["action"], p["venue"], p["shares"]) for p in posts],
+                             [("sell", "sim", 1)])
+
+            self.assertEqual(switch.set(False), "RUNNING")
+            result = SimClose(self.f.portfolio, strategy).call(
+                position_ref=position, venue="sim", dry_run=False, close_all=False,
+                idempotency_key="resumed-strategy-close-01", shares="1",
+            )
+            self.assertEqual(result["state"], "submitted")
+            self.assertEqual(len(posts), 2)
+
     def test_r09_cashout_exact_net_delta_and_ownership(self):
         ref = safe_position_ref(PIN, "market-a", "yes")
         obs = CashoutObservation(PIN, ref, "receipt-1", "4.5", "2.25",

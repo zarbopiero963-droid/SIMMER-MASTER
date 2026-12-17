@@ -75,20 +75,31 @@ class SimOperatorConfiguration(unittest.TestCase):
         self.assertEqual(journal.mock_calls, [])
 
     def test_config_cannot_authorize_provider_transport(self):
-        identity = Mock()
-        journal = Mock()
-        service = self.make_order(CONFIG, post=ProviderSimPost(), journal=journal, identity=identity)
-        seen = []
-        def denied(req):
-            seen.append((req.method, str(req.url)))
-            return httpx.Response(403, json={"detail": "fixture refusal"})
-        with patch("httpx.AsyncHTTPTransport") as transport, patch(
-                "httpx.HTTPTransport", return_value=httpx.MockTransport(denied)):
-            with self.assertRaises(ProviderError) as err:
-                service.call(**REQUEST)
-        self.assertEqual((err.exception.code, err.exception.phase, err.exception.status),
-                         ("BLOCKED_AUTHORIZATION", "local_preflight", None))
-        transport.assert_not_called()
-        self.assertEqual(seen, [("GET", "https://api.simmer.markets/api/sdk/user/settings")])
-        identity.assert_not_called()
-        self.assertEqual(journal.mock_calls, [])
+        # Two refusals at the first account-settings read, before identity,
+        # journal or trade transport: an HTTP refusal (PR #96) and the LIVE
+        # flag echoed by account settings (PR #99 hard block).
+        live_on = b'{"trading_paused":true,"sdk_real_trading_enabled":true}'
+        for name, response in (
+                ("http_403", lambda: httpx.Response(403, json={"detail": "fixture refusal"})),
+                ("live_flag_true", lambda: httpx.Response(200, stream=httpx.ByteStream(live_on),
+                                                          headers={"Content-Type": "application/json"}))):
+            with self.subTest(name):
+                identity = Mock()
+                journal = Mock()
+                service = self.make_order(CONFIG, post=ProviderSimPost(), journal=journal, identity=identity)
+                seen = []
+
+                def denied(req, response=response):
+                    seen.append((req.method, str(req.url)))
+                    return response()
+                with patch("httpx.AsyncHTTPTransport") as transport, patch(
+                        "httpx.HTTPTransport", return_value=httpx.MockTransport(denied)):
+                    with self.assertRaises(ProviderError) as err:
+                        service.call(**REQUEST)
+                self.assertEqual(err.exception.code, "BLOCKED_AUTHORIZATION")
+                if name == "http_403":
+                    self.assertEqual((err.exception.phase, err.exception.status), ("local_preflight", None))
+                transport.assert_not_called()
+                self.assertEqual(seen, [("GET", "https://api.simmer.markets/api/sdk/user/settings")])
+                identity.assert_not_called()
+                self.assertEqual(journal.mock_calls, [])
