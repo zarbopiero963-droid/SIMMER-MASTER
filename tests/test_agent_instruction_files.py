@@ -7,6 +7,7 @@ an instruction file name, while its bytes stay identical so the Atlas
 historical blob record keeps verifying.
 """
 from pathlib import Path
+import csv
 import hashlib
 import re
 import subprocess
@@ -19,6 +20,7 @@ INSTRUCTION_NAMES = {
     "agents.md", "agents.override.md", "claude.md", "claude.local.md",
     "gemini.md", ".cursorrules", ".windsurfrules", "copilot-instructions.md",
 }
+# Instruction directories are matched at any depth, not only in the root.
 INSTRUCTION_DIRS = (".cursor/rules/", ".github/instructions/", ".claude/")
 
 # Case-insensitive collisions that cannot be renamed because their path is
@@ -41,7 +43,8 @@ def instruction_files(paths):
     found = []
     for path in paths:
         name = path.rsplit("/", 1)[-1]
-        if name.lower() in INSTRUCTION_NAMES or path.startswith(INSTRUCTION_DIRS):
+        nested = any(path.startswith(d) or "/" + d in path for d in INSTRUCTION_DIRS)
+        if name.lower() in INSTRUCTION_NAMES or nested:
             found.append(path)
     return found
 
@@ -55,18 +58,20 @@ class TestAgentInstructionFiles(unittest.TestCase):
     def test_case_only_exceptions_are_still_bound_by_provenance(self):
         # An exception is acceptable only while a manifest pins its path; a
         # stale allowlist entry would hide a new instruction file.
-        manifest = (ROOT / "DOCUMENTATION_MANIFEST.csv").read_text(encoding="utf-8")
+        with open(ROOT / "DOCUMENTATION_MANIFEST.csv", encoding="utf-8", newline="") as f:
+            pinned = {row["verified_repo_path"] for row in csv.DictReader(f)}
         for path in CASE_ONLY_EXCEPTIONS:
             self.assertTrue((ROOT / path).is_file(), path)
-            self.assertIn("," + path, manifest)
+            self.assertIn(path, pinned)
             self.assertNotEqual(path.rsplit("/", 1)[-1], "AGENTS.md")
 
     def test_detector_flags_nested_and_tool_specific_files(self):
         sample = ["AGENTS.md", "docs/AGENTS.md", "x/CLAUDE.md", "GEMINI.md",
                   ".github/copilot-instructions.md", ".cursor/rules/a.mdc",
-                  ".github/instructions/a.instructions.md", "docs/readme.md",
+                  ".github/instructions/a.instructions.md", "pkg/.cursor/rules/b.mdc",
+                  "pkg/.claude/settings.json", "docs/readme.md", "x/my.cursor/rules.md",
                   TEMPLATE]
-        self.assertEqual(instruction_files(sample), sample[:7])
+        self.assertEqual(instruction_files(sample), sample[:9])
 
     def test_openclaw_template_is_preserved_byte_for_byte(self):
         data = (ROOT / TEMPLATE).read_bytes()
