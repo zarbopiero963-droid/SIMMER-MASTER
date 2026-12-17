@@ -1,4 +1,5 @@
 """Offline doubles for the certification runners (no network, no credentials)."""
+import contextlib
 from decimal import Decimal
 import hashlib
 import json
@@ -143,8 +144,11 @@ class FakeSwitch:
         return self.value
 
 
-def fake_deps(world, *, ignore_kill_switch=False, fail_with=None):
+def fake_deps(world, *, ignore_kill_switch=False, fail_with=None, broken_idempotency=None, duplicate_error=None):
+    """``broken_idempotency``: an exception the provider raises once a duplicate
+    key slips past a broken local guard (the trade POST is then counted as sent)."""
     claimed = set()
+    counters = []
 
     class Orders:
         def __init__(self, *, journal, pin, api_key, identity, permit, post, kill_switch=None):
@@ -163,9 +167,14 @@ def fake_deps(world, *, ignore_kill_switch=False, fail_with=None):
                 raise FakeProviderError("POLICY_DENIED", phase="local_kill_switch")
             if not self.strategy and args != self.permit:
                 raise FakeProviderError("BLOCKED_AUTHORIZATION")
-            if args["idempotency_key"] in claimed:
-                raise FakeAmbiguous()
+            duplicate = args["idempotency_key"] in claimed
+            if duplicate and broken_idempotency is None:
+                raise duplicate_error or FakeAmbiguous()
             claimed.add(args["idempotency_key"])
+            for counter in counters:
+                counter[0] += 1  # the trade POST leaves the process from here on
+            if duplicate:
+                raise broken_idempotency
             if fail_with is not None:
                 raise fail_with
             trade_id = world.execute(args)
@@ -185,6 +194,15 @@ def fake_deps(world, *, ignore_kill_switch=False, fail_with=None):
                 raise FakeProviderError("POLICY_DENIED")
             return dict(args)
 
+    @contextlib.contextmanager
+    def count_trade_posts():
+        counter = [0]
+        counters.append(counter)
+        try:
+            yield counter
+        finally:
+            counters.remove(counter)
+
     return SimpleNamespace(SimOrders=Orders, ProviderSimPost=lambda: object(), Order=Order, ref=fake_ref,
                            AmbiguousOrder=FakeAmbiguous, ProviderError=FakeProviderError, Journal=Journal,
-                           AutomationKillSwitch=FakeSwitch)
+                           AutomationKillSwitch=FakeSwitch, count_trade_posts=count_trade_posts)

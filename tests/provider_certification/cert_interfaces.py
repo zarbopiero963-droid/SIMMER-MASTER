@@ -128,6 +128,30 @@ def _num(value):
     return float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else None
 
 
+def _text(value):
+    return value if isinstance(value, str) and value.strip() else None
+
+
+def _ident(value):
+    if isinstance(value, int) and not isinstance(value, bool):
+        return str(value)
+    return _text(value)
+
+
+def _strict(rows, project):
+    """Project every row; ``None`` for the whole read if ANY required field is
+    absent or malformed, so a missing or bad value never compares equal."""
+    if rows is None:
+        return None
+    out = []
+    for row in rows:
+        item = project(row)
+        if item is None or None in item:
+            return None
+        out.append(item)
+    return out
+
+
 def _rows(document, key):
     """The row list of a read; ``None`` (never an empty list) when it is absent or malformed."""
     rows = document.get(key) if isinstance(document, dict) else document
@@ -145,21 +169,30 @@ def _bucket(portfolio):
 
 
 def _positions(document):
-    rows = _rows(document, "positions")
-    if rows is None:
-        return None
-    return sorted((str(r.get("market_id")), str(r.get("venue")), _num(r.get("shares_yes")), _num(r.get("shares_no")))
-                  for r in rows)
+    rows = _strict(_rows(document, "positions"), lambda r: (
+        _text(r.get("market_id")), _text(r.get("venue")), _num(r.get("shares_yes")), _num(r.get("shares_no"))))
+    return None if rows is None else sorted(rows)
 
 
 def _trade_ids(document):
-    rows = _rows(document, "trades")
-    return None if rows is None else sorted(str(t.get("id")) for t in rows)
+    rows = _strict(_rows(document, "trades"), lambda r: (_ident(r.get("id")),))
+    return None if rows is None else sorted(i for (i,) in rows)
 
 
 def _markets(document):
-    rows = _rows(document, "markets")
-    return None if rows is None else [(r.get("id"), _num(r.get("current_probability"))) for r in rows]
+    return _strict(_rows(document, "markets"), lambda r: (_ident(r.get("id")), _num(r.get("current_probability"))))
+
+
+def _settings(document):
+    if not isinstance(document, dict):
+        return None
+    checks = {"sdk_real_trading_enabled": lambda v: isinstance(v, bool),
+              "trading_paused": lambda v: isinstance(v, bool),
+              "sdk_daily_limit": lambda v: _num(v) is not None,
+              "sdk_daily_spent": lambda v: _num(v) is not None}
+    if not all(k in document and checks[k](document[k]) for k in SETTINGS_COMMON):
+        return None
+    return {k: document[k] for k in SETTINGS_COMMON}
 
 
 def rest_reads(provider):
@@ -195,8 +228,7 @@ def compare(rest, other, fields):
                 rows[field]["result"] = "QUOTE_DRIFT"
                 continue
         elif field == "settings":
-            a, b = (({k: d[k] for k in SETTINGS_COMMON} if isinstance(d, dict) and all(k in d for k in SETTINGS_COMMON)
-                     else None) for d in (rest.get("settings"), other.get("settings")))
+            a, b = _settings(rest.get("settings")), _settings(other.get("settings"))
             rows[field] = {"rest": a, "other": b}
         rows[field]["result"] = "EQUAL" if (a is not None and a == b) else "DIFFERENT"
     return rows, _verdict(rows)

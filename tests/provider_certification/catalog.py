@@ -62,7 +62,7 @@ CATALOG = (
       refs=("tests/pr06_sim_order_runtime_test.py", "tests/test_sim_lifecycle.py")),
     C("SW-IDEM-01", 1, "SIM_WRITE", "Repeating the exact submitted order sends no second POST",
       "REST via SimOrders/ProviderSimPost", "POST /api/sdk/trade (not sent)",
-      "Local refusal (AMBIGUOUS_COMMIT); SIM trade history for the market unchanged",
+      "Local refusal (AmbiguousOrder AMBIGUOUS_COMMIT, no provider status); zero trade-POST transports built; SIM trade history for the market unchanged; anything else FAIL",
       depends_on="PR #99"),
     C("C01-NV-01", 1, "NOT_VERIFIABLE", "Provider-side de-duplication of a duplicate POST with the same idempotency_key",
       "REST", "POST /api/sdk/trade", "-",

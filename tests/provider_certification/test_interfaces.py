@@ -114,6 +114,31 @@ class InterfaceCertificationTests(unittest.TestCase):
             self.assertEqual(verdict, "FAIL")
             self.assertEqual({r["result"] for r in rows.values()}, {"DIFFERENT"})
 
+    def test_every_required_field_must_be_present_and_valid(self):
+        # Review B3: a missing or malformed value on BOTH sides never compares equal.
+        cases = {
+            "markets": [lambda d: d["markets"]["markets"][0].pop("current_probability"),
+                        lambda d: d["markets"]["markets"][0].__setitem__("current_probability", "bad"),
+                        lambda d: d["markets"]["markets"][0].pop("id")],
+            "positions": [lambda d: d["positions"]["positions"][0].__setitem__("shares_yes", "x"),
+                          lambda d: d["positions"]["positions"][0].pop("shares_no"),
+                          lambda d: d["positions"]["positions"][0].pop("market_id"),
+                          lambda d: d["positions"]["positions"][0].__setitem__("venue", "")],
+            "trades": [lambda d: d["trades"]["trades"][0].pop("id"),
+                       lambda d: d["trades"]["trades"][0].__setitem__("id", None)],
+            "settings": [lambda d: d["settings"].__setitem__("sdk_real_trading_enabled", "false"),
+                         lambda d: d["settings"].__setitem__("trading_paused", None),
+                         lambda d: d["settings"].__setitem__("sdk_daily_limit", "500")],
+        }
+        for field, mutations in cases.items():
+            for i, mutate in enumerate(mutations):
+                with self.subTest(field=field, case=i):
+                    a, b = copy.deepcopy(self.rest), copy.deepcopy(self.rest)
+                    mutate(a)
+                    mutate(b)
+                    rows, verdict = cert_interfaces.compare(a, b, (field,))
+                    self.assertEqual((rows[field]["result"], verdict), ("DIFFERENT", "FAIL"))
+
     def test_partial_portfolio_bucket_or_settings_never_equal(self):
         document = copy.deepcopy(self.rest)
         del document["portfolio"]["sim"]["balance"]

@@ -62,6 +62,19 @@ class RunnerRefusalTests(unittest.TestCase):
         status, printed = self.call(["--mode", "read-only", "--out", self.out], self.env)
         self.assertEqual((status, printed["refused"]), (2, "CREDENTIALS_UNSAFE"))
 
+    def test_key_comes_from_the_file_never_from_the_environment(self):
+        seen = []
+
+        def context(args, api_key, log):
+            seen.append(api_key)
+            raise run.CertificationRefused("TEST_STOP")
+        out = io.StringIO()
+        env = {**self.env, "SIMMER_API_KEY": "environment-key"}
+        with contextlib.redirect_stdout(out), patch("provider_certification.run._context", side_effect=context):
+            run.main(["--mode", "read-only", "--out", self.out], env=env)
+        self.assertEqual(seen, ["fixture-key"])
+        self.assertNotIn("fixture-key", out.getvalue())
+
     def test_run_id_must_be_confirmed(self):
         auth = Path(self.out).parent / "auth.json"
         auth.write_text(json.dumps({

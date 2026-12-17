@@ -19,6 +19,7 @@ Protection of the account (blocking review findings on #100):
   the positions outside the market must be unchanged after every write.
 No existing order, position or monitor is cancelled or modified.
 """
+import contextlib
 from datetime import datetime, timezone
 from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
@@ -46,7 +47,29 @@ def load_write_dependencies():
     return SimpleNamespace(SimOrders=sim_order.SimOrders, ProviderSimPost=sim_order.ProviderSimPost,
                            Order=sim_order.Order, ref=sim_order.ref, AmbiguousOrder=sim_order.AmbiguousOrder,
                            ProviderError=ProviderError, Journal=Journal,
-                           AutomationKillSwitch=AutomationKillSwitch)
+                           AutomationKillSwitch=AutomationKillSwitch,
+                           count_trade_posts=lambda: _count_trade_posts(sim_order.httpx))
+
+
+@contextlib.contextmanager
+def _count_trade_posts(httpx_module):
+    """Count the trade-POST transports the write path builds while the block runs.
+
+    ``ProviderSimPost`` creates one ``httpx.AsyncHTTPTransport`` per send attempt,
+    after the local idempotency claim. Zero constructions is direct evidence that
+    no trade request could have left the process. The real class is still used.
+    """
+    real = httpx_module.AsyncHTTPTransport
+    count = [0]
+
+    def counting(*args, **kwargs):
+        count[0] += 1
+        return real(*args, **kwargs)
+    httpx_module.AsyncHTTPTransport = counting
+    try:
+        yield count
+    finally:
+        httpx_module.AsyncHTTPTransport = real
 
 
 class StopRun(Exception):
@@ -72,7 +95,13 @@ class SimWriteRun:
     def snapshot(self):
         reads, market, side = self.ctx.reads, self.auth.market_id, self.auth.side
         position, other_side, outside = Decimal(0), Decimal(0), []
-        for row in reads.positions(venue="sim", page_size=200)["positions"]:
+        page = reads.positions(venue="sim", page_size=200)
+        if (page.get("page") or {}).get("truncated") is not False:
+            # Positions beyond the page would escape the isolation check and the
+            # digest of the pre-existing positions: refuse, never assume.
+            raise CertificationRefused("POSITIONS_NOT_COMPLETE",
+                                       "the SIM position list is truncated or its completeness is unknown")
+        for row in page["positions"]:
             if row["market_id"] == market and row["side"] == side:
                 position = Decimal(row["shares"])
             elif row["market_id"] == market:
@@ -218,17 +247,24 @@ class SimWriteRun:
         args = self._args("buy", self.auth.buy_amount_sim, "buy-01")  # same key as SW-LIFE-01
         self._attempt(buy=True)  # a broken guard would send a second BUY: budget + cooldown apply
         before = self.snapshot()
-        try:
-            self._manual(args).call(**args)
-            refused, code = False, None
-        except self.d.ProviderError as exc:
-            refused, code = True, exc.code
+        refused, code, status = False, None, None
+        with self.d.count_trade_posts() as posts:
+            try:
+                self._manual(args).call(**args)
+            except self.d.ProviderError as exc:
+                code, status = exc.code, getattr(exc, "status", None)
+                # Only the local duplicate refusal counts: AmbiguousOrder /
+                # AMBIGUOUS_COMMIT, no provider status, and no trade POST built.
+                refused = isinstance(exc, self.d.AmbiguousOrder) and code == "AMBIGUOUS_COMMIT" and status is None
+        sent = posts[0]
         after = self.snapshot()
         unchanged = set(after["trades"]) == set(before["trades"])
-        self.ctx.log.record("SW-IDEM-01", "PASS" if refused and unchanged else "FAIL",
+        ok = refused and sent == 0 and unchanged
+        self.ctx.log.record("SW-IDEM-01", "PASS" if ok else "FAIL",
                             state_before=before, state_after=after,
-                            evidence={"refused_locally": refused, "code": code, "history_unchanged": unchanged})
-        if not (refused and unchanged):
+                            evidence={"refused_locally": refused, "code": code, "provider_status": status,
+                                      "trade_posts_built": sent, "history_unchanged": unchanged})
+        if not ok:
             raise StopRun("SW-IDEM-01")
 
     def sell_case(self, case_id, quantity, suffix, *, full):

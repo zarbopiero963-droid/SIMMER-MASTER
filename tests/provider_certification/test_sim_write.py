@@ -180,6 +180,95 @@ class SimWriteTests(unittest.TestCase):
         self.assertEqual(results["SW-LIFE-01"], "FAIL")
         self.assertEqual([p["action"] for p in world.posts], ["buy"])
 
+    def test_truncated_position_list_blocks_before_any_write(self):
+        # Review B1: a pre-existing position past the first page must never let the
+        # isolation check pass. 200 positions elsewhere + 7 shares on the run market.
+        for i in range(200):
+            self.world.positions[("m-%03d" % i, "yes")] = Decimal(1)
+        self.world.positions[(MARKET, "yes")] = Decimal(7)
+        results = self.run_suite()
+        self.assertTrue(all(results[c] == "BLOCKED" for c in ALL))
+        self.assertEqual(self.world.posts, [])
+        self.assertEqual(self.world.positions[(MARKET, "yes")], 7)
+        self.assertEqual(self.pacer.history, [])
+
+    def test_unknown_completeness_of_the_position_list_blocks(self):
+        reads = FakeReads(self.world)
+        original = reads.positions
+        reads.positions = lambda **kw: {"positions": original(**kw)["positions"], "page": {}}
+        self.ctx.reads = reads
+        results = self.run_suite()
+        self.assertTrue(all(results[c] == "BLOCKED" for c in ALL))
+        self.assertEqual(self.world.posts, [])
+
+    def test_position_list_truncated_after_a_write_stops_the_run(self):
+        world = self.world
+        original = world.execute
+
+        def execute(args):
+            trade = original(args)
+            for i in range(201):
+                world.positions[("m-%03d" % i, "no")] = Decimal(1)
+            return trade
+        world.execute = execute
+        results = self.run_suite()
+        self.assertNotEqual(results["SW-LIFE-01"], "PASS")
+        self.assertEqual([p["action"] for p in world.posts], ["buy"])
+
+    def test_idempotency_needs_a_local_refusal_without_any_post(self):
+        # Review B2: with a broken local guard the repeat reaches the provider. Whatever
+        # the provider answers (a 400 or an ambiguous outcome), the case is a FAIL.
+        for error in (FakeProviderError("VALIDATION_ERROR", status=400),
+                      FakeProviderError("AMBIGUOUS_COMMIT"),
+                      __import__("provider_certification.fakes", fromlist=["FakeAmbiguous"]).FakeAmbiguous()):
+            with self.subTest(error=error.code):
+                self.setUp()
+                results = self.run_suite(broken_idempotency=error)
+                self.assertEqual(results["SW-IDEM-01"], "FAIL")
+                self.assertNotIn("SW-LIFE-02", results)
+                self.assertEqual([p["action"] for p in self.world.posts], ["buy"])
+                entry = [json.loads(line) for line in
+                         (self.root / "evidence" / "evidence.jsonl").read_text().splitlines()
+                         if json.loads(line)["case_id"] == "SW-IDEM-01"][0]
+                self.assertEqual(entry["evidence"]["trade_posts_built"], 1)
+
+    def test_idempotency_refusal_must_be_the_local_duplicate_refusal(self):
+        from provider_certification.fakes import FakeAmbiguous
+        with_status = FakeAmbiguous()
+        with_status.status = 409
+        for error in (FakeProviderError("IDEMPOTENCY_CONFLICT"), FakeProviderError("AMBIGUOUS_COMMIT"),
+                      with_status):
+            with self.subTest(error=(error.code, error.status)):
+                self.setUp()
+                results = self.run_suite(duplicate_error=error)
+                self.assertEqual(results["SW-IDEM-01"], "FAIL")
+                self.assertEqual([p["action"] for p in self.world.posts], ["buy"])
+
+    def test_idempotency_pass_records_zero_posts(self):
+        self.run_suite()
+        entry = [json.loads(line) for line in (self.root / "evidence" / "evidence.jsonl").read_text().splitlines()
+                 if json.loads(line)["case_id"] == "SW-IDEM-01"][0]
+        self.assertEqual((entry["result"], entry["evidence"]["trade_posts_built"]), ("PASS", 0))
+
+    def test_sell_must_move_the_position_by_exactly_the_requested_shares(self):
+        world = self.world
+        original = world.execute
+
+        def execute(args):
+            trade = original(args)
+            if args["action"] == "sell":
+                world.positions[(MARKET, "yes")] += Decimal("0.5")  # sold less than requested
+            return trade
+        world.execute = execute
+        results = self.run_suite()
+        self.assertEqual(results["SW-LIFE-02"], "FAIL")
+        self.assertNotIn("SW-LIFE-03", results)
+
+    def test_single_attempt_cooldown_is_not_verifiable(self):
+        results = self.run_suite(authorization(cases=["SW-LIFE-01", "SW-FREE-01"], max_buys=1))
+        self.assertEqual(results["SW-LIFE-01"], "PASS")
+        self.assertEqual(results["SW-FREE-01"], "NOT_VERIFIABLE")
+
     def test_evidence_keeps_no_raw_trade_rows(self):
         self.run_suite()
         for line in (self.root / "evidence" / "evidence.jsonl").read_text().splitlines():

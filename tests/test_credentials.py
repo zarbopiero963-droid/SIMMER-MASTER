@@ -85,6 +85,12 @@ class CredentialLoaderTests(unittest.TestCase):
         self.write(GOOD + "\n" * 5000)
         self.refused("CREDENTIALS_UNSAFE")
 
+    def test_parent_directory_symlink_is_refused(self):
+        self.write(GOOD)
+        alias = self.dir.parent / "alias"
+        alias.symlink_to(self.dir, target_is_directory=True)
+        self.refused("CREDENTIALS_UNSAFE", alias / self.path.name)
+
     def test_repr_and_str_never_show_values(self):
         creds = SimmerCredentials(KEY, AGENT)
         for text in (repr(creds), str(creds), "%s" % creds, "{}".format(creds)):

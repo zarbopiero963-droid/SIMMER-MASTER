@@ -12,7 +12,8 @@ Checks (fail closed, fixed error codes, never the file content):
 * opened with ``O_NOFOLLOW`` (no symlink) and verified on the open descriptor:
   regular file, owned by the current user, no group/world permission bits,
   at most 4 KiB;
-* the parent directory is owned by the current user and has no group/world bits;
+* the parent directory is a real directory (not a symlink), owned by the current
+  user, with no group/world bits;
 * exactly the two labelled lines (blank lines allowed), no duplicates, values of
   ``[A-Za-z0-9_-]`` only.
 
@@ -90,12 +91,12 @@ def load_credentials(path=None):
     try:
         info = os.fstat(fd)
         try:
-            parent = os.stat(path.parent)
+            parent = os.lstat(path.parent)  # the directory itself, never a symlink to one
         except OSError:
             raise CredentialError("CREDENTIALS_UNSAFE") from None
         uid = os.geteuid()
         if (not stat.S_ISREG(info.st_mode) or info.st_uid != uid or info.st_mode & 0o077
-                or parent.st_uid != uid or parent.st_mode & 0o077 or info.st_size > _MAX_BYTES):
+                or not stat.S_ISDIR(parent.st_mode) or parent.st_uid != uid or parent.st_mode & 0o077 or info.st_size > _MAX_BYTES):
             raise CredentialError("CREDENTIALS_UNSAFE")
         raw = os.read(fd, _MAX_BYTES + 1)
     finally:
