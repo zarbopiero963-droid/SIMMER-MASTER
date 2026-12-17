@@ -19,6 +19,8 @@ ALLOWED = {
     "/api/sdk/portfolio": frozenset({"venue"}),
     "/api/sdk/positions": frozenset({"venue", "status"}),
     "/api/sdk/trades": frozenset({"venue", "agent_id", "limit", "offset", "market_id"}),
+    # Public discovery read, used for the REST/SDK/MCP catalogue and quote parity.
+    "/api/sdk/markets": frozenset({"limit", "sort"}),
 }
 VENUE_REQUIRED = frozenset({"/api/sdk/portfolio", "/api/sdk/positions", "/api/sdk/trades"})
 MAX_BODY = 1 << 20

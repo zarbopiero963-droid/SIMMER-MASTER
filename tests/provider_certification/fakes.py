@@ -44,6 +44,14 @@ class World:
                 "/api/sdk/positions": lambda: {"positions": [
                     {"market_id": m, "venue": "sim", "shares_yes": float(q) if s == "yes" else 0,
                      "shares_no": float(q) if s == "no" else 0} for (m, s), q in self.positions.items() if q]},
+                "/api/sdk/trades": lambda: {"trades": [
+                    {"id": t["trade_id"], "agent_id": PIN, "venue": "sim", "market_id": t["market_id"],
+                     "side": t["side"], "action": t["action"], "shares": float(t["shares"])}
+                    for t in self.trades[:int(request.url.params.get("limit", "50"))]],
+                    "total_count": len(self.trades)},
+                "/api/sdk/markets": lambda: {"markets": [
+                    {"id": "m-%d" % i, "current_probability": 0.1 * (i + 1)}
+                    for i in range(int(request.url.params.get("limit", "5")))]},
             }[path]()
             return httpx.Response(200, stream=httpx.ByteStream(json.dumps(body).encode()),
                                   headers={"Content-Type": "application/json", "X-RateLimit-Remaining": "59"})

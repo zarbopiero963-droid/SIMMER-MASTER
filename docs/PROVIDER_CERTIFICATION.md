@@ -11,8 +11,8 @@ Codice: `tests/provider_certification/` · PR di riferimento: #99 (blocco LIVE +
 | Modalità | Cosa fa | Dove gira | Credenziali |
 | --- | --- | --- | --- |
 | **A. OFFLINE** | Test di catalogo, guardie, client GET-only, runner READ_ONLY/SIM_WRITE su un provider simulato, integrazione con il vero percorso di scrittura del repository (provider simulato) | GitHub CI (`provider-certification-offline.yml`) e localmente | Nessuna |
-| **B. READ_ONLY** | Solo GET autenticati: impostazioni, agente, portfolio, posizioni, storico | Manuale su Agent37 | `SIMMER_API_KEY` nell'ambiente |
-| **C. SIM_WRITE** | Ordini virtuali $SIM tramite `SimOrders` + `ProviderSimPost` del repository | Manuale su Agent37, **solo dopo un'autorizzazione esplicita dell'owner** | `SIMMER_API_KEY` + file di autorizzazione dell'owner |
+| **B. READ_ONLY** | Solo GET autenticati (impostazioni, agente, portfolio, posizioni, storico, mercati) e parità con l'SDK Python ufficiale e il server MCP ufficiale (solo letture) | Manuale su Agent37 | File credenziali protetto (`simmer_master.credentials`) |
+| **C. SIM_WRITE** | Ordini virtuali $SIM tramite `SimOrders` + `ProviderSimPost` del repository | Manuale su Agent37, **solo dopo un'autorizzazione esplicita dell'owner** | File credenziali protetto + file di autorizzazione dell'owner |
 
 La CI esegue **solo** la modalità OFFLINE. I runner B e C rifiutano di partire se trovano marcatori di automazione (`CI`, `GITHUB_ACTIONS`, `BUILDKITE`, …): in quel caso escono con codice 2 e `AUTHENTIC_MODE_IN_AUTOMATION`, e la CI verifica proprio questo rifiuto.
 
@@ -27,30 +27,46 @@ La CI esegue **solo** la modalità OFFLINE. I runner B e C rifiutano di partire 
 - Ogni scrittura passa dal percorso del repository: `venue: "sim"` fisso, nessun redirect, nessun retry, blocco LIVE di PR #99. Senza i controlli di PR #99 nel codice, tutti i casi SIM_WRITE risultano **BLOCKED**.
 - **Nessun tentativo LIVE**, nemmeno per osservarne il rifiuto (C04-NV-01).
 - Nessun deposito, upgrade, denaro reale, modifica delle impostazioni dell'account o cancellazione di ordini, posizioni o monitor esistenti. L'unica posizione toccata è quella aperta dal run.
+- **Protezione delle posizioni preesistenti** (`cert_sim_write.py`):
+  - il mercato del run deve essere **isolato**: nessuna posizione (né YES né NO) e nessun trade precedente dell'agente su quel mercato, altrimenti tutti i casi sono BLOCKED con `MARKET_NOT_ISOLATED` e nessuna scrittura parte;
+  - prima della prima scrittura si registra il digest di tutte le posizioni **fuori** dal mercato del run; dopo ogni scrittura il digest viene ricontrollato e qualunque variazione ferma il run (FAIL);
+  - il run vende **solo le azioni che ha comprato**: il contatore delle azioni del run cresce solo con lo spostamento di posizione osservato e pari alle azioni del trade abbinato; una vendita oltre quel contatore è rifiutata localmente (`SELL_EXCEEDS_RUN_SHARES`). SW-LIFE-02 vende metà delle azioni del run, SW-LIFE-03 il resto.
+- **Ogni tentativo potenzialmente mutante consuma budget e cooldown**, comprese le sonde: l'ordine di strategia negato di SW-KILL-01 e la ripetizione di SW-IDEM-01 consumano ciascuno uno slot BUY e attendono il cooldown, perché un guard difettoso invierebbe davvero un BUY. Un run completo richiede quindi `max_buys` = 3.
 - Il client GET-only (`provider.py`) non ha metodi diversi da GET:
   - origine fissa e path/query in allowlist chiusa, con `venue=sim` obbligatorio per portfolio, posizioni e storico;
   - nessun redirect, nessun retry, nessun proxy d'ambiente;
   - body limitato a 1 MiB;
   - una risposta non-200 non viene mai trattata come dato.
 - Limiti della suite, sotto qualunque autorizzazione:
-  - al massimo 3 BUY per run (default 1);
+  - al massimo 3 tentativi BUY per run, sonde comprese (default 1);
   - al massimo 10 $SIM per BUY;
   - almeno **125 s** tra due scritture (cooldown SIM 120 s, #88).
-- Segreti: la chiave si legge solo da `SIMMER_API_KEY` e non viene mai stampata. Le evidenze sono redatte: chiave, `Bearer …`, indirizzi `0x…` e campi con key/secret/token/wallet/address vengono sostituiti. Directory 0700, file 0600, sempre **fuori dal repository** (il runner rifiuta una directory dentro il checkout).
+- Segreti: la chiave e l'Agent ID si leggono **solo** dal file credenziali tramite `simmer_master.credentials` (mai da `SIMMER_API_KEY` nell'ambiente del runner) e non vengono mai stampati. Il file è dati, non uno script: non si esegue né si fa `source`. Il loader apre il file con `O_NOFOLLOW` e verifica sul descrittore: file regolare, proprietario l'utente corrente, nessun permesso di gruppo/altri, directory padre privata, al massimo 4 KiB, esattamente le righe `Simmer key:` e `Agent ID:`. Gli errori sono codici fissi (`CREDENTIALS_MISSING`, `CREDENTIALS_UNREADABLE`, `CREDENTIALS_UNSAFE`, `CREDENTIALS_FORMAT`). SDK e MCP ricevono la chiave solo in un ambiente minimo del processo figlio. Le evidenze sono redatte: chiave, `Bearer …`, indirizzi `0x…` e campi con key/secret/token/wallet/address vengono sostituiti. Directory 0700, file 0600, sempre **fuori dal repository** (il runner rifiuta una directory dentro il checkout).
 - Qualunque anomalia ferma tutte le scritture successive. Un esito incerto (`AMBIGUOUS_COMMIT`, timeout) diventa **BLOCKED**: lo stato si riconcilia in sola lettura e non si ritenta mai.
 
 ## 3. Procedura su Agent37
 
 Prerequisiti:
 - un checkout del repository che contenga PR #99 per la modalità C;
-- Python con il pacchetto installato (`pip install .`);
-- la chiave nell'ambiente: `export SIMMER_API_KEY=…`, senza scriverla in file o comandi salvati.
+- Python con il pacchetto installato (`pip install .`) in un venv dedicato, fuori dalla directory delle credenziali;
+- il file credenziali dell'owner, già presente su Agent37: `/home/node/config/simmer-master/simmer_credenziali.txt` (directory 0700, file 0600, proprietario `node`). Si accede alla VPS tramite il connettore Agent37 di Composio; le credenziali **non lasciano mai la VPS** e non vanno copiate in sessioni, log, issue o report. Un percorso diverso si indica con `--credentials-file` o `SIMMER_CREDENTIALS_FILE`;
+- per RO-PAR-03/04, le interfacce **ufficiali** installate in ambienti isolati (mai un wrapper REST al loro posto):
+  - SDK: `simmer-sdk` da PyPI in un venv proprio (`/home/node/simmer-cert/sdk-venv`), con provenienza (autore Simmer, repository `SpartanLabsXyz/simmer-sdk`), versione e hash del wheel registrati;
+  - MCP: `simmer-mcp` da npm con `--ignore-scripts` (`/home/node/simmer-cert/mcp`), con integrità npm, versione e `package-lock.json` registrati.
 
 **B. READ_ONLY**
 ```
 PYTHONPATH=src:tests python -m provider_certification.run --mode read-only \
-  --agent-id <ID Piero Agent> --out ~/simmer-certification/ro-<data>
+  --out ~/simmer-certification/ro-<data> \
+  --sdk-python /home/node/simmer-cert/sdk-venv/bin/python \
+  --mcp-server node /home/node/simmer-cert/mcp/node_modules/simmer-mcp/dist/mcp-server.js
 ```
+`--agent-id` è facoltativo: per default è l'Agent ID del file; se indicato e diverso, il run si rifiuta (`AGENT_ID_MISMATCH`).
+
+Parità delle interfacce (eseguita solo se il gate RO-ISO-01..03 è PASS):
+- **RO-PAR-03 (SDK)**: `SimmerClient.readonly(venue="sim")` in un interprete isolato (`python -I`); confronta con REST portfolio (bucket SIM), posizioni, storico trade (id), mercati (id e quote) e le impostazioni comuni. L'SDK non ha un metodo per l'identità: è registrato come non disponibile.
+- **RO-PAR-04 (MCP)**: il server ufficiale su stdio; si chiamano solo `get_portfolio`, `get_positions`, `simmer_get_markets`. Storico, impostazioni e identità non hanno un tool equivalente e sono registrati come non disponibili. FAIL se `simmer_trade` o `simmer_cancel_order` non sono annotati come tool di scrittura.
+- Esiti: tutto uguale → PASS; un dato mancante o malformato non è mai uguale; stessi mercati con quote cambiate tra le letture → NOT_VERIFIABLE (mai PASS); qualunque altra differenza → FAIL; interfaccia non indicata → NOT_RUN; interfaccia non avviabile → BLOCKED.
 
 **C. SIM_WRITE**: solo dopo l'autorizzazione dell'owner.
 1. L'owner compila un file a partire da `docs/provider-certification/sim-write-authorization.example.json`:
@@ -60,17 +76,17 @@ PYTHONPATH=src:tests python -m provider_certification.run --mode read-only \
 2. Il comando ripete il `run_id` come conferma:
 ```
 PYTHONPATH=src:tests python -m provider_certification.run --mode sim-write \
-  --agent-id <ID Piero Agent> --out ~/simmer-certification/sw-<run_id> \
+  --out ~/simmer-certification/sw-<run_id> \
   --authorization <file owner> --confirm-run-id <run_id>
 ```
 Sequenza:
-1. Gate di isolamento.
-2. **SW-KILL-01**: switch locale del run HALTED, un ordine di strategia viene negato prima della rete (nessun BUY consumato).
-3. **SW-LIFE-01**: BUY manuale con lo switch ancora HALTED (1 BUY); da qui si derivano SW-KILL-02 e SW-PAUSE-01.
-4. **SW-IDEM-01**: stesso ordine ripetuto, nessun secondo POST.
-5. **SW-LIFE-02**: vendita parziale.
-6. **SW-LIFE-03**: chiusura, con il residuo registrato esattamente.
-7. Riconciliazioni SW-RECON-01/02 e SW-FREE-01.
+1. Gate di isolamento e verifica che il mercato del run sia isolato (nessuna posizione né storico).
+2. **SW-KILL-01**: switch locale del run HALTED, un ordine di strategia viene negato prima della rete (consuma uno slot BUY e il cooldown, come ogni sonda).
+3. **SW-LIFE-01**: BUY manuale con lo switch ancora HALTED (1 BUY); PASS solo se lo spostamento della posizione è pari alle azioni del trade abbinato; da qui si derivano SW-KILL-02 e SW-PAUSE-01.
+4. **SW-IDEM-01**: stesso ordine (stessa chiave di idempotenza) ripetuto, nessun secondo POST (consuma uno slot BUY e il cooldown). L'idempotenza vale per il singolo intento d'ordine, non per mercato o lato: due intenti con chiavi diverse sullo stesso mercato sono due ordini distinti (#101, coperto offline).
+5. **SW-LIFE-02**: vendita di metà delle azioni comprate dal run.
+6. **SW-LIFE-03**: vendita del resto; PASS solo se le azioni del run e la posizione tornano a zero.
+7. Riconciliazioni SW-RECON-01/02 (una discrepanza è FAIL) e SW-FREE-01 (PASS solo se tutti gli intervalli tra i tentativi sono ≥ 120 s, entro budget e senza 429; con un solo tentativo NOT_VERIFIABLE).
 
 Lo switch del run è un file locale nella directory delle evidenze: certifica il meccanismo, non il file dello switch configurato in produzione.
 
@@ -80,12 +96,12 @@ Lo switch del run è un file locale nella directory delle evidenze: certifica il
 - identificativo, gruppo, modalità, requisito, interfaccia ed endpoint;
 - esito (`PASS`, `FAIL`, `BLOCKED`, `NOT_VERIFIABLE`, `NOT_RUN`);
 - nota ed evidenza tecnica redatta;
-- stato iniziale e finale con il rispettivo SHA-256;
+- stato iniziale e finale ridotto (posizione, lato opposto, saldo, digest delle posizioni fuori mercato, numero di trade: mai le righe grezze dello storico) con lo SHA-256 dello stato completo;
 - l'eventuale identificativo della transazione SIM.
 
 Come si correlano le scritture: il repository restituisce `receipt_ref = sha256("simmer-sim-trade:" + trade_id)`. La suite cerca nello storico `GET /api/sdk/trades?venue=sim&market_id=…` il trade nuovo con lo stesso ref: ne serve **esattamente uno** per scrittura.
 
-Un caso non eseguito è `NOT_RUN`, uno non dimostrabile è `NOT_VERIFIABLE`: nessuno dei due è mai un PASS. Atomicità, idempotenza lato provider, persistenza H24 e contabilità completa non sono dichiarate certificate senza prova (vedi i casi `NV`).
+Un caso non eseguito è `NOT_RUN`, uno non dimostrabile è `NOT_VERIFIABLE`: nessuno dei due è mai un PASS, e il registro rifiuta un PASS per un caso di modalità `NOT_VERIFIABLE`. RO-FREE-01 è PASS solo se gli header di rate limit sono stati osservati e non c'è stato un 429; RO-HIST-01 verifica anche le righe grezze dello storico (agente, `venue=sim`, id unici, stesso numero della proiezione). Atomicità, idempotenza lato provider, persistenza H24 e contabilità completa non sono dichiarate certificate senza prova (vedi i casi `NV`).
 
 ## 5. Matrice dei test (generata da `catalog.py`)
 
@@ -158,7 +174,7 @@ Un caso non eseguito è `NOT_RUN`, uno non dimostrabile è `NOT_VERIFIABLE`: nes
 | C08-OFF-01 | OFFLINE | Ledger reconciliation oracle and managed accounting isolation | LOCAL — `settlement_sim, storage` | Tests green | Evidenza: `tests/test_sim_ledger_reconciliation_oracle.py`, `tests/r06_managed_accounting_test.py` |
 | RO-RECON-01 | READ_ONLY | Every open SIM position has trades in the agent's SIM history | REST via PortfolioReads — `GET /api/sdk/positions, GET /api/sdk/trades` | Each position market appears in the bounded history scan, else reported (not inferred) |  |
 | SW-RECON-01 | SIM_WRITE | Each write receipt correlates to exactly one provider trade | LOCAL + REST — `receipt_ref = sha256('simmer-sim-trade:'+trade_id)` | Exactly one match per write | Richiede PR #99; Derivato da SW-LIFE-01 |
-| SW-RECON-02 | SIM_WRITE | SIM balance delta equals the cost/proceeds of the run's trades | REST — `GET /api/sdk/portfolio, GET /api/sdk/trades` | Exact equality -> PASS; otherwise numbers recorded as NOT_VERIFIABLE (sell 'cost' semantics undocumented) | Richiede PR #99; Derivato da SW-LIFE-03 |
+| SW-RECON-02 | SIM_WRITE | SIM balance delta equals the cost/proceeds of the run's trades | REST — `GET /api/sdk/portfolio, GET /api/sdk/trades` | Exact equality -> PASS; a mismatch is a FAIL with the numbers recorded | Richiede PR #99; Derivato da SW-LIFE-03 |
 
 ### 9. REST/SDK/MCP parity
 
@@ -167,16 +183,16 @@ Un caso non eseguito è `NOT_RUN`, uno non dimostrabile è `NOT_VERIFIABLE`: nes
 | C09-OFF-01 | OFFLINE | SDK read adapter preserves the scoped contract | LOCAL — `adapters/sdk_read.py` | Tests green | Evidenza: `tests/pr03_sdk_read_test.py` |
 | RO-PAR-01 | READ_ONLY | Repository portfolio projection equals the raw REST SIM bucket | REST raw vs PortfolioReads — `GET /api/sdk/portfolio?venue=sim` | balance, pnl, positions_count equal |  |
 | RO-PAR-02 | READ_ONLY | Repository positions projection equals the raw REST rows | REST raw vs PortfolioReads — `GET /api/sdk/positions?venue=sim&status=active` | same (market, side, shares) set |  |
-| RO-PAR-03 | READ_ONLY | Python SDK get_portfolio equals REST | SDK vs REST — `SimmerClient.get_portfolio` | equal SIM bucket | Runs only if simmer_sdk is installed on the runner; otherwise NOT_RUN. |
-| C09-NV-01 | NOT_VERIFIABLE | Native simmer-mcp parity on Agent37 | MCP — `simmer-mcp 3.5.x` | - | External server, exercised through the Agent37 lease launcher (#88), outside this suite. |
+| RO-PAR-03 | READ_ONLY | Official Python SDK reads equal REST | SDK vs REST — `simmer-sdk SimmerClient.readonly: get_portfolio, get_positions, get_trades, get_markets, get_settings` | SIM bucket, positions set, trade ids, market ids and quotes, common settings flags equal | Needs the official simmer-sdk in an isolated interpreter (--sdk-python); otherwise NOT_RUN. |
+| RO-PAR-04 | READ_ONLY | Official native simmer-mcp reads equal REST | MCP vs REST — `simmer-mcp stdio: get_portfolio, get_positions, simmer_get_markets` | SIM bucket, positions set, market ids and quotes equal; write tools not marked read-only | Needs the official simmer-mcp server (--mcp-server); otherwise NOT_RUN. Trade history and settings are not exposed by the MCP server. |
 
 ### 10. Free-plan limits
 
 | ID | Modalità | Requisito | Interfaccia / endpoint | Atteso | Note |
 | --- | --- | --- | --- | --- | --- |
-| RO-FREE-01 | READ_ONLY | Rate-limit headers observed on authenticated reads | REST — `all READ_ONLY GETs` | Headers recorded; no 429 during the run |  |
+| RO-FREE-01 | READ_ONLY | Rate-limit headers observed on authenticated reads | REST — `all READ_ONLY GETs` | Rate-limit headers observed and no 429 -> PASS; no header -> NOT_VERIFIABLE |  |
 | RO-FREE-02 | READ_ONLY | Account trading limits are recorded as published | REST — `GET /api/sdk/settings` | sdk_max_trade_amount, sdk_daily_limit, sdk_daily_spent recorded raw | Whether these limits apply to $SIM is undocumented: recorded, not interpreted. |
-| SW-FREE-01 | SIM_WRITE | The suite respects the 120 s SIM cooldown and its BUY budget | LOCAL — `Pacer, BuyBudget` | No 429; BUYs used <= authorized maximum | Richiede PR #99; Derivato da SW-LIFE-03 |
+| SW-FREE-01 | SIM_WRITE | The suite respects the 120 s SIM cooldown and its BUY budget | LOCAL — `Pacer, BuyBudget` | No 429; attempts (probes included) within budget and >= 120 s apart; one attempt -> NOT_VERIFIABLE | Richiede PR #99; Derivato da SW-LIFE-03 |
 | C10-NV-01 | NOT_VERIFIABLE | Provider refusal at the 51st BUY or inside the cooldown | REST — `POST /api/sdk/trade` | - | Not provoked: it would consume the daily BUY allowance. Limits recorded from Support (#88). |
 
 ### 11. Crash recovery e continuità H24
@@ -190,12 +206,12 @@ Un caso non eseguito è `NOT_RUN`, uno non dimostrabile è `NOT_VERIFIABLE`: nes
 
 | ID | Modalità | Requisito | Interfaccia / endpoint | Atteso | Note |
 | --- | --- | --- | --- | --- | --- |
-| RO-HIST-01 | READ_ONLY | History contains only the pinned agent's SIM trades | REST via PortfolioReads — `GET /api/sdk/trades?venue=sim&agent_id=pin` | venue sim, agent pin, unique ids |  |
+| RO-HIST-01 | READ_ONLY | History contains only the pinned agent's SIM trades | REST via PortfolioReads — `GET /api/sdk/trades?venue=sim&agent_id=pin` | Raw REST rows and projection: venue sim, agent pin, unique ids, same count; empty history -> NOT_VERIFIABLE |  |
 | RO-HIST-02 | READ_ONLY | Pagination is consistent (no duplicates or gaps between pages) | REST via PortfolioReads — `GET /api/sdk/trades limit/offset` | pages(2)+pages(2) == page(4) when the history is stable during the read |  |
 | RO-HIST-03 | READ_ONLY | A history timeout answers 504 (Support fix of 10/12) | REST — `GET /api/sdk/trades` | Recorded only if observed | Not provoked; PASS only if a 504 is actually observed. |
 | C12-OFF-01 | OFFLINE | Trade history cursor, window and scope validation | LOCAL — `portfolio.py` | Tests green | Evidenza: `tests/pr07_portfolio_runtime_test.py` |
 
-Totale casi: 46 — NOT_VERIFIABLE 11, OFFLINE 12, READ_ONLY 13, SIM_WRITE 10
+Totale casi: 46 — NOT_VERIFIABLE 10, OFFLINE 12, READ_ONLY 14, SIM_WRITE 10
 
 ## 6. Fuori perimetro e decisioni per l'owner
 

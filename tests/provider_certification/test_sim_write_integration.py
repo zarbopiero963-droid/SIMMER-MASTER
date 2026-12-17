@@ -59,7 +59,7 @@ class RealWritePathTests(unittest.TestCase):
         expires = datetime.fromtimestamp(NOW.timestamp() + 3600, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         self.auth = SimWriteAuthorization.parse(json.dumps({
             "schema_version": "1", "run_id": "run-integration-01", "agent_id": PIN, "market_id": MARKET,
-            "side": "yes", "buy_amount_sim": "1.5", "max_buys": 1, "expires_at": expires,
+            "side": "yes", "buy_amount_sim": "1.5", "max_buys": 3, "expires_at": expires,
             "cases": ["SW-KILL-01", "SW-LIFE-01", "SW-KILL-02", "SW-PAUSE-01", "SW-IDEM-01", "SW-LIFE-02",
                       "SW-LIFE-03", "SW-RECON-01", "SW-RECON-02", "SW-FREE-01"]}))
         clock = [0.0]
@@ -90,6 +90,41 @@ class RealWritePathTests(unittest.TestCase):
         results, posts = self.run_real()
         self.assertEqual(posts, [])
         self.assertTrue(all(results[c] == "BLOCKED" for c in self.auth.cases))
+
+    def test_idempotency_is_per_order_intent_not_per_market(self):
+        """Issue #101: two intents with identical market/side/amount but distinct keys
+        are two orders (no false duplicate); only the reuse of one key is refused."""
+        from simmer_master.execution.sim_kill_switch import AutomationKillSwitch
+        from simmer_master.rest_reads import ProviderError
+        from simmer_master.storage.journal import Journal
+        (self.root / "journal-101").mkdir(mode=0o700)
+        journal = Journal(self.root / "journal-101", PIN, create=True)
+        switch = AutomationKillSwitch(self.root / "switch-101" / "state.json")
+        posts = []
+
+        def post(request):
+            posts.append(json.loads(request.content)["idempotency_key"])
+            return receipt(self.world, request)
+
+        def order(key):
+            args = {"market_id": MARKET, "side": "yes", "action": "buy", "venue": "sim", "dry_run": False,
+                    "amount": "1.5", "idempotency_key": key}
+            orders = sim_order.SimOrders(journal=journal, pin=PIN, api_key=KEY,
+                                         identity=lambda: self.world.identity, permit=sim_order.Order.parse(args),
+                                         post=sim_order.ProviderSimPost(), kill_switch=switch)
+            return orders.call(**args)
+
+        with patch("httpx.HTTPTransport", return_value=self.world.transport()), \
+             patch("httpx.AsyncHTTPTransport", return_value=httpx.MockTransport(post)):
+            first = order("strategy-a-intent-1")
+            second = order("strategy-b-intent-1")
+            with self.assertRaises(ProviderError):
+                order("strategy-a-intent-1")
+        # The wire key is derived from the local intent key: two POSTs, two distinct keys, no third.
+        self.assertEqual(len(posts), 2)
+        self.assertEqual(len(set(posts)), 2)
+        self.assertNotEqual(first["receipt_ref"], second["receipt_ref"])
+        self.assertEqual(len([t for t in self.world.trades if t["market_id"] == MARKET]), 2)
 
 
 if __name__ == "__main__":

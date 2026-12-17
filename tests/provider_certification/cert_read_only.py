@@ -85,16 +85,16 @@ def run_read_only(ctx, *, history_scan_pages=5):
     _guard(ctx, "RO-HIST-01", lambda: _history_scope(ctx))
     _guard(ctx, "RO-HIST-02", lambda: _pagination(ctx))
     _guard(ctx, "RO-RECON-01", lambda: _positions_in_history(ctx, history_scan_pages))
-    ctx.log.record("RO-PAR-03", "NOT_RUN",
-                   note="SDK parity is optional and not executed by this runner version.")
     statuses = [o.status for o in ctx.provider.observations]
     ctx.log.record("RO-HIST-03", "PASS" if 504 in statuses else "NOT_VERIFIABLE",
                    note="504 observed" if 504 in statuses else "No timeout observed; not provoked.")
     limited = 429 in statuses
-    ctx.log.record("RO-FREE-01", "FAIL" if limited else "PASS",
-                   evidence={"reads": len(statuses), "rate_limit_headers":
-                             [o.rate_limit for o in ctx.provider.observations if o.rate_limit][:5]},
-                   note="429 observed" if limited else "")
+    headers = [o.rate_limit for o in ctx.provider.observations if o.rate_limit]
+    # PASS needs positive evidence: rate-limit headers actually observed and no 429.
+    free = "FAIL" if limited else ("PASS" if headers else "NOT_VERIFIABLE")
+    ctx.log.record("RO-FREE-01", free,
+                   evidence={"reads": len(statuses), "rate_limit_headers": headers[:5]},
+                   note="429 observed" if limited else ("" if headers else "no rate-limit header observed"))
     return ctx.log.results
 
 
@@ -161,9 +161,20 @@ def _ids(page):
 
 def _history_scope(ctx):
     page = ctx.reads.trades(venue="sim", page_size=50)
-    # The repository projection itself rejects non-sim, foreign-agent and duplicate rows.
-    return "PASS", {"rows": len(page["records"]), "total": page["page"]["total"]}, \
-        "venue=sim, agent pinned, unique ids enforced by the projection"
+    # Independent check on the raw REST rows, not only the repository projection.
+    raw = ctx.provider.document("/api/sdk/trades", {"venue": "sim", "limit": "50"})
+    rows = raw.get("trades") if isinstance(raw, dict) else None
+    if not isinstance(rows, list):
+        return "FAIL", {"raw_rows": None}, "raw trade history is not a list"
+    ids = [r.get("id") for r in rows if isinstance(r, dict)]
+    foreign = sum(1 for r in rows if not isinstance(r, dict) or r.get("agent_id") != ctx.pin)
+    non_sim = sum(1 for r in rows if not isinstance(r, dict) or r.get("venue") != "sim")
+    evidence = {"raw_rows": len(rows), "projection_rows": len(page["records"]), "foreign_agent_rows": foreign,
+                "non_sim_rows": non_sim, "duplicate_ids": len(ids) - len(set(ids))}
+    if not rows:
+        return "NOT_VERIFIABLE", evidence, "no SIM trade in the history: nothing to prove"
+    ok = foreign == 0 and non_sim == 0 and len(ids) == len(set(ids)) and len(page["records"]) == len(rows)
+    return ("PASS" if ok else "FAIL"), evidence, "raw rows: pinned agent, venue=sim, unique ids"
 
 
 def _pagination(ctx):

@@ -186,6 +186,7 @@ class Pacer:
         if interval < 120:
             raise ValueError("The SIM cooldown is 120 s")
         self.interval, self.clock, self.sleep, self.last = interval, clock, sleep, None
+        self.history = []  # monotonic time of every paced attempt (evidence for SW-FREE-01)
 
     def wait(self):
         if self.last is not None:
@@ -193,3 +194,4 @@ class Pacer:
             if remaining > 0:
                 self.sleep(remaining)
         self.last = self.clock()
+        self.history.append(self.last)

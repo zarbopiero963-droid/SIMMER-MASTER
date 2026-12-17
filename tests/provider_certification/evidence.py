@@ -13,6 +13,21 @@ def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
 
 
+_STATE_VIEW = ("position", "other_side", "balance", "outside_sha256")
+
+
+def state_view(state):
+    """What a state snapshot may leave in the evidence: no trade rows, no account dump."""
+    if state is None:
+        return None
+    if not isinstance(state, dict):
+        return {"sha256": digest(state)}
+    view = {k: state[k] for k in _STATE_VIEW if k in state}
+    if "trades" in state:
+        view["trade_count"] = len(state["trades"])
+    return view
+
+
 class EvidenceLog:
     def __init__(self, out_dir, *, redactor, meta):
         self.dir = Path(out_dir)
@@ -29,12 +44,14 @@ class EvidenceLog:
         if case_id not in BY_ID or result not in RESULTS:
             raise ValueError("Unknown case or result")
         case = BY_ID[case_id]
+        if result == "PASS" and case.mode == "NOT_VERIFIABLE":
+            raise ValueError("A NOT_VERIFIABLE case can never be recorded as PASS")
         entry = {
             "at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "case_id": case_id, "group": case.group, "mode": case.mode,
             "requirement": case.requirement, "interface": case.interface, "endpoint": case.endpoint,
             "result": result, "note": note,
-            "state_before": state_before, "state_after": state_after,
+            "state_before": state_view(state_before), "state_after": state_view(state_after),
             "state_before_sha256": digest(state_before) if state_before is not None else None,
             "state_after_sha256": digest(state_after) if state_after is not None else None,
             "evidence": evidence, "sim_trade_id": sim_trade_id,

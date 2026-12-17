@@ -7,8 +7,13 @@
         --agent-id <PIN> --out ~/simmer-certification/<run> \\
         --authorization <owner-file.json> --confirm-run-id <run_id>
 
-The API key is read only from the SIMMER_API_KEY environment variable and is
-never printed or written. READ_ONLY and SIM_WRITE refuse to run in automation
+Credentials come from the owner's protected file through the central loader
+(simmer_master.credentials; path from --credentials-file, else
+SIMMER_CREDENTIALS_FILE, else the Agent37 default). The key is never printed or
+written. --agent-id, when given, must equal the file's Agent ID. In read-only
+mode --sdk-python (interpreter of an isolated venv with the official simmer-sdk)
+and --mcp-server (command of the official simmer-mcp server) add the separate
+REST/SDK/MCP interface certification (RO-PAR-03, RO-PAR-04). READ_ONLY and SIM_WRITE refuse to run in automation
 (CI markers present). Evidence goes to a private directory outside the repository.
 """
 import argparse
@@ -59,23 +64,38 @@ def main(argv=None, env=None):
     parser.add_argument("--out")
     parser.add_argument("--authorization", type=Path)
     parser.add_argument("--confirm-run-id")
+    parser.add_argument("--credentials-file", type=Path)
+    parser.add_argument("--sdk-python", type=Path)
+    parser.add_argument("--mcp-server", nargs="+", metavar="ARG")
     args = parser.parse_args(argv)
     if args.mode == "offline":
         return _offline()
     try:
         refuse_in_ci(env)
-        api_key = env.get("SIMMER_API_KEY")
-        if not api_key:
-            raise CertificationRefused("API_KEY_MISSING", "set SIMMER_API_KEY in the environment")
-        if not (args.agent_id and AGENT.fullmatch(args.agent_id)) or not args.out:
-            raise CertificationRefused("ARGUMENTS", "--agent-id and --out are required")
+        from simmer_master.credentials import CredentialError, credentials_path, load_credentials
+        try:
+            credentials = load_credentials(args.credentials_file or credentials_path(env))
+        except CredentialError as exc:
+            raise CertificationRefused(exc.code) from None
+        api_key = credentials.api_key
+        if args.agent_id is None:
+            args.agent_id = credentials.agent_id
+        elif args.agent_id != credentials.agent_id:
+            raise CertificationRefused("AGENT_ID_MISMATCH", "--agent-id differs from the credential file")
+        if not AGENT.fullmatch(args.agent_id) or not args.out:
+            raise CertificationRefused("ARGUMENTS", "--out is required")
         out = _out_dir(args)
         meta = {"mode": args.mode, "agent_id": args.agent_id,
                 "started_at": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
         if args.mode == "read-only":
-            log = EvidenceLog(out, redactor=Redactor([api_key]), meta=meta)
+            log = EvidenceLog(out, redactor=Redactor(credentials.secrets()), meta=meta)
             from .cert_read_only import run_read_only
-            run_read_only(_context(args, api_key, log))
+            ctx = _context(args, api_key, log)
+            results = run_read_only(ctx)
+            if all(results.get(c) == "PASS" for c in ("RO-ISO-01", "RO-ISO-02", "RO-ISO-03")):
+                from .cert_interfaces import certify_interfaces
+                certify_interfaces(ctx, sdk_python=args.sdk_python, mcp_command=args.mcp_server,
+                                   credentials=credentials)
             summary = log.summary(READ_ONLY_IDS)
         else:
             if args.authorization is None or not args.confirm_run_id:
@@ -85,7 +105,7 @@ def main(argv=None, env=None):
                 raise CertificationRefused("AUTHORIZATION_RUN_ID_MISMATCH")
             meta.update(run_id=auth.run_id, market_id=auth.market_id, side=auth.side,
                         buy_amount_sim=auth.buy_amount_sim, max_buys=auth.max_buys, cases=list(auth.cases))
-            log = EvidenceLog(out, redactor=Redactor([api_key]), meta=meta)
+            log = EvidenceLog(out, redactor=Redactor(credentials.secrets()), meta=meta)
             from .cert_sim_write import run_sim_write
             run_sim_write(_context(args, api_key, log), auth, journal_dir=out / "journal",
                           kill_switch_path=out / "kill-switch" / "state.json", pacer=Pacer())

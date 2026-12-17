@@ -1,4 +1,6 @@
 import json
+
+import httpx
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -10,6 +12,8 @@ import simmer_master.execution as execution_pkg
 from provider_certification import cert_read_only
 from provider_certification.cert_read_only import Context, run_read_only
 from provider_certification.catalog import READ_ONLY_IDS
+from provider_certification.cert_interfaces import certify_interfaces
+from simmer_master.credentials import SimmerCredentials
 from provider_certification.evidence import EvidenceLog
 from provider_certification.fakes import KEY, PIN, FakeReads, World
 from provider_certification.provider import ReadOnlyProvider
@@ -34,12 +38,15 @@ class ReadOnlyTests(unittest.TestCase):
         return [json.loads(line) for line in (self.out / "evidence.jsonl").read_text().splitlines()]
 
     def test_full_read_only_pass_on_a_consistent_account(self):
-        results = run_read_only(self.ctx)
+        run_read_only(self.ctx)
+        # The interface parity (RO-PAR-03 SDK, RO-PAR-04 MCP) is a separate step;
+        # without --sdk-python / --mcp-server both are NOT_RUN, never PASS.
+        results = certify_interfaces(self.ctx, credentials=SimmerCredentials(KEY, PIN))
         for case_id in ("RO-ISO-01", "RO-ISO-02", "RO-ISO-03", "RO-PAR-01", "RO-PAR-02", "RO-HIST-01",
                         "RO-HIST-02", "RO-RECON-01", "RO-FREE-01", "RO-FREE-02"):
             self.assertEqual(results[case_id], "PASS", case_id)
         self.assertEqual(results["RO-HIST-03"], "NOT_VERIFIABLE")
-        self.assertEqual(results["RO-PAR-03"], "NOT_RUN")
+        self.assertEqual((results["RO-PAR-03"], results["RO-PAR-04"]), ("NOT_RUN", "NOT_RUN"))
         self.assertEqual(set(results), set(READ_ONLY_IDS))
         self.assertTrue(all(path.startswith("/api/sdk/") for path in self.world.gets))
         self.assertEqual(self.world.posts, [])
@@ -75,6 +82,44 @@ class ReadOnlyTests(unittest.TestCase):
     def test_position_without_trades_is_reported(self):
         self.world.trades = []
         self.assertEqual(run_read_only(self.ctx)["RO-RECON-01"], "FAIL")
+
+    def test_free_plan_needs_observed_rate_limit_headers(self):
+        inner = self.world.transport()
+
+        def handle(request):
+            response = inner.handle_request(request)
+            del response.headers["X-RateLimit-Remaining"]
+            return response
+        self.ctx.provider = ReadOnlyProvider(KEY, transport=httpx.MockTransport(handle))
+        self.assertEqual(run_read_only(self.ctx)["RO-FREE-01"], "NOT_VERIFIABLE")
+
+    def test_free_plan_rate_limited_is_a_fail(self):
+        self.world.status_override["/api/sdk/trades"] = 429
+        self.assertEqual(run_read_only(self.ctx)["RO-FREE-01"], "FAIL")
+
+    def raw_trades(self, mutate):
+        original = self.ctx.provider.document
+
+        def document(path, query=None):
+            doc = original(path, query)
+            if path == "/api/sdk/trades":
+                mutate(doc["trades"])
+            return doc
+        self.ctx.provider.document = document
+
+    def test_history_scope_checks_the_raw_rows(self):
+        for name, mutate in (("foreign agent", lambda rows: rows[0].__setitem__("agent_id", "someone-else")),
+                             ("real venue", lambda rows: rows[0].__setitem__("venue", "polymarket")),
+                             ("duplicate id", lambda rows: rows[1].__setitem__("id", rows[0]["id"])),
+                             ("extra row", lambda rows: rows.append(dict(rows[0], id="extra")))):
+            with self.subTest(name):
+                self.setUp()
+                self.raw_trades(mutate)
+                self.assertEqual(run_read_only(self.ctx)["RO-HIST-01"], "FAIL")
+
+    def test_empty_history_scope_is_not_verifiable(self):
+        self.world.trades = []
+        self.assertEqual(run_read_only(self.ctx)["RO-HIST-01"], "NOT_VERIFIABLE")
 
     def test_evidence_is_private_and_redacted(self):
         run_read_only(self.ctx)

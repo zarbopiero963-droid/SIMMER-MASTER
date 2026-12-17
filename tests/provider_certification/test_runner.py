@@ -24,25 +24,43 @@ class RunnerRefusalTests(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
-        self.out = str(Path(directory.name) / "run")
+        root = Path(directory.name)
+        self.out = str(root / "run")
+        private = root / "config"
+        private.mkdir(mode=0o700)
+        self.credentials = private / "simmer_credenziali.txt"
+        self.credentials.write_text("Simmer key: fixture-key\n\nAgent ID: cert-agent\n")
+        self.credentials.chmod(0o600)
+        self.env = {"SIMMER_CREDENTIALS_FILE": str(self.credentials)}
 
     def test_refusals(self):
         base = ["--agent-id", "cert-agent", "--out", self.out]
-        key = {"SIMMER_API_KEY": "fixture-key"}
+        env = self.env
         cases = (
-            (["--mode", "read-only", *base], {**key, "GITHUB_ACTIONS": "true"}, "AUTHENTIC_MODE_IN_AUTOMATION"),
-            (["--mode", "sim-write", *base], {**key, "CI": "1"}, "AUTHENTIC_MODE_IN_AUTOMATION"),
-            (["--mode", "read-only", *base], {}, "API_KEY_MISSING"),
-            (["--mode", "read-only", "--agent-id", "bad agent!", "--out", self.out], key, "ARGUMENTS"),
-            (["--mode", "read-only", "--agent-id", "cert-agent", "--out", str(REPO / "evidence-x")], key,
+            (["--mode", "read-only", *base], {**env, "GITHUB_ACTIONS": "true"}, "AUTHENTIC_MODE_IN_AUTOMATION"),
+            (["--mode", "sim-write", *base], {**env, "CI": "1"}, "AUTHENTIC_MODE_IN_AUTOMATION"),
+            (["--mode", "read-only", *base], {"SIMMER_CREDENTIALS_FILE": self.out + "-missing"},
+             "CREDENTIALS_MISSING"),
+            # The key in the environment is no longer a credential source.
+            (["--mode", "read-only", *base], {"SIMMER_API_KEY": "fixture-key",
+                                              "SIMMER_CREDENTIALS_FILE": self.out + "-missing"},
+             "CREDENTIALS_MISSING"),
+            (["--mode", "read-only", "--agent-id", "other-agent", "--out", self.out], env, "AGENT_ID_MISMATCH"),
+            (["--mode", "read-only", "--agent-id", "cert-agent"], env, "ARGUMENTS"),
+            (["--mode", "read-only", "--agent-id", "cert-agent", "--out", str(REPO / "evidence-x")], env,
              "EVIDENCE_INSIDE_REPOSITORY"),
-            (["--mode", "sim-write", *base], key, "AUTHORIZATION_REQUIRED"),
+            (["--mode", "sim-write", *base], env, "AUTHORIZATION_REQUIRED"),
         )
-        for argv, env, code in cases:
+        for argv, case_env, code in cases:
             with self.subTest(code=code, argv=argv[1]):
-                status, printed = self.call(argv, env)
+                status, printed = self.call(argv, case_env)
                 self.assertEqual((status, printed["refused"]), (2, code))
                 self.assertNotIn("fixture-key", json.dumps(printed))
+
+    def test_unsafe_credential_file_is_refused(self):
+        self.credentials.chmod(0o640)
+        status, printed = self.call(["--mode", "read-only", "--out", self.out], self.env)
+        self.assertEqual((status, printed["refused"]), (2, "CREDENTIALS_UNSAFE"))
 
     def test_run_id_must_be_confirmed(self):
         auth = Path(self.out).parent / "auth.json"
@@ -52,9 +70,8 @@ class RunnerRefusalTests(unittest.TestCase):
             "max_buys": 1, "expires_at": "2099-01-01T00:00:00Z", "cases": ["SW-LIFE-01"]}))
         status, printed = self.call(["--mode", "sim-write", "--agent-id", "cert-agent", "--out", self.out,
                                      "--authorization", str(auth), "--confirm-run-id", "other-run-id"],
-                                    {"SIMMER_API_KEY": "fixture-key"})
+                                    self.env)
         self.assertEqual((status, printed["refused"]), (2, "AUTHORIZATION_RUN_ID_MISMATCH"))
-
 
 if __name__ == "__main__":
     unittest.main()
