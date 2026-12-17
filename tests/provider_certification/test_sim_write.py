@@ -293,5 +293,47 @@ class SimWriteTests(unittest.TestCase):
         self.assertEqual((self.world.gets, self.world.posts), ([], []))
 
 
+class FollowUp100Tests(unittest.TestCase):
+    """FU-100-T (review of #100 at 69a74b4), assigned to 102-B: uncovered FAIL branches."""
+
+    setUp = SimWriteTests.setUp
+    run_suite = SimWriteTests.run_suite
+
+    def test_idempotency_fails_when_history_changes_without_a_post(self):
+        from provider_certification.cert_sim_write import SimWriteRun
+        original, seen = SimWriteRun._manual, []
+
+        def manual(run, args):
+            if args in seen:  # the duplicate probe: a foreign trade appears meanwhile
+                self.world.trades.append({"trade_id": "t-foreign", "market_id": MARKET, "side": "yes",
+                                          "action": "buy", "shares": "1", "cost": "0.5"})
+            seen.append(args)
+            return original(run, args)
+
+        with patch.object(SimWriteRun, "_manual", manual):
+            results = self.run_suite()
+        self.assertEqual(results["SW-IDEM-01"], "FAIL")
+        self.assertNotIn("SW-LIFE-02", results)
+        entry = [json.loads(line) for line in (self.root / "evidence" / "evidence.jsonl").read_text().splitlines()
+                 if json.loads(line)["case_id"] == "SW-IDEM-01"][0]
+        self.assertEqual((entry["evidence"]["refused_locally"], entry["evidence"]["trade_posts_built"],
+                          entry["evidence"]["history_unchanged"]), (True, 0, False))
+        self.assertEqual([p["action"] for p in self.world.posts], ["buy"])
+
+    def test_balance_not_reconciling_with_the_trades_is_a_fail(self):
+        world, original = self.world, self.world.execute
+
+        def execute_with_hidden_charge(args):
+            trade = original(args)
+            world.balance -= Decimal("0.01")  # a debit no trade row explains
+            return trade
+        world.execute = execute_with_hidden_charge
+        results = self.run_suite()
+        self.assertEqual(results["SW-RECON-02"], "FAIL")
+        entry = [json.loads(line) for line in (self.root / "evidence" / "evidence.jsonl").read_text().splitlines()
+                 if json.loads(line)["case_id"] == "SW-RECON-02"][0]
+        self.assertNotEqual(entry["evidence"]["expected_from_trades"], entry["evidence"]["balance_end"])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -524,6 +524,126 @@ class Journal:
             rows = self._acknowledgement_rows(conn, operation, receipt_digest)
         return not rows or rows == [(operation, receipt_digest, 0)]
 
+    # 102-B: durable reconciliation inputs. Tables are created lazily, like
+    # sim_acknowledgements: a journal without them simply has no such inputs.
+    @staticmethod
+    def _ensure_reconciliation_tables(conn):
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS sim_uncertain_receipts (
+                operation TEXT PRIMARY KEY NOT NULL REFERENCES operations(id),
+                scope TEXT NOT NULL, receipt_digest TEXT NOT NULL,
+                UNIQUE(scope, receipt_digest)
+            )
+        """)
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS sim_accounting_before (
+                operation TEXT PRIMARY KEY NOT NULL REFERENCES operations(id),
+                scope TEXT NOT NULL, evidence_ref TEXT NOT NULL
+            )
+        """)
+
+    @staticmethod
+    def _table(conn, name):
+        return conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?",
+                            (name,)).fetchone() is not None
+
+    def record_sim_uncertain_receipt(self, operation, intent_hash, receipt_digest):
+        """Keep a provider trade reference seen in a response that was not accepted.
+
+        The attempt stays ESITO INCERTO. The reference is a lookup key for a
+        later read-only reconciliation, never a receipt, a fill or a retry
+        permit. A reference that is not exclusive to this attempt is refused.
+        """
+        match(OP, operation)
+        match(HEX, intent_hash)
+        match(HEX, receipt_digest)
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            events = self._events(conn, operation)
+            if len(events) != 2 or events[0][3] != intent_hash:
+                raise JournalDenied("SIM reference does not match an unresolved attempt")
+            self._ensure_reconciliation_tables(conn)
+            row = conn.execute(
+                "SELECT operation, receipt_digest FROM sim_uncertain_receipts "
+                "WHERE scope=? AND (operation=? OR receipt_digest=?)",
+                (self.scope, operation, receipt_digest)).fetchall()
+            if not row:
+                conn.execute("INSERT INTO sim_uncertain_receipts VALUES(?,?,?)",
+                             (operation, self.scope, receipt_digest))
+                return True
+            return row == [(operation, receipt_digest)]
+
+    def record_sim_accounting_before(self, operation, intent_hash, evidence_ref):
+        """Bind the private pre-claim accounting observation to a prepared attempt."""
+        match(OP, operation)
+        match(HEX, intent_hash)
+        if type(evidence_ref) is not str or not re.fullmatch(r"sha256:[0-9a-f]{64}", evidence_ref):
+            raise JournalDenied("Invalid SIM accounting reference")
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            events = self._events(conn, operation)
+            if len(events) != 1 or events[0][3] != intent_hash:
+                raise JournalDenied("SIM accounting reference requires a prepared attempt")
+            self._ensure_reconciliation_tables(conn)
+            row = conn.execute("SELECT evidence_ref FROM sim_accounting_before WHERE operation=? AND scope=?",
+                               (operation, self.scope)).fetchone()
+            if row is None:
+                conn.execute("INSERT INTO sim_accounting_before VALUES(?,?,?)",
+                             (operation, self.scope, evidence_ref))
+            elif row != (evidence_ref,):
+                raise JournalDenied("SIM accounting reference conflict")
+
+    def sim_reconciliation_inputs(self, operation, intent_hash):
+        """Read the durable inputs of one attempt in a single snapshot.
+
+        reference is ("ACKNOWLEDGED"|"UNCERTAIN", digest), ("CONFLICTED", None)
+        or (None, None). A digest bound to two attempts, in either table or in
+        the conflict list, is CONFLICTED for every attempt that names it.
+        """
+        match(OP, operation)
+        match(HEX, intent_hash)
+        with self.connect(write=False) as conn:
+            conn.execute("BEGIN")
+            events = self._events(conn, operation)
+            if not events or events[0][3] != intent_hash:
+                raise JournalDenied("Operation is outside the exact journal intent")
+            ack = unc = before = None
+            if self._table(conn, "sim_acknowledgements"):
+                ack = conn.execute("SELECT receipt_digest, conflicted FROM sim_acknowledgements "
+                                   "WHERE operation=? AND scope=?", (operation, self.scope)).fetchone()
+            if self._table(conn, "sim_uncertain_receipts"):
+                unc = conn.execute("SELECT receipt_digest FROM sim_uncertain_receipts "
+                                   "WHERE operation=? AND scope=?", (operation, self.scope)).fetchone()
+            if self._table(conn, "sim_accounting_before"):
+                before = conn.execute("SELECT evidence_ref FROM sim_accounting_before "
+                                      "WHERE operation=? AND scope=?", (operation, self.scope)).fetchone()
+
+            def exclusive(digest):
+                if self._sim_receipt_conflicted(conn, digest):
+                    return False
+                owners = set()
+                if self._table(conn, "sim_acknowledgements"):
+                    owners |= {r[0] for r in conn.execute(
+                        "SELECT operation FROM sim_acknowledgements WHERE scope=? AND receipt_digest=?",
+                        (self.scope, digest))}
+                if self._table(conn, "sim_uncertain_receipts"):
+                    owners |= {r[0] for r in conn.execute(
+                        "SELECT operation FROM sim_uncertain_receipts WHERE scope=? AND receipt_digest=?",
+                        (self.scope, digest))}
+                return owners == {operation}
+
+            if ack is not None and (ack[1] or ack[0] is None):
+                reference = ("CONFLICTED", None)
+            elif ack is not None:
+                reference = ("ACKNOWLEDGED", ack[0]) if (
+                    exclusive(ack[0]) and (unc is None or unc[0] == ack[0])) else ("CONFLICTED", None)
+            elif unc is not None:
+                reference = ("UNCERTAIN", unc[0]) if exclusive(unc[0]) else ("CONFLICTED", None)
+            else:
+                reference = (None, None)
+        return {"checkpoint": tuple(events[-1][:2]), "evidence": events[-1][2],
+                "reference": reference, "before_ref": before[0] if before else None}
+
     def sim_intent_checkpoint(self, op, attempt_hash):
         """Read a scoped, exact-intent checkpoint; absence is not PREPARED."""
         match(OP, op)
