@@ -485,6 +485,11 @@ class SimOrders:
             response = SimPost.send(self.post, request, self.api_key, pin=self.pin)
             project(response, request)
             return self._result(request, "preview", None, None, None, None, False)
+        if strategy_grant is not None and self.kill_switch is not None and self.kill_switch.halted():
+            # Re-checked after the (slow) preflight and before the journal
+            # prepare/claim, so a --halt issued meanwhile stops this order too.
+            raise ProviderError("POLICY_DENIED", "SIM automation kill switch is engaged.",
+                                phase="local_kill_switch")
         intent = hashlib.sha256(request.wire()).hexdigest()
         try:
             if strategy_grant is None:

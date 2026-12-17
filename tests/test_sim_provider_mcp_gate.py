@@ -137,7 +137,7 @@ class ProviderMCPStartup(unittest.TestCase):
         from simmer_master.execution.sim_kill_switch import AutomationKillSwitch
         from simmer_master.mcp_stdio import main
 
-        for case in ("absent", "deleted", "corrupt"):
+        for case in ("absent", "deleted", "corrupt", "group_readable", "symlink", "directory"):
             with self.subTest(case), TemporaryDirectory() as tmp:
                 root = Path(tmp)
                 evidence = root / "evidence"
@@ -150,6 +150,15 @@ class ProviderMCPStartup(unittest.TestCase):
                 elif case == "corrupt":
                     AutomationKillSwitch(switch).set(False)
                     switch.write_text("{")
+                elif case == "group_readable":
+                    AutomationKillSwitch(switch).set(False)
+                    os.chmod(switch, 0o640)
+                elif case == "symlink":
+                    target = root / "switch" / "target.json"
+                    AutomationKillSwitch(target).set(False)
+                    switch.symlink_to(target)
+                elif case == "directory":
+                    switch.mkdir(parents=True)
                 argv = ["sim", "--evidence-dir", str(evidence), "--build-sha", "1" * 40,
                         "--journal-dir", str(root), "--journal-scope", "fixture-owner",
                         "--sim-provider-strategy-grant", "grant_" + "1" * 32,
@@ -169,7 +178,8 @@ class ProviderMCPStartup(unittest.TestCase):
                 self.assertIn("kill switch is not initialized or invalid", stderr.getvalue())
                 preflight.assert_not_called()
                 build.assert_not_called()
-                self.assertFalse(switch.exists() and case != "corrupt")
+                if case in ("absent", "deleted"):
+                    self.assertFalse(switch.exists())  # startup never creates the state file
 
     def test_strategy_grant_cli_requires_a_kill_switch_path(self):
         # Behaviour change (PR-A): strategy automation without a local kill

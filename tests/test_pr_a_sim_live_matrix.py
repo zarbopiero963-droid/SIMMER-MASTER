@@ -1,7 +1,8 @@
 """PR-A matrix: SIM fully operational, LIVE structurally impossible, kill switch local.
 
-Offline only: every provider GET and POST is an ``httpx.MockTransport``. Nothing
-here reaches the network, a provider account or a real-money venue.
+Offline only: every provider GET and POST is an ``httpx.MockTransport`` and the direct
+provider HTTPS reader is patched where reached. Nothing here reaches the network,
+a provider account or a real-money venue.
 
 Sources for the semantics (MASTER CONTROL #88, Simmer Support 15/12/2026):
 * ``trading_paused`` does not block SIM BUY/SELL nor SIM automatic exits;
@@ -210,6 +211,26 @@ class KillSwitchAutomationTests(MatrixBase):
         orders.call(**args(key="pr-a-auto-resume-001"))
         self.assertEqual(len(self.posts), 1)
 
+    def test_halt_during_preflight_stops_the_order_before_the_journal(self):
+        # A --halt issued while the (slow) preflight runs stops this order too:
+        # the switch is re-read after the preflight, before prepare/claim/POST.
+        switch = AutomationKillSwitch(self.switch_path)
+        switch.set(False)
+        def identity():
+            switch.set(True)  # owner halts while the preflight is in flight
+            return {"agent_id": AGENT, "real_trading_enabled": False}
+        def submit(request):
+            self.posts.append(json.loads(request.content))
+            return receipt_for(request)
+        orders = SimOrders.for_strategy(
+            journal=self.journal, pin=AGENT, api_key="fixture-bearer", identity=identity,
+            post=SimPost(transport=httpx.MockTransport(submit)), strategy=STRATEGY,
+            grant_id=self.grant, kill_switch=switch)
+        with patch.object(self.journal, "prepare_sim_strategy_attempt",
+                          side_effect=AssertionError("no prepare after halt")):
+            self.assert_halted(orders, "pr-a-auto-midflight-1")
+        self.assertEqual(self.posts, [])
+
     def test_change_applies_to_the_next_automated_order(self):
         switch = AutomationKillSwitch(self.switch_path)
         switch.set(False)  # explicit owner initialization
@@ -248,6 +269,13 @@ class StrategyCashoutProviderLaneTests(MatrixBase):
             max_sell_shares="10", starts_at=now - 10, expires_at=now + 300)
         # Provider-mode reads (no fixture transport): any HTTP GET would be
         # recorded by ProviderFixture, which patches the httpx transports.
+        direct_reads = []
+        def no_direct_read(method, url, headers, timeout, **flags):
+            direct_reads.append(url)
+            raise AssertionError("no provider read while halted")
+        https_patch = patch("simmer_master.rest_reads._provider_https", no_direct_read)
+        https_patch.start()
+        self.addCleanup(https_patch.stop)
         portfolio = PortfolioReads(SimmerRestReads(
             api_key="fixture-bearer", authorised_sim_agent_id=AGENT, portfolio_enabled=True))
         switch = AutomationKillSwitch(self.switch_path)
@@ -274,7 +302,7 @@ class StrategyCashoutProviderLaneTests(MatrixBase):
                             idempotency_key=f"pr-a-provider-close-{state}-{close_all}", shares=shares))
                     self.assertEqual((raised.exception.code, raised.exception.phase),
                                      ("POLICY_DENIED", "local_kill_switch"))
-        self.assertEqual((fixture.gets, fixture.posts), ([], []))
+        self.assertEqual((fixture.gets, fixture.posts, direct_reads), ([], [], []))
 
     def test_running_switch_lets_the_strategy_cashout_reach_the_provider(self):
         # Control: with an explicit --resume the same provider path does read
@@ -287,6 +315,15 @@ class StrategyCashoutProviderLaneTests(MatrixBase):
         grant = self.journal.issue_sim_strategy_grant(
             agent=AGENT, strategy=STRATEGY, market=MARKET, side="yes",
             max_sell_shares="10", starts_at=now - 10, expires_at=now + 300)
+        direct_reads = []
+        def direct_read(method, url, headers, timeout, **flags):
+            # Offline stand-in for the direct provider HTTPS reader: records the
+            # path and refuses, so no socket is ever opened.
+            direct_reads.append(url.split("?")[0])
+            raise ProviderError("UPSTREAM_UNAVAILABLE", "offline fixture")
+        https_patch = patch("simmer_master.rest_reads._provider_https", direct_read)
+        https_patch.start()
+        self.addCleanup(https_patch.stop)
         portfolio = PortfolioReads(SimmerRestReads(
             api_key="fixture-bearer", authorised_sim_agent_id=AGENT, portfolio_enabled=True))
         switch = AutomationKillSwitch(self.switch_path)
@@ -297,14 +334,17 @@ class StrategyCashoutProviderLaneTests(MatrixBase):
             post=ProviderSimPost(), strategy=STRATEGY, grant_id=grant, kill_switch=switch)
         fixture = ProviderFixture(user_settings={"trading_paused": True},
                                   sdk_settings={"sdk_real_trading_enabled": False})
-        with self.assertRaises(Exception):
-            # The fixture serves no positions document: reaching it proves the
-            # call went past the kill switch to the provider reads.
+        with self.assertRaises(ProviderError) as raised:
+            # Reaching the (offline, refusing) provider reader proves the call
+            # went past the kill switch to the provider reads.
             self.run_provider(fixture, lambda: SimClose(portfolio, orders).call(
                 position_ref=safe_position_ref(AGENT, MARKET, "yes"), venue="sim",
                 dry_run=False, close_all=True, idempotency_key="pr-a-provider-close-running"))
+        self.assertNotEqual(raised.exception.phase, "local_kill_switch")
         self.assertEqual(fixture.gets[:3], ["/api/sdk/user/settings", "/api/sdk/settings",
                                             "/api/sdk/agents/me"])
+        self.assertTrue(direct_reads)
+        self.assertTrue(all(url.startswith("https://api.simmer.markets/") for url in direct_reads))
         self.assertEqual(fixture.posts, [])
 
 
@@ -466,6 +506,27 @@ class LiveHardBlockTests(MatrixBase):
         ok = json.dumps({"schema_version": "1", "mode": "SIM", "venue": "sim",
                          "limits": {"max_buy_sim": None, "max_sell_shares": None}}).encode()
         parse_sim_operator_config(ok)
+
+    def test_preflight_redirect_is_not_followed(self):
+        # A redirect on a preflight read is never followed: the order is denied
+        # with no POST, even if the redirect target would serve a valid document.
+        for path in ("/api/sdk/user/settings", "/api/sdk/settings", "/api/sdk/agents/me"):
+            with self.subTest(path):
+                fixture = ProviderFixture(user_settings={},
+                                          sdk_settings={"sdk_real_trading_enabled": False})
+                serve = fixture.get
+                def get(request, path=path, serve=serve):
+                    if request.url.path == path and not request.url.query:
+                        fixture.gets.append(request.url.path)
+                        return httpx.Response(302, headers={"Location": path + "?followed=1"})
+                    return serve(request)
+                fixture.get = get
+                order = args(key="pr-a-preflight-redirect")
+                with self.assertRaises(ProviderError) as raised:
+                    self.run_provider(fixture, lambda: self.manual(order).call(**order))
+                self.assertEqual(raised.exception.code, "BLOCKED_AUTHORIZATION")
+                self.assertEqual(fixture.posts, [])
+                self.assertNotIn(path, fixture.gets[fixture.gets.index(path) + 1:])
 
     def test_provider_trade_redirect_is_not_followed(self):
         seen = []
