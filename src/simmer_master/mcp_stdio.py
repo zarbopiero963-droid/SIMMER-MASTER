@@ -56,6 +56,7 @@ from .execution.orders import FixtureOrders
 from .execution.batches import batch_preview
 from .markets.correct_score import fixture_book
 from .markets.score_provider import ScoreCatalogReads
+from .execution.sim_kill_switch import AutomationKillSwitch
 from .execution.sim_order import (AmbiguousOrder, Order, ProviderSimPost, SimOrders, SimPost,
                                   _reject_config_number, _unique_config_pairs, parse_sim_operator_config, ref)
 from .execution.sim_preview import PreviewRejected, preview_fixture_order
@@ -1033,6 +1034,9 @@ def main():
                                help="Local owner-only file with one explicitly approved SIM intent.")
     sim_authority.add_argument("--sim-provider-strategy-grant",
                                help="Explicit SIM strategy grant ID in the owner's private journal.")
+    parser.add_argument("--sim-automation-kill-switch-file", type=Path,
+                        help="Local SIM automation kill switch state file (see execution.sim_kill_switch). "
+                             "Stops strategy-grant orders when engaged; manual SIM intents stay allowed.")
     parser.add_argument("--sim-order-fixture", action="store_true")
     parser.add_argument("--correct-score-fixture", action="store_true")
     parser.add_argument("--selected-score-read", action="store_true")
@@ -1203,7 +1207,9 @@ def main():
         orders = cashout = None
         if provider_write:
             dependencies = dict(journal=journal, pin=pin, api_key=reads._api_key,
-                                identity=lambda: reads._pin_identity()[1], post=ProviderSimPost())
+                                identity=lambda: reads._pin_identity()[1], post=ProviderSimPost(),
+                                kill_switch=(AutomationKillSwitch(args.sim_automation_kill_switch_file)
+                                             if args.sim_automation_kill_switch_file is not None else None))
             if provider_intent is not None:
                 _, permit, limits = provider_intent
                 orders = SimOrders(**dependencies, permit=permit, limits=limits)

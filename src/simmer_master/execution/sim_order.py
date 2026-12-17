@@ -18,6 +18,7 @@ from ..rest_reads import HttpResponse, ProviderError, _MAX_BODY, _json_object, _
 from ..storage.journal import (
     GRANT, SCOPE, Journal, JournalDenied, StrategyAuthorizationDenied, journal_scope, match,
 )
+from .sim_kill_switch import AutomationKillSwitch
 from .sim_preview import MAX_QUANTITY_CHARS, _positive_quantity
 
 _ROUTE = PROVIDER_ORIGIN + "/api/sdk/trade"
@@ -173,8 +174,30 @@ def _preflight_denied(reason):
     raise ProviderError("BLOCKED_AUTHORIZATION", reason, phase="local_preflight")
 
 
+def _require_live_disabled(document, *, source, required):
+    """LIVE hard block: the provider real-money flag must be exactly ``False``.
+
+    Simmer Support (15/12/2026, #88) states that ``sdk_real_trading_enabled``
+    on ``GET /api/sdk/settings`` is the real-money switch and recommends keeping
+    it ``false``. A missing, null, non-boolean or true value is a denial. The
+    agent field ``real_trading_enabled`` only means "claimed" and never
+    substitutes for this check.
+    """
+    if not required and "sdk_real_trading_enabled" not in document:
+        return
+    if document.get("sdk_real_trading_enabled") is not False:
+        _preflight_denied("Cannot establish no-LIVE: the provider SDK real-trading setting "
+                          "is not explicitly off (" + source + ").")
+
+
 def _read_sim_write_settings(pin, key):
-    """Read fixed authenticated GETs for SIM write preflight."""
+    """Read fixed authenticated GETs and enforce the LIVE hard block before identity.
+
+    ``trading_paused`` is deliberately not a SIM gate: Simmer Support states that
+    SIM BUY/SELL and SIM automatic exits do not check it (it protects real-money
+    orders). SIM therefore stays operational while the account is paused; the
+    local automation kill switch is ``execution.sim_kill_switch``.
+    """
     deadline = monotonic() + 6
     transport = httpx.HTTPTransport(retries=0, trust_env=False)
     headers = {"Authorization": "Bearer " + key, "Accept": "application/json",
@@ -196,8 +219,13 @@ def _read_sim_write_settings(pin, key):
     try:
         with httpx.Client(trust_env=False, follow_redirects=False, transport=transport,
                           timeout=httpx.Timeout(2.0)) as client:
-            fetch(client, "/api/sdk/user/settings")
+            # Account settings may echo the real-money flag; any value other
+            # than False there is a conflict and a denial. Its pause is ignored.
+            account = fetch(client, "/api/sdk/user/settings")
+            _require_live_disabled(account, source="account settings", required=False)
+            # Authoritative real-money flag (Simmer Support, GET /api/sdk/settings).
             settings = fetch(client, "/api/sdk/settings")
+            _require_live_disabled(settings, source="SDK settings", required=True)
             identity = fetch(client, "/api/sdk/agents/me")
     except ProviderError as exc:
         if exc.phase == "local_preflight":
@@ -205,6 +233,10 @@ def _read_sim_write_settings(pin, key):
         _preflight_denied("Could not verify the provider SIM write preflight schema.")
     except httpx.RequestError:
         _preflight_denied("Could not read the provider SIM write preflight.")
+    except Exception:
+        # Fail closed: any unexpected failure while verifying is a denial,
+        # never a reason to continue towards the order POST.
+        _preflight_denied("Could not complete the provider SIM write preflight.")
     return settings, identity
 
 
@@ -212,7 +244,9 @@ def _verify_provider_sim_scope(pin, key):
     # This examines fresh service facts, not an operator flag, dry-run, custom
     # header, or asserted wallet balance. POST itself keeps fixed venue=sim.
     settings, identity = _read_sim_write_settings(pin, key)
-    # Agent eligibility for a real venue does not select the literal SIM route.
+    # Defence in depth: the reader already enforced this before reading identity.
+    _require_live_disabled(settings, source="SDK settings", required=True)
+    # Agent eligibility ("claimed") never selects a real venue or the SIM route.
     if type(identity.get("real_trading_enabled")) is not bool:
         _preflight_denied("Invalid provider agent real-trading flag.")
     actual = identity.get("agent_id")
@@ -375,10 +409,15 @@ class SimOrders:
     'attest' is a separately scoped read-only observer. Its optional returned
     digest must attest corroborating SIM trade/ledger evidence, not the POST.
     """
-    def __init__(self, *, journal, pin, api_key, identity, permit, post, attest=None, limits=None):
+    def __init__(self, *, journal, pin, api_key, identity, permit, post, attest=None, limits=None,
+                 kill_switch=None):
         if limits is not None and type(limits) is not SimOrderLimits:
             raise ValueError("Exact trusted SIM order limits required")
+        if kill_switch is not None and type(kill_switch) is not AutomationKillSwitch:
+            raise ValueError("Exact local SIM automation kill switch required")
         self.limits = SimOrderLimits() if limits is None else limits
+        # Local stop for SIM automations only; never a LIVE gate (see sim_kill_switch).
+        self.kill_switch = kill_switch
         self.journal, self.pin, self.api_key = journal, pin, api_key
         self.identity, self.permit, self.post, self.attest = identity, permit, post, attest
         self.strategy_grant = None
@@ -393,14 +432,14 @@ class SimOrders:
 
     @classmethod
     def for_strategy(cls, *, journal, pin, api_key, identity, post, strategy, grant_id,
-                     attest=None, limits=None):
+                     attest=None, limits=None, kill_switch=None):
         """Bind an operator-selected persistent grant outside request data."""
         if type(journal) is not Journal or journal_scope(pin) != journal.scope:
             raise JournalDenied("Strategy orders require the agent's dedicated journal")
         match(SCOPE, strategy)
         match(GRANT, grant_id)
         orders = cls(journal=journal, pin=pin, api_key=api_key, identity=identity, permit=None,
-                     post=post, attest=attest, limits=limits)
+                     post=post, attest=attest, limits=limits, kill_switch=kill_switch)
         orders.strategy_grant = strategy, grant_id
         return orders
 
@@ -420,6 +459,12 @@ class SimOrders:
         else:
             if request.dry_run or self.permit is not None:
                 deny("BLOCKED_AUTHORIZATION")
+            # Automated SIM orders stop while the local kill switch is engaged
+            # (or unreadable), before journal, provider reads or network.
+            # Fixed public code (POLICY_DENIED); the phase names the local switch.
+            if self.kill_switch is not None and self.kill_switch.halted():
+                raise ProviderError("POLICY_DENIED", "SIM automation kill switch is engaged.",
+                                    phase="local_kill_switch")
             strategy, grant_id = strategy_grant
             scope = dict(agent=self.pin, strategy=strategy, market=request.market, side=request.side,
                          action=request.action, quantity=request.quantity)

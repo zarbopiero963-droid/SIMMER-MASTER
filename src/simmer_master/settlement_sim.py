@@ -98,6 +98,7 @@ class SimClose:
                     journal=self.orders.journal, pin=pin, api_key=self.orders.api_key,
                     identity=self.orders.identity, post=self.orders.post,
                     attest=attest, limits=self.orders.limits,
+                    kill_switch=self.orders.kill_switch,
                 )
                 if self.orders.strategy_grant is None:
                     close_orders = SimOrders(**dependencies, permit=self.orders.permit)

@@ -1,0 +1,78 @@
+# PR-A — SIM pienamente operativo, blocco strutturale LIVE
+
+Obiettivo: **SIM resta completamente operativo, LIVE resta completamente impossibile.** Il kill switch SIM è locale, separato e controllabile; non è il blocco LIVE.
+
+Fonte della semantica: risposta di Simmer Support del 15/12/2026, registrata nella MASTER CONTROL #88.
+- `trading_paused` non blocca BUY/SELL SIM né le uscite automatiche SIM (SL); `ok_to_trade` dell'MCP non la legge.
+- Il flag del denaro reale è `sdk_real_trading_enabled` su `GET /api/sdk/settings` e deve restare `false`.
+- `real_trading_enabled` su `GET /api/sdk/agents/me` significa solo "agente claimed".
+- `venue="sim"` è obbligatorio su ogni ordine.
+
+## 1. Regressioni corrette
+
+| Origine | Effetto su `main` 5dcfd508 | Correzione PR-A |
+| --- | --- | --- |
+| #93 (`sim_order.py`, merge su develop senza review con CI rossa) | Rimosso il controllo `sdk_real_trading_enabled is not False`: il preflight non rifiutava più un account con il denaro reale attivo | Ripristinato come blocco obbligatorio, fail-closed (§2) |
+| #93 | Rimossi anche i controlli sulla pausa, senza test aggiornati (59 FAIL e 15 ERROR offline su `main`) | La pausa resta deliberatamente non bloccante per SIM, come confermato da Support; i test sono riscritti per dichiarare il nuovo comportamento |
+| #94 (`account-pause.mjs`) | Helper con resume e setter pubblico; 2 test Node falliti | Ripristinata la versione pre-#94: solo pausa, anteprima, nessun resume |
+| #95 (develop→main) | Merge con `ci/residual-r19-hard` rosso (`ModuleNotFoundError: hard`) | Nuovo workflow `sim-live-hard-block.yml`: suite completa con `-t tests` (pacchetti `hard`, `fast` importabili) |
+| Assenza di CI su `main` | Nessun workflow su push/PR verso `main` | Il workflow gira su `push: main` e `pull_request: main` |
+
+## 2. Blocco strutturale LIVE (`execution/sim_order.py`)
+
+Il preflight `_read_sim_write_settings` legge, in quest'ordine e con trasporto senza retry, redirect né ambiente:
+1. `GET /api/sdk/user/settings`: se il documento contiene `sdk_real_trading_enabled`, il valore deve essere `false`, altrimenti c'è un conflitto e l'ordine è rifiutato. `trading_paused` è ignorato.
+2. `GET /api/sdk/settings`: `sdk_real_trading_enabled` deve esistere ed essere **esattamente** `False`. Mancante, `null`, `0`, `"false"`, lista, oggetto o `true` significano rifiuto. L'identità non viene nemmeno letta.
+3. `GET /api/sdk/agents/me`: `real_trading_enabled` deve essere booleano (solo "claimed"; non seleziona mai una venue) e `agent_id` deve coincidere con il pin (`hmac.compare_digest`).
+
+Qualunque errore (HTTP ≠ 200, compressione, budget di byte o tempo, JSON non valido, errore di rete, eccezione inattesa) produce `BLOCKED_AUTHORIZATION` con fase `local_preflight`, **prima** di journal, claim e POST. `_verify_provider_sim_scope` riverifica il flag (difesa in profondità).
+
+Gli altri vincoli restano invariati:
+- `Order.parse` accetta solo `venue == "sim"` (altrimenti `POLICY_DENIED`);
+- il wire scrive sempre `"venue":"sim"`;
+- la rotta è fissa (`POST /api/sdk/trade`), con `follow_redirects=False` e `retries=0`;
+- il profilo operatore accetta solo `SIM/sim`.
+
+## 3. Kill switch locale delle automazioni SIM (`execution/sim_kill_switch.py`)
+
+- Ferma **solo** gli ordini automatici (grant di strategia, compresi i cashout di strategia) prima di journal, letture provider e rete. Errore: `POLICY_DENIED`, fase `local_kill_switch`.
+- Gli ordini SIM manuali (intent singolo autorizzato) non sono mai bloccati.
+- Assente significa automazioni attive. Non è permanente: si rilascia con `--resume`. Viene riletto a ogni ordine.
+- Un file non valido (symlink, permessi group/world, JSON non valido, campi errati, oltre 256 byte) vale come `HALTED_INVALID`, cioè fail-closed sulle automazioni.
+- Configurazione: argomento di avvio `--sim-automation-kill-switch-file PATH` di `mcp_stdio`. È un file locale fidato, mai un argomento MCP.
+
+```
+python -m simmer_master.execution.sim_kill_switch PATH --status
+python -m simmer_master.execution.sim_kill_switch PATH --halt
+python -m simmer_master.execution.sim_kill_switch PATH --resume
+```
+
+La pausa account del provider (`account-pause.mjs`, solo anteprima) **non** sostituisce questo switch: secondo Support non ferma SIM.
+
+## 4. Matrice percorsi
+
+| Percorso | Modalità | Controllo di sicurezza | Test |
+| --- | --- | --- | --- |
+| MCP STDIO `sm_*` ordini manuali → `SimOrders` → `ProviderSimPost` | SIM | `Order.parse` solo sim; preflight LIVE (§2); intent esatto (`permit`) | test_pr_a_sim_live_matrix, test_provider_sim_transport, test_sim_provider_mcp_gate |
+| MCP STDIO ordini di strategia (`for_strategy`) | SIM | Come sopra + grant durevole + kill switch | test_pr_a_sim_live_matrix, test_sim_strategy_grants, test_hrm14_local_strategy_grant |
+| Cashout `SimClose` (manuale e strategia) | SIM | Stesso `SimOrders._call`; kill switch per la strategia; preflight | test_provider_sim_transport (close), pr07_portfolio_runtime_test |
+| Listener HTTP MCP | — | Nessun percorso di scrittura provider esposto | hard.test_pr16_http, hard.test_r24_private_gateway |
+| SDK Python (`adapters/sdk_read.py`) | solo lettura | Nessun client di trade costruito; allowlist delle letture | pr03_sdk_read_test, hard.test_sdk_startup_boundary |
+| Bridge Agent37 (`integrations/agent37-sim-chat`) | solo lettura | `mode!=='SIM'` → `LIVE_DISABLED`; POST trade → `OPERATION_NOT_EXPOSED`; allowlist GET con `venue=sim` | `*.test.mjs` |
+| `account-pause.mjs` | anteprima | Solo pausa; setter che lancia eccezione; non collegato al dispatcher | `*.test.mjs` |
+| Dutching, batch, risk monitor, strategy jobs | calcolo/osservazione | Non inviano ordini; eventuali ordini passano da `SimOrders` | pr08_dutch_test, pr10_risk_test |
+| MCP nativo `simmer-mcp` installato su Agent37 (esterno) | provider | Non controllato da questo repository: la protezione dipende da `sdk_real_trading_enabled=false` lato account e da `venue="sim"` | Non eseguito (vedi §6) |
+
+## 5. Limiti Free (seguito, fuori scope)
+
+Support indica 50 BUY al giorno e un cooldown SIM di 120 s sul piano Free. Li applica il provider. PR-A non aggiunge limiti locali, per non introdurre blocchi SIM non richiesti; un eventuale contatore locale è un seguito separato. Dutching nativo: non esiste. Il monitor manuale `POST /api/sdk/positions/{market_id}/monitor` non imposta monitor sulle posizioni SIM.
+
+## 6. Registri HARD REAL / MCP
+
+Nessun esito HARD REAL o MCP viene promosso: PR-A è verificata **solo offline**, senza credenziali né chiamate a Simmer. I test autentici restano `NOT_RUN`:
+- BUY/SELL SIM reali con account in pausa;
+- lettura reale di `GET /api/sdk/settings`;
+- verifica dell'agente (Piero Agent claimed, Test Agent sospeso);
+- MCP nativo su Agent37.
+
+Le righe G02/G03 del [registro gateway](SIM_NATIVE_GATEWAY_REGISTER.md) e G02.1 del [registro granulare](SIM_NATIVE_RESPONSIBILITY_REGISTER.md) sono aggiornate con la decisione documentale, non con un pass operativo.
