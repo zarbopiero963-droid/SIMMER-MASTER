@@ -35,7 +35,7 @@ Gli altri vincoli restano invariati:
 
 ## 3. Kill switch locale delle automazioni SIM (`execution/sim_kill_switch.py`)
 
-- Ferma **solo** gli ordini automatici (grant di strategia, compresi i cashout di strategia) prima di journal, letture provider e rete. Errore: `POLICY_DENIED`, fase `local_kill_switch`.
+- Ferma **solo** gli ordini automatici (grant di strategia, compresi i cashout di strategia) prima di journal, letture provider e rete. Errore: `POLICY_DENIED`, fase `local_kill_switch`. Per il cashout di strategia (`SimClose`) il controllo avviene all'inizio della chiusura, prima del preflight e della lettura `/api/sdk/positions`, su entrambi i canali (`SimPost` e `ProviderSimPost`): 0 GET, 0 POST, nessun journal.
 - Gli ordini SIM manuali (intent singolo autorizzato) non sono mai bloccati.
 - **Fail-closed sul ciclo di vita del file:** un file assente vale `HALTED_UNINITIALIZED`, cioè automazioni ferme. Questo vale sia alla prima inizializzazione sia dopo una perdita accidentale (file o directory cancellati, restore, nuovo container, percorso sbagliato): le due situazioni non sono distinguibili, quindi nessuna riattiva le strategie. La riattivazione è sempre esplicita: l'owner esegue `--resume` (crea il file `RUNNING` a 0600) oppure `--halt`. Lo stato viene riletto a ogni ordine, con controlli e lettura sullo stesso descrittore aperto (`O_NOFOLLOW`, nessuna finestra tra verifica e lettura).
 - Un file non valido (symlink, permessi group/world, JSON non valido, campi errati, oltre 256 byte) vale come `HALTED_INVALID`, cioè fail-closed sulle automazioni.
@@ -96,11 +96,11 @@ Comando: `python -m unittest discover -s tests -p '*test*.py' -t tests`, con `PY
 | --- | --- | --- |
 | `main` 5dcfd508 | Python 3.13, guardia socket che consente solo loopback | 516 test: 59 FAIL, 6 ERROR, 34 skip |
 | `main` 5dcfd508 | Python 3.13, senza guardia socket (rete esterna non raggiungibile) | 516 test: 59 FAIL, 5 ERROR, 34 skip |
-| PR-A (questo branch) | Python 3.13, guardia loopback, Node 22 nel PATH | 543 test: OK, 33 skip |
+| PR-A (questo branch) | Python 3.13, guardia loopback, Node 22 nel PATH | 545 test: OK, 33 skip |
 | PR-A (questo branch) | CI GitHub (Node disponibile) | stessa suite: OK, 33 skip |
 
 Senza Node nel PATH gli skip salgono a 34: la differenza dipende solo dalla presenza di Node: `test_agent37_sim_chat` viene saltato quando `node` non è nel PATH. Gli altri 33 skip richiedono SDK pinnato, PostgreSQL, campagna R22 o JSON Schema runner, come dichiarato nei rispettivi decoratori. Le misure su `main` sopra sono state prese senza Node nel PATH.
 
 Il numero di ERROR su `main` dipende dall'ambiente (rete e tempi): nelle revisioni indipendenti sono stati osservati anche 60 FAIL / 5 ERROR e 60 FAIL / 14 ERROR. Il conteggio precedente "59 FAIL e 15 ERROR" non è riproducibile ed è stato sostituito da questa tabella. Il dato stabile è che su `main` la suite fallisce, mentre su PR-A passa per intero.
 
-Il passo "matrice" del workflow `sim-live-hard-block.yml` esegue 43 test: 20 (`test_pr_a_sim_live_matrix`) + 17 (`test_provider_sim_transport`) + 6 (`test_sim_operator_configuration`). I test aggiunti per il kill switch obbligatorio (`test_sim_provider_mcp_gate`) e per il cashout di strategia con switch HALTED (`pr07_portfolio_runtime_test`) girano nel passo della suite completa.
+Il passo "matrice" del workflow `sim-live-hard-block.yml` esegue 47 test: 24 (`test_pr_a_sim_live_matrix`) + 17 (`test_provider_sim_transport`) + 6 (`test_sim_operator_configuration`). I test aggiunti per il kill switch obbligatorio (`test_sim_provider_mcp_gate`) e per il cashout di strategia con switch HALTED (`pr07_portfolio_runtime_test`) girano nel passo della suite completa.

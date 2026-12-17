@@ -15,7 +15,7 @@ from .execution.sim_preview import MAX_QUANTITY_CHARS, _positive_quantity
 from .policy import validate_sim_trade_market
 from .portfolio import (PortfolioReads, reject, safe_position_ref, verify_no_populated_other_venue,
                         verify_sim_projection_scope)
-from .rest_reads import SimmerRestReads
+from .rest_reads import ProviderError, SimmerRestReads
 from .sim_monetary_units import Amount, Denomination, Unit
 from .storage.journal import Journal
 
@@ -62,6 +62,11 @@ class SimClose:
                 shares = _positive_quantity(shares)
             except ValueError:
                 reject("VALIDATION_ERROR")
+        if (self.orders.strategy_grant is not None and self.orders.kill_switch is not None
+                and self.orders.kill_switch.halted()):
+            # Strategy cashouts stop before any provider read, journal or POST.
+            raise ProviderError("POLICY_DENIED", "SIM automation kill switch is engaged.",
+                                phase="local_kill_switch")
         pin = self.orders.pin
         _require_lane(self.orders.post, pin, self.orders.api_key)
         if type(self.orders.post) is ProviderSimPost:

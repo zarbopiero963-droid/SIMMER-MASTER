@@ -234,6 +234,80 @@ class KillSwitchAutomationTests(MatrixBase):
             self.strategy_orders(Fake())
 
 
+class StrategyCashoutProviderLaneTests(MatrixBase):
+    """Strategy SimClose on the provider lane: halted switch -> 0 GET, 0 POST, no journal."""
+
+    def test_halted_strategy_cashout_makes_no_provider_call(self):
+        from simmer_master.portfolio import PortfolioReads, safe_position_ref
+        from simmer_master.rest_reads import SimmerRestReads
+        from simmer_master.settlement_sim import SimClose
+
+        now = int(time())
+        grant = self.journal.issue_sim_strategy_grant(
+            agent=AGENT, strategy=STRATEGY, market=MARKET, side="yes",
+            max_sell_shares="10", starts_at=now - 10, expires_at=now + 300)
+        # Provider-mode reads (no fixture transport): any HTTP GET would be
+        # recorded by ProviderFixture, which patches the httpx transports.
+        portfolio = PortfolioReads(SimmerRestReads(
+            api_key="fixture-bearer", authorised_sim_agent_id=AGENT, portfolio_enabled=True))
+        switch = AutomationKillSwitch(self.switch_path)
+        orders = SimOrders.for_strategy(
+            journal=self.journal, pin=AGENT, api_key="fixture-bearer",
+            identity=lambda: {"agent_id": AGENT, "real_trading_enabled": False},
+            post=ProviderSimPost(), strategy=STRATEGY, grant_id=grant, kill_switch=switch)
+        fixture = ProviderFixture(user_settings={"trading_paused": True},
+                                  sdk_settings={"sdk_real_trading_enabled": False})
+        position = safe_position_ref(AGENT, MARKET, "yes")
+        for state in ("uninitialized", "halted", "lost"):
+            with self.subTest(state):
+                if state == "halted":
+                    switch.set(True)
+                elif state == "lost":
+                    self.switch_path.unlink()
+                for close_all, shares in ((False, "1"), (True, None)):
+                    with patch.object(self.journal, "authorize_sim_strategy",
+                                      side_effect=AssertionError("journal must not be touched")), \
+                         patch.object(self.journal, "prepare", side_effect=AssertionError("no prepare")), \
+                         self.assertRaises(ProviderError) as raised:
+                        self.run_provider(fixture, lambda: SimClose(portfolio, orders).call(
+                            position_ref=position, venue="sim", dry_run=False, close_all=close_all,
+                            idempotency_key=f"pr-a-provider-close-{state}-{close_all}", shares=shares))
+                    self.assertEqual((raised.exception.code, raised.exception.phase),
+                                     ("POLICY_DENIED", "local_kill_switch"))
+        self.assertEqual((fixture.gets, fixture.posts), ([], []))
+
+    def test_running_switch_lets_the_strategy_cashout_reach_the_provider(self):
+        # Control: with an explicit --resume the same provider path does read
+        # (so the zero-GET assertion above is meaningful).
+        from simmer_master.portfolio import PortfolioReads, safe_position_ref
+        from simmer_master.rest_reads import SimmerRestReads
+        from simmer_master.settlement_sim import SimClose
+
+        now = int(time())
+        grant = self.journal.issue_sim_strategy_grant(
+            agent=AGENT, strategy=STRATEGY, market=MARKET, side="yes",
+            max_sell_shares="10", starts_at=now - 10, expires_at=now + 300)
+        portfolio = PortfolioReads(SimmerRestReads(
+            api_key="fixture-bearer", authorised_sim_agent_id=AGENT, portfolio_enabled=True))
+        switch = AutomationKillSwitch(self.switch_path)
+        switch.set(False)
+        orders = SimOrders.for_strategy(
+            journal=self.journal, pin=AGENT, api_key="fixture-bearer",
+            identity=lambda: {"agent_id": AGENT, "real_trading_enabled": False},
+            post=ProviderSimPost(), strategy=STRATEGY, grant_id=grant, kill_switch=switch)
+        fixture = ProviderFixture(user_settings={"trading_paused": True},
+                                  sdk_settings={"sdk_real_trading_enabled": False})
+        with self.assertRaises(Exception):
+            # The fixture serves no positions document: reaching it proves the
+            # call went past the kill switch to the provider reads.
+            self.run_provider(fixture, lambda: SimClose(portfolio, orders).call(
+                position_ref=safe_position_ref(AGENT, MARKET, "yes"), venue="sim",
+                dry_run=False, close_all=True, idempotency_key="pr-a-provider-close-running"))
+        self.assertEqual(fixture.gets[:3], ["/api/sdk/user/settings", "/api/sdk/settings",
+                                            "/api/sdk/agents/me"])
+        self.assertEqual(fixture.posts, [])
+
+
 class KillSwitchUnitTests(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory()
