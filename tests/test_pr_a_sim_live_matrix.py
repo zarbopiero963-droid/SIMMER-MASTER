@@ -155,9 +155,47 @@ class KillSwitchAutomationTests(MatrixBase):
         self.assertEqual((raised.exception.code, raised.exception.phase),
                          ("POLICY_DENIED", "local_kill_switch"))
 
-    def test_absent_switch_lets_automation_run(self):
-        self.strategy_orders(AutomationKillSwitch(self.switch_path)).call(**args(key="pr-a-auto-run-000001"))
+    def test_absent_switch_halts_automation_until_the_owner_initializes_it(self):
+        # First initialization: absent file is fail-closed (HALTED_UNINITIALIZED).
+        switch = AutomationKillSwitch(self.switch_path)
+        self.assertEqual(switch.state(), "HALTED_UNINITIALIZED")
+        orders = self.strategy_orders(switch)
+        self.assert_halted(orders, "pr-a-auto-uninit-001")
+        self.assertEqual(self.posts, [])
+        self.assertEqual(kill_switch_main([str(self.switch_path), "--resume"]), 0)
+        orders.call(**args(key="pr-a-auto-run-000001"))
         self.assertEqual(len(self.posts), 1)
+
+    def test_lost_switch_file_or_directory_keeps_automation_halted(self):
+        # Accidental loss is not a release: a deleted HALTED file (or its
+        # directory) stays fail-closed; only an explicit --resume releases.
+        switch = AutomationKillSwitch(self.switch_path)
+        orders = self.strategy_orders(switch)
+        for lose in ("file", "directory"):
+            with self.subTest(lose):
+                switch.set(True)
+                if lose == "file":
+                    self.switch_path.unlink()
+                else:
+                    self.switch_path.unlink()
+                    self.switch_path.parent.rmdir()
+                self.assertEqual(switch.state(), "HALTED_UNINITIALIZED")
+                self.assert_halted(orders, f"pr-a-auto-lost-{lose[:4]}0")
+        self.assertEqual(self.posts, [])
+
+    def test_manual_sim_stays_operational_when_switch_is_absent_lost_or_invalid(self):
+        fixture = ProviderFixture(user_settings={"trading_paused": True},
+                                  sdk_settings={"sdk_real_trading_enabled": False})
+        for n, prepare in enumerate((lambda: None,
+                                     lambda: (AutomationKillSwitch(self.switch_path).set(True),
+                                              self.switch_path.unlink()),
+                                     lambda: (AutomationKillSwitch(self.switch_path).set(False),
+                                              self.switch_path.write_text("{")))):
+            prepare()
+            buy = args(key=f"pr-a-manual-switch-0{n}")
+            self.assertEqual(self.run_provider(fixture, lambda: self.manual(buy).call(**buy))["state"],
+                             "submitted")
+        self.assertEqual(len(fixture.posts), 3)
 
     def test_halt_blocks_before_journal_or_network_and_resume_restores(self):
         switch = AutomationKillSwitch(self.switch_path)
@@ -174,6 +212,7 @@ class KillSwitchAutomationTests(MatrixBase):
 
     def test_change_applies_to_the_next_automated_order(self):
         switch = AutomationKillSwitch(self.switch_path)
+        switch.set(False)  # explicit owner initialization
         orders = self.strategy_orders(switch)
         orders.call(**args(key="pr-a-auto-next-00001"))
         switch.set(True)
@@ -208,7 +247,8 @@ class KillSwitchUnitTests(unittest.TestCase):
         os.chmod(self.path, mode)
 
     def test_states(self):
-        self.assertEqual(self.switch.state(), "RUNNING")
+        self.assertEqual(self.switch.state(), "HALTED_UNINITIALIZED")
+        self.assertTrue(self.switch.halted())
         self.assertEqual(self.switch.set(True), "HALTED")
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
         self.assertTrue(self.switch.halted())

@@ -37,10 +37,12 @@ Gli altri vincoli restano invariati:
 
 - Ferma **solo** gli ordini automatici (grant di strategia, compresi i cashout di strategia) prima di journal, letture provider e rete. Errore: `POLICY_DENIED`, fase `local_kill_switch`.
 - Gli ordini SIM manuali (intent singolo autorizzato) non sono mai bloccati.
-- Assente significa automazioni attive. Non è permanente: si rilascia con `--resume`. Viene riletto a ogni ordine.
+- **Fail-closed sul ciclo di vita del file:** un file assente vale `HALTED_UNINITIALIZED`, cioè automazioni ferme. Questo vale sia alla prima inizializzazione sia dopo una perdita accidentale (file o directory cancellati, restore, nuovo container, percorso sbagliato): le due situazioni non sono distinguibili, quindi nessuna riattiva le strategie. La riattivazione è sempre esplicita: l'owner esegue `--resume` (crea il file `RUNNING` a 0600) oppure `--halt`. Lo stato viene riletto a ogni ordine, con controlli e lettura sullo stesso descrittore aperto (`O_NOFOLLOW`, nessuna finestra tra verifica e lettura).
 - Un file non valido (symlink, permessi group/world, JSON non valido, campi errati, oltre 256 byte) vale come `HALTED_INVALID`, cioè fail-closed sulle automazioni.
 - Configurazione: argomento di avvio `--sim-automation-kill-switch-file PATH` di `mcp_stdio`. È un file locale fidato, mai un argomento MCP.
-- **Obbligatorio con le strategie (cambio di comportamento dichiarato):** `--sim-provider-strategy-grant` senza `--sim-automation-kill-switch-file` viene rifiutato all'avvio (exit 2, `Strategy SIM orders require --sim-automation-kill-switch-file`), prima di preflight, server, journal o rete. Il percorso è obbligatorio; il file può non esistere ancora: in quel caso lo stato è `RUNNING` finché l'owner non esegue `--halt`.
+- **Obbligatorio con le strategie (cambio di comportamento dichiarato):** con `--sim-provider-strategy-grant` l'avvio è rifiutato (exit 2), prima di stato di profilo, journal, preflight, server o rete, se manca `--sim-automation-kill-switch-file` oppure se il file non è inizializzato o non è valido (`HALTED_UNINITIALIZED`/`HALTED_INVALID`). Un file valido `HALTED` è accettato all'avvio: le automazioni restano ferme fino a `--resume`. Se il file viene perso dopo l'avvio, gli ordini di strategia successivi sono negati (`POLICY_DENIED/local_kill_switch`).
+- Il cashout e gli ordini SIM manuali restano operativi in tutti questi casi, sempre soggetti al preflight LIVE e all'intent esatto.
+- Limite noto (non bloccante): a livello di libreria `SimOrders.for_strategy` accetta ancora `kill_switch=None` per i chiamanti interni e i test; l'unico punto di ingresso operativo (`mcp_stdio`) lo rende obbligatorio.
 
 ```
 python -m simmer_master.execution.sim_kill_switch PATH --status
@@ -94,11 +96,10 @@ Comando: `python -m unittest discover -s tests -p '*test*.py' -t tests`, con `PY
 | --- | --- | --- |
 | `main` 5dcfd508 | Python 3.13, guardia socket che consente solo loopback | 516 test: 59 FAIL, 6 ERROR, 34 skip |
 | `main` 5dcfd508 | Python 3.13, senza guardia socket (rete esterna non raggiungibile) | 516 test: 59 FAIL, 5 ERROR, 34 skip |
-| PR-A (questo branch) | Python 3.13, guardia loopback, Node non nel PATH | 540 test: OK, 34 skip |
-| PR-A (questo branch) | Python 3.13, guardia loopback, Node 22 nel PATH | 540 test: OK, 33 skip |
+| PR-A (questo branch) | Python 3.13, guardia loopback, Node 22 nel PATH | 543 test: OK, 33 skip |
 | PR-A (questo branch) | CI GitHub (Node disponibile) | stessa suite: OK, 33 skip |
 
-La differenza di uno skip (34 contro 33) dipende solo dalla presenza di Node: `test_agent37_sim_chat` viene saltato quando `node` non è nel PATH. Gli altri 33 skip richiedono SDK pinnato, PostgreSQL, campagna R22 o JSON Schema runner, come dichiarato nei rispettivi decoratori. Le misure su `main` sopra sono state prese senza Node nel PATH.
+Senza Node nel PATH gli skip salgono a 34: la differenza dipende solo dalla presenza di Node: `test_agent37_sim_chat` viene saltato quando `node` non è nel PATH. Gli altri 33 skip richiedono SDK pinnato, PostgreSQL, campagna R22 o JSON Schema runner, come dichiarato nei rispettivi decoratori. Le misure su `main` sopra sono state prese senza Node nel PATH.
 
 Il numero di ERROR su `main` dipende dall'ambiente (rete e tempi): nelle revisioni indipendenti sono stati osservati anche 60 FAIL / 5 ERROR e 60 FAIL / 14 ERROR. Il conteggio precedente "59 FAIL e 15 ERROR" non è riproducibile ed è stato sostituito da questa tabella. Il dato stabile è che su `main` la suite fallisce, mentre su PR-A passa per intero.
 

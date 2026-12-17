@@ -1071,6 +1071,14 @@ def main():
         require_sim_process(os.environ)
     except FinancialBoundaryError as exc:
         parser.error(str(exc))
+    if args.sim_provider_strategy_grant is not None:
+        # Strategy automation must always have a local, owner-controlled stop,
+        # checked before any profile state, journal, preflight or network.
+        if args.sim_automation_kill_switch_file is None:
+            parser.error("Strategy SIM orders require --sim-automation-kill-switch-file")
+        if AutomationKillSwitch(args.sim_automation_kill_switch_file).state() not in ("RUNNING", "HALTED"):
+            parser.error("SIM automation kill switch is not initialized or invalid; "
+                         "initialize it with simmer_master.execution.sim_kill_switch --resume or --halt")
     try:
         namespaced = args.journal_root is not None
         if namespaced or args.operating_mode is not None or args.operating_venue is not None:
@@ -1115,10 +1123,6 @@ def main():
         parser.error("Namespaced provider writes require a qualified journal cutover")
     if args.sim_provider_accounting and not provider_write:
         parser.error("--sim-provider-accounting requires explicit SIM write authority")
-    if strategy_grant_id is not None and args.sim_automation_kill_switch_file is None:
-        # Strategy automation must always have a local, owner-controlled stop.
-        # An absent state file means RUNNING; the path itself is mandatory.
-        parser.error("Strategy SIM orders require --sim-automation-kill-switch-file")
     if provider_write:
         pin = provider_intent[0] if provider_intent is not None else args.journal_scope
         if (pin is None or not portfolio_enabled or args.journal_dir is None

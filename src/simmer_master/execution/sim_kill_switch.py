@@ -10,10 +10,16 @@ State file (trusted local configuration, never an MCP argument)::
 
     {"schema_version": "1", "automation_halted": true}
 
-* file absent                       -> automations allowed (switch not engaged)
+* file absent                       -> ``HALTED_UNINITIALIZED`` (fail closed)
 * valid file, ``automation_halted`` -> exactly that boolean
 * anything else (unreadable, symlink, group/world-accessible, invalid JSON,
-  extra or missing fields, non-boolean)          -> HALTED (fail closed)
+  extra or missing fields, non-boolean)          -> ``HALTED_INVALID`` (fail closed)
+
+An absent file cannot be told apart from a lost one (deleted file or
+directory, restore, new container, mistyped path), so it never means RUNNING.
+The owner initializes the switch explicitly with ``--resume`` (automations
+allowed) or ``--halt``; only a valid file with ``automation_halted: false``
+lets automations run.
 
 Manual single-intent SIM orders are never blocked by this switch, so manual SIM
 use stays available. The switch is not engaged permanently: the operator
@@ -48,20 +54,29 @@ class AutomationKillSwitch:
         self.path = Path(path)
 
     def state(self):
-        """Return ``"RUNNING"``, ``"HALTED"`` or ``"HALTED_INVALID"``."""
+        """Return ``"RUNNING"``, ``"HALTED"``, ``"HALTED_UNINITIALIZED"`` or ``"HALTED_INVALID"``."""
+        flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
         try:
-            info = os.lstat(self.path)
+            fd = os.open(self.path, flags)
         except FileNotFoundError:
-            return "RUNNING"
+            return "HALTED_UNINITIALIZED"
         except OSError:
-            return "HALTED_INVALID"
-        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_size > _MAX_BYTES:
+            # Symlink (ELOOP), unreadable file or untraversable directory.
             return "HALTED_INVALID"
         try:
-            raw = self.path.read_bytes()
+            # Checks and read use the same open descriptor (no lstat/read race).
+            info = os.fstat(fd)
+            if (not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077
+                    or info.st_size > _MAX_BYTES):
+                return "HALTED_INVALID"
+            raw = os.read(fd, _MAX_BYTES + 1)
+            if len(raw) > _MAX_BYTES:
+                return "HALTED_INVALID"
             document = json.loads(raw.decode("utf-8"))
         except (OSError, ValueError):
             return "HALTED_INVALID"
+        finally:
+            os.close(fd)
         if (type(document) is not dict or set(document) != _FIELDS
                 or document["schema_version"] != "1"
                 or type(document["automation_halted"]) is not bool):
