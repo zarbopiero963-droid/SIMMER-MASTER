@@ -58,7 +58,7 @@ class SimLedgerReconciliationOracle(unittest.TestCase):
         self.assertTrue(self.journal.claim_sim_attempt(self.op, self.intent))
         self.journal = Journal(self.root, "fixture-ledger-reconcile")
         self.fixture = Fixture()
-        self.link = SyntheticTrustedLink(self.op, self.intent, PIN, TRADE["trade_id"])
+        self.link = SyntheticTrustedLink(self.op, self.intent, PIN, TRADE["id"])
 
     def read(self, rows, total=None):
         self.fixture.payloads["/api/sdk/trades"] = {"trades": rows, "total_count": len(rows) if total is None else total}
@@ -75,7 +75,7 @@ class SimLedgerReconciliationOracle(unittest.TestCase):
         cases = [
             ("empty", self.read([]), self.link),
             ("single-external-match-no-link", self.read([TRADE]), None),
-            ("two-lookalike-rows-no-link", self.read([TRADE, dict(TRADE, trade_id="other-fill")]), None),
+            ("two-lookalike-rows-no-link", self.read([TRADE, dict(TRADE, id="other-fill")]), None),
             ("truncated-even-with-link", self.read([TRADE], total=2), self.link),
             ("wrong-intent", self.read([TRADE]), replace(self.link, intent_digest="0"*64)),
             ("wrong-operation", self.read([TRADE]), replace(self.link, operation="another-op")),
@@ -98,7 +98,7 @@ class SimLedgerReconciliationOracle(unittest.TestCase):
                 self.assertEqual(self.journal.operation_status(self.op)["status"], "AMBIGUOUS")
 
     def test_explicit_synthetic_binding_is_required_and_only_resolves_once(self):
-        view = self.read([TRADE, dict(TRADE, trade_id="other-fill")])
+        view = self.read([TRADE, dict(TRADE, id="other-fill")])
         self.assertIsNone(self.assess(view))
         digest = self.assess(view, self.link)
         self.assertRegex(digest, r"^[0-9a-f]{64}$")

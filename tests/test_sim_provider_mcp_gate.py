@@ -465,7 +465,7 @@ def proj(self,path,venue):
 def history(self, **filters):
     assert self is r and filters["venue"]=="sim" and filters["market_id"]==intent.market
     note("history")
-    return pin, {"trades":[dict(venue="sim",agent_id=pin,trade_id="mocked-trade",
+    return pin, {"trades":[dict(venue="sim",agent_id=pin,id="mocked-trade",
         market_id=intent.market,side="yes",action=intent.action,shares=2 if case=="buy" else Decimal("1.25"),
         cost=Decimal("1.25"),created_at=stamp)],"total_count":1}
 def ack(req):
@@ -651,7 +651,7 @@ class ProviderHistoryCorrelation(unittest.TestCase):
              "market_id": [self.market], **{k:[v] for k,v in self.window.items()}})])
 
     def test_identical_trade_details_do_not_substitute_for_reference(self):
-        self.ledger([dict(self.row, trade_id="unrelated-trade")])
+        self.ledger([dict(self.row, id="unrelated-trade")])
         self.assertEqual(self.observe(), "not_observed_in_window")
         self.ledger([], total=51)
         self.assertEqual(self.observe(), "history_page_incomplete")
@@ -1064,7 +1064,7 @@ assert record["build_sha"] == "1" * 40
             ({}, "matching_trade_reference", True, True),
             ({"shares": 1.5}, "matching_trade_reference", True, False),
             ({"shares": None}, "insufficient_history_quantity", True, None),
-            ({"trade_id": "unrelated"}, "not_observed_in_window", None, None),
+            ({"id": "unrelated"}, "not_observed_in_window", None, None),
             ({"created_at": "2026-01-01T00:00:01.999999999Z"}, "matching_trade_reference", False, None),
             ({"created_at": "2026-01-01T00:00:03.000000001Z"}, "matching_trade_reference", False, None),
         ):
@@ -1080,12 +1080,12 @@ assert record["build_sha"] == "1" * 40
                     self.assertEqual([x[0] for x in self.f.calls], ["/api/sdk/agents/me", "/api/sdk/trades"])
                     self.assertEqual(self.journal.operation_status(op)["status"], "AMBIGUOUS")
         for records, total, expected in (
-            ([history, dict(history, trade_id="another-trade", action="sell")],
+            ([history, dict(history, id="another-trade", action="sell")],
              2, "competing_position_trades"),
-            ([history, dict(history, trade_id="after-start", action="sell",
+            ([history, dict(history, id="after-start", action="sell",
                             created_at="2026-01-01T00:00:03.000000001Z")],
              2, "competing_position_trades"),
-            ([history, dict(history, trade_id="before-read-completed", action="sell",
+            ([history, dict(history, id="before-read-completed", action="sell",
                             created_at="2026-01-01T00:00:01.999999999Z")],
              2, "competing_position_trades"),
             ([history], 2, "history_page_incomplete"),

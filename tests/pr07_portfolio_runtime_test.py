@@ -29,8 +29,11 @@ KEY = "fixture-pr07"
 NOW = datetime(2026,1,1,tzinfo=timezone.utc)
 POSITION = dict(market_id="market-a",venue="sim",shares_yes=4.5,shares_no=0,
                 agent_id=PIN,resolves_at="2026-01-01T04:00:00Z",holder_address="not-for-client")
-TRADE = dict(venue="sim",agent_id=PIN,trade_id="trade-1",market_id="market-a",side="yes",
+# History rows use the authentic shape of GET /api/sdk/trades: the identifier
+# is `id` (issue #102, 102-A). POST receipts still carry `trade_id`.
+TRADE = dict(venue="sim",agent_id=PIN,id="trade-1",market_id="market-a",side="yes",
              action="sell",shares=2.25,cost=1.5,created_at="2026-01-01T00:00:00Z")
+RECEIPT_BASE = {k: v for k, v in TRADE.items() if k != "id"}
 BAL = dict(sim=dict(balance=1500.2,pnl=-0.2,positions_count=1,total_exposure=30),
            total={"balance":999999},polymarket={"balance":0,"pnl":None},kalshi={})
 
@@ -39,7 +42,7 @@ class Fixture:
     def __init__(self):
         self.payloads = {"/api/sdk/agents/me":{"agent_id":PIN,"real_trading_enabled":False},
              "/api/sdk/portfolio":BAL, "/api/sdk/positions":{"positions":[POSITION]},
-             "/api/sdk/trades":lambda q: {"trades":[dict(TRADE,trade_id="t-"+q["offset"][0])],
+             "/api/sdk/trades":lambda q: {"trades":[dict(TRADE,id="t-"+q["offset"][0])],
                                           "total_count":2}}
         self.calls = []
         self.reads = SimmerRestReads(api_key=KEY,authorised_sim_agent_id=PIN,
@@ -148,7 +151,7 @@ class PortfolioTests(unittest.TestCase):
         f.payloads["/api/sdk/trades"] = {"trades":[dict(TRADE, holder_address="not-for-client")],
                                            "total_count":1}
         result = f.portfolio.trades(venue="sim", page_size=1)
-        self.assertEqual(result["records"][0]["record_id"], TRADE["trade_id"])
+        self.assertEqual(result["records"][0]["record_id"], TRADE["id"])
         self.assertNotIn("not-for-client", str(result))
         self.assertEqual(f.calls, [("/api/sdk/agents/me", {}), ("/api/sdk/trades",
             {"agent_id":[PIN], "venue":["sim"], "limit":["1"], "offset":["0"]})])
@@ -223,10 +226,10 @@ class PortfolioTests(unittest.TestCase):
         self.assertFalse(reads.fixture_mode)
         with patch("simmer_master.rest_reads.httpx.AsyncClient", side_effect=offline_client):
             history = PortfolioReads(reads).trades(venue="sim", page_size=1)
-            self.assertEqual(history["records"][0]["record_id"], TRADE["trade_id"])
+            self.assertEqual(history["records"][0]["record_id"], TRADE["id"])
             window = {"since":"2025-12-31T23:59:55Z","until":"2026-01-01T00:00:05Z"}
             history = PortfolioReads(reads).trades(venue="sim",page_size=1,market_id=market,**window)
-            self.assertEqual(history["records"][0]["record_id"], TRADE["trade_id"])
+            self.assertEqual(history["records"][0]["record_id"], TRADE["id"])
             base = "https://api.simmer.markets/api/sdk/trades"
             for query in ("", "venue=sim&agent_id=fixture-agent&limit=1",
                           f"venue=sim&agent_id=fixture-agent&limit=1&offset=0&market_id={market}&%6darket_id={market}",
@@ -314,7 +317,7 @@ class PortfolioTests(unittest.TestCase):
                 f = Fixture()
                 f.payloads["/api/sdk/trades"] = {"trades":[dict(TRADE,created_at=created_at)],"total_count":1}
                 record = f.portfolio.trades(**args)["records"][0]
-                self.assertEqual(record["record_id"], TRADE["trade_id"])
+                self.assertEqual(record["record_id"], TRADE["id"])
                 self.assertIn(created_at, str(record))
         for row in (dict(TRADE,created_at="2026-01-01T00:00:02Z"),
                     dict(TRADE,created_at="2026-01-01T00:00:01.000000001Z"),
@@ -429,7 +432,7 @@ class PortfolioTests(unittest.TestCase):
                 def respond(req):
                     wire=json.loads(req.content,parse_float=Decimal)
                     sent.append(wire)
-                    return httpx.Response(200,json=dict(TRADE,trade_id="close-fill",dry_run=False,success=True,
+                    return httpx.Response(200,json=dict(RECEIPT_BASE,trade_id="close-fill",dry_run=False,success=True,
                                    shares_sold=float(wire["shares"]),new_price=.6,fill_status="filled"))
                 def attest(order, trade_id):
                     self.assertEqual(trade_id,"close-fill")
@@ -468,7 +471,7 @@ class PortfolioTests(unittest.TestCase):
                 quantity = json.loads(request.content)["shares"]
                 posts.append(quantity)
                 return httpx.Response(200, json=dict(
-                    TRADE, trade_id=f"strategy-close-{len(posts)}", dry_run=False, success=True,
+                    RECEIPT_BASE, trade_id=f"strategy-close-{len(posts)}", dry_run=False, success=True,
                     shares_sold=quantity, new_price=.6, fill_status="filled",
                 ))
 
@@ -516,7 +519,7 @@ class PortfolioTests(unittest.TestCase):
             def respond(request):
                 posts.append(json.loads(request.content))
                 return httpx.Response(200, json=dict(
-                    TRADE, trade_id=f"halt-close-{len(posts)}", dry_run=False, success=True,
+                    RECEIPT_BASE, trade_id=f"halt-close-{len(posts)}", dry_run=False, success=True,
                     shares_sold=posts[-1]["shares"], new_price=.6, fill_status="filled",
                 ))
             strategy = SimOrders.for_strategy(
@@ -596,7 +599,7 @@ class PortfolioTests(unittest.TestCase):
         key = "r09-fixture-close-0001"
         request = dict(market_id="market-a",side="yes",action="sell",venue="sim",
                        dry_run=False,shares="1",idempotency_key=key)
-        receipt = dict(TRADE,trade_id="fixture-r09-receipt",dry_run=False,success=True,
+        receipt = dict(RECEIPT_BASE,trade_id="fixture-r09-receipt",dry_run=False,success=True,
                        shares_sold=1,new_price=.6,fill_status="filled")
         with tempfile.TemporaryDirectory() as tmp:
             j=Journal(Path(tmp),"fixture",create=True)

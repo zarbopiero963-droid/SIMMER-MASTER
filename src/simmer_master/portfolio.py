@@ -91,6 +91,21 @@ _OTHER_VENUES = ("polymarket", "kalshi", "hyperliquid")
 _NEUTRAL_AMOUNTS = frozenset({"balance", "pnl", "positions_count", "total_exposure"})
 
 
+def history_trade_id(row):
+    """Identifier of a row of GET /api/sdk/trades (102-A).
+
+    The acquired OpenAPI does not type this response (DOCS_UNVERIFIED); the
+    authentic READ_ONLY rows carry the identifier in `id` and no `trade_id`
+    (issue #102). `id` is therefore required. A `trade_id` key is tolerated
+    only when it names the same trade: two different identifiers in one row
+    are ambiguous and are refused, never resolved by preference.
+    """
+    tid = ident(row.get("id"))
+    if "trade_id" in row and row["trade_id"] != tid:
+        reject("BLOCKED_PROVIDER_CONTRACT")
+    return tid
+
+
 def verify_sim_projection_scope(raw):
     if (("venue" in raw and raw["venue"] != "sim") or
             ("currency" in raw and raw["currency"] not in ("SIM", "$SIM"))):
@@ -268,7 +283,7 @@ class PortfolioReads:
             if type(row) is not dict or row.get("venue")!="sim" or row.get("agent_id")!=pin:
                 reject("BLOCKED_PROVIDER_CONTRACT")
             verify_sim_projection_scope(row)
-            tid, market = ident(row.get("trade_id")), ident(row.get("market_id"))
+            tid, market = history_trade_id(row), ident(row.get("market_id"))
             if market_id is not None and market != market_id:
                 reject("BLOCKED_PROVIDER_CONTRACT")
             side, action = row.get("side"), row.get("action")
