@@ -1,0 +1,12 @@
+{
+  "schema_version": "1",
+  "run_id": "REPLACE-with-a-new-id-per-run",
+  "agent_id": "REPLACE-with-the-Piero-Agent-id",
+  "market_id": "REPLACE-with-a-SIM-market-uuid",
+  "side": "yes",
+  "buy_amount_sim": "1",
+  "max_buys": 3,
+  "expires_at": "REPLACE-YYYY-MM-DDTHH:MM:SSZ",
+  "cases": ["SW-KILL-01", "SW-LIFE-01", "SW-KILL-02", "SW-PAUSE-01", "SW-IDEM-01",
+            "SW-LIFE-02", "SW-LIFE-03", "SW-RECON-01", "SW-RECON-02", "SW-FREE-01"]
+}
