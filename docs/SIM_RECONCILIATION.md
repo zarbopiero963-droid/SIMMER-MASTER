@@ -23,6 +23,7 @@ Sulla corsia provider (`ProviderSimPost`) i riferimenti si gestiscono così:
 - **Risposta non accettata** (HTTP 200 con `trade_id` valido ma campi incompatibili): il riferimento viene conservato come `UNCERTAIN` (`record_sim_uncertain_receipt`). È solo una chiave di ricerca, mai una ricevuta né un permesso di reinvio.
 - **Riferimento non esclusivo:** un digest presente per due tentativi, in qualunque tabella o nell'elenco dei conflitti, è `CONFLICTED` per tutti e due.
   - Due risposte non accettate con lo stesso `trade_id`, o un tentativo che riceve un secondo `trade_id` diverso, registrano il conflitto in modo durevole (`sim_receipt_conflicts`); il tentativo che lo rileva conserva un marcatore di conflitto. Il conflitto non si annulla con una nuova segnalazione identica e sopravvive al riavvio.
+  - Il controllo è simmetrico (follow-up F-R1): `bind_sim_acknowledgement` consulta anche i riferimenti incerti. Un `trade_id` già conservato come incerto per un altro tentativo, o un riferimento diverso o in conflitto già conservato per lo stesso tentativo, rende la ricevuta non esclusiva e registra tutti i digest coinvolti nell'elenco dei conflitti, in qualunque ordine arrivino.
 - **Nessun riferimento** (timeout, errore HTTP, risposta senza `trade_id`): l'ordine resta ESITO INCERTO con `NO_UNIQUE_PROVIDER_REFERENCE`. È un **limite del contratto del provider**: lo storico non espone la chiave di idempotenza, quindi senza `trade_id` non esiste un'associazione univoca. Una riga simile per mercato, importo o orario non è mai una prova.
 
 La corsia fixture (`SimPost`) è invariata: conferma solo con l'attestazione offline.
@@ -45,7 +46,8 @@ Lo stato resta INVIATO o ESITO INCERTO, il journal non cambia e `retry_permitted
 
 - **Riferimento:**
   - `NO_UNIQUE_PROVIDER_REFERENCE`;
-  - `REFERENCE_CONFLICT`.
+  - `REFERENCE_CONFLICT`;
+  - `CONFIRMATION_CONTESTED` (solo per un tentativo già `CONFIRMED` nel journal: vedi sotto).
 - **Osservazioni contabili:**
   - `ACCOUNTING_BEFORE_MISSING`;
   - `ACCOUNTING_BEFORE_INVALID`;
@@ -75,6 +77,9 @@ Lo stato resta INVIATO o ESITO INCERTO, il journal non cambia e `retry_permitted
 - **Dopo un riavvio:** una nuova istanza riporta il risultato registrato senza letture di rete.
 - **Crash tra record e journal:** il tentativo resta `AMBIGUOUS` e la riconciliazione successiva ricomincia dalle sole letture.
 - **Riconciliazioni concorrenti:** il passaggio a seq 2 è atomico (`BEGIN IMMEDIATE`). Chi arriva dopo riporta il verdetto già registrato.
+- **Esclusività al commit (N-R1):** `confirm_sim_reconciliation` ricalcola il riferimento nella stessa transazione di scrittura del passaggio a `CONFIRMED`. Se nel frattempo è stato registrato un conflitto, il commit fallisce (`SimReferenceChanged`) e il risultato è `REFERENCE_CONFLICT`, senza conferma.
+- **Conflitto scoperto dopo la conferma (N-R1):** il journal è append-only e resta `CONFIRMED`; il record dell'osservazione non viene riscritto. Il riconciliatore riporta però `ESITO_INCERTO` con motivo `CONFIRMATION_CONTESTED` (`journal_status = CONFIRMED`, `retry_permitted = false`), a ogni lettura e dopo un riavvio, senza letture di rete. Una conferma contestata non è mai evidenza di certificazione.
+- **Osservazione contabile preliminare (F-R2):** `record_sim_accounting_before` lega un solo riferimento `sha256:` per tentativo, solo in stato `PREPARED` e per l'intento esatto. Un riferimento identico è idempotente; uno diverso, malformato, di un altro intento o successivo al claim viene rifiutato.
 
 ## Idempotenza: garanzie locali e del provider
 - **Locale (verificata):** il journal lega ogni chiave di richiesta a un solo intento e consuma il tentativo una sola volta, prima di qualunque POST, anche dopo un timeout.

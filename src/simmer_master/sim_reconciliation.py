@@ -38,7 +38,7 @@ from .execution.sim_order import Order
 from .mcp.registry import canonical
 from .portfolio import PortfolioReads, _timestamp_utc_key, safe_position_ref
 from .rest_reads import ProviderError, SimmerRestReads
-from .storage.journal import Journal, JournalDenied, OP
+from .storage.journal import Journal, JournalDenied, OP, SimReferenceChanged
 
 # SIM venue fee basis: "$SIM uses an LMSR with no orderbook spread, instant
 # fills, no fees" (docs_acquired/Trading_Venues.md). The balance delta must
@@ -187,11 +187,18 @@ class SimReconciler:
         raw = (canonical(record) + "\n").encode("ascii")
         _write_record(self.evidence.path, f"sim-reconcile-{operation}-{fill.digest}.json", raw)
         try:
-            self.journal.reconcile(operation, verdict="CONFIRMED", observation_hash=fill.digest)
+            # N-R1: exclusivity is re-checked in the commit transaction.
+            self.journal.confirm_sim_reconciliation(operation, intent_sha, inputs["reference"], fill.digest)
+        except SimReferenceChanged:
+            now = self.journal.sim_reconciliation_inputs(operation, intent_sha)
+            if now["checkpoint"][1] in ("CONFIRMED", "REJECTED"):
+                return self._recorded(operation, now["checkpoint"][1], now["reference"][0], now["evidence"])
+            return SimReconciliation(operation, unresolved, now["checkpoint"][1], now["reference"][0],
+                                     "REFERENCE_CONFLICT", self.lane)
         except JournalDenied:
             # Another reconciliation committed first: report what is recorded.
             now = self.journal.sim_reconciliation_inputs(operation, intent_sha)
-            return self._recorded(operation, now["checkpoint"][1], kind, now["evidence"])
+            return self._recorded(operation, now["checkpoint"][1], now["reference"][0], now["evidence"])
         return SimReconciliation(operation, "CONFERMATO", "CONFIRMED", kind, "CONFIRMED", self.lane,
                                  fill.digest, fill, observation, record)
 
@@ -204,6 +211,12 @@ class SimReconciler:
                 record = data
         except (OSError, ValueError):
             record = None
+        if status == "CONFIRMED" and kind == "CONFLICTED":
+            # N-R1: a conflict recorded after the confirmation. The append-only
+            # journal keeps CONFIRMED; the reported outcome is contested and
+            # uncertain. Nothing is revoked, retried or rewritten.
+            return SimReconciliation(operation, "ESITO_INCERTO", status, kind, "CONFIRMATION_CONTESTED",
+                                     self.lane, digest, record=record)
         state = "CONFERMATO" if status == "CONFIRMED" else "RIFIUTATO"
         reason = "RECORDED" if record is not None or status != "CONFIRMED" else "RECORDED_WITHOUT_LOCAL_RECORD"
         return SimReconciliation(operation, state, status, kind, reason, self.lane, digest, record=record)

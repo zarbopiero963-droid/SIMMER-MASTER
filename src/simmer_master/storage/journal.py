@@ -27,6 +27,10 @@ class JournalDenied(ValueError):
     """Fixed-message policy error."""
 
 
+class SimReferenceChanged(JournalDenied):
+    """The provider reference evaluated for a confirmation is no longer exclusive."""
+
+
 class StrategyAuthorizationDenied(JournalDenied):
     """The strategy grant is missing, inactive or out of scope."""
 
@@ -483,6 +487,16 @@ class Journal:
             """)
             rows = self._acknowledgement_rows(conn, operation, receipt_digest)
             rejected = self._sim_receipt_conflicted(conn, receipt_digest)
+            # F-R1: an uncertain reference is a binding too. The digest kept
+            # for another attempt, or a different (or conflicted) reference
+            # kept for this one, makes the receipt non-exclusive.
+            uncertain = []
+            if self._table(conn, "sim_uncertain_receipts"):
+                uncertain = [r for r in conn.execute(
+                    "SELECT operation, receipt_digest FROM sim_uncertain_receipts "
+                    "WHERE scope=? AND (operation=? OR receipt_digest=?)",
+                    (self.scope, operation, receipt_digest)) if tuple(r) != (operation, receipt_digest)]
+                rejected = rejected or bool(uncertain)
             if not rows and not rejected:
                 conn.execute(
                     "INSERT INTO sim_acknowledgements(operation,scope,receipt_digest) VALUES(?,?,?)",
@@ -497,10 +511,11 @@ class Journal:
                     PRIMARY KEY(scope, receipt_digest)
                 )
             """)
-            conn.execute(
-                "INSERT INTO sim_receipt_conflicts VALUES(?,?) ON CONFLICT DO NOTHING",
-                (self.scope, receipt_digest),
-            )
+            for digest in {receipt_digest} | {r[1] for r in uncertain if r[1] is not None}:
+                conn.execute(
+                    "INSERT INTO sim_receipt_conflicts VALUES(?,?) ON CONFLICT DO NOTHING",
+                    (self.scope, digest),
+                )
             conn.execute(
                 """UPDATE sim_acknowledgements SET conflicted=1
                    WHERE scope=? AND (operation=? OR receipt_digest=?)""",
@@ -616,6 +631,69 @@ class Journal:
             elif row != (evidence_ref,):
                 raise JournalDenied("SIM accounting reference conflict")
 
+    def _sim_reference(self, conn, operation):
+        """The exclusive provider reference of one attempt, read inside conn's transaction."""
+        ack = unc = None
+        if self._table(conn, "sim_acknowledgements"):
+            ack = conn.execute("SELECT receipt_digest, conflicted FROM sim_acknowledgements "
+                               "WHERE operation=? AND scope=?", (operation, self.scope)).fetchone()
+        if self._table(conn, "sim_uncertain_receipts"):
+            unc = conn.execute("SELECT receipt_digest FROM sim_uncertain_receipts "
+                               "WHERE operation=? AND scope=?", (operation, self.scope)).fetchone()
+
+        def exclusive(digest):
+            if self._sim_receipt_conflicted(conn, digest):
+                return False
+            owners = set()
+            if self._table(conn, "sim_acknowledgements"):
+                owners |= {r[0] for r in conn.execute(
+                    "SELECT operation FROM sim_acknowledgements WHERE scope=? AND receipt_digest=?",
+                    (self.scope, digest))}
+            if self._table(conn, "sim_uncertain_receipts"):
+                owners |= {r[0] for r in conn.execute(
+                    "SELECT operation FROM sim_uncertain_receipts WHERE scope=? AND receipt_digest=?",
+                    (self.scope, digest))}
+            return owners == {operation}
+
+        if ack is not None and (ack[1] or ack[0] is None):
+            return ("CONFLICTED", None)
+        if ack is not None:
+            return ("ACKNOWLEDGED", ack[0]) if (
+                exclusive(ack[0]) and (unc is None or unc[0] == ack[0])) else ("CONFLICTED", None)
+        if unc is not None:
+            return ("UNCERTAIN", unc[0]) if (
+                unc[0] is not None and exclusive(unc[0])) else ("CONFLICTED", None)
+        return (None, None)
+
+    def confirm_sim_reconciliation(self, operation, intent_hash, reference, observation_hash):
+        """Commit CONFIRMED only if the evaluated reference is still exclusive (N-R1).
+
+        The exclusivity is re-read in the same write transaction as the
+        append, so a conflict recorded between evaluation and commit makes
+        the commit fail with SimReferenceChanged. An identical earlier
+        confirmation is idempotent; any other terminal event is a conflict.
+        """
+        match(OP, operation)
+        match(HEX, intent_hash)
+        match(HEX, observation_hash)
+        if (type(reference) is not tuple or len(reference) != 2
+                or reference[0] not in ("ACKNOWLEDGED", "UNCERTAIN")):
+            raise JournalDenied("An exclusive SIM reference is required")
+        match(HEX, reference[1])
+        with self.connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")
+            events = self._events(conn, operation)
+            if not events or events[0][3] != intent_hash:
+                raise JournalDenied("Operation is outside the exact journal intent")
+            if len(events) == 3 and tuple(events[2][:3]) == (2, "CONFIRMED", observation_hash):
+                return
+            if len(events) != 2 or events[1][1] != "AMBIGUOUS":
+                raise JournalDenied("Checkpoint evidence conflict")
+            if self._sim_reference(conn, operation) != reference:
+                raise SimReferenceChanged("SIM reference is no longer exclusive")
+            conn.execute("INSERT INTO operation_events VALUES(?,?,?,?)",
+                         (operation, 2, "CONFIRMED", observation_hash))
+
     def sim_reconciliation_inputs(self, operation, intent_hash):
         """Read the durable inputs of one attempt in a single snapshot.
 
@@ -630,41 +708,11 @@ class Journal:
             events = self._events(conn, operation)
             if not events or events[0][3] != intent_hash:
                 raise JournalDenied("Operation is outside the exact journal intent")
-            ack = unc = before = None
-            if self._table(conn, "sim_acknowledgements"):
-                ack = conn.execute("SELECT receipt_digest, conflicted FROM sim_acknowledgements "
-                                   "WHERE operation=? AND scope=?", (operation, self.scope)).fetchone()
-            if self._table(conn, "sim_uncertain_receipts"):
-                unc = conn.execute("SELECT receipt_digest FROM sim_uncertain_receipts "
-                                   "WHERE operation=? AND scope=?", (operation, self.scope)).fetchone()
+            before = None
             if self._table(conn, "sim_accounting_before"):
                 before = conn.execute("SELECT evidence_ref FROM sim_accounting_before "
                                       "WHERE operation=? AND scope=?", (operation, self.scope)).fetchone()
-
-            def exclusive(digest):
-                if self._sim_receipt_conflicted(conn, digest):
-                    return False
-                owners = set()
-                if self._table(conn, "sim_acknowledgements"):
-                    owners |= {r[0] for r in conn.execute(
-                        "SELECT operation FROM sim_acknowledgements WHERE scope=? AND receipt_digest=?",
-                        (self.scope, digest))}
-                if self._table(conn, "sim_uncertain_receipts"):
-                    owners |= {r[0] for r in conn.execute(
-                        "SELECT operation FROM sim_uncertain_receipts WHERE scope=? AND receipt_digest=?",
-                        (self.scope, digest))}
-                return owners == {operation}
-
-            if ack is not None and (ack[1] or ack[0] is None):
-                reference = ("CONFLICTED", None)
-            elif ack is not None:
-                reference = ("ACKNOWLEDGED", ack[0]) if (
-                    exclusive(ack[0]) and (unc is None or unc[0] == ack[0])) else ("CONFLICTED", None)
-            elif unc is not None:
-                reference = ("UNCERTAIN", unc[0]) if (
-                    unc[0] is not None and exclusive(unc[0])) else ("CONFLICTED", None)
-            else:
-                reference = (None, None)
+            reference = self._sim_reference(conn, operation)
         return {"checkpoint": tuple(events[-1][:2]), "evidence": events[-1][2],
                 "reference": reference, "before_ref": before[0] if before else None}
 
