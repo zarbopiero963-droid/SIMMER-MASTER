@@ -12,7 +12,7 @@ Questo percorso riguarda il saldo virtuale nativo di Simmer, non una simulazione
 
 ## Criteri prima della prima scrittura
 
-1. Confermare in modo autorevole che BUY e SELL virtuali su Free sono disponibili con la pausa invariata e mai instradati a venue reali; verificare che la garanzia copra l'identità e i permessi utilizzati. Non usare l'assenza di saldo reale come controllo.
+1. Confermare in modo autorevole che BUY e SELL virtuali su Free sono disponibili con la pausa invariata e mai instradati a venue reali (risposta di Simmer Support del 15/12/2026, registrata in #88: la pausa non si applica a SIM; il flag reale è `sdk_real_trading_enabled`, che il preflight esige `false` — vedi [PR-A](PR_A_SIM_LIVE_HARD_BLOCK.md)); verificare che la garanzia copra l'identità e i permessi utilizzati. Non usare l'assenza di saldo reale come controllo.
 2. Collegare il meccanismo qualificato senza introdurre opzioni di bypass; verificare isolamento, attivazione, SDK/avvio, timeout, riavvio e assenza di replay sullo SHA esatto sottoposto a revisione.
 3. Solo dopo, registrare saldo e posizione iniziali, aprire al minimo consentito, leggere ID e registro SIM delimitato, chiudere parzialmente se supportato e poi interamente, verificare residuo zero e riconciliare saldo, commissioni e P&L. Se la risposta è incerta, fermarsi e riconciliare in sola lettura.
 

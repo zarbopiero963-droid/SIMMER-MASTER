@@ -81,7 +81,9 @@ class SimOperatorConfiguration(unittest.TestCase):
         seen = []
         def paused(req):
             seen.append((req.method, str(req.url)))
-            return httpx.Response(200, stream=httpx.ByteStream(b'{"trading_paused":true}'),
+            # LIVE flag echoed by account settings: denied before any other read.
+            return httpx.Response(200, stream=httpx.ByteStream(
+                b'{"trading_paused":true,"sdk_real_trading_enabled":true}'),
                                   headers={"Content-Type": "application/json"})
         with patch("httpx.AsyncHTTPTransport") as transport, patch(
                 "httpx.HTTPTransport", return_value=httpx.MockTransport(paused)):

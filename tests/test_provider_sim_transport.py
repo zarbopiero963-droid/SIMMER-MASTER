@@ -23,7 +23,9 @@ def order(action="buy", quantity="1.25", dry_run=False):
 
 class TestProviderSimTransport(unittest.TestCase):
     def setUp(self):
-        self.documents = {"/api/sdk/user/settings": {"trading_paused": True}}
+        # Default profile: LIVE flag on -> every provider write must be denied.
+        self.documents = {"/api/sdk/user/settings": {"trading_paused": False},
+                          "/api/sdk/settings": {"sdk_real_trading_enabled": True}}
         def respond(req):
             self.assertEqual(req.method, "GET")
             self.assertEqual(req.url.host, "api.simmer.markets")
@@ -51,9 +53,20 @@ class TestProviderSimTransport(unittest.TestCase):
             identity=base_identity | {"per_agent_wallet_address": "fixture"})
         ProviderSimPost().require_lane("agent-a", "fixture-bearer")
 
+        # Behaviour change (PR-A, Simmer Support 15/12/2026): the provider pause
+        # does not apply to SIM, so a paused account still admits SIM writes.
+        for paused in (True, None, 0, "yes"):
+            self.set_profile(paused=paused, settings=base_settings, identity=base_identity)
+            with self.subTest(admitted_with_pause=paused):
+                ProviderSimPost().require_lane("agent-a", "fixture-bearer")
+
         for paused, settings, identity, reason in (
-            (True, base_settings, base_identity, "trading pause"),
             (False, base_settings | {"sdk_real_trading_enabled": True}, base_identity, "SDK real-trading setting"),
+            (True, base_settings | {"sdk_real_trading_enabled": True}, base_identity, "SDK real-trading setting"),
+            (False, {}, base_identity, "SDK real-trading setting"),
+            (False, {"sdk_real_trading_enabled": None}, base_identity, "SDK real-trading setting"),
+            (False, {"sdk_real_trading_enabled": 0}, base_identity, "SDK real-trading setting"),
+            (False, {"sdk_real_trading_enabled": "false"}, base_identity, "SDK real-trading setting"),
             (False, base_settings, base_identity | {"real_trading_enabled": 1}, "agent real-trading flag"),
             (False, base_settings, base_identity | {"agent_id": "other"}, "identity does not match"),
         ):
@@ -79,7 +92,7 @@ class TestProviderSimTransport(unittest.TestCase):
                         "httpx.AsyncHTTPTransport", return_value=httpx.MockTransport(receive)
                     ):
                         provider = ProviderSimPost()
-                        if sdk is False and paused is False and type(eligible) is bool:
+                        if sdk is False and type(eligible) is bool:
                             provider.send(order(), "fixture-bearer", pin="agent-a")
                             self.assertEqual(len(requests), 1)
                             self.assertEqual(json.loads(requests[0].content)["venue"], "sim")
@@ -89,20 +102,55 @@ class TestProviderSimTransport(unittest.TestCase):
                                 provider.send(order(), "fixture-bearer", pin="agent-a")
                             self.assertFalse(requests)
                         get_paths = [call.args[0].url.path for call in self.settings.call_args_list]
-                        self.assertEqual(get_paths, list(self.documents) if paused is False else
-                                         ["/api/sdk/user/settings"])
+                        # Identity is never read unless the LIVE flag is exactly False.
+                        self.assertEqual(get_paths, list(self.documents) if sdk is False else
+                                         ["/api/sdk/user/settings", "/api/sdk/settings"])
 
-    def test_preflight_dispatches_only_one_get_when_paused(self):
+    def test_preflight_live_flag_in_account_settings_stops_after_one_get(self):
+        # Replaces the former "paused -> one GET" test: the pause no longer gates
+        # SIM, but a real-money flag echoed by account settings is a conflict.
         seen = []
-        def paused(req):
+        def live(req):
             seen.append(req)
-            return httpx.Response(200, stream=httpx.ByteStream(b'{"trading_paused":true}'),
+            return httpx.Response(200, stream=httpx.ByteStream(
+                b'{"trading_paused":true,"sdk_real_trading_enabled":true}'),
                                   headers={"Content-Type": "application/json"})
-        with patch("httpx.HTTPTransport", return_value=httpx.MockTransport(paused)), \
-             self.assertRaisesRegex(ProviderError, "reports a trading pause"):
+        with patch("httpx.HTTPTransport", return_value=httpx.MockTransport(live)), \
+             self.assertRaisesRegex(ProviderError, "SDK real-trading setting"):
             _read_sim_write_settings("agent-a", "fixture-bearer")
         self.assertEqual([(r.method, str(r.url)) for r in seen],
                          [("GET", "https://api.simmer.markets/api/sdk/user/settings")])
+
+    def test_paused_account_reads_all_three_documents_and_returns(self):
+        documents = {
+            "/api/sdk/user/settings": {"trading_paused": True},
+            "/api/sdk/settings": {"sdk_real_trading_enabled": False, "trading_paused": True},
+            "/api/sdk/agents/me": {"agent_id": "agent-a", "real_trading_enabled": True},
+        }
+        seen = []
+
+        def respond(req):
+            seen.append(req.url.path)
+            return httpx.Response(200, stream=httpx.ByteStream(json.dumps(documents[req.url.path]).encode()),
+                                  headers={"Content-Type": "application/json"})
+
+        with patch("httpx.HTTPTransport", return_value=httpx.MockTransport(respond)):
+            settings, identity = _read_sim_write_settings("agent-a", "fixture-bearer")
+        self.assertEqual(seen, list(documents))
+        self.assertIs(settings["sdk_real_trading_enabled"], False)
+
+    def test_unexpected_failure_during_preflight_is_a_denial(self):
+        for failure in (RuntimeError("offline"), OSError("reset"), httpx.ConnectError("down"),
+                        httpx.ReadTimeout("slow")):
+            def boom(req, failure=failure):
+                raise failure
+            with self.subTest(failure=type(failure).__name__), \
+                 patch("httpx.HTTPTransport", return_value=httpx.MockTransport(boom)), \
+                 patch("httpx.AsyncHTTPTransport") as post, self.assertRaises(ProviderError) as err:
+                ProviderSimPost().send(order(), "fixture-bearer", pin="agent-a")
+            post.assert_not_called()
+            self.assertEqual((err.exception.code, err.exception.phase),
+                             ("BLOCKED_AUTHORIZATION", "local_preflight"))
 
     def test_unpaused_account_is_authoritative_when_agent_omits_pause(self):
         seen = []
@@ -123,10 +171,14 @@ class TestProviderSimTransport(unittest.TestCase):
         self.assertEqual(identity, {"agent_id": "agent-a"})
         self.assertEqual(seen, [("GET", path) for path in documents])
 
-    def test_missing_ambiguous_or_conflicting_pause_stops_without_identity_or_post(self):
-        for account, agent, expected in (({}, None, 1),
-                                         ({"trading_paused": 0}, None, 1),
-                                         ({"trading_paused": False}, {"trading_paused": True}, 2)):
+    def test_missing_ambiguous_or_conflicting_live_flag_stops_without_identity_or_post(self):
+        for account, agent, expected in (({}, {}, 2),
+                                         ({"trading_paused": True}, {"sdk_real_trading_enabled": None}, 2),
+                                         ({}, {"sdk_real_trading_enabled": True}, 2),
+                                         ({}, {"sdk_real_trading_enabled": "false"}, 2),
+                                         ({"sdk_real_trading_enabled": True}, {"sdk_real_trading_enabled": False}, 1),
+                                         ({"sdk_real_trading_enabled": None}, {"sdk_real_trading_enabled": False}, 1),
+                                         ([], None, 1)):
             with self.subTest(account=account, agent=agent):
                 seen = []
 

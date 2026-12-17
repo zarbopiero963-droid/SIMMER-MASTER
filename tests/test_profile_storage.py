@@ -108,10 +108,17 @@ class ProfileStorageTest(unittest.TestCase):
 
     def test_stdio_namespaced_provider_authority_cannot_reset_legacy_idempotency(self):
         _, evidence, _ = self.prepare_state("fixture-a")
-        run = subprocess.run([sys.executable,*self.stdio_args("fixture-a",evidence),
-                              "--sim-provider-strategy-grant","grant_" + "1"*32],
-                             env={"PYTHONPATH":os.environ["PYTHONPATH"]},
-                             capture_output=True, text=True, timeout=10)
+        # PR-A: strategy grants need an initialized local kill switch, checked
+        # first; with it in place the namespaced-journal refusal still applies.
+        from simmer_master.execution.sim_kill_switch import AutomationKillSwitch
+        with tempfile.TemporaryDirectory() as switch_dir:
+            switch = Path(switch_dir) / "sim-automation.json"
+            AutomationKillSwitch(switch).set(False)
+            run = subprocess.run([sys.executable,*self.stdio_args("fixture-a",evidence),
+                                  "--sim-provider-strategy-grant","grant_" + "1"*32,
+                                  "--sim-automation-kill-switch-file",str(switch)],
+                                 env={"PYTHONPATH":os.environ["PYTHONPATH"]},
+                                 capture_output=True, text=True, timeout=10)
         self.assertEqual(run.returncode, 2, run.stderr)
         self.assertIn("qualified journal cutover", run.stderr)
         self.assertEqual(list(evidence.iterdir()), [])
