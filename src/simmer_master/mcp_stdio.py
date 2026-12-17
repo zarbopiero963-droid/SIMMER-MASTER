@@ -1115,6 +1115,10 @@ def main():
         parser.error("Namespaced provider writes require a qualified journal cutover")
     if args.sim_provider_accounting and not provider_write:
         parser.error("--sim-provider-accounting requires explicit SIM write authority")
+    if strategy_grant_id is not None and args.sim_automation_kill_switch_file is None:
+        # Strategy automation must always have a local, owner-controlled stop.
+        # An absent state file means RUNNING; the path itself is mandatory.
+        parser.error("Strategy SIM orders require --sim-automation-kill-switch-file")
     if provider_write:
         pin = provider_intent[0] if provider_intent is not None else args.journal_scope
         if (pin is None or not portfolio_enabled or args.journal_dir is None

@@ -13,7 +13,7 @@ Fonte della semantica: risposta di Simmer Support del 15/12/2026, registrata nel
 | Origine | Effetto su `main` 5dcfd508 | Correzione PR-A |
 | --- | --- | --- |
 | #93 (`sim_order.py`, merge su develop senza review con CI rossa) | Rimosso il controllo `sdk_real_trading_enabled is not False`: il preflight non rifiutava più un account con il denaro reale attivo | Ripristinato come blocco obbligatorio, fail-closed (§2) |
-| #93 | Rimossi anche i controlli sulla pausa, senza test aggiornati (59 FAIL e 15 ERROR offline su `main`) | La pausa resta deliberatamente non bloccante per SIM, come confermato da Support; i test sono riscritti per dichiarare il nuovo comportamento |
+| #93 | Rimossi anche i controlli sulla pausa, senza test aggiornati (su `main` molti test falliscono offline: vedi §7 per i conteggi misurati e l'ambiente) | La pausa resta deliberatamente non bloccante per SIM, come confermato da Support; i test sono riscritti per dichiarare il nuovo comportamento |
 | #94 (`account-pause.mjs`) | Helper con resume e setter pubblico; 2 test Node falliti | Ripristinata la versione pre-#94: solo pausa, anteprima, nessun resume |
 | #95 (develop→main) | Merge con `ci/residual-r19-hard` rosso (`ModuleNotFoundError: hard`) | Nuovo workflow `sim-live-hard-block.yml`: suite completa con `-t tests` (pacchetti `hard`, `fast` importabili) |
 | Assenza di CI su `main` | Nessun workflow su push/PR verso `main` | Il workflow gira su `push: main` e `pull_request: main` |
@@ -40,6 +40,7 @@ Gli altri vincoli restano invariati:
 - Assente significa automazioni attive. Non è permanente: si rilascia con `--resume`. Viene riletto a ogni ordine.
 - Un file non valido (symlink, permessi group/world, JSON non valido, campi errati, oltre 256 byte) vale come `HALTED_INVALID`, cioè fail-closed sulle automazioni.
 - Configurazione: argomento di avvio `--sim-automation-kill-switch-file PATH` di `mcp_stdio`. È un file locale fidato, mai un argomento MCP.
+- **Obbligatorio con le strategie (cambio di comportamento dichiarato):** `--sim-provider-strategy-grant` senza `--sim-automation-kill-switch-file` viene rifiutato all'avvio (exit 2, `Strategy SIM orders require --sim-automation-kill-switch-file`), prima di preflight, server, journal o rete. Il percorso è obbligatorio; il file può non esistere ancora: in quel caso lo stato è `RUNNING` finché l'owner non esegue `--halt`.
 
 ```
 python -m simmer_master.execution.sim_kill_switch PATH --status
@@ -48,6 +49,14 @@ python -m simmer_master.execution.sim_kill_switch PATH --resume
 ```
 
 La pausa account del provider (`account-pause.mjs`, solo anteprima) **non** sostituisce questo switch: secondo Support non ferma SIM.
+
+### 3.1 Limiti: monitor SL/TP del provider
+
+Il kill switch è **locale**: agisce solo sugli ordini che questo repository invia tramite `SimOrders`. Non ha effetto su ciò che gira lato provider.
+- I monitor stop-loss/take-profit già attivi sulle posizioni SIM sono eseguiti **dal provider**. Secondo Support continuano a funzionare anche con l'account in pausa; il kill switch locale (`--halt`) **non** li ferma né li modifica.
+- Il monitor manuale `POST /api/sdk/positions/{market_id}/monitor` non imposta monitor sulle posizioni SIM. PR-A non lo usa e non espone tool per crearli, modificarli o cancellarli.
+- La gestione dei monitor esistenti (elenco, disattivazione) è **fuori scope** di PR-A. Un'eventuale chiusura indotta da un monitor del provider è un evento esterno: le letture `positions`/`trades` la riflettono, ma non passa dal journal locale come ordine di strategia.
+- Per fermare tutto ciò che è automatico serve quindi sia `--halt` (automazioni locali) sia un intervento dell'owner sui monitor nel provider, che PR-A non può eseguire né verificare (`NOT_VERIFIABLE` offline).
 
 ## 4. Matrice percorsi
 
@@ -76,3 +85,21 @@ Nessun esito HARD REAL o MCP viene promosso: PR-A è verificata **solo offline**
 - MCP nativo su Agent37.
 
 Le righe G02/G03 del [registro gateway](SIM_NATIVE_GATEWAY_REGISTER.md) e G02.1 del [registro granulare](SIM_NATIVE_RESPONSIBILITY_REGISTER.md) sono aggiornate con la decisione documentale, non con un pass operativo.
+
+## 7. Conteggi dei test (misurati, offline)
+
+Comando: `python -m unittest discover -s tests -p '*test*.py' -t tests`, con `PYTHONPATH=src:tests`, ambiente pulito (`env -i`), nessuna credenziale.
+
+| Codice | Ambiente | Esito |
+| --- | --- | --- |
+| `main` 5dcfd508 | Python 3.13, guardia socket che consente solo loopback | 516 test: 59 FAIL, 6 ERROR, 34 skip |
+| `main` 5dcfd508 | Python 3.13, senza guardia socket (rete esterna non raggiungibile) | 516 test: 59 FAIL, 5 ERROR, 34 skip |
+| PR-A (questo branch) | Python 3.13, guardia loopback, Node non nel PATH | 540 test: OK, 34 skip |
+| PR-A (questo branch) | Python 3.13, guardia loopback, Node 22 nel PATH | 540 test: OK, 33 skip |
+| PR-A (questo branch) | CI GitHub (Node disponibile) | stessa suite: OK, 33 skip |
+
+La differenza di uno skip (34 contro 33) dipende solo dalla presenza di Node: `test_agent37_sim_chat` viene saltato quando `node` non è nel PATH. Gli altri 33 skip richiedono SDK pinnato, PostgreSQL, campagna R22 o JSON Schema runner, come dichiarato nei rispettivi decoratori. Le misure su `main` sopra sono state prese senza Node nel PATH.
+
+Il numero di ERROR su `main` dipende dall'ambiente (rete e tempi): nelle revisioni indipendenti sono stati osservati anche 60 FAIL / 5 ERROR e 60 FAIL / 14 ERROR. Il conteggio precedente "59 FAIL e 15 ERROR" non è riproducibile ed è stato sostituito da questa tabella. Il dato stabile è che su `main` la suite fallisce, mentre su PR-A passa per intero.
+
+Il passo "matrice" del workflow `sim-live-hard-block.yml` esegue 43 test: 20 (`test_pr_a_sim_live_matrix`) + 17 (`test_provider_sim_transport`) + 6 (`test_sim_operator_configuration`). I test aggiunti per il kill switch obbligatorio (`test_sim_provider_mcp_gate`) e per il cashout di strategia con switch HALTED (`pr07_portfolio_runtime_test`) girano nel passo della suite completa.

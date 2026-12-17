@@ -105,7 +105,8 @@ class ProviderMCPStartup(unittest.TestCase):
             )
             argv = ["sim", "--evidence-dir", str(evidence), "--build-sha", "1" * 40,
                     "--journal-dir", str(root), "--journal-scope", "fixture-owner",
-                    "--sim-provider-strategy-grant", grant_id, "--sim-provider-accounting"]
+                    "--sim-provider-strategy-grant", grant_id, "--sim-provider-accounting",
+                    "--sim-automation-kill-switch-file", str(root / "kill-switch.json")]
             env = {"SIMMER_MASTER_READ_AGENT_ID": "fixture-owner",
                    "SIMMER_MASTER_READ_API_KEY": "fixture-key",
                    "SIMMER_MASTER_ENABLE_PORTFOLIO": "1"}
@@ -120,6 +121,48 @@ class ProviderMCPStartup(unittest.TestCase):
             self.assertIsNone(orders.permit)
             self.assertIs(build.call_args.kwargs["sim_close"].orders, orders)
             preflight.assert_called_once_with("fixture-owner", "fixture-key")
+            # The switch path is bound; an absent state file means RUNNING.
+            self.assertEqual(orders.kill_switch.path, root / "kill-switch.json")
+            self.assertEqual(orders.kill_switch.state(), "RUNNING")
+
+    def test_strategy_grant_cli_requires_a_kill_switch_path(self):
+        # Behaviour change (PR-A): strategy automation without a local kill
+        # switch path is refused before any server, journal write or network.
+        import contextlib
+        import io
+        import os
+        import sys
+        from time import time
+        from simmer_master.mcp_stdio import main
+
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            evidence = root / "evidence"
+            evidence.mkdir(mode=0o700)
+            journal = Journal(root, "fixture-owner", create=True)
+            now = int(time())
+            grant_id = journal.issue_sim_strategy_grant(
+                agent="fixture-owner", strategy="strategy-a", market="market-a", side="no",
+                max_sell_shares="2.5", starts_at=now - 10, expires_at=now + 60,
+            )
+            argv = ["sim", "--evidence-dir", str(evidence), "--build-sha", "1" * 40,
+                    "--journal-dir", str(root), "--journal-scope", "fixture-owner",
+                    "--sim-provider-strategy-grant", grant_id, "--sim-provider-accounting"]
+            env = {"SIMMER_MASTER_READ_AGENT_ID": "fixture-owner",
+                   "SIMMER_MASTER_READ_API_KEY": "fixture-key",
+                   "SIMMER_MASTER_ENABLE_PORTFOLIO": "1"}
+            stderr = io.StringIO()
+            with patch.object(sys, "argv", argv), patch.dict(os.environ, env, clear=True), \
+                 patch("simmer_master.execution.sim_order._verify_provider_sim_scope") as preflight, \
+                 patch("simmer_master.mcp_stdio.build_server") as build, \
+                 patch("httpx.HTTPTransport", side_effect=AssertionError("unexpected network")), \
+                 patch("httpx.AsyncHTTPTransport", side_effect=AssertionError("unexpected network")), \
+                 contextlib.redirect_stderr(stderr), self.assertRaises(SystemExit) as exit_:
+                main()
+            self.assertEqual(exit_.exception.code, 2)
+            self.assertIn("require --sim-automation-kill-switch-file", stderr.getvalue())
+            preflight.assert_not_called()
+            build.assert_not_called()
 
 
 class ProviderAcknowledgementStorage(unittest.TestCase):
