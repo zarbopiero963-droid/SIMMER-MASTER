@@ -66,12 +66,15 @@ class FixtureLifecycle(unittest.TestCase):
             self.position += shares if is_buy else -shares
             self.balance += -gross-fee if is_buy else gross-fee
             self.snapshot[trade_id] = (before_cash, before_position, self.balance, self.position, gross, fee)
-            row = dict(TRADE, trade_id=trade_id, action=order["action"],
+            # History row in the authentic shape (`id`); the POST receipt
+            # carries the same trade as `trade_id` (issue #102, 102-A).
+            row = dict(TRADE, id=trade_id, action=order["action"],
                        shares=float(shares), cost=float(gross))
             self.trade_rows.append(row)
             self.publish_fixture()
+            receipt = {k: v for k, v in row.items() if k != "id"}
             return httpx.Response(200, json=dict(
-                row, success=True, dry_run=False, fill_status="filled", new_price=0.6,
+                receipt, trade_id=trade_id, success=True, dry_run=False, fill_status="filled", new_price=0.6,
                 **{("shares_bought" if is_buy else "shares_sold"): float(shares)},
             ))
 

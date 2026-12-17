@@ -229,8 +229,11 @@ export async function run(op,args={},fetcher=globalThis.fetch,key) {
  const list=d.trades, ids=new Set();
  if(!Array.isArray(list)||list.length>Number(p.get('limit')))reject('Invalid history page');
  const rows=list.map(x=>{
-  const id=x?.trade_id??x?.id;
+  // History rows carry the trade identifier as `id` (authentic READ_ONLY shape, issue #102);
+  // a `trade_id` naming a different trade makes the row ambiguous, never resolved by preference.
+  const id=x?.id;
   if(!x||x.venue!=='sim'||x.agent_id!==identity.agent_id||typeof id!=='string'||!uuid.test(id)||ids.has(id)||
+     (Object.hasOwn(x,'trade_id')&&x.trade_id!==id)||
      (args.market_id&&x.market_id!==args.market_id))reject('History response outside requested scope');
   ids.add(id);
   return {trade_id:id,market_id:uuid.test(x.market_id)?x.market_id:undefined,side:str(x.side,8),action:str(x.action,8),

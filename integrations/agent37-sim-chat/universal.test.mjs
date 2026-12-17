@@ -533,7 +533,7 @@ test('SIM receipt lookup searches one bounded authenticated history page and req
   assert.equal(url.pathname,'/api/sdk/trades');assert.equal(url.searchParams.get('include_failed'),'true');
   assert.equal(url.searchParams.get('agent_id'),agent);assert.equal(url.searchParams.get('market_id'),market_id);
   assert.equal(url.searchParams.get('venue'),'sim');assert.equal(url.searchParams.has('trade_id'),false);
-  return new Response(filled?'{"total":2,"trades":[{"trade_id":"'+trade_id+'","agent_id":"'+agent+'","market_id":"'+market_id+'","venue":"sim","action":"sell","fill_status":"partial","shares":0.001234567890123456789,"proceeds":0.0007,"price":"0.501","fee":0}]}':'{"total":0,"trades":[]}');
+  return new Response(filled?'{"total":2,"trades":[{"id":"'+trade_id+'","agent_id":"'+agent+'","market_id":"'+market_id+'","venue":"sim","action":"sell","fill_status":"partial","shares":0.001234567890123456789,"proceeds":0.0007,"price":"0.501","fee":0}]}':'{"total":0,"trades":[]}');
  };
  const r=await run('history_evidence',{market_id,trade_id,limit:1},fake(true),'fixture');
  assert.equal(r.state,'OBSERVED_IN_HISTORY');assert.equal(r.row.shares,'0.001234567890123456789');
@@ -542,8 +542,20 @@ test('SIM receipt lookup searches one bounded authenticated history page and req
  const absent=await run('history_evidence',{market_id,trade_id},fake(false),'fixture');
  assert.equal(absent.state,'NOT_OBSERVED_IN_PAGE');assert.equal(absent.row,null);assert.equal(absent.execution_certified,false);
  const failed=await run('history_evidence',{market_id,trade_id},async(url,o)=>url.pathname==='/api/sdk/agents/me'?
-  Response.json({agent_id:agent}):Response.json({trades:[{trade_id,market_id,agent_id:agent,venue:'sim',fill_status:'failed',failure_category:'fixture_denial'}]}),'fixture');
+  Response.json({agent_id:agent}):Response.json({trades:[{id:trade_id,market_id,agent_id:agent,venue:'sim',fill_status:'failed',failure_category:'fixture_denial'}]}),'fixture');
  assert.equal(failed.row.fill_status,'failed');assert.equal(failed.row.failure_category,'fixture_denial');assert.equal(failed.row.shares,null);
+ const other='44444444-4444-4444-4444-444444444444';
+ for(const row of [{trade_id},{id:trade_id,trade_id:other},{id:trade_id,trade_id:null}]){
+  await assert.rejects(run('history_evidence',{market_id,trade_id},async(url)=>url.pathname==='/api/sdk/agents/me'?
+   Response.json({agent_id:agent}):Response.json({total:1,trades:[{...row,market_id,agent_id:agent,venue:'sim'}]}),'fixture'),
+   /outside requested scope/,JSON.stringify(row));
+ }
+ const same=await run('history_evidence',{market_id,trade_id},async(url)=>url.pathname==='/api/sdk/agents/me'?
+  Response.json({agent_id:agent}):Response.json({total:1,trades:[{id:trade_id,trade_id,market_id,agent_id:agent,venue:'sim'}]}),'fixture');
+ assert.equal(same.state,'OBSERVED_IN_HISTORY');
+ await assert.rejects(run('history_evidence',{market_id,trade_id},async(url)=>url.pathname==='/api/sdk/agents/me'?
+  Response.json({agent_id:agent}):Response.json({total:2,trades:[{id:trade_id,market_id,agent_id:agent,venue:'sim'},{id:trade_id,market_id,agent_id:agent,venue:'sim'}]}),'fixture'),
+  /outside requested scope/);
 });
 
 test('invocable-only discovery excludes undispatched keys and names local watchlist effects',async()=>{
