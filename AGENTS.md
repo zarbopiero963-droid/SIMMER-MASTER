@@ -57,7 +57,7 @@ Regole sul template e sugli altri file non vincolanti:
 **Compatibilità con i client** (documentazione ufficiale consultata il 17/12/2026):
 - il formato AGENTS.md e GitHub Copilot cercano il file `AGENTS.md` più vicino;
 - Codex cerca `AGENTS.override.md` e `AGENTS.md` lungo la directory di lavoro;
-- Claude Code legge `AGENTS.md` (o `CLAUDE.md`) nelle directory toccate.
+- Claude Code legge `CLAUDE.md`; legge `AGENTS.md` (nella directory di lavoro, nelle superiori e, su richiesta, nelle sottocartelle toccate) solo se non esiste un `CLAUDE.md`, salvo diversa impostazione dell'utente.
 
 Nessuno di questi client riconosce il nuovo nome del template come istruzione.
 
@@ -520,4 +520,17 @@ Ogni revisione indipendente di una PR che tocca file di istruzioni o documenti d
 - i requisiti di sicurezza (§10) e di certificazione (§9) non siano stati indeboliti;
 - il censimento del §0.1 resti corretto.
 
-Un controllo automatico in CI di queste condizioni è un'attività operativa distinta: si pianifica separatamente in #88 e non si introduce in una PR documentale.
+### 21.1 Controlli automatici e verifiche riservate alla revisione
+
+Con FU-AGENTS-03 (#88) una parte di queste condizioni è verificata in CI dal job `full-offline-suite`, che esegue tutti i test di `tests/`. La tabella distingue ciò che la CI verifica davvero da ciò che resta alla revisione indipendente.
+
+| Condizione | Controllo deterministico in CI | Resta alla revisione indipendente |
+|---|---|---|
+| File di istruzioni subordinati | `tests/test_agent_instruction_files.py`: un solo file con nome d'istruzione, la root `AGENTS.md`, comprese le directory annidate (`.cursor/rules/`, `.github/instructions/`, `.claude/`) | Configurazioni personali dei client e file con nomi non noti |
+| Modifica di AGENTS.md | `tests/test_governance_drift.py`: l'impronta sha256 di AGENTS.md deve coincidere con quella registrata in `tests/governance_rules.json` | Se la modifica sia autorizzata dall'utente: la CI non può verificarlo |
+| Rimozione delle regole fondamentali | Presenza di tutte le sezioni §0–§21 e delle frasi chiave registrate, ciascuna nella propria sezione | Indebolimenti semantici con le frasi chiave ancora presenti |
+| Criteri di certificazione | Gli stati e le modalità della suite `tests/provider_certification` devono essere tra quelli del §9; quattro stati degli ordini presenti (§11) | Adeguatezza delle evidenze |
+| Coerenza documentale | I conteggi del §9 (88 REST, 137 MCP, 24 gate) devono coincidere con i file di evidenza; il 505 deve comparire nel report di riconciliazione; i link relativi devono esistere | Coerenza con MASTER CONTROL #88, che è una issue GitHub non leggibile dalla CI offline |
+| Contratti pubblici | Controlli già esistenti (`audit/verify_documentation.py`, census, suite di contratto) | Compatibilità e piano di migrazione delle modifiche intenzionali |
+
+**Cosa la CI non garantisce.** Una CI verde su questi controlli non dimostra che una modifica sia autorizzata, né che una regola non sia stata indebolita nel significato. Il registro delle frasi chiave e l'impronta si aggiornano nella stessa PR che modifica AGENTS.md, rendendo esplicita e revisionabile ogni variazione. L'aggiornamento è ammesso solo nei casi del §20.

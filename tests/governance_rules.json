@@ -1,0 +1,166 @@
+{
+  "_doc": "Registro delle regole permanenti di AGENTS.md verificate da tests/test_governance_drift.py (FU-AGENTS-03, #88). Si aggiorna solo nella stessa PR che modifica AGENTS.md, nei casi del par. 20.",
+  "agents_md_sha256": "684ed0c0960172546c874ab4da645e64fedb0c4a259a0a600547e192e46161f7",
+  "sections": [
+    {
+      "number": 0,
+      "title": "Ambito, precedenza e fonti di governo"
+    },
+    {
+      "number": 1,
+      "title": "Identità e scopo del progetto"
+    },
+    {
+      "number": 2,
+      "title": "Integrità dei contratti API"
+    },
+    {
+      "number": 3,
+      "title": "Gerarchia delle fonti"
+    },
+    {
+      "number": 4,
+      "title": "Governance GitHub"
+    },
+    {
+      "number": 5,
+      "title": "Autonomia degli agenti"
+    },
+    {
+      "number": 6,
+      "title": "Rispetto del perimetro delle PR"
+    },
+    {
+      "number": 7,
+      "title": "Revisione indipendente obbligatoria"
+    },
+    {
+      "number": 8,
+      "title": "Integrità dei test"
+    },
+    {
+      "number": 9,
+      "title": "Certificazione ed evidenze"
+    },
+    {
+      "number": 10,
+      "title": "Sicurezza e autorizzazioni"
+    },
+    {
+      "number": 11,
+      "title": "Ciclo di vita degli ordini"
+    },
+    {
+      "number": 12,
+      "title": "Architettura e qualità del codice"
+    },
+    {
+      "number": 13,
+      "title": "MCP universale"
+    },
+    {
+      "number": 14,
+      "title": "Real-time e operatività H24"
+    },
+    {
+      "number": 15,
+      "title": "Motore universale delle strategie"
+    },
+    {
+      "number": 16,
+      "title": "Portabilità e infrastruttura"
+    },
+    {
+      "number": 17,
+      "title": "Documentazione e MASTER CONTROL"
+    },
+    {
+      "number": 18,
+      "title": "Criteri obbligatori di merge"
+    },
+    {
+      "number": 19,
+      "title": "Gestione delle informazioni e comunicazioni"
+    },
+    {
+      "number": 20,
+      "title": "Protezione di AGENTS.md"
+    },
+    {
+      "number": 21,
+      "title": "Verifiche contro la deriva delle istruzioni"
+    }
+  ],
+  "key_phrases": {
+    "1": [
+      "Simmer;",
+      "Polymarket;",
+      "Kalshi;",
+      "MCP universale;",
+      "collector persistente H24;",
+      "FUTODDS è un progetto separato"
+    ],
+    "2": [
+      "inventare endpoint, parametri, campi, valori, risposte o capacità non documentate;",
+      "confondere SIM, PAPER, DEMO, BACKTEST e LIVE.",
+      "Un dato mancante resta mancante"
+    ],
+    "4": [
+      "`main` è l'unico riferimento autorevole del progetto.",
+      "Una sola PR in lavorazione alla volta.",
+      "Nessun push diretto su `main`.",
+      "Nessun merge senza CI verde."
+    ],
+    "6": [
+      "**BLOCKER IN SCOPE**",
+      "**BLOCKER EXTERNAL**",
+      "**FOLLOW-UP**",
+      "**NON BLOCKING**",
+      "Non riclassificare artificialmente un blocker per consentire il merge."
+    ],
+    "7": [
+      "**nuova sessione**",
+      "**commit finale esatto**",
+      "L'agente implementatore non può autocertificare la propria PR."
+    ],
+    "8": [
+      "eliminare test per ottenere una CI verde;",
+      "indebolire asserzioni per nascondere difetti;",
+      "modificare retroattivamente i criteri di accettazione;"
+    ],
+    "9": [
+      "- PASS;",
+      "- FAIL;",
+      "- BLOCKED;",
+      "- NOT_VERIFIABLE;",
+      "- NOT_RUN;",
+      "- NOT_APPLICABLE, solo con una motivazione verificabile.",
+      "Non promuovere prove parziali o locali a HARD REAL."
+    ],
+    "10": [
+      "**LIVE OFF**;",
+      "**piano Free**;",
+      "**budget reale 0 €**.",
+      "Questi vincoli si modificano solo con una decisione esplicita dell'utente.",
+      "Il kill switch è fail-closed.",
+      "Nessun ordine LIVE viene inoltrato."
+    ],
+    "11": [
+      "**RIFIUTATO**",
+      "**INVIATO**",
+      "**ESITO INCERTO**",
+      "**CONFERMATO**",
+      "Un rifiuto locale dopo l'invio non dimostra che l'ordine non sia stato eseguito.",
+      "Non ripetere automaticamente ordini con esito incerto"
+    ],
+    "18": [
+      "la CI è verde sul commit finale;",
+      "la revisione indipendente è positiva sul commit finale;",
+      "Una CI verde non equivale a una certificazione autentica del provider."
+    ],
+    "20": [
+      "Nessun agente può autonomamente:",
+      "Ogni modifica richiede un'autorizzazione esplicita dell'utente e una PR dedicata con revisione indipendente."
+    ]
+  }
+}
