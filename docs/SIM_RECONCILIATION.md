@@ -22,6 +22,7 @@ Sulla corsia provider (`ProviderSimPost`) i riferimenti si gestiscono così:
 - **Risposta accettata:** `SimOrders` lega la ricevuta al tentativo nel journal (`bind_sim_acknowledgement`) prima di restituirla. Una ricevuta già legata a un altro tentativo produce `AMBIGUOUS_COMMIT`.
 - **Risposta non accettata** (HTTP 200 con `trade_id` valido ma campi incompatibili): il riferimento viene conservato come `UNCERTAIN` (`record_sim_uncertain_receipt`). È solo una chiave di ricerca, mai una ricevuta né un permesso di reinvio.
 - **Riferimento non esclusivo:** un digest presente per due tentativi, in qualunque tabella o nell'elenco dei conflitti, è `CONFLICTED` per tutti e due.
+  - Due risposte non accettate con lo stesso `trade_id`, o un tentativo che riceve un secondo `trade_id` diverso, registrano il conflitto in modo durevole (`sim_receipt_conflicts`); il tentativo che lo rileva conserva un marcatore di conflitto. Il conflitto non si annulla con una nuova segnalazione identica e sopravvive al riavvio.
 - **Nessun riferimento** (timeout, errore HTTP, risposta senza `trade_id`): l'ordine resta ESITO INCERTO con `NO_UNIQUE_PROVIDER_REFERENCE`. È un **limite del contratto del provider**: lo storico non espone la chiave di idempotenza, quindi senza `trade_id` non esiste un'associazione univoca. Una riga simile per mercato, importo o orario non è mai una prova.
 
 La corsia fixture (`SimPost`) è invariata: conferma solo con l'attestazione offline.
@@ -29,7 +30,7 @@ La corsia fixture (`SimPost`) è invariata: conferma solo con l'attestazione off
 ## Condizioni per CONFERMATO
 Servono tutte:
 1. un riferimento `ACKNOWLEDGED` o `UNCERTAIN`, esclusivo del tentativo;
-2. un'osservazione contabile privata presa **prima del claim** (`SimReconciler.before_claim`), legata al tentativo nel journal (`record_sim_accounting_before`);
+2. un'osservazione contabile privata presa **prima del claim** (`SimReconciler.before_claim`, o l'hook `before_claim` del server MCP quando la contabilità provider è abilitata), legata al tentativo nel journal (`record_sim_accounting_before`);
 3. uno storico **completo** del mercato, con tutte le pagine (`HISTORY_INCOMPLETE` altrimenti), che contenga **esattamente una** riga con quell'`id`. La riga deve avere mercato, lato e azione dell'intento, e `shares`, `cost` e `created_at` espliciti;
 4. una seconda osservazione contabile, presa alla riconciliazione. La riga deve stare tra le due osservazioni e lo storico completo della finestra, su tutti i mercati, non deve contenere altri trade dell'agente (`COMPETING_ACTIVITY`);
 5. la posizione prima dell'invio, ricavata dallo storico completo del mercato, deve coincidere con ogni posizione osservata. Almeno una delle due posizioni deve essere osservata direttamente; un lato non elencato non è mai trattato come zero;

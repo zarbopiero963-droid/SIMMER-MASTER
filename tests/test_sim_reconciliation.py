@@ -81,18 +81,19 @@ class World:
         return row
 
     def attempt(self, key, *, action="buy", quantity="10", side="yes", market=MARKET, reference="ack",
-                trade_id=None):
+                trade_id=None, before=True, kept=True):
         field = "amount" if action == "buy" else "shares"
         intent = Order.parse({"market_id": market, "side": side, "action": action, "venue": "sim",
                               "dry_run": False, "idempotency_key": key, field: quantity})
         sha = hashlib.sha256(intent.wire()).hexdigest()
         op = self.journal.prepare(intent.key, sha, venue="sim")
-        self.reconciler.before_claim(op, intent)
+        if before:
+            self.reconciler.before_claim(op, intent)
         self.assertTrue(self.journal.claim_sim_attempt(op, sha))
         if trade_id is not None and reference == "ack":
             self.assertTrue(self.journal.bind_sim_acknowledgement(op, sha, trade_ref(trade_id)))
         elif trade_id is not None and reference == "uncertain":
-            self.assertTrue(self.journal.record_sim_uncertain_receipt(op, sha, trade_ref(trade_id)))
+            self.assertEqual(self.journal.record_sim_uncertain_receipt(op, sha, trade_ref(trade_id)), kept)
         return op, intent
 
     def fill(self, tid, *, side="yes", action="buy", shares="20", cost="10", market=MARKET, fee="0"):
@@ -111,7 +112,7 @@ class SimReconciliationTests(unittest.TestCase):
         self.addCleanup(d.cleanup)
         self.root = Path(d.name)
         self.w = World(self.root)
-        self.w.assertTrue = self.assertTrue
+        self.w.assertTrue, self.w.assertEqual = self.assertTrue, self.assertEqual
 
     def status(self, op):
         return self.w.journal.operation_status(op)["status"]
@@ -267,13 +268,83 @@ class SimReconciliationTests(unittest.TestCase):
     def test_reference_shared_by_two_attempts_is_a_conflict_for_both(self):
         # A reference that is not exclusive makes both outcomes uncertain.
         op1, intent1 = self.w.attempt("reconcile-key-0011", trade_id="t-11")
-        op2, intent2 = self.w.attempt("reconcile-key-0012", reference="uncertain", trade_id="t-11")
+        op2, intent2 = self.w.attempt("reconcile-key-0012", reference="uncertain", trade_id="t-11",
+                                      kept=False)
         self.w.fill("t-11")
         for op, intent in ((op1, intent1), (op2, intent2)):
             result = self.w.reconciler.reconcile(op, intent)
             self.assertEqual((result.state, result.reference, result.reason),
                              ("ESITO_INCERTO", "CONFLICTED", "REFERENCE_CONFLICT"))
             self.assertEqual(self.status(op), "AMBIGUOUS")
+
+    # Criterion 4, 7 (review B2): two unaccepted responses naming the same
+    # trade conflict for both attempts, durably and after a restart.
+    def test_uncertain_reference_shared_by_two_attempts_is_a_persistent_conflict(self):
+        op1, intent1 = self.w.attempt("reconcile-key-0021", reference="uncertain", trade_id="t-21")
+        op2, intent2 = self.w.attempt("reconcile-key-0022", reference="uncertain", trade_id="t-21",
+                                      kept=False)
+        self.w.fill("t-21")
+        restarted = SimReconciler(journal=Journal(self.root, PIN), evidence=self.w.evidence,
+                                  portfolio=self.w.f.portfolio)
+        for reconciler in (self.w.reconciler, restarted):
+            for op, intent in ((op1, intent1), (op2, intent2)):
+                result = reconciler.reconcile(op, intent)
+                self.assertEqual((result.state, result.reference, result.reason),
+                                 ("ESITO_INCERTO", "CONFLICTED", "REFERENCE_CONFLICT"))
+                self.assertEqual(self.status(op), "AMBIGUOUS")
+        # A later identical report for the first attempt does not clear the conflict.
+        sha1 = hashlib.sha256(intent1.wire()).hexdigest()
+        self.assertFalse(self.w.journal.record_sim_uncertain_receipt(op1, sha1, trade_ref("t-21")))
+        self.assertEqual(self.w.journal.sim_reconciliation_inputs(op1, sha1)["reference"],
+                         ("CONFLICTED", None))
+
+    def test_uncertain_reference_that_changes_is_a_conflict(self):
+        op, intent = self.w.attempt("reconcile-key-0023", reference="uncertain", trade_id="t-23")
+        sha = hashlib.sha256(intent.wire()).hexdigest()
+        self.assertFalse(self.w.journal.record_sim_uncertain_receipt(op, sha, trade_ref("t-24")))
+        self.w.fill("t-23")
+        result = self.w.reconciler.reconcile(op, intent)
+        self.assertEqual((result.state, result.reason), ("ESITO_INCERTO", "REFERENCE_CONFLICT"))
+        # Neither digest can be claimed by another attempt afterwards.
+        other, other_intent = self.w.attempt("reconcile-key-0024", reference="uncertain",
+                                             trade_id="t-24", kept=False)
+        self.assertEqual(self.w.reconciler.reconcile(other, other_intent).reason, "REFERENCE_CONFLICT")
+
+    # Review F2: missing or foreign pre-claim accounting never confirms.
+    def test_missing_or_invalid_pre_claim_accounting_never_confirms(self):
+        op, intent = self.w.attempt("reconcile-key-0025", trade_id="t-25", before=False)
+        self.w.fill("t-25")
+        result = self.w.reconciler.reconcile(op, intent)
+        self.assertEqual((result.state, result.reason), ("INVIATO", "ACCOUNTING_BEFORE_MISSING"))
+        op, intent = self.w.attempt("reconcile-key-0026", trade_id="t-26")
+        self.w.fill("t-26")
+        record = self.root / "evidence" / f"sim-accounting-{op}-before-fixture.json"
+        record.write_bytes(record.read_bytes() + b" ")
+        result = self.w.reconciler.reconcile(op, intent)
+        self.assertEqual((result.state, result.reason), ("INVIATO", "ACCOUNTING_BEFORE_INVALID"))
+        self.assertEqual(self.status(op), "AMBIGUOUS")
+
+    def test_observation_from_another_lane_never_confirms(self):
+        import dataclasses
+        from simmer_master import settlement_sim
+        op, intent = self.w.attempt("reconcile-key-0027", trade_id="t-27")
+        self.w.fill("t-27")
+        real = settlement_sim.observe_sim_accounting
+
+        def other_lane(*args, **kwargs):
+            return dataclasses.replace(real(*args, **kwargs), fixture=False)
+        with patch.object(settlement_sim, "observe_sim_accounting", other_lane):
+            result = self.w.reconciler.reconcile(op, intent)
+        self.assertEqual((result.state, result.reason), ("INVIATO", "LANE_MISMATCH"))
+        real_decode = settlement_sim.decode_sim_accounting_receipt
+
+        def other_before(*args, **kwargs):
+            return dataclasses.replace(real_decode(*args, **kwargs), fixture=False)
+        with patch.object(settlement_sim, "decode_sim_accounting_receipt", other_before):
+            result = self.w.reconciler.reconcile(op, intent)
+        self.assertEqual((result.state, result.reason), ("INVIATO", "LANE_MISMATCH"))
+        self.assertEqual(self.status(op), "AMBIGUOUS")
+        self.assertEqual(self.w.reconciler.reconcile(op, intent).state, "CONFERMATO")
 
     # Criterion 12: a timeout of the provider read leaves the state unchanged.
     def test_provider_timeout_leaves_the_attempt_unresolved(self):

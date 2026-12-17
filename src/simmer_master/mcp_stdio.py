@@ -798,6 +798,10 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                                 _, before_ref = evidence.capture_sim_accounting(
                                     phase="before", operation=operation, intent=intent,
                                     journal=journal, portfolio=portfolio)
+                                # 102-B: bind the pre-claim observation durably, so a later
+                                # read-only reconciliation can use it after a restart.
+                                journal.record_sim_accounting_before(
+                                    operation, hashlib.sha256(intent.wire()).hexdigest(), before_ref)
                             attempted = operation, intent, before_ref
                         return adapter._call(arguments, before_claim=before_claim), attempted
                     data, attempted = await anyio.to_thread.run_sync(execute_sim)

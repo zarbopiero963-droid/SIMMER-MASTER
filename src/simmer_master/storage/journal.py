@@ -531,7 +531,7 @@ class Journal:
         conn.execute("""
             CREATE TABLE IF NOT EXISTS sim_uncertain_receipts (
                 operation TEXT PRIMARY KEY NOT NULL REFERENCES operations(id),
-                scope TEXT NOT NULL, receipt_digest TEXT NOT NULL,
+                scope TEXT NOT NULL, receipt_digest TEXT,
                 UNIQUE(scope, receipt_digest)
             )
         """)
@@ -563,15 +563,38 @@ class Journal:
             if len(events) != 2 or events[0][3] != intent_hash:
                 raise JournalDenied("SIM reference does not match an unresolved attempt")
             self._ensure_reconciliation_tables(conn)
-            row = conn.execute(
+            rows = conn.execute(
                 "SELECT operation, receipt_digest FROM sim_uncertain_receipts "
                 "WHERE scope=? AND (operation=? OR receipt_digest=?)",
                 (self.scope, operation, receipt_digest)).fetchall()
-            if not row:
+            if self._table(conn, "sim_acknowledgements"):
+                rows += [("ack:" + str(r[0]), r[1]) for r in conn.execute(
+                    "SELECT operation, receipt_digest FROM sim_acknowledgements "
+                    "WHERE scope=? AND receipt_digest=? AND operation<>?",
+                    (self.scope, receipt_digest, operation))]
+            rejected = self._sim_receipt_conflicted(conn, receipt_digest)
+            if not rows and not rejected:
                 conn.execute("INSERT INTO sim_uncertain_receipts VALUES(?,?,?)",
                              (operation, self.scope, receipt_digest))
                 return True
-            return row == [(operation, receipt_digest)]
+            if rows == [(operation, receipt_digest)] and not rejected:
+                return True
+            # Shared or changed reference: persist the conflict for every digest
+            # involved and leave this attempt with a conflicted (NULL) marker,
+            # so no attempt that names it can be confirmed from history.
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS sim_receipt_conflicts (
+                    scope TEXT NOT NULL, receipt_digest TEXT NOT NULL,
+                    PRIMARY KEY(scope, receipt_digest)
+                )
+            """)
+            for digest in {receipt_digest} | {r[1] for r in rows if r[1] is not None}:
+                conn.execute("INSERT INTO sim_receipt_conflicts VALUES(?,?) ON CONFLICT DO NOTHING",
+                             (self.scope, digest))
+            conn.execute("""INSERT INTO sim_uncertain_receipts VALUES(?,?,NULL)
+                            ON CONFLICT(operation) DO UPDATE SET receipt_digest=NULL""",
+                         (operation, self.scope))
+        return False
 
     def record_sim_accounting_before(self, operation, intent_hash, evidence_ref):
         """Bind the private pre-claim accounting observation to a prepared attempt."""
@@ -638,7 +661,8 @@ class Journal:
                 reference = ("ACKNOWLEDGED", ack[0]) if (
                     exclusive(ack[0]) and (unc is None or unc[0] == ack[0])) else ("CONFLICTED", None)
             elif unc is not None:
-                reference = ("UNCERTAIN", unc[0]) if exclusive(unc[0]) else ("CONFLICTED", None)
+                reference = ("UNCERTAIN", unc[0]) if (
+                    unc[0] is not None and exclusive(unc[0])) else ("CONFLICTED", None)
             else:
                 reference = (None, None)
         return {"checkpoint": tuple(events[-1][:2]), "evidence": events[-1][2],
