@@ -187,3 +187,42 @@ I 12 README qui sotto sono letti sul main fissato; i test descritti appartengono
 | `evidence/provider-coverage-20261209/SIM_MARKET_PROVENANCE_AND_BOOK_PILOT.md` | `sim_catalog_observations.py` e `sim_catalog_polymarket_book.py`: campione pilota pubblico e metadati di acquisizione non equivalgono a tool qualificato o timestamp nativo. | C111-INDEP/R103 |
 | `evidence/provider-coverage-20261209/SIM_MONETARY_UNITS_OFFLINE.md` | `sim_catalog_venue_money.py`: lordo, slippage, fee e netto sono distinti; fee ignota mantiene netto ignoto, non si tratta come zero. | C111-OWNSIM/MP-LEDGER |
 | `evidence/provider-coverage-20261209/SIM_NOTIONAL_AND_ONE_SHOT_COLLECTOR.md` | `sim_catalog_history_archive.py`: raccolta bounded con `not_due` alla seconda invocazione prova budget del campione, non scheduler H24; notional teorico non è un eseguito. | R103/C111-OWNSIM |
+
+## Tranche 29 · contratti interni e residui storici
+
+32 file già presenti su main. Sorgenti relative a `src/simmer_master/` salvo `audit/`. La corrispondenza dei README è statica e non riesegue i proof pack o i test citati.
+
+| Documento | Riscontro e limite | Collegamento E |
+|---|---|---|
+| `contracts/catalog/README.md` | Matrice PR04 di query/risposte prevista, non politica vigente: `rest_reads.py` e `sim_catalog_scope.py` portano solo proiezioni; context/holders distinti da pagine e leaderboard aggregata. | FU-98-B7-PROJECTION |
+| `contracts/mcp/CONTRACT_POLICY.md` | `mcp/registry.py` e `policy.py`: schema di input/output, hints e controllo effettivo distinti; governance V3.1 non converte un contratto bloccato in tool abilitato. | FU-98-A/FU-98-B7 |
+| `contracts/mcp/README.md` | Registry e C mantengono separati contratti candidati, control plane e tool. Output fittizio di progetto non è risposta upstream osservata. | FU-98-B7 |
+| `contracts/mcp/UPSTREAM_RESPONSE_REVIEW.md` | 57 risposte 200 senza schema sono lacune di specifica, non oggetti vuoti. B e `OPENAPI_FIELD_GAPS.md` separano prosa, proiezione, status e prova runtime. | FU-98-B7-PROJECTION |
+| `evidence/residual-r01/README.md` | `rest_reads.py` e policy: identità/flag non bastano; briefing e context possono avere effetti secondo fonte archiviata, quindi non abilitati perché GET. | MP-SIMMER-OPTIONAL/FU-98-A |
+| `evidence/residual-r02/README.md` | `adapters/sdk_read.py`: richieste scope/date/paginazione e pin dell'archivio non equivalgono a interoperabilità dell'intero SDK 0.27.3. | FU-98-B7-PROJECTION |
+| `evidence/residual-r03/README.md` | `markets/correct_score.py`, `sim_catalog_scope.py`: provenienza e matching esplicito, non quota pre-match eseguibile o correttezza dedotta dal tag del catalogo. | R103/FU-98-B7-PROJECTION |
+| `evidence/residual-r04/README.md` | `markets/import_review.py`: `ALREADY_PRESENT`/assenza osservata e bozza non autorizzano POST. Nessun dispatcher di import implicito. | FU-98-B7 |
+| `evidence/residual-r05/README.md` | `storage/journal.py`, `sim_reconciliation.py`: claim locale e lettura dopo restore, senza reinvio; non idempotenza server o trasferimento dell'account. | FU-102-JD/MP-LEDGER |
+| `evidence/residual-r06/README.md` | Journal e policy: isolamento degli intenti e budget locale non dimostrano fondi segregati o piano effettivo. Non convertire stato UNVERIFIED in entitlement. | MP-CORE/MP-LEDGER |
+| `evidence/residual-r07/README.md` | `execution/sim_order.py`: qualifica storica mock/fixture e lane oggi condizionata. No fallback LIVE e nessuna conferma economica da solo ack. | 102-C |
+| `evidence/residual-r08/README.md` | `execution/sim_lifecycle.py`: batch/replace/cancel fixture non attestano disponibilità upstream, atomicità o replay server. | FU-98-B1/FU-98-B3/FU-98-B4 |
+| `evidence/residual-r09/README.md` | `sim_reconciliation.py` e `settlement/receipts.py`: prova software e resoconto di cashout distinti da posizione chiusa, payout o settlement autenticato. | 102-C/C111-RESTORE |
+| `evidence/residual-r10/README.md` | `execution/dutching_optimal.py` e `execution/dutching_reprice.py`: ottimizzazione e riprezzatura locale non garantiscono esiti, fill o invio multi-leg. | FU-98-B2/R101 |
+| `evidence/residual-r11/README.md` | `risk/monitors.py`: valutazione locale e monitor server-side distinti. Una fixture di rischio non è una configurazione o un'uscita SIM autentica. | R101/FU-98-B5+B6 |
+| `evidence/residual-r12/README.md` | Replay/cursore non sono websocket provider né exactly-once. Il riscontro sul feed diretto è lane distinta in #103. | R103/R103-RECOVERY |
+| `evidence/residual-r13/README.md` | `replay/experiments.py`: pin del tape e piano fisso ripetibile, storico dichiarato non certifica provenienza o workflow upstream autoresearch. | R101/FU-98-B7 |
+| `evidence/residual-r14/README.md` | Moduli `wallet/` e `execution/combo_review.py`: evidenze aggregate/normalizzate, non quote eseguibili né proprietà o autorizzazione. | FU-98-B7 |
+| `evidence/residual-r15/README.md` | `settlement/receipts.py`: chiusura/void locale senza riuso automatico del capitale; nessun saldo provider confermato. | MP-LEDGER/C111-RESTORE |
+| `evidence/residual-r16/README.md` | `execution/combo_attribution.py` e `venues/contract_matrix.py`: attribuzione ed equivalenza tipizzata non attestano commissioni o atomicità del provider. | FU-98-B7/R104 |
+| `evidence/residual-r17/README.md` | `mcp/http.py` e registry: scope per grant nel profilo di test, non esposizione remota o rete del provider; niente concessioni tramite fixture. | HRM-05/U-98-INSTALL |
+| `evidence/residual-r18/README.md` | `ops/qualification.py`: restore/replay e regressione Windows documentati, non soak presso provider; riavvio di processo diverso da boot e H24. | R103-RECOVERY/U-98-HOST-RECOVERY |
+| `evidence/residual-r19/README.md` | `audit/r19_hard_suites.py`: 10 suite software distinte da 24 gate operativi; concorrenza mock e copertura statica non sostituiscono run provider. | HARD-FINAL |
+| `evidence/residual-r20/README.md` | Gate di identità candidato e profilo privato locale validano artefatto e confini; non sono sessione ChatGPT remota o qualifica cross-client. | HRM-05/HARD-FINAL |
+| `evidence/residual-r21/README.md` | `audit/r21_campaign.py`: prepara/storicizza i prerequisiti; non promuovere output locale da `sm_get_health` o wheel verificata a revisione indipendente. | HARD-FINAL |
+| `evidence/residual-r22/README.md` | Revisione riproducibile con pin SDK e stati storico/unsupported, non stato operativo corrente. Verifiche nuove legate al candidato via crosswalk HARD REAL. | HARD-FINAL/FU-98-B7 |
+| `evidence/residual-r23/README.md` | `storage/portable_journal.py`: portabilità locale in quarantena non consegna risorse attive tra host; preservare ambiguità e nessun reinvio. | MP-LEDGER/U-98-HOST-RECOVERY |
+| `evidence/residual-r24/README.md` | `mcp/http.py`: evidenza confine locale non prova connettori/tunnel, privacy runtime di terzi o mancato dispatch con provider vero. | HRM-05/U-98-INSTALL |
+| `evidence/residual-r30/README.md` | REST/SDK/MCP osservati restano corsie separate; 403 da solo non identifica ruolo/piano/scope. Non segnare equivalente un tragitto diverso. | FU-98-A/FU-98-B7-PROJECTION |
+| `evidence/residual-r32/PRIVATE_SIM_CONTRACT_REVIEW.md` | `rest_reads.py` e test contratto private SIM: `agents/me` distinto da gruppo JWT e la posizione scoped via API key non sostituisce ogni funzione wallet. | FU-98-B7-PROJECTION |
+| `evidence/residual-r32/SDK_PUBLIC_ROUTE_INVENTORY.md` | Le sette route lette non ereditano copertura dall'SDK 0.27.3; lo stub health nel server replay è locale e il version-check è una verifica separata. | FU-98-B7 |
+| `evidence/residual-r32/SDK_VERSION_FIXTURE.md` | Fixture version-check: forma e versione riprodotte offline senza attestazione di compatibilità lato server o inizializzazione client corrente. | FU-98-B7 |
