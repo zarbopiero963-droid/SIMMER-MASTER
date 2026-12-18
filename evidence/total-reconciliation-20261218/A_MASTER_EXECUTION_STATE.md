@@ -80,3 +80,7 @@ Tutte le 18 attività sono pianificate e tracciate in [E_MAPPING](E_MAPPING.md#m
 4. 102-C e prove Simmer esterne appena ricorrono disponibilità, evidenza e autorizzazioni specifiche; non bloccano i componenti indipendenti. Gate finale e demo del provider conservano perimetri distinti.
 
 Scenario conclusivo #113: VPS pulita, Simmer disattivato (poi indisponibile), mercato e book diretti, due strategie simulate sullo stesso esito, cashout parziale, riavvio e recupero dei saldi/ordini attribuiti. Nessun ordine esterno. Collaudo di 24 ore con soglie dichiarate prima della prova; nessun PASS anticipato.
+
+## DOC-FUNCTIONAL
+
+La PR #114 è autorizzata per i soli documenti. Base 8e0814a; stato e residui nel [dossier DOC-FUNCTIONAL](DOC_FUNCTIONAL.md). M01/M02 statici e verifiche runtime distinte; nessuna promozione di gate autentici.

@@ -73,3 +73,19 @@ Le 26 schede della [#2](https://github.com/zarbopiero963-droid/SIMMER-MASTER/iss
 | M18 | MP-CORE | A/C/D/E | Solo architettura e requisiti per venue; nessuna attivazione, trasferimento o fallback. |
 
 **Conteggio verificabile della proposta E:** 28 righe = 14 tecniche + 5 di certificazione + 6 esterne (1 condizionale) + 2 opzionali + 1 commerciale sospesa. Minimo **24 inclusa #112 / 23 dopo merge**, di cui 5 dipendenti da fattori esterni; +1 solo se FU-98-B2 rientra nel perimetro, a parte gli opzionali. Non è un totale definitivo: B7, HARD-FINAL e altre righe con granularità aperta possono richiedere più di una PR. Nessun merge o nuovo ordine di sviluppo implicito.
+
+
+## Ricalcolo proposto da DOC-FUNCTIONAL
+
+Il conteggio precedente è storico. 23 unità minime includevano DOC-FUNCTIONAL. Sottraendo questa PR dopo il suo eventuale merge e aggiungendo i tre split verificabili, il minimo proposto diventa **25 PR dopo DOC-FUNCTIONAL** (26 incl. ancora #114); la decisione resta del proprietario. Non contare FU-98-B2 se non qualificata, né rami di audit/CLAUDE.md/#89. Non contare le 26 schede come nuove PR. Carte di #2 nella [crosswalk](DOC_FUNCTIONAL_GITHUB_AND_CARDS.md).
+
+| Righe in precedenza ≥1 | Stima proposta e confine |
+|---|---|
+| FU-98-B7 | 2: registry e discovery; FU-98-B7-PROJECTION separata per filtri/proiezioni consentiti emersi dal registro B (F01/M02/M16). |
+| C111-INDEP / R104 | 1 ciascuna per adapter dati e normalizzazione della propria venue; nessun ordine aggiunto. R103 governa congiuntamente recovery e H24. |
+| R103 | 2: ingestione e contratti dati; R103-RECOVERY separata per checkpoint, epoca, gap, stale, continuità H24 (M09). |
+| C111-OWNSIM / R101 | 1 ciascuna come minimo: simulazione PAPER e strategie/replay. Nessuna certificazione SIM si compra o si trasferisce. |
+| U-98-INSTALL | 2: installazione/permessi; U-98-HOST-RECOVERY separata per migrazione, assenza split-brain e rollback (F02/M17). |
+| HARD-FINAL | 1 campagna minima riferita a candidato immutabile; non include funzionalità mancanti né è una ripetizione automatica delle 24 attestazioni. |
+
+Sono unità perimetralmente distinte e collegabili, non promesse di quello specifico numero di commit o PR definitive. L'audit commenti e la qualificazione campo per campo possono cambiare la stima.

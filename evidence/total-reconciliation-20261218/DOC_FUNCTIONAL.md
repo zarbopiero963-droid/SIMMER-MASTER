@@ -1,16 +1,31 @@
 # DOC-FUNCTIONAL — verifica funzionale
 
-Stato: **IN CORSO — non candidabile al merge**. Base fissata: `8e0814ad2b0eba6c7163de25e9c28dea3fe97648`. Segue #112 e il passaggio di consegne di #97/#88; perimetro #113 M01/M02. Nessuna modifica applicativa, di contratti ufficiali o di AGENTS.md. Nessuna modifica credenziali, nessuna scrittura SIM, DEMO o LIVE. FU-102-JD e MP-CORE restano non avviate.
+**Checkpoint 1, non candidato al merge.** Base `8e0814ad2b0eba6c7163de25e9c28dea3fe97648`; continuità con #112, #88, #97 e #113 M01/M02. Nessuna modifica applicativa, di contratti ufficiali, credenziali o AGENTS.md. Nessuna scrittura SIM, DEMO o LIVE. FU-102-JD e MP-CORE restano non avviate.
 
-## Tranche di lavoro
+## Evidenze e limiti
 
-| Filone | Baseline #112 | Evidenze attese prima del merge |
+| Filone | Evidenza | Stato verificabile |
 |---|---|---|
-| Fonti Simmer | 92 censite; 0 recensioni funzionali integrali | Scheda fonte con sezioni, comportamento, limiti, esempi e punti non verificabili |
-| Parità OpenAPI | 88 contratti indicizzati; 0 parità runtime campo per campo | Traccia statica per operazione e verifica offline/autentica separata ove fattibile |
-| MCP | 97 Python, 30 Node CLI, 1 HTTP fixture, 3 PAPER | Traccia per strumento, prove non mutative e limiti |
-| GitHub | censimento storico, analisi in parte | esiti semantici, discussioni e fonti ancorate; recupero non equivale a lettura |
-| Documenti interni e M01/M02 | parziali | classificazione, dipendenze e confronto ufficiale Polymarket/Kalshi/MCP |
-| Piano E | 23 PR minime proposte dopo #112, inclusa DOC-FUNCTIONAL | deduplicazione delle lacune osservate, stima motivata, proposta non approvata |
+| Fonti Simmer | [Matrice funzionale](SIMMER_SOURCE_FUNCTIONAL_REVIEW.csv), note individuali e intervalli nel bundle | 92/92 lette integralmente, con note funzionali per fonte. Nessuna probe provider da parte dei revisori delle fonti. |
+| OpenAPI | [Registro B](B_PROVIDER_OPERATIONS.csv) | 88 contratti indicizzati, 88 note di instradamento statico a diversa profondità; 49 riferimenti candidati a chiamate dirette SDK 0.27.3 e 12 JavaScript native MCP 3.5.13 storico. Non sono indicatori di supporto runtime della release corrente. |
+| MCP e CLI | [Traccia 131 elementi](MCP_FUNCTIONAL_TRACE.csv) | 97 gateway Python, 30 operazioni CLI Node, 1 HTTP fixture, 3 PAPER. Riferimenti candidati statici e dispatch. Tranche offline: Python 81 PASS/4 skip, Node 46 PASS. Nessuna frazione 131/131 di prove. |
+| GitHub | [Decisioni aperte e 26 schede](DOC_FUNCTIONAL_GITHUB_AND_CARDS.md) | 12 issue aperte, 310 commenti delle issue e 394 elementi delle timeline di 101 PR acquisiti. 704 URL distinti (include review/inline; non paragonabile a 674 commenti storici). 36 analisi semantiche, 10 verifiche di estratto decisionale, 658 solo acquisiti. Lettura integrale non conclusa. |
+| Documentazione interna | [Inventario](INTERNAL_DOCUMENTS.csv) e [perimetri M01/M02](M01_M02_PROVIDER_BOUNDARIES.md) | 240 documenti del progetto classificati staticamente, 94 provider/mirror e 6 template storici distinti; nessun duplicato byte per byte riscontrato. Solo i rilievi motivati contano come semantici. |
+| Piano E | [Registro E](E_MASTER_PR_EXECUTION_PLAN.csv) | 25 PR minime proposte dopo l’eventuale merge della #114, 26 inclusa questa: tre split motivati in E_MAPPING. Non è un’autorizzazione alla roadmap. |
 
-Nessuna variazione di certificazione nella tranche iniziale. Il conteggio dei PASS sarà pubblicato solo con prova verificabile. L'audit aperto non autorizza il merge o una seconda PR.
+## Difformità documentali che incidono sulle prove
+
+- `SIM-DOC-26` vs `63`: `resolution_criteria` per catalogo, presunta presenza di default vs opt-in. Non attribuire null, assenza o provenienza per supposizione.
+- `16`, `63`: storico 300/min vs 30/90/300; conflitti anche per context, positions, import e redemption. I massimi pubblicati non sono quota assegnata.
+- `38`, `65`, `78`: stop-loss .50 vs .20; changelog 19 maggio conserva configurazioni esistenti. 15 minuti vs reazione WS: non desumere frequenza operativa. `34/35/81`: eventuale azione del wrapper briefing diversa dal metodo HTTP GET.
+- `46`, `65`, `89`: fonte di prezzo del dry-run Polymarket e comportamento Kalshi divergenti per endpoint/versione; 0.25.2 Kalshi SDK blocca prima di quote/sign/submit. Nessun test di scrittura giustificato dalla parola dry-run. Changelog: cache idempotenza REST 24h e 503 fail-closed in casi documentati; non prova propagazione via SDK o diritto a retry.
+- `59/62/63`: distinguere POST `/api/sdk/settings`, legacy PATCH settings citato in prosa, PATCH `/api/sdk/user/settings` e settings agente. Non interpretare alias come contratto testato.
+- `67`: valore totale del portafoglio non equivale a spendibile; fonti e timestamp del P&L differiscono per venue.
+- `50`: un GET può allocare un nonce. Non eseguire endpoint di bootstrap, briefing/context, test webhook, troubleshoot con modalità non accertata o strumenti che alterano stato. Segregare scope, trasporto e prova.
+- `56/71/72/86/87/88`: enum skill documentali, diritti Free/Pro e strumenti nativi non intercambiabili; il World Cup è esplicitamente ritirato nonostante esempi persistenti. Il bridge Node non è un server MCP.
+- `81`: `live=false` non è un guard universale; costruttore/SDK readonly non provano assenza di effetti. `83`: `ensure_can_trade` verifica Polymarket, non certifica readiness SIM.
+- Bridge Node `universal.mjs:121–149`: enum, range, tipi e schema risposta non validati uniformemente dal dispatcher. `mcp:simmer_trade` è riferimento correlato, non un handler Node. `local:polymarket_stream_watch` muta la watchlist locale, escluso dalle chiamate read-only.
+
+## Ripresa
+
+Ampliare traccia statica di parametri/campi e limiti concretamente confermati, distinguere `NOT_RUN` da `BLOCKED`, continuare lettura delle timeline, aggiornare A–E e solo dopo la chiusura del perimetro eseguire revisione indipendente sullo SHA finale. Le prove autentiche precedenti (incl. #111 finestra A) restano valide solo nel loro perimetro.
