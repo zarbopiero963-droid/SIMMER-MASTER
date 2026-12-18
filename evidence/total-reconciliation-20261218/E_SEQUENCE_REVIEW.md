@@ -20,3 +20,22 @@ Le 5 certificazioni **non sono tutte eseguibili subito**: 102-C e DEMO-SIM-RELEA
 | 24–25 · certificazioni finali | HARD-FINAL, DEMO-SIM-RELEASE. Dipendenze applicabili chiuse sullo stesso candidato; ultima SIM_WRITE separata. | Nessun PASS storico trasferito, revisione indipendente, CI esatta e requisiti gate; se bloccata segnalarla senza chiamarla completa. |
 
 Le posizioni tra unità indipendenti sono una proposta di lavoro, non un vincolo tecnico artificiale. B2 e R104-TOKEN-LEGACY si inseriscono solo se le condizioni del CSV e la decisione owner lo richiedono; non rientrano oggi nel minimo. C111-RESTORE non implica riattivazione il 15 gennaio 2027. La nuova disposizione sugli aggiornamenti non modifica il conteggio.
+
+## Verifica trasversale: completamento Simmer e autonomia non sono alternative
+
+Controllo di tracciabilità sul main `8e0814a` e sulle righe E correnti, non revisione indipendente né modifica della sequenza autorizzata. Ogni prova futura va attribuita alla propria sorgente e al proprio ambiente.
+
+| Area | Preservare e completare Simmer | Dimostrare indipendenza |
+|---|---|---|
+| Catalogo e dati | B7/PROJECTION, FU-98-A: contratti e filtri ufficiali, proiezioni e stati assente/null/scaduto, autenticazione solo per route ammesse. | C111-INDEP e R104: venue, schema, identità, provenienza; canali Polymarket/Kalshi diretti, non passando da Simmer. R103/RECOVERY lega i feed ammessi a freshness e recupero; nessun fallback d'esecuzione. |
+| Ordini e chiusure | FU-102-JD + 102-C e FU-98-B: ricevute e storico autentico in `venue=sim` con mandato nuovo e continuità verificata; non trasformare una funzione documentata o sospesa in eseguibile. | MP-LEDGER e C111-OWNSIM: PAPER con intenti/posizioni propri e fixture/replay espliciti. Un SELL PAPER non copre il cashout Simmer; il ledger non riusa saldi, chiavi o storico tra ambienti. |
+| Strategie e limiti | FU-98-B5+B6: verificare separatamente condizioni di monitor provider e stop/take; nessuna prova promossa durante la sospensione. | R101: regole configurabili, segnali, replay e test PAPER; modalità strategia non dipendente da SIM_WRITE. Qualifica del connettore Simmer aggiuntiva solo se usato. |
+| MCP e installazione | B7/FU-98-A conservano canali ufficiali compatibili per scope, versioni e piano, distinti dai tool proprietari, preview e CLI. | MP-CORE/MP-SIMMER-OPTIONAL e U-98-INSTALL/HOST-RECOVERY: avvio senza account, chiavi o DNS Simmer; verifica release con profilo autonomo e cache fredda, distinta da HRM-05 su client reale. |
+| Continuità | C111-RESTORE: se torna una rotta ammessa, riconciliare su storico completo; nessuna promessa di riapertura. | Test di degradazione: interruzione Simmer non ferma dati diretti, PAPER, ledger, scheduler o discovery locale; nessun failover implicito di intenti o ordini. |
+
+Due correzioni di lettura del piano:
+
+1. **F06 cashout:** i casi `SW-LIFE-02/03` sono presenti in [catalog.py](https://github.com/zarbopiero963-droid/SIMMER-MASTER/blob/8e0814ad2b0eba6c7163de25e9c28dea3fe97648/tests/provider_certification/catalog.py#L133-L142) e nel [runner](https://github.com/zarbopiero963-droid/SIMMER-MASTER/blob/8e0814ad2b0eba6c7163de25e9c28dea3fe97648/tests/provider_certification/cert_sim_write.py#L312-L321), con rifiuto motivato se la posizione è troppo piccola e SELL residuo per full close. “Coperto da #100” indica casi e percorso software, non cashout autentico PASS. Tenere il risultato in 102-C/HARD-FINAL senza contare una PR aggiuntiva solo per la presenza del test. Una lacuna di codice nuova richiede invece una scheda motivata.
+2. **FU-98-A e 102-C:** la relazione non si chiude con una certificazione circolare. READ_ONLY e fixture di FU-98-A possono precedere 102-C; l'eventuale parte SIM_WRITE di FU-98-A rimane NOT_RUN fino a 102-C e a nuova autorizzazione. Analogamente HARD-FINAL va valutata per i profili applicabili: una certificazione di rilascio Simmer condizionata non deve ritardare la dimostrazione di indipendenza né essere sostituita da PAPER.
+
+Questi chiarimenti ricadono nelle unità E esistenti: minimo provvisorio invariato a 25. Le prove di completezza sui documenti e sulle 88 operazioni restano da chiudere. Nessuna autorizzazione commerciale o SaaS è implicita; #89 resta fuori perimetro.
