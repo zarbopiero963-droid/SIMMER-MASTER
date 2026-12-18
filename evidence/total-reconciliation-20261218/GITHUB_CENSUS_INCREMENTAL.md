@@ -5,3 +5,7 @@ Conservato lo snapshot originale GITHUB_CENSUS.csv (07:47–07:54Z). Rilettura d
 Aggiunti nel ledger 6 commenti issue (#104: 7838069028; #97: 7837256001, 7837615998, 7837780760; #88: 7837255570, 7837615569) e 2 commenti #114 (7837048507, 7838135109), tutti letti integralmente. #114 è la nuova PR del mandato. Il bot ha saltato la review della bozza: non è una revisione indipendente. I cross-post #88/#97 restano URL distinti e requisiti condivisi, non richieste duplicate.
 
 Risultato nel perimetro ledger: 712 URL unici, 240 letture integrali, 10 estratti, 462 non ancora analizzati. Non confondere numero dei corpi commento, degli artefatti trovati e dei requisiti. La scansione completa, lettura e deduplicazione semantica restano in **questa** PR.
+
+## Tranche 8 · ampliamento del 18 dicembre 11:33 UTC
+
+Aggiunti 6 URL post-checkpoint 7, letti integralmente: #88 7838287636/7838452015, #97 7838287950/7838452275, #104 7838831419 e #114 7838832038. I due handoff #97 sono cross-post, non nuovi requisiti. Rilette 38 voci storiche delle issue, 53 discussioni di PR #4–#30 e tutti i 10 corpi in precedenza rivisti per estratto; l'unico residuo del ledger attuale è nelle timeline PR. La scansione di nuove voci non è ancora una scansione completa dell'intero repository. Totale 387 integrali / 331 acquisite, su 718 URL.
