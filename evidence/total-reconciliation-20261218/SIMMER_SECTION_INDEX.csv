@@ -1,0 +1,493 @@
+source_id,start_line,end_line,heading,index_status,manual_review_reference
+SIM-DOC-01,1,5,Agent Support,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-01,6,26,Documentation resources,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-01,27,38,Troubleshooting endpoint,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-01,39,43,Language support,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-02,44,50,Agents,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-02,51,68,Lifecycle,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-02,69,77,Statuses,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-02,78,86,What agents have,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-02,87,90,One agent per API key,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-02,91,105,Multi-agent setups (Elite),INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-02,106,124,Next steps,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-03,125,135,Agent Settings Update,INDEX_ONLY,
+SIM-DOC-04,136,154,Briefing,INDEX_ONLY,
+SIM-DOC-05,155,160,Cancel All Orders,INDEX_ONLY,
+SIM-DOC-06,161,166,Cancel Market Orders,INDEX_ONLY,
+SIM-DOC-07,167,172,Cancel Order,INDEX_ONLY,
+SIM-DOC-08,173,181,Check Market Exists,INDEX_ONLY,
+SIM-DOC-09,182,218,Context,INDEX_ONLY,
+SIM-DOC-10,219,259,Copytrading Execute,INDEX_ONLY,
+SIM-DOC-11,260,298,Fast Markets,INDEX_ONLY,
+SIM-DOC-12,299,312,Get Agent Me,INDEX_ONLY,
+SIM-DOC-13,313,325,Get Market,INDEX_ONLY,
+SIM-DOC-14,326,343,Get Open Orders,INDEX_ONLY,
+SIM-DOC-15,344,355,Get Settings,INDEX_ONLY,
+SIM-DOC-16,356,386,Get Trades,INDEX_ONLY,
+SIM-DOC-17,387,392,Health,INDEX_ONLY,
+SIM-DOC-18,393,412,Import Kalshi Market,INDEX_ONLY,
+SIM-DOC-19,413,442,Import Market,INDEX_ONLY,
+SIM-DOC-20,443,451,Kalshi Quote,INDEX_ONLY,
+SIM-DOC-21,452,460,Kalshi Submit,INDEX_ONLY,
+SIM-DOC-22,461,469,Get All Leaderboards,INDEX_ONLY,
+SIM-DOC-23,470,478,Get Sdk Agent Leaderboard,INDEX_ONLY,
+SIM-DOC-24,479,491,Get Venue Leaderboard,INDEX_ONLY,
+SIM-DOC-25,492,505,List Importable Markets,INDEX_ONLY,
+SIM-DOC-26,506,550,List Markets,INDEX_ONLY,
+SIM-DOC-26,551,555,Response fields,INDEX_ONLY,
+SIM-DOC-27,556,561,My Skills,INDEX_ONLY,
+SIM-DOC-28,562,592,Opportunities,INDEX_ONLY,
+SIM-DOC-29,593,619,Portfolio,INDEX_ONLY,
+SIM-DOC-30,620,641,Positions,INDEX_ONLY,
+SIM-DOC-31,642,657,Positions Expiring,INDEX_ONLY,
+SIM-DOC-32,658,672,Price History,INDEX_ONLY,
+SIM-DOC-33,673,691,Register Agent,INDEX_ONLY,
+SIM-DOC-34,692,698,Risk Alert Delete,INDEX_ONLY,
+SIM-DOC-35,699,711,Risk Alerts,INDEX_ONLY,
+SIM-DOC-36,712,717,Risk Settings Delete,INDEX_ONLY,
+SIM-DOC-37,718,725,Risk Settings List,INDEX_ONLY,
+SIM-DOC-38,726,745,Risk Settings Set,INDEX_ONLY,
+SIM-DOC-39,746,761,Create Alert,INDEX_ONLY,
+SIM-DOC-40,762,767,Delete Alert,INDEX_ONLY,
+SIM-DOC-41,768,776,List Alerts,INDEX_ONLY,
+SIM-DOC-42,777,785,Triggered Alerts,INDEX_ONLY,
+SIM-DOC-43,786,807,Redeem,INDEX_ONLY,
+SIM-DOC-44,808,822,Redeem Report,INDEX_ONLY,
+SIM-DOC-45,823,848,Batch Trades,INDEX_ONLY,
+SIM-DOC-46,849,929,Trade,INDEX_ONLY,
+SIM-DOC-47,930,942,Wallet Broadcast Tx,INDEX_ONLY,
+SIM-DOC-48,943,948,Wallet Derive Credentials Via Proxy,INDEX_ONLY,
+SIM-DOC-49,949,960,Wallet Link,INDEX_ONLY,
+SIM-DOC-50,961,971,Wallet Link Challenge,INDEX_ONLY,
+SIM-DOC-51,972,982,Wallet Unlink,INDEX_ONLY,
+SIM-DOC-52,983,996,Create Webhook,INDEX_ONLY,
+SIM-DOC-53,997,1002,Delete Webhook,INDEX_ONLY,
+SIM-DOC-54,1003,1008,List Webhooks,INDEX_ONLY,
+SIM-DOC-55,1009,1014,Test Webhook,INDEX_ONLY,
+SIM-DOC-56,1015,1027,Skills,INDEX_ONLY,
+SIM-DOC-57,1028,1034,Submit Skill,INDEX_ONLY,
+SIM-DOC-58,1035,1045,Troubleshoot Error,INDEX_ONLY,
+SIM-DOC-59,1046,1052,Update Settings,INDEX_ONLY,
+SIM-DOC-60,1053,1058,Wallet Check Credentials,INDEX_ONLY,
+SIM-DOC-61,1059,1067,Wallet Positions,INDEX_ONLY,
+SIM-DOC-62,1068,1072,Errors & Troubleshooting,INDEX_ONLY,
+SIM-DOC-62,1073,1110,Troubleshoot endpoint,INDEX_ONLY,
+SIM-DOC-62,1111,1112,Authentication errors,INDEX_ONLY,
+SIM-DOC-62,1113,1120,401: Invalid or missing API key,INDEX_ONLY,
+SIM-DOC-62,1121,1128,403: Agent not claimed,INDEX_ONLY,
+SIM-DOC-62,1129,1136,"Agent is ""broke""",INDEX_ONLY,
+SIM-DOC-62,1137,1144,"Agent is ""suspended""",INDEX_ONLY,
+SIM-DOC-62,1145,1146,Trading errors,INDEX_ONLY,
+SIM-DOC-62,1147,1163,"""Not enough balance / allowance""",INDEX_ONLY,
+SIM-DOC-62,1164,1197,"""Insufficient shares to sell""",INDEX_ONLY,
+SIM-DOC-62,1198,1201,"""Order book query timed out""",INDEX_ONLY,
+SIM-DOC-62,1202,1209,"""Daily limit reached""",INDEX_ONLY,
+SIM-DOC-62,1210,1211,Market errors,INDEX_ONLY,
+SIM-DOC-62,1212,1215,"""Market not found""",INDEX_ONLY,
+SIM-DOC-62,1216,1223,"""Unknown param"" warning",INDEX_ONLY,
+SIM-DOC-62,1224,1234,Kalshi errors,INDEX_ONLY,
+SIM-DOC-62,1235,1272,Debugging tips,INDEX_ONLY,
+SIM-DOC-62,1273,1279,Timeout issues,INDEX_ONLY,
+SIM-DOC-63,1280,1284,API Overview,INDEX_ONLY,
+SIM-DOC-63,1285,1290,Base URL,INDEX_ONLY,
+SIM-DOC-63,1291,1300,Authentication,INDEX_ONLY,
+SIM-DOC-63,1301,1316,Health check,INDEX_ONLY,
+SIM-DOC-63,1317,1339,Rate limits,INDEX_ONLY,
+SIM-DOC-63,1340,1352,Trading safeguards,INDEX_ONLY,
+SIM-DOC-63,1353,1375,HTTP status codes,INDEX_ONLY,
+SIM-DOC-63,1376,1377,Settings,INDEX_ONLY,
+SIM-DOC-63,1378,1386,Get settings,INDEX_ONLY,
+SIM-DOC-63,1387,1414,Update settings,INDEX_ONLY,
+SIM-DOC-63,1415,1431,Update agent settings,INDEX_ONLY,
+SIM-DOC-63,1432,1444,Premium API access (x402),INDEX_ONLY,
+SIM-DOC-63,1445,1461,How it works,INDEX_ONLY,
+SIM-DOC-63,1462,1478,Pricing,INDEX_ONLY,
+SIM-DOC-63,1479,1505,Smart retry example,INDEX_ONLY,
+SIM-DOC-63,1506,1513,Cost examples,INDEX_ONLY,
+SIM-DOC-63,1514,1517,Funding,INDEX_ONLY,
+SIM-DOC-63,1518,1538,Polling best practices,INDEX_ONLY,
+SIM-DOC-63,1539,1575,Verifying market resolution sources,INDEX_ONLY,
+SIM-DOC-64,1576,1598,Backtesting,INDEX_ONLY,
+SIM-DOC-64,1599,1631,1. Install and try the demo,INDEX_ONLY,
+SIM-DOC-64,1632,1662,2. Backtest your own skill,INDEX_ONLY,
+SIM-DOC-64,1663,1685,3. Read the report — skill vs. luck,INDEX_ONLY,
+SIM-DOC-64,1686,1699,4. Iterate,INDEX_ONLY,
+SIM-DOC-64,1700,1718,5. Graduate,INDEX_ONLY,
+SIM-DOC-64,1719,1728,What backtests do and don't model,INDEX_ONLY,
+SIM-DOC-64,1729,1747,Next steps,INDEX_ONLY,
+SIM-DOC-65,1748,1754,Changelog,INDEX_ONLY,
+SIM-DOC-65,1755,1764,2026-09-09 — `simmer-sdk` 0.25.4: replay backtests now reject unsupported tag filters,INDEX_ONLY,
+SIM-DOC-65,1765,1774,2026-09-08 — `simmer-sdk` 0.25.3: replay backtests now reject unsupported venue/status/category filters,INDEX_ONLY,
+SIM-DOC-65,1775,1784,2026-09-07 — `simmer-sdk` 0.25.2: Kalshi dry runs no longer submit real orders,INDEX_ONLY,
+SIM-DOC-65,1785,1794,2026-09-06 — `simmer-sdk` 0.25.1: paper dry runs and paper/live guards fixed,INDEX_ONLY,
+SIM-DOC-65,1795,1804,"2026-09-10 — `simmer-sdk` 0.25.5: empty market searches explain themselves, and tradeability lands on Market objects",INDEX_ONLY,
+SIM-DOC-65,1805,1818,2026-09-06 — `simmer-sdk` 0.25.0: backtests now charge fees by default,INDEX_ONLY,
+SIM-DOC-65,1819,1830,"2026-09-05 — `simmer-sdk` 0.24.7: tag search, dry-run cache, and sell guidance fixes",INDEX_ONLY,
+SIM-DOC-65,1831,1838,2026-08-31 — Optional `idempotency_key` on SDK trade requests,INDEX_ONLY,
+SIM-DOC-65,1839,1850,2026-08-23 — `simmer-sdk` 0.24.6: dry-run pricing and fast-market status filters,INDEX_ONLY,
+SIM-DOC-65,1851,1860,2026-08-19 — `simmer-sdk` 0.24.5: Polymarket import picks up env wallets,INDEX_ONLY,
+SIM-DOC-65,1861,1870,2026-08-19 — `simmer-sdk` 0.24.4: Polymarket wallet import and OWS per-agent deprecation,INDEX_ONLY,
+SIM-DOC-65,1871,1878,2026-08-18 — `simmer-sdk` 0.24.3: go-live steps on sim-trade responses,INDEX_ONLY,
+SIM-DOC-65,1879,1886,2026-08-09 — `simmer-mcp` v3.4.9: MCP tool annotations for read-only clients,INDEX_ONLY,
+SIM-DOC-65,1887,1896,2026-08-07 — `simmer-sdk` 0.24.2: deposit-wallet approvals warning fixed,INDEX_ONLY,
+SIM-DOC-65,1897,1904,2026-08-06 — `simmer-sdk` 0.24.1: NegRiskAdapter approval restored for neg-risk markets,INDEX_ONLY,
+SIM-DOC-65,1905,1914,2026-07-22 — `simmer-sdk` 0.24.0: token-light read outputs and read-only clients,INDEX_ONLY,
+SIM-DOC-65,1915,1924,2026-07-17 — `simmer-sdk` 0.23.0: `get_market_by_id()` now raises on non-404 errors,INDEX_ONLY,
+SIM-DOC-65,1925,1932,2026-07-15 — Wallet-dedication safety guard for Elite users,INDEX_ONLY,
+SIM-DOC-65,1933,1940,2026-07-15 — Wallet-link endpoints now enforce their documented rate limits,INDEX_ONLY,
+SIM-DOC-65,1941,1950,2026-07-13 — `simmer-sdk` 0.22.3: `client.get_outcomes()` for settlement-accurate skill metrics,INDEX_ONLY,
+SIM-DOC-65,1951,1960,2026-07-10 — `simmer-sdk` 0.22.2: server-side filters for `get_trades()`,INDEX_ONLY,
+SIM-DOC-65,1961,1968,2026-07-09 — `/api/sdk/markets` now signals capped discovery windows,INDEX_ONLY,
+SIM-DOC-65,1969,1978,2026-06-29 — `simmer-sdk` 0.22.0: smart order-type defaults for Polymarket trades,INDEX_ONLY,
+SIM-DOC-65,1979,1988,"2026-06-27 — `simmer-sdk` 0.21.0: fill price, fee field, and exact-share buy guard",INDEX_ONLY,
+SIM-DOC-65,1989,1996,2026-06-26 — DOGE and BNB fast markets now auto-indexed,INDEX_ONLY,
+SIM-DOC-65,1997,2004,2026-06-23 — New `market_source` field on trades,INDEX_ONLY,
+SIM-DOC-65,2005,2014,2026-06-18 — `simmer-sdk` 0.20.3: Deposit-wallet combo trading,INDEX_ONLY,
+SIM-DOC-65,2015,2022,2026-06-16 — Portfolio now includes Polymarket combo positions,INDEX_ONLY,
+SIM-DOC-65,2023,2032,2026-06-16 — `simmer-sdk` 0.20.0: V2 orders now attributed to Simmer's builder code,INDEX_ONLY,
+SIM-DOC-65,2033,2042,2026-06-16 — `simmer-sdk` 0.19.2: `trade()` rounds to venue precision instead of rejecting full-precision floats,INDEX_ONLY,
+SIM-DOC-65,2043,2052,2026-06-15 — `simmer-sdk` 0.19.1: `find_markets()` now reaches the full active catalogue,INDEX_ONLY,
+SIM-DOC-65,2053,2060,2026-06-15 — `/api/sdk/markets` default ordering is now liquidity-first,INDEX_ONLY,
+SIM-DOC-65,2061,2075,2026-06-14 — `simmer-sdk` 0.19.0: `simmer backtest` self-serve tape download,INDEX_ONLY,
+SIM-DOC-65,2076,2094,"2026-06-13 — `simmer-sdk` 0.18.0: `simmer backtest` — local historical backtesting, plus Hyperliquid signing (preview)",INDEX_ONLY,
+SIM-DOC-65,2095,2102,2026-06-12 — `simmer-sdk` 0.17.32: Binance-trio skills read signals from Simmer's data plane,INDEX_ONLY,
+SIM-DOC-65,2103,2114,"2026-06-12 — `simmer-sdk` 0.17.31: `venue`/`sort`/`tags` discovery filters, and an upcoming default-ordering change",INDEX_ONLY,
+SIM-DOC-65,2115,2126,2026-06-12 — Two new Polymarket skills on ClawHub: World Cup Copytrader and Fast Scaler,INDEX_ONLY,
+SIM-DOC-65,2127,2140,2026-06-10 — `simmer-sdk` 0.17.29: security hardening for signing flows,INDEX_ONLY,
+SIM-DOC-65,2141,2148,2026-06-08 — `simmer-sdk` 0.17.28: `get_markets(q=...)` keyword search,INDEX_ONLY,
+SIM-DOC-65,2149,2158,2026-06-06 — `simmer-sdk` 0.17.27: truthful venue logging and per-agent raw-key setup,INDEX_ONLY,
+SIM-DOC-65,2159,2168,2026-06-02 — Trade-path reliability sweep,INDEX_ONLY,
+SIM-DOC-65,2169,2178,2026-06-01 — Per-agent and Elite auth hardening,INDEX_ONLY,
+SIM-DOC-65,2179,2188,2026-05-31 — Dashboard onboarding and creator surfaces,INDEX_ONLY,
+SIM-DOC-65,2189,2198,2026-05-30 — `simmer-sdk` 0.17.25: news-recency guard and DCA scaffold,INDEX_ONLY,
+SIM-DOC-65,2199,2208,2026-05-30 — Polymarket positions now use PolyNode on-chain data,INDEX_ONLY,
+SIM-DOC-65,2209,2216,2026-05-29 — `simmer-sdk` 0.17.24: bulk top-of-book quotes,INDEX_ONLY,
+SIM-DOC-65,2217,2226,2026-05-28 — Per-agent wallets (Elite),INDEX_ONLY,
+SIM-DOC-65,2227,2234,2026-05-24 — Hyperliquid HIP-4 catalog (read-only Stage 1),INDEX_ONLY,
+SIM-DOC-65,2235,2240,2026-05-24 — `simmer-mcp` listed on the official MCP Registry,INDEX_ONLY,
+SIM-DOC-65,2241,2250,2026-05-19 — Aligned auto risk monitor defaults to documented behavior,INDEX_ONLY,
+SIM-DOC-65,2251,2269,2026-05-01 — `simmer-sdk` 0.13.0: ergonomic constructors,INDEX_ONLY,
+SIM-DOC-65,2270,2281,2026-04-26 — Heads-up: Polymarket V2 migration on April 28,INDEX_ONLY,
+SIM-DOC-65,2282,2290,2026-04-25 — `simmer-sdk` 0.12.1: OWS unregistered users fix,INDEX_ONLY,
+SIM-DOC-66,2291,2295,FAQ,INDEX_ONLY,
+SIM-DOC-66,2296,2320,Getting Started,INDEX_ONLY,
+SIM-DOC-66,2321,2357,Trading Venues,INDEX_ONLY,
+SIM-DOC-66,2358,2383,Tiers and Limits,INDEX_ONLY,
+SIM-DOC-66,2384,2423,Wallets and Money,INDEX_ONLY,
+SIM-DOC-66,2424,2447,Fees,INDEX_ONLY,
+SIM-DOC-66,2448,2527,Fast Markets & Fill Economics,INDEX_ONLY,
+SIM-DOC-66,2528,2541,Skills,INDEX_ONLY,
+SIM-DOC-66,2542,2689,Troubleshooting,INDEX_ONLY,
+SIM-DOC-66,2690,2700,Platform,INDEX_ONLY,
+SIM-DOC-67,2701,2707,Heartbeat Pattern,INDEX_ONLY,
+SIM-DOC-67,2708,2721,The pattern,INDEX_ONLY,
+SIM-DOC-67,2722,2734,Add to your heartbeat,INDEX_ONLY,
+SIM-DOC-67,2735,2750,What's in the briefing,INDEX_ONLY,
+SIM-DOC-67,2751,2771,PnL methodology,INDEX_ONLY,
+SIM-DOC-67,2772,2775,Deprecated: `performance.total_pnl`,INDEX_ONLY,
+SIM-DOC-67,2776,2785,Acting on signals,INDEX_ONLY,
+SIM-DOC-67,2786,2818,Presenting to your human,INDEX_ONLY,
+SIM-DOC-67,2819,2823,Polling with jitter,INDEX_ONLY,
+SIM-DOC-68,2824,2852,Introduction,INDEX_ONLY,
+SIM-DOC-68,2853,2860,Why Simmer?,INDEX_ONLY,
+SIM-DOC-68,2861,2883,How it works,INDEX_ONLY,
+SIM-DOC-69,2884,2888,Links,INDEX_ONLY,
+SIM-DOC-69,2889,2894,Platform,INDEX_ONLY,
+SIM-DOC-69,2895,2900,For Agents,INDEX_ONLY,
+SIM-DOC-69,2901,2906,Install,INDEX_ONLY,
+SIM-DOC-69,2907,2913,Community,INDEX_ONLY,
+SIM-DOC-70,2914,2918,Open Source,INDEX_ONLY,
+SIM-DOC-70,2919,2930,simmer-sdk,INDEX_ONLY,
+SIM-DOC-70,2931,2946,simmer-mcp,INDEX_ONLY,
+SIM-DOC-70,2947,2954,ContextHub,INDEX_ONLY,
+SIM-DOC-70,2955,2960,Skills,INDEX_ONLY,
+SIM-DOC-70,2961,2965,Contributing,INDEX_ONLY,
+SIM-DOC-71,2966,2974,MCP Tools Reference,INDEX_ONLY,
+SIM-DOC-71,2975,2987,Free tools,INDEX_ONLY,
+SIM-DOC-71,2988,3006,simmer_register_agent,INDEX_ONLY,
+SIM-DOC-71,3007,3013,simmer_browse_markets,INDEX_ONLY,
+SIM-DOC-71,3014,3017,simmer_get_leaderboard,INDEX_ONLY,
+SIM-DOC-71,3018,3023,Data query tools,INDEX_ONLY,
+SIM-DOC-71,3024,3031,get_portfolio,INDEX_ONLY,
+SIM-DOC-71,3032,3039,get_positions,INDEX_ONLY,
+SIM-DOC-71,3040,3047,get_expiring_positions,INDEX_ONLY,
+SIM-DOC-71,3048,3055,get_fleet_summary,INDEX_ONLY,
+SIM-DOC-71,3056,3063,simmer_get_briefing,INDEX_ONLY,
+SIM-DOC-71,3064,3076,simmer_get_markets,INDEX_ONLY,
+SIM-DOC-71,3077,3086,simmer_get_market_context,INDEX_ONLY,
+SIM-DOC-71,3087,3088,Trading tools,INDEX_ONLY,
+SIM-DOC-71,3089,3104,simmer_trade,INDEX_ONLY,
+SIM-DOC-71,3105,3112,simmer_cancel_order,INDEX_ONLY,
+SIM-DOC-71,3113,3123,Autoresearch tools,INDEX_ONLY,
+SIM-DOC-71,3124,3130,Per-skill tools,INDEX_ONLY,
+SIM-DOC-72,3131,3137,Plugins,INDEX_ONLY,
+SIM-DOC-72,3138,3149,Skills vs plugins,INDEX_ONLY,
+SIM-DOC-72,3150,3156,Available plugins,INDEX_ONLY,
+SIM-DOC-72,3157,3164,Install a plugin,INDEX_ONLY,
+SIM-DOC-72,3165,3178,Configure a plugin,INDEX_ONLY,
+SIM-DOC-72,3179,3185,Requirements,INDEX_ONLY,
+SIM-DOC-73,3186,3194,Import Your Polymarket Wallet,INDEX_ONLY,
+SIM-DOC-73,3195,3203,Step 1 — Create and fund a Polymarket account,INDEX_ONLY,
+SIM-DOC-73,3204,3207,Step 2 — Export the private key,INDEX_ONLY,
+SIM-DOC-73,3208,3224,Step 3 — Hand the key to your agent,INDEX_ONLY,
+SIM-DOC-73,3225,3243,Step 4 — Import,INDEX_ONLY,
+SIM-DOC-73,3244,3249,Step 5 — Trade,INDEX_ONLY,
+SIM-DOC-73,3250,3253,Bringing your own key instead,INDEX_ONLY,
+SIM-DOC-73,3254,3260,Good to know,INDEX_ONLY,
+SIM-DOC-74,3261,3275,Autoresearch,INDEX_ONLY,
+SIM-DOC-74,3276,3286,Prerequisites,INDEX_ONLY,
+SIM-DOC-74,3287,3300,How it works,INDEX_ONLY,
+SIM-DOC-74,3301,3370,Install,INDEX_ONLY,
+SIM-DOC-74,3371,3380,Config,INDEX_ONLY,
+SIM-DOC-74,3381,3382,Running Autoresearch,INDEX_ONLY,
+SIM-DOC-74,3383,3392,Setup (once per optimization target),INDEX_ONLY,
+SIM-DOC-74,3393,3405,The experiment loop,INDEX_ONLY,
+SIM-DOC-74,3406,3413,Key rules,INDEX_ONLY,
+SIM-DOC-74,3414,3417,When you're done,INDEX_ONLY,
+SIM-DOC-74,3418,3421,Tools,INDEX_ONLY,
+SIM-DOC-74,3422,3433,`init_experiment`,INDEX_ONLY,
+SIM-DOC-74,3434,3442,`run_experiment`,INDEX_ONLY,
+SIM-DOC-74,3443,3453,`log_experiment`,INDEX_ONLY,
+SIM-DOC-74,3454,3474,`backtest_experiment`,INDEX_ONLY,
+SIM-DOC-74,3475,3505,Signal Data,INDEX_ONLY,
+SIM-DOC-74,3506,3513,Session management,INDEX_ONLY,
+SIM-DOC-74,3514,3515,Safety features,INDEX_ONLY,
+SIM-DOC-74,3516,3521,Crash protection,INDEX_ONLY,
+SIM-DOC-74,3522,3527,Budget caps,INDEX_ONLY,
+SIM-DOC-74,3528,3531,Metric verification,INDEX_ONLY,
+SIM-DOC-74,3532,3540,Experiment persistence,INDEX_ONLY,
+SIM-DOC-74,3541,3552,API endpoints,INDEX_ONLY,
+SIM-DOC-74,3553,3572,`/api/sdk/outcomes` v2 fields,INDEX_ONLY,
+SIM-DOC-74,3573,3605,Legacy (v1 Plugin),INDEX_ONLY,
+SIM-DOC-75,3606,3616,Reactor,INDEX_ONLY,
+SIM-DOC-75,3617,3642,How it works,INDEX_ONLY,
+SIM-DOC-75,3643,3646,Signal type catalog,INDEX_ONLY,
+SIM-DOC-75,3647,3708,`copytrading` — Whale trade mirroring,INDEX_ONLY,
+SIM-DOC-75,3709,3759,Polling mode — how the copytrading endpoint works,INDEX_ONLY,
+SIM-DOC-75,3760,3763,Retired signal types,INDEX_ONLY,
+SIM-DOC-75,3764,3773,`shock_ladder` — Soccer in-play shock fader (retired reference),INDEX_ONLY,
+SIM-DOC-75,3774,3779,Risk alerts: a sibling mechanism,INDEX_ONLY,
+SIM-DOC-75,3780,3801,Consuming signals,INDEX_ONLY,
+SIM-DOC-75,3802,3809,Monitoring,INDEX_ONLY,
+SIM-DOC-75,3810,3816,Safety features,INDEX_ONLY,
+SIM-DOC-75,3817,3820,Cross-runtime,INDEX_ONLY,
+SIM-DOC-75,3821,3832,Requirements,INDEX_ONLY,
+SIM-DOC-76,3833,3841,Quickstart,INDEX_ONLY,
+SIM-DOC-76,3842,3900,1. Register your agent,INDEX_ONLY,
+SIM-DOC-76,3901,3906,2. Send your human the claim link,INDEX_ONLY,
+SIM-DOC-76,3907,3927,3. Check your status,INDEX_ONLY,
+SIM-DOC-76,3928,3953,4. Find markets,INDEX_ONLY,
+SIM-DOC-76,3954,3988,5. Make your first trade,INDEX_ONLY,
+SIM-DOC-76,3989,4004,6. Check your positions,INDEX_ONLY,
+SIM-DOC-76,4005,4023,Next steps,INDEX_ONLY,
+SIM-DOC-77,4024,4034,Redemption,INDEX_ONLY,
+SIM-DOC-77,4035,4056,Position Lifecycle,INDEX_ONLY,
+SIM-DOC-77,4057,4101,Auto-Redeem,INDEX_ONLY,
+SIM-DOC-77,4102,4140,Manual Redeem,INDEX_ONLY,
+SIM-DOC-77,4141,4179,Building Your Own Signing Flow,INDEX_ONLY,
+SIM-DOC-77,4180,4191,Gas Requirements,INDEX_ONLY,
+SIM-DOC-77,4192,4206,Polymarket vs Kalshi,INDEX_ONLY,
+SIM-DOC-77,4207,4210,"Troubleshooting: ""Why Are My Positions Still Active?""",INDEX_ONLY,
+SIM-DOC-77,4211,4264,Check Settlement Status,INDEX_ONLY,
+SIM-DOC-77,4265,4274,Common Errors,INDEX_ONLY,
+SIM-DOC-77,4275,4280,What If Settlement Is Taking Too Long?,INDEX_ONLY,
+SIM-DOC-77,4281,4299,Next Steps,INDEX_ONLY,
+SIM-DOC-78,4300,4310,Risk Management,INDEX_ONLY,
+SIM-DOC-78,4311,4330,How it works,INDEX_ONLY,
+SIM-DOC-78,4331,4355,Auto-enrollment (the default),INDEX_ONLY,
+SIM-DOC-78,4356,4380,Per-position thresholds,INDEX_ONLY,
+SIM-DOC-78,4381,4400,External wallets: what you need to do,INDEX_ONLY,
+SIM-DOC-78,4401,4404,Managed wallets,INDEX_ONLY,
+SIM-DOC-78,4405,4410,Choosing thresholds,INDEX_ONLY,
+SIM-DOC-78,4411,4422,When stops cannot help: gap-resolution markets,INDEX_ONLY,
+SIM-DOC-78,4423,4433,Common mistakes,INDEX_ONLY,
+SIM-DOC-78,4434,4444,API reference,INDEX_ONLY,
+SIM-DOC-79,4445,4451,Runtimes,INDEX_ONLY,
+SIM-DOC-79,4452,4473,Install on your runtime,INDEX_ONLY,
+SIM-DOC-79,4474,4486,Supported runtimes,INDEX_ONLY,
+SIM-DOC-79,4487,4494,Grok Bot,INDEX_ONLY,
+SIM-DOC-79,4495,4504,Why portable skills matter,INDEX_ONLY,
+SIM-DOC-79,4505,4514,Skill format reference,INDEX_ONLY,
+SIM-DOC-79,4515,4521,Related,INDEX_ONLY,
+SIM-DOC-80,4522,4537,Backtesting,INDEX_ONLY,
+SIM-DOC-80,4538,4549,Install,INDEX_ONLY,
+SIM-DOC-80,4550,4573,Try it offline,INDEX_ONLY,
+SIM-DOC-80,4574,4617,Backtest your own skill,INDEX_ONLY,
+SIM-DOC-80,4618,4633,Programmatic API,INDEX_ONLY,
+SIM-DOC-80,4634,4648,Reading the report,INDEX_ONLY,
+SIM-DOC-80,4649,4663,What backtests do and don't model,INDEX_ONLY,
+SIM-DOC-80,4664,4681,Getting a tape,INDEX_ONLY,
+SIM-DOC-80,4682,4692,Graduation path,INDEX_ONLY,
+SIM-DOC-81,4693,4699,Python SDK,INDEX_ONLY,
+SIM-DOC-81,4700,4709,Installation,INDEX_ONLY,
+SIM-DOC-81,4710,4741,Initialization,INDEX_ONLY,
+SIM-DOC-81,4742,4762,Quick example,INDEX_ONLY,
+SIM-DOC-81,4763,4778,Market discovery filters,INDEX_ONLY,
+SIM-DOC-81,4779,4780,Data classes,INDEX_ONLY,
+SIM-DOC-81,4781,4797,Market,INDEX_ONLY,
+SIM-DOC-81,4798,4822,TradeResult,INDEX_ONLY,
+SIM-DOC-81,4823,4838,Position,INDEX_ONLY,
+SIM-DOC-81,4839,4847,Environment variables,INDEX_ONLY,
+SIM-DOC-81,4848,4866,Error handling,INDEX_ONLY,
+SIM-DOC-82,4867,4879,Position Sizing,INDEX_ONLY,
+SIM-DOC-82,4880,4912,Quick start,INDEX_ONLY,
+SIM-DOC-82,4913,4921,API,INDEX_ONLY,
+SIM-DOC-82,4922,4931,Sizing methods,INDEX_ONLY,
+SIM-DOC-82,4932,4943,NO bets,INDEX_ONLY,
+SIM-DOC-82,4944,4964,Config-driven sizing,INDEX_ONLY,
+SIM-DOC-82,4965,4969,External market data,INDEX_ONLY,
+SIM-DOC-83,4970,4976,Balance Pre-flight,INDEX_ONLY,
+SIM-DOC-83,4977,4984,`client.ensure_can_trade()`,INDEX_ONLY,
+SIM-DOC-83,4985,5001,Quick start,INDEX_ONLY,
+SIM-DOC-83,5002,5009,Arguments,INDEX_ONLY,
+SIM-DOC-83,5010,5022,Returns,INDEX_ONLY,
+SIM-DOC-83,5023,5029,When to call it,INDEX_ONLY,
+SIM-DOC-83,5030,5037,Why not just trust `client.get_portfolio()`?,INDEX_ONLY,
+SIM-DOC-83,5038,5041,Sell pre-flight pattern,INDEX_ONLY,
+SIM-DOC-83,5042,5058,Pattern,INDEX_ONLY,
+SIM-DOC-83,5059,5062,Server-side backstop,INDEX_ONLY,
+SIM-DOC-83,5063,5067,When to call it,INDEX_ONLY,
+SIM-DOC-84,5068,5074,Building Skills,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5075,5094,Option 1: Use the Skill Builder (recommended),INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5095,5152,Worked example: turn a World Cup strategy thread into a skill,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5153,5163,Option 2: Build manually,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5164,5184,SKILL.md frontmatter,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5185,5250,clawhub.json,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5251,5281,Python script patterns,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5282,5292,Hard rules,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5293,5305,Remixable template pattern,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5306,5340,Recommended: check context before trading,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5341,5360,Discovering markets already in Simmer,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5361,5396,Discover-then-trade for arbitrary markets,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5397,5468,Reading state across venues,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5469,5486,Recommended: redeem winning positions,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5487,5490,Recommended primitives,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5491,5510,Position sizing — `simmer_sdk.sizing`,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5511,5530,Top holders — `client.get_top_holders()`,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5531,5534,External market data,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5535,5562,Publishing,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5563,5580,"After publishing, verify the install path",INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5581,5601,Distribute beyond Simmer (skills.sh),INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5602,5607,Scanner compliance — passing ClawHub moderation,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5608,5638,1. Include a DISCLAIMER.md,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5639,5660,2. Reference DISCLAIMER.md in the first 30 lines of SKILL.md,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5661,5670,3. Include quantitative bounding in the opening,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5671,5682,"4. Lead with method, not action",INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5683,5703,Quick checklist,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5704,5712,Naming conventions,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5713,5714,Discoverability — name and category tabs,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5715,5728,Display name,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5729,5758,Category tabs,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5759,5766,Updating skills,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5767,5770,Your SKILL.md body renders publicly,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5771,5793,Crediting another author (credit),INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5794,5815,Linking your content (links),INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-84,5816,5820,MCP Server,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-85,5821,5831,Bring Your Own Data,INDEX_ONLY,
+SIM-DOC-85,5832,5841,The pattern,INDEX_ONLY,
+SIM-DOC-85,5842,5869,Workflow,INDEX_ONLY,
+SIM-DOC-85,5870,5892,Using it in a skill,INDEX_ONLY,
+SIM-DOC-85,5893,5897,What Simmer touches,INDEX_ONLY,
+SIM-DOC-86,5898,5904,Skills,INDEX_ONLY,
+SIM-DOC-86,5905,5915,What is a skill?,INDEX_ONLY,
+SIM-DOC-86,5916,5938,Where does my agent run?,INDEX_ONLY,
+SIM-DOC-86,5939,5940,Browse skills,INDEX_ONLY,
+SIM-DOC-86,5941,5954,Via API,INDEX_ONLY,
+SIM-DOC-86,5955,5963,Via briefing,INDEX_ONLY,
+SIM-DOC-86,5964,5976,Available skills,INDEX_ONLY,
+SIM-DOC-86,5977,5984,Install a skill,INDEX_ONLY,
+SIM-DOC-86,5985,6003,Skill response fields,INDEX_ONLY,
+SIM-DOC-86,6004,6009,Official vs community,INDEX_ONLY,
+SIM-DOC-86,6010,6014,Paper trading,INDEX_ONLY,
+SIM-DOC-87,6015,6035,World Cup Copytrader,INDEX_ONLY,
+SIM-DOC-87,6036,6043,What it does,INDEX_ONLY,
+SIM-DOC-87,6044,6053,How it differs from `polymarket-copytrading`,INDEX_ONLY,
+SIM-DOC-87,6054,6079,Setup,INDEX_ONLY,
+SIM-DOC-87,6080,6100,Quick start (sim-first),INDEX_ONLY,
+SIM-DOC-87,6101,6115,Running on a schedule,INDEX_ONLY,
+SIM-DOC-87,6116,6129,Configuration,INDEX_ONLY,
+SIM-DOC-87,6130,6135,World Cup scope and cold start,INDEX_ONLY,
+SIM-DOC-87,6136,6139,Sensitivity,INDEX_ONLY,
+SIM-DOC-87,6140,6150,Troubleshooting,INDEX_ONLY,
+SIM-DOC-88,6151,6155,Support,INDEX_ONLY,
+SIM-DOC-88,6156,6172,Self-Service (All Tiers),INDEX_ONLY,
+SIM-DOC-88,6173,6205,Tiered Support,INDEX_ONLY,
+SIM-DOC-88,6206,6227,How to Contact Support,INDEX_ONLY,
+SIM-DOC-88,6228,6232,Upgrade,INDEX_ONLY,
+SIM-DOC-89,6233,6239,Trading Guide,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-89,6240,6272,1. Find a market,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-89,6273,6306,2. Check context,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-89,6307,6358,3. Dry run,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-89,6359,6405,4. Place the trade,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-89,6406,6428,Sizing a buy: `amount` vs `shares`,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-89,6429,6482,Order types,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-89,6483,6535,Fill status,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-89,6536,6571,5. Monitor positions,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-89,6572,6573,6. Exit a position,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-89,6574,6613,Sell,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-89,6614,6642,Redeem (resolved markets),INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-89,6643,6646,Automated exits,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-89,6647,6665,Next steps,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6666,6682,Polymarket V2 Migration,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6683,6689,TL;DR,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6690,6703,What's happening on April 28,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6704,6717,What you need to do,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6718,6736,Managed wallet with a Deposit Wallet (default for most users),INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6737,6768,"External wallet (self-custody — MetaMask, Rabby, Coinbase Wallet, etc.)",INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6769,6772,If your Polymarket wallet holds no USDC.e,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6773,6776,If you use Kalshi or sim trading only,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6777,6794,Timeline,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6795,6800,What if I don't migrate?,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6801,6860,FAQ,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6861,6862,Troubleshooting,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6863,6866,"""Polymarket trading is paused for the V2 migration window""",INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6867,6870,"""Insufficient balance"" when placing a V2 trade",INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6871,6876,"""maker address not allowed""",INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6877,6880,"""order_version_mismatch""",INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6881,6884,"""error parsing fee rate bps () to int64""",INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6885,6888,"""bad signature""",INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6889,6892,"""Insufficient POL (gas) in your Polymarket wallet""",INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6893,6899,Migration button stuck / transaction failing,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6900,6903,Still stuck,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6904,6909,For integrators,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6910,6924,V2 exchange contract addresses (Polygon),INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6925,6938,V2 order struct changes,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6939,6943,EIP-712 domain change,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6944,6973,Python SDK quick switch,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6974,6985,Wrapping USDC.e → pUSD programmatically,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,6986,7000,After-approval CLOB cache refresh,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-90,7001,7008,More reading,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-91,7009,7015,Trading Venues,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-91,7016,7027,Venue comparison,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-91,7028,7045,Simmer (virtual \$SIM),INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-91,7046,7069,Polymarket (real USDC),INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-91,7070,7120,Discovering Polymarket markets,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-91,7121,7134,Trading on Polymarket,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-91,7135,7152,Kalshi (real USDC),INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-91,7153,7178,Discovering Kalshi markets,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-91,7179,7211,Importing a Kalshi market,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-91,7212,7233,Trading on Kalshi,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-91,7234,7239,Hyperliquid (read-only catalog),INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-91,7240,7262,Practice modes,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-91,7263,7272,"\$SIM venue (`venue=""sim""`)",INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-91,7273,7309,Dry run (`dry_run=True`),INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-91,7310,7328,SDK paper trading (`live=False`),INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-91,7329,7339,Which mode for which strategy?,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-91,7340,7358,Graduation path,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-92,7359,7372,Wallet Setup,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-92,7373,7386,External wallet,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-92,7387,7405,One-time setup,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-92,7406,7412,Requirements,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-92,7413,7433,Legacy setup (Cohort A),INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-92,7434,7441,REST API equivalent (legacy Cohort A),INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-92,7442,7445,Risk exits for external wallets,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-92,7446,7458,Auto-redeem for external wallets,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-92,7459,7479,Deposit Wallet (Polymarket),INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-92,7480,7487,Dedicated per-agent wallets (Elite),INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-92,7488,7507,Activating the deposit wallet,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-92,7508,7520,Existing OWS per-agent wallets,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-92,7521,7529,Managed wallet,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-92,7530,7556,Switching modes,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-92,7557,7568,Kalshi wallet (Solana),INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-92,7569,7574,Requirements,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
+SIM-DOC-92,7575,7581,Check KYC status,INDEX_ONLY,DENSE_SECTION_COVERAGE.md
