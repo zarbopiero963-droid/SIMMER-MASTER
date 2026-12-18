@@ -1,0 +1,17 @@
+id,servizio,avviso_18_12,finestra_A_18_12_prima_12UTC,finestra_B_dopo_19_12_12UTC,finestra_C_dal_20_12,finestra_D_nuovi_avvisi,finestra_E_dopo_15_01_2027,nota
+D-SIM-READ,Simmer $SIM (venue sim): letture,non menzionato,PASS finestra A (cert READ_ONLY 13/14 PASS; markets sim 99/100 tradeable),PENDING,PENDING,PENDING,PENDING,non dedurre sospensione ne operativita
+D-SIM-WRITE,Simmer $SIM: ordini virtuali,non menzionato,NOT_RUN (nessuna scrittura autorizzata; trading_paused=true a livello account),PENDING,PENDING,PENDING,PENDING,102-C e FU-98-B* dipendono da questa riga; serve nuova autorizzazione SIM_WRITE
+D-PM-SIMMER-BUY,Polymarket via Simmer: BUY,chiusi dal 18/12,NOT_RUN (LIVE OFF: non verificabile senza ordine reale),NOT_RUN,NOT_RUN,PENDING,PENDING,TEMPORARILY_UNAVAILABLE dichiarato dal provider
+D-PM-SIMMER-SELL,Polymarket via Simmer: SELL,fino al 19/12 12:00 UTC,NOT_RUN (LIVE OFF),NOT_RUN,NOT_RUN,PENDING,PENDING,nessuna posizione LIVE del progetto
+D-PM-SIMMER-SLTP,Polymarket via Simmer: stop-loss/take-profit automatici,"inaffidabili, cessano il 19/12",NOT_RUN,NOT_RUN,NOT_RUN,PENDING,PENDING,impatta FU-98-B5/B6 per la venue polymarket
+D-PM-SIMMER-READ,Polymarket via Simmer: letture mercati,non menzionato,"PASS finestra A (1000 troncato, 97/100 tradeable, 97 freschi)",PENDING,PENDING,PENDING,PENDING,HTTP 200 non basta: verificare freschezza
+D-KALSHI-SIMMER,Kalshi via Simmer: letture,non menzionato,"PASS finestra A (695 troncato, 100/100 tradeable, 77 freschi)",PENDING,PENDING,PENDING,PENDING,scritture LIVE fuori perimetro
+D-HIST,Storico trade e P&L Simmer,possibili lacune dal 20/12,"PASS finestra A (trades_sim 4 righe, ultima 2026-12-13T10:12:48Z)",PENDING,PENDING (rischio dichiarato),PENDING,PENDING,rischio per #102 riconciliazione: nessuna conferma da storico incompleto
+D-WITHDRAW,"Prelievi, riscossione vincite, cancellazione da dashboard",operativi,NOT_APPLICABLE (operazioni finanziarie vietate in questo mandato),NOT_APPLICABLE,NOT_APPLICABLE,NOT_APPLICABLE,NOT_APPLICABLE,
+D-SUBS,Rinnovi abbonamento,sospesi,NOT_APPLICABLE (piano Free),NOT_APPLICABLE,NOT_APPLICABLE,NOT_APPLICABLE,NOT_APPLICABLE,
+D-SDK,simmer-sdk PyPI,non menzionato,0.27.3 = VPS (verificato 18/12),PENDING,PENDING,PENDING,PENDING,
+D-MCP-NATIVE,simmer-mcp npm,non menzionato,"3.5.14 = VPS, 24 tool (verificato 18/12)",PENDING,PENDING,PENDING,PENDING,
+D-DOCS,docs.simmer.markets,nessun banner,"92/92 pagine invariate, openapi identico byte per byte",PENDING,PENDING,PENDING,PENDING,
+D-PM-DIRECT,Polymarket diretto (Gamma/CLOB),fuori avviso,letture pubbliche Gamma solo nel bridge Node (local:polymarket_*); nessun adattatore nel gateway Python,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,indipendenza da Simmer: PR futura
+D-KALSHI-DIRECT,Kalshi diretto,fuori avviso,NOT_IMPLEMENTED,NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,#104
+D-OWN-SIM,Simulazione e ledger proprietari,n/a,"IMPLEMENTED_LOCAL parziale (journal, ledger, paper); nessun motore SIM indipendente dal provider certificato",NOT_RUN,NOT_RUN,NOT_RUN,NOT_RUN,#111 continuita
