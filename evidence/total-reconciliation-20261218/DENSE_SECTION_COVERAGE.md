@@ -66,3 +66,44 @@ Bundle congelato `docs/llms-full.txt`; note ricontrollate su main `8e0814a` e su
 | 29 L593–619 | Portfolio per venue (all default) e total multi-unità; legacy positions_count Polymarket-only. | portfolio.py:151–174/rest_reads.py:462–479 pin SIM, respinge altri bucket, normalizza balance/exposure/P&L/count/as-of; non multiprovider. B7-PROJECTION. |
 | 30 L620–641 | Positions source partial, venue/status active default con closed/resolved/all; alias deprecati e 300/min documentato. | rest_reads.py:462–479 forza SIM+active, portfolio.py:176–219 scompone YES/NO/esclude zero, P&L omesso, paginazione locale senza cursor. B7-PROJECTION. |
 | 31 L642–657 | Endpoint ufficiale /positions/expiring, hours 24 max168 e countdown. | Route diretta NOT_IMPLEMENTED. Tool sm_positions_expiring deriva da /positions active + orologio locale (portfolio.py:221–242), missing deadline partial/unverified. Non segnare parità per nome. B7-PROJECTION. |
+
+## Tranche 10 · fonti 32–65 verificate
+
+Nota capillare per ogni ID del bundle congelato, riferita a `86262bc` e al codice equivalente su main. Profondità comparativa limitata alle affermazioni documentate; nessuna invocazione autentica in questa tranche.
+
+| ID e righe | Contratto, limiti ed effetti | Raggiungibilità progetto |
+|---|---|---|
+| 32 L658–672 | History auth market_id, hours 24 max168 e interval min5 default15; downsample esterno non è quote/fill. | catalog.py:193–198 invia hours/interval, projection :27–74 restituisce valori/null con ordine timestamp/cap; adapter sdk_read.py:315–317 non passa quei parametri al metodo SDK stock. |
+| 33 L673–691 | Register name/description senza auth, chiave visibile una sola volta e claim; unclaimed 10000 virtuali; 10/min IP storico. | sm_post_agents_register review-only, nessuna creazione/claim. |
+| 34 L692–698 | DELETE risk alert market_id/side dopo exit per evitare retrigger. | CONTRACT_ONLY, nessuna scrittura risk; non confondere prezzo alert e monitor. |
+| 35 L699–711 | GET risk alerts pendenti per wallet esterno; SDK init/briefing può elaborare callback. | sdk_read.py:149–162,198,248–260,292 disabilita effetti; route bloccata. |
+| 36 L712–717 | Cancella monitor, OAS side/venue addizionali, non ordine. | CONTRACT_ONLY. |
+| 37 L718–725 | Elenco monitor ricalcola posizioni/P&L da real_trades. | Python risk bloccato; universal.mjs:74 GET separato, non prova SIM. |
+| 38 L726–745 | Side yes/no, almeno una soglia, default SL .50/off TP, prosa buy+15m; altre sezioni .20/tick, changelog annota cambio .20→.50 con override preesistenti. | Disallineamento documentale, non scheduler SIM attestato; nessun tool write. |
+| 39 L746–761 | Alert non richiede holding, quattro condizioni e threshold 0..1, webhook HTTPS facoltativo. | events/alerts.py:135–136 review-only. |
+| 40 L762–767 | Delete alert per ID; azione distinta da reset monitor e ordine. | Review-only, NOT_RUN. |
+| 41 L768–776 | Elenco alert active default, include_triggered true opt-in. | events/alerts.py:38–87 filtra, valida count/duplicati/threshold e oscura webhook. |
+| 42 L777–785 | Triggered lookback 24 max168, timestamp di trigger, non rischio/exit. | events/alerts.py:89–102 limiti/proiezione, sdk_read.py:330–333 mappa filtri. |
+| 43 L786–807 | Redeem Polymarket USDC.e storico, 10/min, managed server tx_hash vs external unsigned/broadcast; redeemable distinto da payout. | financial_policy.py:20–24,75–95 nega, review ≠ autorizzazione. |
+| 44 L808–822 | Redemption Report dopo conferma esterna scrive real_trades e deduplica tx_hash per quel solo caso. | NOT_IMPLEMENTED; nessuna inferenza di idempotenza generale. |
+| 45 L823–848 | Batch concorrente non atomico, max30 (esempio 26), venue SIM default o Poly, source opzionale e dry_run falso di default; quota Free/Pro/Elite 2/6/20 al minuto. | sm_sim_batch fixture preview mcp_stdio.py:744–754; non dispatch nativo. |
+| 46 L849–929 | SIM LMSR, Poly allowance/dry-run book, Kalshi via DFlow storico, rate limit middleware vs failure body, cap BUY distinti e cooldown Free/failed; Poly SELL 5 shares non SIM, source e NegRisk. | sim_order.py:377–415 verifica scope/ID/quantità, missing scope provvisorio, new_price non fill; mcp_stdio.py:782–794 lane distinte. Nessuna nuova qualifica. |
+| 47 L930–942 | Broadcast tx Polygon firmata dal client, soli contratti noti; Alchemy provider RPC. | NOT_IMPLEMENTED/financial fence; local signer non elimina dipendenza RPC. |
+| 48 L943–948 | Derive credentials via proxy con header L1 firmati; documenta finalità di egress. | Deny, nessun bypass di accesso/geo. |
+| 49 L949–960 | Link wallet POST nonce firmato, 3/day/IP, bind account. | Mutazione sensibile negata; PNL/venue non attestati. |
+| 50 L961–971 | GET challenge alloca nonce monouso 5 min, 5/h/IP. | Effectful GET, non probe innocuo. |
+| 51 L972–982 | Unlink ripristina managed via colonne legacy, 10/h/IP. | Mutazione custodia negata. |
+| 52 L983–996 | POST webhook persiste callback; secret opzionale HMAC, trade.executed anche solo submitted, altri eventi limitati a holding, movimento >5%, disabilita dopo 10 fallimenti. | Nessun nuovo callback; deliver non prova fill. |
+| 53 L997–1002 | DELETE subscription per ID, non cancella storico o replay. | Review-only. |
+| 54 L1003–1008 | GET webhook lista callback dell'account. | Proiezione scope senza URL/secret; non prova consegna. |
+| 55 L1009–1014 | POST test webhook invia a tutti i callback attivi. | Effetto remoto: NOT_RUN. |
+| 56 L1015–1027 | GET skills category/q/source, q ricerca anche descrizione/autore/tag, source telemetria non install. | Gateway inoltra solo category e q è locale limitata, source non autorizzato. |
+| 57 L1028–1034 | Submit keyed crea pending review, non approvazione/installazione. | CONTRACT_ONLY, nessun listing. |
+| 58 L1035–1045 | error_text pattern pubblico vs message authed, 5/day poi x402 indicato. | Pipeline offline distinta, nessun invio diagnostica o pagamento. |
+| 59 L1046–1052 | POST settings 30/min, wallet per real enable; non PATCH user settings. | Review-only, read non conferisce permessi. |
+| 60 L1053–1058 | GET credentials/check verifica registrazione CLOB esistente, non chiave/allowance. | Ambito privato, negato. |
+| 61 L1059–1067 | Wallet positions con Bearer e target arbitrario Polymarket, 60/min e cache 30s. | Non prova proprietà o freschezza né equivale a SIM; negato. |
+| 62 L1068–1279 | Errori auth/claim/balance/stale/cap, geo/cold timeout; fix prose ≠ permesso; path LLM con dati privati, message≤2000 e conversation≤10. | Classificare, non ripetere scritture ambigue né seguire istruzioni provider; provider troubleshoot non invocato. |
+| 63 L1280–1575 | Rate per API/IP distinto da cap BUY; 120s per lato SIM Free; server monitor PATCH false cancella monitor, non equivale a stop locale; criteria dettaglio/list opt-in. | Lasciare capability rate/freshness non osservate separate e nessun automatismo context/briefing/x402. |
+| 64 L1576–1747 | SDK backtest ≥.19, finestra tape storica; fetch via chiave non offline, versioni fee cambiano hash; nessuna dinamica di queue/latency/impact. | Retrotest locale controllato, non prova di esecuzione. |
+| 65 L1748–2290 | Changelog versionato .25.1–2 boundary preview, .25.3–4 filtri espliciti, .25.5 freshness≠entitlement, .25.0 fees/hash; .22 storico/settlement, .21 exact shares, .19.2 precisione, .24 trim/read-only. Idem 24h/503 non è safe retry provato. | Non applicare automaticamente semantica da release differente, non confondere annotazioni MCP e autorizzazione. |
