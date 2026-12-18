@@ -1,6 +1,6 @@
 # DOC-FUNCTIONAL — verifica funzionale
 
-**Checkpoint 10, non candidato al merge.** Base `8e0814ad2b0eba6c7163de25e9c28dea3fe97648`; continuità con #112, #88, #97 e #113 M01/M02. Nessuna modifica applicativa, di contratti ufficiali, credenziali o AGENTS.md. Nessuna scrittura SIM, DEMO o LIVE. FU-102-JD e MP-CORE restano non avviate.
+**Checkpoint 13, non candidato al merge.** Base `8e0814ad2b0eba6c7163de25e9c28dea3fe97648`; continuità con #112, #88, #97 e #113 M01/M02. Nessuna modifica applicativa, di contratti ufficiali, credenziali o AGENTS.md. Nessuna scrittura SIM, DEMO o LIVE. FU-102-JD e MP-CORE restano non avviate.
 
 ## Evidenze e limiti
 
@@ -9,7 +9,7 @@
 | Fonti Simmer | [Matrice funzionale](SIMMER_SOURCE_FUNCTIONAL_REVIEW.csv), note individuali e intervalli nel bundle | 92/92 lette integralmente, con note funzionali per fonte. Nessuna probe provider da parte dei revisori delle fonti. |
 | OpenAPI | [Registro B](B_PROVIDER_OPERATIONS.csv) | 88 contratti indicizzati, 88 note di instradamento statico a diversa profondità, di cui [88 approfondimenti campo per campo](OPENAPI_FIELD_GAPS.md); 49 riferimenti candidati a chiamate dirette SDK 0.27.3 e 12 JavaScript native MCP 3.5.13 storico. Non sono indicatori di supporto runtime della release corrente. |
 | MCP e CLI | [Traccia 131 elementi](MCP_FUNCTIONAL_TRACE.csv) | 97 gateway Python, 30 operazioni CLI Node, 1 HTTP fixture, 3 PAPER. Riferimenti candidati statici e dispatch. Tranche offline: Python 81 PASS/4 skip, Node 46 PASS. Nessuna frazione 131/131 di prove. |
-| GitHub | [Decisioni aperte e 26 schede](DOC_FUNCTIONAL_GITHUB_AND_CARDS.md) | 12 issue aperte, 325 commenti delle issue e 399 elementi delle timeline PR nel perimetro rilevato. 724 URL distinti (include review/inline; non paragonabile a 674 commenti storici). 724 analisi semantiche, nessun residuo per estratto o solo acquisito nello snapshot corrente. Lettura integrale non conclusa. |
+| GitHub | [Decisioni aperte e 26 schede](DOC_FUNCTIONAL_GITHUB_AND_CARDS.md) | 12 issue aperte, 325 commenti delle issue e 399 elementi delle timeline PR nel perimetro rilevato. 724 URL distinti (include review/inline; non paragonabile a 674 commenti storici). 724 analisi semantiche, nessun residuo per estratto o solo acquisito nello snapshot corrente. 12/12 corpi delle issue aperte e 98 descrizioni PR lette; 4 PR senza descrizione. [Archivio PR](GITHUB_PR_BODY_REVIEW.md). Verifica incrementale oltre lo snapshot ancora aperta. |
 | Documentazione interna | [Inventario](INTERNAL_DOCUMENTS.csv) e [perimetri M01/M02](M01_M02_PROVIDER_BOUNDARIES.md) | 240 documenti del progetto classificati staticamente, 94 provider/mirror e 6 template storici distinti; nessun duplicato byte per byte riscontrato. Solo i rilievi motivati contano come semantici. |
 | Piano E | [Registro E](E_MASTER_PR_EXECUTION_PLAN.csv) | 25 PR minime proposte dopo l’eventuale merge della #114, 26 inclusa questa: tre split motivati in E_MAPPING. Non è un’autorizzazione alla roadmap. |
 
@@ -68,3 +68,10 @@ Ampliare traccia statica di parametri/campi e limiti concretamente confermati, d
 - 195 originali storici residui e 3 nuovi checkpoint letti e annotati: **724/724 URL** nello snapshot riconciliato, nessun ACQUIRED_ONLY. Non equivale alla copertura dell'intero repository: servono scansione conclusiva e controllo separato dei corpi PR/issue e decisioni collegate.
 - [Fonti 32–65](DENSE_SECTION_COVERAGE.md) verificate con riferimenti di riga e differenze rilevanti. Distinguere GET che alloca un nonce, POST di test che invia callback, ed evento trade.executed che può indicare solo invio.
 - Nessun gate operativo promosso, nessuna modifica al conteggio provvisorio; procedere con fonti 66–92, corpo delle PR, corrispondenza documenti↔codice e copertura HARD REAL prima dell'audit finale.
+
+### Tranche 11–13 · perimetro e riqualifica dei gate
+
+- [Fonti 01–92](DENSE_SECTION_COVERAGE.md): tutte con note di sezione; l'indice meccanico non è prova di completezza semantica per ogni intestazione.
+- [Issue aperte](GITHUB_OPEN_ISSUE_BODIES_12.csv): 12/12 corpi originali analizzati separatamente dal ledger delle discussioni e dalle descrizioni PR. [Documenti interni](INTERNAL_DOCUMENTATION_SEMANTIC_REVIEW.md): confronti aggiuntivi su governance, sicurezza, collector e profili MCP, non ancora copertura totale.
+- [Crosswalk HARD REAL](HARD_REAL_24_CURRENT_CANDIDATE_CROSSWALK.csv): riscontro 24/24 contro il registro originale del 9 dicembre, con stato, candidato e fonte. I 9 PASS, 2 BLOCKED e 13 NOT_RUN restano storici. Esito operativo sul main di riferimento: **24 NOT_RUN** in questo audit, non 24 FAIL. La crosswalk assegna il criterio di riqualifica e la scheda E per ciascun gate senza cambiare lo snapshot.
+- HRM-11/13 e rilascio DEMO richiedono un mandato SIM_WRITE nuovo; la riqualifica di trasporto, installazione, recovery e raccolta dati non dipende tecnicamente da quel mandato. OpenClaw previsto come profilo facoltativo per l’architettura #113: l'eventuale variazione del criterio HRM-06 è decisione dell'owner, non un PASS implicito. SM-SAFE-SDK-INIT è un sottogate obbligatorio nei relativi profili, non un venticinquesimo HRM.
