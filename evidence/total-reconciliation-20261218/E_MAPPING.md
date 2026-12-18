@@ -89,3 +89,9 @@ Il conteggio precedente è storico. 23 unità minime includevano DOC-FUNCTIONAL.
 | HARD-FINAL | 1 campagna minima riferita a candidato immutabile; non include funzionalità mancanti né è una ripetizione automatica delle 24 attestazioni. |
 
 Sono unità perimetralmente distinte e collegabili, non promesse di quello specifico numero di commit o PR definitive. L'audit commenti e la qualificazione campo per campo possono cambiare la stima.
+
+## Tranche 6 · Kalshi tokenizzato e congelamento sviluppo
+
+[R104, confini wallet e capacità per canale](KALSHI_AND_WALLET_INDEPENDENCE.md) riconcilia #104/#113 M07–M08/M18 senza duplicare le schede. R104 obbligatoria nella proposta per REST/WS/DEMO documentati, indipendente dall'esecuzione tokenizzata. La scheda condizionata **R104-TOKEN-LEGACY** fuori dal minimo richiede disponibilità verificabile del singolo prodotto e decisione owner; il raggiungimento del catalogo non certifica vendita/riscossione. Totale minimo provvisorio ancora 25 dopo #114; +1 solo se questa scheda viene approvata, oltre alle altre voci condizionate già indicate. Il totale univoco sarà determinato alla fine della riconciliazione.
+
+Subito eseguibile ora: **solo DOC-FUNCTIONAL**, incluse letture pubbliche qualificate e analisi. Le unità tecniche che non dipendono da disponibilità esterna sono candidabili solo dopo nuova approvazione della roadmap, non autorizzate da questo registro. Separare obbligatorie tecniche, opzionali, certificazioni, provider-dependent e decisioni owner. Nessun mandato futuro è implicato nel merge della #114.

@@ -1,15 +1,15 @@
 # DOC-FUNCTIONAL — verifica funzionale
 
-**Checkpoint 5, non candidato al merge.** Base `8e0814ad2b0eba6c7163de25e9c28dea3fe97648`; continuità con #112, #88, #97 e #113 M01/M02. Nessuna modifica applicativa, di contratti ufficiali, credenziali o AGENTS.md. Nessuna scrittura SIM, DEMO o LIVE. FU-102-JD e MP-CORE restano non avviate.
+**Checkpoint 6, non candidato al merge.** Base `8e0814ad2b0eba6c7163de25e9c28dea3fe97648`; continuità con #112, #88, #97 e #113 M01/M02. Nessuna modifica applicativa, di contratti ufficiali, credenziali o AGENTS.md. Nessuna scrittura SIM, DEMO o LIVE. FU-102-JD e MP-CORE restano non avviate.
 
 ## Evidenze e limiti
 
 | Filone | Evidenza | Stato verificabile |
 |---|---|---|
 | Fonti Simmer | [Matrice funzionale](SIMMER_SOURCE_FUNCTIONAL_REVIEW.csv), note individuali e intervalli nel bundle | 92/92 lette integralmente, con note funzionali per fonte. Nessuna probe provider da parte dei revisori delle fonti. |
-| OpenAPI | [Registro B](B_PROVIDER_OPERATIONS.csv) | 88 contratti indicizzati, 88 note di instradamento statico a diversa profondità, di cui [49 approfondimenti campo per campo](OPENAPI_FIELD_GAPS.md); 49 riferimenti candidati a chiamate dirette SDK 0.27.3 e 12 JavaScript native MCP 3.5.13 storico. Non sono indicatori di supporto runtime della release corrente. |
+| OpenAPI | [Registro B](B_PROVIDER_OPERATIONS.csv) | 88 contratti indicizzati, 88 note di instradamento statico a diversa profondità, di cui [64 approfondimenti campo per campo](OPENAPI_FIELD_GAPS.md); 49 riferimenti candidati a chiamate dirette SDK 0.27.3 e 12 JavaScript native MCP 3.5.13 storico. Non sono indicatori di supporto runtime della release corrente. |
 | MCP e CLI | [Traccia 131 elementi](MCP_FUNCTIONAL_TRACE.csv) | 97 gateway Python, 30 operazioni CLI Node, 1 HTTP fixture, 3 PAPER. Riferimenti candidati statici e dispatch. Tranche offline: Python 81 PASS/4 skip, Node 46 PASS. Nessuna frazione 131/131 di prove. |
-| GitHub | [Decisioni aperte e 26 schede](DOC_FUNCTIONAL_GITHUB_AND_CARDS.md) | 12 issue aperte, 310 commenti delle issue e 394 elementi delle timeline di 101 PR acquisiti. 704 URL distinti (include review/inline; non paragonabile a 674 commenti storici). 192 analisi semantiche, 10 verifiche di estratto decisionale, 502 solo acquisiti. Lettura integrale non conclusa. |
+| GitHub | [Decisioni aperte e 26 schede](DOC_FUNCTIONAL_GITHUB_AND_CARDS.md) | 12 issue aperte, 316 commenti delle issue e 396 elementi delle timeline PR nel perimetro rilevato. 712 URL distinti (include review/inline; non paragonabile a 674 commenti storici). 240 analisi semantiche, 10 verifiche di estratto decisionale, 462 solo acquisiti. Lettura integrale non conclusa. |
 | Documentazione interna | [Inventario](INTERNAL_DOCUMENTS.csv) e [perimetri M01/M02](M01_M02_PROVIDER_BOUNDARIES.md) | 240 documenti del progetto classificati staticamente, 94 provider/mirror e 6 template storici distinti; nessun duplicato byte per byte riscontrato. Solo i rilievi motivati contano come semantici. |
 | Piano E | [Registro E](E_MASTER_PR_EXECUTION_PLAN.csv) | 25 PR minime proposte dopo l’eventuale merge della #114, 26 inclusa questa: tre split motivati in E_MAPPING. Non è un’autorizzazione alla roadmap. |
 
@@ -42,3 +42,8 @@ Ampliare traccia statica di parametri/campi e limiti concretamente confermati, d
 ### Tranche 5
 - 21 nuovi confronti campo per campo: 12 identità/storico SIM e 9 skill/creator. Non confondere gli endpoint JWT aggregati con il client API-key, né il catalogo skill filtrato localmente con la query ufficiale. Nessuna chiamata autentica.
 - [Indice navigabile delle sottosezioni](SIMMER_SECTION_INDEX.csv): intervalli e titoli estratti per 92 fonti; `INDEX_ONLY` non equivale a verifica manuale. [Guida Agents e Agent Support](DENSE_SECTION_COVERAGE.md) ora riconciliate con note per sezione; restano le sezioni non annotate.
+
+### Tranche 6 · #104, wallet e vincolo di completamento
+- [Disponibilità, custodia e attivazione](KALSHI_AND_WALLET_INDEPENDENCE.md): Kalshi diretto REST/WS/DEMO, via Simmer e tokenizzato distinti. Blocco documentato dei nuovi BUY Kalshi su Jupiter, non esteso a SELL/riscatto, Kalshi diretto o DEMO; nuova lettura pubblica del solo status produzione.
+- +15 confronti OpenAPI su contesto, briefing, rischio, alert e webhook. +40 letture storiche e +8 aggiunte post-snapshot, tutte lette integralmente; verifica dell'intera cronologia repository ancora aperta.
+- Direttiva 18/12/2026 11:52–11:53 CET: nessuno sviluppo, modifica di configurazione o altra PR applicativa. La revisione indipendente sullo SHA finale deve verificare la **copertura** di tutti i mandati, non solo il contenuto presente. Nessuna evidenza documentale rinviata. Dopo merge, CI main e rapporto con roadmap e conteggio definitivo, fermarsi fino all'approvazione esplicita dell'owner.
