@@ -44,3 +44,25 @@ Revisione del testo completo dei singoli riferimenti corti e confronto con main 
 | 16 L356–386 | Default all unisce SIM e real; alias deprecati, filtri market/data; include_failed aggiunge terminali real non superseded e causa. OAS limit 1–200=50, offset=0, agent_id solo SIM. | policy.py:32,84–96, rest_reads.py:490–508, portfolio.py:256–290 pin SIM/agente, cursor e finestra; all/real e include_failed non disponibili; SDK adapter :320–327 non ha agent_id nativo; FU-98-B7-PROJECTION. |
 
 Nuovo approfondimento puntuale: `resolved_at` è distinto da `resolves_at` nel confronto OpenAPI; nessun cambiamento del contratto locale in questa PR.
+
+## Tranche 9 · lettura documentale delle fonti 17–31
+
+Bundle congelato `docs/llms-full.txt`; note ricontrollate su main `8e0814a` e sul codice equivalente della #114. L'eventuale prova autentica storica nel registro D è separata dalla lettura.
+
+| ID e righe | Contratto, esempi e limiti | Riscontro su main e piano |
+|---|---|---|
+| 17 L387–392 | Health senza auth, DB e upstream. | policy.py:24/rest_reads.py:400–402 proiettano up/status; non qualifica dipendenze/entitlement, C111-AVAIL. |
+| 18 L393–412 | Import Kalshi da API key, tracker pubblico, quota documentata 10/min e 10/day (50/day Pro); ticker ≠ UUID Simmer. | markets/import_review.py:66–73,108–137 draft e duplicate checks, execution_permitted=false, nessun import reale; R104/B7. |
+| 19 L413–442 | Import Polymarket 10/min/10/day; shared true pubblica per claimed, implicitamente SIM-only per unclaimed; explicit false SIM-only, reimport non consuma quota e header X-Imports. Overflow x402 documentato ma vietato qui. | Draft shared=false, condition ID separato da UUID; nessun header quota né POST; B7. |
+| 20 L443–451 | Kalshi quote POST prepara transazione BYOW non firmata; SDK può proseguire con signer locale quando configurato. | venues/contract_matrix.py:19 fixture, non pura lettura per definizione e non prova della route, R104. |
+| 21 L452–460 | Kalshi submit trasmette transazione già firmata a Solana RPC e registra trade. | venues/contract_matrix.py:20–21 SIM non supportata localmente/LIVE bloccato; niente firma, no conclusione provider, R104. |
+| 22 L461–469 | Classifica combinata in quattro gruppi, limit opzionale; prose breve senza default. | catalog.py:296–314 default 20, 1..50, array o object.entries, metriche aggregate senza identità; B7-PROJECTION. |
+| 23 L470–478 | Classifica agenti SDK, P&L SIM e almeno un trade. | mcp_stdio.py:586–592 scoped streamable HTTP; catalog.py:340–367 default 1, non proietta identity/status/total_agents. B7-PROJECTION. |
+| 24 L479–491 | Polymarket/Kalshi, trader_type human/agent/all=all e limit 20 max50. | mcp_stdio.py:578–585 e catalog.py:369–399 scoped, forza agent e default1, pubblica solo metriche aggregate. B7-PROJECTION. |
+| 25 L492–505 | Importable: open e non già importati, min volume; min_volume/limit/category/venue/q. | catalog.py:279–286 default 10000/50, limit≤100 e 5 campi, nessuna scrittura autorizzata. B7. |
+| 26 L506–555 | /markets API key; alias venue/import_source e deprecati, q≥2, max50 IDs, tags/sort; tradeable_only=true salvo modalità esplicite; cap1000 dopo filtri e richiesta cap500, default50. Empty reason/hint, warning parametro, finalità, seconds_to_resolution nullable e freshness. | catalog.py:60–71,151–184 cap200, rifiuta analytics e doppioni; proietta empty_reason ma non hint/pre-filter, seconds/flags/resolved_at/outcome/criteria. rest_reads.py:443–460 ancora più ristretto. resolution_criteria default qui vs opt-in #63: conflitto documentale, non risoluzione runtime. B7-PROJECTION. |
+| 27 L556–561 | My Skills, invii privati con contatori trade, autenticazione. | sm_get_skills_mine CONTRACT_ONLY/blocked_auth; catalogo pubblico non sostituisce, B7/#89. |
+| 28 L562–592 | Opportunity ranking edge+liquidità+urgenza; venue/all, 10/max50, min divergence 0.03; side da segno, source oracle/crowd e freshness distinta. | catalog.py:288–294 proietta freshness/SIM ma non recommendation/source/score/divergence. B7-PROJECTION. |
+| 29 L593–619 | Portfolio per venue (all default) e total multi-unità; legacy positions_count Polymarket-only. | portfolio.py:151–174/rest_reads.py:462–479 pin SIM, respinge altri bucket, normalizza balance/exposure/P&L/count/as-of; non multiprovider. B7-PROJECTION. |
+| 30 L620–641 | Positions source partial, venue/status active default con closed/resolved/all; alias deprecati e 300/min documentato. | rest_reads.py:462–479 forza SIM+active, portfolio.py:176–219 scompone YES/NO/esclude zero, P&L omesso, paginazione locale senza cursor. B7-PROJECTION. |
+| 31 L642–657 | Endpoint ufficiale /positions/expiring, hours 24 max168 e countdown. | Route diretta NOT_IMPLEMENTED. Tool sm_positions_expiring deriva da /positions active + orologio locale (portfolio.py:221–242), missing deadline partial/unverified. Non segnare parità per nome. B7-PROJECTION. |

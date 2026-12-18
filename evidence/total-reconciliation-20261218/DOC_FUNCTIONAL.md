@@ -1,6 +1,6 @@
 # DOC-FUNCTIONAL — verifica funzionale
 
-**Checkpoint 8, non candidato al merge.** Base `8e0814ad2b0eba6c7163de25e9c28dea3fe97648`; continuità con #112, #88, #97 e #113 M01/M02. Nessuna modifica applicativa, di contratti ufficiali, credenziali o AGENTS.md. Nessuna scrittura SIM, DEMO o LIVE. FU-102-JD e MP-CORE restano non avviate.
+**Checkpoint 9, non candidato al merge.** Base `8e0814ad2b0eba6c7163de25e9c28dea3fe97648`; continuità con #112, #88, #97 e #113 M01/M02. Nessuna modifica applicativa, di contratti ufficiali, credenziali o AGENTS.md. Nessuna scrittura SIM, DEMO o LIVE. FU-102-JD e MP-CORE restano non avviate.
 
 ## Evidenze e limiti
 
@@ -9,7 +9,7 @@
 | Fonti Simmer | [Matrice funzionale](SIMMER_SOURCE_FUNCTIONAL_REVIEW.csv), note individuali e intervalli nel bundle | 92/92 lette integralmente, con note funzionali per fonte. Nessuna probe provider da parte dei revisori delle fonti. |
 | OpenAPI | [Registro B](B_PROVIDER_OPERATIONS.csv) | 88 contratti indicizzati, 88 note di instradamento statico a diversa profondità, di cui [88 approfondimenti campo per campo](OPENAPI_FIELD_GAPS.md); 49 riferimenti candidati a chiamate dirette SDK 0.27.3 e 12 JavaScript native MCP 3.5.13 storico. Non sono indicatori di supporto runtime della release corrente. |
 | MCP e CLI | [Traccia 131 elementi](MCP_FUNCTIONAL_TRACE.csv) | 97 gateway Python, 30 operazioni CLI Node, 1 HTTP fixture, 3 PAPER. Riferimenti candidati statici e dispatch. Tranche offline: Python 81 PASS/4 skip, Node 46 PASS. Nessuna frazione 131/131 di prove. |
-| GitHub | [Decisioni aperte e 26 schede](DOC_FUNCTIONAL_GITHUB_AND_CARDS.md) | 12 issue aperte, 321 commenti delle issue e 397 elementi delle timeline PR nel perimetro rilevato. 718 URL distinti (include review/inline; non paragonabile a 674 commenti storici). 387 analisi semantiche, nessun residuo per estratto, 331 solo acquisiti. Lettura integrale non conclusa. |
+| GitHub | [Decisioni aperte e 26 schede](DOC_FUNCTIONAL_GITHUB_AND_CARDS.md) | 12 issue aperte, 323 commenti delle issue e 398 elementi delle timeline PR nel perimetro rilevato. 721 URL distinti (include review/inline; non paragonabile a 674 commenti storici). 526 analisi semantiche, nessun residuo per estratto, 195 solo acquisiti. Lettura integrale non conclusa. |
 | Documentazione interna | [Inventario](INTERNAL_DOCUMENTS.csv) e [perimetri M01/M02](M01_M02_PROVIDER_BOUNDARIES.md) | 240 documenti del progetto classificati staticamente, 94 provider/mirror e 6 template storici distinti; nessun duplicato byte per byte riscontrato. Solo i rilievi motivati contano come semantici. |
 | Piano E | [Registro E](E_MASTER_PR_EXECUTION_PLAN.csv) | 25 PR minime proposte dopo l’eventuale merge della #114, 26 inclusa questa: tre split motivati in E_MAPPING. Non è un’autorizzazione alla roadmap. |
 
@@ -58,3 +58,8 @@ Ampliare traccia statica di parametri/campi e limiti concretamente confermati, d
 - [Fonti 03–16 verificate](DENSE_SECTION_COVERAGE.md), con limiti di discorso/OAS/implementazione; aggiunta distinzione `resolved_at` / `resolves_at` e campi scartati da Fast Markets.
 - [14 confronti sui documenti interni](INTERNAL_DOCUMENTATION_SEMANTIC_REVIEW.md), distinti da classificazione statica; resto del corpus non ancora verificato bidirezionalmente.
 - [Rabby/USDC/Polygon](KALSHI_AND_WALLET_INDEPENDENCE.md): annotati Mesh / standard deposit / bridge pUSD e discrepanza dell'esempio sul contratto USDC. Nessun trasferimento.
+
+### Tranche 9
+- 139 nuove letture integrali, inclusa la nuova disposizione nella #114. Il residuo corrente è 195 timeline PR, separato dall'audit dei corpi e dei documenti.
+- Fonti bundle 17–31 approfondite con confronto codice; altri 14 confronti bidirezionali interni. I tool expiring locali derivano da /positions, non supportano automaticamente la route ufficiale /positions/expiring.
+- [Verifica conteggio e sequenza E](E_SEQUENCE_REVIEW.md): minimo proposto 25 = 15 tecniche + 5 certificazioni + 5 dipendenti dall'esterno, al netto delle opzioni. Sequenza esplicita di lavoro da verificare a fine audit, non autorizzata e non definitiva.

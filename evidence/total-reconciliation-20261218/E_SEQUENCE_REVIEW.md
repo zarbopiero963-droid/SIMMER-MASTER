@@ -1,0 +1,22 @@
+# Piano E · verifica di conteggio e dipendenze
+
+Tranche 9, fotografia della proposta dopo #114; non approvazione, non conteggio definitivo e non autorizzazione di attività applicative. Fonte [piano E](E_MASTER_PR_EXECUTION_PLAN.csv) e [mappa E](E_MAPPING.md). Il conteggio conclusivo deve includere le lacune ancora da riconciliare prima della revisione indipendente.
+
+## Perimetro e unità
+
+32 schede in E: 1 già completata (PR-DOC-RECON/#112), 1 in corso (DOC-FUNCTIONAL/#114), 25 unità nel minimo di lavoro proposto dopo #114, 2 unità tecniche condizionate fuori minimo (FU-98-B2, R104-TOKEN-LEGACY), 2 opzionali/decisione owner (OPT-AUDIT-BRANCH, FU-AGENTS-02), 1 commerciale sospesa e non quantificata (COMM-89). Il minimo proposto di 25 si scompone in **15 tecniche, 5 certificazioni, 5 dipendenti da fattori esterni** secondo le categorie del CSV. Sono unità di perimetro, non numeri di issue o promessa di numero fisso di commit.
+
+Le 5 certificazioni **non sono tutte eseguibili subito**: 102-C e DEMO-SIM-RELEASE richiedono anche autorizzazione espressa SIM_WRITE e prova di continuità, HRM-05 richiede client/vetrina autorizzati; HARD-FINAL va valutata sulla compatibilità delle evidenze applicabili sul candidato esatto. Non ricontare queste sovrapposizioni come ulteriori unità. Politica attuale: tutte le PR applicative restano sospese; nessun tool o test è autorizzato soltanto perché elencato qui.
+
+## Sequenza tecnica proposta da verificare a fine audit
+
+| Sequenza (non autorizzata) | Unità e dipendenze | Prova di passaggio |
+|---|---|---|
+| 1–3 · fondazioni parallellizzabili | FU-102-JD; MP-CORE; FU-98-B7. Rami tecnici distinti; tutti solo dopo #114 e decisione owner. | FU-102-JD: esito non falsamente RIFIUTATO e regressione M7. MP-CORE: contratti/capability senza perdita di identità di venue. B7: inventario Registry e schema certificabile. |
+| 4–9 · profili e primi adapter | FU-98-B7-PROJECTION, C111-AVAIL, MP-SIMMER-OPTIONAL, C111-INDEP, R104, MP-LEDGER. Projection/availability dopo B7; adapter e ledger dopo prerequisiti in E, Kalshi R104 distinto da C111-INDEP. | Scope coerenti, origine identificata, errori differenziati e startup senza egress Simmer quando disabilitato. Nessun fallback d'esecuzione; ledger isolato. |
+| 10–15 · dati, recovery, simulazione e installazione | R103, R103-RECOVERY, C111-OWNSIM, R101, U-98-INSTALL, U-98-HOST-RECOVERY. R103 richiede feed appropriato per profilo, non tutte le venue insieme; recovery dopo ingestione; simulatore dopo ledger; strategie e installazione sulle dipendenze indicate nel CSV. | Snapshot/replay/stale, resume, esatta contabilità locale non equivalente a SIM provider; installazione e restore senza doppio writer o credenziali esportate. |
+| 16–18 · certificazioni iniziali | FU-98-A, HRM-05 e 102-C. I profili READ_ONLY/fixture possono essere esaminati senza 102-C; HRM-05 su infrastruttura corrente; 102-C dopo FU-102-JD e solo con condizioni e autorizzazione separate. | Transcript su SHA, prove negative e riuscite, riconciliazione verificata solo dove ammessa; metodo e sorgente espliciti. |
+| 19–23 · capacità condizionate | FU-98-B1; FU-98-B3 → FU-98-B4; FU-98-B5+B6; C111-RESTORE. I primi quattro seguono i gate indicati in E; C111-RESTORE può essere lettura quando verificata la disponibilità e lo storico richiesto. | Disponibilità per endpoint e account attestate, autorizzazioni esplicite; distinguere capacità non verificabile da collaudo superato; no replay di ordini incerti. |
+| 24–25 · certificazioni finali | HARD-FINAL, DEMO-SIM-RELEASE. Dipendenze applicabili chiuse sullo stesso candidato; ultima SIM_WRITE separata. | Nessun PASS storico trasferito, revisione indipendente, CI esatta e requisiti gate; se bloccata segnalarla senza chiamarla completa. |
+
+Le posizioni tra unità indipendenti sono una proposta di lavoro, non un vincolo tecnico artificiale. B2 e R104-TOKEN-LEGACY si inseriscono solo se le condizioni del CSV e la decisione owner lo richiedono; non rientrano oggi nel minimo. C111-RESTORE non implica riattivazione il 15 gennaio 2027. La nuova disposizione sugli aggiornamenti non modifica il conteggio.
