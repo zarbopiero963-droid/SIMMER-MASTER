@@ -139,3 +139,18 @@ OpenAPI ufficiale acquisito in `docs_acquired/openapi.md` contro main `8e0814a`.
 | POST `/wallet/credentials/derive-via-proxy` | poly_address/poly_signature/poly_timestamp/poly_nonce richiesti, 200 non tipizzato. Non trasmette auth, non deriva/proxy nessun segreto. | FU-98-B7; NOT_RUN. |
 
 Per tutti i percorsi finanziari sopra vale `financial_policy.py:21–23,63–66`. La maggior parte dichiara 200 e 422, eccetto gli status specifici indicati. Con l'aggiunta queste note coprono 88 ID univoci per il confronto statico; **non** attestano letture di tutte le fonti per sottosezione, certificazione, parità runtime o completamento dell'audit generale.
+
+## Tranche 19 · integrità del collegamento fra OpenAPI, B e note
+
+Riconteggio dal JSON congelato `docs_acquired/openapi.md` (non dallo schema non documentato). Join per metodo/path: **88/88** operazioni presenti una volta in B e una volta nel crosswalk; **88/88** operationId di B corrispondenti. Ogni ancora del crosswalk individua una riga di confronto con la rotta giusta (alcune tabelle usano prefisso comune `/api/sdk`; la prima è interamente GET). Nessun cambiamento ai contratti.
+
+| Controllo strutturale | Esito | Limite |
+|---|---:|---|
+| Parametri: posizione, nome, obbligatorietà e schema (inclusi default e rinvii) | 88/88 operazioni; 106 dichiarazioni | B non copia le 28 descrizioni a livello di parametro; leggere il puntatore in OpenAPI. Le note funzionali prevalgono su deduzioni da solo schema. |
+| Corpo: flag required e schemi per media type | 88/88; 25 corpi tutti obbligatori, 63 operazioni senza corpo dichiarato | Corpo obbligatorio non rende obbligatorie tutte le proprietà annidate. |
+| Risposte: status e schema per media type | 88/88; 158 record (87×200, 1×201, 70×422) | 57 successi hanno schema vuoto; 31 hanno schema dichiarato: dati effettivi del server non inferibili. Nessuna risposta dichiara header strutturati nello snapshot. |
+| Security OpenAPI | Nessun schema, security globale o override per operazione nello snapshot | Non significa accesso anonimo. Autorizzazione, entitlement e limiti si ricostruiscono da prosa, policy e percorsi separati. |
+
+I 70 contratti 422 dichiarano l'errore di validazione; non dimostrano che ogni risposta di rifiuto remoto abbia lo stesso corpo. Il 201 di `POST /api/sdk/agent-wallet/register` non è un difetto del trasporto **read-only**, che in `rest_reads.py:145–196` acquisisce il corpo solo per 200 e proietta gli errori (incluso 429 con Retry-After) secondo la policy di lettura. Quella rotta resta indietro al confine finanziario; non assimilare un ipotetico trasporto di registrazione wallet alla lettura. Il 409 tier_limit_reached documentato in prosa per reactivation resta fuori dai 158 record, non un campo da inventare nella risposta di B.
+
+Questo controllo rileva omissioni o riferimenti errati nei registri rispetto al contratto dichiarato. Non è revisione indipendente di ogni proiezione annidata, non risolve contraddizioni di prosa e non promuove nessuna delle 88 prove runtime da NOT_RUN.
