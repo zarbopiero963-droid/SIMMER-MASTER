@@ -671,7 +671,10 @@ class Journal:
         The exclusivity is re-read in the same write transaction as the
         append, so a conflict recorded between evaluation and commit makes
         the commit fail with SimReferenceChanged. An identical earlier
-        confirmation is idempotent; any other terminal event is a conflict.
+        confirmation is idempotent only while the reference is still exclusive
+        (B1): a stale identical commit after a later conflict is refused with
+        SimReferenceChanged, never reported as a success. Any other terminal
+        event is a conflict.
         """
         match(OP, operation)
         match(HEX, intent_hash)
@@ -686,6 +689,8 @@ class Journal:
             if not events or events[0][3] != intent_hash:
                 raise JournalDenied("Operation is outside the exact journal intent")
             if len(events) == 3 and tuple(events[2][:3]) == (2, "CONFIRMED", observation_hash):
+                if self._sim_reference(conn, operation) != reference:
+                    raise SimReferenceChanged("SIM reference is no longer exclusive")
                 return
             if len(events) != 2 or events[1][1] != "AMBIGUOUS":
                 raise JournalDenied("Checkpoint evidence conflict")

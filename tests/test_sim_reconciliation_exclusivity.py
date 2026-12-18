@@ -7,6 +7,8 @@ F-R2  the pre-claim accounting reference is bound once, never replaced.
 N-R1  exclusivity is re-checked in the commit transaction, and a conflict
       recorded after a confirmation makes the reported outcome uncertain
       without rewriting the append-only journal or permitting a retry.
+B1    an identical earlier confirmation is idempotent only while the
+      reference it names is still exclusive (review of 5d8d43c).
 """
 import hashlib
 import sqlite3
@@ -243,6 +245,185 @@ class ConfirmationExclusivity(Base):
                 self.assertIn(final.reason, ("REFERENCE_CONFLICT", "CONFIRMATION_CONTESTED"))
                 self.assertFalse(final.retry_permitted)
                 self.assert_conflicted(other)
+
+
+
+JOURNAL_SOURCE = Path(__file__).resolve().parents[1] / "src" / "simmer_master" / "storage" / "journal.py"
+FIXED_IDEMPOTENT = """            if len(events) == 3 and tuple(events[2][:3]) == (2, "CONFIRMED", observation_hash):
+                if self._sim_reference(conn, operation) != reference:
+                    raise SimReferenceChanged("SIM reference is no longer exclusive")
+                return
+"""
+DEFECTIVE_IDEMPOTENT = """            if len(events) == 3 and tuple(events[2][:3]) == (2, "CONFIRMED", observation_hash):
+                return
+"""
+
+
+def journal_events(path, op):
+    with sqlite3.connect(path) as conn:
+        return conn.execute("SELECT seq,state,evidence_hash FROM operation_events WHERE id=? ORDER BY seq",
+                            (op,)).fetchall()
+
+
+class StaleIdempotentConfirmation(Base):
+    """B1 (review of 5d8d43c): an identical earlier confirmation is idempotent
+    only while the reference it names is still exclusive."""
+
+    def stale_sequence(self, key, tid, *, conflict=True, journal=None):
+        """Journal-level sequence: evaluate A, confirm A, B takes A's trade_id,
+        then the second evaluation of A commits with its stale inputs."""
+        op, intent = self.w.attempt(f"stale-attempt-{key}", trade_id=tid)
+        other = self.w.attempt(f"stale-rival-{key}", reference=None)
+        j, h, obs = journal or self.w.journal, sha(intent), "d" * 64
+        stale = j.sim_reconciliation_inputs(op, h)["reference"]              # 1. both evaluate A
+        self.assertEqual(stale, ("ACKNOWLEDGED", trade_ref(tid)))
+        j.confirm_sim_reconciliation(op, h, stale, obs)                       # 2. the first confirms A
+        if conflict:                                                          # 3-4. B, same trade_id
+            self.assertFalse(j.bind_sim_acknowledgement(other[0], sha(other[1]), trade_ref(tid)))
+            self.assertEqual(j.sim_reconciliation_inputs(op, h)["reference"], ("CONFLICTED", None))
+        return op, intent, other, h, stale, obs
+
+    def test_stale_identical_confirmation_after_a_conflict_is_refused(self):
+        op, _, _, h, stale, obs = self.stale_sequence("0001", "t-b1-1")
+        before = journal_events(self.w.journal.path, op)
+        with self.assertRaises(SimReferenceChanged):                          # 5-6. never a success
+            self.w.journal.confirm_sim_reconciliation(op, h, stale, obs)
+        self.assertEqual(journal_events(self.w.journal.path, op), before)     # append-only, unchanged
+        self.assertEqual(self.status(op), "CONFIRMED")
+
+    def test_legitimate_idempotency_without_conflict_is_preserved(self):
+        op, _, _, h, stale, obs = self.stale_sequence("0002", "t-b1-2", conflict=False)
+        self.w.journal.confirm_sim_reconciliation(op, h, stale, obs)          # identical: still a success
+        Journal(self.root, PIN).confirm_sim_reconciliation(op, h, stale, obs)  # also after a restart
+        with self.assertRaises(JournalDenied):
+            self.w.journal.confirm_sim_reconciliation(op, h, stale, "f" * 64)  # different observation
+        self.assertEqual(len(journal_events(self.w.journal.path, op)), 3)
+
+    def test_stale_confirmation_is_refused_after_a_restart(self):
+        op, intent, _, h, stale, obs = self.stale_sequence("0003", "t-b1-3")
+        reopened = Journal(self.root, PIN)
+        with self.assertRaises(SimReferenceChanged):
+            reopened.confirm_sim_reconciliation(op, h, stale, obs)
+        self.assertEqual(reopened.sim_reconciliation_inputs(op, h)["reference"], ("CONFLICTED", None))
+        self.assertEqual(reopened.operation_status(op)["status"], "CONFIRMED")
+        result = self.restarted().reconcile(op, intent)
+        self.assertEqual((result.state, result.reason), ("ESITO_INCERTO", "CONFIRMATION_CONTESTED"))
+        self.assertFalse(result.retry_permitted)
+
+    def two_reconcilers(self, key, tid, *, conflict=True):
+        """Through SimReconciler.reconcile: the second evaluates A, then the
+        first confirms A and B takes the trade_id, then the second commits."""
+        op, intent = self.w.attempt(f"stale-attempt-{key}", trade_id=tid)
+        other = self.w.attempt(f"stale-rival-{key}", reference=None)
+        self.w.fill(tid)
+        first, second = self.w.reconciler, self.restarted()
+        evaluate, seen = second._evaluate, {}
+
+        def interleaved(*args):
+            started = self.w.now
+            outcome = evaluate(*args)
+            # Same fixture instants for the first evaluation: both evaluations
+            # observe the same ledger window, so the same observation hash.
+            self.w.now = started
+            self.interleave(seen, first, op, intent, other, tid, conflict)
+            return outcome
+        second._evaluate = interleaved
+        result = second.reconcile(op, intent)
+        return op, intent, other, seen, result
+
+    def interleave(self, seen, first, op, intent, other, tid, conflict):
+        seen["first"] = first.reconcile(op, intent)
+        if conflict:
+            seen["bound"] = Journal(self.root, PIN).bind_sim_acknowledgement(
+                other[0], sha(other[1]), trade_ref(tid))
+        seen["events"] = journal_events(self.w.journal.path, op)
+        seen["calls"] = len(self.w.f.calls)
+
+    def assert_contested(self, op, intent, seen, result):
+        self.assertEqual(seen["first"].state, "CONFERMATO")
+        self.assertIs(seen["bound"], False)
+        self.assertEqual((result.state, result.journal_status, result.reference, result.reason),
+                         ("ESITO_INCERTO", "CONFIRMED", "CONFLICTED", "CONFIRMATION_CONTESTED"))
+        self.assertFalse(result.retry_permitted)
+        self.assertEqual(result.evidence_digest, seen["first"].evidence_digest)  # the identical hash
+        self.assertEqual(journal_events(self.w.journal.path, op), seen["events"])  # nothing appended
+        self.assertEqual(len(self.w.f.calls), seen["calls"])                    # no read, no POST after
+        for reconciler in (self.w.reconciler, self.restarted()):
+            again = reconciler.reconcile(op, intent)
+            self.assertEqual((again.state, again.reason), ("ESITO_INCERTO", "CONFIRMATION_CONTESTED"))
+            self.assertFalse(again.retry_permitted)
+
+    def test_reconcile_never_reports_a_stale_confirmation(self):
+        op, intent, other, seen, result = self.two_reconcilers("0004", "t-b1-4")
+        self.assert_contested(op, intent, seen, result)
+        self.assert_conflicted(other)
+
+    def test_reconcile_keeps_legitimate_idempotency_without_conflict(self):
+        op, intent, _, seen, result = self.two_reconcilers("0005", "t-b1-5", conflict=False)
+        self.assertEqual(seen["first"].state, "CONFERMATO")
+        self.assertEqual((result.state, result.reason), ("CONFERMATO", "CONFIRMED"))
+        self.assertEqual(result.evidence_digest, seen["first"].evidence_digest)
+        self.assertEqual(journal_events(self.w.journal.path, op), seen["events"])
+        self.assertEqual(self.restarted().reconcile(op, intent).state, "CONFERMATO")
+
+    def test_concurrent_stale_commit_threads(self):
+        """Controlled synchronisation across threads and journal handles."""
+        op, intent = self.w.attempt("stale-attempt-0007", trade_id="t-b1-7")
+        other = self.w.attempt("stale-rival-0007", reference=None)
+        self.w.fill("t-b1-7")
+        second = self.restarted()
+        evaluate = second._evaluate
+        evaluated, released, box = threading.Event(), threading.Event(), {}
+
+        def held(*args):
+            box["started"] = self.w.now
+            outcome = evaluate(*args)
+            evaluated.set()
+            if not released.wait(30):
+                raise AssertionError("not released")
+            return outcome
+        second._evaluate = held
+
+        def run():
+            try:
+                box["result"] = second.reconcile(op, intent)
+            except BaseException as exc:  # pragma: no cover - reported below
+                box["error"] = exc
+        worker = threading.Thread(target=run)
+        worker.start()
+        self.assertTrue(evaluated.wait(30))
+        self.w.now = box["started"]                                       # same observation hash
+        seen = {"first": self.w.reconciler.reconcile(op, intent)}        # main thread: confirm A
+        rival = threading.Thread(target=lambda: seen.__setitem__(
+            "bound", Journal(self.root, PIN).bind_sim_acknowledgement(other[0], sha(other[1]), trade_ref("t-b1-7"))))
+        rival.start()                                                     # third thread: B, same trade_id
+        rival.join(30)
+        seen["events"] = journal_events(self.w.journal.path, op)
+        seen["calls"] = len(self.w.f.calls)
+        released.set()
+        worker.join(30)
+        self.assertFalse(worker.is_alive())
+        self.assertNotIn("error", box)
+        self.assert_contested(op, intent, seen, box["result"])
+
+    def test_mutant_reintroducing_the_defect_is_detected(self):
+        """Mutation: the idempotent return before the exclusivity re-check."""
+        import importlib.util
+        import sys
+        source = JOURNAL_SOURCE.read_text()
+        self.assertEqual(source.count(FIXED_IDEMPOTENT), 1)
+        spec = importlib.util.spec_from_loader("simmer_master.storage._journal_b1_mutant", loader=None)
+        mutant = importlib.util.module_from_spec(spec)
+        mutant.__package__ = "simmer_master.storage"
+        sys.modules[spec.name] = mutant
+        self.addCleanup(sys.modules.pop, spec.name, None)
+        exec(compile(source.replace(FIXED_IDEMPOTENT, DEFECTIVE_IDEMPOTENT), str(JOURNAL_SOURCE), "exec"),
+             mutant.__dict__)
+        op, _, _, h, stale, obs = self.stale_sequence("0008", "t-b1-8")
+        defective = mutant.Journal(self.root, PIN)
+        defective.confirm_sim_reconciliation(op, h, stale, obs)          # the mutant reports success...
+        with self.assertRaises(SimReferenceChanged):                      # ...the fix does not
+            Journal(self.root, PIN).confirm_sim_reconciliation(op, h, stale, obs)
 
 
 if __name__ == "__main__":
