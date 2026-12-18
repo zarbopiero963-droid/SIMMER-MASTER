@@ -1,0 +1,75 @@
+# E · Mappatura delle lacune F01–F09 e delle schede della roadmap sul piano E
+
+Fonti:
+- [MASTER_GAP_REGISTER_FOLLOWUP.md](../../MASTER_GAP_REGISTER_FOLLOWUP.md), F01–F09;
+- [roadmap/UNIVERSAL_PORTABILITY.md](../../roadmap/UNIVERSAL_PORTABILITY.md), schede R22–R30+;
+- per F01/F09: [residual-r22](../residual-r22/README.md); per F02/F03: [residual-r23](../residual-r23/README.md); per F09: [residual-r24](../residual-r24/README.md).
+
+Le etichette R dei titoli delle PR GitHub non coincidono con le schede della roadmap: per esempio la PR "R27" è il laboratorio Colab e la PR "R28" contiene i profili hosting. Qui "scheda" indica sempre la riga della roadmap.
+
+## Lacune F01–F09
+
+| Lacuna | Stato su main | Righe del piano E |
+|---|---|---|
+| F01 parità REST/SDK/MCP | aperta (residual-r22) | FU-98-B7, FU-98-A |
+| F02 transizione fra host e riconciliazione degli intenti sospesi | aperta (residual-r23) | U-98-INSTALL (fra host); FU-102-JD e 102-C (intenti ambigui SIM) |
+| F03 capitale condiviso, riciclo e redemption | aperta (residual-r23) | R101 (riciclo dopo riconciliazione autorizzata); FU-98-B7 (redemption nativa) |
+| F04 ordini SIM autentici | aperta | 102-C |
+| F05 batch e parziali | aperta | FU-98-B1 |
+| F06 cashout totale/parziale | coperto in SIM da #100 (SW-LIFE-02/03) secondo [#98](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/98#issuecomment-7811896635); il registro F non è aggiornato | verifica in HARD-FINAL |
+| F07 stop-loss / take-profit | aperta | FU-98-B5+B6 |
+| F08 dutching | aperta | FU-98-B2 (condizionale) |
+| F09 integrazione nel gateway e nei client | aperta (residual-r22, r24) | U-98-INSTALL, HRM-05, FU-98-A |
+
+## Schede della roadmap R22–R30+
+
+| Scheda | Righe del piano E | Nota |
+|---|---|---|
+| R22 inventario riconciliato | FU-98-B7 | |
+| R23 ledger e portabilità dati | U-98-INSTALL (F02), R101 (F03) | ledger SQLite/PostgreSQL integrato; restano F02 e F03 |
+| R24 gateway e confini di accesso | U-98-INSTALL | |
+| R25 adattatore Sites e profili client | HRM-05 | |
+| R26 installazione riproducibile | U-98-INSTALL | stato di chiusura scheda per scheda: ASSUMED aperto |
+| R27 profili hosting | U-98-INSTALL | stato di chiusura scheda per scheda: ASSUMED aperto |
+| R28 operazioni SIM e piani | 102-C, FU-98-B1…B4 | |
+| R29 strategie e segnali H24 | R101, FU-98-B2, FU-98-B5+B6 | |
+| R30+ convergenza e certificazione | R103, HARD-FINAL | |
+
+## Linee di continuità della #111
+
+| Linea | Righe del piano E |
+|---|---|
+| 1 registro della disponibilità per provider | C111-AVAIL |
+| 2 dati obsoleti esposti via MCP | R103 |
+| 3 adattatori diretti | C111-INDEP (Polymarket REST+WS), R104 (Kalshi) |
+| 4 ledger e simulazione proprietari | C111-OWNSIM |
+| 5 riconciliazione dopo il ripristino | C111-RESTORE |
+
+Le 26 schede della [#2](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/2#issuecomment-7559747766) sono assegnazioni, non PR. La loro mappatura scheda per scheda è NOT_RUN in questa tornata.
+
+## Migrazione multiprovider #113 (proposta)
+
+[Requisiti M01–M18](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/113). Una sola riga responsabile per requisito; le contribuzioni secondarie non aggiungono PR. Il riferimento A–E è tematico: B resta esclusivamente OpenAPI Simmer, C non accresce l'inventario attuale, D non dichiara nuove osservazioni. La voce M18 è progettuale, con LIVE OFF.
+
+| ID | PR responsabile | Registri pertinenti | Perimetro e contributi |
+|---|---|---|---|
+| M01 | DOC-FUNCTIONAL | A/B/C/E | Inventario avvio, configurazione, rete, ordini, storage e test su main; versione installata da provare. |
+| M02 | DOC-FUNCTIONAL | A/B/C/E | Verifica funzionale fonti, parità campi e regressioni; B7 realizza il registry a valle. |
+| M03 | MP-CORE | A/E | ADR reversibile, migrazione e rollback; non trasferire certificazioni tra perimetri. |
+| M04 | MP-CORE | A/B/C/D/E | Confini e modello di capacità; C111-AVAIL/B7 pubblicano stati, limiti e freschezza. |
+| M05 | MP-SIMMER-OPTIONAL | A/B/C/D/E | Bootstrap e compatibilità Simmer opzionale, senza OpenClaw obbligatorio. |
+| M06 | C111-INDEP | A/D/E | Letture Polymarket dirette ufficiali, senza esecuzione o relay monetario. |
+| M07 | R104 | A/D/E | Kalshi diretto: pubblico, DEMO e produzione distinti; nessun ordine in questa fase. |
+| M08 | MP-CORE | A/B/D/E | Identificativi originali, precisione, scadenze e regole; adapter forniscono la mappatura. |
+| M09 | R103 | A/C/D/E | Collector senza client AI, gap, snapshot, deduplica, checkpoint e prova H24. |
+| M10 | MP-LEDGER | A/D/E | Contabilità per provider/account/strategia, backup e migrazioni ripetibili. |
+| M11 | C111-OWNSIM | A/C/D/E | Matching PAPER persistente; no doppio consumo di liquidità. |
+| M12 | C111-OWNSIM | A/C/D/E | Uscite, batch, dutching e monitor locali, distinti dalle FU-98-B Simmer. |
+| M13 | R101 | A/C/E | Backtest e replay datati, niente dati futuri; PAPER ≠ $SIM ≠ DEMO ≠ LIVE. |
+| M14 | MP-LEDGER | A/B/D/E | Generalizzazione delle invarianti; FU-102-JD, 102-C e C111-RESTORE mantengono le prove Simmer separate. |
+| M15 | R101 | A/C/E | Ciclo strategie e segregazione degli intenti/quote sullo stesso mercato. |
+| M16 | FU-98-A | A/B/C/E | B7 per registry, HRM-05 per client; transcript initialize/tools/list/tools/call per profilo. |
+| M17 | U-98-INSTALL | A/C/D/E | VPS pulita: installazione, segreti, supervisione, backup/rollback; HARD-FINAL qualifica lo scenario di #113. |
+| M18 | MP-CORE | A/C/D/E | Solo architettura e requisiti per venue; nessuna attivazione, trasferimento o fallback. |
+
+**Conteggio verificabile della proposta E:** 28 righe = 14 tecniche + 5 di certificazione + 6 esterne (1 condizionale) + 2 opzionali + 1 commerciale sospesa. Minimo **24 inclusa #112 / 23 dopo merge**, di cui 5 dipendenti da fattori esterni; +1 solo se FU-98-B2 rientra nel perimetro, a parte gli opzionali. Non è un totale definitivo: B7, HARD-FINAL e altre righe con granularità aperta possono richiedere più di una PR. Nessun merge o nuovo ordine di sviluppo implicito.
