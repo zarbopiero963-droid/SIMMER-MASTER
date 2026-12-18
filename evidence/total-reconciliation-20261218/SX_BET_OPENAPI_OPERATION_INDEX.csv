@@ -1,0 +1,61 @@
+method,path,operation_id,tags,security_declared,parameters,body_required,request_media_types,response_status_codes,oas_pointer,review_state,runtime
+POST,/heartbeat,registerHeartbeat,Heartbeat,"[{""ApiKeyAuth"":[]}]",,True,application/json,201;400,#/paths/~1heartbeat/post,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/sports,getSports,Sports Data,UNDECLARED,,NO_BODY,,200,#/paths/~1sports/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/leagues,getLeagues,Sports Data,UNDECLARED,query:sportId,NO_BODY,,200,#/paths/~1leagues/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/leagues/active,getActiveLeagues,Sports Data,UNDECLARED,query:sportId,NO_BODY,,200,#/paths/~1leagues~1active/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/fixture/active,getActiveFixtures,Sports Data,UNDECLARED,query:leagueId,NO_BODY,,200,#/paths/~1fixture~1active/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/fixture/status,getFixtureStatus,Sports Data,UNDECLARED,query:sportXEventIds,NO_BODY,,200;400,#/paths/~1fixture~1status/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/search,searchEvents,Sports Data,UNDECLARED,query:query,NO_BODY,,200;400,#/paths/~1search/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/live-scores,getLiveScores,Sports Data,UNDECLARED,query:sportXEventIds,NO_BODY,,200,#/paths/~1live-scores/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/markets/active,getActiveMarkets,Markets,UNDECLARED,query:onlyMainLine;query:eventId;query:leagueId;query:sportIds;query:liveOnly;query:betGroup;query:type;query:paginationKey;query:pageSize;query:gameTime,NO_BODY,,200,#/paths/~1markets~1active/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/markets/find,findMarkets,Markets,UNDECLARED,query:marketHashes,NO_BODY,,200;400,#/paths/~1markets~1find/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/markets/popular,getPopularMarkets,Markets,UNDECLARED,,NO_BODY,,200,#/paths/~1markets~1popular/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/orders-v3,getOrdersV3,Orders,"[{""SxApiKey"":[]}]",query:marketHash;query:eventId;query:sortBy;query:sortAsc;query:perPage;query:nextKey,NO_BODY,,200;400;401;503,#/paths/~1orders-v3/get,SCHEMA_INDEX_ONLY,NOT_RUN
+POST,/orders-v3,createOrdersV3,Orders,"[{""SxApiKey"":[]}]",,True,application/json,200;400;401;403;503,#/paths/~1orders-v3/post,SCHEMA_INDEX_ONLY,NOT_RUN
+DELETE,/orders-v3,cancelOrdersV3,Orders,"[{""SxApiKey"":[]}]",,True,application/json,200;400;401;500;503,#/paths/~1orders-v3/delete,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/orders-v3/{orderId},getOrderV3ById,Orders,"[{""SxApiKey"":[]}]",path:orderId,NO_BODY,,200;404;503,#/paths/~1orders-v3~1{orderId}/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/orders-v3/batch,getOrdersV3ByIds,Orders,"[{""SxApiKey"":[]}]",query:orderIds,NO_BODY,,200;400;401;503,#/paths/~1orders-v3~1batch/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/orders-v3/client/{clientOrderId},getOrderV3ByClientId,Orders,"[{""SxApiKey"":[]}]",path:clientOrderId,NO_BODY,,200;400;404;503,#/paths/~1orders-v3~1client~1{clientOrderId}/get,SCHEMA_INDEX_ONLY,NOT_RUN
+DELETE,/orders-v3/all,cancelOrdersV3All,Orders,"[{""SxApiKey"":[]}]",,NO_BODY,,200;401;500;503,#/paths/~1orders-v3~1all/delete,SCHEMA_INDEX_ONLY,NOT_RUN
+DELETE,/orders-v3/event,cancelOrdersV3Event,Orders,"[{""SxApiKey"":[]}]",query:eventId,NO_BODY,,200;400;401;500;503,#/paths/~1orders-v3~1event/delete,SCHEMA_INDEX_ONLY,NOT_RUN
+DELETE,/orders-v3/market,cancelOrdersV3Market,Orders,"[{""SxApiKey"":[]}]",query:marketHash,NO_BODY,,200;400;401;500;503,#/paths/~1orders-v3~1market/delete,SCHEMA_INDEX_ONLY,NOT_RUN
+POST,/heartbeat/v3,setHeartbeatV3,Orders,"[{""SxApiKey"":[]}]",,True,application/json,200;400;401;503,#/paths/~1heartbeat~1v3/post,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/orderbook-v3/snapshot/market,getMarketOrderbookSnapshotV3,Orders,"[{""SxApiKey"":[]}]",query:marketHash;query:showTakerPerspective,NO_BODY,,200;400;401;404;503,#/paths/~1orderbook-v3~1snapshot~1market/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/orderbook-v3/snapshot/event,getEventOrderbookSnapshotV3,Orders,"[{""SxApiKey"":[]}]",query:eventId;query:nextKey;query:showTakerPerspective,NO_BODY,,200;400;401;503,#/paths/~1orderbook-v3~1snapshot~1event/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/orders-v3/odds/best,getBestOddsV3,Orders,"[{""SxApiKey"":[]}]",query:marketHashes;query:showTakerPerspective,NO_BODY,,200;400;401;404,#/paths/~1orders-v3~1odds~1best/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/orders-v3/public,getPublicOrdersV3,Orders,"[{""SxApiKey"":[]}]",query:marketHash;query:perPage;query:nextKey,NO_BODY,,200;404,#/paths/~1orders-v3~1public/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/orders-v3/public/user,getPublicUserOrdersV3,Orders,"[{""SxApiKey"":[]}]",query:userAddress;query:perPage;query:nextKey,NO_BODY,,200;404,#/paths/~1orders-v3~1public~1user/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/trades-v3,getTradesV3,Trades,"[{""SxApiKey"":[]}]",query:marketHash;query:status;query:startDate;query:endDate;query:sortAsc;query:perPage;query:nextKey,NO_BODY,,200;400;401;503,#/paths/~1trades-v3/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/trades-v3/{tradeId},getTradeV3ById,Trades,"[{""SxApiKey"":[]}]",path:tradeId,NO_BODY,,200;404;503,#/paths/~1trades-v3~1{tradeId}/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/fills-v3,getFillsV3,Trades,"[{""SxApiKey"":[]}]",query:tradeId;query:orderId;query:status;query:startDate;query:endDate;query:sortAsc;query:perPage;query:nextKey,NO_BODY,,200;400;401;503,#/paths/~1fills-v3/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/positions-v3,getPositionsV3,Trades,"[{""SxApiKey"":[]}]",query:status;query:eventId;query:marketHash;query:sortBy;query:sortAsc;query:perPage;query:nextKey,NO_BODY,,200;400;401;503,#/paths/~1positions-v3/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/positions-v3/public,getPublicPositionsV3,Trades,"[{""SxApiKey"":[]}]",query:userAddress;query:status;query:eventId;query:sortBy;query:sortAsc;query:perPage;query:nextKey,NO_BODY,,200;404,#/paths/~1positions-v3~1public/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/trades-v3/public,getPublicTradesV3,Trades,[],query:marketHash;query:eventId;query:perPage;query:nextKey,NO_BODY,,200;400;503,#/paths/~1trades-v3~1public/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/user/proxy,getUserProxy,Connection,"[{""SxApiKey"":[]}]",,NO_BODY,,200;401;503,#/paths/~1user~1proxy/get,SCHEMA_INDEX_ONLY,NOT_RUN
+POST,/user/deploy-proxy,deployUserProxy,Connection,"[{""SxApiKey"":[]}]",,NO_BODY,,200;400;401;500;503,#/paths/~1user~1deploy-proxy/post,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/user/pending-deploy-proxy,getPendingDeployProxy,Wallet & Funding,"[{""SxApiKey"":[]}]",,NO_BODY,,200;401,#/paths/~1user~1pending-deploy-proxy/get,SCHEMA_INDEX_ONLY,NOT_RUN
+POST,/user/transfer-to-proxy,transferToProxy,Connection,"[{""SxApiKey"":[]}]",,True,application/json,200;400;401,#/paths/~1user~1transfer-to-proxy/post,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/user/transfer-to-proxy/pending,getPendingTransferToProxy,Connection,"[{""SxApiKey"":[]}]",,NO_BODY,,200;401;503,#/paths/~1user~1transfer-to-proxy~1pending/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/user/transfer-to-proxy/status,getTransferToProxyStatus,Connection,"[{""SxApiKey"":[]}]",query:sessionId,NO_BODY,,200;400;401;503,#/paths/~1user~1transfer-to-proxy~1status/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/ledger-v3,getLedgerV3,Connection,"[{""SxApiKey"":[]}]",query:eventType;query:perPage;query:nextKey,NO_BODY,,200;400;401;503,#/paths/~1ledger-v3/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/user/balance-v3,getUserBalanceV3,Connection,"[{""SxApiKey"":[]}]",,NO_BODY,,200;401;503,#/paths/~1user~1balance-v3/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/user/fees-v3,getUserFeesV3,Connection,"[{""SxApiKey"":[]}]",,NO_BODY,,200;401;503,#/paths/~1user~1fees-v3/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/user/privacy-v3,getUserPrivacyV3,Wallet & Funding,"[{""SxApiKey"":[]}]",,NO_BODY,,200,#/paths/~1user~1privacy-v3/get,SCHEMA_INDEX_ONLY,NOT_RUN
+POST,/user/privacy-v3,setUserPrivacyV3,Wallet & Funding,"[{""SxApiKey"":[]}]",,True,application/json,200,#/paths/~1user~1privacy-v3/post,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/user/multisig/{safeAddress}/info,getUserMultisigInfo,Wallet & Funding,"[{""SxApiKey"":[]}]",path:safeAddress,NO_BODY,,200;400;401;403;409,#/paths/~1user~1multisig~1{safeAddress}~1info/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/user/multisig/proxy/{proxyAddress},getUserMultisigProxy,Wallet & Funding,"[{""SxApiKey"":[]}]",path:proxyAddress,NO_BODY,,200;400;401,#/paths/~1user~1multisig~1proxy~1{proxyAddress}/get,SCHEMA_INDEX_ONLY,NOT_RUN
+POST,/user/multisig/withdraw/prepare,prepareUserMultisigWithdraw,Wallet & Funding,"[{""SxApiKey"":[]}]",,True,application/json,200;400;401;403;409,#/paths/~1user~1multisig~1withdraw~1prepare/post,SCHEMA_INDEX_ONLY,NOT_RUN
+POST,/user/multisig/withdraw/execute,executeUserMultisigWithdraw,Wallet & Funding,"[{""SxApiKey"":[]}]",,True,application/json,200;400;401;403;409,#/paths/~1user~1multisig~1withdraw~1execute/post,SCHEMA_INDEX_ONLY,NOT_RUN
+POST,/user/multisig/transfer/prepare,prepareUserMultisigTransfer,Wallet & Funding,"[{""SxApiKey"":[]}]",,True,application/json,200;400;401;403;409,#/paths/~1user~1multisig~1transfer~1prepare/post,SCHEMA_INDEX_ONLY,NOT_RUN
+POST,/user/multisig/transfer/execute,executeUserMultisigTransfer,Wallet & Funding,"[{""SxApiKey"":[]}]",,True,application/json,200;400;401;403;409,#/paths/~1user~1multisig~1transfer~1execute/post,SCHEMA_INDEX_ONLY,NOT_RUN
+POST,/user/multisig/add-signer/prepare,prepareUserMultisigAddSigner,Wallet & Funding,"[{""SxApiKey"":[]}]",,True,application/json,200;400;401;403;409,#/paths/~1user~1multisig~1add-signer~1prepare/post,SCHEMA_INDEX_ONLY,NOT_RUN
+POST,/user/multisig/add-signer/execute,executeUserMultisigAddSigner,Wallet & Funding,"[{""SxApiKey"":[]}]",,True,application/json,200;400;401;403;409,#/paths/~1user~1multisig~1add-signer~1execute/post,SCHEMA_INDEX_ONLY,NOT_RUN
+POST,/user/multisig/remove-signer/prepare,prepareUserMultisigRemoveSigner,Wallet & Funding,"[{""SxApiKey"":[]}]",,True,application/json,200;400;401;403;409,#/paths/~1user~1multisig~1remove-signer~1prepare/post,SCHEMA_INDEX_ONLY,NOT_RUN
+POST,/user/multisig/remove-signer/execute,executeUserMultisigRemoveSigner,Wallet & Funding,"[{""SxApiKey"":[]}]",,True,application/json,200;400;401;403;409,#/paths/~1user~1multisig~1remove-signer~1execute/post,SCHEMA_INDEX_ONLY,NOT_RUN
+POST,/user/multisig/set-threshold/prepare,prepareUserMultisigSetThreshold,Wallet & Funding,"[{""SxApiKey"":[]}]",,True,application/json,200;400;401;403;409,#/paths/~1user~1multisig~1set-threshold~1prepare/post,SCHEMA_INDEX_ONLY,NOT_RUN
+POST,/user/multisig/set-threshold/execute,executeUserMultisigSetThreshold,Wallet & Funding,"[{""SxApiKey"":[]}]",,True,application/json,200;400;401;403;409,#/paths/~1user~1multisig~1set-threshold~1execute/post,SCHEMA_INDEX_ONLY,NOT_RUN
+POST,/user/multisig/cancel,cancelUserMultisig,Wallet & Funding,"[{""SxApiKey"":[]}]",,True,application/json,200;400;401;403;409,#/paths/~1user~1multisig~1cancel/post,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/metadata/obv3,getMetadataObv3,Connection,[],,NO_BODY,,200;404;500;503,#/paths/~1metadata~1obv3/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/partner/attestation,getPartnerAttestation,Partner API,"[{""SxApiKey"":[]}]",query:address,NO_BODY,,200;400;401;403;404,#/paths/~1partner~1attestation/get,SCHEMA_INDEX_ONLY,NOT_RUN
+GET,/partner/users,listPartnerUsers,Partner API,"[{""SxApiKey"":[]}]",query:address;query:perPage;query:nextKey,NO_BODY,,200;400;401;403;404,#/paths/~1partner~1users/get,SCHEMA_INDEX_ONLY,NOT_RUN
+POST,/partner/users,createPartnerUser,Partner API,"[{""SxApiKey"":[]}]",,True,application/json,201;400;401;403;404;409,#/paths/~1partner~1users/post,SCHEMA_INDEX_ONLY,NOT_RUN
