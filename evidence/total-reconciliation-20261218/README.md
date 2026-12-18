@@ -41,7 +41,7 @@ Gli ID sono stabili:
 | Copertura delle 88 operazioni OpenAPI | 52 hanno uno strumento omonimo (12 CALLABLE, 37 CONTRACT_ONLY, 1 FIXTURE_ONLY, 1 PREVIEW_ONLY, 1 OFFLINE_ONLY). Altre 15 sono coperte da strumenti non omonimi (colonna `strumento_non_omonimo`). Totale 67/88 con uno strumento. Stati finali: 24 CALLABLE, 40 CONTRACT_ONLY, 9 PARTIAL (solo riferimenti nel codice), 12 NOT_IMPLEMENTED, 1 FIXTURE_ONLY, 1 PREVIEW_ONLY, 1 OFFLINE_ONLY. | DERIVED (euristica rivista dalla revisione C) |
 | HARD REAL (24 gate) | Storico: 9 PASS, 2 BLOCKED, 13 NOT_RUN, su SHA candidati del 9/12. Su `main` 4c476ff: 0/24 rieseguiti. | VERIFIED |
 | Certificazione del provider (finestra A, 18/12) | READ_ONLY: PASS 13, FAIL 0, NOT_VERIFIABLE 1 (RO-HIST-03). SIM_WRITE: non eseguita. | VERIFIED |
-| PR residue (ricalcolate da zero dopo il merge di #110) | 24 righe nel piano E: 10 tecniche obbligatorie (A), 5 di certificazione (B), 6 dipendenti da fattori esterni (E), 2 opzionali o condizionali (C, fuori dal minimo), 1 commerciale sospesa (D, conta 0). Minimo obbligatorio: righe A+B+E = 21, di cui FU-98-B2 condizionale. Quindi **≥20** con certezza, compresa questa PR: **≥19 dopo il merge di #112**. Il valore è un minimo e non un totale: 8 righe sono "≥1" (7 PARZIALE più HARD-FINAL). | DERIVED |
+| PR residue nello snapshot precedente a #113 | 24 righe nel piano E: 10 tecniche obbligatorie (A), 5 di certificazione (B), 6 dipendenti da fattori esterni (E), 2 opzionali o condizionali (C, fuori dal minimo), 1 commerciale sospesa (D, conta 0). Minimo obbligatorio: righe A+B+E = 21, di cui FU-98-B2 condizionale. Quindi **≥20** con certezza, compresa questa PR: **≥19 dopo il merge di #112**. Il valore è un minimo e non un totale: 8 righe sono "≥1" (7 PARZIALE più HARD-FINAL). | DERIVED |
 
 ## Percentuali (§24)
 
@@ -52,9 +52,9 @@ Ogni percentuale riporta numeratore, denominatore e fonte. Se il denominatore no
 | 1 | Fonti ufficiali acquisite rispetto all'indice live | 92/92 | 100% | `docs_live/compare` del 18/12. Riguarda l'acquisizione, non la revisione. |
 | 2 | Fonti revisionate sezione per sezione | 0/92 | 0% | `MASTER_DOCUMENT_SOURCES.csv`: tutte `SECTION_BY_SECTION_REVIEW_REQUIRED` |
 | 3 | Operazioni OpenAPI coperte da uno strumento MCP (omonimo o non omonimo) | 67/88 | 76,1% | Registro B |
-| 4 | Operazioni OpenAPI invocabili verso il provider tramite MCP | 24/88 | 27,3% | Registro B (12 omonime + 12 non omonime; comprende 2 strumenti solo HTTP con scope e 1 scrittura SIM con gate). Non è certificazione. |
+| 4 | Operazioni OpenAPI invocabili verso il provider tramite MCP | 24/88 | 27,3% | Registro B (12 omonime + 12 non omonime; comprende 3 strumenti solo HTTP con scope, di cui una sola osservazione weather, e 1 scrittura SIM con gate). Non è certificazione. |
 | 5 | Strumenti MCP Python che chiamano il provider | 32/98 | 32,7% | Registro C |
-| 6 | Strumenti MCP con `tools/call` autentico in questa riconciliazione | 0/131 | 0% | Registro C (98 Python + 30 Node + 3 PAPER) |
+| 6 | Gateway Python con `tools/call` osservato in questa riconciliazione | 0/97 | 0% | Distinto da 0/32 strumenti Python classificati verso provider (statico, non autorizzazione); HTTP fixture 0/1 prove del profilo fixture; PAPER 0/3 prove MCP locali; CLI Node 0/30 invocazioni in questa tornata, `tools/call` N/A. Nessuna di queste frazioni annulla evidenze storiche. |
 | 7 | Gate HARD REAL rieseguiti su `main` 4c476ff (prima di #110) o successivo | 0/24 | 0% | HARD_REAL_24_REVERIFICATION.csv |
 | 8 | Gate HARD REAL storici PASS | 9/24 | 37,5% | Su SHA storici. Non è lo stato attuale. |
 | 9 | Casi READ_ONLY autentici PASS su `main` 4c476ff (prima di #110) | 13/14 | 92,9% | Finestra A, `ro-A-20261218T075001Z`. Non rieseguita su 16da2ce. |
@@ -62,9 +62,9 @@ Ogni percentuale riporta numeratore, denominatore e fonte. Se il denominatore no
 | 11 | Criteri #102 soddisfatti | ND | ND | Manca la verifica criterio per criterio sullo SHA finale. I criteri 13 e 15 richiedono la 102-C. |
 | 12 | Compatibilità ChatGPT / Claude certificata | 0/2 | 0% | HRM-05 NOT_RUN; nessun test di un client reale |
 | 13 | Finestre di continuità osservate | 1/5 | 20% | Solo la A; B–E PENDING. Denominatore convenzionale: D è ricorrente, E condizionata. |
-| 14 | Completamento del piano PR residuo | ND | ND | Il denominatore è un minimo (≥20 compresa questa PR), non un totale |
+| 14 | Completamento del piano PR residuo | ND | ND | Proposta #113: minimo 24 inclusa questa PR (23 dopo); non è un totale definitivo |
 | 15 | Avanzamento complessivo del progetto | ND | ND | Mancano denominatori completi (registry #98, schede B7) |
-| 16 | Aree di revisione indipendente approvate sul commit finale | ND | ND | Su `f522fde`: 1/5. Su `a92173b`: 3/5 (A, D, E). L'esito sul commit finale è registrato nei commenti della PR #112. |
+| 16 | Aree di revisione indipendente approvate sul commit finale | ND | ND | Su `f522fde`: 1/5. Su `a92173b`: 3/5 (A, D, E). Nessun verdetto finale esplicito osservato su 8ce6b00; occorre una nuova revisione sul candidato aggiornato. |
 
 ## Limiti noti di questa riconciliazione
 
@@ -73,3 +73,22 @@ Ogni percentuale riporta numeratore, denominatore e fonte. Se il denominatore no
 3. Polymarket, Kalshi e la specifica MCP live non sono stati confrontati in questa tornata: §8 è PARTIAL.
 4. Classificazione della documentazione interna (§9): non eseguita, NOT_RUN.
 5. La colonna `parametri_doc` del registro B elenca solo i parametri path e query. La colonna `request_body` riporta lo schema del corpo (25 operazioni), ma il confronto campo per campo resta da fare (FU-98-B7).
+
+## Subentro documentale: F1–F7
+
+| Finding | Verdetto / gravità | Evidenza e correzione | Stato residuo |
+|---|---|---|---|
+| F1 | Confermato / alta | #113 assente su 8ce6b00; M01–M18 ora tracciate in E_MAPPING, con B/C/D mantenuti separati per contratto, superfici e continuità. | Migrazione non eseguita; piano da approvare. |
+| F2 | Confermato / alta | 92 blocchi `Source:` nel bundle; tutti presenti nelle 99 URL del manifest (7 artefatti extra: OpenAPI, due indici/bundle, skill.md, un tarball MCP e due artefatti SDK). Le versioni storiche non sono automaticamente quelle installate. Registro B: 88/88 corrispondenze metodo/path/operationId e nomi dei parametri/riferimenti request; schema parametri, media/request e stato/shape di risposta registrati per ogni rotta. | 0/92 revisioni integrali e 0/88 verifiche di parità runtime campo per campo. Audit su sei rotte mirate, non equiparato a completezza. DOC-FUNCTIONAL/B7. |
+| F3 | Confermato / alta | Snapshot GitHub conservato. Recuperati corpi di 12 issue, 305 commenti dalle issue richieste e timeline preliminare della #112; l'acquisizione non conta come lettura integrale. Confronti esterni mirati sotto. | DOC-FUNCTIONAL: paginazione globale, lettura individuale di commenti e PR, classificazione interna e 26 schede. |
+| F4 | Confermato / media | 97 gateway Python + 1 fixture HTTP + 3 PAPER = 101 elementi di superfici MCP disgiunte; 30 operazioni CLI escluse dal denominatore MCP. Questi gruppi non vanno aggregati come capacità omogenee. | Discovery, call e attestazione per profilo, su client effettivo. |
+| F5 | Confermato / media | `mcp_stdio.py:578–599`: tre tool condizionati da `streamable-http` e scope; `catalog.py:330+` e `rest_reads.py:87`: featured limitato a `category=weather`, output di osservazione non tipizzato come contratto provider. | 24/88 restano rotte raggiungibili staticamente secondo B, non 24 contratti completi. Nessun PASS autentico. |
+| F6 | Confermato / media | Minimo storico 20 incluso #112. Proposta deduplicata #113: +4 unità minime, 24 incluso #112; criteri e dipendenze in E. | Approvazione del proprietario, ulteriori frazionamenti dopo audit. |
+| F7 | Confermato / bassa | 10 file effettivi prima del subentro; D-O6 è già pubblicato in [#111](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/111#issuecomment-7835003060). Registro di avanzamento aggiornato senza ripetere l'operazione. | Il nuovo SHA richiede CI e revisione indipendente. |
+
+### Specifica e prove: tenere separate le tre cose
+
+- OpenAPI 3.1 acquisito: 88 operazioni (25 body, 47 con parametri, 87 risposte 200, 1 risposta 201, 70 risposte 422 dichiarate). Mancano `security` e `securitySchemes` strutturati: ciò **non** significa che le rotte siano anonime. Autenticazione, limiti, paginazione e failure mode non esplicitati nello schema richiedono riscontro nella prosa e nell'adapter. Non usare le 344 operazioni dello schema server non documentato come contratto.
+- Controlli mirati: `POST /api/sdk/trade` dichiara `idempotency_key`, default venue SIM e `dry_run=false`; non prova idempotenza né autorizzazione. Batch dichiara opzioni `atomic` e `max_slippage`, ma il flusso ordinario è parallelo/non atomico, con entitlement da verificare. Distinguere GET settings, PATCH user settings (chiave o JWT secondo la prosa), POST settings (schema diverso, richiede `user_email`) e PATCH agent settings (JWT secondo la prosa; schema senza setter `real_trading_enabled`).
+- [Polymarket dati realtime](https://docs.polymarket.com/market-data/realtime-data): controllare versione e tipo di `assetId`, snapshot/delta e recovery su epoca o gap; non assumere compatibilità con il collector installato. [Kalshi DEMO](https://docs.kalshi.com/getting_started/demo_env): endpoint REST/WS e credenziali separati dalla produzione, prezzi e comportamento non equivalenti. [MCP 2026-07-28](https://modelcontextprotocol.io/docs/2026-07-28/learn/versioning): documentare e verificare versione negoziata, compatibilità, routing e discovery a pagine nei client effettivi. Sono riscontri documentali, non collaudi.
+- [#111](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/111) registra l'acquisizione dell'avviso e la finestra A storica. Le finestre B/C sono riportate come programmate dal precedente autore, ma non visibili tra le automazioni accessibili in questa sessione; nessuna duplicazione. Nessuna deduzione su disponibilità attuale di $SIM/Kalshi, nessuna chiamata di scrittura.

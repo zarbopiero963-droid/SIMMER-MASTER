@@ -46,3 +46,30 @@ Le etichette R dei titoli delle PR GitHub non coincidono con le schede della roa
 | 5 riconciliazione dopo il ripristino | C111-RESTORE |
 
 Le 26 schede della [#2](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/2#issuecomment-7559747766) sono assegnazioni, non PR. La loro mappatura scheda per scheda è NOT_RUN in questa tornata.
+
+## Migrazione multiprovider #113 (proposta)
+
+[Requisiti M01–M18](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/113). Una sola riga responsabile per requisito; le contribuzioni secondarie non aggiungono PR. Il riferimento A–E è tematico: B resta esclusivamente OpenAPI Simmer, C non accresce l'inventario attuale, D non dichiara nuove osservazioni. La voce M18 è progettuale, con LIVE OFF.
+
+| ID | PR responsabile | Registri pertinenti | Perimetro e contributi |
+|---|---|---|---|
+| M01 | DOC-FUNCTIONAL | A/B/C/E | Inventario avvio, configurazione, rete, ordini, storage e test su main; versione installata da provare. |
+| M02 | DOC-FUNCTIONAL | A/B/C/E | Verifica funzionale fonti, parità campi e regressioni; B7 realizza il registry a valle. |
+| M03 | MP-CORE | A/E | ADR reversibile, migrazione e rollback; non trasferire certificazioni tra perimetri. |
+| M04 | MP-CORE | A/B/C/D/E | Confini e modello di capacità; C111-AVAIL/B7 pubblicano stati, limiti e freschezza. |
+| M05 | MP-SIMMER-OPTIONAL | A/B/C/D/E | Bootstrap e compatibilità Simmer opzionale, senza OpenClaw obbligatorio. |
+| M06 | C111-INDEP | A/D/E | Letture Polymarket dirette ufficiali, senza esecuzione o relay monetario. |
+| M07 | R104 | A/D/E | Kalshi diretto: pubblico, DEMO e produzione distinti; nessun ordine in questa fase. |
+| M08 | MP-CORE | A/B/D/E | Identificativi originali, precisione, scadenze e regole; adapter forniscono la mappatura. |
+| M09 | R103 | A/C/D/E | Collector senza client AI, gap, snapshot, deduplica, checkpoint e prova H24. |
+| M10 | MP-LEDGER | A/D/E | Contabilità per provider/account/strategia, backup e migrazioni ripetibili. |
+| M11 | C111-OWNSIM | A/C/D/E | Matching PAPER persistente; no doppio consumo di liquidità. |
+| M12 | C111-OWNSIM | A/C/D/E | Uscite, batch, dutching e monitor locali, distinti dalle FU-98-B Simmer. |
+| M13 | R101 | A/C/E | Backtest e replay datati, niente dati futuri; PAPER ≠ $SIM ≠ DEMO ≠ LIVE. |
+| M14 | MP-LEDGER | A/B/D/E | Generalizzazione delle invarianti; FU-102-JD, 102-C e C111-RESTORE mantengono le prove Simmer separate. |
+| M15 | R101 | A/C/E | Ciclo strategie e segregazione degli intenti/quote sullo stesso mercato. |
+| M16 | FU-98-A | A/B/C/E | B7 per registry, HRM-05 per client; transcript initialize/tools/list/tools/call per profilo. |
+| M17 | U-98-INSTALL | A/C/D/E | VPS pulita: installazione, segreti, supervisione, backup/rollback; HARD-FINAL qualifica lo scenario di #113. |
+| M18 | MP-CORE | A/C/D/E | Solo architettura e requisiti per venue; nessuna attivazione, trasferimento o fallback. |
+
+**Conteggio verificabile della proposta E:** 28 righe = 14 tecniche + 5 di certificazione + 6 esterne (1 condizionale) + 2 opzionali + 1 commerciale sospesa. Minimo **24 inclusa #112 / 23 dopo merge**, di cui 5 dipendenti da fattori esterni; +1 solo se FU-98-B2 rientra nel perimetro, a parte gli opzionali. Non è un totale definitivo: B7, HARD-FINAL e altre righe con granularità aperta possono richiedere più di una PR. Nessun merge o nuovo ordine di sviluppo implicito.

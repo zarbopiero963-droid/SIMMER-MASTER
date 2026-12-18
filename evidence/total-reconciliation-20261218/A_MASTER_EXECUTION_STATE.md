@@ -27,9 +27,9 @@ I fatti sono marcati VERIFIED (osservati, con fonte), DERIVED (calcolati dai reg
 | Roadmap #2 e riconciliazione #97 (26 schede, 21 RE, 137 gruppi, 367 elementi) | Non riconciliati in questa tornata; F01–F09 e schede R22–R30+ mappate in [E_MAPPING.md](E_MAPPING.md) | PENDING | Mappatura delle 26 schede e delle 21 RE sul piano E |
 | Vincoli dichiarati dal supporto Simmer (15/12) | `trading_paused` non ferma le operazioni SIM (serve un kill switch locale); limiti Free 50 BUY al giorno e cooldown di 120 s; Dutching non nativo | VERIFIED: [#88, commento 7736936697](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88#issuecomment-7736936697) (dichiarazioni del provider, non test) | Applicarli a 102-C, FU-98-B1/B2 e DEMO-SIM-RELEASE |
 
-## 3. Ordine di esecuzione
+## 3. Ordine storico del 17/12 (riferimento, non piano aggiornato)
 
-Questo ordine segue la **sequenza dell'owner del 17/12** ([#88, commento 7812219822](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88#issuecomment-7812219822)): #102 → FU-98-A → FU-98-B1…B6 → #101. È integrato solo con le dipendenze dichiarate nelle issue e con le voci che quella sequenza non elencava. È identico alla colonna `ordine` del [piano E](E_MASTER_PR_EXECUTION_PLAN.csv).
+Questo ordine segue la **sequenza dell'owner del 17/12** ([#88, commento 7812219822](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88#issuecomment-7812219822)): #102 → FU-98-A → FU-98-B1…B6 → #101. È integrato solo con le dipendenze dichiarate nelle issue e con le voci che quella sequenza non elencava. Resta un riferimento storico e non coincide con la proposta multiprovider del [piano E](E_MASTER_PR_EXECUTION_PLAN.csv).
 
 Rispetto alla sequenza del 17/12 ci sono due scostamenti, entrambi dichiarati:
 - FU-102-JD è inserita nel blocco #102, prima della 102-C;
@@ -69,3 +69,14 @@ Fuori dal minimo: OPT-AUDIT-BRANCH e FU-AGENTS-02 (opzionali o condizionali); CO
 - Autorizzazione operativa VPS (porte, TLS, deploy) per U-98-INSTALL.
 - Approvazione delle voci 12–19 della sequenza proposta (§3).
 - Se la 102-C resta bloccata, decidere se procedere con FU-98-A, che non dipende dalla 102-C, rispettando la regola di una PR alla volta.
+
+## 5. #113 — Sequenza proposta, non approvata
+
+Tutte le 18 attività sono pianificate e tracciate in [E_MAPPING](E_MAPPING.md#migrazione-multiprovider-113-proposta), non implementate da questa PR. Il progetto deve avviarsi senza account, chiavi, servizio o librerie Simmer né OpenClaw. Conserva le integrazioni preesistenti e la provenienza delle evidenze. #111 governa la cronologia della continuità.
+
+1. Audit funzionale documentale, più FU-102-JD in una PR offline separata prima della 102-C (solo pianificata).
+2. Confini multiprovider, registry e adattatore Simmer opzionale; adattatori diretti e collector con dati autentici pubblici.
+3. Ledger isolato → simulazione proprietaria → replay e strategie locali → installazione autonoma, certificazioni MCP e prove dei client.
+4. 102-C e prove Simmer esterne appena ricorrono disponibilità, evidenza e autorizzazioni specifiche; non bloccano i componenti indipendenti. Gate finale e demo del provider conservano perimetri distinti.
+
+Scenario conclusivo #113: VPS pulita, Simmer disattivato (poi indisponibile), mercato e book diretti, due strategie simulate sullo stesso esito, cashout parziale, riavvio e recupero dei saldi/ordini attribuiti. Nessun ordine esterno. Collaudo di 24 ore con soglie dichiarate prima della prova; nessun PASS anticipato.
