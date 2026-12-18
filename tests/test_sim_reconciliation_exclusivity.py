@@ -45,8 +45,8 @@ class Base(unittest.TestCase):
     def assert_conflicted(self, *pairs, reconciler=None):
         for op, intent in pairs:
             result = (reconciler or self.w.reconciler).reconcile(op, intent)
-            self.assertEqual((result.reference, result.reason), ("CONFLICTED", "REFERENCE_CONFLICT"))
-            self.assertIn(result.state, ("INVIATO", "ESITO_INCERTO"))
+            self.assertEqual((result.state, result.reference, result.reason),
+                             ("ESITO_INCERTO", "CONFLICTED", "REFERENCE_CONFLICT"))
             self.assertFalse(result.retry_permitted)
             self.assertEqual(self.status(op), "AMBIGUOUS")
 
@@ -87,6 +87,20 @@ class UncertainAndAcknowledgedReferences(Base):
             listed = {r[0] for r in conn.execute("SELECT receipt_digest FROM sim_receipt_conflicts")}
         self.assertEqual(listed, {trade_ref("t-18"), trade_ref("t-19")})
         self.assert_conflicted(a)
+
+    def test_acknowledged_then_different_uncertain_on_the_same_attempt_is_a_conflict(self):
+        # F2 (review of 3123868): symmetric to the uncertain-then-acknowledged
+        # order on one attempt; both digests are durably conflicted.
+        op, intent = self.w.attempt("exclusive-key-0020", trade_id="t-20")
+        self.assertFalse(self.w.journal.record_sim_uncertain_receipt(op, sha(intent), trade_ref("t-21")))
+        with sqlite3.connect(self.w.journal.path) as conn:
+            listed = {r[0] for r in conn.execute("SELECT receipt_digest FROM sim_receipt_conflicts")}
+        self.assertEqual(listed, {trade_ref("t-20"), trade_ref("t-21")})
+        self.assertFalse(self.w.journal.sim_acknowledgement_consistent(op, trade_ref("t-20")))
+        self.assertEqual(self.w.journal.sim_reconciliation_inputs(op, sha(intent))["reference"], ("CONFLICTED", None))
+        self.w.fill("t-20")
+        self.assert_conflicted((op, intent))
+        self.assert_conflicted((op, intent), reconciler=self.restarted())
 
     def test_same_attempt_same_reference_in_both_tables_stays_exclusive(self):
         op, intent = self.w.attempt("exclusive-key-0008", reference="uncertain", trade_id="t-8")
@@ -155,9 +169,16 @@ class ConfirmationExclusivity(Base):
             return outcome
         self.w.reconciler._evaluate = racing
         result = self.w.reconciler.reconcile(op, intent)
-        self.assertEqual((result.state, result.reason, result.fill), ("INVIATO", "REFERENCE_CONFLICT", None))
+        # F1 (review of 3123868): the state follows the current CONFLICTED
+        # reference, not the stale ACKNOWLEDGED one evaluated before it.
+        self.assertEqual((result.state, result.reference, result.reason, result.fill),
+                         ("ESITO_INCERTO", "CONFLICTED", "REFERENCE_CONFLICT", None))
+        self.assertFalse(result.retry_permitted)
         self.assertEqual(self.status(op), "AMBIGUOUS")
         self.w.reconciler._evaluate = evaluate
+        again = self.w.reconciler.reconcile(op, intent)          # same durable state, same answer
+        self.assertEqual((again.state, again.reference, again.reason),
+                         (result.state, result.reference, result.reason))
         self.assert_conflicted((op, intent), other)
 
     def test_commit_api_requires_the_current_exclusive_reference(self):

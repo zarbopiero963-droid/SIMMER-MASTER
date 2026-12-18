@@ -193,8 +193,12 @@ class SimReconciler:
             now = self.journal.sim_reconciliation_inputs(operation, intent_sha)
             if now["checkpoint"][1] in ("CONFIRMED", "REJECTED"):
                 return self._recorded(operation, now["checkpoint"][1], now["reference"][0], now["evidence"])
-            return SimReconciliation(operation, unresolved, now["checkpoint"][1], now["reference"][0],
-                                     "REFERENCE_CONFLICT", self.lane)
+            # The state follows the current durable reference, never the stale
+            # one evaluated before the conflict (a CONFLICTED reference is
+            # ESITO INCERTO, as on any later reading of the same state).
+            now_kind = now["reference"][0]
+            return SimReconciliation(operation, "INVIATO" if now_kind == "ACKNOWLEDGED" else "ESITO_INCERTO",
+                                     now["checkpoint"][1], now_kind, "REFERENCE_CONFLICT", self.lane)
         except JournalDenied:
             # Another reconciliation committed first: report what is recorded.
             now = self.journal.sim_reconciliation_inputs(operation, intent_sha)

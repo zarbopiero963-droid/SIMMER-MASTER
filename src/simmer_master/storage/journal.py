@@ -585,8 +585,9 @@ class Journal:
             if self._table(conn, "sim_acknowledgements"):
                 rows += [("ack:" + str(r[0]), r[1]) for r in conn.execute(
                     "SELECT operation, receipt_digest FROM sim_acknowledgements "
-                    "WHERE scope=? AND receipt_digest=? AND operation<>?",
-                    (self.scope, receipt_digest, operation))]
+                    "WHERE scope=? AND (receipt_digest=? OR operation=?) "
+                    "AND NOT (operation=? AND receipt_digest IS ?)",
+                    (self.scope, receipt_digest, operation, operation, receipt_digest))]
             rejected = self._sim_receipt_conflicted(conn, receipt_digest)
             if not rows and not rejected:
                 conn.execute("INSERT INTO sim_uncertain_receipts VALUES(?,?,?)",
