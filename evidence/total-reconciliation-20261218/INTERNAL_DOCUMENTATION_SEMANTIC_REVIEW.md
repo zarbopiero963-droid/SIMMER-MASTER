@@ -261,3 +261,38 @@ I 12 README qui sotto sono letti sul main fissato; i test descritti appartengono
 | `tests/openclaw/INDEPENDENT_AUDIT_HANDOFF.md` | Handoff di revisione indipendente: transcript, ruoli e scope non coincidono con una review già pubblicata sullo SHA finale. Float di coda H24 storico non attivo. | HARD-FINAL/HRM-05 |
 | `tests/openclaw/QUALIFICATION_PLAN.md` | Piano di qualifica OpenClaw: locale, staging e scrittura autorizzata sono gate distinti. I not-run storici non sono PASS, e Atlas resta opzionale secondo #113. | HRM-05/102-C |
 | `tests/openclaw/pr16/README.md` | PR16 di qualifica esterna differita: health loopback e test fixture non attestano HTTPS esterno, client remoto o concessione di grant. | HRM-05/U-98-INSTALL |
+
+## Tranche 31 · governance, snapshot, template e laboratori restanti
+
+Pin main `8e0814a`; 23 documenti più 5 template senza traccia specifica precedente. I template sono dati non vincolanti; i notebook sono stati ispezionati come testo/JSON, senza eseguirne le celle.
+
+| Documento | Riscontro e limite | Collegamento E |
+|---|---|---|
+| `AGENTS.md` | Governance corrente: §§0/4/7–9/20/27 vincolano main, revisore distinto, prove e progressi; nessun ulteriore documento può concedere permessi. | DOC-FUNCTIONAL |
+| `MASTER_ROADMAP.md` | V3/V3.1 e addenda per scope, provider e client restano requisiti storici. Pro/wallet iniziale non è entitlement o prerequisito del core #113; applicare decisioni più recenti e crosswalk E. | MP-CORE/MP-SIMMER-OPTIONAL |
+| `MATRIX_MASTER.md` | R33 distingue grant locale, REST e SDK; scrittura condizionata e revoca in `mcp_stdio.py`/journal non equivalgono a prova del provider o dei client remoti. | FU-98-A/102-C |
+| `ROADMAP.md` | Cronologia delle fasi e priorità storiche, non sostituisce #88/#97 o la sequenza E. Nessun criterio storico autorizza cambio account o sviluppo immediato. | DOC-FUNCTIONAL |
+| `acquisition_manifest.md` | Manifest originario di acquisizione: conserva provenance e perimetro di ricerca; non prova analisi semantica o parità. Verifica mirror distinta dal censimento fonti. | DOC-FUNCTIONAL |
+| `benchmarks/README.md` | Indice di benchmark V3 senza risultati propri; le misure effettive vanno collegate a pin e metodo dei report, non a questo indice. | HARD-FINAL |
+| `docs/IDENTITY.md` | Profilo Atlas come template storico, non identità, credenziale o istruzioni correnti (§0 di AGENTS.md). | NOT_APPLICABLE |
+| `docs/MEMORY.md` | Memoria Atlas storica: le affermazioni di progetto completo non sono verdetti per main, non prevalgono su #88 e sul crosswalk HARD REAL. Non riutilizzare dati personali o percorsi del template. | NOT_APPLICABLE |
+| `docs/SOUL.md` | Profilo di stile generico, non contratto o autorizzazione operativa; AGENTS.md §0 ne limita l'uso. | NOT_APPLICABLE |
+| `docs/TOOLS.md` | Note strumenti Atlas, configurazione e comandi di un ambiente storico: nessuna prova di tool abilitati sul candidato. | NOT_APPLICABLE |
+| `docs/USER.md` | Profilo non vincolante; nessuna decisione del proprietario o prerequisito tecnico estratto. | NOT_APPLICABLE |
+| `evidence/PR02_DEVELOPMENT.md` | Gate integrazione PR02 d'epoca: le fixture sono prove software e il branch di sviluppo citato non sostituisce main. Handoff remoto non acquisito qui. | FU-98-A/HRM-05 |
+| `evidence/README.md` | Indice generale dei fascicoli, non un'autonoma attestazione di codice, CI o provider. | NOT_APPLICABLE |
+| `evidence/reconciliation-0010/runtime/HRM-05-client-gate.md` | Checklist prerequisiti ChatGPT: accesso client e configurazione non sono un `tools/call` osservato. Conservare separazione HRM-05/release provider. | HRM-05 |
+| `evidence/reconciliation-0010/sdk-semantics/client-review.txt` | Tabella storica dei 63 metodi client: statico, helper e rami negati distinti dalle proiezioni correnti in `adapters/sdk_read.py`; non nuovi tool MCP. | FU-98-B7/FU-98-B7-PROJECTION |
+| `evidence/total-reconciliation-20261218/A_MASTER_EXECUTION_STATE.md` | Snapshot A sulla base della #112: 67/88 nominali e 24 callabili sono classi statiche. Nessuna autorizzazione 102-C; rileggere piano e #88 come proposta corrente. | DOC-FUNCTIONAL |
+| `evidence/total-reconciliation-20261218/E_MAPPING.md` | Crosswalk F01–F09, R22–R30+, #111 e M01–M18: più collegamenti a una stessa lacuna non sono più PR. Relazione con E e revisione della sequenza, nessun bypass di dipendenze. | DOC-FUNCTIONAL |
+| `evidence/total-reconciliation-20261218/PROGRESS_REGISTER.md` | Registro al pin main di partenza: D-O6 documentale, B/C non verificate da questa sessione del report; preservare cronologia e leggere gli aggiornamenti della #114 a parte. | DOC-FUNCTIONAL |
+| `evidence/total-reconciliation-20261218/README.md` | Report #112: 27,3% classifica chiamabilità statica, non autenticità; correggere denominatore MCP via C e mantenere snapshot e campioni storici distinti. | DOC-FUNCTIONAL |
+| `labs/colab/R31_LAB_PHASES.md` | Piano Colab R31/R32: prova HTTP pubblica locale e progresso di laboratorio non equivalgono a deployment, riavvio VPS o accesso privato Android. | HRM-05/U-98-INSTALL |
+| `labs/colab/README.md` | Guida Colab separa Python, REST, MCP e offline. Segreti opzionali del proprietario non autorizzano questa sessione a leggerli; il catalogo dei test non è un run. | FU-98-A/HARD-FINAL |
+| `labs/colab/SIMMER_LAB_UNICO.ipynb` | Notebook integrato (JSON letto senza esecuzione): fasi REST, MCP/SDK, download report e HTTP pubblico con consensi separati. Pin e controlli locali non sono attestazione provider o CI del candidato. | FU-98-A/HARD-FINAL |
+| `labs/colab/SIMMER_MASTER_MCP_TEST_CENTER.ipynb` | Notebook Test Center (JSON statico): selezione offline vs lettura protetta e riuso report. Conferma nel notebook diversa dal presente audit; nessuna chiamata eseguita. | FU-98-A/HRM-05 |
+| `labs/colab/SIMMER_SWEEP_REST.ipynb` | Notebook sweep REST (JSON statico): conferma predefinita falsa, scope di lettura. Non promuovere HTTP osservato da un eventuale sweep a prova MCP/SDK o di provider write. | FU-98-B7-PROJECTION |
+| `labs/colab/SIMMER_TROVA_AGENT_ID.ipynb` | Notebook diagnostico (JSON statico): GET identità e flag informativo, non prova isolamento o permesso di account. Nessuna acquisizione di dati o chiavi. | MP-SIMMER-OPTIONAL |
+| `manifest_acquisition_v2.md` | Manifest v2 distingue fonti acquisite, attese e piani. Non chiude copertura funzionale; gli indici e mirror non si addizionano alle 92 fonti storiche. | DOC-FUNCTIONAL |
+| `roadmap/DELIVERY_SEQUENCE.md` | Sequenza storica V3, prima fetta end-to-end e stage-gate. Incrociare il piano E senza trasformare ogni vecchio numero di specifica in una PR futura. | DOC-FUNCTIONAL |
+| `roadmap/HARD_MATH_QA.md` | Gate matematici distinguono precisione, simulazione e prova autentica; fixture non attestano commissioni/costi provider o esecuzione. Riuso nei test HARD e nella contabilità. | HARD-FINAL/MP-LEDGER |
