@@ -39,3 +39,39 @@ Due correzioni di lettura del piano:
 2. **FU-98-A e 102-C:** la relazione non si chiude con una certificazione circolare. READ_ONLY e fixture di FU-98-A possono precedere 102-C; l'eventuale parte SIM_WRITE di FU-98-A rimane NOT_RUN fino a 102-C e a nuova autorizzazione. Analogamente HARD-FINAL va valutata per i profili applicabili: una certificazione di rilascio Simmer condizionata non deve ritardare la dimostrazione di indipendenza né essere sostituita da PAPER.
 
 Questi chiarimenti ricadono nelle unità E esistenti: minimo provvisorio invariato a 25. Le prove di completezza sui documenti e sulle 88 operazioni restano da chiudere. Nessuna autorizzazione commerciale o SaaS è implicita; #89 resta fuori perimetro.
+
+## Checkpoint 22 · controllo esplicito dell'ordine e dei prerequisiti
+
+Rilettura delle 32 righe del CSV su `9a02d7b`: nessun ID duplicato; 25 unità nel minimo (15+5+5). Validato l'ordine **della proposta**, non approvato lo sviluppo. La colonna `ordine` del CSV enumera il registro e **non coincide** con l'ordine di esecuzione della tabella precedente: MP-LEDGER è la riga 13 del CSV e la posizione 9 della proposta. La differenza è lecita perché dipende da MP-CORE, non da R103 o dal suo recovery. Per evitare ambiguità, questa è la sequenza espansa 1:1 del testo:
+
+1. FU-102-JD
+2. MP-CORE
+3. FU-98-B7
+4. FU-98-B7-PROJECTION
+5. C111-AVAIL
+6. MP-SIMMER-OPTIONAL
+7. C111-INDEP
+8. R104
+9. MP-LEDGER
+10. R103
+11. R103-RECOVERY
+12. C111-OWNSIM
+13. R101
+14. U-98-INSTALL
+15. U-98-HOST-RECOVERY
+16. FU-98-A
+17. HRM-05
+18. 102-C
+19. FU-98-B1
+20. FU-98-B3
+21. FU-98-B4
+22. FU-98-B5+B6
+23. C111-RESTORE
+24. HARD-FINAL
+25. DEMO-SIM-RELEASE
+
+Verifica incrociata: leggendo letteralmente i nomi delle unità nella colonna dipendenze emergono sette riferimenti a unità successive; non sono sette dipendenze tecniche in conflitto. R104 → R103 è consegna del feed; R103-RECOVERY **esclude** 102-C; R101 e FU-98-A richiedono 102-C soltanto nelle corsie di scrittura Simmer; FU-98-A e HRM-05 sono certificazioni successive a U-98-INSTALL; HARD-FINAL esclude esplicitamente DEMO-SIM-RELEASE dai prerequisiti. C111-RESTORE dipende da disponibilità/storico e non da una data presunta di riapertura. Per R103, i requisiti dei due feed si applicano per profilo, non in blocco. Nessun requisito di 102-C vale per PAPER.
+
+Punto da esplicitare nel piano definitivo: C111-INDEP dipende nel CSV da C111-AVAIL; se il deliverable include il contratto comune di MP-CORE, tale contratto diventa prerequisito tecnico solo per quella porzione. La sequenza proposta lo anticipa già. La lettura pubblica Polymarket non richiede certificazione Simmer. Analogamente FU-98-B7-PROJECTION può qualificare proiezioni localmente; il PASS READ_ONLY autentico resta condizionato all'entitlement per rotta.
+
+Nessuna variazione al minimo provvisorio o alle autorizzazioni. Questa tranche rimuove ambiguità d'ordine nel registro esistente, non chiude l'inventario funzionale.
