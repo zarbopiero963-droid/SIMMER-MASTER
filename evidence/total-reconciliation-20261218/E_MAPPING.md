@@ -3,7 +3,7 @@
 Fonti:
 - [MASTER_GAP_REGISTER_FOLLOWUP.md](../../MASTER_GAP_REGISTER_FOLLOWUP.md), F01–F09;
 - [roadmap/UNIVERSAL_PORTABILITY.md](../../roadmap/UNIVERSAL_PORTABILITY.md), schede R22–R30+;
-- per F01/F09, F02/F03 e F01/F09: [residual-r22](../residual-r22/README.md), [residual-r23](../residual-r23/README.md) e [residual-r24](../residual-r24/README.md).
+- per F01/F09: [residual-r22](../residual-r22/README.md); per F02/F03: [residual-r23](../residual-r23/README.md); per F09: [residual-r24](../residual-r24/README.md).
 
 Le etichette R dei titoli delle PR GitHub non coincidono con le schede della roadmap: per esempio la PR "R27" è il laboratorio Colab e la PR "R28" contiene i profili hosting. Qui "scheda" indica sempre la riga della roadmap.
 
@@ -11,7 +11,7 @@ Le etichette R dei titoli delle PR GitHub non coincidono con le schede della roa
 
 | Lacuna | Stato su main | Righe del piano E |
 |---|---|---|
-| F01 parità REST/SDK/MCP | aperta (residual-r22, r24) | FU-98-B7, FU-98-A |
+| F01 parità REST/SDK/MCP | aperta (residual-r22) | FU-98-B7, FU-98-A |
 | F02 transizione fra host e riconciliazione degli intenti sospesi | aperta (residual-r23) | U-98-INSTALL (fra host); FU-102-JD e 102-C (intenti ambigui SIM) |
 | F03 capitale condiviso, riciclo e redemption | aperta (residual-r23) | R101 (riciclo dopo riconciliazione autorizzata); FU-98-B7 (redemption nativa) |
 | F04 ordini SIM autentici | aperta | 102-C |

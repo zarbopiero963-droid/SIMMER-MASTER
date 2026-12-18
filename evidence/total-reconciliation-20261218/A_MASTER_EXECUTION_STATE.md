@@ -18,10 +18,10 @@ I fatti sono marcati VERIFIED (osservati, con fonte), DERIVED (calcolati dai reg
 | Continuità del provider (#111) | Avviso del 18/12 registrato. Finestra A eseguita: READ_ONLY 13 PASS / 1 NOT_VERIFIABLE; sonda GET. | VERIFIED: #111 | Finestra B dopo il 19/12 12:00 UTC; finestra C dal 20/12 |
 | Documentazione ufficiale | 92/92 fonti invariate; OpenAPI identico | VERIFIED: README §23 | Revisione sezione per sezione (0/92) |
 | MCP universale (#98) | 98 strumenti Python (più 3 del server PAPER), 30 handler Node. Nessun registry canonico unico REST/SDK/MCP. | VERIFIED: registro C | FU-98-A (sequenza owner), poi FU-98-B7 |
-| Parità REST/SDK/MCP | 67/88 operazioni coperte da uno strumento MCP, 25 invocabili verso il provider | DERIVED: registro B | Verifica di parametri e campi per operazione |
+| Parità REST/SDK/MCP | 67/88 operazioni coperte da uno strumento MCP, 24 invocabili verso il provider | DERIVED: registro B | Verifica di parametri e campi per operazione |
 | HARD REAL | 9/24 storici, 0/24 sullo SHA corrente | VERIFIED | HARD-FINAL sul candidato finale |
 | Client ChatGPT / Claude (#77) | HRM-05 NOT_RUN | VERIFIED: HARD_REAL_24_QUALIFICATION | U-98-INSTALL, poi collaudo con un client reale |
-| Strategie (#101), real-time (#103), Kalshi (#104) | Specifiche aperte, PR non quantificate | VERIFIED: corpo delle issue | Pianificazione a valle di FU-98-B7 |
+| Strategie (#101), real-time (#103), Kalshi (#104) | Specifiche aperte, PR non quantificate | VERIFIED: corpo delle issue | R103 e R101 secondo §3 (dopo FU-98-B1…B6); R104 dopo FU-98-B7 (proposta) |
 | Commerciale (#89) | In attesa della risposta di Simmer e della decisione dell'owner | VERIFIED | Nessuna |
 | Infrastruttura Agent37 | Checkout `4c476ff`; simmer-sdk 0.27.3; simmer-mcp 3.5.14 (24 tool). Disco: PENDING (ultimo dato registrato circa 95%, #97). | VERIFIED (finestra A), disco non riletto | Nessuna modifica senza autorizzazione |
 | Roadmap #2 e riconciliazione #97 (26 schede, 21 RE, 137 gruppi, 367 elementi) | Non riconciliati in questa tornata; F01–F09 e schede R22–R30+ mappate in [E_MAPPING.md](E_MAPPING.md) | PENDING | Mappatura delle 26 schede e delle 21 RE sul piano E |
