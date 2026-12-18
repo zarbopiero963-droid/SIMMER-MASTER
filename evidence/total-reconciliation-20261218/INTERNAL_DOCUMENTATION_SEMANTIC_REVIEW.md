@@ -226,3 +226,38 @@ I 12 README qui sotto sono letti sul main fissato; i test descritti appartengono
 | `evidence/residual-r32/PRIVATE_SIM_CONTRACT_REVIEW.md` | `rest_reads.py` e test contratto private SIM: `agents/me` distinto da gruppo JWT e la posizione scoped via API key non sostituisce ogni funzione wallet. | FU-98-B7-PROJECTION |
 | `evidence/residual-r32/SDK_PUBLIC_ROUTE_INVENTORY.md` | Le sette route lette non ereditano copertura dall'SDK 0.27.3; lo stub health nel server replay è locale e il version-check è una verifica separata. | FU-98-B7 |
 | `evidence/residual-r32/SDK_VERSION_FIXTURE.md` | Fixture version-check: forma e versione riprodotte offline senza attestazione di compatibilità lato server o inizializzazione client corrente. | FU-98-B7 |
+
+## Tranche 30 · audit storici, QA e handoff client
+
+28 percorsi su main; sorgenti relative a `src/simmer_master/` salvo indicazione. Le descrizioni storiche non costituiscono comandi da eseguire o autorizzazioni.
+
+| Documento | Riscontro e limite | Collegamento E |
+|---|---|---|
+| `audit/phase-4-bis/REPORT.md` | Riepilogo Atlas F4B: affermazioni su trading SIM e monitor restano testimonianza storica del profilo; verificare ricevute e scope secondo `sim_reconciliation.py`, senza riciclare il PASS. | 102-C |
+| `audit/phase-4-bis/SUMMARY.txt` | Sintesi F4B separa operazioni dichiarate e non completate; il campione catalogo 50 non è esaustivo. Vedi `sim_catalog_scan.py`. | FU-98-B7-PROJECTION |
+| `audit/phase-4-bis/report.md` | File segnaposto senza risultato autonomo; rinviare la lettura al REPORT della stessa cartella, senza contarlo come prova. | DOC-FUNCTIONAL |
+| `audit/phase-4-bis/safety_check.md` | Checklist safety F4B, non una suite rieseguita. La condizione storica sulla pausa non sostituisce la policy attuale per SIM esplicito. | 102-C |
+| `audit/phase-4/REPORT_FINALE_FASE4.md` | Relazione F4 descrive operazioni e cashout su una configurazione storica: `live=True` citato non prova né venue reale né autorizzazione corrente; nessun PASS senza ricevute e contabilità correlate. | 102-C/C111-RESTORE |
+| `audit/phase-4/SUMMARY.txt` | Riepilogo F4 rinvia ad artefatti d'epoca; portafoglio e cap di piano osservati non dimostrano scope/limiti di oggi. | C111-AVAIL |
+| `audit/phase-4/report.md` | Note incrementali F4 contengono stato sia in corso sia completo: usarle come cronologia, non come nuovo run o contratto del rate limit. | DOC-FUNCTIONAL |
+| `audit/phase-5/CHECKPOINT.md` | Checkpoint F5 conserva contesto e prossimi passi, non costituisce permesso; non eredita reset, wallet o operatività. | DOC-FUNCTIONAL |
+| `audit/phase-5/REPORT.md` | Rapporto F5 separa PASS di base e blocchi; rileggere dutching e SL/TP accanto alle schede storiche già tracciate. Benchmark SDK locale non misura H24. | R101/R103 |
+| `audit/phase-5/REPORT_FASE5.md` | Sintesi F5 alternativa: stato parziale e voci bloccate si deduplicano con REPORT, non aggiungono casi certificati. | DOC-FUNCTIONAL |
+| `audit/phase-5/SUMMARY.md` | Riepilogo F5: campione mercati e benchmark non sostituiscono lettura autenticata corrente, completezza del catalogo o precisione cashout. | FU-98-B7-PROJECTION/102-C |
+| `audit/phase-5/report.md` | File segnaposto F5 senza risultati utilizzabili; conservare senza duplicare il rapporto. | DOC-FUNCTIONAL |
+| `audit/phase-5a/summary.txt` | Nota breve F5A, non report finale. Per la riclassificazione e i limiti vedere `audit/phase-5b/REPORT_5A_5B.md` già tracciato. | DOC-FUNCTIONAL |
+| `evidence/authorized_receipts/README.md` | `mcp/review_gateway.py`: ricevuta locale per review non implica un ordine, anche se il profilo si chiama authorized; test isolati non sono OpenClaw/provider. | FU-98-A/102-C |
+| `evidence/consolidation/README.md` | Consolidamento Atlas V32 e seed della matrice sono storici; A6 restava senza collaudo provider. I verificatori conservati non sono esecuzioni correnti. | HARD-FINAL |
+| `evidence/correct-score/README.md` | `markets/correct_score.py`: binding degli ID e ammissibilità SIM non garantiscono esaustività, pricing o disponibilità attuale. | FU-98-B7-PROJECTION |
+| `evidence/dutching-optimal/README.md` | `execution/dutching_optimal.py`: maximin esatto con controllo indipendente offline, non previsione, slippage, profitto o ordine. | R101/FU-98-B2 |
+| `evidence/math-qa/README.md` | Corpus HARD_MATHEMATICAL fissato: fixture con regole/precisione, non pricing e commissioni fornitore; riuso per simulatore e test HARD. | C111-OWNSIM/HARD-FINAL |
+| `evidence/maximin-mcp/README.md` | `execution/dutching.py`: verificato il piano fixture maximin con journal PREPARED e rifiuto non-dry-run, non trasporto provider. | FU-98-A/FU-98-B2 |
+| `evidence/parity-priority/README.md` | Tranche SM-DEC-0007 con `REVIEWED_STATIC` e `TO_REVIEW`, non denominatore corrente B/C o dimostrazione di parità operativa. | FU-98-B7 |
+| `evidence/venue-fees/README.md` | Fee separate per venue, dichiarazioni documentali non prova di costo osservato o cashout. Non colmare i campi ignoti con zero. | MP-LEDGER |
+| `qa/atlas/README.md` | QA Atlas descrive intake locale firmato, non un server MCP o GitHub App. La unit `ops/atlas.service` non è prova di deploy, iscrizione o dipendenza obbligatoria. | U-98-INSTALL/MP-CORE |
+| `qa/pr05_fixture/README.md` | Fixture PR05 interrompe processo dopo commit: esercita il journal, non perdita di nodo, riavvio VPS o ripetizione sicura di una mutazione. | U-98-HOST-RECOVERY |
+| `qa/pr07_fixture/README.md` | Fixture PR07 per portafoglio/settlement locale, non dimostra saldo, accredito o cashout osservato dal provider. | 102-C |
+| `tests/openclaw/GITHUB_HANDOFF_SPEC.md` | Spec GitHub handoff Atlas è disegno non implementato/certificato: SHA, suite e autenticazione devono essere dimostrati; non riapre automazioni. | HRM-05/HARD-FINAL |
+| `tests/openclaw/INDEPENDENT_AUDIT_HANDOFF.md` | Handoff di revisione indipendente: transcript, ruoli e scope non coincidono con una review già pubblicata sullo SHA finale. Float di coda H24 storico non attivo. | HARD-FINAL/HRM-05 |
+| `tests/openclaw/QUALIFICATION_PLAN.md` | Piano di qualifica OpenClaw: locale, staging e scrittura autorizzata sono gate distinti. I not-run storici non sono PASS, e Atlas resta opzionale secondo #113. | HRM-05/102-C |
+| `tests/openclaw/pr16/README.md` | PR16 di qualifica esterna differita: health loopback e test fixture non attestano HTTPS esterno, client remoto o concessione di grant. | HRM-05/U-98-INSTALL |
