@@ -106,3 +106,5 @@ Copertura dello snapshot: **98 descrizioni lette integralmente, 4 assenti**. L'U
 | 110 | Binding esclusivo simmetrico e race check, FU-102-JD separato da certificazione. |
 | 112 | Registri A–E, 88 mapping strutturali, M01–M18; 23 proposte dopo merge, audit funzionale aperto. |
 | 114 | Bozza DOC-FUNCTIONAL: contatori della descrizione sono checkpoint variabili; seguire il registro e lo SHA, non inferire chiusura o merge. |
+
+Per le quattro righe `NO_BODY`, vedi la [ricostruzione #92–#95](GITHUB_PR_92_95_RECONSTRUCTION.md) con parent, diff, catena storica su main, workflow e discussioni. Non sono descrizioni originali.
