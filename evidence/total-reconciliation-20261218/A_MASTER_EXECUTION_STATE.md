@@ -17,35 +17,55 @@ I fatti sono marcati VERIFIED (osservati, con fonte), DERIVED (calcolati dai reg
 | Ciclo ordini SIM (#102) | 102-A, 102-B (#109) e 102-B-FU (#110, merge `16da2ce`) integrate. Follow-up FU-102-JD aperto: difetto pre-esistente in cui un tentativo AMBIGUOUS viene riportato come RIFIUTATO quando il journal è in sola ispezione. | VERIFIED: revisione indipendente su #110 | FU-102-JD (lavoro offline, con autorizzazione dell'owner); poi 102-C solo con una nuova autorizzazione SIM_WRITE |
 | Continuità del provider (#111) | Avviso del 18/12 registrato. Finestra A eseguita: READ_ONLY 13 PASS / 1 NOT_VERIFIABLE; sonda GET. | VERIFIED: #111 | Finestra B dopo il 19/12 12:00 UTC; finestra C dal 20/12 |
 | Documentazione ufficiale | 92/92 fonti invariate; OpenAPI identico | VERIFIED: README §23 | Revisione sezione per sezione (0/92) |
-| MCP universale (#98) | 98 strumenti Python, 27 handler Node. Nessun registry canonico unico REST/SDK/MCP. | VERIFIED: registro C | FU-98-B7, poi FU-98-A |
-| Parità REST/SDK/MCP | 52/88 operazioni con strumento omonimo, 17 invocabili | DERIVED: registro B | Verifica di parametri e campi per operazione |
+| MCP universale (#98) | 98 strumenti Python (più 3 del server PAPER), 30 handler Node. Nessun registry canonico unico REST/SDK/MCP. | VERIFIED: registro C | FU-98-A (sequenza owner), poi FU-98-B7 |
+| Parità REST/SDK/MCP | 67/88 operazioni coperte da uno strumento MCP, 25 invocabili verso il provider | DERIVED: registro B | Verifica di parametri e campi per operazione |
 | HARD REAL | 9/24 storici, 0/24 sullo SHA corrente | VERIFIED | HARD-FINAL sul candidato finale |
 | Client ChatGPT / Claude (#77) | HRM-05 NOT_RUN | VERIFIED: HARD_REAL_24_QUALIFICATION | U-98-INSTALL, poi collaudo con un client reale |
 | Strategie (#101), real-time (#103), Kalshi (#104) | Specifiche aperte, PR non quantificate | VERIFIED: corpo delle issue | Pianificazione a valle di FU-98-B7 |
 | Commerciale (#89) | In attesa della risposta di Simmer e della decisione dell'owner | VERIFIED | Nessuna |
-| Infrastruttura Agent37 | Checkout `4c476ff`; simmer-sdk 0.27.3; simmer-mcp 3.5.14 (24 tool) | VERIFIED (finestra A) | Nessuna modifica senza autorizzazione |
+| Infrastruttura Agent37 | Checkout `4c476ff`; simmer-sdk 0.27.3; simmer-mcp 3.5.14 (24 tool). Disco: PENDING (ultimo dato registrato circa 95%, #97). | VERIFIED (finestra A), disco non riletto | Nessuna modifica senza autorizzazione |
+| Roadmap #2 e riconciliazione #97 (26 schede, 21 RE, 137 gruppi, 367 elementi) | Non riconciliati in questa tornata; F01–F09 e schede R22–R30+ mappate in [E_MAPPING.md](E_MAPPING.md) | PENDING | Mappatura delle 26 schede e delle 21 RE sul piano E |
+| Vincoli dichiarati dal supporto Simmer (15/12) | `trading_paused` non ferma le operazioni SIM (serve un kill switch locale); limiti Free 50 BUY al giorno e cooldown di 120 s; Dutching non nativo | VERIFIED: [#88, commento 7736936697](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88#issuecomment-7736936697) (dichiarazioni del provider, non test) | Applicarli a 102-C, FU-98-B1/B2 e DEMO-SIM-RELEASE |
 
 ## 3. Ordine di esecuzione
 
-L'ordine segue il piano E e richiede, per ogni passo, le autorizzazioni indicate:
+Questo ordine segue la **sequenza dell'owner del 17/12** ([#88, commento 7812219822](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88#issuecomment-7812219822)): #102 → FU-98-A → FU-98-B1…B6 → #101. È integrato solo con le dipendenze dichiarate nelle issue e con le voci che quella sequenza non elencava. È identico alla colonna `ordine` del [piano E](E_MASTER_PR_EXECUTION_PLAN.csv).
 
-1. PR-DOC-RECON
+Rispetto alla sequenza del 17/12 ci sono due scostamenti, entrambi dichiarati:
+- FU-102-JD è inserita nel blocco #102, prima della 102-C;
+- R103 precede R101, perché #103 si dichiara dipendenza del motore delle strategie #101.
+
+Le voci successive a #101 sono una **proposta** e richiedono l'approvazione dell'owner.
+
+1. PR-DOC-RECON (questa PR)
 2. FU-102-JD
-3. FU-98-B7
-4. C111-INDEP
-5. FU-98-A
-6. U-98-INSTALL
-7. HRM-05
-8. 102-C
-9. FU-98-B1…B6
-10. R103 / R104 / R101
-11. C111-OWNSIM
-12. HARD-FINAL
-13. DEMO-SIM-RELEASE
+3. 102-C (bloccata finché non arriva una nuova autorizzazione SIM_WRITE e non è verificata la finestra B)
+4. FU-98-A
+5. FU-98-B1
+6. FU-98-B2 (condizionale)
+7. FU-98-B3
+8. FU-98-B4
+9. FU-98-B5+B6
+10. R103
+11. R101
+12. FU-98-B7 (proposta)
+13. C111-AVAIL (proposta)
+14. C111-INDEP (proposta)
+15. U-98-INSTALL (proposta)
+16. HRM-05 (proposta)
+17. R104 (proposta)
+18. C111-OWNSIM (proposta)
+19. C111-RESTORE (proposta)
+20. HARD-FINAL
+21. DEMO-SIM-RELEASE
+
+Fuori dal minimo: OPT-AUDIT-BRANCH e FU-AGENTS-02 (opzionali o condizionali); COMM-89 (sospesa).
 
 ## 4. Decisioni riservate all'owner
 
 - Nuova autorizzazione SIM_WRITE per 102-C e per le FU-98-B. Va valutata dopo la finestra B: lo stato della venue `sim` dopo la sospensione non è ancora verificato.
 - Destinazione dei rami non integrati (`audit/independent-reconciliation-2026-12-13`, `audit/sim-reconciliation-candidate`).
-- Attivazione LIVE: nessuna ambiguità residua. AGENTS.md §10 e §13 ammettono la progettazione del flusso di attivazione richiesto dalla #98, con LIVE OFF per default e abilitazione solo con un consenso separato ed esplicito dell'amministratore. Il vincolo corrente è LIVE OFF.
+- Attivazione LIVE: l'**abilitazione** resta una decisione dell'owner; la **progettazione** è già ammessa. Nessuna ambiguità residua. AGENTS.md §10 e §13 ammettono la progettazione del flusso di attivazione richiesto dalla #98, con LIVE OFF per default e abilitazione solo con un consenso separato ed esplicito dell'amministratore. Il vincolo corrente è LIVE OFF.
 - Autorizzazione operativa VPS (porte, TLS, deploy) per U-98-INSTALL.
+- Approvazione delle voci 12–19 della sequenza proposta (§3).
+- Se la 102-C resta bloccata, decidere se procedere con FU-98-A, che non dipende dalla 102-C, rispettando la regola di una PR alla volta.
