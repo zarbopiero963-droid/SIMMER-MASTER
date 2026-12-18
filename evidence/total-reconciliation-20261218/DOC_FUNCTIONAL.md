@@ -1,15 +1,15 @@
 # DOC-FUNCTIONAL — verifica funzionale
 
-**Checkpoint 1, non candidato al merge.** Base `8e0814ad2b0eba6c7163de25e9c28dea3fe97648`; continuità con #112, #88, #97 e #113 M01/M02. Nessuna modifica applicativa, di contratti ufficiali, credenziali o AGENTS.md. Nessuna scrittura SIM, DEMO o LIVE. FU-102-JD e MP-CORE restano non avviate.
+**Checkpoint 4, non candidato al merge.** Base `8e0814ad2b0eba6c7163de25e9c28dea3fe97648`; continuità con #112, #88, #97 e #113 M01/M02. Nessuna modifica applicativa, di contratti ufficiali, credenziali o AGENTS.md. Nessuna scrittura SIM, DEMO o LIVE. FU-102-JD e MP-CORE restano non avviate.
 
 ## Evidenze e limiti
 
 | Filone | Evidenza | Stato verificabile |
 |---|---|---|
 | Fonti Simmer | [Matrice funzionale](SIMMER_SOURCE_FUNCTIONAL_REVIEW.csv), note individuali e intervalli nel bundle | 92/92 lette integralmente, con note funzionali per fonte. Nessuna probe provider da parte dei revisori delle fonti. |
-| OpenAPI | [Registro B](B_PROVIDER_OPERATIONS.csv) | 88 contratti indicizzati, 88 note di instradamento statico a diversa profondità, di cui [5 approfondimenti campo per campo](OPENAPI_FIELD_GAPS.md); 49 riferimenti candidati a chiamate dirette SDK 0.27.3 e 12 JavaScript native MCP 3.5.13 storico. Non sono indicatori di supporto runtime della release corrente. |
+| OpenAPI | [Registro B](B_PROVIDER_OPERATIONS.csv) | 88 contratti indicizzati, 88 note di instradamento statico a diversa profondità, di cui [28 approfondimenti campo per campo](OPENAPI_FIELD_GAPS.md); 49 riferimenti candidati a chiamate dirette SDK 0.27.3 e 12 JavaScript native MCP 3.5.13 storico. Non sono indicatori di supporto runtime della release corrente. |
 | MCP e CLI | [Traccia 131 elementi](MCP_FUNCTIONAL_TRACE.csv) | 97 gateway Python, 30 operazioni CLI Node, 1 HTTP fixture, 3 PAPER. Riferimenti candidati statici e dispatch. Tranche offline: Python 81 PASS/4 skip, Node 46 PASS. Nessuna frazione 131/131 di prove. |
-| GitHub | [Decisioni aperte e 26 schede](DOC_FUNCTIONAL_GITHUB_AND_CARDS.md) | 12 issue aperte, 310 commenti delle issue e 394 elementi delle timeline di 101 PR acquisiti. 704 URL distinti (include review/inline; non paragonabile a 674 commenti storici). 112 analisi semantiche, 10 verifiche di estratto decisionale, 582 solo acquisiti. Lettura integrale non conclusa. |
+| GitHub | [Decisioni aperte e 26 schede](DOC_FUNCTIONAL_GITHUB_AND_CARDS.md) | 12 issue aperte, 310 commenti delle issue e 394 elementi delle timeline di 101 PR acquisiti. 704 URL distinti (include review/inline; non paragonabile a 674 commenti storici). 152 analisi semantiche, 10 verifiche di estratto decisionale, 542 solo acquisiti. Lettura integrale non conclusa. |
 | Documentazione interna | [Inventario](INTERNAL_DOCUMENTS.csv) e [perimetri M01/M02](M01_M02_PROVIDER_BOUNDARIES.md) | 240 documenti del progetto classificati staticamente, 94 provider/mirror e 6 template storici distinti; nessun duplicato byte per byte riscontrato. Solo i rilievi motivati contano come semantici. |
 | Piano E | [Registro E](E_MASTER_PR_EXECUTION_PLAN.csv) | 25 PR minime proposte dopo l’eventuale merge della #114, 26 inclusa questa: tre split motivati in E_MAPPING. Non è un’autorizzazione alla roadmap. |
 
@@ -33,3 +33,8 @@
 ## Ripresa
 
 Ampliare traccia statica di parametri/campi e limiti concretamente confermati, distinguere `NOT_RUN` da `BLOCKED`, continuare lettura delle timeline, aggiornare A–E e solo dopo la chiusura del perimetro eseguire revisione indipendente sullo SHA finale. Le prove autentiche precedenti (incl. #111 finestra A) restano valide solo nel loro perimetro.
+
+### Tranche 4 · nuovi riscontri
+- [Mappa di 19 capacità nominate dalla guida ufficiale](MCP_OFFICIAL_CAPABILITY_CROSSWALK.md): non è un censimento del pacchetto nativo installato. Le nove risposte negative delle prove offline erano attese; la lacuna di validazione uniforme del bridge CLI rimane statica.
+- [Seconda verifica di sottosezioni dense](DENSE_SECTION_COVERAGE.md): ancore per cinque guide, non equivalente a prova capillare di tutte le 92 fonti.
+- La proposta di 25 PR minime dopo #114 resta **provvisoria**, non ricalcolata a audit incompleto: i nuovi scarti di questa tranche ricadono nelle schede già mappate, non giustificano da soli nuove PR.
