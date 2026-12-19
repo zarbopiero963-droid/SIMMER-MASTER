@@ -107,3 +107,7 @@ Delta da quantificare dopo audit: SX-V3-READ (REST/metadata/catalogo/book e tari
 ### Riscontro SX4: confini di ambiente, token e collector
 
 La [matrice Toronto/auth/realtime](SX_BET_TORONTO_AUTH_REALTIME.md) assegna la separazione profilo e credenziali a MP-CORE/SX-V3-READ/SX-SAFE, e i circuiti di recovery a R103/R103-RECOVERY con adattamento SX. SX-MCP eredita un confine capability per scope, non una scorciatoia rispetto al provider; SX-TORONTO-CERT verifica l'assenza di traffico cross-environment, le ricevute e il comportamento nei gap. I canali RFQ non garantiscono recupero; test comuni di recovery non coprono automaticamente questa capacità. Nessun nuovo totale E in questa tranche.
+
+### Riscontro SX5: mercati ed esposizione
+
+SX-V3-READ include [i 60 tipi catalogati e le anomalie di contratto](SX_BET_MARKETS_POSITION_LIFECYCLE.md); non è un censimento mercati accessibili. SX-V3-ORDER e MP-LEDGER separano copertura sul lato opposto da cashout nativo e riconciliano quarter-line padre/figli. Il dutching SX non è prioritario, ma il componente multiprovider resta. Nessun cambiamento del totale E.
