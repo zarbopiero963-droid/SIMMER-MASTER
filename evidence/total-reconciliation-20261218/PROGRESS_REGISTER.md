@@ -152,3 +152,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - REVIEW-FIX1: raccolte le sei review di 9379ec5 in [registro unico](INDEPENDENT_REVIEW_FINDINGS_9379ec5.csv); [indicizzate separatamente le 52 schede](V3_MASTER_CONTROL_SOURCE_INDEX.csv), nessuna equivalenza presunta. Prima correzione B/D e assegnazioni SX privacy/partner, riepilogo allineato al candidato. Restano matrice per requisito, delta, rilievi MCP e SX, piano E e nuova revisione.
 
 - CW1: [15 requisiti del primo blocco canonico #88 PR-01–06](V3_MASTER_CONTROL_REQUIREMENTS_CROSSWALK.csv). Distinti lineage di fonti, deduplica, prova SHA, amministrazione e revoca, stato del preflight SDK, discovery, importabilità e book. Prossimo: PR-07–26, controllo dal lato V3 e assegnazioni dettagliate, in parallelo ai finding documentali.
+
+- CW2: [matrice a 31 requisiti tracciati](V3_MASTER_CONTROL_REQUIREMENTS_CROSSWALK.csv); +16 da #88 PR-07–14. Nessuna nuova prova: separati portafoglio/custodia, cashout/payout, sentinelle MCP, matematica/esecuzione e monitor locale/provider. Prossimo: PR-15–26, verifica inversa e completamento dei finding sui registri.

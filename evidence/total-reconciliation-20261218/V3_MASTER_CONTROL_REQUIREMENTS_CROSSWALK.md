@@ -9,3 +9,7 @@ Seguono delta E prima/dopo con conteggio non vincolato a 39, 13 milestone ricalc
 ## Tranche CW1
 
 [15 righe tracciate](V3_MASTER_CONTROL_REQUIREMENTS_CROSSWALK.csv) da #88 PR-01–06 e dalle V3 corrispondenti. L’insieme non è ancora riconciliato all’inverso; resta da associare la lista storica dei 137 gruppi assegnati e i delta dei commenti. `DA_SCOPARE_ADMIN_98` indica lacuna esplicita, non un’unità E già contata. Riferimenti a codice e collaudi storici non promuovono lo stato attuale.
+
+## Tranche CW2
+
+Altre 16 righe su #88 PR-07–14: portafoglio/custodia, posizioni, ordini, cashout/riscatto, dutching, monitor, replay e sizing/preflight. Totale 31 righe tracciate, riferite a 14 schede canoniche. Non equivale a completare 14 schede o contare 31 funzionalità uniche. Registrati distintamente ACK, fill, dust, scope ed eredità HARD REAL.
