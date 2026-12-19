@@ -70,3 +70,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - Checkpoint SX7: [baseline OpenAPI per campo](SX_BET_OPENAPI_FIELD_REVIEW.md), 60 sezioni, 716 nodi diretti e 34 schemi referenziati; distinte paginazione/stato ordini, asincronia cancellazioni, heartbeat V3/legacy e granularità BET/LEG/MARKET. Estrazione dichiarativa, non parità funzionale o runtime; resta il confronto guida/codice/MCP. Nessuna operazione o variazione del totale E.
 
 - Checkpoint SX8: [main e MCP](SX_BET_MAIN_MCP_REVIEW.md), 60/60 operazioni mappate con candidati di piano E, 0/60 percorsi diretti SX e 0/60 esposizioni SX identificate sul main esatto; 60/60 NOT_RUN. Riuso distinto da integrazione. Restano copertura funzionale del corpus completo, rotte fuori pin e revisione indipendente.
+
+- Checkpoint SX9: [payload per canale realtime](SX_BET_REALTIME_PAYLOAD_CROSSWALK.md), 13 pattern su 12 pagine. Rilevata divergenza parent/leg quarter-line REST guida vs WS reference e retention non confermata per il feed deanonimizzato. Nessun runtime verificato, nessuna variazione al piano numerico.
