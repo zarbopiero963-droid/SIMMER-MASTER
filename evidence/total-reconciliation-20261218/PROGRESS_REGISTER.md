@@ -142,3 +142,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - E-COV2: [177 riferimenti di superficie e dipendenza](E_SURFACE_AND_DEPENDENCY_ASSIGNMENT.md), 131 registrazioni C, 24 strumenti MCP del pin, 13 canali realtime e nove dipendenze SX. Matrice continuità estesa a Toronto senza test, nessun cambio al candidato 39 + 5. Prossimo: SDK, capacità solo guida e delta trasversali.
 
 - E-COV3: [223 riferimenti SDK pin riconciliati](E_PINNED_SDK_ASSIGNMENT.md), 63 client + 160 altri simboli con ponte allo storico. Verificati 13 binding SDK guardati su main; non equivalgono a SDK stock o prove provider. Prossimo: requisiti guida/trasversali e revisione del perimetro finale. Nessuna nuova unità.
+
+- E-COV4: [dieci limiti delle guide e raccordo con i responsabili](E_GUIDE_CAPABILITY_BOUNDARIES.md). Espliciti Reactor/Autoresearch a pagamento, ritiro del World Cup, Hyperliquid catalog-only, briefing con possibili effetti e distinzione UI/PAPER/provider. Aggiornata la vista corrente di A. Nessun cambio al conteggio candidato o prova provider. Prossimo: checklist trasversale e verifica della completezza prima delle review.

@@ -3,6 +3,16 @@
 Punto unico di ripartenza richiesto in [#97](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/97). Data: 2026-12-18. Base: `main` @ `16da2ce`.
 I fatti sono marcati VERIFIED (osservati, con fonte), DERIVED (calcolati dai registri) o PENDING.
 
+## Quadro corrente DOC-FUNCTIONAL (20:00 UTC, 19/12)
+
+La tabella storica del 18/12 sotto conserva le condizioni di partenza, non descrive lo stato della #114. Base del confronto corrente: `8e0814ad2b0eba6c7163de25e9c28dea3fe97648`.
+
+- **Documentazione e API**: 92 schede fonte con note; 88 disposizioni OpenAPI (OA-4 + OA-5), inclusi i limiti di tipizzazione OA-1. Queste misure non sono attestazioni end-to-end. [E-COV4](E_GUIDE_CAPABILITY_BOUNDARIES.md) esplicita capacità fuori dalle rotte, ritiri e piano; le 87 ancore storiche REVIEW_REQUIRED non sono contate come nuove funzioni.
+- **MCP**: 67/88 collegamenti nominali, 24/88 classificazioni CALLABLE statiche; non equivalgono a parità o esecuzione autentica. 30 operazioni CLI Node fuori dal denominatore MCP.
+- **Continuità #111**: la [matrice D](EXTERNAL_DEPENDENCIES_PROVIDER_CONTINUITY_MATRIX.md) e CONT-B1 riportano la finestra B; C rimane separata. Nessun HARD REAL promosso.
+- **Roadmap**: [vista candidata E](E_EXECUTION_DAG_CANDIDATE.md), 39 (27 base, 12 esterne), cinque condizionali fuori dal totale e #89 separata; nessuna autorizzazione allo sviluppo.
+- **Chiusura**: non ancora candidata al merge. Consolidare la checklist del mandato con riscontri e limiti espliciti, verificare delta GitHub e diff documentale, quindi review A–F e CI sullo SHA finale.
+
 ## 1. Vincoli in vigore (owner)
 
 - LIVE OFF, piano Free, budget reale 0 €.
