@@ -131,3 +131,17 @@ La [matrice di recepimento #115](SX_BET_REQUIREMENT_INTAKE.md) qualifica esplici
 ### Riscontro OA-4: operazioni Simmer non CALLABLE
 
 [Matrice delle 64 operazioni](OPENAPI_NONCALLABLE_GAPS.csv) aggancia i candidati E senza modificare il totale: separare contratto/deny, fixture, policy, entitlement e indisponibilità. Le scelte owner su wallet, lifecycle, funzioni commerciali e dipendenze tokenizzate non diventano lavori obbligatori solo perché censite. In particolare i rimandi Kalshi intermediato non condizionano R104 Demo diretto e il local expire non è prova di cancellazione Simmer SIM.
+
+
+### Gate di accesso per client: prerequisito distinto dal server (19 dicembre 2026)
+
+Una VPS installabile (`U-98-INSTALL`) non certifica un client. Separare prova MCP generica (`FU-98-A`), prova di accesso su ogni superficie (`HRM-05`), strumenti SX (`SX-MCP`) e prova delle sole operazioni Toronto autorizzate (`SX-TORONTO-CERT`). Questi sono candidati già esistenti, non nuove PR.
+
+| Superficie | Riscontro documentale | Criterio di accettazione futuro, non eseguito |
+|---|---|---|
+| Claude web | [Anthropic remote MCP](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp): Free include un connettore custom. Connessione remota lato cloud con HTTPS 443 secondo guide per accesso pubblico. | Candidato iniziale senza upgrade. Verificare slot, connessione autenticata, discovery e chiamata di sola lettura su workspace/account autorizzato; non dedurre autorizzazione Toronto. |
+| Claude Android | [Anthropic connettori](https://support.claude.com/en/articles/11176164-use-connectors-to-extend-claude-s-capabilities): installazione mobile in beta, web/desktop percorsi principali per il custom. | Separare aggiunta da Android dall’uso in app del connettore configurato altrove. Evidenza autonoma su build/versione, autenticazione, tool concreto. |
+| ChatGPT web | [OpenAI Help](https://help.openai.com/en/articles/12584461-connecting-custom-mcp-servers-in-chatgpt): custom MCP completo documentato per Business ed Enterprise/Edu su web, con autorizzazioni specifiche. | Non promettere disponibilità su piano personale. Registrare piano/superficie/permessi prima della prova; nessun acquisto o cambio piano previsto. |
+| ChatGPT Android | La stessa guida OpenAI indica che collegare un server custom è limitato al web. | Non assimilare browser web da Android all’app nativa, né dedurre uso di un connettore già configurato. Questa superficie resta non verificata; non farne un prerequisito del server o di Claude. |
+
+La readiness del server può precedere questi gate, ma non basta a dire «Toronto utilizzabile in ChatGPT e Claude». Lo stato per ognuno è documentale. Nessuna installazione, account o chiamata a Toronto in questa fase.

@@ -126,3 +126,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - OA-3: [portafoglio, posizioni/scadenze, storico e ordine SIM](OPENAPI_PROJECTION_FINDINGS_OA3.md) verificati su main. Corretto il confine del cursore MCP e chiarito ACK provider ≠ conferma di fill; classi immutate. Prossimo: traccia delle capacità deny/review e assegnazione lacune, poi piano E. Nessun test runtime o scrittura.
 
 - OA-4: [64/64 operazioni non CALLABLE mappate](OPENAPI_NONCALLABLE_GAPS.md) a 16 famiglie di lacune e candidati E esistenti, con gate per riga. Verifiche dirette mirate su effetti GET, JWT/Elite, fixture e lifecycle; nessuna promozione o nuova PR. Prossimo: gap delle 24 CALLABLE e conto E.
+
+- CLIENT-1: [traguardi separati per server e quattro superfici client](E_MAPPING.md#gate-di-accesso-per-client-prerequisito-distinto-dal-server-19-dicembre-2026). Fonti ufficiali rilette; Claude Free web candidato, nessun accesso account/Toronto verificato. Nessuna modifica applicativa o nuovo conteggio.
