@@ -167,3 +167,7 @@ La [vista candidate](E_EXECUTION_DAG_CANDIDATE.md) distingue 27 unità base e 12
 ### E-COV2 — superfici e dipendenze fuori OpenAPI
 
 [177 riferimenti](E_SURFACE_AND_DEPENDENCY_ASSIGNMENT.md) con responsabilità primaria, inclusi registry C, MCP nativo e feed SX. Catalogo di trasporti e capacità, non conteggio aggiuntivo di PR.
+
+### E-COV3 — SDK fissato, non sinonimo di 223 tool
+
+[Inventario e responsabilità SDK](E_PINNED_SDK_ASSIGNMENT.md): mantenere storico separato, 13 binding di lettura protetti su main e operazioni della corsia SIM soggette a 102-C. I simboli locali o interni non estendono automaticamente il gateway.

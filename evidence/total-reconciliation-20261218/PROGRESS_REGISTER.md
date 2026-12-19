@@ -140,3 +140,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - E-COV1: [236 riferimenti con responsabile primario](E_REQUIREMENT_PRIMARY_ASSIGNMENT.md), 88 API Simmer, 60 SX, 26 schede, 18 M, 9 F, 11 SX e 24 HARD REAL; ID unici per famiglia e assegnatari esistenti. Privacy/partner condizionali e confine finanziario preservati. Restano requisiti trasversali e verifica indipendente. Nessun change di conteggio o runtime.
 
 - E-COV2: [177 riferimenti di superficie e dipendenza](E_SURFACE_AND_DEPENDENCY_ASSIGNMENT.md), 131 registrazioni C, 24 strumenti MCP del pin, 13 canali realtime e nove dipendenze SX. Matrice continuità estesa a Toronto senza test, nessun cambio al candidato 39 + 5. Prossimo: SDK, capacità solo guida e delta trasversali.
+
+- E-COV3: [223 riferimenti SDK pin riconciliati](E_PINNED_SDK_ASSIGNMENT.md), 63 client + 160 altri simboli con ponte allo storico. Verificati 13 binding SDK guardati su main; non equivalgono a SDK stock o prove provider. Prossimo: requisiti guida/trasversali e revisione del perimetro finale. Nessuna nuova unità.
