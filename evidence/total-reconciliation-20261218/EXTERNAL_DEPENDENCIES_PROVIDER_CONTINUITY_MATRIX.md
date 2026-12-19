@@ -49,3 +49,7 @@ Mappatura #2 (contratti storici e prerequisiti), #77/#98 (gateway e grant), #101
 ### Estensioni nominate dalla #89 (non presenti come dipendenze operative attestate)
 
 [Addendum storico #89](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/89#issuecomment-7568810625): PolyNode catalogo, NOAA/Open-Meteo, pref.trade, Nansen e printing-press/BYOD sono ipotesi o prodotti esterni riportati. Un eventuale percorso attivo dipenderebbe da licenze, chiavi o quote e andrebbe isolato per feed; il codice principale non è stato qualificato secondo queste integrazioni. x402/USDC su Base, facilitator e RPC a consumo sono prerequisiti della sola ipotesi commerciale, non alternativi ai wallet o a SIM. Nessun budget attivato. #89 resta fuori dal minimo E; per la continuità non promuovere prezzi, licenze o piani storici ad attestazioni correnti.
+
+### SX Bet: custodia e continuità
+
+La [traccia SX6](SX_BET_SAFE_CUSTODY_RECOVERY.md) distingue EOA/identità, API SX, proxy e Safe, coordinamento off-chain, bridge, chain/RPC, escrow e settlement. Il controllo dei firmatari non dimostra né un servizio Safe gestito da SX né recupero autonomo di collateral o posizioni. Le prove specifiche rimangono in SX-SAFE e SX-TORONTO-CERT; non dedurre fallback da funzionalità generiche Safe.
