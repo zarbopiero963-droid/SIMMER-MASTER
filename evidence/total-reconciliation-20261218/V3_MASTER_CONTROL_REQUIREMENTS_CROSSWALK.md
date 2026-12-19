@@ -17,3 +17,7 @@ Altre 16 righe su #88 PR-07–14: portafoglio/custodia, posizioni, ordini, casho
 ## Tranche CW3
 
 Altre 17 righe da #88 PR-15–26; 48 righe per tutti i 26 ID canonici #88 ora toccati. Reactor/Autoresearch nativi restano vincolati al piano, senza confonderli con equivalenti proprietari. E restano da delimitare controllo amministrativo #98 e manuale multiprovider #88-26; non assegnati automaticamente a letture o gateway review. Questa è la prima copertura documentale dal lato #88, non il completamento: verifica inversa V3, gruppi/decisioni tardive e completezza al livello dei vincoli ancora aperte.
+
+## Tranche CW4 — verifica inversa V3
+
+15 righe di differenza dalla fonte V3: inclusi Atlas opzionale sotto #113, soglie numeriche di restore e benchmark, webhook con provenienza, review wallet e ricevuta sandbox. 63 righe con ID distinti e tutte le 26 V3 e 26 #88 presenti; questo non prova copertura di tutti i requisiti o gruppi storici. Import mutativo SIM resta lacuna delimitata da assegnare se supportata e autorizzata, separata dalla sola lettura. Prossimi controlli: 137 gruppi di partenza e decisioni tardive, correzioni E e revisione indipendente.

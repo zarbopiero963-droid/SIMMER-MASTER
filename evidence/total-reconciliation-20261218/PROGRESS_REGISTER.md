@@ -156,3 +156,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - CW2: [matrice a 31 requisiti tracciati](V3_MASTER_CONTROL_REQUIREMENTS_CROSSWALK.csv); +16 da #88 PR-07–14. Nessuna nuova prova: separati portafoglio/custodia, cashout/payout, sentinelle MCP, matematica/esecuzione e monitor locale/provider. Prossimo: PR-15–26, verifica inversa e completamento dei finding sui registri.
 
 - CW3: +17 righe da #88 PR-15–26, 48 prospetti con ID unici da 26/26 fonti canoniche toccate. Inventari storici e piani non sono attestazioni. Aperte due lacune di perimetro (admin #98 e manuale multiprovider PR-26 #88), oltre ai gate H24 e per client. Prossimo: direzione inversa V3 e verifica dei gruppi/decisioni poi piano E.
+
+- CW4: +15 requisiti/varianti rilevati dal lato V3. Controllo strutturale: 63 ID distinti, copertura nominale 26+26 fonti, senza dichiarare equivalenza per cardinalità. Persistono gateway/continuità, delta decisioni, righe per tutti i gruppi, piano ricalcolato e sei review.
