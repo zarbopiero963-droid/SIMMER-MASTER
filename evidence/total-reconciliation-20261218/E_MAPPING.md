@@ -9,6 +9,8 @@ Fonti:
 
 Le etichette R dei titoli delle PR GitHub non coincidono con le schede della roadmap: per esempio la PR "R27" è il laboratorio Colab e la PR "R28" contiene i profili hosting. Qui "scheda" indica sempre la riga della roadmap.
 
+CLOSURE-1: [raccordo dei 21 pacchetti storici alla sequenza candidata](E_LEGACY_RESIDUAL_WORK_ASSIGNMENT.csv). Il raccordo non aggiunge 21 PR né promuove i gate.
+
 ## Lacune F01–F09
 
 | Lacuna | Stato su main | Righe del piano E |
