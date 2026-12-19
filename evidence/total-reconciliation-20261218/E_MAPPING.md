@@ -145,3 +145,7 @@ Una VPS installabile (`U-98-INSTALL`) non certifica un client. Separare prova MC
 | ChatGPT Android | La stessa guida OpenAI indica che collegare un server custom è limitato al web. | Non assimilare browser web da Android all’app nativa, né dedurre uso di un connettore già configurato. Questa superficie resta non verificata; non farne un prerequisito del server o di Claude. |
 
 La readiness del server può precedere questi gate, ma non basta a dire «Toronto utilizzabile in ChatGPT e Claude». Lo stato per ognuno è documentale. Nessuna installazione, account o chiamata a Toronto in questa fase.
+
+### INT-1 — riuso portabilità e trasporti esistenti
+
+[Controllo bidirezionale](INTERNAL_RUNTIME_REVERSE_TRACE_INT1.md): riusare l’installatore offline e i quattro entrypoint; non conteggiare le unità Linux, Windows e Docker come servizio remoto H24 qualificato. U-98-INSTALL copre avvio/installazione, U-98-HOST-RECOVERY il mantenimento dello stato e il rollback; FU-98-A scoperta/invocazione di protocollo; HRM-05 verifica per client. DEMO-SIM-RELEASE riusa le evidenze 102-C senza raddoppiare la prova operativa. Nessuna unità additiva.

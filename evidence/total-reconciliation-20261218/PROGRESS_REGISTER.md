@@ -130,3 +130,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - CLIENT-1: [traguardi separati per server e quattro superfici client](E_MAPPING.md#gate-di-accesso-per-client-prerequisito-distinto-dal-server-19-dicembre-2026). Fonti ufficiali rilette; Claude Free web candidato, nessun accesso account/Toronto verificato. Nessuna modifica applicativa o nuovo conteggio.
 
 - OA-5: [24/24 CALLABLE classificate per proiezione e policy](OPENAPI_CALLABLE_GAPS.md), completando con OA-4 la disposizione delle 88 rotte B. Tre binding HTTP scoped (due proiezioni, una osservazione); 23 GET e un POST SIM gated. Nessuna prova provider o nuova unità E. Prossimo: corrispondenza documenti interni ↔ main e conto E.
+
+- INT-1: [tracciabilità inversa runtime e portabilità](INTERNAL_RUNTIME_REVERSE_TRACE_INT1.md), otto riscontri su main. Installatore offline, runtime HTTP loopback e collaudo del singolo client sono distinti; tre tool PAPER di sola ispezione. Nessun nuovo PASS o unità E. Prossimo: strategie, ledger, collector e dipendenze/roadmap.
