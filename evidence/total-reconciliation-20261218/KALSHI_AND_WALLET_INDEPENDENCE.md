@@ -49,3 +49,9 @@ Letti integralmente [#104:7838831419](https://github.com/zarbopiero963-droid/SIM
 | Custodia e recupero | Rabby controlla l'indirizzo di partenza, non automaticamente l'indirizzo di destinazione. Distinguere indirizzo generato, rete, contratto token, riconciliazione accredito e pUSD, prelievo e recuperabilità; gas POL può essere richiesto dalla rete. | Mesh/bridge/RPC e account exchange restano dipendenze operative; non riusare destinatari o confondere semplici asset in wallet con regolamento su provider. Nessun deposito, collegamento Rabby, firma o scrittura. |
 
 Assegnazione invariata: R104 e C111-INDEP per capacità e confini del rispettivo provider, MP-LEDGER per riconciliazione id/address/chain/currency. Nessuna nuova PR da contare. Futura prova di fondi/firma fuori autorità e separata da questa verifica.
+
+
+### Delta #104 — Demo e dutching risultati esatti
+
+- [Prerequisiti Demo](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/104#issuecomment-7856343340): account Demo, disponibilità virtuale e credenziali dedicate sono riferiti dall'owner. Auth, saldo REST, WebSocket e ordini MCP restano NOT_RUN. Credenziali e autorizzazioni non acquisite né utilizzate. Separare endpoint, database, ledger e client produttivi. Integrare in R104 e C111-INDEP senza nuovo conteggio.
+- [Dutching Kalshi](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/104#issuecomment-7856428652): il rinvio iniziale SX non vale per Kalshi. Copertura dei punteggi per sport/competizione/evento e ambiente non derivabile dal catalogo 1X2: verificare regole, supplementari, esiti residuali e annullamenti. Tracciare P&L netto, copertura e perdita sugli esiti non selezionati; non presumere atomicità. Riutilizzare il motore comune #98/#101, la futura integrazione diretta R104 e MP-LEDGER; prove controllate offline e Demo solo con successiva autorizzazione e mercati idonei. Nessun nuovo codice o ordine.

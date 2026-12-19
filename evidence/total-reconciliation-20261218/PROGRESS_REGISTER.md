@@ -72,3 +72,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - Checkpoint SX8: [main e MCP](SX_BET_MAIN_MCP_REVIEW.md), 60/60 operazioni mappate con candidati di piano E, 0/60 percorsi diretti SX e 0/60 esposizioni SX identificate sul main esatto; 60/60 NOT_RUN. Riuso distinto da integrazione. Restano copertura funzionale del corpus completo, rotte fuori pin e revisione indipendente.
 
 - Checkpoint SX9: [payload per canale realtime](SX_BET_REALTIME_PAYLOAD_CROSSWALK.md), 13 pattern su 12 pagine. Rilevata divergenza parent/leg quarter-line REST guida vs WS reference e retention non confermata per il feed deanonimizzato. Nessun runtime verificato, nessuna variazione al piano numerico.
+
+- Checkpoint SX10: [radici funzionali](SX_BET_FUNCTIONAL_ROOTS.md), quattro guide lette per blocchi e due radici strutturali con rimandi alle evidenze precedenti. Separati i controlli V2→V3, i privilegi dell'account e l'esito asincrono. [Delta Kalshi](KALSHI_AND_WALLET_INDEPENDENCE.md) sui due commenti #104 già annunciati nella #114. Restano ledger semantico delle foglie, roadmap/conteggio e revisione indipendente.
