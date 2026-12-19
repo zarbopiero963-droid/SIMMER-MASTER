@@ -123,3 +123,7 @@ Il [crosswalk SX8](SX_BET_MAIN_MCP_CROSSWALK.csv) assegna i 60 contratti pin ai 
 ### Preferenza d’ordine aggiornata dal proprietario, 19/12 11:47 CET
 
 Valutare come variante principale **infrastruttura condivisa → SX Bet (Toronto) → Simmer ($SIM) → Kalshi (Demo; tokenizzato separato) → Polymarket diretto**. È la preferenza espressa nella conversazione ChatGPT e recepita da Dot, non una roadmap approvata. Non rinviare i prerequisiti comuni o il simulatore necessario a test indipendenti, non degradare gli altri provider e non dedurre il blocco automatico della fase successiva da una certificazione condizionata. Ricalcolare il totale solo dopo dipendenze, perimetri e prove applicabili. Nessuna autorizzazione a sviluppare o usare ambienti/credenziali.
+
+### Riscontro SX30: confini di prodotto e permessi
+
+La [matrice di recepimento #115](SX_BET_REQUIREMENT_INTAKE.md) qualifica esplicitamente le capacità UI che non possono ancora diventare tool. Correggere la classificazione finale di `setUserPrivacyV3` e `createPartnerUser`: tali POST sono mutativi e non devono entrare nei criteri di accettazione o permessi di una scheda sola lettura solo perché ereditano il candidato SX-V3-READ nella matrice statica. Partner non è prerequisito di Toronto personale. Non determinato se servano nuove PR: assegnare proprietario e confine nel piano deduplicato. Non far dipendere la certificazione delle singole dalla prova di creazione RFQ lato bettor.
