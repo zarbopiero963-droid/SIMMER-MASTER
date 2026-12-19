@@ -128,3 +128,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - OA-4: [64/64 operazioni non CALLABLE mappate](OPENAPI_NONCALLABLE_GAPS.md) a 16 famiglie di lacune e candidati E esistenti, con gate per riga. Verifiche dirette mirate su effetti GET, JWT/Elite, fixture e lifecycle; nessuna promozione o nuova PR. Prossimo: gap delle 24 CALLABLE e conto E.
 
 - CLIENT-1: [traguardi separati per server e quattro superfici client](E_MAPPING.md#gate-di-accesso-per-client-prerequisito-distinto-dal-server-19-dicembre-2026). Fonti ufficiali rilette; Claude Free web candidato, nessun accesso account/Toronto verificato. Nessuna modifica applicativa o nuovo conteggio.
+
+- OA-5: [24/24 CALLABLE classificate per proiezione e policy](OPENAPI_CALLABLE_GAPS.md), completando con OA-4 la disposizione delle 88 rotte B. Tre binding HTTP scoped (due proiezioni, una osservazione); 23 GET e un POST SIM gated. Nessuna prova provider o nuova unità E. Prossimo: corrispondenza documenti interni ↔ main e conto E.
