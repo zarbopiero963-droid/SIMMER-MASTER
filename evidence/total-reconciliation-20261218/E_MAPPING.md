@@ -119,3 +119,7 @@ Il [crosswalk SX8](SX_BET_MAIN_MCP_CROSSWALK.csv) assegna i 60 contratti pin ai 
 ### Delta supporto 19/12
 
 [SUP-1…6 e criteri](SIMMER_SUPPORT_20261219_DELTA.md): fonte attribuita al provider tramite #88, non prova runtime. Conservare limiti per venue e stati HARD REAL esistenti. Nessuna operazione o nuova autorizzazione.
+
+### Preferenza d’ordine aggiornata dal proprietario, 19/12 11:47 CET
+
+Valutare come variante principale **infrastruttura condivisa → SX Bet (Toronto) → Simmer ($SIM) → Kalshi (Demo; tokenizzato separato) → Polymarket diretto**. È la preferenza espressa nella conversazione ChatGPT e recepita da Dot, non una roadmap approvata. Non rinviare i prerequisiti comuni o il simulatore necessario a test indipendenti, non degradare gli altri provider e non dedurre il blocco automatico della fase successiva da una certificazione condizionata. Ricalcolare il totale solo dopo dipendenze, perimetri e prove applicabili. Nessuna autorizzazione a sviluppare o usare ambienti/credenziali.
