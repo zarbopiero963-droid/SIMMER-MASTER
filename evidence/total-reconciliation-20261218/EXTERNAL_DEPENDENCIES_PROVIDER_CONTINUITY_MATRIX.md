@@ -53,3 +53,7 @@ Mappatura #2 (contratti storici e prerequisiti), #77/#98 (gateway e grant), #101
 ### SX Bet: custodia e continuità
 
 La [traccia SX6](SX_BET_SAFE_CUSTODY_RECOVERY.md) distingue EOA/identità, API SX, proxy e Safe, coordinamento off-chain, bridge, chain/RPC, escrow e settlement. Il controllo dei firmatari non dimostra né un servizio Safe gestito da SX né recupero autonomo di collateral o posizioni. Le prove specifiche rimangono in SX-SAFE e SX-TORONTO-CERT; non dedurre fallback da funzionalità generiche Safe.
+
+### Finestra B riportata il 19/12
+
+Vedi [report di riconciliazione](SIMMER_CONTINUITY_WINDOW_B_DELTA.md). Versione dell'avviso post-pausa e letture attribuite alla #111; nessuna estensione a trading SIM, altri provider, identificazione del relayer o recovery.

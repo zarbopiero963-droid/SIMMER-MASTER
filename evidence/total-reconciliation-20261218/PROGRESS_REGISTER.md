@@ -112,3 +112,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - SX27: [otto regolamenti sportivi aggiuntivi](SX_BET_SETTLEMENT_RULES_DELTA.md), totale 13/25 letti, 1 parziale e 11 non letti. Annotate referenze incomplete, regole dipendenti dal mercato e conflitti con Outright Winner. Nessun aggiornamento GitHub di terzi rilevato su #114/#115/#88/#97 dopo SX26. Nessuna prova operativa o cambio del conteggio PR.
 
 - SX28: [ultimi undici articoli individuali](SX_BET_SETTLEMENT_RULES_DELTA.md) letti, 24/25 cumulativi; General Betting Rules aggregato resta parziale. Distinti criteri di finalità, regole dipendenti dalla gara e riferimenti a fonti esterne non attestati come integrazioni. Nessun aggiornamento GitHub di terzi dopo SX27 sui quattro thread; nessuna prova operativa o cambio del piano PR.
+
+- CONT-B1: [finestra B documentata](SIMMER_CONTINUITY_WINDOW_B_DELTA.md) dopo lettura integrale #111/#88. Aggiornati D, dipendenze e ledger. Estratto offline il corpo di General Betting Rules per la prossima tranche; articolo ancora parziale (24/25 regolamenti). Nessuna nuova prova, modifica #111 o promozione HARD REAL.
