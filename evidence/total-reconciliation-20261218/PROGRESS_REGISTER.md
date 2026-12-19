@@ -136,3 +136,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - INT-2: [strategie, ledger, collector e riconciliazione](INTERNAL_STRATEGY_LEDGER_COLLECTOR_INT2.md), nove riscontri su main e issue #101–#103/#113. Distinti budget locale e idempotenza provider, accounting MCP e riconciliazione persistente, replay e prova H24. Nessuna prova o nuova PR. Prossimo: consolidamento E per responsabilità primaria, dipendenze e milestone.
 
 - E-DAG1: [grafo candidato, conteggio per categoria e 13 traguardi](E_EXECUTION_DAG_CANDIDATE.md). 39 unità pianificate (27 base, 12 esterne), 5 condizionali separate e #89 non stimabile. Confermati ID unici e dipendenze precedenti, da verificare completezza gap→PR. Nessuna nuova autorizzazione, suite o certificazione.
+
+- E-COV1: [236 riferimenti con responsabile primario](E_REQUIREMENT_PRIMARY_ASSIGNMENT.md), 88 API Simmer, 60 SX, 26 schede, 18 M, 9 F, 11 SX e 24 HARD REAL; ID unici per famiglia e assegnatari esistenti. Privacy/partner condizionali e confine finanziario preservati. Restano requisiti trasversali e verifica indipendente. Nessun change di conteggio o runtime.

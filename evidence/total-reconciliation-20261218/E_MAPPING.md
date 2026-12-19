@@ -1,5 +1,7 @@
 # E · Mappatura delle lacune F01–F09 e delle schede della roadmap sul piano E
 
+La vista candidata più recente è [E-DAG1](E_EXECUTION_DAG_CANDIDATE.md); le quantità intermedie sotto restano storiche. Per il responsabile primario corrente vedere [E-COV1](E_REQUIREMENT_PRIMARY_ASSIGNMENT.md).
+
 Fonti:
 - [MASTER_GAP_REGISTER_FOLLOWUP.md](../../MASTER_GAP_REGISTER_FOLLOWUP.md), F01–F09;
 - [roadmap/UNIVERSAL_PORTABILITY.md](../../roadmap/UNIVERSAL_PORTABILITY.md), schede R22–R30+;
@@ -157,3 +159,7 @@ La readiness del server può precedere questi gate, ma non basta a dire «Toront
 ### E-DAG1 — sequenza proposta e conteggio verificabile
 
 La [vista candidate](E_EXECUTION_DAG_CANDIDATE.md) distingue 27 unità base e 12 esterne previste, per 39 proposte, più 5 condizionali e COMM-89 non stimabile. La numerazione della vista non rimpiazza ancora le ID del registro E; destinazioni e traguardi vanno verificati contro tutte le lacune prima della revisione finale. Nessuna autorizzazione.
+
+### E-COV1 — tracciabilità inversa del piano candidato
+
+[Registro primario per riferimento](E_REQUIREMENT_PRIMARY_ASSIGNMENT.md): deduplica il conteggio, non cancella le fonti. Confermati i riferimenti di sette famiglie; nessun PASS HARD REAL trasferito. Servono verifica delle capacità fuori OAS e riscontro indipendente per chiudere.
