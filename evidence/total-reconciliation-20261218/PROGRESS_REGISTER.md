@@ -68,3 +68,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - Checkpoint SX6: [custodia e Safe](SX_BET_SAFE_CUSTODY_RECOVERY.md), 21 rotte wallet/ledger ispezionate su pin SX2 riacquisito con hash identico; tracciati input/output, nonce e soglia, stati, flusso di coordinamento ed esecuzione e limiti di recupero. Nessuna nuova prova runtime né variazione del totale E.
 
 - Checkpoint SX7: [baseline OpenAPI per campo](SX_BET_OPENAPI_FIELD_REVIEW.md), 60 sezioni, 716 nodi diretti e 34 schemi referenziati; distinte paginazione/stato ordini, asincronia cancellazioni, heartbeat V3/legacy e granularità BET/LEG/MARKET. Estrazione dichiarativa, non parità funzionale o runtime; resta il confronto guida/codice/MCP. Nessuna operazione o variazione del totale E.
+
+- Checkpoint SX8: [main e MCP](SX_BET_MAIN_MCP_REVIEW.md), 60/60 operazioni mappate con candidati di piano E, 0/60 percorsi diretti SX e 0/60 esposizioni SX identificate sul main esatto; 60/60 NOT_RUN. Riuso distinto da integrazione. Restano copertura funzionale del corpus completo, rotte fuori pin e revisione indipendente.

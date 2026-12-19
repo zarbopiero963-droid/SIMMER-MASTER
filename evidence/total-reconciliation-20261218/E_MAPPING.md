@@ -111,3 +111,7 @@ La [matrice Toronto/auth/realtime](SX_BET_TORONTO_AUTH_REALTIME.md) assegna la s
 ### Riscontro SX5: mercati ed esposizione
 
 SX-V3-READ include [i 60 tipi catalogati e le anomalie di contratto](SX_BET_MARKETS_POSITION_LIFECYCLE.md); non è un censimento mercati accessibili. SX-V3-ORDER e MP-LEDGER separano copertura sul lato opposto da cashout nativo e riconciliano quarter-line padre/figli. Il dutching SX non è prioritario, ma il componente multiprovider resta. Nessun cambiamento del totale E.
+
+### Riscontro SX8: percorsi main e MCP
+
+Il [crosswalk SX8](SX_BET_MAIN_MCP_CROSSWALK.csv) assegna i 60 contratti pin ai candidati E esistenti, con gateway SX-MCP condiviso e separazione della continuità del provider. Non è una decisione sulla scomposizione finale o un via libera per sviluppare. Nessun incremento del totale.
