@@ -149,3 +149,7 @@ La readiness del server può precedere questi gate, ma non basta a dire «Toront
 ### INT-1 — riuso portabilità e trasporti esistenti
 
 [Controllo bidirezionale](INTERNAL_RUNTIME_REVERSE_TRACE_INT1.md): riusare l’installatore offline e i quattro entrypoint; non conteggiare le unità Linux, Windows e Docker come servizio remoto H24 qualificato. U-98-INSTALL copre avvio/installazione, U-98-HOST-RECOVERY il mantenimento dello stato e il rollback; FU-98-A scoperta/invocazione di protocollo; HRM-05 verifica per client. DEMO-SIM-RELEASE riusa le evidenze 102-C senza raddoppiare la prova operativa. Nessuna unità additiva.
+
+### INT-2 — proprietà primaria fra strategia, ledger e collector
+
+[Controllo bidirezionale](INTERNAL_STRATEGY_LEDGER_COLLECTOR_INT2.md): MP-LEDGER possiede movimenti/attribuzione; R101 il ciclo dichiarativo e runtime strategia; C111-OWNSIM matching e regole PAPER; R103 la distribuzione osservazioni, R103-RECOVERY le garanzie di ripresa e C111-INDEP il solo adattatore dati Polymarket. 102-C conserva l'evidenza autentica Simmer separata dai test sulla persistenza o sul motore. I candidati sono già presenti; questo raccordo non aggiunge unità.

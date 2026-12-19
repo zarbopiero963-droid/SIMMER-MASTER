@@ -132,3 +132,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - OA-5: [24/24 CALLABLE classificate per proiezione e policy](OPENAPI_CALLABLE_GAPS.md), completando con OA-4 la disposizione delle 88 rotte B. Tre binding HTTP scoped (due proiezioni, una osservazione); 23 GET e un POST SIM gated. Nessuna prova provider o nuova unità E. Prossimo: corrispondenza documenti interni ↔ main e conto E.
 
 - INT-1: [tracciabilità inversa runtime e portabilità](INTERNAL_RUNTIME_REVERSE_TRACE_INT1.md), otto riscontri su main. Installatore offline, runtime HTTP loopback e collaudo del singolo client sono distinti; tre tool PAPER di sola ispezione. Nessun nuovo PASS o unità E. Prossimo: strategie, ledger, collector e dipendenze/roadmap.
+
+- INT-2: [strategie, ledger, collector e riconciliazione](INTERNAL_STRATEGY_LEDGER_COLLECTOR_INT2.md), nove riscontri su main e issue #101–#103/#113. Distinti budget locale e idempotenza provider, accounting MCP e riconciliazione persistente, replay e prova H24. Nessuna prova o nuova PR. Prossimo: consolidamento E per responsabilità primaria, dipendenze e milestone.
