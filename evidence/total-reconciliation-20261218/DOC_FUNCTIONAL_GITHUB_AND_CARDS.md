@@ -19,7 +19,9 @@ Acquisizione: 12 issue aperte e 310 commenti delle issue; 394 elementi delle tim
 
 Review storiche #96 (7812756524), #108 (7820467988), #109 (7821701070), #110 (7834451796), #112 (7836565104) appartengono agli SHA esatti, non valgono sulla #114.
 
-## Crosswalk delle 26 schede originali
+## Crosswalk storico delle 26 schede previsionali V3 (non MASTER CONTROL #88)
+
+Per le due serie con ID separati, vedere [registro bidirezionale in corso](V3_MASTER_CONTROL_REQUIREMENTS_CROSSWALK.md).
 
 Quadro documentale del residuo; non aggiungere 26 unità a E. Le schede originali sono `roadmap/pr_specs/PRnn.md`; gli ID qui non sono numeri di PR GitHub.
 

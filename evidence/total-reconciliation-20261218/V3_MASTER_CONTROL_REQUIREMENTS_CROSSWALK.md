@@ -1,0 +1,7 @@
+# V3 ↔ MASTER CONTROL #88 — registro di lavoro
+
+Mandato 19/12 22:37 CET. [Indice delle 52 schede sorgente](V3_MASTER_CONTROL_SOURCE_INDEX.csv), 26 V3 e 26 #88, senza equivalenze per numero. Lo snapshot di ciascuna fonte mantiene i propri ID; il contatore non è una dichiarazione di 52 schede riconciliate.
+
+Il registro per singolo requisito dovrà preservare descrizione, fonti bilaterali, decisioni successive, codice su main, stato implementazione, MCP, test/certificazione, lacuna, issue e unità E, evidenza e motivazione. Classi: EQUIVALENTE, PARZIALMENTE EQUIVALENTE, ESTESO, SOSTITUITO, SUPERATO CON EVIDENZA, DUPLICATO, ESCLUSIVO V3, ESCLUSIVO MASTER CONTROL, MANCANTE, IN CONFLITTO, DA CHIARIRE. Le relazioni sono molti-a-molti; conservare requisiti esclusivi e registrare conflitti insolubili per l'owner. Verificare anche collisioni e lacune analoghe negli altri registri.
+
+Seguono delta E prima/dopo con conteggio non vincolato a 39, 13 milestone ricalcolate e gate Toronto per client, quindi sei nuove review sullo stesso SHA. Niente applicazione, credenziali, firme o operazioni provider. [Registro delle review](INDEPENDENT_REVIEW_FINDINGS_9379ec5.csv).

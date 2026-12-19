@@ -11,7 +11,7 @@
 | MCP e CLI | [Traccia 131 elementi](MCP_FUNCTIONAL_TRACE.csv) | 97 gateway Python, 30 operazioni CLI Node, 1 HTTP fixture, 3 PAPER. Riferimenti candidati statici e dispatch. Tranche offline: Python 81 PASS/4 skip, Node 46 PASS. Nessuna frazione 131/131 di prove. |
 | GitHub | [Decisioni aperte e 26 schede](DOC_FUNCTIONAL_GITHUB_AND_CARDS.md) | 12 issue aperte, 325 commenti delle issue e 399 elementi delle timeline PR nel perimetro rilevato. 724 URL distinti (include review/inline; non paragonabile a 674 commenti storici). 724 analisi semantiche, nessun residuo per estratto o solo acquisito nello snapshot corrente. 12/12 corpi delle issue aperte e 98 descrizioni PR lette; 4 PR senza descrizione. [Archivio PR](GITHUB_PR_BODY_REVIEW.md). Checkpoint 16: 737 URL verificati (332 issue + 405 PR), inclusi 13 aggiornamenti di avanzamento senza nuove decisioni; 724 resta lo snapshot precedente. |
 | Documentazione interna | [Inventario](INTERNAL_DOCUMENTS.csv) e [perimetri M01/M02](M01_M02_PROVIDER_BOUNDARIES.md) | 240 documenti del progetto classificati staticamente, 94 provider/mirror e 6 template storici distinti; nessun duplicato byte per byte riscontrato. Solo i rilievi motivati contano come semantici: 58 confronti raggruppati nel registro semantico, non 58 file distinti. Copertura integrale ancora aperta. |
-| Piano E | [Registro E](E_MASTER_PR_EXECUTION_PLAN.csv) | 25 PR minime proposte dopo l’eventuale merge della #114, 26 inclusa questa: tre split motivati in E_MAPPING. Non è un’autorizzazione alla roadmap. |
+| Piano E | [DAG candidato](E_EXECUTION_DAG_CANDIDATE.md) | 39 candidate e 5 condizionali separate; il precedente minimo di 25 è storico. Conteggio da ricalcolare dopo le review e il [crosswalk V3/#88](V3_MASTER_CONTROL_REQUIREMENTS_CROSSWALK.md). Nessuna autorizzazione allo sviluppo. |
 
 ## Chiamate offline per singolo strumento
 
@@ -37,7 +37,7 @@ Ampliare traccia statica di parametri/campi e limiti concretamente confermati, d
 ### Tranche 4 · nuovi riscontri
 - [Mappa di 19 capacità nominate dalla guida ufficiale](MCP_OFFICIAL_CAPABILITY_CROSSWALK.md): non è un censimento del pacchetto nativo installato. Le nove risposte negative delle prove offline erano attese; la lacuna di validazione uniforme del bridge CLI rimane statica.
 - [Seconda verifica di sottosezioni dense](DENSE_SECTION_COVERAGE.md): ancore per cinque guide, non equivalente a prova capillare di tutte le 92 fonti.
-- La proposta di 25 PR minime dopo #114 resta **provvisoria**, non ricalcolata a audit incompleto: i nuovi scarti di questa tranche ricadono nelle schede già mappate, non giustificano da soli nuove PR.
+- Il precedente minimo di 25 PR dopo #114 appartiene a questo snapshot storico: i nuovi scarti di questa tranche ricadono nelle schede già mappate, non giustificano da soli nuove PR.
 
 ### Tranche 5
 - 21 nuovi confronti campo per campo: 12 identità/storico SIM e 9 skill/creator. Non confondere gli endpoint JWT aggregati con il client API-key, né il catalogo skill filtrato localmente con la query ufficiale. Nessuna chiamata autentica.
