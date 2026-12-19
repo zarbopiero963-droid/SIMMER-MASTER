@@ -110,3 +110,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - SX26: [primo blocco dei regolamenti collegati](SX_BET_SETTLEMENT_RULES_DELTA.md). Indice corrente 25, di cui 5 letti incluso Parlay precedente, 1 parziale e 19 non letti. [Mandato finale e checklist di chiusura](DOC_FUNCTIONAL_FINAL_CLOSURE_GATE.md) registrati. Nessun test operativo, nessun merge.
 
 - SX27: [otto regolamenti sportivi aggiuntivi](SX_BET_SETTLEMENT_RULES_DELTA.md), totale 13/25 letti, 1 parziale e 11 non letti. Annotate referenze incomplete, regole dipendenti dal mercato e conflitti con Outright Winner. Nessun aggiornamento GitHub di terzi rilevato su #114/#115/#88/#97 dopo SX26. Nessuna prova operativa o cambio del conteggio PR.
+
+- SX28: [ultimi undici articoli individuali](SX_BET_SETTLEMENT_RULES_DELTA.md) letti, 24/25 cumulativi; General Betting Rules aggregato resta parziale. Distinti criteri di finalità, regole dipendenti dalla gara e riferimenti a fonti esterne non attestati come integrazioni. Nessun aggiornamento GitHub di terzi dopo SX27 sui quattro thread; nessuna prova operativa o cambio del piano PR.
