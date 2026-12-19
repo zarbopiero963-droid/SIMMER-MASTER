@@ -108,3 +108,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - Checkpoint SX25: completate [le guide 027 e 048, inclusi esempi](./SX_BET_QUICKSTART_REALTIME_EXAMPLES_REVIEW.md). Corpus Markdown fisso SX: 154/154 lette, 154 NOT_RUN; non equivale al 100% della riconciliazione. Finding: reseed ordini d'esempio può sovrascrivere eventi concorrenti; non qualificata alcuna implementazione. Prossimo: 23 regolamenti esterni, poi consolidamento trasversale e roadmap.
 
 - SX26: [primo blocco dei regolamenti collegati](SX_BET_SETTLEMENT_RULES_DELTA.md). Indice corrente 25, di cui 5 letti incluso Parlay precedente, 1 parziale e 19 non letti. [Mandato finale e checklist di chiusura](DOC_FUNCTIONAL_FINAL_CLOSURE_GATE.md) registrati. Nessun test operativo, nessun merge.
+
+- SX27: [otto regolamenti sportivi aggiuntivi](SX_BET_SETTLEMENT_RULES_DELTA.md), totale 13/25 letti, 1 parziale e 11 non letti. Annotate referenze incomplete, regole dipendenti dal mercato e conflitti con Outright Winner. Nessun aggiornamento GitHub di terzi rilevato su #114/#115/#88/#97 dopo SX26. Nessuna prova operativa o cambio del conteggio PR.
