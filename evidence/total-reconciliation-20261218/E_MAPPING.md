@@ -115,3 +115,7 @@ SX-V3-READ include [i 60 tipi catalogati e le anomalie di contratto](SX_BET_MARK
 ### Riscontro SX8: percorsi main e MCP
 
 Il [crosswalk SX8](SX_BET_MAIN_MCP_CROSSWALK.csv) assegna i 60 contratti pin ai candidati E esistenti, con gateway SX-MCP condiviso e separazione della continuità del provider. Non è una decisione sulla scomposizione finale o un via libera per sviluppare. Nessun incremento del totale.
+
+### Delta supporto 19/12
+
+[SUP-1…6 e criteri](SIMMER_SUPPORT_20261219_DELTA.md): fonte attribuita al provider tramite #88, non prova runtime. Conservare limiti per venue e stati HARD REAL esistenti. Nessuna operazione o nuova autorizzazione.

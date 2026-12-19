@@ -84,3 +84,7 @@ Scenario conclusivo #113: VPS pulita, Simmer disattivato (poi indisponibile), me
 ## DOC-FUNCTIONAL
 
 La PR #114 è autorizzata per i soli documenti. Base 8e0814a; stato e residui nel [dossier DOC-FUNCTIONAL](DOC_FUNCTIONAL.md). M01/M02 statici e verifiche runtime distinte; nessuna promozione di gate autentici.
+
+### Delta supporto 19/12
+
+[SUP-1…6 e criteri](SIMMER_SUPPORT_20261219_DELTA.md): fonte attribuita al provider tramite #88, non prova runtime. Conservare limiti per venue e stati HARD REAL esistenti. Nessuna operazione o nuova autorizzazione.
