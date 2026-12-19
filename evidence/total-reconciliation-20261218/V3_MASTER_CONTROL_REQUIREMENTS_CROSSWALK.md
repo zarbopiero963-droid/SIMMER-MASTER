@@ -13,3 +13,7 @@ Seguono delta E prima/dopo con conteggio non vincolato a 39, 13 milestone ricalc
 ## Tranche CW2
 
 Altre 16 righe su #88 PR-07–14: portafoglio/custodia, posizioni, ordini, cashout/riscatto, dutching, monitor, replay e sizing/preflight. Totale 31 righe tracciate, riferite a 14 schede canoniche. Non equivale a completare 14 schede o contare 31 funzionalità uniche. Registrati distintamente ACK, fill, dust, scope ed eredità HARD REAL.
+
+## Tranche CW3
+
+Altre 17 righe da #88 PR-15–26; 48 righe per tutti i 26 ID canonici #88 ora toccati. Reactor/Autoresearch nativi restano vincolati al piano, senza confonderli con equivalenti proprietari. E restano da delimitare controllo amministrativo #98 e manuale multiprovider #88-26; non assegnati automaticamente a letture o gateway review. Questa è la prima copertura documentale dal lato #88, non il completamento: verifica inversa V3, gruppi/decisioni tardive e completezza al livello dei vincoli ancora aperte.
