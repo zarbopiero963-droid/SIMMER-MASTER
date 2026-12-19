@@ -127,3 +127,7 @@ Valutare come variante principale **infrastruttura condivisa → SX Bet (Toronto
 ### Riscontro SX30: confini di prodotto e permessi
 
 La [matrice di recepimento #115](SX_BET_REQUIREMENT_INTAKE.md) qualifica esplicitamente le capacità UI che non possono ancora diventare tool. Correggere la classificazione finale di `setUserPrivacyV3` e `createPartnerUser`: tali POST sono mutativi e non devono entrare nei criteri di accettazione o permessi di una scheda sola lettura solo perché ereditano il candidato SX-V3-READ nella matrice statica. Partner non è prerequisito di Toronto personale. Non determinato se servano nuove PR: assegnare proprietario e confine nel piano deduplicato. Non far dipendere la certificazione delle singole dalla prova di creazione RFQ lato bettor.
+
+### Riscontro OA-4: operazioni Simmer non CALLABLE
+
+[Matrice delle 64 operazioni](OPENAPI_NONCALLABLE_GAPS.csv) aggancia i candidati E senza modificare il totale: separare contratto/deny, fixture, policy, entitlement e indisponibilità. Le scelte owner su wallet, lifecycle, funzioni commerciali e dipendenze tokenizzate non diventano lavori obbligatori solo perché censite. In particolare i rimandi Kalshi intermediato non condizionano R104 Demo diretto e il local expire non è prova di cancellazione Simmer SIM.

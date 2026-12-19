@@ -124,3 +124,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - OA-2: [otto proiezioni riscontrate su main](OPENAPI_PROJECTION_FINDINGS_OA2.md). Corretto il contratto aggregato leaderboard (quattro array) e tre riferimenti di handler nel registro B; classi immutate. Prossimo: portafoglio, storico, ordini e tracciabilità delle lacune. Nessuna prova runtime.
 
 - OA-3: [portafoglio, posizioni/scadenze, storico e ordine SIM](OPENAPI_PROJECTION_FINDINGS_OA3.md) verificati su main. Corretto il confine del cursore MCP e chiarito ACK provider ≠ conferma di fill; classi immutate. Prossimo: traccia delle capacità deny/review e assegnazione lacune, poi piano E. Nessun test runtime o scrittura.
+
+- OA-4: [64/64 operazioni non CALLABLE mappate](OPENAPI_NONCALLABLE_GAPS.md) a 16 famiglie di lacune e candidati E esistenti, con gate per riga. Verifiche dirette mirate su effetti GET, JWT/Elite, fixture e lifecycle; nessuna promozione o nuova PR. Prossimo: gap delle 24 CALLABLE e conto E.
