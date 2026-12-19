@@ -153,3 +153,7 @@ La readiness del server può precedere questi gate, ma non basta a dire «Toront
 ### INT-2 — proprietà primaria fra strategia, ledger e collector
 
 [Controllo bidirezionale](INTERNAL_STRATEGY_LEDGER_COLLECTOR_INT2.md): MP-LEDGER possiede movimenti/attribuzione; R101 il ciclo dichiarativo e runtime strategia; C111-OWNSIM matching e regole PAPER; R103 la distribuzione osservazioni, R103-RECOVERY le garanzie di ripresa e C111-INDEP il solo adattatore dati Polymarket. 102-C conserva l'evidenza autentica Simmer separata dai test sulla persistenza o sul motore. I candidati sono già presenti; questo raccordo non aggiunge unità.
+
+### E-DAG1 — sequenza proposta e conteggio verificabile
+
+La [vista candidate](E_EXECUTION_DAG_CANDIDATE.md) distingue 27 unità base e 12 esterne previste, per 39 proposte, più 5 condizionali e COMM-89 non stimabile. La numerazione della vista non rimpiazza ancora le ID del registro E; destinazioni e traguardi vanno verificati contro tutte le lacune prima della revisione finale. Nessuna autorizzazione.
