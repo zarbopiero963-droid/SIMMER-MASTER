@@ -1,0 +1,25 @@
+# SX Bet — limiti, annulli e contabilità V3 (SX16)
+
+Sei guide verificate per sezione e tre per blocchi mirati. [Ledger semantico](SX_BET_SEMANTIC_SOURCE_LEDGER.csv). Integrazione documentale, non esercizio di esecuzione; prove soltanto proposte.
+
+| Fonte | Giudizio funzionale |
+|---|---|
+| [SX-DOC-039](https://docs.sx.bet/developers/unit-conversions) | Scala odds 10^20, base-unit asset da metadata, complemento maker/taker, payout e quote display; rilevata formula riassuntiva incoerente con esempi. |
+| [SX-DOC-052](https://docs.sx.bet/developers/posting-orders) | Batch sullo stesso maker non atomico, massimo da metadata, TTL vincolato dal delay, status per riga e nessun amend; esempi integrali da completare. |
+| [SX-DOC-054](https://docs.sx.bet/developers/taking-liquidity) | IOC parziale può chiudere con NO_LIQUIDITY: il motivo si riferisce al residuo. Distinto FOK e lock; esempi approfonditi ancora aperti. |
+| [SX-DOC-055](https://docs.sx.bet/developers/market-making) | Guida maker: metadata, catalogo, book, massimo 10 per esempio, monitor order+fill e cancel/replacement non atomico; passare dalle route specifiche. |
+| [SX-DOC-056](https://docs.sx.bet/developers/market-making-parlays) | RFQ maker: parent, requestorId pseudonimo, legs, expiry e cancel; esempio e flusso lato bettor non pienamente verificati. |
+| [SX-DOC-057](https://docs.sx.bet/developers/cancelling-orders) | Quattro ambiti di annullo; unconfirmed e CANCEL_PENDING/CANCEL_AFTER_MATCH non sono risultati terminali. Durante bulk, ordini concorrenti non necessariamente inclusi. |
+| [SX-DOC-058](https://docs.sx.bet/developers/odds-rounding) | Scala min step e guardie strette; eccezioni 0,1% e 99,9%, metadata dinamica e separazione rounding dal display. |
+| [SX-DOC-061](https://docs.sx.bet/developers/capital-efficiency) | CE già netto, ripubblicato su fill/bet; reclaim di settlement in ordine cronologico, diverso da refund ricevuto. P&L posizione settled già include refund. |
+| [SX-DOC-062](https://docs.sx.bet/developers/risk-limits) | Budget resting distinto per mercato/esito e budget taker globale; scale-down con cancellazioni per quota più lontana dal centro e tie-break quantità. |
+
+### Verifiche da aggiungere a gruppi già candidati
+
+- **Precisione.** [Conversioni](https://docs.sx.bet/developers/unit-conversions) fornisce un esempio da 40% con raw `40000000000000000000`. Il frammento di quick reference che moltiplica per 100 e divide per 10^18 dà 4000 (non 40, né 40000 millesimi di percentuale). Non usarlo come fixture normativa: la derivazione di percentuale è raw/10^18, e quella dei millesimi è raw/10^15, prima di formattazione e rounding dichiarati. Per [ladder](https://docs.sx.bet/developers/odds-rounding) verificare estremi esclusi, eccezioni, valore non presente/off-grid e metadata mutate; non assumere un default per step invalido non chiarito. Direzione del rounding e unità nel journal. SX-V3-READ, MP-LEDGER e motore PAPER.
+- **Esiti misti.** Separare batch di ordini e multipla finanziaria. In [Posting](https://docs.sx.bet/developers/posting-orders) ogni riga ha un proprio esito; testare batch parziale, maker misti e nessuna cancellazione automatica della parte riuscita. In [Taking liquidity](https://docs.sx.bet/developers/taking-liquidity) NO_LIQUIDITY può accompagnare fill parziale; esemplare negativo distinto da zero fill. In [Cancel](https://docs.sx.bet/developers/cancelling-orders) unconfirmed non è cancellato né fallito: testare late fill, snapshot assente, cancel non confermato e submit concorrente. SX-V3-ORDER, R103-RECOVERY, MP-LEDGER.
+- **Exposure ≠ saldo impegnato.** [Limiti exposure](https://docs.sx.bet/developers/risk-limits) distinguono quote resting, taker in transito e fondi effettivamente vincolati. Cancellazioni automatiche per saldo insufficiente sono eventi terminali da riconciliare, non chiamate dell'utente. Il wording sul “match” descrive il momento di impegno del capitale; per la certezza del lock conservare la distinzione MATCHED/LOCKED/FAILED del contratto lifecycle. MP-CORE, MP-LEDGER.
+- **Rimborsi e P&L.** [Capital efficiency](https://docs.sx.bet/developers/capital-efficiency) distingue valore già ricevuto netto al fill da quota reclaim a settlement e P&L della posizione. Modellare revisioni delle righe, non sommare ogni ripubblicazione; distinguere costo effettivo già incluso da fee ipotetica e confronto tra proiezioni. Aggiungere fixture per rimborso seguito da reclaim, void, riconciliazione di posizioni aggregate e recovery di eventi duplicati; nessuna prova provider eseguita. MP-LEDGER.
+- **RFQ.** La [guida maker](https://docs.sx.bet/developers/market-making-parlays) non è un contratto di creazione RFQ come bettor. L'ID pseudonimo non è un indirizzo utente; non usarlo per identificazione o custodia. Cap TTL e riuso del percorso ordine/cancel restano subordinati a prova documentale per ruolo e a collaudi futuri distinti. SX-RFQ, SX-MCP e SX-TORONTO-CERT.
+
+Nessuna prova operativa, credenziale, firma, transazione o modifica applicativa; nessun nuovo numero definitivo di PR.

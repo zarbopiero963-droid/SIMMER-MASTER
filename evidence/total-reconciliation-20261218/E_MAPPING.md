@@ -73,3 +73,53 @@ Le 26 schede della [#2](https://github.com/zarbopiero963-droid/SIMMER-MASTER/iss
 | M18 | MP-CORE | A/C/D/E | Solo architettura e requisiti per venue; nessuna attivazione, trasferimento o fallback. |
 
 **Conteggio verificabile della proposta E:** 28 righe = 14 tecniche + 5 di certificazione + 6 esterne (1 condizionale) + 2 opzionali + 1 commerciale sospesa. Minimo **24 inclusa #112 / 23 dopo merge**, di cui 5 dipendenti da fattori esterni; +1 solo se FU-98-B2 rientra nel perimetro, a parte gli opzionali. Non è un totale definitivo: B7, HARD-FINAL e altre righe con granularità aperta possono richiedere più di una PR. Nessun merge o nuovo ordine di sviluppo implicito.
+
+
+## Ricalcolo proposto da DOC-FUNCTIONAL
+
+Il conteggio precedente è storico. 23 unità minime includevano DOC-FUNCTIONAL. Sottraendo questa PR dopo il suo eventuale merge e aggiungendo i tre split verificabili, il minimo proposto diventa **25 PR dopo DOC-FUNCTIONAL** (26 incl. ancora #114); la decisione resta del proprietario. Non contare FU-98-B2 se non qualificata, né rami di audit/CLAUDE.md/#89. Non contare le 26 schede come nuove PR. Carte di #2 nella [crosswalk](DOC_FUNCTIONAL_GITHUB_AND_CARDS.md).
+
+| Righe in precedenza ≥1 | Stima proposta e confine |
+|---|---|
+| FU-98-B7 | 2: registry e discovery; FU-98-B7-PROJECTION separata per filtri/proiezioni consentiti emersi dal registro B (F01/M02/M16). |
+| C111-INDEP / R104 | 1 ciascuna per adapter dati e normalizzazione della propria venue; nessun ordine aggiunto. R103 governa congiuntamente recovery e H24. |
+| R103 | 2: ingestione e contratti dati; R103-RECOVERY separata per checkpoint, epoca, gap, stale, continuità H24 (M09). |
+| C111-OWNSIM / R101 | 1 ciascuna come minimo: simulazione PAPER e strategie/replay. Nessuna certificazione SIM si compra o si trasferisce. |
+| U-98-INSTALL | 2: installazione/permessi; U-98-HOST-RECOVERY separata per migrazione, assenza split-brain e rollback (F02/M17). |
+| HARD-FINAL | 1 campagna minima riferita a candidato immutabile; non include funzionalità mancanti né è una ripetizione automatica delle 24 attestazioni. |
+
+Sono unità perimetralmente distinte e collegabili, non promesse di quello specifico numero di commit o PR definitive. L'audit commenti e la qualificazione campo per campo possono cambiare la stima.
+
+## Tranche 6 · Kalshi tokenizzato e congelamento sviluppo
+
+[R104, confini wallet e capacità per canale](KALSHI_AND_WALLET_INDEPENDENCE.md) riconcilia #104/#113 M07–M08/M18 senza duplicare le schede. R104 obbligatoria nella proposta per REST/WS/DEMO documentati, indipendente dall'esecuzione tokenizzata. La scheda condizionata **R104-TOKEN-LEGACY** fuori dal minimo richiede disponibilità verificabile del singolo prodotto e decisione owner; il raggiungimento del catalogo non certifica vendita/riscossione. Totale minimo provvisorio ancora 25 dopo #114; +1 solo se questa scheda viene approvata, oltre alle altre voci condizionate già indicate. Il totale univoco sarà determinato alla fine della riconciliazione.
+
+Subito eseguibile ora: **solo DOC-FUNCTIONAL**, incluse letture pubbliche qualificate e analisi. Le unità tecniche che non dipendono da disponibilità esterna sono candidabili solo dopo nuova approvazione della roadmap, non autorizzate da questo registro. Separare obbligatorie tecniche, opzionali, certificazioni, provider-dependent e decisioni owner. Nessun mandato futuro è implicato nel merge della #114.
+
+La [matrice delle dipendenze e continuità](EXTERNAL_DEPENDENCIES_PROVIDER_CONTINUITY_MATRIX.md) riconcilia #2/#77/#88/#97/#98/#101/#102/#103/#104/#111/#113. Le nuove dipendenze documentate (relay, indicizzazione, RPC, custody, feed) non aggiungono da sole PR: C111-AVAIL pubblica lo stato per capacità; C111-INDEP e R104 separano i provider dati; MP-LEDGER e C111-RESTORE isolano la contabilità e la ripresa. NON si assume un nuovo relay in sostituzione di quello usato da Simmer. Stima provvisoria invariata; il conteggio definitivo attende copertura integrale nella #114.
+
+## #115 — SX Bet e alternativa SX BET FIRST (in ingresso, non approvata)
+
+Vedi [ricezione per requisito SX01–SX11](SX_BET_REQUIREMENT_INTAKE.md). Riuso: MP-CORE per selezione provider/rete esplicita, MP-LEDGER per contabilità, R103/R103-RECOVERY per WS e recupero, R101 e C111-OWNSIM per strategie e modelli, U-98-INSTALL/FU-98-A/HRM-05 per MCP, accesso e prove client. Conservare tutte le righe relative a Simmer, Polymarket e Kalshi.
+
+Delta da quantificare dopo audit: SX-V3-READ (REST/metadata/catalogo/book e tariffe), SX-V3-ORDER (ciclo singole e riconciliazione), SX-SAFE (permessi, custodia e dipendenze), SX-RFQ (multiple e parità UI/API), SX-MCP (mappatura e proiezioni) e SX-TORONTO-CERT (gate integrato segregato, autorizzato in futuro). Sono **aree candidate, non sei PR aggiuntive accertate**: la matrice determinerà separazione, assorbimenti, disponibilità e dipendenze. Non modificare per ora le quantità E né il mandato solo documentale.
+
+### Riscontro SX4: confini di ambiente, token e collector
+
+La [matrice Toronto/auth/realtime](SX_BET_TORONTO_AUTH_REALTIME.md) assegna la separazione profilo e credenziali a MP-CORE/SX-V3-READ/SX-SAFE, e i circuiti di recovery a R103/R103-RECOVERY con adattamento SX. SX-MCP eredita un confine capability per scope, non una scorciatoia rispetto al provider; SX-TORONTO-CERT verifica l'assenza di traffico cross-environment, le ricevute e il comportamento nei gap. I canali RFQ non garantiscono recupero; test comuni di recovery non coprono automaticamente questa capacità. Nessun nuovo totale E in questa tranche.
+
+### Riscontro SX5: mercati ed esposizione
+
+SX-V3-READ include [i 60 tipi catalogati e le anomalie di contratto](SX_BET_MARKETS_POSITION_LIFECYCLE.md); non è un censimento mercati accessibili. SX-V3-ORDER e MP-LEDGER separano copertura sul lato opposto da cashout nativo e riconciliano quarter-line padre/figli. Il dutching SX non è prioritario, ma il componente multiprovider resta. Nessun cambiamento del totale E.
+
+### Riscontro SX8: percorsi main e MCP
+
+Il [crosswalk SX8](SX_BET_MAIN_MCP_CROSSWALK.csv) assegna i 60 contratti pin ai candidati E esistenti, con gateway SX-MCP condiviso e separazione della continuità del provider. Non è una decisione sulla scomposizione finale o un via libera per sviluppare. Nessun incremento del totale.
+
+### Delta supporto 19/12
+
+[SUP-1…6 e criteri](SIMMER_SUPPORT_20261219_DELTA.md): fonte attribuita al provider tramite #88, non prova runtime. Conservare limiti per venue e stati HARD REAL esistenti. Nessuna operazione o nuova autorizzazione.
+
+### Preferenza d’ordine aggiornata dal proprietario, 19/12 11:47 CET
+
+Valutare come variante principale **infrastruttura condivisa → SX Bet (Toronto) → Simmer ($SIM) → Kalshi (Demo; tokenizzato separato) → Polymarket diretto**. È la preferenza espressa nella conversazione ChatGPT e recepita da Dot, non una roadmap approvata. Non rinviare i prerequisiti comuni o il simulatore necessario a test indipendenti, non degradare gli altri provider e non dedurre il blocco automatico della fase successiva da una certificazione condizionata. Ricalcolare il totale solo dopo dipendenze, perimetri e prove applicabili. Nessuna autorizzazione a sviluppare o usare ambienti/credenziali.

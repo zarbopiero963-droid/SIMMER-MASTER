@@ -1,0 +1,17 @@
+registry_profile_over_stdio_harness,tool,arguments,tools_list_count,present_in_tools_list,result_or_error_code,is_error,provenance,projection_id,interpretation,diagnosi
+scope,sm_public_featured_skill_weather,{},3,True,partial,False,fixture,public-featured-skill-untyped-observation-v1,Synthetic guarded GET response projected; no provider proof,FIXTURE_PARTIAL
+scope,sm_public_featured_skill_weather,"{""category"": ""trading""}",3,True,VALIDATION_ERROR,True,,,Input schema rejected; no provider proof,EXPECTED_INPUT_REJECT
+scope,sm_public_sdk_agent_leaderboard,"{""limit"": 1}",3,True,partial,False,fixture,public-sdk-agent-leaderboard-v1,Synthetic guarded GET response projected; no provider proof,FIXTURE_PARTIAL
+scope,sm_public_sdk_agent_leaderboard,"{""limit"": 51}",3,True,VALIDATION_ERROR,True,,,Input schema rejected; no provider proof,EXPECTED_INPUT_REJECT
+scope,sm_public_venue_leaderboard,"{""limit"": 1, ""venue"": ""polymarket""}",3,True,SCHEMA_MISMATCH,True,,,"Malformed fixture missing venue/trader_type/total_count and trader_id/is_agent; rejection expected, no provider proof",EXPECTED_UPSTREAM_SCHEMA_REJECT
+scope,sm_public_venue_leaderboard,"{""limit"": 1, ""venue"": ""kalshi""}",3,True,SCHEMA_MISMATCH,True,,,"Malformed fixture missing venue/trader_type/total_count and trader_id/is_agent; rejection expected, no provider proof",EXPECTED_UPSTREAM_SCHEMA_REJECT
+scope,sm_public_venue_leaderboard,"{""venue"": ""sim""}",3,True,VALIDATION_ERROR,True,,,Input schema rejected; no provider proof,EXPECTED_INPUT_REJECT
+valid,sm_public_venue_leaderboard,"{""limit"": 1, ""venue"": ""polymarket""}",3,True,partial,False,fixture,public-venue-leaderboard-v1,Synthetic guarded GET response projected; no provider proof,FIXTURE_PARTIAL
+valid,sm_public_venue_leaderboard,"{""limit"": 1, ""venue"": ""kalshi""}",3,True,partial,False,fixture,public-venue-leaderboard-v1,Synthetic guarded GET response projected; no provider proof,FIXTURE_PARTIAL
+catalog,sm_public_featured_skill_weather,{},15,False,POLICY_DENIED,True,,,Tool not registered in selected surface/scope,EXPECTED_NOT_EXPOSED
+catalog,sm_public_sdk_agent_leaderboard,{},15,False,POLICY_DENIED,True,,,Tool not registered in selected surface/scope,EXPECTED_NOT_EXPOSED
+catalog,sm_public_venue_leaderboard,"{""venue"": ""polymarket""}",15,False,POLICY_DENIED,True,,,Tool not registered in selected surface/scope,EXPECTED_NOT_EXPOSED
+catalog,sm_get_markets_market_id,"{""market_id"": ""m1""}",15,True,partial,False,fixture,,Synthetic guarded GET response projected; no provider proof,FIXTURE_PARTIAL
+catalog,sm_get_context_market_id,"{""market_id"": ""m1""}",15,True,BLOCKED_PROVIDER_CONTRACT,True,,,Effectful/unqualified read denied by policy before real transport,EXPECTED_EFFECTFUL_ROUTE_BLOCK
+catalog,sm_get_markets_market_id_history,"{""market_id"": ""m1""}",15,True,partial,False,fixture,,Synthetic guarded GET response projected; no provider proof,FIXTURE_PARTIAL
+catalog,sm_get_markets_check,"{""ticker"": ""T1""}",15,True,partial,False,fixture,market-import-check,Synthetic guarded GET response projected; no provider proof,FIXTURE_PARTIAL
