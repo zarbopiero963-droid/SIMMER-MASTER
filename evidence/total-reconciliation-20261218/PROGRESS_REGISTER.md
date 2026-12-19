@@ -122,3 +122,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - OA-1: [controllo trasversale OpenAPI → B → note e C](OPENAPI_TRANSVERSAL_SCHEMA_COVERAGE.md), 88/88 rotte, 264/264 blocchi allineati; 31 successi tipizzati e 57 non tipizzati. CSV scompone per rotta request/response, conteggi e riferimenti. Nessun risultato runtime; restano semantica delle proiezioni, tracciabilità interna e piano E.
 
 - OA-2: [otto proiezioni riscontrate su main](OPENAPI_PROJECTION_FINDINGS_OA2.md). Corretto il contratto aggregato leaderboard (quattro array) e tre riferimenti di handler nel registro B; classi immutate. Prossimo: portafoglio, storico, ordini e tracciabilità delle lacune. Nessuna prova runtime.
+
+- OA-3: [portafoglio, posizioni/scadenze, storico e ordine SIM](OPENAPI_PROJECTION_FINDINGS_OA3.md) verificati su main. Corretto il confine del cursore MCP e chiarito ACK provider ≠ conferma di fill; classi immutate. Prossimo: traccia delle capacità deny/review e assegnazione lacune, poi piano E. Nessun test runtime o scrittura.
