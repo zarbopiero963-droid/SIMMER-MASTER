@@ -163,3 +163,7 @@ La [vista candidate](E_EXECUTION_DAG_CANDIDATE.md) distingue 27 unità base e 12
 ### E-COV1 — tracciabilità inversa del piano candidato
 
 [Registro primario per riferimento](E_REQUIREMENT_PRIMARY_ASSIGNMENT.md): deduplica il conteggio, non cancella le fonti. Confermati i riferimenti di sette famiglie; nessun PASS HARD REAL trasferito. Servono verifica delle capacità fuori OAS e riscontro indipendente per chiudere.
+
+### E-COV2 — superfici e dipendenze fuori OpenAPI
+
+[177 riferimenti](E_SURFACE_AND_DEPENDENCY_ASSIGNMENT.md) con responsabilità primaria, inclusi registry C, MCP nativo e feed SX. Catalogo di trasporti e capacità, non conteggio aggiuntivo di PR.

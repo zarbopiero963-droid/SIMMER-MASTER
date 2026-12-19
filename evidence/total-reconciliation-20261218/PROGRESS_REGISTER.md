@@ -138,3 +138,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - E-DAG1: [grafo candidato, conteggio per categoria e 13 traguardi](E_EXECUTION_DAG_CANDIDATE.md). 39 unità pianificate (27 base, 12 esterne), 5 condizionali separate e #89 non stimabile. Confermati ID unici e dipendenze precedenti, da verificare completezza gap→PR. Nessuna nuova autorizzazione, suite o certificazione.
 
 - E-COV1: [236 riferimenti con responsabile primario](E_REQUIREMENT_PRIMARY_ASSIGNMENT.md), 88 API Simmer, 60 SX, 26 schede, 18 M, 9 F, 11 SX e 24 HARD REAL; ID unici per famiglia e assegnatari esistenti. Privacy/partner condizionali e confine finanziario preservati. Restano requisiti trasversali e verifica indipendente. Nessun change di conteggio o runtime.
+
+- E-COV2: [177 riferimenti di superficie e dipendenza](E_SURFACE_AND_DEPENDENCY_ASSIGNMENT.md), 131 registrazioni C, 24 strumenti MCP del pin, 13 canali realtime e nove dipendenze SX. Matrice continuità estesa a Toronto senza test, nessun cambio al candidato 39 + 5. Prossimo: SDK, capacità solo guida e delta trasversali.

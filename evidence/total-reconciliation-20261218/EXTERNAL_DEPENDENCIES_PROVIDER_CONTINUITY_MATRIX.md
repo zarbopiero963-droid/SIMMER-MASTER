@@ -57,3 +57,19 @@ La [traccia SX6](SX_BET_SAFE_CUSTODY_RECOVERY.md) distingue EOA/identità, API S
 ### Finestra B riportata il 19/12
 
 Vedi [report di riconciliazione](SIMMER_CONTINUITY_WINDOW_B_DELTA.md). Versione dell'avviso post-pausa e letture attribuite alla #111; nessuna estensione a trading SIM, altri provider, identificazione del relayer o recovery.
+
+## SX Bet / Toronto: dipendenze distinte e condizioni di recupero
+
+| ID | Servizio o dipendenza | Responsabile E | Effetto e recupero |
+|---|---|---|---|
+| DEP-SX-1 | SX Toronto/V3 REST | SX-V3-READ | Letture, ambiente e quote identificati ma nessuna interrogazione Toronto; catalogo indisponibile = stale/unknown, non mercato inesistente. |
+| DEP-SX-2 | SX upstream matching/settlement | SX-V3-ORDER | Canale obbligatorio per conferma ordini e regolamento; mantenere journal e fermare nuovi invii se impossibile riconciliare. PAPER non sostituisce le ricevute. |
+| DEP-SX-3 | SX token realtime e Centrifuge | SX-V3-REALTIME | Dipendenza per stream e recovery; token soggetto a host/account/scope, fallback esclusivamente osservazionale e dichiarato. Nessun fallback di esecuzione. |
+| DEP-SX-4 | SX sportsbook live scores | SX-V3-REALTIME | Fonte terza e non garantita; conservare provenienza, distinguere mancato aggiornamento, dato stale e risultato ufficiale. |
+| DEP-SX-5 | SX Safe Transaction Service / registry | SX-SAFE | Non basta la proprietà delle chiavi per recuperare proxy o fondi; nonce, pending, firma e finalità distinti. Nessun altro endpoint di esecuzione presunto. |
+| DEP-SX-6 | SX Chain/RPC/USDC/escrow | SX-SAFE | Dipendenza di rete e contratti per proxy e settlement; Toronto e mainnet restano distinte. Assenza di prova di recupero autonomo. |
+| DEP-SX-7 | SX wallet personale e autorità firmatari | SX-SAFE | Prova della soglia e dei ruoli indipendente dalla disponibilità API; nessuna chiave acquisita, nessuna compatibilità wallet dedotta. |
+| DEP-SX-8 | SX RFQ maker/bettor | SX-RFQ | La disponibilità del canale maker non dimostra l'avvio/l'accettazione pubblici lato bettor; conservare limitazione GUI/API. |
+| DEP-SX-9 | SX partner e privacy | SX-ACCOUNT-EXTRAS | Accesso partner condizionale e mutazione privacy separati dal percorso personale Toronto; nessuna creazione account. |
+
+Fonti: [ambienti e autenticazione](SX_BET_TORONTO_AUTH_REALTIME.md), [Safe e custodia](SX_BET_SAFE_CUSTODY_RECOVERY.md), [canali](SX_BET_REALTIME_CHANNEL_REFERENCE_REVIEW.md), [RFQ](SX_BET_RFQ_FEE_RECONCILIATION.md). Nessuna disponibilità operativa attestata: i fatti documentali non aggiornano finestre #111 né promuovono certificazioni.
