@@ -47,7 +47,8 @@ def _self_contained(value):
 
 
 class Registry:
-    def __init__(self, raw, dispatch, *, effects=None):
+    def __init__(self, raw, dispatch, *, effects=None, scopes=None,
+                 transport="stdio", authorized_scope=None):
         contracts, validators = {}, {}
         effects = effects or {}
         for original in raw:
@@ -71,9 +72,28 @@ class Registry:
         enforce_discovery(dispatch)
         if set(contracts) != set(dispatch) or not set(effects) <= set(dispatch):
             raise ValueError("Runtime allowlist mismatch")
-        self.dispatch = MappingProxyType(dict(dispatch))
+        # Activation originates in trusted bootstrap code, never in the evidence inventories.
+        if scopes is None:
+            scopes = {name: "base" for name in contracts}
+        if set(scopes) != set(contracts) or any(
+            type(scope) is not str or not re.fullmatch(r"[a-z][a-z0-9_]*", scope)
+            for scope in scopes.values()
+        ):
+            raise ValueError("Runtime profile scope mismatch")
+        if authorized_scope is not None and (
+            transport != "streamable-http" or type(authorized_scope) is not frozenset
+            or not authorized_scope or not authorized_scope <= contracts.keys()
+        ):
+            raise ValueError("Invalid trusted transport tool scope")
+        visible = contracts.keys() if authorized_scope is None else authorized_scope
+        contracts = {name: contracts[name] for name in visible}
+        self._profile_scopes = MappingProxyType({name: scopes[name] for name in visible})
+        self.dispatch = MappingProxyType({name: dispatch[name] for name in visible})
         self._tools = {name: contracts[name] for name in sorted(contracts)}
         self._validators = validators
+
+    def profile_scopes(self):
+        return self._profile_scopes
 
     def tools(self):
         return [tool.model_copy(deep=True) for tool in self._tools.values()]
@@ -83,7 +103,7 @@ class Registry:
             canonical(value)
         except (ValueError, TypeError, RecursionError):
             return False
-        return self._validators[name, key].is_valid(value)
+        return name in self.dispatch and self._validators[name, key].is_valid(value)
 
     def metadata(self):
         return {"schema_revision": "v3.1", "transport": "stdio",

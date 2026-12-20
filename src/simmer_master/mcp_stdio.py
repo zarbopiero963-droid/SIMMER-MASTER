@@ -501,7 +501,14 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
     sdk_agent_tool = "sm_public_sdk_agent_leaderboard"
     featured_tool = "sm_public_featured_skill_weather"
     catalog_names = set(CATALOG_DISPATCH)
-    raw = pack("pr02")
+    raw, scopes = [], {}
+
+    def add_scope(scope, contracts):
+        for contract in contracts:
+            raw.append(contract)
+            scopes[contract["name"]] = scope
+
+    add_scope("base", pack("pr02"))
     dispatch = dict(DISPATCH)
     if type(sdk_status_enabled) is not bool:
         raise ValueError("Invalid trusted diagnostic configuration")
@@ -514,7 +521,7 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
         states = baseline["outputSchema"]["oneOf"]
         error_schema, = (v for v in states
                          if v.get("properties", {}).get("status") == {"const": "error"})
-        raw.append(sdk_adapter_status.contract(error_schema))
+        add_scope("sdk_status", [sdk_adapter_status.contract(error_schema)])
         dispatch[sdk_adapter_status.TOOL_NAME] = "local_sdk_adapter_status"
     local_sdk_initialized = (sdk_status_enabled and type(reads) is SimmerRestReads
                              and type(reads._sdk_reads) is GuardedSdkRouteReads)
@@ -531,11 +538,11 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
     sim_catalog_scan = SimCatalogScan(scoped_sim_catalogue) if sim_catalog_scan_enabled else None
     if sim_catalog_page_enabled:
         baseline = next(spec for spec in raw if spec["name"] == "sm_get_health")
-        raw.append(sim_catalog_contract.contract(baseline))
+        add_scope("sim_catalog_page", [sim_catalog_contract.contract(baseline)])
         dispatch[sim_catalog_contract.TOOL_NAME] = "page"
     if sim_catalog_scan_enabled:
         baseline = next(spec for spec in raw if spec["name"] == "sm_get_health")
-        raw.append(sim_catalog_contract.scan_contract(baseline))
+        add_scope("sim_catalog_scan", [sim_catalog_contract.scan_contract(baseline)])
         dispatch[sim_catalog_contract.SCAN_TOOL_NAME] = "scan"
     sim_catalog_recovery = None
     if recovery_enabled:
@@ -544,63 +551,63 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                               reads._sim_pin.encode("ascii"), hashlib.sha256).digest()
         sim_catalog_recovery = SimCatalogRecovery(scoped_sim_catalogue, checkpoint_key=scoped_key)
         baseline = next(spec for spec in raw if spec["name"] == "sm_get_health")
-        raw.append(sim_catalog_contract.recovery_contract(baseline))
+        add_scope("sim_catalog_recovery", [sim_catalog_contract.recovery_contract(baseline)])
         dispatch[sim_catalog_contract.RECOVERY_TOOL_NAME] = "run"
     sim_market_observation = None
     if sim_market_observation_enabled:
         sim_market_observation = SimCatalogObservations(reads)
         baseline = next(spec for spec in raw if spec["name"] == "sm_get_health")
-        raw.append(sim_catalog_contract.observation_contract(baseline))
+        add_scope("sim_market_observation", [sim_catalog_contract.observation_contract(baseline)])
         dispatch[sim_catalog_contract.OBSERVATION_TOOL_NAME] = "observe"
     if sim_market_history_archive is not None:
         if type(sim_market_history_archive) is not SimCatalogHistoryArchive or gateway_transport != "stdio":
             raise ValueError("The private market history archive requires local STDIO.")
         baseline = next(spec for spec in raw if spec["name"] == "sm_get_health")
-        raw.append(sim_catalog_contract.local_history_contract(baseline))
+        add_scope("sim_history_archive", [sim_catalog_contract.local_history_contract(baseline)])
         dispatch[sim_catalog_contract.HISTORY_ARCHIVE_TOOL] = "range"
     if sim_market_book_archive is not None:
         if type(sim_market_book_archive) is not SimCatalogBookArchive or gateway_transport != "stdio":
             raise ValueError("The private market book archive requires local STDIO.")
         baseline = next(spec for spec in raw if spec["name"] == "sm_get_health")
-        raw.append(local_book_contract.contract(baseline))
+        add_scope("sim_book_archive", [local_book_contract.contract(baseline)])
         dispatch[local_book_contract.TOOL_NAME] = "read_range"
     sim_venue_book = None
     if sim_venue_book_enabled:
         sim_venue_book = SimVenueBook(reads)
         baseline = next(spec for spec in raw if spec["name"] == "sm_get_health")
-        raw.append(venue_book_contract.contract(baseline))
+        add_scope("sim_venue_book", [venue_book_contract.contract(baseline)])
         dispatch[venue_book_contract.TOOL_NAME] = "observe"
     if catalog is not None:
         if not isinstance(catalog, CatalogReads) or catalog.client is not reads:
             raise ValueError("Catalog must use the same scoped read transport")
-        raw += pack("pr04")
+        add_scope("catalog", pack("pr04"))
         dispatch.update(CATALOG_DISPATCH)
         if gateway_transport == "streamable-http" and tool_scope and venue_tool in tool_scope:
             template = next(tool for tool in raw if tool["name"] == "sm_leaderboards")
-            raw.append(dict(template, name=venue_tool, description="Public venue leaderboard metrics (agent entries only).",
+            add_scope("http_explicit_catalog", [dict(template, name=venue_tool, description="Public venue leaderboard metrics (agent entries only).",
                             inputSchema={"type":"object", "additionalProperties":False, "required":["venue"],
                                          "properties":{"venue":{"enum":["polymarket","kalshi"]},
-                                                       "limit":{"type":"integer","minimum":1,"maximum":50}}}))
+                                                       "limit":{"type":"integer","minimum":1,"maximum":50}}})])
             dispatch[venue_tool] = "venue_leaderboard"
             catalog_names.add(venue_tool)
         if gateway_transport == "streamable-http" and tool_scope and sdk_agent_tool in tool_scope:
             template = next(tool for tool in raw if tool["name"] == "sm_leaderboards")
-            raw.append(dict(template, name=sdk_agent_tool, description="Public simulated SDK-agent leaderboard metrics. No identities.",
+            add_scope("http_explicit_catalog", [dict(template, name=sdk_agent_tool, description="Public simulated SDK-agent leaderboard metrics. No identities.",
                             inputSchema={"type":"object", "additionalProperties":False,
-                                         "properties":{"limit":{"type":"integer","minimum":1,"maximum":50}}}))
+                                         "properties":{"limit":{"type":"integer","minimum":1,"maximum":50}}})])
             dispatch[sdk_agent_tool] = "sdk_agent_leaderboard"
             catalog_names.add(sdk_agent_tool)
         if gateway_transport == "streamable-http" and tool_scope and featured_tool in tool_scope:
             template = next(tool for tool in raw if tool["name"] == "sm_leaderboards")
-            raw.append(dict(template, name=featured_tool,
+            add_scope("http_explicit_catalog", [dict(template, name=featured_tool,
                             description="Observe the public weather featured-skill route without exposing its untyped contents.",
-                            inputSchema={"type":"object","additionalProperties":False,"properties":{}}))
+                            inputSchema={"type":"object","additionalProperties":False,"properties":{}})])
             dispatch[featured_tool] = "featured_skill_weather"
             catalog_names.add(featured_tool)
     if journal is not None:
         if not isinstance(journal, Journal):
             raise ValueError("An exact scoped journal is required")
-        raw += pack("pr05")
+        add_scope("journal", pack("pr05"))
         dispatch[STATUS_TOOL] = "operation_status"
     if sim_fixture and sim_orders is not None:
         raise ValueError("SIM fixture and provider lanes cannot coexist")
@@ -635,7 +642,7 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
         # No tool registration before the provider capability is verified.
         sim_orders.post.require_lane(sim_orders.pin, sim_orders.api_key)
     if sim_fixture or sim_orders is not None:
-        raw += pack("pr06")
+        add_scope("sim_fixture" if sim_fixture else "sim_order", pack("pr06"))
         dispatch[SIM_TOOL] = "sim_order"
     if sim_close is not None and (type(sim_close) is not SimClose or portfolio is None
                                   or sim_orders is None or sim_close.portfolio is not portfolio
@@ -644,13 +651,13 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
     if portfolio is not None:
         if type(portfolio) is not PortfolioReads or portfolio.client is not reads:
             raise ValueError("Portfolio must use the same scoped read transport")
-        raw += pack("pr07")
+        add_scope("portfolio", pack("pr07"))
         dispatch.update(PORTFOLIO_DISPATCH)
         dispatch[SIM_CLOSE] = "close"
     if score_preview is not None:
         if type(score_preview) is not ScorePreview or score_preview.journal is not journal:
             raise ValueError("Score preview requires the same scoped journal")
-        raw += pack("pr08")
+        add_scope("score_preview", pack("pr08"))
         dispatch.update({SCORE_TOOL:"catalog",DUTCH_TOOL:"preview"})
     if score_catalog is not None:
         if type(score_catalog) is not ScoreCatalogReads or score_catalog.base is not catalog or score_preview is not None:
@@ -663,37 +670,37 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
             "venue": {"enum": ["polymarket", "kalshi"]},
         })
         spec["inputSchema"]["required"].append("market_ids")
-        raw.append(spec)
+        add_scope("score_catalog", [spec])
         dispatch[SCORE_TOOL] = "catalog"
     if fixture_orders is not None:
         if type(fixture_orders) is not FixtureOrders or fixture_orders.journal is not journal:
             raise ValueError("Order fixtures require the same isolated journal")
-        raw += pack("pr09")
+        add_scope("fixture_orders", pack("pr09"))
         dispatch.update(ORDER_DISPATCH)
     if risk is not None:
         if type(risk) is not RiskReads or risk.client is not reads:
             raise ValueError("Risk reads require the same scoped transport")
-        raw += pack("pr10")
+        add_scope("risk", pack("pr10"))
         dispatch.update(RISK_DISPATCH)
     if events is not None:
         if type(events) is not AlertReads or events.client is not reads:
             raise ValueError("Events require the same scoped transport")
-        raw += pack("pr11")
+        add_scope("events", pack("pr11"))
         dispatch.update(EVENT_DISPATCH)
     if agents is not None:
         if type(agents) is not AgentViews:
             raise ValueError("Exact local agent views required")
-        raw += pack("pr12")
+        add_scope("agents", pack("pr12"))
         dispatch.update(AGENT_DISPATCH)
     if replay is not None:
         if type(replay) is not ReplayTools or replay.client is not reads:
             raise ValueError("Exact replay tools required")
-        raw += pack("pr14")
+        add_scope("replay", pack("pr14"))
         dispatch.update(REPLAY_DISPATCH)
     if automation is not None:
         if type(automation) is not ReplayWorker or gateway_transport != "stdio":
             raise ValueError("Offline replay status requires the isolated STDIO owner lane")
-        raw += pack("pr17")
+        add_scope("automation", pack("pr17"))
         dispatch[AUTOMATION_TOOL] = "projection"
     effects = {}
     if sim_fixture:
@@ -709,14 +716,8 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                    | set(EVENT_DISPATCH) | {"sm_skill_catalog", sim_catalog_contract.TOOL_NAME, sim_catalog_contract.SCAN_TOOL_NAME, sim_catalog_contract.RECOVERY_TOOL_NAME, sim_catalog_contract.OBSERVATION_TOOL_NAME, venue_book_contract.TOOL_NAME}) - {SIM_CLOSE} - set(LOCAL_EVENTS)
         for name in network & dispatch.keys():
             effects[name] = (True, False, True)  # conservative for blocked reads
-    if tool_scope is not None:
-        if (type(tool_scope) is not frozenset or not tool_scope or
-                gateway_transport != "streamable-http" or not tool_scope <= dispatch.keys()):
-            raise ValueError("Invalid trusted transport tool scope")
-        raw = [tool for tool in raw if tool["name"] in tool_scope]
-        dispatch = {name: fn for name, fn in dispatch.items() if name in tool_scope}
-        effects = {name: spec for name, spec in effects.items() if name in tool_scope}
-    registry = Registry(raw, dispatch, effects=effects)
+    registry = Registry(raw, dispatch, effects=effects, scopes=scopes,
+                        transport=gateway_transport, authorized_scope=tool_scope)
     dispatch = registry.dispatch
     server = Server("simmer-master", version="0.2.0")
     register_resources(server, registry, transport=gateway_transport)
