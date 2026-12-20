@@ -123,3 +123,15 @@ in sola lettura, senza reinvio o liquidazione automatica. Il kill switch
 rimane indipendente; le operazioni manuali già autorizzate mantengono il proprio
 percorso. Le prove impiegano fixture offline; non certificano grant su
 strategie H24 future, OAuth remoto, provider aggiuntivi o LIVE.
+
+È consentito un solo grant operativo valido per scope esatto (inclusi client
+e strumento). I duplicati storici simultaneamente validi non autorizzano
+invii. Una sostituzione è negata mentre una revoca è pendente o un grant
+scaduto ha ancora un tentativo in corso. Controllare scope, scadenza e stato
+nella conferma della revoca.
+
+Il campo `claim_recorded` distingue un'ammissione amministrativa dalla
+registrazione della presa in carico riuscita nel Journal; nessuno dei due
+dimostra un invio HTTP. Soltanto la seconda può autorizzare il recupero del
+client. Un arresto tra claim e registrazione lascia il tentativo incerto:
+niente reinvio; il proprietario usa i registri autorizzati per verificarlo.

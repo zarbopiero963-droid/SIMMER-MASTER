@@ -31,6 +31,7 @@ CREATE TABLE IF NOT EXISTS pending_revokes (
 CREATE TABLE IF NOT EXISTS attempt_refs (
  audit_seq INTEGER PRIMARY KEY, operation TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS claimed_attempts (audit_seq INTEGER PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS audit (
  seq INTEGER PRIMARY KEY, at INTEGER NOT NULL, actor TEXT NOT NULL,
  action TEXT NOT NULL, object_id TEXT NOT NULL
@@ -137,11 +138,17 @@ class AdminStore:
             row = db.execute("SELECT actor,action,payload,deadline,used FROM proposals WHERE id=?",
                              (identifier(request_id),)).fetchone()
             pending = db.execute("SELECT 1 FROM pending_revokes WHERE proposal=?", (request_id,)).fetchone()
+            grant = (db.execute("SELECT scope,expires,revoked,EXISTS(SELECT 1 FROM pending_revokes WHERE grant_id=grants.id) "
+                                "FROM grants WHERE id=?", (json.loads(row[2]),)).fetchone()
+                     if row and row[1] == "revoke" else None)
         if not row or row[4] is not None or (row[3] <= self._now() and not pending):
             raise AdminDenied("Confirmation missing, expired or already used")
         payload = json.loads(row[2])
         details = ({"scope": json.loads(payload[0]), "expires": payload[1]}
                    if row[1] == "issue" else {"grant_id": payload})
+        if grant is not None:
+            details.update(scope=json.loads(grant[0]), expires=grant[1],
+                           state="REVOKED" if grant[2] is not None else "PENDING" if grant[3] else "ACTIVE")
         return {"requested_by": row[0], "action": row[1], **details}
 
     @contextmanager
@@ -169,8 +176,8 @@ class AdminStore:
 
     def confirm(self, principal, request_id):
         self._require(principal, {"owner"})
-        now = self._now()
         with self._transaction() as db:
+            now = self._now()
             row = db.execute("SELECT action,payload,deadline,used FROM proposals WHERE id=?",
                              (identifier(request_id),)).fetchone()
             pending = db.execute("SELECT grant_id FROM pending_revokes WHERE proposal=?", (request_id,)).fetchone()
@@ -181,6 +188,16 @@ class AdminStore:
                 scope, expires = payload
                 if expires <= now:
                     raise AdminDenied("Grant would already be expired")
+                if json.loads(scope)["tool"] in OPERATIONAL_TOOLS:
+                    existing = db.execute(
+                        "SELECT id,expires,EXISTS(SELECT 1 FROM pending_revokes WHERE grant_id=grants.id) "
+                        "FROM grants WHERE scope=? AND revoked IS NULL", (scope,)).fetchall()
+                    for prior_id, prior_expiry, prior_pending in existing:
+                        if prior_expiry > now or prior_pending:
+                            raise AdminDenied("An operational grant already exists or is pending revocation")
+                        with self._effect_lock(prior_id) as drained:
+                            if not drained:
+                                raise AdminDenied("An expired grant still has an in-flight attempt")
                 grant_id = request_id
                 db.execute("INSERT INTO grants VALUES (?,?,?,NULL)", (grant_id, scope, expires))
             elif action == "revoke":
@@ -205,10 +222,23 @@ class AdminStore:
         canonical = exact_scope(scope)
         if scope["client"] != principal.client:
             return False
+        if scope["tool"] in OPERATIONAL_TOOLS:
+            with closing(sqlite3.connect(self.path, timeout=5)) as db:
+                return self._operational_grant(db, canonical) is not None
         with closing(sqlite3.connect(self.path, timeout=5)) as db:
             return db.execute(
                 "SELECT 1 FROM grants WHERE scope=? AND expires>? AND revoked IS NULL AND id NOT IN (SELECT grant_id FROM pending_revokes) LIMIT 1",
                 (canonical, self._now())).fetchone() is not None
+
+    def _operational_grant(self, db, canonical):
+        rows = db.execute(
+            "SELECT id,expires,EXISTS(SELECT 1 FROM pending_revokes WHERE grant_id=grants.id) "
+            "FROM grants WHERE scope=? AND revoked IS NULL", (canonical,)).fetchall()
+        now = self._now()
+        active = [grant for grant, expiry, _ in rows if expiry > now]
+        if len(active) != 1 or any(pending for _, _, pending in rows):
+            return None
+        return active[0]
 
     def pin(self, principal, scope):
         self._require(principal, {"operator"})
@@ -216,12 +246,10 @@ class AdminStore:
         if scope["client"] != principal.client:
             raise AdminDenied("Client does not own scope")
         with closing(sqlite3.connect(self.path, timeout=5)) as db:
-            row = db.execute(
-                "SELECT id FROM grants WHERE scope=? AND expires>? AND revoked IS NULL AND id NOT IN (SELECT grant_id FROM pending_revokes) ORDER BY rowid DESC LIMIT 1",
-                (canonical, self._now())).fetchone()
-        if row is None:
+            grant = self._operational_grant(db, canonical)
+        if grant is None:
             raise AdminDenied("Grant unavailable")
-        return row[0]
+        return grant
 
     @contextmanager
     def admit(self, principal, scope, grant_id, effect, *, operation=None):
@@ -233,40 +261,51 @@ class AdminStore:
             if not locked:
                 raise AdminDenied("Grant already in flight or pending revocation")
             with self._transaction() as db:
-                row = db.execute(
-                    "SELECT 1 FROM grants WHERE id=? AND scope=? AND expires>? AND revoked IS NULL "
-                    "AND id NOT IN (SELECT grant_id FROM pending_revokes)",
-                    (grant_id, canonical, self._now())).fetchone()
-                if row is None:
+                if self._operational_grant(db, canonical) != grant_id:
                     raise AdminDenied("Grant unavailable at admission")
-                db.execute("INSERT INTO audit (at,actor,action,object_id) VALUES (?,?,?,?)",
-                           (self._now(), principal.client, "admit", grant_id))
+                # A database written by the previous version may still have
+                # an expired equivalent grant with an admitted attempt.
+                for (prior_id,) in db.execute(
+                    "SELECT id FROM grants WHERE scope=? AND revoked IS NULL AND id<>?",
+                    (canonical, grant_id),
+                ).fetchall():
+                    with self._effect_lock(prior_id) as drained:
+                        if not drained:
+                            raise AdminDenied("Equivalent grant still has an in-flight attempt")
+                seq = db.execute("INSERT INTO audit (at,actor,action,object_id) VALUES (?,?,?,?)",
+                                 (self._now(), principal.client, "admit", grant_id)).lastrowid
                 if operation is not None:
-                    db.execute("INSERT INTO attempt_refs VALUES (last_insert_rowid(),?)", (identifier(operation),))
-            # The ledgers are not one transaction. A matching audit entry is an
-            # admission record, never evidence of a journal claim or HTTP send.
+                    db.execute("INSERT INTO attempt_refs VALUES (?,?)", (seq, identifier(operation)))
+            # The Journal may fail or lose the claim race. Only its normal
+            # return allows a second durable marker, before entering HTTP.
             effect()
+            if operation is not None:
+                with self._transaction() as db:
+                    db.execute("INSERT INTO claimed_attempts VALUES (?)", (seq,))
             yield
 
     def audit(self, principal):
         self._require(principal, {"owner", "auditor"})
         with closing(sqlite3.connect(self.path, timeout=5)) as db:
             return [{"sequence": seq, "at": at, "client": actor, "action": action, "id": object_id,
-                     **({"operation": op} if op is not None else {})}
-                    for seq, at, actor, action, object_id, op in db.execute(
-                        "SELECT seq,at,actor,action,object_id,operation FROM audit "
-                        "LEFT JOIN attempt_refs ON seq=audit_seq ORDER BY seq DESC LIMIT 100")]
+                     **({"operation": op, "claim_recorded": claim is not None} if op is not None else {})}
+                    for seq, at, actor, action, object_id, op, claim in db.execute(
+                        "SELECT seq,at,actor,action,object_id,operation,claimed_attempts.audit_seq FROM audit "
+                        "LEFT JOIN attempt_refs ON seq=attempt_refs.audit_seq LEFT JOIN claimed_attempts ON seq=claimed_attempts.audit_seq ORDER BY seq DESC LIMIT 100")]
 
     def recovery_allowed(self, principal, scope, operation):
         self._require(principal, {"operator"})
-        if not self.authorized(principal, dict(scope, mode="READ_ONLY", tool=RECOVERY_TOOL)):
+        read_scope = exact_scope(dict(scope, mode="READ_ONLY", tool=RECOVERY_TOOL))
+        if scope["client"] != principal.client:
             return False
         write_scopes = tuple(exact_scope(dict(scope, tool=t)) for t in sorted(OPERATIONAL_TOOLS))
         with closing(sqlite3.connect(self.path, timeout=5)) as db:
             return db.execute(
-                "SELECT 1 FROM attempt_refs JOIN audit ON audit_seq=seq JOIN grants ON grants.id=object_id "
-                "WHERE operation=? AND scope IN (?,?) AND actor=? LIMIT 1",
-                (identifier(operation), *write_scopes, principal.client)).fetchone() is not None
+                "SELECT 1 FROM attempt_refs JOIN claimed_attempts USING (audit_seq) JOIN audit ON attempt_refs.audit_seq=seq JOIN grants ON grants.id=object_id "
+                "WHERE operation=? AND scope IN (?,?) AND actor=? AND EXISTS ("
+                "SELECT 1 FROM grants r WHERE r.scope=? AND r.expires>? AND r.revoked IS NULL "
+                "AND r.id NOT IN (SELECT grant_id FROM pending_revokes)) LIMIT 1",
+                (identifier(operation), *write_scopes, principal.client, read_scope, self._now())).fetchone() is not None
 
 
 class LegacyDiagnosticsGate:

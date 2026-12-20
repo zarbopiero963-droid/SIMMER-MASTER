@@ -19,6 +19,79 @@ class LocalAdminTests(unittest.TestCase):
         self.scope = dict(account="account1", agent="agent1", strategy="strategy1", venue="sim",
                           mode="SIM", tool="sm_admin_dashboard", client=self.client.client)
 
+    def test_operational_scope_serializes_reissue_across_expiry_and_pending(self):
+        scope = dict(self.scope, tool="sm_sim_order")
+        def proposal():
+            return self.store.propose(self.owner, "issue", scope=scope, expires=self.now + 60)
+        first = self.store.propose(self.owner, "issue", scope=scope, expires=self.now + 1)
+        self.store.confirm(self.owner, first)
+        other = proposal()
+        with self.assertRaises(AdminDenied):
+            self.store.confirm(self.owner, other)
+        with self.store.admit(self.client, scope, first, lambda: None, operation="original"):
+            self.now += 2
+            with self.assertRaises(AdminDenied):
+                self.store.confirm(self.owner, other)
+            rev = self.store.propose(self.owner, "revoke", grant_id=first)
+            self.assertEqual(self.store.confirm(self.owner, rev)["state"], "PENDING")
+        again = AdminStore(self.store.path, clock=self.store.clock)
+        self.assertEqual(again.confirmation_preview(self.owner, rev)["scope"], scope)
+        self.assertEqual(again.confirmation_preview(self.owner, rev)["state"], "PENDING")
+        with self.assertRaises(AdminDenied):
+            again.confirm(self.owner, other)
+        again.confirm(self.owner, rev)
+        again.confirm(self.owner, other)
+        self.assertEqual(again.pin(self.client, scope), other)
+        with self.assertRaises(AdminDenied), again.admit(self.client, scope, first, lambda: None):
+            self.fail("stale pin")
+
+    def test_legacy_overlapping_grants_fail_closed(self):
+        import sqlite3
+        from simmer_master.mcp.admin import exact_scope
+        scope = dict(self.scope, tool="sm_sim_order")
+        with sqlite3.connect(self.store.path) as db:
+            db.executemany("INSERT INTO grants VALUES (?,?,?,NULL)",
+                           [(key, exact_scope(scope), self.now + 60) for key in ("old-a", "old-b")])
+        self.assertFalse(self.store.authorized(self.client, scope))
+        with self.assertRaises(AdminDenied):
+            self.store.pin(self.client, scope)
+        for key in ("old-a", "old-b"):
+            with self.assertRaises(AdminDenied), self.store.admit(self.client, scope, key, lambda: None):
+                self.fail("ambiguous legacy grant admitted")
+        with sqlite3.connect(self.store.path) as db:
+            db.execute("UPDATE grants SET expires=? WHERE id='old-a'", (self.now - 1,))
+        with self.store._effect_lock("old-a") as locked:
+            self.assertTrue(locked)
+            with self.assertRaises(AdminDenied), self.store.admit(self.client, scope, "old-b", lambda: None):
+                self.fail("equivalent expired operation still in flight")
+        with self.store.admit(self.client, scope, "old-b", lambda: None):
+            pass
+
+    def test_only_successful_claim_authorizes_recovery_for_one_client(self):
+        op = "shared-op"
+        other = Principal("loser", "operator")
+        def setup(client):
+            scope = dict(self.scope, tool="sm_sim_order", client=client.client)
+            grant = self.store.confirm(self.owner, self.store.propose(
+                self.owner, "issue", scope=scope, expires=self.now + 60))
+            self.store.confirm(self.owner, self.store.propose(
+                self.owner, "issue", scope=dict(scope, mode="READ_ONLY", tool="sm_operation_status"),
+                expires=self.now + 60))
+            return scope, grant
+        good, won = setup(self.client)
+        bad, lost = setup(other)
+        with self.store.admit(self.client, good, won, lambda: None, operation=op):
+            pass
+        def rejected():
+            raise RuntimeError("Journal rejected competing claim")
+        with self.assertRaises(RuntimeError), self.store.admit(other, bad, lost, rejected, operation=op):
+            self.fail("losing claim reached transport")
+        self.assertTrue(self.store.recovery_allowed(self.client, good, op))
+        self.assertFalse(self.store.recovery_allowed(other, bad, op))
+        by_client = {row["client"]: row["claim_recorded"] for row in self.store.audit(self.owner)
+                     if row.get("operation") == op}
+        self.assertEqual(by_client, {self.client.client: True, other.client: False})
+
     def test_pending_revoke_blocks_new_effects_and_can_finish_after_reopen(self):
         from simmer_master.mcp.admin import OperationalGate
         gate = OperationalGate(self.store, Principal("client", "operator"),
