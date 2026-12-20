@@ -172,3 +172,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - E-ASSIGN1: [delta motivato](E_ASSIGNMENT_DELTA.md) e assegnazioni E-02 corrette. Candidato 41 (29+12), 7 condizionali e COMM-89 non stimabile; DAG verificato per ID e ordine dei prerequisiti; numerazione dei 13 traguardi aggiornata. Non definitivo: RFQ/client e completezza del crosswalk restano in verifica.
 
 - TOR-GATES1: [12 sottogate Toronto](E_SX_TORONTO_SUBGATE_DEPENDENCIES.csv) per singole, RFQ per ruolo, Safe per fase, strategie e client. Gli archi sono criteri di prova, non nuove unità. E-03/F-03 da rirevisionare; tutti NOT_RUN. Restano controllo trasversale V3/#88 e consolidamento del conteggio.
+
+- CW-GROUP1: [137 gruppi storici](V3_MASTER_CONTROL_HISTORICAL_GROUP_TRACE.csv) agganciati al proprietario di scheda; 86 con almeno una rotta B esatta, 31 destinazioni esplicite da verificare, 20 residui semantici. Join SDK/C aggiunti senza attribuire equivalenza per nome. A-01 resta aperto; nessuna prova autentica.
