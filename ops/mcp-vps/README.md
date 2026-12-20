@@ -60,3 +60,13 @@ Le fixture esercitano il vero gateway OAuth con introspezione iniettata,
 non un provider reale. Non attestano issuer, OAuth lato client, DNS/TLS
 pubblico né riavvio su VPS. Aggiornamento/rollback e ripristino tra host
 restano U-98-HOST-RECOVERY; nessun deploy pubblico in questa PR.
+
+La prova CI `prove-systemd.sh` è riservata al runner hosted effimero:
+crea un bundle R26 sigillato nel job, usa l'installer offline nella radice
+di release finale, avvia l'unità systemd e inoltra solo su loopback.
+Il certificato del finto issuer e i valori sintetici servono esclusivamente
+alla prova; l'ancora viene aggiunta alla copia installata nel runner,
+non al bundle o a una release da distribuire. Il manifest generato nel
+medesimo job prova il percorso di verifica, non la provenienza di release.
+Il cambio di PID e le risposte HTTPS prima/dopo sono condizioni di successo.
+Il test Ubuntu non certifica Debian, un deploy reale o client esterni.
