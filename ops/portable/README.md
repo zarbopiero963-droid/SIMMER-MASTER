@@ -77,3 +77,25 @@ La prova locale e la CI verificano solo fixture isolate. Restano aperti:
 installazione reale su VPS, lunga autonomia, trasferimento inter-host,
 accessi provider, HRM-05 e 24 HARD_REAL_MCP. Nessuna spesa, nessun deploy
 e nessuna chiamata Simmer sono autorizzati da questa procedura.
+
+## Unità 08 · prova A→B→A tra host effimeri
+
+Il workflow `u98-host-recovery.yml` ha due runner Linux con boot ID
+distinti. Il primo installa la base approvata da wheelhouse R26, genera
+solo stato sintetico, mette il replay in pausa, produce lo snapshot e
+termina prima che il secondo runner possa avviarsi. Il secondo verifica
+le impronte fuori dall'archivio, installa la candidata e verifica le ricevute,
+il rifiuto del backup stantio, la deduplicazione concorrente e la
+riconciliazione di saldo e riserve. Poi riavvia l'eseguibile della release
+precedente da uno snapshot **successivo** all'aggiornamento. I pin sintetici
+del replay legano commit e manifest R26 anche con wheel identici. Non è
+una migrazione di produzione, un failover automatico né un lease distribuito.
+
+Per una migrazione reale non basta copiare due database: si deve prima
+fermare, disabilitare e verificare ogni supervisore/writer sull'host
+sorgente, compresi job pianificati e processi non gestiti, e isolarlo da
+risorse e autorizzazioni condivise. Se non si può dimostrare l'esclusione
+del vecchio writer, lasciare il ripristino in pausa. Non riattivare la
+sorgente usando un backup precedente all'ultimo checkpoint del
+destinatario. Nessuna credenziale, richiesta provider o certificazione
+finanziaria viene trasferita o dimostrata da questo collaudo.

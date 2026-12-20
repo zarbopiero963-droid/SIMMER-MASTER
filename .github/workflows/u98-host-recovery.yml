@@ -1,0 +1,84 @@
+name: U-98 host recovery offline
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ops/portable/**'
+      - '.github/workflows/u98-host-recovery.yml'
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    outputs:
+      build: ${{ steps.backup.outputs.build }}
+      boot: ${{ steps.backup.outputs.boot }}
+      handoff: ${{ steps.backup.outputs.handoff }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - name: Seal and install previous release; pause before transfer
+        id: backup
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          previous=f7cf9fceb34859f4fc23f584e8c36dbb1d57bda4
+          root="$RUNNER_TEMP/u98"
+          mkdir -m 700 -p "$root/bundle/wheels" "$root/transfer"
+          git clone --quiet --depth 1 --revision "$previous" https://github.com/zarbopiero963-droid/SIMMER-MASTER.git "$root/previous"
+          test "$(git -C "$root/previous" rev-parse HEAD)" = "$previous"
+          python -m pip wheel "$root/previous" --wheel-dir "$root/bundle/wheels"
+          build=$(python ops/portable/seal.py "$root/bundle")
+          python ops/portable/install.py "$root/bundle" "$build" "$root/release"
+          pin=$(printf '%s %s\n' "$previous" "$build" | sha256sum | cut -d' ' -f1)
+          "$root/release/venv/bin/python" -I ops/portable/prove-host-recovery.py source "$root/origin" "$root/transfer" "$pin"
+          cp -a "$root/bundle" "$root/transfer/previous-bundle"
+          handoff=$(sha256sum "$root/transfer/handoff.json" | cut -d' ' -f1)
+          printf 'build=%s\nboot=%s\nhandoff=%s\n' "$build" "$(cat /proc/sys/kernel/random/boot_id)" "$handoff" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: u98-synthetic-paused-handoff
+          path: ${{ runner.temp }}/u98/transfer
+          retention-days: 7
+          if-no-files-found: error
+  destination:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    env:
+      PREVIOUS_BUILD: ${{ needs.source.outputs.build }}
+      SOURCE_BOOT: ${{ needs.source.outputs.boot }}
+      EXPECTED_HANDOFF: ${{ needs.source.outputs.handoff }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: u98-synthetic-paused-handoff
+          path: ${{ runner.temp }}/u98/transfer
+      - name: Restore on second runner, update, and restart previous release
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          test -n "$SOURCE_BOOT"
+          test "$SOURCE_BOOT" != "$(cat /proc/sys/kernel/random/boot_id)"
+          root="$RUNNER_TEMP/u98"
+          mkdir -m 700 -p "$root/bundle/wheels"
+          python -m pip wheel . --wheel-dir "$root/bundle/wheels"
+          build=$(python ops/portable/seal.py "$root/bundle")
+          python ops/portable/install.py "$root/bundle" "$build" "$root/release"
+          python ops/portable/install.py "$root/transfer/previous-bundle" "$PREVIOUS_BUILD" "$root/previous"
+          test "$(sha256sum "$root/transfer/handoff.json" | cut -d' ' -f1)" = "$EXPECTED_HANDOFF"
+          target_pin=$(printf '%s %s\n' "$(git rev-parse HEAD)" "$build" | sha256sum | cut -d' ' -f1)
+          origin_pin=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["origin_build"])' "$root/transfer/handoff.json")
+          "$root/release/venv/bin/python" -I ops/portable/prove-host-recovery.py destination "$root/target" "$root/transfer" "$target_pin"
+          "$root/previous/venv/bin/python" -I ops/portable/prove-host-recovery.py restart-previous "$root/target" "$root/transfer" "$origin_pin"
