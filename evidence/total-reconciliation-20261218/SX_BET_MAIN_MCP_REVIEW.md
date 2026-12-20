@@ -13,3 +13,7 @@ Il censimento confronta le 60 operazioni del pin SX2 con `main` al commit `8e081
 ## Assegnazioni e limiti della tranche
 
 La colonna candidata E è una proposta, non un numero aggiuntivo di PR, e gli scope partner richiedono approvazione esterna. Heartbeat legacy non è prerequisito automatico per certificare V3. Token realtime, WS, RFQ e ulteriori rotte fuori pin non sono inclusi nel denominatore 60; conservare i registri SX3–SX6. Resta la riconciliazione sezione per sezione del corpus, l'analisi delle rotte fuori pin e la chiusura del piano E e della revisione indipendente. Nessun test esecutivo o modifica applicativa.
+
+### Permessi minimi per capacità (#115)
+
+[Matrice per capacità](SX_BET_CAPABILITY_MINIMUM_PERMISSION_MATRIX.csv): 60 rotte nel pin, 21 voci nel registro di superfici aggiuntive e una rotta di settled P&L documentata fuori pin. Nel pin: 47 rotte con famiglia scope espressa dalla guida ufficiale, 12 pubbliche secondo Authentication, una legacy (heartbeat) senza minimo V3 dimostrato. I nomi delle famiglie sono etichette documentali, non token da inviare. Le forme token fuori pin restano distinte; un token di connessione non dimostra l'autorizzazione fine per canale o per ruolo. Separati autenticazione, scope provider, precondizione/firma, stato su main, discovery e invocazione MCP, prova client, Toronto e mainnet. Nessuna chiamata né verifica con credenziali.

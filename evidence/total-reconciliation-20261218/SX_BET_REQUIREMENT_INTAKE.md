@@ -1,6 +1,9 @@
 # SX Bet (#115) · registro di recepimento, non certificazione
 Audit #114, base main `8e0814ad2b0eba6c7163de25e9c28dea3fe97648`, avvio 18 dicembre 2026 UTC. Solo fonti pubbliche e GitHub. Nessun accesso ad account, API private, credenziali, wallet, firma o invio. I pacchetti SX qui proposti **non sono approvati o aggiunti al totale definitivo**.
 
+> Vista corrente: [60 rotte REST](SX_BET_MAIN_MCP_CROSSWALK.csv), [capacità e ambienti](SX_BET_NON_REST_CAPABILITY_ENVIRONMENT_CROSSWALK.csv), [permessi minimi documentati per capacità](SX_BET_CAPABILITY_MINIMUM_PERMISSION_MATRIX.csv), [sottogate Toronto](E_SX_TORONTO_SUBGATE_DEPENDENCIES.md) e [piano candidato 41+7](E_EXECUTION_DAG_CANDIDATE.md). Il riferimento SX10 a 39+5 è storico.
+
+
 Sono stati letti il corpo e i 4 commenti della #115, i 5 nuovi commenti #114 dopo il checkpoint 34; nessun commento successivo in #88 (253 acquisiti con paginazione) o #97 a questa rilettura. #115: 7855754410 Safe, 7855847520 completezza, 7855909552 Toronto, 7855966801 commissioni. #114: 7855717079 perimetro, 7855754877 Safe, 7855850430 censimento, 7855910060 Toronto, 7855967301 commissioni. La direttiva successiva del proprietario aggiunge priorità RFQ e sequenza alternativa SX BET FIRST.
 
 | ID | Requisito | Stato | Evidenza e residuo | Pacchetto candidato / riuso |
@@ -22,9 +25,9 @@ Sono stati letti il corpo e i 4 commenti della #115, i 5 nuovi commenti #114 dop
 [Overview utente](https://docs.sx.bet/user-guides/getting-started/overview) · [Developer Hub](https://docs.sx.bet/developers/introduction) · [API Reference](https://docs.sx.bet/api-reference/introduction) · [Migrazione V3](https://docs.sx.bet/developers/migrate-to-v3) · [Indice](https://docs.sx.bet/llms.txt) · [OpenAPI](https://docs.sx.bet/openapi.json). Il lettore mostra in una vista `X-Api-Key` legacy e in un'altra `SxApiKey` e `/orders-v3`; versioni non ancora fissate e non aggregate. La guida di migrazione indica `x-sx-api-key` in V3. Acquisizione puntuale e verifica di completezza ancora aperte. Non sono state invocate le API del provider.
 
 
-## SX30 — verifica per requisito della #115 e parità UI / API / MCP
+## SX30 — snapshot storico: verifica per requisito #115 e parità UI / API / MCP
 
-Riletti corpo #115, commenti di mandato Safe, copertura, Toronto e fee già identificati sopra e aggiornamenti #114/#88/#97 dopo CONT-B1: nessuna ulteriore disposizione rilevata in quei delta. Questo è il consuntivo documentale per requisito; lo snapshot SX01 iniziale resta immutato. **VERIFICATO** significa evidenza documentale, non runtime; **BLOCCATO** richiede una capacità o un prerequisito esterno e non significa NON SUPPORTATO. Il [crosswalk sul main fissato](SX_BET_MAIN_MCP_CROSSWALK.csv) conta 60 operationId distinti, **0/60** esposti dal nostro MCP come SX nativo, **60/60 NOT_RUN_PROVIDER**. Le rotte fuori pin, i 13 pattern realtime e le capacità UI non vanno contati come ulteriori righe OpenAPI.
+Riletti corpo #115, commenti di mandato Safe, copertura, Toronto e fee già identificati sopra e aggiornamenti #114/#88/#97 dopo CONT-B1: nessuna ulteriore disposizione rilevata in quei delta. Questo è lo snapshot storico SX30 per requisito; lo snapshot SX01 iniziale resta immutato. **VERIFICATO** significa evidenza documentale, non runtime; **BLOCCATO** richiede una capacità o un prerequisito esterno e non significa NON SUPPORTATO. Il [crosswalk sul main fissato](SX_BET_MAIN_MCP_CROSSWALK.csv) conta 60 operationId distinti, **0/60** esposti dal nostro MCP come SX nativo, **60/60 NOT_RUN_PROVIDER**. Le rotte fuori pin, i 13 pattern realtime e le capacità UI non vanno contati come ulteriori righe OpenAPI.
 
 | ID | Stato attuale | Evidenza e residuo | Allocazione candidata |
 |---|---|---|---|
