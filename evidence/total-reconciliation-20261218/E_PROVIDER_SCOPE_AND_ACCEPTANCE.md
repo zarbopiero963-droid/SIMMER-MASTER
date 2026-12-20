@@ -55,3 +55,7 @@ Fonte: [#113, M17](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/1
 | Report ed export | U-98-ADMIN per accesso ed export amministrativo, MP-LEDGER-ATTR per la fonte attribuita: report per profilo/provider, export con totali e provenienza riconciliati al ledger, senza segreti. HARD-FINAL verifica report ed export sulla VPS ripristinata. |
 
 Criteri documentali; esiti operativi NOT_RUN.
+
+## 102-C — Continuità prima di ogni autorizzazione di scrittura
+
+Pre-gate operativo, non nuova PR: verificare le evidenze B e C di [#111](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/111) e la riga `D-SIM-WRITE` della [matrice D](D_PROVIDER_CONTINUITY.csv). B/C attestano soltanto le osservazioni di lettura riportate per quelle finestre, non accettazione ordini, sicurezza di un nuovo run o continuità corrente. Nessun grant deriva da queste letture; valgono l’ambiente virtuale, la nuova autorizzazione specifica e le protezioni della suite.

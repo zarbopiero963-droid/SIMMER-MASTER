@@ -7,4 +7,4 @@
 - Il briefing storico nel test fixture non prevale sull’attuale diniego di egress. Il guard SIM con sender iniettato è distinto dallo stock, dal simulatore SDK locale e dalle ricevute REST storiche. Nessuna chiamata out-of-scope, prova autentica o promozione.
 - Simulatore, sizing, replay, protocolli e helper riservati hanno vincoli diversi: riusare i concetti quando pertinenti, non rendere pubblici internals o firmare. Responsabili E verificati, nessuna nuova unità.
 
-Resta da verificare la copertura semantica delle guide fuori OpenAPI e le eccezioni trasversali prima della revisione indipendente. Candidato 39 + 5 condizionali invariato.
+Resta da verificare la copertura semantica delle guide fuori OpenAPI e le eccezioni trasversali prima della revisione indipendente. La stima 39 + 5 era storica; fa fede il [DAG corrente](E_EXECUTION_DAG_CANDIDATE.md).

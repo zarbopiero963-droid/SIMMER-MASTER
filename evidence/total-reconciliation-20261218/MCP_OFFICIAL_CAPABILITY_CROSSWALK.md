@@ -13,7 +13,7 @@ Fonte: [guida MCP Simmer](https://docs.simmer.markets/plugins/mcp-tools), snapsh
 | get_portfolio | sm_portfolio e Node protetti, normalizzazione e scope SIM; non restituisce le viste complete per venue | FU-98-B7-PROJECTION |
 | get_positions | sm_positions e Node protetti; source/venue/status non equivalenti, pagina locale | FU-98-B7-PROJECTION |
 | get_expiring_positions | sm_positions_expiring usa derivazione locale, non prova dell'endpoint nativo | FU-98-B7/FU-98-A |
-| get_fleet_summary | sm_fleet_summary fixture, non aggregazione autenticata multiagente | FU-98-B7/FU-98-A |
+| get_fleet_summary | sm_fleet_summary registra il contratto ma il dispatcher locale nega anche con ledger fixture; nessuna aggregazione autenticata multiagente. Solo il tool distinto sm_sim_fleet_accounting usa il ledger fixture (main agents.py:39–51) | FU-98-B7/FU-98-A |
 | simmer_get_briefing | sm_briefing bloccato per effetti documentati anche su GET; non bypassare con credenziali | FU-98-B7, effetti distinti |
 | simmer_get_markets | Bridge e sm_market_catalog raggiungono una vista limitata, vedere filtri/campi in OPENAPI_FIELD_GAPS | FU-98-B7-PROJECTION |
 | simmer_get_market_context | sm_get_context_market_id solo contratto, GET con possibili effetti e posizioni multivenue | FU-98-B7, effetti distinti |
@@ -48,7 +48,7 @@ Join per ID: **131/131 univoci e corrispondenti**. Questo è un controllo strutt
 
 | Superficie | Righe | Classi statiche |
 |---|---:|---|
-| Gateway Python | 97 | 32 CALLABLE, 47 CONTRACT_ONLY, 14 OFFLINE_ONLY, 3 PREVIEW_ONLY, 1 FIXTURE_ONLY |
+| Gateway Python | 97 | 31 CALLABLE + 1 CALLABLE_CONDITIONAL (close SIM), 47 CONTRACT_ONLY, 14 OFFLINE_ONLY, 3 PREVIEW_ONLY, 1 FIXTURE_ONLY |
 | Server HTTP privato di fixture | 1 | FIXTURE_ONLY; non include autenticazione reale |
 | Bridge Node CLI | 30 | CALLABLE nell'interfaccia CLI; comprende preview, routing locale e soltanto alcuni trasporti protetti. Nessun `tools/list` nativo Node. |
 | Server MCP PAPER | 3 | OFFLINE_ONLY, estranei alla certificazione provider |

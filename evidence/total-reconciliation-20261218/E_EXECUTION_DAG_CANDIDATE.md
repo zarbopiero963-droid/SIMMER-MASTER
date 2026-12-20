@@ -56,3 +56,7 @@ I perimetri REST/WS/Demo non si sovrappongono: vedi [attribuzione primaria e cas
 [Variazioni motivate rispetto al candidato 39 + 5](E_ASSIGNMENT_DELTA.md).
 
 [Archi di accettazione Toronto per ruolo, Safe e client](E_SX_TORONTO_SUBGATE_DEPENDENCIES.csv): le prove manuali lato server non dipendono da RFQ o dalle strategie H24; nessun PASS transita da una superficie client all’altra.
+
+## Delta REV6 rispetto a `0154855`
+
+Stessi 49 ID e posizioni (41 previste, 7 condizionali, #89 non contata) e stessi 13 traguardi. Il grafo aggiunge due prerequisiti espliciti alla sola verifica trasversale `HARD-FINAL`: `U-98-HOST-RECOVERY` e `U-98-ADMIN`, già a monte in sequenza. Sono verifiche documentate dello scenario M17, non nuove unità né autorizzazioni. Le accettazioni M13/M14 passano dagli obiettivi generali a prove esplicite del mandato #113; `102-C` conserva il pre-gate operativo #111 B/C. Le letture client Toronto restano qualificabili senza una singola; le mutazioni mantengono prove per ruolo. Pubblicare il confronto finale al proprietario; qualunque effetto sostanziale sull’ordine/perimetro o sulle abilitazioni va sottoposto a decisione esplicita prima di applicarlo.
