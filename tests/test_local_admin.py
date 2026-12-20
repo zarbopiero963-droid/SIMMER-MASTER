@@ -64,8 +64,12 @@ class LocalAdminTests(unittest.TestCase):
             self.assertTrue(locked)
             with self.assertRaises(AdminDenied), self.store.admit(self.client, scope, "old-b", lambda: None):
                 self.fail("equivalent expired operation still in flight")
-        with self.store.admit(self.client, scope, "old-b", lambda: None):
-            pass
+            proposal = self.store.propose(self.owner, "revoke", grant_id="old-b")
+            self.assertEqual(self.store.confirm(self.owner, proposal)["state"], "PENDING")
+        self.assertEqual(self.store.confirm(self.owner, proposal), "old-b")
+        for key in ("old-a", "old-b"):
+            with self.assertRaises(AdminDenied), self.store.admit(self.client, scope, key, lambda: None):
+                self.fail("equivalent grant survived completed revocation")
 
     def test_only_successful_claim_authorizes_recovery_for_one_client(self):
         op = "shared-op"

@@ -135,3 +135,9 @@ registrazione della presa in carico riuscita nel Journal; nessuno dei due
 dimostra un invio HTTP. Soltanto la seconda può autorizzare il recupero del
 client. Un arresto tra claim e registrazione lascia il tentativo incerto:
 niente reinvio; il proprietario usa i registri autorizzati per verificarlo.
+Su un DB preesistente con duplicati, revocare un grant operativo ritira
+tutti gli equivalenti dello stesso scope: la conferma attende il rilascio
+dei relativi tentativi, anche scaduti. I launcher governati devono usare
+lo stesso DB amministrativo privato e i relativi lock locali. Gli
+orari sono rilevazioni in secondi, non un timestamp di rete o commit;
+la sequenza del registro ordina attesa, completamento e ammissioni.

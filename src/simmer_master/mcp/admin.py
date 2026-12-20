@@ -1,5 +1,5 @@
 """Private operator authorization ledger; never a provider or LIVE authority."""
-from contextlib import contextmanager, closing
+from contextlib import contextmanager, closing, ExitStack
 from dataclasses import dataclass
 import json
 import os
@@ -202,15 +202,24 @@ class AdminStore:
                 db.execute("INSERT INTO grants VALUES (?,?,?,NULL)", (grant_id, scope, expires))
             elif action == "revoke":
                 grant_id = payload
-                if db.execute("SELECT id FROM grants WHERE id=? AND revoked IS NULL", (grant_id,)).fetchone() is None:
+                bound = db.execute("SELECT scope FROM grants WHERE id=? AND revoked IS NULL", (grant_id,)).fetchone()
+                if bound is None:
                     raise AdminDenied("Grant missing or already revoked")
                 if db.execute("INSERT OR IGNORE INTO pending_revokes VALUES (?,?)", (grant_id, request_id)).rowcount:
                     self._audit(db, principal, "revoke_pending", grant_id)
-                with self._effect_lock(grant_id) as locked:
-                    if not locked:
-                        return {"state": "PENDING", "grant_id": grant_id}
-                    db.execute("UPDATE grants SET revoked=? WHERE id=?", (now, grant_id))
-                    db.execute("DELETE FROM pending_revokes WHERE grant_id=?", (grant_id,))
+                peers = ([row[0] for row in db.execute(
+                    "SELECT id FROM grants WHERE scope=? AND revoked IS NULL ORDER BY id", (bound[0],))]
+                    if json.loads(bound[0])["tool"] in OPERATIONAL_TOOLS else [grant_id])
+                with ExitStack() as fence:
+                    for peer in peers:
+                        if not fence.enter_context(self._effect_lock(peer)):
+                            return {"state": "PENDING", "grant_id": grant_id}
+                    now = self._now()
+                    for peer in peers:
+                        db.execute("UPDATE grants SET revoked=? WHERE id=?", (now, peer))
+                        db.execute("DELETE FROM pending_revokes WHERE grant_id=?", (peer,))
+                        if peer != grant_id:
+                            self._audit(db, principal, "revoke_equivalent", peer)
             else:
                 raise AdminDenied("Unknown pending change")
             db.execute("UPDATE proposals SET used=? WHERE id=?", (now, request_id))
