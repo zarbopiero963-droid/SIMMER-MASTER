@@ -186,3 +186,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - CW-INV3: [controllo inverso V3-17–26](V3_17_26_INVENTORY_REVERSE_TRACE.md) con 120 riferimenti. Completato il passaggio inverso V3 sulle 26 schede e 367 righe, distinto dai 137 gruppi e dai conteggi di capacità. Restano controllo diretto #88, decisioni successive e revisione, nessun test operativo.
 
 - CW-MC1: [controllo diretto #88 PR-01–13](MC88_01_13_REVERSE_TRACE.md); 4 requisiti più puntuali nel registro principale, totale 67. Nessuna prova promossa. Seguono #88 PR-14–26, decisioni successive e revisioni.
+
+- CW-MC2: [controllo diretto #88 PR-14–26](MC88_14_26_REVERSE_TRACE.md); crosswalk a 71 requisiti/varianti, 52 fonti tracciate. Controllo coerente dei 137 gruppi di governo; SAFE-SDK-INIT distinto da HRM-24. Prossimo: ultimo delta decisioni e controllo trasversale prima della revisione. Nessun test eseguito.

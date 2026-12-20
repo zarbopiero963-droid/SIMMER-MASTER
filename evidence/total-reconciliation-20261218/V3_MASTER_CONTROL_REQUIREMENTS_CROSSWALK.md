@@ -21,3 +21,7 @@ Altre 17 righe da #88 PR-15–26; 48 righe per tutti i 26 ID canonici #88 ora to
 ## Tranche CW4 — verifica inversa V3
 
 15 righe di differenza dalla fonte V3: inclusi Atlas opzionale sotto #113, soglie numeriche di restore e benchmark, webhook con provenienza, review wallet e ricevuta sandbox. 63 righe con ID distinti e tutte le 26 V3 e 26 #88 presenti; questo non prova copertura di tutti i requisiti o gruppi storici. Import mutativo SIM resta lacuna delimitata da assegnare se supportata e autorizzata, separata dalla sola lettura. Prossimi controlli: 137 gruppi di partenza e decisioni tardive, correzioni E e revisione indipendente.
+
+### Verifica dalle fonti
+
+[V3-01–06](V3_01_06_INVENTORY_REVERSE_TRACE.md), [V3-07–16](V3_07_16_INVENTORY_REVERSE_TRACE.md), [V3-17–26](V3_17_26_INVENTORY_REVERSE_TRACE.md); [#88 PR-01–13](MC88_01_13_REVERSE_TRACE.md) e [#88 PR-14–26](MC88_14_26_REVERSE_TRACE.md). Il registro corrente ha 71 righe per requisiti/varianti e non è il denominatore funzionale. In attesa di controllo delta e revisione indipendente.
