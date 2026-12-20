@@ -19,6 +19,63 @@ class LocalAdminTests(unittest.TestCase):
         self.scope = dict(account="account1", agent="agent1", strategy="strategy1", venue="sim",
                           mode="SIM", tool="sm_admin_dashboard", client=self.client.client)
 
+    def test_pending_revoke_blocks_new_effects_and_can_finish_after_reopen(self):
+        from simmer_master.mcp.admin import OperationalGate
+        gate = OperationalGate(self.store, Principal("client", "operator"),
+                               account="agent", agent="agent", strategy="strategy")
+        scope = dict(gate.scope, tool="sm_sim_order")
+        grant = self.store.confirm(self.owner, self.store.propose(
+            self.owner, "issue", scope=scope, expires=int(self.store.clock()) + 90))
+        authorize = gate.pin("sm_sim_order")
+        seen = []
+        with authorize(lambda: seen.append("first"), "op-one"):
+            reopened = AdminStore(self.store.path, clock=self.store.clock)
+            proposal = reopened.propose(self.owner, "revoke", grant_id=grant)
+            self.assertEqual(reopened.confirm(self.owner, proposal),
+                             {"state": "PENDING", "grant_id": grant})
+            self.assertFalse(gate.allows("sm_sim_order"))
+            with self.assertRaises(AdminDenied), authorize(lambda: seen.append("second"), "op-two"):
+                self.fail("revocation pending unexpectedly admitted an effect")
+        self.assertEqual(reopened.confirm(self.owner, proposal), grant)
+        self.assertEqual(seen, ["first"])
+        self.assertEqual([x.get("operation") for x in reopened.audit(self.owner) if x["action"] == "admit"], ["op-one"])
+        self.assertFalse(gate.recovery_allowed("op-one"))
+        recovery_scope = dict(gate.scope, mode="READ_ONLY", tool="sm_operation_status")
+        reopened.confirm(self.owner, reopened.propose(self.owner, "issue", scope=recovery_scope,
+                                                      expires=int(self.store.clock()) + 90))
+        self.assertTrue(gate.recovery_allowed("op-one"))
+        self.assertFalse(gate.recovery_allowed("op-two"))
+
+    def test_operational_lock_is_shared_and_released_after_process_exit(self):
+        import select
+        import subprocess
+        import sys
+        from simmer_master.mcp.admin import OperationalGate
+        gate = OperationalGate(self.store, Principal("client", "operator"),
+                               account="agent", agent="agent", strategy="strategy")
+        scope = dict(gate.scope, tool="sm_sim_order")
+        grant = self.store.confirm(self.owner, self.store.propose(
+            self.owner, "issue", scope=scope, expires=self.now + 90))
+        code = ("from simmer_master.mcp.admin import AdminStore; import sys; "
+                "s=AdminStore(sys.argv[1]); "
+                "with_lock=s._effect_lock(sys.argv[2]); "
+                "print(with_lock.__enter__(), flush=True); sys.stdin.read()")
+        proc = subprocess.Popen([sys.executable, "-c", code, str(self.store.path), grant],
+                                stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        try:
+            self.assertTrue(select.select([proc.stdout], [], [], 5)[0])
+            self.assertEqual(proc.stdout.readline().strip(), "True")
+            proposal = self.store.propose(self.owner, "revoke", grant_id=grant)
+            self.assertEqual(self.store.confirm(self.owner, proposal)["state"], "PENDING")
+            self.assertFalse(gate.allows("sm_sim_order"))
+            proc.kill()
+            proc.wait(timeout=5)
+            self.assertEqual(self.store.confirm(self.owner, proposal), grant)
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+            proc.communicate(timeout=5)
+
     def test_exact_revocation_on_open_session_and_idempotent_confirmation(self):
         p = self.store.propose(self.admin, "issue", scope=self.scope, expires=60)
         profile = LocalProfile(self.store, self.client)
@@ -40,7 +97,7 @@ class LocalAdminTests(unittest.TestCase):
         with self.assertRaises(AdminDenied):
             self.store.confirm(self.owner, q)
         self.assertEqual([x["action"] for x in self.store.audit(self.owner)],
-                         ["revoke", "propose_revoke", "issue", "propose_issue"])
+                         ["revoke", "revoke_pending", "propose_revoke", "issue", "propose_issue"])
 
     def test_concurrent_confirmation_only_one_grant(self):
         p = self.store.propose(self.admin, "issue", scope=self.scope, expires=60)

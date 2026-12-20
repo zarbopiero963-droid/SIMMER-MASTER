@@ -109,7 +109,10 @@ class ProviderMCPStartup(unittest.TestCase):
             argv = ["sim", "--evidence-dir", str(evidence), "--build-sha", "1" * 40,
                     "--journal-dir", str(root), "--journal-scope", "fixture-owner",
                     "--sim-provider-strategy-grant", grant_id, "--sim-provider-accounting",
-                    "--sim-automation-kill-switch-file", str(root / "kill-switch.json")]
+                    "--sim-automation-kill-switch-file", str(root / "kill-switch.json"),
+                    "--sim-operational-admin-db", str(root / "admin.sqlite"),
+                    "--sim-operational-admin-client", "fixture-client",
+                    "--sim-operational-admin-account", "fixture-owner"]
             from simmer_master.execution.sim_kill_switch import AutomationKillSwitch
             AutomationKillSwitch(root / "kill-switch.json").set(False)  # owner initialization
             env = {"SIMMER_MASTER_READ_AGENT_ID": "fixture-owner",
@@ -121,6 +124,14 @@ class ProviderMCPStartup(unittest.TestCase):
                  patch("simmer_master.mcp_stdio.build_server", wraps=build_server) as build, \
                  patch("httpx.AsyncHTTPTransport", side_effect=AssertionError("unexpected write")):
                 main()
+            with patch.object(sys, "argv", argv[:-6]), patch.dict(os.environ, env, clear=True), \
+                 patch("simmer_master.execution.sim_order._verify_provider_sim_scope") as denied_preflight, \
+                 patch("simmer_master.mcp_stdio.build_server") as denied_build, \
+                 self.assertRaises(SystemExit) as exc:
+                main()
+            self.assertEqual(exc.exception.code, 2)
+            denied_preflight.assert_not_called()
+            denied_build.assert_not_called()
             orders = build.call_args.kwargs["sim_orders"]
             self.assertEqual(orders.strategy_grant, ("strategy-a", grant_id))
             self.assertIsNone(orders.permit)
@@ -495,8 +506,17 @@ with patch("simmer_master.execution.sim_order._verify_provider_sim_scope") as pr
     closing=SimClose(portfolio,o) if case=="sell" else None
     if case=="paused":
         preflight.side_effect=[None,ProviderError("BLOCKED_AUTHORIZATION","pause",phase="local_preflight")]
+    gate = None
+    if grant_id:
+        from time import time
+        from simmer_master.mcp.admin import AdminStore, OperationalGate, Principal
+        store = AdminStore(p/"admin.sqlite")
+        owner, client = Principal("fixture-owner", "owner"), Principal("fixture-client", "operator")
+        gate = OperationalGate(store, client, account=pin, agent=pin, strategy="fixture-strategy")
+        tool = "sm_sim_order" if case == "buy" else "sm_sim_close_position"
+        store.confirm(owner, store.propose(owner, "issue", scope=dict(gate.scope, tool=tool), expires=int(time())+90))
     anyio.run(serve,build_server(r, journal=j, evidence=EvidenceStore(p, "1"*40), sim_orders=o,
-                                portfolio=portfolio,sim_close=closing,sim_accounting_enabled=True))
+                                portfolio=portfolio,sim_close=closing,sim_accounting_enabled=True,local_admin_gate=gate))
 """
         from simmer_master.portfolio import safe_position_ref
         market = "210bc615-3469-492a-be72-234d2ea660db"

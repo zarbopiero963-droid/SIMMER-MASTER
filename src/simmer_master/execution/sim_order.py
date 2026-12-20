@@ -1,6 +1,7 @@
 """SIM order contract and isolated fixture/provider dispatch lanes."""
 from __future__ import annotations
 
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from decimal import Decimal
 import hashlib
@@ -324,20 +325,19 @@ async def _fixed_sim_post(wire, key, timeout, *, fixture_transport=None, capture
             async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
                   timeout=httpx.Timeout(timeout, connect=min(3.0,timeout)),
                   transport=transport) as client:
-                if admission is not None:
-                    admission()
-                async with client.stream("POST", _ROUTE, content=wire, headers={
-                        "Authorization": "Bearer " + key, "Content-Type": "application/json",
-                        "Accept": "application/json", "Accept-Encoding": "identity"}) as response:
-                    data = bytearray()
-                    if response.status_code == 200 or capture_non_success:
-                        if response.headers.get("content-encoding", "identity").lower() != "identity":
-                            deny("BLOCKED_PROVIDER_CONTRACT")
-                        async for chunk in response.aiter_bytes(chunk_size=4096):
-                            data.extend(chunk)
-                            if len(data) > _MAX_BODY:
-                                break
-                    return HttpResponse(response.status_code, dict(response.headers), bytes(data))
+                with admission() if admission is not None else nullcontext():
+                    async with client.stream("POST", _ROUTE, content=wire, headers={
+                            "Authorization": "Bearer " + key, "Content-Type": "application/json",
+                            "Accept": "application/json", "Accept-Encoding": "identity"}) as response:
+                        data = bytearray()
+                        if response.status_code == 200 or capture_non_success:
+                            if response.headers.get("content-encoding", "identity").lower() != "identity":
+                                deny("BLOCKED_PROVIDER_CONTRACT")
+                            async for chunk in response.aiter_bytes(chunk_size=4096):
+                                data.extend(chunk)
+                                if len(data) > _MAX_BODY:
+                                    break
+                        return HttpResponse(response.status_code, dict(response.headers), bytes(data))
     except (TimeoutError, httpx.TimeoutException):
         deny("TIMEOUT")
     except httpx.RequestError:
@@ -543,10 +543,15 @@ class SimOrders:
                 raise AmbiguousOrder(op) from None
             admitted = True
 
+        @contextmanager
+        def local_claim():
+            claim()
+            yield
+
         response = None
         try:
             response = SimPost.send(self.post, request, self.api_key, pin=self.pin,
-                                    admission=claim if admit is None else lambda: admit(claim))
+                                    admission=local_claim if admit is None else lambda: admit(claim, op))
             trade_id, quantity, price = _project(
                 response, request, provider_pin=self.pin if type(self.post) is ProviderSimPost else None)
         except Exception:

@@ -152,7 +152,8 @@ def main():
             print(json.dumps(store.confirmation_preview(owner, args.confirm), indent=2))
             if input("Type the proposal ID to confirm this local change: ").strip() != args.confirm:
                 parser.error("Confirmation cancelled")
-            print(store.confirm(owner, args.confirm))
+            result = store.confirm(owner, args.confirm)
+            print(json.dumps(result) if isinstance(result, dict) else result)
         return
     if args.action == "diagnostics":
         from anyio import run

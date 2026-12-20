@@ -479,6 +479,14 @@ ORDER_DISPATCH = {"sm_get_orders_open":"open", "sm_delete_orders_order_id":"canc
                   "sm_sim_batch":"batch_preview"}
 
 
+def _local_recovery_allowed(check, operation_id):
+    from .mcp.admin import AdminDenied
+    try:
+        return check(operation_id)
+    except (AdminDenied, OSError, sqlite3.Error):
+        return False
+
+
 def local_status(journal, operation_id):
     values = journal.operation_status(operation_id)
     row = {"record_id": operation_id, "fields": [
@@ -719,8 +727,10 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
     registry = Registry(raw, dispatch, effects=effects, scopes=scopes,
                         transport=gateway_transport, authorized_scope=tool_scope)
     dispatch = registry.dispatch
+    from .mcp.admin import LegacyDiagnosticsGate, OperationalGate
+    if provider_sim_orders and sim_orders.strategy_grant is not None and type(local_admin_gate) is not OperationalGate:
+        raise ValueError("Provider SIM strategy requires the operational admin binding")
     if local_admin_gate is not None:
-        from .mcp.admin import LegacyDiagnosticsGate, OperationalGate
         if gateway_transport != "stdio" or type(local_admin_gate) not in (LegacyDiagnosticsGate, OperationalGate):
             raise ValueError("Administrative binding is reserved for local STDIO")
         if type(local_admin_gate) is LegacyDiagnosticsGate and (authentic or sdk_adapter_status.TOOL_NAME not in dispatch):
@@ -752,7 +762,8 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
         operation_policy = None
         if type(local_admin_gate) is OperationalGate and name in dispatch and not deny_tool(name):
             try:
-                operation_policy = local_admin_gate.pin(name)
+                operation_policy = (local_admin_gate.recovery_allowed if name == STATUS_TOOL
+                                    else local_admin_gate.pin(name))
             except (AdminDenied, OSError, sqlite3.Error):
                 pass
 
@@ -764,6 +775,9 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
             result = error("SCOPE_DENIED")
         elif not registry.accepts(name, "inputSchema", arguments):
             result = error("VALIDATION_ERROR")
+        elif name == STATUS_TOOL and operation_policy is not None and not _local_recovery_allowed(
+                operation_policy, arguments["operation_id"]):
+            result = error("SCOPE_DENIED")
         elif name == sdk_adapter_status.TOOL_NAME:
             result = sdk_adapter_status.projection(request_id, initialized=local_sdk_initialized)
         elif name in ORDER_DISPATCH:
@@ -815,9 +829,12 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                     def execute_sim():
                         admission = None
                         if operation_policy is not None:
-                            def admission(effect):
+                            from contextlib import contextmanager
+                            @contextmanager
+                            def admission(effect, operation=None):
                                 try:
-                                    return operation_policy(effect)
+                                    with operation_policy(effect, operation):
+                                        yield
                                 except (AdminDenied, OSError, sqlite3.Error):
                                     raise ProviderError("SCOPE_DENIED", "SIM permission unavailable.", phase="local_preflight") from None
                         if not provider_sim_orders:
@@ -1192,6 +1209,15 @@ def main(argv=None):
                 or read_key is None or read_agent != pin):
             parser.error("Provider SIM requires matching owner scope, a private journal and no order fixtures")
         args.journal_scope = pin
+    admin_args = (args.sim_operational_admin_db, args.sim_operational_admin_client,
+                  args.sim_operational_admin_account)
+    if strategy_grant_id is not None and not all(admin_args):
+        parser.error("Provider SIM strategy requires a complete operational admin binding")
+    if any(value is not None for value in admin_args):
+        if not all(admin_args) or not provider_write:
+            parser.error("Use a complete local operational admin binding with the SIM lane")
+        if args.sim_operational_admin_account != pin:
+            parser.error("Local SIM account namespace must match the SIM agent pin")
     if (args.journal_dir is None) != (args.journal_scope is None):
         parser.error("--journal-dir and --journal-scope must be specified together")
     if args.selected_score_read and (not catalog_enabled or args.correct_score_fixture):
@@ -1297,11 +1323,7 @@ def main(argv=None):
                 if grant["max_sell_shares"] is not None:
                     cashout = SimClose(portfolio, orders)
         admin_gate = None
-        admin_args = (args.sim_operational_admin_db, args.sim_operational_admin_client,
-                      args.sim_operational_admin_account)
-        if any(value is not None for value in admin_args):
-            if not all(admin_args) or not provider_write or orders is None:
-                parser.error("Use a complete local operational admin binding with the SIM lane")
+        if all(admin_args):
             from .mcp.admin import AdminStore, OperationalGate, Principal
             try:
                 admin_gate = OperationalGate(

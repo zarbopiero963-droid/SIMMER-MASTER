@@ -127,7 +127,7 @@ class StrategyAuthorizationTests(unittest.TestCase):
         from simmer_master.mcp.admin import AdminDenied, AdminStore, OperationalGate, Principal
         store = AdminStore(self.root / "admin.sqlite")
         owner, client = Principal("owner", "owner"), Principal("client", "operator")
-        gate = OperationalGate(store, client, account="account", agent=AGENT, strategy=STRATEGY)
+        gate = OperationalGate(store, client, account=AGENT, agent=AGENT, strategy=STRATEGY)
         scope = dict(gate.scope, tool="sm_sim_order")
         grant = store.confirm(owner, store.propose(owner, "issue", scope=scope, expires=self.now + 90))
         pinned = gate.pin("sm_sim_order")
@@ -152,6 +152,50 @@ class StrategyAuthorizationTests(unittest.TestCase):
         self.assertTrue(gate.allows("sm_sim_order"))
         self.assertFalse(gate.allows("sm_sim_close_position"))
 
+    def test_admin_expiry_is_checked_after_async_preparation(self):
+        from simmer_master.mcp.admin import AdminDenied, AdminStore, OperationalGate, Principal
+        now = [self.now]
+        store = AdminStore(self.root / "expiry.sqlite", clock=lambda: now[0])
+        owner, client = Principal("owner", "owner"), Principal("client", "operator")
+        gate = OperationalGate(store, client, account=AGENT, agent=AGENT, strategy=STRATEGY)
+        store.confirm(owner, store.propose(owner, "issue", scope=dict(gate.scope, tool="sm_sim_order"),
+                                         expires=now[0] + 1))
+        pinned = gate.pin("sm_sim_order")
+        original_enter = httpx.AsyncClient.__aenter__
+        async def expire_inside_enter(instance):
+            result = await original_enter(instance)
+            now[0] += 1
+            return result
+        with patch.object(httpx.AsyncClient, "__aenter__", expire_inside_enter):
+            with self.assertRaises(AdminDenied):
+                self.orders(self.issue())._call(BASE, admit=pinned)
+        self.assertFalse(self.calls)
+        self.assertNotIn("admit", [x["action"] for x in store.audit(owner)])
+
+    def test_revocation_is_pending_until_transport_exits(self):
+        from contextlib import asynccontextmanager
+        from simmer_master.mcp.admin import AdminStore, OperationalGate, Principal
+        store = AdminStore(self.root / "drain.sqlite")
+        owner, client = Principal("owner", "owner"), Principal("client", "operator")
+        gate = OperationalGate(store, client, account=AGENT, agent=AGENT, strategy=STRATEGY)
+        grant = store.confirm(owner, store.propose(owner, "issue",
+            scope=dict(gate.scope, tool="sm_sim_order"), expires=self.now + 90))
+        proposal = store.propose(owner, "revoke", grant_id=grant)
+        pinned = gate.pin("sm_sim_order")
+        stream = httpx.AsyncClient.stream
+        @asynccontextmanager
+        async def revoke_between_admission_and_stream(instance, *args, **kwargs):
+            self.assertFalse(self.calls)
+            self.assertEqual(store.confirm(owner, proposal)["state"], "PENDING")
+            self.assertFalse(gate.allows("sm_sim_order"))
+            async with stream(instance, *args, **kwargs) as result:
+                yield result
+        with patch.object(httpx.AsyncClient, "stream", revoke_between_admission_and_stream):
+            self.orders(self.issue())._call(BASE, admit=pinned)
+        self.assertEqual(store.confirm(owner, proposal), grant)
+        self.assertEqual(len(self.calls), 1)
+        self.assertFalse(gate.allows("sm_sim_order"))
+
     def test_operational_mcp_denies_after_revocation_on_open_clients(self):
         import json
         import anyio
@@ -166,7 +210,7 @@ class StrategyAuthorizationTests(unittest.TestCase):
         executor = self.orders(self.issue())
 
         def server(client):
-            gate = OperationalGate(store, client, account="account", agent=AGENT, strategy=STRATEGY)
+            gate = OperationalGate(store, client, account=AGENT, agent=AGENT, strategy=STRATEGY)
             evidence = EvidenceStore(self.root / "evidence", "a" * 40)
             return gate, build_server(
                 SimmerRestReads(transport=lambda *_: self.fail("unexpected read")),
@@ -193,6 +237,14 @@ class StrategyAuthorizationTests(unittest.TestCase):
                         self.assertTrue(reply.isError)
                         denial = reply.structuredContent or json.loads(reply.content[0].text)
                         self.assertEqual(denial["error"]["code"], "SCOPE_DENIED")
+                    op = next(x["operation"] for x in store.audit(owner) if x["action"] == "admit")
+                    status_tool = "sm_operation_status"
+                    recovery = dict(gate_a.scope, mode="READ_ONLY", tool=status_tool)
+                    self.assertTrue((await a.call_tool(status_tool, {"operation_id": op})).isError)
+                    store.confirm(owner, store.propose(owner, "issue", scope=recovery, expires=self.now + 90))
+                    self.assertEqual([x.name for x in (await a.list_tools()).tools], [status_tool])
+                    self.assertFalse((await a.call_tool(status_tool, {"operation_id": op})).isError)
+                    self.assertTrue((await b.call_tool(status_tool, {"operation_id": op})).isError)
             self.assertEqual(len(self.calls), 1)
             self.assertEqual([x["action"] for x in store.audit(owner)].count("admit"), 1)
         anyio.run(run)

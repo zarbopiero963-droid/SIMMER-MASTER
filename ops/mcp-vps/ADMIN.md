@@ -84,21 +84,22 @@ riceve diniego. Il profilo non costruisce un trasporto provider.
 Il launcher STDIO ammette l'opzione congiunta
 `--sim-operational-admin-db`, `--sim-operational-admin-client` e
 `--sim-operational-admin-account` solo sulla corsia SIM già autorizzata.
-Il gestore locale decide il binding account/client. Agente e strategia vengono
+Il gestore locale decide il client. Il namespace account locale coincide con
+il pin dell’agente (non attesta un ID account del provider). Agente e strategia vengono
 dal permesso o grant già verificato della corsia, non dagli argomenti MCP.
 La modalità è SIM, la venue è sim e il trasporto è quello Simmer già fissato.
 In questo profilo sono governati `sm_sim_order` e
 `sm_sim_close_position` quando presenti nel registry. Nessun altro tool
 viene ammesso automaticamente; la diagnostica e il pannello restano
-profili separati. Il launcher storico privo di binding non è certificato
-come governato dal nuovo registro.
+profili separati. Un launcher di strategie provider SIM privo del binding completo è rifiutato.
+Il percorso manuale con il proprio intento e autorizzazione rimane indipendente.
 
 | Caso richiesto | Gate locale #125 e criterio di estensione |
 |---|---|
 | Strategia attiva | Registro strategia e grant amministrativo valgono entrambi a ogni nuova ammissione; per altri worker, prova di stop dei nuovi effetti nel rispettivo gate strategia. |
 | Operazione asincrona | Verifica dopo l'ultimo await esplicito di preparazione, prima dell'ammissione del trasporto. |
 | Retry/cooldown | Il trasporto corrente non ritenta; ogni futuro tentativo deve rivalutare il grant nel gate del worker. |
-| Prima dell'invio | Il pin del grant è riletto nella transazione di ammissione, serializzata con la revoca; il lock non resta aperto durante la rete. |
+| Prima dell'invio | Il pin del grant è riletto nella transazione di ammissione, serializzata con la revoca; Il lock privato del grant resta aperto durante il tentativo HTTP limitato; nessuna transazione SQLite resta aperta durante la rete. |
 | Più client | Sessioni contemporanee con identità launcher distinte non condividono il grant. Il test client remoti resta nell'unità 16 / gate per client. |
 | Riavvio | Revoca e audit SQLite persistono; non si rigenera un grant al restart. |
 | Scadenza | Scadenza controllata sia al pin sia al momento dell'ammissione. |
@@ -106,10 +107,19 @@ come governato dal nuovo registro.
 | Isolamento | Account, agente, strategia, venue, modo, strumento e client esatti; provider Simmer fisso, nessun fallback. Altri adattatori richiedono binding e prova nel loro gate. |
 | Audit | Revoche e ammissioni registrate nel ledger amministrativo; stato di invio conservato separatamente dal Journal. |
 
-L'ammissione, non la risposta del provider, è il punto che ordina l'operazione
-rispetto alla revoca. Non si può ritirare retroattivamente un tentativo ammesso
-o già inviato: il Journal conserva l'esito incerto e la riconciliazione è in
-sola lettura, senza reinvio o liquidazione automatica. Il kill switch
+Se la revoca è confermata durante un tentativo ammesso, il pannello
+restituisce `PENDING`, registrato in modo persistente: da quel momento ogni
+nuova ammissione con il grant è negata. Il proprietario può ripetere la
+conferma dello stesso ID dopo il tentativo limitato o il riavvio; la revoca
+risulta completata soltanto quando il lock del grant è libero. Il lock è
+locale alla VPS Linux e rilasciato dal sistema operativo alla fine del
+processo. Nessuna transazione SQLite resta aperta durante la rete.
+
+L'audit associa l'ammissione al riferimento locale opaco del Journal,
+senza implicare atomicità tra i database o conferma di invio. Uno scope
+`READ_ONLY` separato consente `sm_operation_status` per i riferimenti
+correlati dello stesso client, agente e strategia. La riconciliazione resta
+in sola lettura, senza reinvio o liquidazione automatica. Il kill switch
 rimane indipendente; le operazioni manuali già autorizzate mantengono il proprio
-grant e il proprio percorso. La prova impiega fixture offline; non certifica
-grant su strategie H24 future, OAuth remoto, provider aggiuntivi o LIVE.
+percorso. Le prove impiegano fixture offline; non certificano grant su
+strategie H24 future, OAuth remoto, provider aggiuntivi o LIVE.
