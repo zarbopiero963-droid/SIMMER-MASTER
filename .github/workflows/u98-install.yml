@@ -74,4 +74,6 @@ jobs:
           truncate -s 6G "$stage/disk.raw"
           sudo mkfs.ext4 -q -F -d "$guest" "$stage/disk.raw"
           timeout 12m qemu-system-x86_64 -machine accel=tcg -m 2048 -smp 2             -kernel "$kernel" -initrd "$initrd"             -append 'root=/dev/vda rw console=ttyS0 net.ifnames=0'             -drive "file=$stage/disk.raw,format=raw,if=virtio"             -nic user,model=virtio-net-pci -display none -serial stdio             -monitor none -no-reboot | tee "$stage/console"
-          grep -q '^DEBIAN_VM_PROOF_PASS' "$stage/console"
+          # journald may prepend a monotonic timestamp and the emitting Bash PID.
+          tr -d '\r' < "$stage/console" | grep -E '^(\[[[:blank:]]*[0-9]+\.[0-9]+\][[:blank:]]+bash\[[0-9]+\]:[[:blank:]]+)?DEBIAN_VM_PROOF_PASS
+ > /dev/null
