@@ -493,7 +493,7 @@ def local_status(journal, operation_id):
 def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders=None, sim_fixture=False,
                  portfolio=None, sim_close=None, score_preview=None, fixture_orders=None, risk=None, events=None, agents=None, replay=None,
                  gateway_transport="stdio", automation=None, score_catalog=None, tool_scope=None,
-                 sim_accounting_enabled=False, sdk_status_enabled=False, sim_catalog_page_enabled=False, sim_catalog_scan_enabled=False, sim_catalog_recovery_key=None, sim_market_observation_enabled=False, sim_market_history_archive=None, sim_venue_book_enabled=False, sim_market_book_archive=None):
+                 sim_accounting_enabled=False, sdk_status_enabled=False, sim_catalog_page_enabled=False, sim_catalog_scan_enabled=False, sim_catalog_recovery_key=None, sim_market_observation_enabled=False, sim_market_history_archive=None, sim_venue_book_enabled=False, sim_market_book_archive=None, local_admin_gate=None):
     authentic = isinstance(reads, SimmerRestReads) and not reads.fixture_mode
     if authentic and evidence is None:
         raise ValueError("Authentic reads require a locally resolvable evidence store")
@@ -719,12 +719,19 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
     registry = Registry(raw, dispatch, effects=effects, scopes=scopes,
                         transport=gateway_transport, authorized_scope=tool_scope)
     dispatch = registry.dispatch
+    if local_admin_gate is not None:
+        from .mcp.admin import LegacyDiagnosticsGate
+        if (type(local_admin_gate) is not LegacyDiagnosticsGate or gateway_transport != "stdio"
+                or authentic or sdk_adapter_status.TOOL_NAME not in dispatch):
+            raise ValueError("Administrative binding is reserved for offline STDIO diagnostics")
     server = Server("simmer-master", version="0.2.0")
-    register_resources(server, registry, transport=gateway_transport)
+    if local_admin_gate is None:
+        register_resources(server, registry, transport=gateway_transport)
 
     @server.list_tools()
     async def list_tools():
-        return registry.tools()
+        return [tool for tool in registry.tools()
+                if local_admin_gate is None or local_admin_gate.allows(tool.name)]
 
     @server.call_tool(validate_input=False)
     async def call(name, arguments):
@@ -738,6 +745,8 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
 
         if deny_tool(name) or name not in dispatch:
             result = error("POLICY_DENIED")
+        elif local_admin_gate is not None and not local_admin_gate.allows(name):
+            result = error("SCOPE_DENIED")
         elif not registry.accepts(name, "inputSchema", arguments):
             result = error("VALIDATION_ERROR")
         elif name == sdk_adapter_status.TOOL_NAME:
