@@ -54,3 +54,5 @@ Il gate HARD-FINAL registra esiti per profilo senza trasformare un blocco estern
 I perimetri REST/WS/Demo non si sovrappongono: vedi [attribuzione primaria e casi #103/#113](E_PROVIDER_SCOPE_AND_ACCEPTANCE.md). Il CSV DAG e questa specifica prevalgono sulla bozza storica E_MASTER_PR_EXECUTION_PLAN.csv ai fini della nuova proposta. Corretto E-02 in attesa di revisione; restano gli archi per ruolo/client e il conto definitivo.
 
 [Variazioni motivate rispetto al candidato 39 + 5](E_ASSIGNMENT_DELTA.md).
+
+[Archi di accettazione Toronto per ruolo, Safe e client](E_SX_TORONTO_SUBGATE_DEPENDENCIES.csv): le prove manuali lato server non dipendono da RFQ o dalle strategie H24; nessun PASS transita da una superficie client all’altra.

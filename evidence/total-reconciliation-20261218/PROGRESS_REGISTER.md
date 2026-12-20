@@ -170,3 +170,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - E-BOUND1: [perimetri Polymarket/Kalshi](E_PROVIDER_SCOPE_AND_ACCEPTANCE.md) senza duplicazioni REST/WS/Demo e casi di accettazione VPS pulita #113 e H24 senza chat #103. DAG corretto, 45 righe invariate; E-01 da rivedere, E-03 parziale (mancano archi RFQ/client), E-02 aperto. Nessuna prova operativa.
 
 - E-ASSIGN1: [delta motivato](E_ASSIGNMENT_DELTA.md) e assegnazioni E-02 corrette. Candidato 41 (29+12), 7 condizionali e COMM-89 non stimabile; DAG verificato per ID e ordine dei prerequisiti; numerazione dei 13 traguardi aggiornata. Non definitivo: RFQ/client e completezza del crosswalk restano in verifica.
+
+- TOR-GATES1: [12 sottogate Toronto](E_SX_TORONTO_SUBGATE_DEPENDENCIES.csv) per singole, RFQ per ruolo, Safe per fase, strategie e client. Gli archi sono criteri di prova, non nuove unità. E-03/F-03 da rirevisionare; tutti NOT_RUN. Restano controllo trasversale V3/#88 e consolidamento del conteggio.
