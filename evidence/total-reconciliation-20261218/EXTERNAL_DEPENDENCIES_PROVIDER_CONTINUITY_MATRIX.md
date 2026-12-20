@@ -73,3 +73,7 @@ Vedi [report di riconciliazione](SIMMER_CONTINUITY_WINDOW_B_DELTA.md). Versione 
 | DEP-SX-9 | SX partner e privacy | SX-ACCOUNT-EXTRAS | Accesso partner condizionale e mutazione privacy separati dal percorso personale Toronto; nessuna creazione account. |
 
 Fonti: [ambienti e autenticazione](SX_BET_TORONTO_AUTH_REALTIME.md), [Safe e custodia](SX_BET_SAFE_CUSTODY_RECOVERY.md), [canali](SX_BET_REALTIME_CHANNEL_REFERENCE_REVIEW.md), [RFQ](SX_BET_RFQ_FEE_RECONCILIATION.md). Nessuna disponibilità operativa attestata: i fatti documentali non aggiornano finestre #111 né promuovono certificazioni.
+
+### Finestra C del 20/12 (riferita)
+
+[Confronto documentale](SIMMER_CONTINUITY_WINDOW_C_DELTA.md): avviso invariato; campioni più ridotti per Polymarket via Simmer non provano trattamento degli ordini né effetti su Polymarket diretto, Kalshi diretto o tokenizzato. Nessun aggiornamento attribuito automaticamente a PolyNode.

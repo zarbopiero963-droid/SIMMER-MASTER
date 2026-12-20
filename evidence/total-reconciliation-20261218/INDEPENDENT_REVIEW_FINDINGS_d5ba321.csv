@@ -1,0 +1,7 @@
+sessione,verdetto_sha_d5ba321,oggetto,disposizione
+A,APPROVABILE,55 clausole originali e 29 delta/gate,richiede nuovo SHA
+B,APPROVABILE,88 ancore e primari API,richiede nuovo SHA
+C,APPROVABILE,131 superfici e replay/dispatch,richiede nuovo SHA
+D,NON_APPROVABILE,Window C ancora PENDING in D,integrata da rapporto originale senza riesecuzione
+E,APPROVABILE,M11/M12 e conteggio 41+7,richiede nuovo SHA
+F,APPROVABILE,Toronto 55 righe e livelli separati,richiede nuovo SHA
