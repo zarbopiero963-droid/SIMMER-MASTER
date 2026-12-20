@@ -1,6 +1,6 @@
 finding_id,gravita,problema,evidenza_prima,risoluzione_o_azione,stato
 "A-01","BLOCCANTE","Schede #88 confuse con V3","E_REQUIREMENT_PRIMARY_ASSIGNMENT.csv:150-175","ID disambiguati; serve matrice dei singoli requisiti e verifica bidirezionale","APERTO_PARZIALE"
-"A-02","BLOCCANTE","Decisioni post-snapshot fuori ledger"," #115#7855847520; #115#7855909552; #114#7856429235","Delta e link a requisito, con decisioni vigenti/superate","APERTO"
+"A-02","BLOCCANTE","Decisioni post-snapshot fuori ledger"," #115#7855847520; #115#7855909552; #114#7856429235","Delta e link a requisito, con decisioni vigenti/superate","CORRETTO_DA_RIVEDERE"
 "A-03","DOCUMENTALE","Riepilogo principale punta al vecchio 25","DOC_FUNCTIONAL.md:14","Distinto candidato 39 + 5 dal conteggio storico","CORRETTO_DA_RIVEDERE"
 "B-01","BLOCCANTE","Involucro array dei payload SX non coerente","SX_BET_REALTIME_PAYLOAD_CROSSWALK.md:12-13","Array negli esempi, forma elemento distinta; NOT_RUN","CORRETTO_DA_RIVEDERE"
 "C-01","BLOCCANTE","Cashout registra nome senza adattatore","mcp_stdio.py:640-649,782-806,1241-1266 su main","Separare lista, deny, abilità protetta e prove","CORRETTO_DA_RIVEDERE"

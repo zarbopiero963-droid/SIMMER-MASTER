@@ -160,3 +160,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - CW4: +15 requisiti/varianti rilevati dal lato V3. Controllo strutturale: 63 ID distinti, copertura nominale 26+26 fonti, senza dichiarare equivalenza per cardinalità. Persistono gateway/continuità, delta decisioni, righe per tutti i gruppi, piano ricalcolato e sei review.
 
 - REVIEW-C2: 15 righe allineate tra C e MCP_FUNCTIONAL_TRACE. Confermati su main pin C-01/02/03: cashout registrato con portfolio ma trasporto solo se adattatore SELL; selected-score separato dal dutching fixture; opt-in EVENTS/REPLAY/PUBLIC_SKILLS distinti da directory. 31 CALLABLE + 1 condizionale sui 98 Python, nessuna prova promossa. Correzione in attesa di nuova revisione.
+
+- DEC-1: [delta commenti/decisioni](GITHUB_DECISION_DELTA_AFTER_SNAPSHOT.csv) per #88/#97/#104/#111/#113/#114/#115 dal 18/12 18:00 UTC, 189 voci annotate di cui 19 ricondotte individualmente a decisioni, prove riferite e rinvii. Separati i checkpoint non decisionali; non sommare al ledger storico senza deduplicare. A-02 corretto nel perimetro del finding, da rivedere sul finale; F-01 e gate Toronto restano aperti.
