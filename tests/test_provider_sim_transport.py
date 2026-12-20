@@ -390,6 +390,7 @@ class TestProviderSimTransport(unittest.TestCase):
         request = order()
         journal, attest = Mock(), Mock(return_value="f" * 64)
         journal.prepare.return_value = "op-a"
+        journal.sim_intent_checkpoint.return_value = (0, "PREPARED")
         journal.claim_sim_attempt.return_value = True
         app = SimOrders(journal=journal, pin="agent-a", api_key="fixture-bearer",
                         identity=lambda: {"agent_id": "agent-a", "real_trading_enabled": True},
@@ -456,6 +457,8 @@ class TestProviderSimTransport(unittest.TestCase):
             with self.subTest(changes=changes):
                 journal = Mock()
                 journal.prepare.return_value = "op-a"
+                # First attempt is prepared; a replay observes a recorded claim.
+                journal.sim_intent_checkpoint.side_effect = [(0, "PREPARED"), (1, "AMBIGUOUS")]
                 journal.claim_sim_attempt.side_effect = [True, False]
                 app = SimOrders(journal=journal, pin="agent-a", api_key="fixture-bearer",
                                 identity=lambda: {"agent_id": "agent-a"}, permit=req,
@@ -477,6 +480,7 @@ class TestProviderSimTransport(unittest.TestCase):
                     with self.assertRaises(AmbiguousOrder):
                         app.call(**args)
                 handler.assert_called_once()
+                journal.claim_sim_attempt.assert_called_once()
                 journal.reconcile.assert_not_called()
 
     def test_only_observed_provider_status_survives_ambiguous_commit(self):
@@ -484,6 +488,7 @@ class TestProviderSimTransport(unittest.TestCase):
         req = order()
         journal = Mock()
         journal.prepare.return_value = "op-a"
+        journal.sim_intent_checkpoint.side_effect = [(0, "PREPARED"), (1, "AMBIGUOUS")]
         journal.claim_sim_attempt.side_effect = [True, False]
         app = SimOrders(journal=journal, pin="agent-a", api_key="fixture-bearer",
                         identity=lambda: {"agent_id": "agent-a"}, permit=req, post=ProviderSimPost())
@@ -504,3 +509,4 @@ class TestProviderSimTransport(unittest.TestCase):
         self.assertNotIn("raw body", str(response.exception))
         self.assertIsNone(replay.exception.status)
         handler.assert_called_once()
+        journal.claim_sim_attempt.assert_called_once()

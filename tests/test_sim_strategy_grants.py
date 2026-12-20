@@ -153,6 +153,7 @@ class StrategyAuthorizationTests(unittest.TestCase):
         self.assertFalse(gate.allows("sm_sim_close_position"))
 
     def test_operational_mcp_denies_after_revocation_on_open_clients(self):
+        import json
         import anyio
         from mcp.shared.memory import create_connected_server_and_client_session
         from simmer_master.mcp.admin import AdminStore, OperationalGate, Principal
@@ -186,6 +187,12 @@ class StrategyAuthorizationTests(unittest.TestCase):
                     store.confirm(owner, store.propose(owner, "revoke", grant_id=grant))
                     self.assertEqual((await a.list_tools()).tools, [])
                     self.assertTrue((await a.call_tool(name, BASE)).isError)
+                    fresh_intent = BASE | {"idempotency_key": "fixture-strategy-revoked-fresh-01"}
+                    for session in (a, b):
+                        reply = await session.call_tool(name, fresh_intent)
+                        self.assertTrue(reply.isError)
+                        denial = reply.structuredContent or json.loads(reply.content[0].text)
+                        self.assertEqual(denial["error"]["code"], "SCOPE_DENIED")
             self.assertEqual(len(self.calls), 1)
             self.assertEqual([x["action"] for x in store.audit(owner)].count("admit"), 1)
         anyio.run(run)
