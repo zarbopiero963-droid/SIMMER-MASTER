@@ -28,3 +28,7 @@ Altre 17 righe da #88 PR-15–26; 48 righe per tutti i 26 ID canonici #88 ora to
 ### Verifica dalle fonti
 
 [V3-01–06](V3_01_06_INVENTORY_REVERSE_TRACE.md), [V3-07–16](V3_07_16_INVENTORY_REVERSE_TRACE.md), [V3-17–26](V3_17_26_INVENTORY_REVERSE_TRACE.md); [#88 PR-01–13](MC88_01_13_REVERSE_TRACE.md) e [#88 PR-14–26](MC88_14_26_REVERSE_TRACE.md). Il registro corrente ha 71 righe per requisiti/varianti e non è il denominatore funzionale. In attesa di controllo delta e revisione indipendente.
+
+### Criteri fuori inventario V3
+
+[Registro dei criteri originali e loro assegnazione](V3_ACCEPTANCE_AND_OUTSIDE_INVENTORY_TRACE.csv): 26 soglie numeriche, 26 delta normativi V3.1 e 3 gate aggiuntivi (V3-02, V3-15, V3-18). Queste 55 righe non si sommano alle 71 varianti o alle 367 voci inventario. Ciascuna punta alla clausola su main e a PR responsabile; le istruzioni FAST/HARD/negative/recovery, esempi schema-only, quote storiche e protocollo comune restano identificati nella tracciatura inversa delle singole schede. Nessun criterio storico costituisce un'autorizzazione attuale o un PASS.
