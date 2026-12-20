@@ -41,7 +41,7 @@ jobs:
           stage=$(mktemp -d)
           trap 'sudo rm -rf -- "$stage"' EXIT
           guest="$stage/root"
-          sudo debootstrap --arch=amd64 --variant=minbase             --keyring=/usr/share/keyrings/debian-archive-keyring.gpg             --include=ca-certificates,curl,initramfs-tools,linux-image-amd64,nginx,openssl,python3,python3-venv,sudo,systemd-sysv             bookworm "$guest" https://deb.debian.org/debian
+          sudo debootstrap --arch=amd64 --variant=minbase             --keyring=/usr/share/keyrings/debian-archive-keyring.gpg             --include=ca-certificates,curl,initramfs-tools,linux-image-amd64,nginx,openssl,procps,python3,python3-venv,sudo,systemd-sysv             bookworm "$guest" https://deb.debian.org/debian
           # Include only Git-tracked source bytes, not .git, runner files or credentials.
           git archive --format=tar HEAD | sudo tar -x -C "$guest/opt" --transform='s,^,checkout/,'
           sudo mkdir -p "$guest/etc/systemd/network"
