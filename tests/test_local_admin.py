@@ -74,7 +74,7 @@ class LocalAdminTests(unittest.TestCase):
             proposal = self.store.propose(self.owner, "revoke", grant_id="old-b")
             self.assertEqual(self.store.confirm(self.owner, proposal)["state"], "PENDING")
         sibling = self.store.confirmation_preview(self.owner, preview)
-        self.assertEqual(sibling["state"], "PENDING")
+        self.assertEqual((sibling["state"], sibling["row_state"]), ("PENDING", "EXPIRED"))
         self.assertEqual([x["state"] for x in sibling["affected_grants"]], ["PENDING", "PENDING"])
         self.assertEqual(self.store.confirm(self.owner, proposal), "old-b")
         final = self.store.confirmation_preview(self.owner, preview)

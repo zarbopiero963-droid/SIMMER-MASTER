@@ -166,7 +166,10 @@ class AdminStore:
                             return "EXPIRED"
                         return "AMBIGUOUS" if ambiguous else "ACTIVE"
 
-                    details.update(scope=scope, expires=expires,
+                    row_pending = any(waiting for peer_id, _, waiting in peers if peer_id == payload)
+                    row_state = ("REVOKED" if revoked is not None else "PENDING" if row_pending
+                                 else "EXPIRED" if expires <= now else "ACTIVE")
+                    details.update(scope=scope, expires=expires, row_state=row_state,
                                    state="REVOKED" if revoked is not None else status(expires))
                     if revoked is None:
                         details["affected_grants"] = [
