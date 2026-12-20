@@ -37,3 +37,7 @@ Se il totale terminale supera le quote contabilizzate, conservare l'evidenza
 in sospeso, applicare soltanto i fill espliciti e riconciliare di nuovo la
 stessa dichiarazione terminale. La mera assenza di fill non prova uno zero.
 Dopo la chiusura, una nuova esecuzione non già deduplicata è contestata.
+Una contestazione mette in quarantena il riferimento nello stesso provider,
+ambiente e account, anche quando il primo riscontro non aveva ancora un
+proprietario registrato: un intento già pendente non può acquisirlo. Gli
+altri riferimenti possono essere riconciliati, senza riattivare l'account.

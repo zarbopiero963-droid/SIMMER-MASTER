@@ -109,3 +109,26 @@ class AttributionTests(unittest.TestCase):
         self.assertFalse(self.ledger.can_reactivate(self.account))
         self.assertEqual(self.ledger.settle(self.account,"a",evidence,complete=True,fresh_since=8),"TERMINAL_PARTIAL")
         self.assertTrue(self.ledger.can_reactivate(self.account))
+
+    def test_ownerless_disputed_references_quarantined_for_both_receipt_paths(self):
+        for name in ("bad_fill","bad_terminal","fill_reuse","terminal_reuse","valid"):
+            self.put(name)
+        self.assertEqual(self.fill("bad_fill","quarantined","f",4),"CONTESTED")
+        terminal = TerminalReceipt(self.account,"bad_terminal","quarantined-t","FILLED",1,10)
+        self.assertEqual(self.ledger.settle(self.account,"bad_terminal",terminal,complete=True,fresh_since=8),"CONTESTED")
+        self.assertEqual(self.fill("fill_reuse","quarantined-t","g",3),"CONTESTED")
+        zero = TerminalReceipt(self.account,"terminal_reuse","quarantined","CANCELED",0,10)
+        self.assertEqual(self.ledger.settle(self.account,"terminal_reuse",zero,complete=True,fresh_since=8),"CONTESTED")
+        self.assertEqual(self.ledger.shares(self.account,"strat","pos"),0)
+        self.assertEqual(self.fill("valid","unrelated","h",3),"CONFIRMED")
+        self.assertEqual(self.ledger.shares(self.account,"strat","pos"),3)
+        self.assertFalse(self.ledger.can_reactivate(self.account))
+        isolated = (
+            Account(self.account.profile,"b","p","USD"),
+            Account(Profile("provider",Environment.DEMO),"a","p","USD"),
+        )
+        for account in isolated:
+            self.ledger.open(account,scale=2,units=100)
+            self.put("a",account=account)
+            self.assertEqual(self.fill("a","quarantined","f",3,account=account),"CONFIRMED")
+            self.assertTrue(self.ledger.can_reactivate(account))

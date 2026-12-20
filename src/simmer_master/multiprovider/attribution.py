@@ -76,6 +76,7 @@ class AttributionLedger(Ledger):
                 "CREATE TABLE IF NOT EXISTS mp_terminal_pending_v1 (scope TEXT NOT NULL, id TEXT NOT NULL, status TEXT NOT NULL, units INTEGER NOT NULL, PRIMARY KEY(scope,id), FOREIGN KEY(scope,id) REFERENCES mp_intent_v1(scope,id))",
                 "CREATE TABLE IF NOT EXISTS mp_terminal_v1 (scope TEXT NOT NULL, id TEXT NOT NULL, status TEXT NOT NULL, units INTEGER NOT NULL, observed INTEGER NOT NULL, PRIMARY KEY(scope,id), FOREIGN KEY(scope,id) REFERENCES mp_intent_v1(scope,id))",
                 "CREATE TABLE IF NOT EXISTS mp_contest_v1 (event INTEGER PRIMARY KEY, namespace TEXT NOT NULL, reference TEXT NOT NULL, scope TEXT NOT NULL, id TEXT NOT NULL, owner_scope TEXT NOT NULL, owner_id TEXT NOT NULL, reason TEXT NOT NULL, observed INTEGER NOT NULL)",
+                "CREATE INDEX IF NOT EXISTS mp_contest_ref_v1 ON mp_contest_v1(namespace,reference)",
             ):
                 db.execute(statement)
 
@@ -149,6 +150,14 @@ class AttributionLedger(Ledger):
             payload, minimum, state, filled = row
             if complete is not True or receipt.observed < max(minimum,fresh_since):
                 return state
+            dispute = db.execute(
+                "SELECT scope,id FROM mp_contest_v1 WHERE namespace=? AND reference=? ORDER BY event LIMIT 1",
+                (ns,receipt.reference),
+            ).fetchone()
+            if dispute:
+                if state == "CONTESTED":
+                    return state
+                return self._contest(db,ns,receipt,current,dispute,"REFERENCE_QUARANTINED")
             owner = db.execute("SELECT scope,id FROM mp_reference_v1 WHERE namespace=? AND reference=?",(ns,receipt.reference)).fetchone()
             if owner and owner != current:
                 return self._contest(db,ns,receipt,current,owner,"REFERENCE_COLLISION")
@@ -199,6 +208,14 @@ class AttributionLedger(Ledger):
             payload, minimum, state, filled = row
             if complete is not True or receipt.observed < max(minimum,fresh_since):
                 return state
+            dispute = db.execute(
+                "SELECT scope,id FROM mp_contest_v1 WHERE namespace=? AND reference=? ORDER BY event LIMIT 1",
+                (ns,receipt.reference),
+            ).fetchone()
+            if dispute:
+                if state == "CONTESTED":
+                    return state
+                return self._contest(db,ns,receipt,current,dispute,"REFERENCE_QUARANTINED")
             owner = db.execute("SELECT scope,id FROM mp_reference_v1 WHERE namespace=? AND reference=?",(ns,receipt.reference)).fetchone()
             if owner and owner != current:
                 return self._contest(db,ns,receipt,current,owner,"REFERENCE_COLLISION")
