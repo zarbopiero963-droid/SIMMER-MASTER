@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Disposable GitHub-hosted runner only. Uses synthetic credentials and loopback.
-set -euo pipefail
+set -Eeuo pipefail
+trap 'printf "U-98 proof failed at script line %s\n" "$LINENO" >&2' ERR
 test "${GITHUB_ACTIONS:-}" = true
 test "${RUNNER_ENVIRONMENT:-}" = github-hosted
 test "$(ps -p 1 -o comm=)" = systemd
@@ -31,7 +32,7 @@ bundle=$(/opt/simmer-mcp/release/venv/bin/python -c 'import certifi; print(certi
 sudo tee -a "$bundle" < "$stage/cert" >/dev/null
 umask 077
 cat > "$stage/oauth.json" <<'JSON'
-{"resource":"https://127.0.0.1:9443/mcp","issuer":"https://127.0.0.1:9444","introspection_url":"https://127.0.0.1:9444/introspect","client_id":"test-client","subject":"test-subject"}
+{"resource":"https://127.0.0.1/mcp","issuer":"https://127.0.0.1:9444","introspection_url":"https://127.0.0.1:9444/introspect","client_id":"test-client","subject":"test-subject"}
 JSON
 printf '%s\n' fixture-private-introspection > "$stage/secret"
 sudo install -m 600 "$stage/oauth.json" /etc/simmer-mcp/oauth.json
@@ -50,7 +51,7 @@ class Handler(BaseHTTPRequestHandler):
         params = parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode())
         auth = "Basic " + base64.b64encode(b"test-client:fixture-private-introspection").decode()
         good = self.path == "/introspect" and self.headers.get("Authorization") == auth and params.get("token") == ["fixture-private-valid-token"]
-        body = json.dumps(dict(active=good, iss="https://127.0.0.1:9444", sub="test-subject", aud="https://127.0.0.1:9443/mcp", exp=int(time.time())+60, scope="simmer:read")).encode()
+        body = json.dumps(dict(active=good, iss="https://127.0.0.1:9444", sub="test-subject", aud="https://127.0.0.1/mcp", exp=int(time.time())+60, scope="simmer:read")).encode()
         self.send_response(200)
         self.send_header("Content-Type","application/json")
         self.end_headers()
@@ -63,13 +64,13 @@ server.serve_forever()
 PY
 fixture_pid=$!
 sudo systemctl start simmer-mcp.service
-sed 's/listen 443 ssl;/listen 127.0.0.1:9443 ssl;/; s/mcp.example.test/127.0.0.1/g' ops/mcp-vps/nginx-mcp.conf.example | sudo tee /etc/nginx/conf.d/simmer-mcp-fixture.conf >/dev/null
+sed 's/listen 443 ssl;/listen 127.0.0.1:443 ssl;/; s/mcp.example.test/127.0.0.1/g' ops/mcp-vps/nginx-mcp.conf.example | sudo tee /etc/nginx/conf.d/simmer-mcp-fixture.conf >/dev/null
 sudo nginx -t
 sudo systemctl restart nginx
 for phase in before-restart after-restart; do
   python - "$stage/cert" <<'PY'
 import json,ssl,sys,time,urllib.request,urllib.error
-base="https://127.0.0.1:9443"
+base="https://127.0.0.1"
 ctx=ssl.create_default_context(cafile=sys.argv[1])
 def request(path,token=None):
     data=None; headers={}
@@ -96,7 +97,7 @@ status,body=request("/mcp","fixture-private-valid-token")
 assert status==200, status
 assert [x["name"] for x in json.loads(body)["result"]["tools"]]==["sm_get_health"]
 try:
-    urllib.request.urlopen("http://127.0.0.1:9443/mcp",timeout=2)
+    urllib.request.urlopen("http://127.0.0.1:443/mcp",timeout=2)
 except (urllib.error.HTTPError, OSError) as exc:
     if isinstance(exc,urllib.error.HTTPError):
         assert exc.code==400
