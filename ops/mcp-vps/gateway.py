@@ -18,6 +18,22 @@ class StartupError(ValueError):
     """Fixed diagnostic codes only; never render paths or config values."""
 
 
+def _private_credential(file_info, directory_info):
+    mode = stat.S_IMODE(file_info.st_mode)
+    if not stat.S_ISREG(file_info.st_mode):
+        return False
+    if not mode & 0o077:
+        return True
+    # systemd's named-user ACL adds a group-class *mask* to the mode
+    # reported by fstat. UID/GID 0 and the private root-owned directory
+    # ensure this exception is for a privileged handoff, not a shared file.
+    return (mode == 0o440 and file_info.st_uid == file_info.st_gid == 0
+            and directory_info is not None
+            and stat.S_ISDIR(directory_info.st_mode)
+            and directory_info.st_uid == directory_info.st_gid == 0
+            and not directory_info.st_mode & 0o027)
+
+
 def build(config_path, credentials_dir):
     require_sim_process(os.environ)
     config = json.loads(config_path.read_text(encoding="utf-8"))
@@ -26,8 +42,9 @@ def build(config_path, credentials_dir):
     } or any(type(value) is not str or not value.strip() for value in config.values()):
         raise StartupError("CONFIG_SCHEMA")
     with (credentials_dir / "introspection-secret").open(encoding="utf-8") as stream:
-        mode = os.fstat(stream.fileno()).st_mode
-        if not stat.S_ISREG(mode) or mode & 0o077:
+        info = os.fstat(stream.fileno())
+        directory_info = credentials_dir.lstat() if stat.S_IMODE(info.st_mode) == 0o440 else None
+        if not _private_credential(info, directory_info):
             raise StartupError("CREDENTIAL_NOT_PRIVATE")
         secret = stream.read(4097).removesuffix("\n")
     if len(secret) > 4096 or not secret or any(not 33 <= ord(c) <= 126 for c in secret):

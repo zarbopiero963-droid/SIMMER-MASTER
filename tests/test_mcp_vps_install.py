@@ -32,6 +32,22 @@ class VpsInstall(unittest.TestCase):
         self.secret.write_text("test-only-introspection-value")
         self.secret.chmod(0o600)
 
+    def test_systemd_acl_mask_only_in_root_managed_directory(self):
+        from types import SimpleNamespace
+        def info(mode, uid=0, gid=0):
+            return SimpleNamespace(st_mode=mode, st_uid=uid, st_gid=gid)
+
+        self.assertTrue(gateway._private_credential(info(0o100440), info(0o040550)))
+        for file_info, folder in (
+            (info(0o100440, uid=1000), info(0o040550)),
+            (info(0o100440, gid=1000), info(0o040550)),
+            (info(0o100440), info(0o040550, uid=1000)),
+            (info(0o100440), info(0o040551)),
+            (info(0o100440), info(0o040570)),
+            (info(0o100444), info(0o040550)),
+        ):
+            self.assertFalse(gateway._private_credential(file_info, folder))
+
     def test_explicit_config_required_without_fallback(self):
         self.secret.chmod(0o644)
         with self.assertRaises(ValueError):
