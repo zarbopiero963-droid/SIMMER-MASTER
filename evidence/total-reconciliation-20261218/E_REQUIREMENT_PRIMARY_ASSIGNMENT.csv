@@ -189,7 +189,7 @@
 "MIGRAZIONE_113","M14","Generalizzazione delle invarianti; FU-102-JD, 102-C e C111-RESTORE mantengono le prove Simmer separate.","MP-LEDGER-ATTR","RESPONSABILE_PRIMARIO","E_MAPPING.md","I contributi secondari non si contano di nuovo."
 "MIGRAZIONE_113","M15","Ciclo strategie e segregazione degli intenti/quote sullo stesso mercato.","R101","RESPONSABILE_PRIMARIO","E_MAPPING.md","I contributi secondari non si contano di nuovo."
 "MIGRAZIONE_113","M16","B7 per registry, HRM-05 per client; transcript initialize/tools/list/tools/call per profilo.","FU-98-A","RESPONSABILE_PRIMARIO","E_MAPPING.md","I contributi secondari non si contano di nuovo."
-"MIGRAZIONE_113","M17","VPS pulita: installazione, segreti, supervisione, backup/rollback; HARD-FINAL qualifica lo scenario di #113.","U-98-INSTALL","RESPONSABILE_PRIMARIO","E_MAPPING.md","I contributi secondari non si contano di nuovo."
+"MIGRAZIONE_113","M17","VPS pulita senza dipendenza da Agent37/OpenClaw: segreti, autenticazione, avvio automatico, supervisione, aggiornamento, rollback, dashboard, alert, report, export e ripartenza senza chat. Ripartizione e prove nel dossier E-BOUND1.","U-98-INSTALL","RESPONSABILE_PRIMARIO","E_MAPPING.md","I contributi secondari non si contano di nuovo."
 "MIGRAZIONE_113","M18","Solo architettura e requisiti per venue; nessuna attivazione, trasferimento o fallback.","MP-CORE","SOLO_ARCHITETTURA","E_MAPPING.md","I contributi secondari non si contano di nuovo."
 "GAP_F01_F09","F01","parità REST/SDK/MCP","FU-98-B7-PROJECTION","DA_QUALIFICARE","E_MAPPING.md","aperta (residual-r22)"
 "GAP_F01_F09","F02","transizione fra host e riconciliazione degli intenti sospesi","U-98-HOST-RECOVERY","DA_QUALIFICARE","E_MAPPING.md","aperta (residual-r23)"

@@ -69,11 +69,11 @@ Le 26 schede della [#2](https://github.com/zarbopiero963-droid/SIMMER-MASTER/iss
 | M10 | MP-LEDGER | A/D/E | Contabilità per provider/account/strategia, backup e migrazioni ripetibili. |
 | M11 | C111-OWNSIM | A/C/D/E | PAPER locale: saldi configurabili, portafogli multipli, BUY/SELL MARKET/LIMIT, ordini aperti, fill parziali, cancellazione e race fill/cancel; book, profondità, liquidità, latenza, slippage, fee e regolamento con ipotesi di coda/non osservabilità esplicite; zero doppio consumo. Supporto MP-LEDGER/ATTR. |
 | M12 | R101-RUNTIME | A/C/D/E | Cashout parziale/totale, batch, dutching, SL/TP e monitor locali; esiti parziali, uscite concorrenti, mercati sospesi e risolti; nessuna equivalenza con automazioni provider. C111-OWNSIM: matching, cashout e settlement PAPER; MP-LEDGER e MP-LEDGER-ATTR: persistenza, saldi e attribuzione; R101-RUNTIME: batch, dutching, monitor, SL/TP e orchestrazione concorrente; nessuna duplicazione del motore. |
-| M13 | R101 | A/C/E | Backtest e replay datati, niente dati futuri; PAPER ≠ $SIM ≠ DEMO ≠ LIVE. |
-| M14 | MP-LEDGER | A/B/D/E | Generalizzazione delle invarianti; FU-102-JD, 102-C e C111-RESTORE mantengono le prove Simmer separate. |
+| M13 | R101-BACKTEST | A/C/E | Backtest e replay datati, niente dati futuri; PAPER ≠ $SIM ≠ DEMO ≠ LIVE. |
+| M14 | MP-LEDGER-ATTR | A/B/D/E | Generalizzazione delle invarianti; FU-102-JD, 102-C e C111-RESTORE mantengono le prove Simmer separate. |
 | M15 | R101 | A/C/E | Ciclo strategie e segregazione degli intenti/quote sullo stesso mercato. |
 | M16 | FU-98-A | A/B/C/E | B7 per registry, HRM-05 per client; transcript initialize/tools/list/tools/call per profilo. |
-| M17 | U-98-INSTALL | A/C/D/E | VPS pulita: installazione, segreti, supervisione, backup/rollback; HARD-FINAL qualifica lo scenario di #113. |
+| M17 | U-98-INSTALL | A/C/D/E | VPS pulita senza dipendenza da Agent37/OpenClaw: segreti, autenticazione, avvio automatico, supervisione, aggiornamento, rollback, dashboard, alert, report, export e ripartenza senza chat. Ripartizione e prove nel dossier E-BOUND1. |
 | M18 | MP-CORE | A/C/D/E | Solo architettura e requisiti per venue; nessuna attivazione, trasferimento o fallback. |
 
 **Conteggio verificabile della proposta E:** 28 righe = 14 tecniche + 5 di certificazione + 6 esterne (1 condizionale) + 2 opzionali + 1 commerciale sospesa. Minimo **24 inclusa #112 / 23 dopo merge**, di cui 5 dipendenti da fattori esterni; +1 solo se FU-98-B2 rientra nel perimetro, a parte gli opzionali. Non è un totale definitivo: B7, HARD-FINAL e altre righe con granularità aperta possono richiedere più di una PR. Nessun merge o nuovo ordine di sviluppo implicito.

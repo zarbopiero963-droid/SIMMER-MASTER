@@ -1,6 +1,6 @@
 # E-BOUND1 — Confini dei provider e casi di accettazione
 
-Base esaminata: `main@8e0814ad2b0eba6c7163de25e9c28dea3fe97648`, mandato #113 e contratti #103/#104. Il [DAG candidato](E_EXECUTION_DAG_CANDIDATE.csv) è la proposta corrente; il [piano precedente](E_MASTER_PR_EXECUTION_PLAN.csv) resta evidenza storica, non una seconda sequenza da eseguire. È in attesa di correzioni, revisione e approvazione del proprietario. Non si aggiungono PR in questa tranche.
+Base esaminata: `main@8e0814ad2b0eba6c7163de25e9c28dea3fe97648`, mandato #113 e contratti #103/#104. Il [DAG candidato](E_EXECUTION_DAG_CANDIDATE.csv) è la proposta corrente; il [piano precedente](E_MASTER_PR_EXECUTION_PLAN.csv) resta evidenza storica, non una seconda sequenza da eseguire. L’assenso del 20/12 vale per il perimetro invariato di `0154855`; correzioni, review e CI restano prerequisiti. Non si aggiungono PR in questa tranche.
 
 ## E-01: ownership primaria, non doppia implementazione
 
@@ -41,3 +41,17 @@ Base esaminata: `main@8e0814ad2b0eba6c7163de25e9c28dea3fe97648`, mandato #113 e 
 - **C111-OWNSIM (M11 + matching M12)**: matrice BUY/SELL × MARKET/LIMIT × fill intero/parziale/nessun fill e ordini aperti; race fill/cancel in entrambe le sequenze e a pari tempo, risultato terminale unico e coerente, nessun overfill né riutilizzo dello stesso volume. Book immutabile nella fonte, consumo virtuale separato per profilo di simulazione; dichiarare modello di profondità, queue, liquidità non osservabile, latenza, slippage e commissioni. Riconciliare cashout parziale/totale e settlement: resolved/void/ambiguo separati, non usare ultimo prezzo come risultato.
 - **R101-RUNTIME (M12)**: concorrere monitor locale, STOP e target sulla stessa posizione insieme a un cashout manuale; attribuire solo le quote residue e un esito per intento, preservare idempotenza e per-leg per batch/dutching anche con rifiuti parziali. Sospensione impedisce nuovo matching su book stantio; risoluzione conduce alla riconciliazione/settlement locale, non a nuovi trade. Nei casi ambigui leggere prima di riprendere, senza reinvii ciechi. Provider native distinti; nessun ordine automatico autorizzato.
 - Prove proposte per unità futura, nessun PASS assegnato dall'audit.
+
+## M17 — Accettazione della VPS come servizio autonomo
+
+Fonte: [#113, M17](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/113). Responsabile primario `U-98-INSTALL`; prova integrata `HARD-FINAL`. Sono output del perimetro approvato, non nuove unità né autorizzazioni operative.
+
+| Capacità | Unità e prova minima |
+|---|---|
+| Linux pulito, segreti, autenticazione, avvio e supervisione | U-98-INSTALL: provisioning ripetibile, riavvio del supervisore e nessun dato sensibile nei log; nessuna dipendenza obbligatoria da Agent37 o OpenClaw. |
+| Aggiornamento, rollback, ripartenza senza chat | U-98-HOST-RECOVERY: ripristino dello stato e verifica di un solo writer, con tutti i client AI scollegati; HARD-FINAL ripete lo scenario. |
+| Dashboard | U-98-ADMIN: mostra salute dei servizi, freschezza dei feed e ripartenze con accesso per ruolo; HARD-FINAL confronta stato esposto e processi. |
+| Alert | R103 e R103-RECOVERY: alert per dati obsoleti o servizio giù e relativo recupero; test di recapito, deduplica e indipendenza dalla chat. |
+| Report ed export | U-98-ADMIN per accesso ed export amministrativo, MP-LEDGER-ATTR per la fonte attribuita: report per profilo/provider, export con totali e provenienza riconciliati al ledger, senza segreti. HARD-FINAL verifica report ed export sulla VPS ripristinata. |
+
+Criteri documentali; esiti operativi NOT_RUN.
