@@ -1,0 +1,78 @@
+name: U-98-INSTALL isolated Linux TLS
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ops/mcp-vps/**'
+      - 'tests/test_mcp_vps_install.py'
+      - '.github/workflows/u98-install.yml'
+permissions:
+  contents: read
+jobs:
+  ubuntu:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nginx openssl
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - run: python3 -m pip install .
+      - run: PYTHONPATH=tests python3 -m unittest test_mcp_vps_install -v
+      - run: bash ops/mcp-vps/prove-systemd.sh
+  debian:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Boot Debian Bookworm in a disposable virtual machine
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends debootstrap debian-archive-keyring qemu-system-x86 e2fsprogs
+          stage=$(mktemp -d)
+          trap 'sudo rm -rf -- "$stage"' EXIT
+          guest="$stage/root"
+          sudo debootstrap --arch=amd64 --variant=minbase             --keyring=/usr/share/keyrings/debian-archive-keyring.gpg             --include=ca-certificates,curl,initramfs-tools,linux-image-amd64,nginx,openssl,procps,python3,python3-venv,sudo,systemd-sysv             bookworm "$guest" https://deb.debian.org/debian
+          # Include only Git-tracked source bytes, not .git, runner files or credentials.
+          git archive --format=tar HEAD | sudo tar -x -C "$guest/opt" --transform='s,^,checkout/,'
+          sudo mkdir -p "$guest/etc/systemd/network"
+          printf '[Match]\nName=eth0\n[Network]\nDHCP=ipv4\n' |
+            sudo tee "$guest/etc/systemd/network/80-qemu.network" >/dev/null
+          sudo rm -f "$guest/etc/resolv.conf"
+          printf 'nameserver 10.0.2.3\n' | sudo tee "$guest/etc/resolv.conf" >/dev/null
+          sudo tee "$guest/etc/systemd/system/u98-fixture.service" >/dev/null <<'UNIT'
+          [Unit]
+          After=network-online.target
+          Wants=network-online.target
+
+          [Service]
+          Type=oneshot
+          WorkingDirectory=/opt/checkout
+          Environment=GITHUB_ACTIONS=true RUNNER_ENVIRONMENT=github-hosted
+          StandardOutput=journal+console
+          StandardError=journal+console
+          ExecStart=/bin/bash -ec 'grep -q "^VERSION_CODENAME=bookworm$" /etc/os-release; test "$(ps -p 1 -o comm=)" = systemd; python3 -m venv /opt/proof-venv; export PATH=/opt/proof-venv/bin:$PATH; bash ops/mcp-vps/prove-systemd.sh; echo DEBIAN_VM_PROOF_PASS'
+          ExecStopPost=/usr/bin/systemctl --no-block poweroff
+
+          [Install]
+          WantedBy=multi-user.target
+          UNIT
+          sudo systemctl --root="$guest" enable systemd-networkd.service systemd-networkd-wait-online.service u98-fixture.service
+          kernel=$(find "$guest/boot" -name 'vmlinuz-*' -type f | sort | tail -1)
+          test -n "$kernel"
+          initrd="$guest/boot/initrd.img-${kernel##*vmlinuz-}"
+          test -s "$initrd"
+          truncate -s 6G "$stage/disk.raw"
+          sudo mkfs.ext4 -q -F -d "$guest" "$stage/disk.raw"
+          timeout 12m qemu-system-x86_64 -machine accel=tcg -m 2048 -smp 2             -kernel "$kernel" -initrd "$initrd"             -append 'root=/dev/vda rw console=ttyS0 net.ifnames=0'             -drive "file=$stage/disk.raw,format=raw,if=virtio"             -nic user,model=virtio-net-pci -display none -serial stdio             -monitor none -no-reboot | tee "$stage/console"
+          # journald may prepend a monotonic timestamp and the emitting Bash PID.
+          tr -d '\r' < "$stage/console" | grep -E '^(\[[[:blank:]]*[0-9]+\.[0-9]+\][[:blank:]]+bash\[[0-9]+\]:[[:blank:]]+)?DEBIAN_VM_PROOF_PASS$' > /dev/null
