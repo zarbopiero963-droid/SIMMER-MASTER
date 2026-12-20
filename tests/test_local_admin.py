@@ -52,6 +52,12 @@ class LocalAdminTests(unittest.TestCase):
         with sqlite3.connect(self.store.path) as db:
             db.executemany("INSERT INTO grants VALUES (?,?,?,NULL)",
                            [(key, exact_scope(scope), self.now + 60) for key in ("old-a", "old-b")])
+        preview = self.store.propose(self.owner, "revoke", grant_id="old-a")
+        self.assertEqual(self.store.confirmation_preview(self.owner, preview)["state"], "AMBIGUOUS")
+        self.assertEqual([x["grant_id"] for x in self.store.confirmation_preview(
+            self.owner, preview)["affected_grants"]], ["old-a", "old-b"])
+        with self.assertRaises(AdminDenied):
+            self.store.confirmation_preview(self.client, preview)
         self.assertFalse(self.store.authorized(self.client, scope))
         with self.assertRaises(AdminDenied):
             self.store.pin(self.client, scope)
@@ -60,13 +66,19 @@ class LocalAdminTests(unittest.TestCase):
                 self.fail("ambiguous legacy grant admitted")
         with sqlite3.connect(self.store.path) as db:
             db.execute("UPDATE grants SET expires=? WHERE id='old-a'", (self.now - 1,))
+        self.assertEqual(self.store.confirmation_preview(self.owner, preview)["state"], "EXPIRED")
         with self.store._effect_lock("old-a") as locked:
             self.assertTrue(locked)
             with self.assertRaises(AdminDenied), self.store.admit(self.client, scope, "old-b", lambda: None):
                 self.fail("equivalent expired operation still in flight")
             proposal = self.store.propose(self.owner, "revoke", grant_id="old-b")
             self.assertEqual(self.store.confirm(self.owner, proposal)["state"], "PENDING")
+        sibling = self.store.confirmation_preview(self.owner, preview)
+        self.assertEqual(sibling["state"], "PENDING")
+        self.assertEqual([x["state"] for x in sibling["affected_grants"]], ["PENDING", "PENDING"])
         self.assertEqual(self.store.confirm(self.owner, proposal), "old-b")
+        final = self.store.confirmation_preview(self.owner, preview)
+        self.assertEqual((final["state"], final["affected_grants"]), ("REVOKED", []))
         for key in ("old-a", "old-b"):
             with self.assertRaises(AdminDenied), self.store.admit(self.client, scope, key, lambda: None):
                 self.fail("equivalent grant survived completed revocation")

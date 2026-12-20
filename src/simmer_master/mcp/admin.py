@@ -135,20 +135,44 @@ class AdminStore:
     def confirmation_preview(self, principal, request_id):
         self._require(principal, {"owner"})
         with closing(sqlite3.connect(self.path, timeout=5)) as db:
+            db.execute("BEGIN")
             row = db.execute("SELECT actor,action,payload,deadline,used FROM proposals WHERE id=?",
                              (identifier(request_id),)).fetchone()
             pending = db.execute("SELECT 1 FROM pending_revokes WHERE proposal=?", (request_id,)).fetchone()
-            grant = (db.execute("SELECT scope,expires,revoked,EXISTS(SELECT 1 FROM pending_revokes WHERE grant_id=grants.id) "
-                                "FROM grants WHERE id=?", (json.loads(row[2]),)).fetchone()
-                     if row and row[1] == "revoke" else None)
-        if not row or row[4] is not None or (row[3] <= self._now() and not pending):
-            raise AdminDenied("Confirmation missing, expired or already used")
-        payload = json.loads(row[2])
-        details = ({"scope": json.loads(payload[0]), "expires": payload[1]}
-                   if row[1] == "issue" else {"grant_id": payload})
-        if grant is not None:
-            details.update(scope=json.loads(grant[0]), expires=grant[1],
-                           state="REVOKED" if grant[2] is not None else "PENDING" if grant[3] else "ACTIVE")
+            now = self._now()
+            if not row or row[4] is not None or (row[3] <= now and not pending):
+                raise AdminDenied("Confirmation missing, expired or already used")
+            payload = json.loads(row[2])
+            if row[1] == "issue":
+                details = {"scope": json.loads(payload[0]), "expires": payload[1]}
+            else:
+                details = {"grant_id": payload, "state": "MISSING", "affected_grants": []}
+                grant = db.execute("SELECT scope,expires,revoked FROM grants WHERE id=?", (payload,)).fetchone()
+                if grant is not None:
+                    canonical, expires, revoked = grant
+                    scope = json.loads(canonical)
+                    # Use one read snapshot for the target, sibling and pending state.
+                    selector, arg = ("scope", canonical) if scope["tool"] in OPERATIONAL_TOOLS else ("id", payload)
+                    peers = db.execute(
+                        f"SELECT id,expires,EXISTS(SELECT 1 FROM pending_revokes WHERE grant_id=grants.id) "
+                        f"FROM grants WHERE {selector}=? AND revoked IS NULL ORDER BY id", (arg,)).fetchall()
+                    scope_pending = any(waiting for _, _, waiting in peers)
+                    ambiguous = sum(expiry > now for _, expiry, _ in peers) > 1
+
+                    def status(expiry):
+                        if scope_pending:
+                            return "PENDING"
+                        if expiry <= now:
+                            return "EXPIRED"
+                        return "AMBIGUOUS" if ambiguous else "ACTIVE"
+
+                    details.update(scope=scope, expires=expires,
+                                   state="REVOKED" if revoked is not None else status(expires))
+                    if revoked is None:
+                        details["affected_grants"] = [
+                            {"grant_id": peer_id, "expires": expiry, "state": status(expiry)}
+                            for peer_id, expiry, _ in peers
+                        ]
         return {"requested_by": row[0], "action": row[1], **details}
 
     @contextmanager

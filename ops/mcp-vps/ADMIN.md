@@ -128,7 +128,8 @@ strategie H24 future, OAuth remoto, provider aggiuntivi o LIVE.
 e strumento). I duplicati storici simultaneamente validi non autorizzano
 invii. Una sostituzione è negata mentre una revoca è pendente o un grant
 scaduto ha ancora un tentativo in corso. Controllare scope, scadenza e stato
-nella conferma della revoca.
+nella conferma della revoca: il pannello mostra anche gli identificativi,
+le scadenze e gli stati dei grant equivalenti che saranno revocati.
 
 Il campo `claim_recorded` distingue un'ammissione amministrativa dalla
 registrazione della presa in carico riuscita nel Journal; nessuno dei due

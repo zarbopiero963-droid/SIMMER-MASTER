@@ -249,6 +249,143 @@ class StrategyAuthorizationTests(unittest.TestCase):
             self.assertEqual([x["action"] for x in store.audit(owner)].count("admit"), 1)
         anyio.run(run)
 
+    def test_two_authorized_mcp_clients_share_real_journal_claim(self):
+        import anyio
+        from contextlib import AsyncExitStack
+        from mcp.shared.memory import create_connected_server_and_client_session
+        from simmer_master.mcp.admin import AdminStore, OperationalGate, Principal
+        from simmer_master.mcp_stdio import build_server, EvidenceStore
+        from simmer_master.rest_reads import SimmerRestReads
+
+        store = AdminStore(self.root / "shared.sqlite")
+        owner = Principal("owner", "owner")
+        strategy = self.issue()
+        servers = []
+        for name in ("first", "second"):
+            gate = OperationalGate(store, Principal(name, "operator"),
+                                   account=AGENT, agent=AGENT, strategy=STRATEGY)
+            for mode, tool in (("SIM", "sm_sim_order"), ("READ_ONLY", "sm_operation_status")):
+                store.confirm(owner, store.propose(owner, "issue", expires=self.now + 90,
+                              scope=dict(gate.scope, mode=mode, tool=tool)))
+            journal = Journal(self.root, AGENT)
+            servers.append(build_server(
+                SimmerRestReads(transport=lambda *_: self.fail("unexpected read")),
+                evidence=EvidenceStore(self.root / name, "a" * 40), journal=journal,
+                sim_orders=self.orders(strategy, journal=journal), local_admin_gate=gate))
+
+        barrier = Barrier(2, timeout=4)
+        enter = httpx.AsyncClient.__aenter__
+
+        async def wait_for_peer(instance):
+            result = await enter(instance)
+            # Both workers have passed the early replay check. The real Journal
+            # now serializes the competing claims, not our fixture transport.
+            barrier.wait()
+            return result
+
+        async def run():
+            async with AsyncExitStack() as stack:
+                sessions = [await stack.enter_async_context(create_connected_server_and_client_session(server))
+                            for server in servers]
+                results = [None, None]
+                async def submit(index):
+                    results[index] = await sessions[index].call_tool("sm_sim_order", BASE)
+                with patch.object(httpx.AsyncClient, "__aenter__", wait_for_peer):
+                    async with anyio.create_task_group() as group:
+                        for index in range(2):
+                            group.start_soon(submit, index)
+                self.assertEqual(sum(not reply.isError for reply in results), 1)
+                audit = [row for row in store.audit(owner) if row.get("operation")]
+                self.assertEqual(len(audit), 2)
+                self.assertEqual(len({row["operation"] for row in audit}), 1)
+                for index, (session, result) in enumerate(zip(sessions, results)):
+                    status = await session.call_tool("sm_operation_status", {"operation_id": audit[0]["operation"]})
+                    self.assertEqual(status.isError, result.isError)
+                    self.assertEqual(next(row["claim_recorded"] for row in audit
+                                          if row["client"] == ("first", "second")[index]), not result.isError)
+                self.assertEqual(len(self.calls), 1)
+        anyio.run(run)
+
+    def test_claim_marker_failure_persists_without_resend_or_recovery_grant(self):
+        import sqlite3
+        from simmer_master.mcp.admin import AdminStore, OperationalGate, Principal
+        path = self.root / "fault.sqlite"
+        store = AdminStore(path)
+        owner, client = Principal("owner", "owner"), Principal("operator", "operator")
+        def gate_for(admin):
+            return OperationalGate(admin, client, account=AGENT, agent=AGENT, strategy=STRATEGY)
+        gate = gate_for(store)
+        for mode, tool in (("SIM", "sm_sim_order"), ("READ_ONLY", "sm_operation_status")):
+            store.confirm(owner, store.propose(owner, "issue", expires=self.now + 90,
+                          scope=dict(gate.scope, mode=mode, tool=tool)))
+        with sqlite3.connect(path) as db:
+            db.execute("CREATE TRIGGER marker_fault BEFORE INSERT ON claimed_attempts "
+                       "BEGIN SELECT RAISE(ABORT, 'fixture marker failure'); END")
+        strategy = self.issue()
+        with self.assertRaises(AmbiguousOrder):
+            self.orders(strategy)._call(BASE, admit=gate.pin("sm_sim_order"))
+        self.assertFalse(self.calls)
+        reopened = AdminStore(path)
+        journal = Journal(self.root, AGENT)
+        audit, = [row for row in reopened.audit(owner) if row.get("operation")]
+        self.assertFalse(audit["claim_recorded"])
+        self.assertEqual(journal.operation_status(audit["operation"])["status"], "AMBIGUOUS")
+        self.assertFalse(gate_for(reopened).recovery_allowed(audit["operation"]))
+        with sqlite3.connect(path) as db:
+            db.execute("DROP TRIGGER marker_fault")
+        with self.assertRaises(AmbiguousOrder):
+            self.orders(strategy, journal=journal)._call(BASE, admit=gate_for(reopened).pin("sm_sim_order"))
+        self.assertFalse(self.calls)
+        self.assertFalse(gate_for(reopened).recovery_allowed(audit["operation"]))
+
+    def test_strategy_cashout_grant_revocation_and_kill_switch_leave_manual_independent(self):
+        from pr07_portfolio_runtime_test import Fixture, KEY
+        from simmer_master.execution.sim_kill_switch import AutomationKillSwitch
+        from simmer_master.mcp.admin import AdminDenied, AdminStore, OperationalGate, Principal
+        from simmer_master.settlement_sim import SimClose, safe_position_ref
+
+        fixture = Fixture()
+        switch = AutomationKillSwitch(self.root / "switch.json")
+        switch.set(False)
+        orders = self.orders(self.issue(market="market-a"))
+        orders.api_key, orders.kill_switch = KEY, switch
+        close = SimClose(fixture.portfolio, orders)
+        store = AdminStore(self.root / "sell-admin.sqlite")
+        owner, client = Principal("owner", "owner"), Principal("operator", "operator")
+        gate = OperationalGate(store, client, account=AGENT, agent=AGENT, strategy=STRATEGY)
+        def grant(tool):
+            return store.confirm(owner, store.propose(owner, "issue", expires=self.now + 90,
+                                                      scope=dict(gate.scope, tool=tool)))
+        grant("sm_sim_order")
+        close_grant = grant("sm_sim_close_position")
+        args = dict(position_ref=safe_position_ref(AGENT, "market-a", "yes"), venue="sim",
+                    dry_run=False, close_all=False, shares="1", idempotency_key="fixture-close-strategy-first")
+        close._call(args, admit=gate.pin("sm_sim_close_position"))
+        pinned = gate.pin("sm_sim_close_position")
+        store.confirm(owner, store.propose(owner, "revoke", grant_id=close_grant))
+        fresh = args | {"idempotency_key": "fixture-close-strategy-second"}
+        with self.assertRaises(AdminDenied):
+            close._call(fresh, admit=pinned)
+        self.assertTrue(gate.allows("sm_sim_order"))
+        self.assertFalse(gate.allows("sm_sim_close_position"))
+        self.assertEqual(len(self.calls), 1)
+        grant("sm_sim_close_position")
+        switch.set(True)
+        reads_before = list(fixture.calls)
+        with self.assertRaises(ProviderError) as denied:
+            close._call(fresh, admit=gate.pin("sm_sim_close_position"))
+        self.assertEqual((denied.exception.code, denied.exception.phase),
+                         ("POLICY_DENIED", "local_kill_switch"))
+        self.assertEqual(fixture.calls, reads_before)
+        manual_args = args | {"idempotency_key": "fixture-close-manual-third"}
+        manual_permit = Order.parse(dict(market_id="market-a", side="yes", action="sell", shares="1",
+                                        venue="sim", dry_run=False, idempotency_key=manual_args["idempotency_key"]))
+        manual = SimOrders(journal=self.journal, pin=AGENT, api_key=KEY, identity=orders.identity,
+                           post=orders.post, permit=manual_permit, kill_switch=switch)
+        SimClose(fixture.portfolio, manual).call(**manual_args)
+        self.assertEqual([(x["action"], x["venue"]) for x in self.calls], [("sell", "sim"), ("sell", "sim")])
+        self.assertEqual(sum(1 for x in store.audit(owner) if x.get("claim_recorded")), 1)
+
     def test_expiry_is_checked_at_claim_after_observation(self):
         grant = self.issue(expires_at=self.now + 1)
         with patch("simmer_master.storage.journal.time_ns", side_effect=[
