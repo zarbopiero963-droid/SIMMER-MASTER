@@ -188,3 +188,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - CW-MC1: [controllo diretto #88 PR-01–13](MC88_01_13_REVERSE_TRACE.md); 4 requisiti più puntuali nel registro principale, totale 67. Nessuna prova promossa. Seguono #88 PR-14–26, decisioni successive e revisioni.
 
 - CW-MC2: [controllo diretto #88 PR-14–26](MC88_14_26_REVERSE_TRACE.md); crosswalk a 71 requisiti/varianti, 52 fonti tracciate. Controllo coerente dei 137 gruppi di governo; SAFE-SDK-INIT distinto da HRM-24. Prossimo: ultimo delta decisioni e controllo trasversale prima della revisione. Nessun test eseguito.
+
+- DEC-2: [29 aggiornamenti GitHub riletti e deduplicati](GITHUB_DECISION_DELTA_DEC2.md), 218 voci nel delta, nessuna nuova decisione. Corretto parsing di quattro righe del registro dei finding, 14/14 record; quadratura strutturale degli ultimi registri. A-01 da riesaminare, nessun verdetto o test operativo.

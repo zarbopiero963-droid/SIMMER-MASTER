@@ -1,0 +1,7 @@
+# DEC-2 — delta delle discussioni e controllo strutturale
+
+Finestra sovrapposta al precedente DEC-1: dal 20/12/2026 00:01:04 UTC al checkpoint 07:30 UTC. Per #88/#97/#104/#111/#113/#114/#115 sono stati riletti i corpi restituiti e deduplicati per ID rispetto al ledger. La lista repository delle issue/PR modificate nella stessa finestra restituisce #97, #114 e #115. Nessuna nuova review GitHub o commento inline della #114 osservato nella finestra. Sono state aggiunte 29 voci (218 complessive nel solo delta), tutte checkpoint, senza nuove disposizioni del proprietario. Il campo GitHub author_association non distingue una decisione scritta dal proprietario da un checkpoint pubblicato tramite la sua connessione; qui la classificazione segue il contenuto. Non sommare 218 al precedente ledger senza deduplica globale.
+
+Corrette quattro righe con virgolette finali eccedenti nel registro dei finding. Verifica strutturale stretta: 14 finding, 6 colonne ciascuno, 218 voci delta, 9 colonne ciascuna; schema rettangolare verificato anche per DAG (49 righe), crosswalk (71), fonti (52), gruppi (137), tracciamento V3 (58/189/120), tracciamento #88 (13/13) e sottogate Toronto (12). Il controllo strutturale non sostituisce la rilettura indipendente.
+
+Il finding A-01 è riclassificato come correzione documentale da riesaminare sul candidato, non chiuso dal redattore. Restano controllo trasversale dei contenuti, nuova review indipendente A–F e CI sullo SHA congelato. Nessun aggiornamento delle finestre #111, nessuna operazione o merge.
