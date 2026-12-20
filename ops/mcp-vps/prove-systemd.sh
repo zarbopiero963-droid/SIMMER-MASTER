@@ -5,6 +5,8 @@ diagnose() {
   printf 'U-98 proof failed at script line %s\n' "$1" >&2
   sudo systemctl show simmer-mcp.service nginx.service \
     -p ActiveState -p SubState -p Result -p ExecMainCode -p ExecMainStatus -p MainPID >&2 || true
+  sudo journalctl -u simmer-mcp.service -b --no-pager -o cat | \
+    grep -oE '^Configurazione OAuth/TLS MCP non valida: (CONFIG_SCHEMA|CREDENTIAL_NOT_PRIVATE|CREDENTIAL_FORMAT|OAUTH_CONFIG|RESOURCE_CONFIG|INPUT_UNAVAILABLE|STARTUP_REJECTED)$' >&2 || true
   curl --noproxy '*' --silent --max-time 2 --output /dev/null \
     --write-out 'Backend metadata HTTP %{http_code}\n' -H 'Host: 127.0.0.1:8765' \
     http://127.0.0.1:8765/.well-known/oauth-protected-resource/mcp >&2 || true
