@@ -47,3 +47,7 @@ Ponte dal vecchio 25: mantenute 25 unità; aggiunte 7 unità SX core (incl. WS e
 Il gate HARD-FINAL registra esiti per profilo senza trasformare un blocco esterno in un requisito di disponibilità per tutti. L’ordine proposto per i rami esterni è una preferenza, non una dipendenza del resto: HRM-05 o RFQ bloccati non fermano gli altri traguardi non dipendenti. La priorità SX non rende Simmer obbligatorio per SX e non rimuove nessun ramo storico.
 
 **Da convalidare prima di consolidare il conto:** incrocio gap→PR per tutti i registri A–E, #101–#104/#113/#115, condizioni ufficiali effettive e revisione indipendente di completezza. Il grafo è stato controllato per ID unici, prerequisiti precedenti nel percorso e criterio compilato. Nessuna suite o prova autentica in questa tranche.
+
+### Perimetri e prove da usare nel candidato corrente
+
+I perimetri REST/WS/Demo non si sovrappongono: vedi [attribuzione primaria e casi #103/#113](E_PROVIDER_SCOPE_AND_ACCEPTANCE.md). Il CSV DAG e questa specifica prevalgono sulla bozza storica E_MASTER_PR_EXECUTION_PLAN.csv ai fini della nuova proposta. Nessun aggiornamento del totale; restano E-02 e gli archi per ruolo/client.

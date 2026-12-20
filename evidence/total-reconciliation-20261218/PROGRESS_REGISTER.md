@@ -166,3 +166,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - SX-COV1: [60 rotte REST SX](SX_BET_REST_CAPABILITY_ENVIRONMENT_CROSSWALK.csv) con collegamento 1:1 ai blocchi campo/operazione, auth, unità E, profili Toronto/Mainnet e prove pianificate. Assente binding attuale su main, nessun accesso. F-01 parzialmente corretto: restano WS/on-chain/UI e gate RFQ/client.
 
 - SX-COV2: [21 riferimenti fuori dal pin REST SX](SX_BET_NON_REST_CAPABILITY_ENVIRONMENT_CROSSWALK.csv): 13 pattern WS + 8 riferimenti token/SDK/UI/Safe. Corrette anche le assegnazioni di due GET Partner. F-01/F-02 da rirevisionare; F-03 e piano E aperti. Nessun incremento del conteggio PR o delle prove autentiche.
+
+- E-BOUND1: [perimetri Polymarket/Kalshi](E_PROVIDER_SCOPE_AND_ACCEPTANCE.md) senza duplicazioni REST/WS/Demo e casi di accettazione VPS pulita #113 e H24 senza chat #103. DAG corretto, 45 righe invariate; E-01 da rivedere, E-03 parziale (mancano archi RFQ/client), E-02 aperto. Nessuna prova operativa.
