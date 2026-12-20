@@ -1,0 +1,14 @@
+# CW-INV1 — verifica inversa delle schede V3-01–06
+
+Letti i sei file integrali di `roadmap/pr_specs/` sul main di riferimento. [Matrice delle 58 righe fonte](V3_01_06_INVENTORY_REVERSE_TRACE.csv): riga originale, lane storica, join esatto B/SDK ove disponibile, nome MCP solo come indizio, unità E per operazioni/simboli. I collegamenti alle righe del crosswalk indicano il contesto della scheda, non una deduplicazione funzionale. I totali di supporto dichiarati nelle schede non sono un conteggio dei tool.
+
+| Origine | Criteri e controllo inverso | Destinazione o limite |
+|---|---|---|
+| V3-01 | Registry, contratto $SIM, default deny e zero segreti nei log. Le due righe x402 sono source-only e non invocabili, anche se hanno nome di tool. | FU-98-B7/U-98-ADMIN/HARD-FINAL conservano schema, separazione e verifiche negative; nessun costo o esecuzione x402. |
+| V3-02 | Health e identità non sono briefing: la storica dicitura READ_ONLY per briefing non prova assenza di effetti. Conservare commit/digest e workflow READY_FOR_ATLAS con un job autorizzato per richiesta, zero duplicati, restart/watchdog, evidenza SHA; versione/risorse effettive. | U-98-HOST-RECOVERY e FU-98-A/HRM-05 per disciplina, senza presumere Atlas/OpenClaw prerequisito del motore #113. Variante Atlas resta censita, da attestare solo se adottata; niente invocazione mutativa per deduzione dal nome. |
+| V3-03 | Verifica SDK per operazione e pin, zero side effects nel costruttore, confronto con REST sullo stesso input e rollback al pin precedente. L'helper readonly non è un tool MCP autonomo. | MP-SIMMER-OPTIONAL, FU-98-B7-PROJECTION e verifica release; controlli SAFE-SDK-INIT distinti dal semplice successo import. |
+| V3-04 | Copertura paginata entro orizzonte concordato, zero collisioni venue/market, separare storico/lista da eseguibilità, verifica import esistente da import isolato. Esempi sport non provano offerta completa. | FU-98-B7-PROJECTION per lettura, SIMMER-IMPORT-WRITE condizionale e fuori dal presente mandato. |
+| V3-05 | Tre punti di interruzione, zero intenti duplicati, checksum di restore e recovery ≤60 s come benchmark **locale**. Timeout ambiguo non dà diritto a un secondo invio. | MP-LEDGER e U-98-HOST-RECOVERY; la stabilità del server e l'idempotenza provider richiedono prove distinte. |
+| V3-06 | YES/NO distinti, preview senza delta, importo e quote, BUY 1 SIM solo nel caso-test storico, SELL separato, zero reinvii. Le modalità CLOB elencate (FAK/FOK/GTC/GTD) sono componenti ristrette, non una promessa del provider SIM. | 102-C/DEMO-SIM-RELEASE per ciclo autentico con autorizzazione futura e ricevuta Piero; FU-98-B3/FU-98-B4 soltanto se autorità, modalità e supporto dimostrati. Nessuno stake fisso introdotto. |
+
+Nessuna nuova certificazione. Seguono le schede V3-07–26 e il controllo inverso delle righe #88.

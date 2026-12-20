@@ -178,3 +178,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - CW-GROUP2: [20 disposizioni individuali](V3_MASTER_CONTROL_HISTORICAL_BOUNDARY_DECISIONS.csv) per i residui senza join B, con condizione futura, riferimento e owner di tracciamento. Nessuna attivazione, prova provider o nuova unità E; restano 31 assegnazioni da verificare e controllo inverso delle schede.
 
 - CW-GROUP3: [verifica delle 31 destinazioni](V3_MASTER_CONTROL_HISTORICAL_ASSIGNMENT_CHECK.csv) con motivazione e ID E allineati; 137 assegnazioni storiche tracciate. Corretto l’ambito risultati esatti e distinta la chiusura PAPER/SIM. Restano controllo inverso delle schede e revisione. Nessun test operativo o variazione al candidato.
+
+- CW-INV1: [controllo inverso V3-01–06](V3_01_06_INVENTORY_REVERSE_TRACE.md) con 58 righe fonte recuperate e verifica di criteri/recovery. Prossimo: V3-07–26 e lato #88, senza equivalenze per omonimia. Nessun test operativo.
