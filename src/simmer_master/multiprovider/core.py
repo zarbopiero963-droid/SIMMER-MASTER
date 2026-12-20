@@ -1,7 +1,8 @@
 """Provider-neutral identity and explicit dependency wiring, without I/O."""
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from enum import Enum
 from typing import Protocol
 
@@ -103,6 +104,58 @@ class Market:
             raise ValueError("Outcomes must be immutable and retain native IDs.")
         if len({item.native_id for item in self.outcomes}) != len(self.outcomes):
             raise ValueError("Outcome identifiers must not repeat within a market.")
+
+    @classmethod
+    def from_record(cls, record: Mapping[str, object]) -> "Market":
+        """Normalize an adapter's neutral record, not a provider API payload."""
+        required = {"provider", "environment", "native_id", "title"}
+        optional = {"currency", "tick", "precision", "expires_at", "resolution_rules", "outcomes"}
+        if not isinstance(record, Mapping) or not required <= record.keys() <= required | optional:
+            raise ValueError("Missing or unknown neutral market record fields.")
+        tick, expiry, outcomes = record.get("tick"), record.get("expires_at"), record.get("outcomes")
+        if tick is not None and type(tick) is not str:
+            raise ValueError("Record tick must be a decimal string.")
+        if expiry is not None and type(expiry) is not str:
+            raise ValueError("Record expiry must be an ISO datetime string.")
+        if outcomes is not None and (
+            type(outcomes) is not list
+            or any(not isinstance(item, Mapping) or item.keys() != {"native_id", "label"} for item in outcomes)
+        ):
+            raise ValueError("Record outcomes must contain only native_id and label.")
+        try:
+            profile = Profile(record["provider"], Environment(record["environment"]))
+            return cls(
+                MarketKey(profile, record["native_id"]),
+                record["title"],
+                currency=record.get("currency"),
+                tick=None if tick is None else Decimal(tick),
+                precision=record.get("precision"),
+                expires_at=None if expiry is None else datetime.fromisoformat(expiry),
+                resolution_rules=record.get("resolution_rules"),
+                outcomes=tuple(Outcome(o["native_id"], o["label"]) for o in (outcomes or [])),
+            )
+        except InvalidOperation as exc:
+            raise ValueError("Record tick is not a decimal string.") from exc
+
+    def to_record(self) -> dict[str, object]:
+        """Emit the neutral record, omitting unknown fields and empty outcomes."""
+        record: dict[str, object] = {
+            "provider": self.key.profile.provider,
+            "environment": self.key.profile.environment.value,
+            "native_id": self.key.native_id,
+            "title": self.title,
+        }
+        optional = {
+            "currency": self.currency,
+            "tick": None if self.tick is None else str(self.tick),
+            "precision": self.precision,
+            "expires_at": None if self.expires_at is None else self.expires_at.isoformat(),
+            "resolution_rules": self.resolution_rules,
+        }
+        record.update({k: v for k, v in optional.items() if v is not None})
+        if self.outcomes:
+            record["outcomes"] = [{"native_id": o.native_id, "label": o.label} for o in self.outcomes]
+        return record
 
     def can_compare(self, other: "Market") -> bool:
         """Conservative comparison: only the same scoped market with known matching rules."""

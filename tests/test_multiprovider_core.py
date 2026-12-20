@@ -74,6 +74,34 @@ assert Registry().bindings == ()
         self.assertFalse(market.can_compare(Market(source, **(fields | {"resolution_rules": None}))))
         self.assertTrue(market.can_compare(Market(source, **fields)))
 
+    def test_normalize_and_export_independent_boundary_record(self):
+        record = {
+            "provider": "sx-bet", "environment": "TORONTO",
+            "native_id": "000AbC/42", "title": "Same title",
+            "currency": "USDC", "tick": "0.0050", "precision": 3,
+            "expires_at": "2030-01-02T03:04:05.001234+05:30",
+            "resolution_rules": "Includes overtime.",
+            "outcomes": [{"native_id": "000Yes", "label": "Yes"},
+                         {"native_id": "No/2", "label": "No"}],
+        }
+        market = Market.from_record(record)
+        self.assertEqual(market.key, MarketKey(self.toronto, "000AbC/42"))
+        self.assertEqual(market.tick.as_tuple(), Decimal("0.0050").as_tuple())
+        self.assertEqual(market.expires_at.isoformat(), record["expires_at"])
+        self.assertEqual(market.to_record(), record)
+        self.assertEqual(Market.from_record(market.to_record()), market)
+        sparse = {k: record[k] for k in ("provider", "environment", "native_id", "title")}
+        self.assertEqual(Market.from_record(sparse).to_record(), sparse)
+        self.assertEqual(Market.from_record(sparse | {"tick": None}).to_record(), sparse)
+        for override in (
+            {"provider": None}, {"environment": "toronto"}, {"tick": 0.005},
+            {"tick": "NaN"}, {"precision": True}, {"expiry": 1},
+            {"expires_at": "2030-01-01T00:00:00"}, {"outcomes": [42]},
+            {"outcomes": [{"native_id": "X", "label": "X", "unmapped": True}]},
+        ):
+            with self.subTest(override=override), self.assertRaises(ValueError):
+                Market.from_record(record | override)
+
     def test_reject_lossy_or_ambiguous_values(self):
         key = MarketKey(self.sim, "X")
         for values in ({"tick": 0.1}, {"tick": Decimal("NaN")},

@@ -30,3 +30,11 @@ integra l'adattatore opzionale; MP-LEDGER possiede la migrazione persistente
 e la prova di rollback. I controlli di grant e arresto esistenti non cambiano.
 Questa PR non configura wallet, non acquisisce credenziali e non abilita
 operatività nei provider.
+
+Il confine neutrale `Market.from_record()` / `to_record()` collega record
+degli adattatori e modello tipizzato, non altera i payload dei provider.
+Le chiavi e gli esiti nativi restano opachi; tick come stringa decimale
+senza conversione float, scadenze ISO con offset e regole testuali conservate.
+Campi sconosciuti o tipi ambigui vengono rifiutati. I campi facoltativi null
+o assenti restano ignoti e si omettono nell'export; timestamp e decimali sono
+serializzati nella forma canonica del modello, non come byte del payload.
