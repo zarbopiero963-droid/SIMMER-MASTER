@@ -1,5 +1,8 @@
 # Piano E · verifica di conteggio e dipendenze
 
+> Sequenza storica: le posizioni sottostanti non sono più canoniche. Usare [DAG e traguardi correnti](E_EXECUTION_DAG_CANDIDATE.md) e il [delta E](E_ASSIGNMENT_DELTA.md).
+
+
 Tranche 9, fotografia della proposta dopo #114; non approvazione, non conteggio definitivo e non autorizzazione di attività applicative. Fonte [piano E](E_MASTER_PR_EXECUTION_PLAN.csv) e [mappa E](E_MAPPING.md). Il conteggio conclusivo deve includere le lacune ancora da riconciliare prima della revisione indipendente.
 
 ## Perimetro e unità

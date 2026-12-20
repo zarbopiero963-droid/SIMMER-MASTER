@@ -1,5 +1,8 @@
 # Riconciliazione totale del progetto — 18/12/2026
 
+> Per lo stato candidato di #114 consultare [l’indice di completezza corrente](DOC_FUNCTIONAL_COMPLETENESS_INDEX.md). Numeri e finestre nelle sezioni sottostanti appartengono allo snapshot storico originario; non usarli come quadro corrente.
+
+
 Mandato: "MANDATO OPERATIVO UNIFICATO — SIMMER-MASTER TOTAL PROJECT RECONCILIATION" (owner, 18/12/2026).
 Base: `main` @ `16da2ce` (merge della PR #110, 102-B-FU). L’analisi è stata condotta su `4c476ff`; #110 modifica solo journal, riconciliazione SIM e test, senza cambiare strumenti MCP né contratti.
 Natura: **solo documentazione e registri**. Nessuna modifica a codice, contratti API, AGENTS.md, test, snapshot o evidenze storiche. LIVE OFF, piano Free, budget reale 0 €. Nessuna scrittura SIM.
