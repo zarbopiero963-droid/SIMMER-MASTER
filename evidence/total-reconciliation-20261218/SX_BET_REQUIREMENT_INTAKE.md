@@ -1,5 +1,5 @@
 # SX Bet (#115) · registro di recepimento, non certificazione
-Audit #114, base main `8e0814ad2b0eba6c7163de25e9c28dea3fe97648`, avvio 18 dicembre 2026 UTC. Solo fonti pubbliche e GitHub. Nessun accesso ad account, API private, credenziali, wallet, firma o invio. I pacchetti SX qui proposti **non sono approvati o aggiunti al totale definitivo**.
+Audit #114, base main `8e0814ad2b0eba6c7163de25e9c28dea3fe97648`, avvio 18 dicembre 2026 UTC. Solo fonti pubbliche e GitHub. Nessun accesso ad account, API private, credenziali, wallet, firma o invio. I pacchetti originari sotto sono una foto della ricezione del 18/12, non un conteggio additivo né un’autorizzazione. Per il perimetro corrente valgono il DAG e l’[assenso condizionato del 20/12](E_OWNER_DECISION_20261220.md), solo dopo i gate della #114.
 
 > Vista corrente: [60 rotte REST](SX_BET_MAIN_MCP_CROSSWALK.csv), [capacità e ambienti](SX_BET_NON_REST_CAPABILITY_ENVIRONMENT_CROSSWALK.csv), [permessi minimi documentati per capacità](SX_BET_CAPABILITY_MINIMUM_PERMISSION_MATRIX.csv), [sottogate Toronto](E_SX_TORONTO_SUBGATE_DEPENDENCIES.md) e [piano candidato 41+7](E_EXECUTION_DAG_CANDIDATE.md). Il riferimento SX10 a 39+5 è storico.
 
