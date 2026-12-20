@@ -518,9 +518,12 @@ class SimOrders:
             deny("BLOCKED_AUTHORIZATION")
         except JournalDenied:
             deny("IDEMPOTENCY_CONFLICT")
+        # Reject known replays before the transport performs its second
+        # preflight or allocates an async client. This read is not admission:
+        # racing requests still contend at the atomic claim below.
+        if self.journal.sim_intent_checkpoint(op, intent) != (0, "PREPARED"):
+            raise AmbiguousOrder(op) from None
         if before_claim is not None:
-            if self.journal.sim_intent_checkpoint(op, intent) != (0, "PREPARED"):
-                raise AmbiguousOrder(op) from None
             before_claim(op, request)
         admitted = False
 
