@@ -1,6 +1,6 @@
 # C111-AVAIL: osservazioni di disponibilità
 
-Il registro in memoria riusa Profile e Capability di MP-CORE. Conserva per chiave esatta stato, data dell’osservazione, fonte, versione osservata, permessi e limiti. Una chiave senza osservazioni restituisce None; UNKNOWN è invece un’osservazione che dichiara incertezza.
+Il registro in memoria riusa Profile e Capability di MP-CORE. Conserva per chiave esatta stato, istante UTC dell’osservazione, fonte, versione osservata, permessi e limiti. Una chiave senza osservazioni restituisce None; UNKNOWN è invece un’osservazione che dichiara incertezza.
 
 ABSENT indica funzionalità assente; DENIED indica accesso negato; SUSPENDED una sospensione; TEMPORARILY_UNAVAILABLE indisponibilità temporanea; AVAILABLE un riscontro positivo nel perimetro della fonte. Il registro non deduce stati da errori, date pubblicate, profili o capacità adiacenti. L’ultima osservazione non garantisce disponibilità corrente. Le osservazioni tardive non cancellano quelle più recenti e un conflitto allo stesso istante è esplicito.
 

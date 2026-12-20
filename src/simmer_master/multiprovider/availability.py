@@ -1,6 +1,6 @@
 """An evidence registry, never an authorization, binding, or routing decision."""
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from enum import Enum
 
 from .core import Capability, Profile
@@ -33,6 +33,8 @@ class Observation:
             raise ValueError("An explicit availability state is required.")
         if not isinstance(self.observed_at, datetime) or self.observed_at.utcoffset() is None:
             raise ValueError("Observation time must include a timezone.")
+        # Canonical instants distinguish repeated local times and deduplicate offset aliases.
+        object.__setattr__(self, "observed_at", self.observed_at.astimezone(timezone.utc))
         if type(self.source) is not str or not self.source.strip():
             raise ValueError("An evidence source is required.")
         if self.version is not None and (type(self.version) is not str or not self.version.strip()):

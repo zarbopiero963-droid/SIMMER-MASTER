@@ -51,6 +51,26 @@ class AvailabilityRegistryTests(unittest.TestCase):
             self.registry.record(replace(self.observation, state=Availability.DENIED, observed_at=same_instant))
         self.assertEqual(self.registry.latest(self.profile, Capability.PORTFOLIO), self.observation)
 
+    def test_dst_folds_are_distinct_and_sort_by_instant(self):
+        from zoneinfo import ZoneInfo
+        zone = ZoneInfo("America/New_York")
+        early = datetime(2026, 11, 1, 1, 30, tzinfo=zone, fold=0)
+        late = early.replace(fold=1)
+        first = replace(self.observation, observed_at=early)
+        second = replace(self.observation, observed_at=late, state=Availability.SUSPENDED)
+        self.registry.record(second)
+        self.registry.record(first)
+        self.assertEqual(self.registry.history(self.profile, Capability.PORTFOLIO), (first, second))
+        self.assertEqual(first.observed_at, datetime(2026, 11, 1, 5, 30, tzinfo=timezone.utc))
+        self.assertEqual(second.observed_at, datetime(2026, 11, 1, 6, 30, tzinfo=timezone.utc))
+
+    def test_fold_instant_and_utc_replay_are_identical(self):
+        from zoneinfo import ZoneInfo
+        local = datetime(2026, 11, 1, 1, 30, tzinfo=ZoneInfo("America/New_York"), fold=1)
+        self.registry.record(replace(self.observation, observed_at=local))
+        self.registry.record(replace(self.observation, observed_at=local.astimezone(timezone.utc)))
+        self.assertEqual(len(self.registry.history(self.profile, Capability.PORTFOLIO)), 1)
+
     def test_invalid_facts_rejected(self):
         for kwargs in ({"state": "ABSENT"}, {"observed_at": self.now.replace(tzinfo=None)},
                        {"source": ""}, {"version": ""}, {"limits": (" ",)}, {"permissions": ["read"]}):
