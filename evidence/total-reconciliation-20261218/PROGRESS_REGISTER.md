@@ -174,3 +174,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - TOR-GATES1: [12 sottogate Toronto](E_SX_TORONTO_SUBGATE_DEPENDENCIES.csv) per singole, RFQ per ruolo, Safe per fase, strategie e client. Gli archi sono criteri di prova, non nuove unità. E-03/F-03 da rirevisionare; tutti NOT_RUN. Restano controllo trasversale V3/#88 e consolidamento del conteggio.
 
 - CW-GROUP1: [137 gruppi storici](V3_MASTER_CONTROL_HISTORICAL_GROUP_TRACE.csv) agganciati al proprietario di scheda; 86 con almeno una rotta B esatta, 31 destinazioni esplicite da verificare, 20 residui semantici. Join SDK/C aggiunti senza attribuire equivalenza per nome. A-01 resta aperto; nessuna prova autentica.
+
+- CW-GROUP2: [20 disposizioni individuali](V3_MASTER_CONTROL_HISTORICAL_BOUNDARY_DECISIONS.csv) per i residui senza join B, con condizione futura, riferimento e owner di tracciamento. Nessuna attivazione, prova provider o nuova unità E; restano 31 assegnazioni da verificare e controllo inverso delle schede.

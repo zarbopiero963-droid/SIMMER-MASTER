@@ -9,3 +9,7 @@ Baseline main 8e0814ad2b0eba6c7163de25e9c28dea3fe97648. Confrontati CANONICAL_CA
 - Priorità residua: 20 singole decisioni su venue SDK, wallet, combo, redemption, rewards e x402; separare funzioni documentate, bloccate o escluse oggi da lacune effettivamente assegnabili. Poi controllo inverso documento/requisito e ultime decisioni. A-01 resta aperto: questo checkpoint non dichiara il 100%.
 
 Nessun test provider, nessuna nuova PR o cambio al conteggio candidato.
+
+## CW-GROUP2
+
+I 20 casi sopra descritti hanno ora una [disposizione individuale](V3_MASTER_CONTROL_HISTORICAL_BOUNDARY_DECISIONS.csv): registrazione documentale, limiti, responsabilità di tracciamento e condizione futura, senza abilitazione o assegnazione implicita di una nuova integrazione. Per Hyperliquid, combo, wallet, riscatto e x402 il registro distingue simboli/requisiti dalla disponibilità, dal contratto pubblico e dall’autorizzazione. 86 join esatti, 31 destinazioni ancora da verificare, 20 disposizioni condizionate. Tutte le nuove verifiche operative sono NOT_RUN. Resta la verifica inversa delle schede, dei 31 casi e della completezza storica.
