@@ -300,20 +300,20 @@ class SimPost:
             deny("POLICY_DENIED")
         return order.wire()
 
-    def send(self, order, key, *, pin=None):
+    def send(self, order, key, *, pin=None, admission=None):
         # The async boundary validates the lane immediately before creating
         # the transport. Do not fetch the same provider settings twice here.
-        return anyio.run(SimPost._post, self, order, key, pin)
+        return anyio.run(SimPost._post, self, order, key, pin, admission)
 
-    async def _post(self, order, key, pin):
+    async def _post(self, order, key, pin, admission=None):
         transport = _require_lane(self, pin, key)
         # Reconstruct the wire bytes inside the checked boundary; never accept
         # arbitrary JSON or caller-supplied headers, URL or native SDK.
         wire = SimPost._checked_wire(self, order, key)
-        return await _fixed_sim_post(wire, key, self.timeout, fixture_transport=transport)
+        return await _fixed_sim_post(wire, key, self.timeout, fixture_transport=transport, admission=admission)
 
 
-async def _fixed_sim_post(wire, key, timeout, *, fixture_transport=None, capture_non_success=False):
+async def _fixed_sim_post(wire, key, timeout, *, fixture_transport=None, capture_non_success=False, admission=None):
     """Fixed SIM HTTPS boundary; only called after an exact wire validation."""
     # The provider lane never uses a configurable transport, CA path,
     # proxy, signer, ambient environment, redirect or retry.
@@ -324,6 +324,8 @@ async def _fixed_sim_post(wire, key, timeout, *, fixture_transport=None, capture
             async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
                   timeout=httpx.Timeout(timeout, connect=min(3.0,timeout)),
                   transport=transport) as client:
+                if admission is not None:
+                    admission()
                 async with client.stream("POST", _ROUTE, content=wire, headers={
                         "Authorization": "Bearer " + key, "Content-Type": "application/json",
                         "Accept": "application/json", "Accept-Encoding": "identity"}) as response:
@@ -519,21 +521,29 @@ class SimOrders:
             if self.journal.sim_intent_checkpoint(op, intent) != (0, "PREPARED"):
                 raise AmbiguousOrder(op) from None
             before_claim(op, request)
-        try:
-            if strategy_grant is None:
-                claimed = self.journal.claim_sim_attempt(op, intent)
-            else:
-                claimed = self.journal.claim_sim_attempt(op, intent, strategy_grant=grant_id)
-        except JournalDenied:
-            deny("BLOCKED_AUTHORIZATION")
-        if not claimed:
-            raise AmbiguousOrder(op) from None
+        admitted = False
+
+        def claim():
+            nonlocal admitted
+            try:
+                if strategy_grant is None:
+                    claimed = self.journal.claim_sim_attempt(op, intent)
+                else:
+                    claimed = self.journal.claim_sim_attempt(op, intent, strategy_grant=grant_id)
+            except JournalDenied:
+                deny("BLOCKED_AUTHORIZATION")
+            if not claimed:
+                raise AmbiguousOrder(op) from None
+            admitted = True
+
         response = None
         try:
-            response = SimPost.send(self.post, request, self.api_key, pin=self.pin)
+            response = SimPost.send(self.post, request, self.api_key, pin=self.pin, admission=claim)
             trade_id, quantity, price = _project(
                 response, request, provider_pin=self.pin if type(self.post) is ProviderSimPost else None)
         except Exception:
+            if not admitted:
+                raise
             # Even a timeout, response drift or HTTP error ends this write
             # attempt. Never propagate an indication that automatic retry is safe.
             # Expose only an observed HTTP status, never upstream message/headers
