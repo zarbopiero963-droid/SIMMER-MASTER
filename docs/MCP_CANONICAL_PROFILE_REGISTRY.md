@@ -26,3 +26,13 @@ tools (97), CLI operations (30), private HTTP fixture (1) and PAPER tools
 documentary snapshot. The comparison records names and gaps but is not
 loaded by the gateway and cannot create an implicit binding. Projections
 and later client/provider certification remain separately planned.
+
+The offline regression invokes the real gateway ListTools handler for four
+representative trusted profiles: base STDIO, combined opt-in STDIO, selected
+score STDIO, and explicit scoped HTTP. The transport fixture fails on any
+I/O. Discovery and dispatch match C per name and activation tag, covering
+all 97 gateway rows across the profiles. The comparator retains a reason
+for each row excluded from each profile, and the nominal B links remain
+separate. Selected score is an alternate registration path, not dutching;
+the SIM fixture is not the protected provider order path. The alternate
+protected path is catalogued by its tag but is not executed by this audit.

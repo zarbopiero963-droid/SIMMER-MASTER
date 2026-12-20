@@ -45,3 +45,65 @@ def compare(directory):
     for entry in surfaces:
         entry["nominal_operation_ids"] = sorted(links[entry["id"]])
     return {"operations": operations, "surfaces": surfaces}
+
+_PACK_SCOPES = dict(zip(
+    ("pr02", "pr04", "pr05", "pr06", "pr07", "pr08", "pr09", "pr10", "pr11", "pr12", "pr14", "pr17"),
+    ("base", "catalog", "journal", "sim_fixture", "portfolio", "score_preview",
+     "fixture_orders", "risk", "events", "agents", "replay", "automation"),
+    strict=True,
+))
+_INLINE_SCOPES = {
+    "sm_sdk_adapter_status": "sdk_status",
+    "sm_sim_catalog_page": "sim_catalog_page",
+    "sm_sim_catalog_recover": "sim_catalog_recovery",
+    "sm_sim_catalog_scan": "sim_catalog_scan",
+    "sm_sim_market_history_local": "sim_history_archive",
+    "sm_sim_market_observation": "sim_market_observation",
+    "sm_sim_venue_book": "sim_venue_book",
+    "sm_sim_venue_book_local": "sim_book_archive",
+    "sm_public_featured_skill_weather": "http_explicit_catalog",
+    "sm_public_sdk_agent_leaderboard": "http_explicit_catalog",
+    "sm_public_venue_leaderboard": "http_explicit_catalog",
+}
+_VARIANTS = {
+    "sm_sim_order": "sim_order",
+    "sm_correct_score_catalog": "score_catalog",
+}
+_EXCLUSIONS = {
+    "cli": "Separate Node CLI, not a gateway tools/list member.",
+    "paper": "Separate PAPER MCP server, not a gateway tools/list member.",
+    "fixture": "Separate private HTTP fixture, not a gateway tools/list member.",
+}
+
+
+def compare_profile(report, observed, active, *, explicit_scope=None):
+    """Compare actual discovered name→activation pairs with applicable C rows.
+
+    The caller specifies the expected profile independently of the observed
+    registry. The comparison never influences construction or authorization.
+    """
+    rows, expected = [], {}
+    for entry in report["surfaces"]:
+        name = entry["name"]
+        reason = _EXCLUSIONS.get(entry["surface"])
+        if reason is None:
+            tag = (_INLINE_SCOPES[name] if entry["pack"] == "inline"
+                   else _PACK_SCOPES[entry["pack"]])
+            variant = _VARIANTS.get(name)
+            if variant in active:
+                tag = variant
+            if tag not in active:
+                reason = "Activation not selected in this profile: " + tag
+            elif explicit_scope is not None and name not in explicit_scope:
+                reason = "Not in this trusted HTTP request scope."
+            else:
+                expected[name] = tag
+        rows.append({"id": entry["id"], "name": name, "reason": reason,
+                     "nominal_operation_ids": entry["nominal_operation_ids"]})
+    return {
+        "rows": rows,
+        "missing": sorted(expected.keys() - observed.keys()),
+        "unexpected": sorted(observed.keys() - expected.keys()),
+        "scope_drift": sorted(name for name in expected.keys() & observed.keys()
+                              if observed[name] != expected[name]),
+    }
