@@ -168,3 +168,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - SX-COV2: [21 riferimenti fuori dal pin REST SX](SX_BET_NON_REST_CAPABILITY_ENVIRONMENT_CROSSWALK.csv): 13 pattern WS + 8 riferimenti token/SDK/UI/Safe. Corrette anche le assegnazioni di due GET Partner. F-01/F-02 da rirevisionare; F-03 e piano E aperti. Nessun incremento del conteggio PR o delle prove autentiche.
 
 - E-BOUND1: [perimetri Polymarket/Kalshi](E_PROVIDER_SCOPE_AND_ACCEPTANCE.md) senza duplicazioni REST/WS/Demo e casi di accettazione VPS pulita #113 e H24 senza chat #103. DAG corretto, 45 righe invariate; E-01 da rivedere, E-03 parziale (mancano archi RFQ/client), E-02 aperto. Nessuna prova operativa.
+
+- E-ASSIGN1: [delta motivato](E_ASSIGNMENT_DELTA.md) e assegnazioni E-02 corrette. Candidato 41 (29+12), 7 condizionali e COMM-89 non stimabile; DAG verificato per ID e ordine dei prerequisiti; numerazione dei 13 traguardi aggiornata. Non definitivo: RFQ/client e completezza del crosswalk restano in verifica.
