@@ -74,22 +74,28 @@ volume isolato. Non usare `down -v` su un volume da conservare.
 ## Gate separati
 
 La prova locale e la CI verificano solo fixture isolate. Restano aperti:
-installazione reale su VPS, lunga autonomia, trasferimento inter-host,
+installazione reale su VPS, lunga autonomia e migrazione inter-host di produzione,
 accessi provider, HRM-05 e 24 HARD_REAL_MCP. Nessuna spesa, nessun deploy
 e nessuna chiamata Simmer sono autorizzati da questa procedura.
 
 ## Unità 08 · prova A→B→A tra host effimeri
 
 Il workflow `u98-host-recovery.yml` ha due runner Linux con boot ID
-distinti. Il primo installa la base approvata da wheelhouse R26, genera
-solo stato sintetico, mette il replay in pausa, produce lo snapshot e
-termina prima che il secondo runner possa avviarsi. Il secondo verifica
-le impronte fuori dall'archivio, installa la candidata e verifica le ricevute,
-il rifiuto del backup stantio, la deduplicazione concorrente e la
-riconciliazione di saldo e riserve. Poi riavvia l'eseguibile della release
-precedente da uno snapshot **successivo** all'aggiornamento. I pin sintetici
-del replay legano commit e manifest R26 anche con wheel identici. Non è
-una migrazione di produzione, un failover automatico né un lease distribuito.
+distinti. A è la base della #122 già verificata, con la governance
+#123; B è la candidata 08. Il collaudo installa entrambi i bundle
+R26 e controlla che il modulo installato B esponga la nuova guardia
+di attivazione offline che A non espone. Non è una promessa di
+compatibilità per versioni diverse da questa coppia.
+La sorgente esercita un writer sintetico sotto systemd; l'host viene
+osservato attivo, poi in pausa e con il servizio fermo e mascherato
+persistentemente. Un tentativo di riavvio deve essere rifiutato.
+Le impronte del trasferimento e dell'osservazione viaggiano fuori
+dall'archivio. B resta in pausa se la prova manca, è incompatibile
+o indica che il writer può ripartire. Dopo l'attivazione esplicita,
+B conserva ricevute, deduplica il replay e modifica le riserve; A
+rilegge saldo, riserve e ricevute dallo stato avanzato al rollback.
+Un backup stantio non è accettato. È un collaudo offline del cutover
+manuale, non una migrazione di produzione o un lock distribuito.
 
 Per una migrazione reale non basta copiare due database: si deve prima
 fermare, disabilitare e verificare ogni supervisore/writer sull'host

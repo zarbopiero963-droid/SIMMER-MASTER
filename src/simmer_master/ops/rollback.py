@@ -98,3 +98,19 @@ def restore(worker, source, expected_sha, directory, build):
     finally:
         temp.unlink(missing_ok=True)
     return ReplayWorker(root)
+
+
+def resume_handoff(worker, plan, build, handoff, expected_sha, fence):
+    """Resume a restored offline worker after an operator-verified source stop.
+
+    The supervisor observation and expected SHA must travel out of band.
+    This is not a distributed lock or protection against a dishonest operator.
+    """
+    scalar(expected_sha, SHA)
+    if (digest(handoff) != expected_sha or fence != {
+        "handoff_sha256": expected_sha,
+        "active_state": "inactive", "main_pid": 0, "unit_state": "masked",
+        "restart_denied": True,
+    }):
+        raise ValueError("Source fencing not verified")
+    worker.resume(plan, build)

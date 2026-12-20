@@ -4,6 +4,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import shutil
+import time
 
 from simmer_master.multiprovider.core import Environment, Profile
 from simmer_master.multiprovider.ledger import Account, Balance, Ledger, Snapshot
@@ -31,11 +32,24 @@ def replay_image(worker):
         return db.execute("SELECT job,slot,digest FROM schedule ORDER BY job,slot").fetchall()
 
 
-def source(root, artifact, build):
+def supervise(root, build):
     journal = ReplayWorker(private(root, "origin"), create=True)
     journal.resume(PLAN, build)
-    require(journal.step(PLAN, JOBS, build, 180) == "progress", "Expected one original receipt")
+    journal.step(PLAN, JOBS, build, 180)
+    (root / "ready").touch()
+    while True:
+        time.sleep(0.1)
+        journal.step(PLAN, JOBS, build, 180)
+
+
+def pause_source(root):
+    journal = ReplayWorker(root / "origin")
+    require(len(replay_image(journal)) == 1, "Expected one original receipt")
     journal.pause()
+
+
+def source(root, artifact, build):
+    journal = ReplayWorker(root / "origin")
     require(journal.step(PLAN, JOBS, build, 240) == "paused", "Origin was not fenced")
     image, sha = snapshot(journal, artifact)
     ledger = Ledger(root / "ledger.sqlite")
@@ -53,7 +67,8 @@ def source(root, artifact, build):
     }))
 
 
-def destination(root, artifact, build):
+def destination(root, artifact, build, expected_sha):
+    from simmer_master.ops.rollback import resume_handoff
     info = json.loads((artifact / "handoff.json").read_text())
     require(info["origin_build"] != build and info["origin_paused"],
             "Expected distinct release pins and an offline paused origin")
@@ -78,7 +93,22 @@ def destination(root, artifact, build):
             "Restored candidate must start paused")
     before = [tuple(row) for row in info["receipts"]]
     require(replay_image(target) == before, "Restore changed receipts")
-    target.resume(PLAN, build)
+    manifest = artifact / "handoff.json"
+    fence = json.loads((artifact / "fence.json").read_text())
+    observed_active = json.loads((artifact / "unfenced.json").read_text())
+    require(observed_active["active_state"] == "active" and observed_active["main_pid"] > 0,
+            "Missing actual observation of running source")
+    for bad in (None, observed_active, {**fence, "restart_denied": False},
+                {**fence, "unit_state": "enabled"}, {**fence, "handoff_sha256": "0"*64}):
+        try:
+            resume_handoff(target, PLAN, build, manifest, expected_sha, bad)
+        except ValueError as exc:
+            require(str(exc) == "Source fencing not verified" and target.status()["paused"],
+                    "Fence refusal changed destination state")
+        else:
+            raise RuntimeError("Destination accepted unverified source fence")
+    print("PASS destination stayed paused with missing or restartable source fence")
+    resume_handoff(target, PLAN, build, manifest, expected_sha, fence)
     require(target.step(PLAN, JOBS, build, 180) == "idle", "Restored slot ran twice")
     with ThreadPoolExecutor(max_workers=4) as pool:
         outcomes = list(pool.map(lambda _: ReplayWorker(target_dir).step(PLAN, JOBS, build, 240),
@@ -109,6 +139,13 @@ def destination(root, artifact, build):
     ledger.restore(image)
     require(ledger.snapshot() == image and ledger.balance(ACCOUNT) == Balance(2, 60, 40),
             "Ledger accounting differs after transfer")
+    ledger.release(ACCOUNT, "kept-hold")
+    ledger.reserve(ACCOUNT, "post-update-hold", 25)
+    advanced = ledger.snapshot()
+    require(ledger.balance(ACCOUNT) == Balance(2, 75, 25), "Wrong advanced balance")
+    previous_ledger = Ledger(returning / "ledger.sqlite")
+    previous_ledger.restore(advanced)
+    require(previous_ledger.snapshot() == advanced, "Advanced accounting lost")
     (root / "expected-rollback.json").write_text(json.dumps(after))
     print("PASS synthetic handoff/paused restore, deduplication, rollback and ledger equivalence")
 
@@ -121,22 +158,32 @@ def restart_previous(root, artifact, build):
     journal.resume(PLAN, build)
     require(journal.step(PLAN, JOBS, build, 240) == "idle", "Previous release repeated a slot")
     journal.pause()
+    ledger = Ledger(root / "rollback" / "ledger.sqlite")
+    require(ledger.balance(ACCOUNT) == Balance(2, 75, 25) and
+            len(ledger.snapshot().reservations) == 3, "Previous release lost advanced accounting")
     require(replay_image(journal) == expected, "Previous release changed recovered receipts")
     print("PASS previous executable resumed offline without repeating work")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=("source", "destination", "restart-previous"))
+    parser.add_argument("phase", choices=("supervise", "pause-source", "source", "destination", "restart-previous"))
     parser.add_argument("root", type=Path)
     parser.add_argument("artifact", type=Path)
     parser.add_argument("build")
+    parser.add_argument("--expected-sha")
     opts = parser.parse_args()
     if opts.phase == "restart-previous":
         return restart_previous(opts.root, opts.artifact, opts.build)
+    if opts.phase == "pause-source":
+        return pause_source(opts.root)
+    if opts.phase == "source":
+        return source(opts.root, opts.artifact, opts.build)
     require(not opts.root.exists(), "Use a fresh scratch directory")
     opts.root.mkdir(mode=0o700)
-    (source if opts.phase == "source" else destination)(opts.root, opts.artifact, opts.build)
+    if opts.phase == "supervise":
+        return supervise(opts.root, opts.build)
+    return destination(opts.root, opts.artifact, opts.build, opts.expected_sha)
 
 
 if __name__ == "__main__":

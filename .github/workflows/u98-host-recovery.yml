@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'ops/portable/**'
+      - 'src/simmer_master/ops/rollback.py'
       - '.github/workflows/u98-host-recovery.yml'
 permissions:
   contents: read
@@ -15,6 +16,7 @@ jobs:
       build: ${{ steps.backup.outputs.build }}
       boot: ${{ steps.backup.outputs.boot }}
       handoff: ${{ steps.backup.outputs.handoff }}
+      fence: ${{ steps.backup.outputs.fence }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -36,10 +38,52 @@ jobs:
           build=$(python ops/portable/seal.py "$root/bundle")
           python ops/portable/install.py "$root/bundle" "$build" "$root/release"
           pin=$(printf '%s %s\n' "$previous" "$build" | sha256sum | cut -d' ' -f1)
+          unit=u98-offline-fixture.service
+          trap 'sudo systemctl stop "$unit" || true' EXIT
+          sudo install -d /usr/local/lib/systemd/system
+          printf '[Service]\nUser=%s\nRestart=always\nExecStart=%s -I %s supervise %s %s %s\n' \
+            "$(id -un)" "$root/release/venv/bin/python" "$PWD/ops/portable/prove-host-recovery.py" \
+            "$root/origin" "$root/transfer" "$pin" |
+            sudo tee "/usr/local/lib/systemd/system/$unit" >/dev/null
+          sudo systemctl daemon-reload
+          sudo systemctl start "$unit"
+          for _ in {1..30}; do
+            test ! -f "$root/origin/ready" || break
+            sleep 0.2
+          done
+          test -f "$root/origin/ready"
+          test "$(systemctl show -p ActiveState --value "$unit")" = active
+          test "$(systemctl show -p MainPID --value "$unit")" -gt 0
+          "$root/release/venv/bin/python" -I ops/portable/prove-host-recovery.py pause-source "$root/origin" "$root/transfer" "$pin"
+          test "$(systemctl show -p ActiveState --value "$unit")" = active
+          # Actual active, restartable source is observed before fencing: not valid for B.
+          before_active=$(systemctl show -p ActiveState --value "$unit")
+          before_unit=$(systemctl show -p UnitFileState --value "$unit")
+          before_pid=$(systemctl show -p MainPID --value "$unit")
+          sudo systemctl mask --now "$unit"
+          test "$(systemctl show -p ActiveState --value "$unit")" = inactive
+          test "$(systemctl show -p MainPID --value "$unit")" = 0
+          test "$(systemctl show -p UnitFileState --value "$unit")" = masked
+          if sudo systemctl start "$unit"; then
+            echo 'Unexpectedly restarted the fenced source' >&2
+            exit 1
+          fi
+          test "$(systemctl show -p ActiveState --value "$unit")" = inactive
+          test "$(systemctl show -p MainPID --value "$unit")" = 0
+          echo 'PASS supervised source initially active; stop/mask verified; restart refused'
           "$root/release/venv/bin/python" -I ops/portable/prove-host-recovery.py source "$root/origin" "$root/transfer" "$pin"
           cp -a "$root/bundle" "$root/transfer/previous-bundle"
           handoff=$(sha256sum "$root/transfer/handoff.json" | cut -d' ' -f1)
-          printf 'build=%s\nboot=%s\nhandoff=%s\n' "$build" "$(cat /proc/sys/kernel/random/boot_id)" "$handoff" >> "$GITHUB_OUTPUT"
+          jq -n --arg hash "$handoff" --arg active "$before_active" \
+            --arg state "$before_unit" \
+            --argjson pid "$before_pid" \
+            '{handoff_sha256:$hash,active_state:$active,main_pid:$pid,unit_state:$state,restart_denied:false}' >"$root/transfer/unfenced.json"
+          jq -n --arg hash "$handoff" --arg active "$(systemctl show -p ActiveState --value "$unit")" \
+            --arg state "$(systemctl show -p UnitFileState --value "$unit")" \
+            --argjson pid "$(systemctl show -p MainPID --value "$unit")" \
+            '{handoff_sha256:$hash,active_state:$active,main_pid:$pid,unit_state:$state,restart_denied:true}' >"$root/transfer/fence.json"
+          fence=$(sha256sum "$root/transfer/fence.json" | cut -d' ' -f1)
+          printf 'build=%s\nboot=%s\nhandoff=%s\nfence=%s\n' "$build" "$(cat /proc/sys/kernel/random/boot_id)" "$handoff" "$fence" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: u98-synthetic-paused-handoff
@@ -54,6 +98,7 @@ jobs:
       PREVIOUS_BUILD: ${{ needs.source.outputs.build }}
       SOURCE_BOOT: ${{ needs.source.outputs.boot }}
       EXPECTED_HANDOFF: ${{ needs.source.outputs.handoff }}
+      EXPECTED_FENCE: ${{ needs.source.outputs.fence }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
@@ -78,7 +123,10 @@ jobs:
           python ops/portable/install.py "$root/bundle" "$build" "$root/release"
           python ops/portable/install.py "$root/transfer/previous-bundle" "$PREVIOUS_BUILD" "$root/previous"
           test "$(sha256sum "$root/transfer/handoff.json" | cut -d' ' -f1)" = "$EXPECTED_HANDOFF"
+          test "$(sha256sum "$root/transfer/fence.json" | cut -d' ' -f1)" = "$EXPECTED_FENCE"
           target_pin=$(printf '%s %s\n' "$(git rev-parse HEAD)" "$build" | sha256sum | cut -d' ' -f1)
           origin_pin=$(python -c 'import json,sys; print(json.load(open(sys.argv[1]))["origin_build"])' "$root/transfer/handoff.json")
-          "$root/release/venv/bin/python" -I ops/portable/prove-host-recovery.py destination "$root/target" "$root/transfer" "$target_pin"
+          "$root/previous/venv/bin/python" -I -c 'from simmer_master.ops import rollback; assert not hasattr(rollback, "resume_handoff")'
+          "$root/release/venv/bin/python" -I -c 'from simmer_master.ops.rollback import resume_handoff; assert callable(resume_handoff)'
+          "$root/release/venv/bin/python" -I ops/portable/prove-host-recovery.py destination "$root/target" "$root/transfer" "$target_pin" --expected-sha "$EXPECTED_HANDOFF"
           "$root/previous/venv/bin/python" -I ops/portable/prove-host-recovery.py restart-previous "$root/target" "$root/transfer" "$origin_pin"
