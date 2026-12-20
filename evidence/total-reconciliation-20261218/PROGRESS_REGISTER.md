@@ -164,3 +164,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - DEC-1: [delta commenti/decisioni](GITHUB_DECISION_DELTA_AFTER_SNAPSHOT.csv) per #88/#97/#104/#111/#113/#114/#115 dal 18/12 18:00 UTC, 189 voci annotate di cui 19 ricondotte individualmente a decisioni, prove riferite e rinvii. Separati i checkpoint non decisionali; non sommare al ledger storico senza deduplicare. A-02 corretto nel perimetro del finding, da rivedere sul finale; F-01 e gate Toronto restano aperti.
 
 - SX-COV1: [60 rotte REST SX](SX_BET_REST_CAPABILITY_ENVIRONMENT_CROSSWALK.csv) con collegamento 1:1 ai blocchi campo/operazione, auth, unità E, profili Toronto/Mainnet e prove pianificate. Assente binding attuale su main, nessun accesso. F-01 parzialmente corretto: restano WS/on-chain/UI e gate RFQ/client.
+
+- SX-COV2: [21 riferimenti fuori dal pin REST SX](SX_BET_NON_REST_CAPABILITY_ENVIRONMENT_CROSSWALK.csv): 13 pattern WS + 8 riferimenti token/SDK/UI/Safe. Corrette anche le assegnazioni di due GET Partner. F-01/F-02 da rirevisionare; F-03 e piano E aperti. Nessun incremento del conteggio PR o delle prove autentiche.
