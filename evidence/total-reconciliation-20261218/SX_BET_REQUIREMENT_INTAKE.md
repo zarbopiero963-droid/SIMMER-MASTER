@@ -54,3 +54,5 @@ Riletti corpo #115, commenti di mandato Safe, copertura, Toronto e fee già iden
 | Rewards, tornei, crediti promozionali | Flussi e condizioni descritti nelle guide UI; nessuna rotta pubblica qualificata per claim/adesione o uso promozionale. | Non includere nel bankroll Toronto né nel P&L ordinario; nessuna automazione senza prova e decisione. |
 
 Per dettagli UI/account vedi [SX23](SX_BET_UI_ACCOUNT_REWARDS_RULES_REVIEW.md). La [guida CE indicizzata](https://docs.sx.bet/developers/capital-efficiency) espone anche una vista con rotte legacy: non usarla per riempire campi V3 o confondere protocollo live e documentazione archiviata. I criteri di prova sono proposte; nessun uso di credenziali, rete operativa, firma o fondi.
+
+- Raccordo successivo: [60 rotte REST per capacità/ambiente e campo](SX_BET_REST_CAPABILITY_ENVIRONMENT_CROSSWALK.md). Non introduce integrazione applicativa o test provider; raccordo di WS/SDK/on-chain/UI rimane distinto.
