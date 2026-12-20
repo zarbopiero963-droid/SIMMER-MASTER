@@ -317,8 +317,10 @@ class SimmerRestReads:
         self.skills_enabled = skills_enabled is True
         self._fixture_mode = transport is not None
         self._transport = _provider_https if transport is None else transport
-        from .adapters.sdk_read import GuardedSdkRouteReads
-        self._sdk_reads = GuardedSdkRouteReads(pinned_sdk_sdist) if pinned_sdk_sdist is not None else None
+        self._sdk_reads = None
+        if pinned_sdk_sdist is not None:
+            from .multiprovider.simmer_plugin import SIMMER
+            self._sdk_reads = SIMMER.sdk_reads(sdist=pinned_sdk_sdist)
         self._requests = defaultdict(deque)
         self._lock = threading.Lock()
 

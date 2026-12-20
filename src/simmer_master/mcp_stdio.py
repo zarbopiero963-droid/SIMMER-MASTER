@@ -1042,7 +1042,7 @@ def _load_provider_sim_intent(path):
         raise ValueError("Invalid private SIM intent file.") from None
 
 
-def main():
+def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--build-sha", required=True)
@@ -1090,7 +1090,7 @@ def main():
     parser.add_argument("--offline-status-dir", type=Path)
     parser.add_argument("--sdk-adapter-status", action="store_true",
                         help="Expose the opt-in local SDK adapter diagnostic over STDIO only.")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     read_key = os.environ.get("SIMMER_MASTER_READ_API_KEY") or None
     read_agent = os.environ.get("SIMMER_MASTER_READ_AGENT_ID") or None
     try:
@@ -1228,7 +1228,8 @@ def main():
         if (folder.is_symlink() or not folder.is_dir() or folder.stat().st_mode & 0o077
                 or fleet_file.is_symlink() or not fleet_file.is_file()):
             parser.error("Use an existing isolated SIM fixture ledger in a private directory")
-    reads = SimmerRestReads(
+    from .multiprovider.simmer_plugin import SIMMER
+    reads = SIMMER.rest_reads(
         pinned_sdk_sdist=args.pinned_sdk_sdist,
         catalog_enabled=catalog_enabled or args.sim_catalog_page or args.sim_catalog_scan or recovery_key is not None or args.sim_market_observations or args.sim_public_venue_book, portfolio_enabled=portfolio_enabled, risk_enabled=risk_enabled, events_enabled=events_enabled, skills_enabled=skills_enabled,
         public_health_proxy=os.environ.get("SIMMER_MASTER_PUBLIC_HEALTH_PROXY") or None,
