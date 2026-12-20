@@ -13,3 +13,7 @@ Nessun test provider, nessuna nuova PR o cambio al conteggio candidato.
 ## CW-GROUP2
 
 I 20 casi sopra descritti hanno ora una [disposizione individuale](V3_MASTER_CONTROL_HISTORICAL_BOUNDARY_DECISIONS.csv): registrazione documentale, limiti, responsabilità di tracciamento e condizione futura, senza abilitazione o assegnazione implicita di una nuova integrazione. Per Hyperliquid, combo, wallet, riscatto e x402 il registro distingue simboli/requisiti dalla disponibilità, dal contratto pubblico e dall’autorizzazione. 86 join esatti, 31 destinazioni ancora da verificare, 20 disposizioni condizionate. Tutte le nuove verifiche operative sono NOT_RUN. Resta la verifica inversa delle schede, dei 31 casi e della completezza storica.
+
+## CW-GROUP3
+
+[Controllo individuale delle 31 destinazioni](V3_MASTER_CONTROL_HISTORICAL_ASSIGNMENT_CHECK.csv): ogni assegnazione ha confine motivato e ID E esistente. Corretto il caso dei risultati esatti distinguendo Simmer da SX e Kalshi, e il cashout distinguendo PAPER da SIM. Esperimenti ospitati, lettura stato e run/log locali rimangono separati. Copertura delle assegnazioni di governo 137/137 (86 join B, 31 check documentali, 20 perimetri condizionati); non è copertura funzionale del provider né prova inversa che tutte le richieste della V3 siano rappresentate nei 137. Segue verifica inversa delle schede.

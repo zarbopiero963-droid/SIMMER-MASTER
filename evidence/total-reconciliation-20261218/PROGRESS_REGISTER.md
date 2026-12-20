@@ -176,3 +176,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - CW-GROUP1: [137 gruppi storici](V3_MASTER_CONTROL_HISTORICAL_GROUP_TRACE.csv) agganciati al proprietario di scheda; 86 con almeno una rotta B esatta, 31 destinazioni esplicite da verificare, 20 residui semantici. Join SDK/C aggiunti senza attribuire equivalenza per nome. A-01 resta aperto; nessuna prova autentica.
 
 - CW-GROUP2: [20 disposizioni individuali](V3_MASTER_CONTROL_HISTORICAL_BOUNDARY_DECISIONS.csv) per i residui senza join B, con condizione futura, riferimento e owner di tracciamento. Nessuna attivazione, prova provider o nuova unità E; restano 31 assegnazioni da verificare e controllo inverso delle schede.
+
+- CW-GROUP3: [verifica delle 31 destinazioni](V3_MASTER_CONTROL_HISTORICAL_ASSIGNMENT_CHECK.csv) con motivazione e ID E allineati; 137 assegnazioni storiche tracciate. Corretto l’ambito risultati esatti e distinta la chiusura PAPER/SIM. Restano controllo inverso delle schede e revisione. Nessun test operativo o variazione al candidato.
