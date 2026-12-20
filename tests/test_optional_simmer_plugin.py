@@ -64,6 +64,88 @@ main(['--without-simmer'])
                 main(["--build-sha", "fixture"])
             legacy.assert_called_once_with(["--build-sha", "fixture"])
 
+    def test_enabled_stdio_uses_real_rest_boundary_without_fallback(self):
+        import anyio
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+        from tempfile import TemporaryDirectory
+
+        script = """
+import socket
+import sys
+from unittest.mock import patch
+from simmer_master.rest_reads import HttpResponse
+from simmer_master.multiprovider.stdio import main
+
+calls = []
+def unavailable(method, url, *_args, **_kwargs):
+    assert (method, url) == ('GET', 'https://api.simmer.markets/api/sdk/health')
+    calls.append(url)
+    assert len(calls) == 1
+    return HttpResponse(503, {}, b'')
+
+def reject(*a, **k):
+    raise AssertionError('Unexpected connection')
+socket.socket.connect = socket.socket.connect_ex = socket.create_connection = reject
+with patch('simmer_master.rest_reads._provider_https', unavailable):
+    main(['--evidence-dir', sys.argv[1], '--build-sha', '1' * 40])
+"""
+        def spec(directory):
+            root = Path(__file__).resolve().parents[1]
+            return StdioServerParameters(command=sys.executable, args=["-c", script, directory],
+                                         env={"PYTHONPATH": str(root / "src")}, cwd=root)
+
+        async def handshake(directory):
+            with anyio.fail_after(15):
+                async with stdio_client(spec(directory)) as (read, write):
+                    async with ClientSession(read, write) as session:
+                        await session.initialize()
+                        self.assertIn("sm_get_health", [tool.name for tool in (await session.list_tools()).tools])
+                        result = await session.call_tool("sm_get_health", {})
+                        self.assertTrue(result.isError)
+                        self.assertEqual(result.structuredContent["error"]["code"], "UPSTREAM_UNAVAILABLE")
+                        self.assertNotIn("data", result.structuredContent)
+
+        with TemporaryDirectory() as directory:
+            anyio.run(handshake, directory)
+
+    def test_real_native_relay_stops_after_unavailable_preflight(self):
+        from simmer_master.execution.sim_order import Order
+        from simmer_master.multiprovider.simmer_plugin import SIMMER
+        from simmer_master.policy import PROVIDER_ORIGIN
+        from simmer_master.rest_reads import HttpResponse, ProviderError
+        from unittest.mock import Mock
+
+        read = Mock(return_value=HttpResponse(503, {}, b""))
+        dispatch = Mock(side_effect=AssertionError("Unapproved write"))
+        approved = Order.parse({"market_id": "offline", "side": "yes", "action": "buy",
+                                "amount": "1", "venue": "sim", "dry_run": False,
+                                "idempotency_key": "test-key-not-real"})
+        relay = SIMMER.native_mcp_relay(approved=approved, agent="fixture-agent", read=read,
+                                       dispatch=dispatch)
+        with self.assertRaises(ProviderError) as failure:
+            relay(method="GET", url=PROVIDER_ORIGIN + "/api/sdk/agents/me")
+        self.assertEqual(failure.exception.code, "BLOCKED_PROVIDER_CONTRACT")
+        with self.assertRaises(ProviderError) as denied:
+            relay(method="POST", url=PROVIDER_ORIGIN + "/api/sdk/trade", body={})
+        self.assertEqual(denied.exception.code, "BLOCKED_AUTHORIZATION")
+        read.assert_called_once_with("/api/sdk/agents/me", {})
+        dispatch.assert_not_called()
+
+    def test_real_sdk_binding_rejects_bad_pin_without_rest_fallback(self):
+        from simmer_master.adapters.sdk_read import SDKGuardError
+        from simmer_master.multiprovider.simmer_plugin import SIMMER
+        from tempfile import TemporaryDirectory
+
+        with TemporaryDirectory() as directory:
+            archive = Path(directory, "not-the-sdk.tar.gz")
+            archive.write_bytes(b"synthetic invalid archive")
+            with patch("simmer_master.rest_reads._provider_https",
+                       side_effect=AssertionError("Unexpected REST fallback")) as transport:
+                with self.assertRaisesRegex(SDKGuardError, "does not match the pinned"):
+                    SIMMER.rest_reads(pinned_sdk_sdist=archive)
+                transport.assert_not_called()
+
     def test_plugin_lazy_binds_each_existing_surface(self):
         from simmer_master.multiprovider.simmer_plugin import SIMMER
         cases = [

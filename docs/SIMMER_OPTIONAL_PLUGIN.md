@@ -31,3 +31,10 @@ catalogue in a cold child process that rejects Simmer imports, Simmer
 environment lookups and outbound connections. Other tests cover exact
 delegation, errors without fallback, and refusal of mixed flags. These do not
 certify connectivity, order execution or any account permissions.
+
+The enabled-path offline checks also use a real STDIO session and REST adapter
+with only the HTTPS boundary replaced by a 503 fixture. They check the
+`UPSTREAM_UNAVAILABLE` result without fixture or provider substitution. The
+real guarded SDK binding rejects an invalid archive pin with no REST fallback;
+the real native relay rejects an unavailable preflight, denies the subsequent
+request and never calls dispatch. No real credentials or remote calls are used.
