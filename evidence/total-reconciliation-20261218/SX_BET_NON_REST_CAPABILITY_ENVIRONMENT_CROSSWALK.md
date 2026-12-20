@@ -1,0 +1,11 @@
+# SX-COV2 — capacità SX fuori dal pin REST
+
+Il [registro](SX_BET_NON_REST_CAPABILITY_ENVIRONMENT_CROSSWALK.csv) separa 13 pattern WS, due forme documentali per il token, gli esempi di client, due comportamenti UI e tre classi Safe e la lettura settled P&L fuori pin (`AUTH-03`, documentazione dei permessi ma schema e ambienti da verificare). Sono 22 righe di tracciabilità, non 22 operazioni aggiuntive rispetto al pin da 60. I dettagli dei payload sono nel [confronto per canale](SX_BET_REALTIME_PAYLOAD_CROSSWALK.md); le rotte Safe per singolo contratto restano nell’[audit Safe](SX_BET_SAFE_REFERENCE_AUDIT.md). Nessuna nuova capacità su main o esposta dal nostro MCP. Tutte le verifiche di ambiente sono NOT_RUN.
+
+- La [reference generale](https://docs.sx.bet/developers/realtime-reference) distingue feed pubblici e account e descrive la retention per namespace. Il feed ordini pubblici compare anche nella propria reference: presenza documentale non è promessa di retention. Le trame pubbliche non attestano saldo, fill privati o eseguibilità.
+- Le due forme del token non diventano alias auto-selezionabili; sono fuori pin. Token, catena, profilo, wallet/proxy, storage, cache e ledger non possono essere condivisi tra Toronto e mainnet. Nessun fallback. Al MCP può arrivare una vista dati autorizzata, non il token.
+- Il [quickstart](https://docs.sx.bet/developers/quickstart) usa librerie di trasporto e firma in due linguaggi; questo non dimostra l’esistenza di un SDK ufficiale nativo e versionato paragonabile a quello Simmer. Non assegnata certificazione SDK.
+- Non equiparare UI, API pubblica e canali passivi per RFQ. La creazione bettor non è dimostrata; un feed maker non la sostituisce e la sua lacuna non blocca le singole. Per Safe le letture, la preparazione mutativa e la firma/esecuzione restano separate. La prova Toronto richiederà mandato futuro distinto, nessuna chiave o firma in questa PR.
+- Allineati gli ultimi due GET Partner al primario condizionale SX-ACCOUNT-EXTRAS. Le nove occorrenze SX-V3-READ + MP-LEDGER nel registro precedente distinguono la responsabilità primaria per la lettura dall’integrazione contabile, non due proprietari della stessa rotta.
+
+F-01 e F-02: correzioni documentali da rivalutare in revisione; F-03 e gli archi dei client/restanti gates non risolti da questa tranche. Non modificato il conteggio candidato.

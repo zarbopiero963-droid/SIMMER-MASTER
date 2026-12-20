@@ -3,6 +3,16 @@
 Punto unico di ripartenza richiesto in [#97](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/97). Data: 2026-12-18. Base: `main` @ `16da2ce`.
 I fatti sono marcati VERIFIED (osservati, con fonte), DERIVED (calcolati dai registri) o PENDING.
 
+## Quadro corrente DOC-FUNCTIONAL (20/12 UTC)
+
+La tabella storica del 18/12 sotto conserva le condizioni di partenza, non descrive lo stato della #114. Base del confronto corrente: `8e0814ad2b0eba6c7163de25e9c28dea3fe97648`.
+
+- **Documentazione e API**: 92 schede fonte con note; 88 disposizioni OpenAPI (OA-4 + OA-5), inclusi i limiti di tipizzazione OA-1. Queste misure non sono attestazioni end-to-end. [E-COV4](E_GUIDE_CAPABILITY_BOUNDARIES.md) esplicita capacità fuori dalle rotte, ritiri e piano; le 87 ancore storiche REVIEW_REQUIRED non sono contate come nuove funzioni.
+- **MCP**: 67/88 collegamenti nominali, 24/88 classificazioni CALLABLE statiche; non equivalgono a parità o esecuzione autentica. 30 operazioni CLI Node fuori dal denominatore MCP.
+- **Continuità #111**: la [matrice D](EXTERNAL_DEPENDENCIES_PROVIDER_CONTINUITY_MATRIX.md) e CONT-B1 riportano B; [C è documentata a parte](SIMMER_CONTINUITY_WINDOW_C_DELTA.md), solo come lettura riportata non rieseguita. Nessun HARD REAL promosso.
+- **Roadmap**: [vista candidata E](E_EXECUTION_DAG_CANDIDATE.md), 41 (29 base, 12 esterne), sette condizionali fuori dal totale e #89 separata. Dopo merge, CI verde su `main` e rapporto con confronto a `0154855`, si procede una PR alla volta solo nel perimetro invariato già approvato. Le variazioni sostanziali richiedono un nuovo assenso. Si applica la [decisione del 20/12](E_OWNER_DECISION_20261220.md).
+- **Chiusura**: non ancora candidata al merge. Consolidare la checklist del mandato con riscontri e limiti espliciti, verificare delta GitHub e diff documentale, quindi review A–F e CI sullo SHA finale.
+
 ## 1. Vincoli in vigore (owner)
 
 - LIVE OFF, piano Free, budget reale 0 €.
@@ -10,7 +20,7 @@ I fatti sono marcati VERIFIED (osservati, con fonte), DERIVED (calcolati dai reg
 - Nessuna modifica ad AGENTS.md, ai contratti API, alle impostazioni dell'account o alle posizioni preesistenti (inclusi i 2 residui dust).
 - La 102-C non è iniziata e richiede l'autorizzazione dell'owner.
 
-## 2. Stato per area
+## 2. Stato storico per area al 18/12 (non operativo)
 
 | Area | Stato | Evidenza | Prossima azione |
 |---|---|---|---|
@@ -35,7 +45,7 @@ Rispetto alla sequenza del 17/12 ci sono due scostamenti, entrambi dichiarati:
 - FU-102-JD è inserita nel blocco #102, prima della 102-C;
 - R103 precede R101, perché #103 si dichiara dipendenza del motore delle strategie #101.
 
-Le voci successive a #101 sono una **proposta** e richiedono l'approvazione dell'owner.
+Nella sequenza storica del 17/12 le voci successive a #101 erano una proposta. Per l'ordine corrente vale il DAG e l’[assenso del 20/12](E_OWNER_DECISION_20261220.md).
 
 1. PR-DOC-RECON (questa PR)
 2. FU-102-JD
@@ -61,7 +71,7 @@ Le voci successive a #101 sono una **proposta** e richiedono l'approvazione dell
 
 Fuori dal minimo: OPT-AUDIT-BRANCH e FU-AGENTS-02 (opzionali o condizionali); COMM-89 (sospesa).
 
-## 4. Decisioni riservate all'owner
+## 4. Decisioni riservate al 18/12 (storico; vedere il 20/12 per gli esiti)
 
 - Nuova autorizzazione SIM_WRITE per 102-C e per le FU-98-B. Va valutata dopo la finestra B: lo stato della venue `sim` dopo la sospensione non è ancora verificato.
 - Destinazione dei rami non integrati (`audit/independent-reconciliation-2026-12-13`, `audit/sim-reconciliation-candidate`).
@@ -80,3 +90,11 @@ Tutte le 18 attività sono pianificate e tracciate in [E_MAPPING](E_MAPPING.md#m
 4. 102-C e prove Simmer esterne appena ricorrono disponibilità, evidenza e autorizzazioni specifiche; non bloccano i componenti indipendenti. Gate finale e demo del provider conservano perimetri distinti.
 
 Scenario conclusivo #113: VPS pulita, Simmer disattivato (poi indisponibile), mercato e book diretti, due strategie simulate sullo stesso esito, cashout parziale, riavvio e recupero dei saldi/ordini attribuiti. Nessun ordine esterno. Collaudo di 24 ore con soglie dichiarate prima della prova; nessun PASS anticipato.
+
+## DOC-FUNCTIONAL
+
+La PR #114 è autorizzata per i soli documenti. Base 8e0814a; stato e residui nel [dossier DOC-FUNCTIONAL](DOC_FUNCTIONAL.md). M01/M02 statici e verifiche runtime distinte; nessuna promozione di gate autentici.
+
+### Delta supporto 19/12
+
+[SUP-1…6 e criteri](SIMMER_SUPPORT_20261219_DELTA.md): fonte attribuita al provider tramite #88, non prova runtime. Conservare limiti per venue e stati HARD REAL esistenti. Nessuna operazione o nuova autorizzazione.

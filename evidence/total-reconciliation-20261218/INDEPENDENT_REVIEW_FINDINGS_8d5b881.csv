@@ -1,0 +1,7 @@
+"sha","review","verdetto","finding","evidenza","correzione","stato"
+"8d5b8811129ec7f70a8ceacb8c0514f26061ad02","A","NON_APPROVABILE","A8-01/02","E_MAPPING applicava ancora il vecchio gate; strategia M15 non verificabile requisito per requisito","Precedenza #88 uniformata; lifecycle, modalità, controlli per strategia e prove PAPER R101 espliciti; nota di tracciabilità M01–M18","DA_RIVERIFICARE"
+"8d5b8811129ec7f70a8ceacb8c0514f26061ad02","B","APPROVABILE","B8","88×25 e 264 blocchi, SDK/MCP pin e shape SX riscontrati; nessuna prova autentica corrente","Nessun blocker","DA_RIVERIFICARE_NUOVO_SHA"
+"8d5b8811129ec7f70a8ceacb8c0514f26061ad02","C","APPROVABILE","C8-01 NON BLOCCANTE","131 ID, 86/86 pack; fixture e scrittura provider distinguibili","Precisato che ProviderSimPost è necessario per scrittura provider non per tutti i call","DA_RIVERIFICARE_NUOVO_SHA"
+"8d5b8811129ec7f70a8ceacb8c0514f26061ad02","D","APPROVABILE","D8","24 HARD REAL esatti e continuità B/C separata dal preflight attuale/futuro grant","Nessun blocker","DA_RIVERIFICARE_NUOVO_SHA"
+"8d5b8811129ec7f70a8ceacb8c0514f26061ad02","E","APPROVABILE","E8","41+7, 13 traguardi, archi Hardy Final già a monte; preflight attuale prima di 102-C","Nessun blocker; M15 precisata dopo A","DA_RIVERIFICARE_NUOVO_SHA"
+"8d5b8811129ec7f70a8ceacb8c0514f26061ad02","F","APPROVABILE","F8","60+22, 55 righe client, 154/154 manifest; join RFQM/RFQT stesso parent e contesto, bettor non dimostrato","Nessun blocker","DA_RIVERIFICARE_NUOVO_SHA"

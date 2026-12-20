@@ -1,5 +1,8 @@
 # Riconciliazione totale del progetto — 18/12/2026
 
+> Per lo stato candidato di #114 consultare [l’indice di completezza corrente](DOC_FUNCTIONAL_COMPLETENESS_INDEX.md). Numeri e finestre nelle sezioni sottostanti appartengono allo snapshot storico originario; non usarli come quadro corrente.
+
+
 Mandato: "MANDATO OPERATIVO UNIFICATO — SIMMER-MASTER TOTAL PROJECT RECONCILIATION" (owner, 18/12/2026).
 Base: `main` @ `16da2ce` (merge della PR #110, 102-B-FU). L’analisi è stata condotta su `4c476ff`; #110 modifica solo journal, riconciliazione SIM e test, senza cambiare strumenti MCP né contratti.
 Natura: **solo documentazione e registri**. Nessuna modifica a codice, contratti API, AGENTS.md, test, snapshot o evidenze storiche. LIVE OFF, piano Free, budget reale 0 €. Nessuna scrittura SIM.
@@ -36,7 +39,7 @@ Gli ID sono stabili:
 | GitHub (istantanea del 18/12 tra le 07:47Z e le 07:54Z, ricostruita dai commenti di #110; riga #110 aggiornata dopo il merge, ma con il conteggio commenti dello snapshot; #112 è questa PR, esclusa; oggi i rami sono 104) | 111 numeri: 11 issue aperte; 100 PR (98 integrate compresa #110, 2 chiuse senza merge); 674 commenti; 5 commenti inline; 2 review; 77 workflow; 103 rami; 0 milestone; 0 release; wiki disabilitata | VERIFIED (enumerazione) |
 | Lettura del contenuto dei commenti | Lette in modo strutturato le issue #2, #77, #97, #98 e #101–#104 e le sezioni FU-98. I 674 commenti non sono stati letti integralmente uno per uno. | PARTIAL |
 | Rami con lavoro non integrato (criterio: ramo senza PR integrata il cui contenuto non è su `main`. Esclusi gli 11 rami squash-merge con head uguale a quella della PR integrata, il ramo di #112 e i rami di #1 e #10, chiusi senza merge e superati; copia storica di #10 in `audit/ATLAS_RETTIFICA_PR02_PR08_STORICO.md`) | 2 (`audit/independent-reconciliation-2026-12-13`, 41 commit; `audit/sim-reconciliation-candidate`, 5 commit) | VERIFIED |
-| Strumenti MCP Python | 98 unici: 86 da 12 pack, 11 inline in `mcp_stdio`, 1 (`sm_local_fixture_strategy_report`) nel server HTTP privato di fixture. Classi: 32 CALLABLE (30 letture provider, 2 scritture SIM con gate), 47 CONTRACT_ONLY (review o diniego senza chiamata, compreso `sm_briefing` per il recinto degli effetti), 14 OFFLINE_ONLY, 3 PREVIEW_ONLY, 2 FIXTURE_ONLY. Server PAPER separato (`simmer-master-paper-mcp`): 3 strumenti OFFLINE_ONLY. | VERIFIED (analisi statica, confermata dalla revisione C) |
+| Strumenti MCP Python | 98 unici: 86 da 12 pack, 11 inline in `mcp_stdio`, 1 (`sm_local_fixture_strategy_report`) nel server HTTP privato di fixture. Classi: 31 CALLABLE (30 letture provider, 1 scrittura SIM con gate) + 1 CALLABLE_CONDITIONAL (cashout registrato con il portfolio, ma negato senza adattatore SELL), 47 CONTRACT_ONLY (review o diniego senza chiamata, compreso `sm_briefing` per il recinto degli effetti), 14 OFFLINE_ONLY, 3 PREVIEW_ONLY, 2 FIXTURE_ONLY. Server PAPER separato (`simmer-master-paper-mcp`): 3 strumenti OFFLINE_ONLY. | VERIFIED (analisi statica, confermata dalla revisione C) |
 | Bridge Node `agent37-sim-chat` | 30 handler invocabili: 13 local, 8 MCP nativi (4 letture autenticate, 2 pubbliche, 2 reference locali), 9 REST GET. Nessun POST invocabile. Profilo SIM esplicito a ogni chiamata; LIVE restituisce `LIVE_DISABLED`. | VERIFIED (analisi statica ed esecuzione offline, revisione C) |
 | Copertura delle 88 operazioni OpenAPI | 52 hanno uno strumento omonimo (12 CALLABLE, 37 CONTRACT_ONLY, 1 FIXTURE_ONLY, 1 PREVIEW_ONLY, 1 OFFLINE_ONLY). Altre 15 sono coperte da strumenti non omonimi (colonna `strumento_non_omonimo`). Totale 67/88 con uno strumento. Stati finali: 24 CALLABLE, 40 CONTRACT_ONLY, 9 PARTIAL (solo riferimenti nel codice), 12 NOT_IMPLEMENTED, 1 FIXTURE_ONLY, 1 PREVIEW_ONLY, 1 OFFLINE_ONLY. | DERIVED (euristica rivista dalla revisione C) |
 | HARD REAL (24 gate) | Storico: 9 PASS, 2 BLOCKED, 13 NOT_RUN, su SHA candidati del 9/12. Su `main` 4c476ff: 0/24 rieseguiti. | VERIFIED |
@@ -53,7 +56,7 @@ Ogni percentuale riporta numeratore, denominatore e fonte. Se il denominatore no
 | 2 | Fonti revisionate sezione per sezione | 0/92 | 0% | `MASTER_DOCUMENT_SOURCES.csv`: tutte `SECTION_BY_SECTION_REVIEW_REQUIRED` |
 | 3 | Operazioni OpenAPI coperte da uno strumento MCP (omonimo o non omonimo) | 67/88 | 76,1% | Registro B |
 | 4 | Operazioni OpenAPI invocabili verso il provider tramite MCP | 24/88 | 27,3% | Registro B (12 omonime + 12 non omonime; comprende 3 strumenti solo HTTP con scope, di cui una sola osservazione weather, e 1 scrittura SIM con gate). Non è certificazione. |
-| 5 | Strumenti MCP Python che chiamano il provider | 32/98 | 32,7% | Registro C |
+| 5 | Strumenti MCP Python classificati verso provider (31 + 1 condizionale) | 32/98 | 32,7% | Registro C |
 | 6 | Gateway Python con `tools/call` osservato in questa riconciliazione | 0/97 | 0% | Distinto da 0/32 strumenti Python classificati verso provider (statico, non autorizzazione); HTTP fixture 0/1 prove del profilo fixture; PAPER 0/3 prove MCP locali; CLI Node 0/30 invocazioni in questa tornata, `tools/call` N/A. Nessuna di queste frazioni annulla evidenze storiche. |
 | 7 | Gate HARD REAL rieseguiti su `main` 4c476ff (prima di #110) o successivo | 0/24 | 0% | HARD_REAL_24_REVERIFICATION.csv |
 | 8 | Gate HARD REAL storici PASS | 9/24 | 37,5% | Su SHA storici. Non è lo stato attuale. |
