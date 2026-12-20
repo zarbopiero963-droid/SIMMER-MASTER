@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from simmer_master.multiprovider.attribution import AttributionLedger, Intent, Receipt
+from simmer_master.multiprovider.attribution import AttributionLedger, Intent, Receipt, TerminalReceipt
 from simmer_master.multiprovider.core import Environment, Profile
 from simmer_master.multiprovider.ledger import Account
 
@@ -76,3 +76,36 @@ class AttributionTests(unittest.TestCase):
             states = list(pool.map(lambda name:self.fill(name,name,name,3),("b","c")))
         self.assertCountEqual(states,["CONFIRMED","CONTESTED"])
         self.assertEqual(self.ledger.shares(self.account,"strat","pos"),0)
+
+    def test_terminal_partial_and_zero_recovery_without_retry(self):
+        for name, units in (("partial",1),("zero",0)):
+            self.put(name)
+            if units:
+                self.fill(name,name,"f",units)
+            self.ledger.mark_unknown(self.account,name)
+            def settle(observed=10, complete=True, total=units):
+                receipt = TerminalReceipt(self.account,name,name,"CANCELED",total,observed)
+                return self.ledger.settle(self.account,name,receipt,complete=complete,fresh_since=8)
+            self.assertEqual(settle(7),"UNKNOWN")
+            self.assertEqual(settle(complete=False),"UNKNOWN")
+            self.assertFalse(self.ledger.can_reactivate(self.account))
+            expected = "TERMINAL_PARTIAL" if units else "TERMINAL_ZERO"
+            self.assertEqual(settle(),expected)
+            self.assertEqual(settle(),expected)
+            self.assertEqual(self.put(name),expected)
+            self.assertTrue(self.ledger.can_reactivate(self.account))
+        self.assertEqual(self.ledger.shares(self.account,"strat","pos"),1)
+        self.assertEqual(self.fill("partial","partial","f",1),"TERMINAL_PARTIAL")
+        self.assertEqual(self.fill("partial","partial","later",1),"CONTESTED")
+        self.assertFalse(self.ledger.can_reactivate(self.account))
+        self.assertEqual(self.ledger.shares(self.account,"strat","pos"),1)
+
+    def test_terminal_total_ahead_of_book_requires_matching_fill_and_replay(self):
+        self.put("a")
+        evidence = TerminalReceipt(self.account,"a","r","CANCELED",2,10)
+        self.assertEqual(self.ledger.settle(self.account,"a",evidence,complete=True,fresh_since=8),"UNKNOWN")
+        self.assertFalse(self.ledger.can_reactivate(self.account))
+        self.assertEqual(self.fill("a","r","f",2),"UNKNOWN")
+        self.assertFalse(self.ledger.can_reactivate(self.account))
+        self.assertEqual(self.ledger.settle(self.account,"a",evidence,complete=True,fresh_since=8),"TERMINAL_PARTIAL")
+        self.assertTrue(self.ledger.can_reactivate(self.account))

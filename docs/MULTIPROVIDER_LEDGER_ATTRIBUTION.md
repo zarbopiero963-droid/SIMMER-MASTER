@@ -30,3 +30,10 @@ Prove offline: concorrenza sulla stessa posizione, quote di strategie
 distinte, collisione tra portafogli, ricevute parziali e duplicate,
 rilettura dopo riavvio e blocco su cronologia vecchia/incompleta.
 Nessuna certificazione di provider o prova operativa autentica.
+
+Una ricevuta terminale esplicita, fresca e completa può chiudere un intento
+incerto con fill parziale o zero, mantenendo le quote già contabilizzate.
+Se il totale terminale supera le quote contabilizzate, conservare l'evidenza
+in sospeso, applicare soltanto i fill espliciti e riconciliare di nuovo la
+stessa dichiarazione terminale. La mera assenza di fill non prova uno zero.
+Dopo la chiusura, una nuova esecuzione non già deduplicata è contestata.
