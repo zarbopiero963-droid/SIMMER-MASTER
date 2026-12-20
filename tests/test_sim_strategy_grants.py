@@ -152,6 +152,44 @@ class StrategyAuthorizationTests(unittest.TestCase):
         self.assertTrue(gate.allows("sm_sim_order"))
         self.assertFalse(gate.allows("sm_sim_close_position"))
 
+    def test_operational_mcp_denies_after_revocation_on_open_clients(self):
+        import anyio
+        from mcp.shared.memory import create_connected_server_and_client_session
+        from simmer_master.mcp.admin import AdminStore, OperationalGate, Principal
+        from simmer_master.mcp_stdio import build_server, EvidenceStore
+        from simmer_master.rest_reads import SimmerRestReads
+
+        store = AdminStore(self.root / "admin.sqlite")
+        owner = Principal("owner", "owner")
+        client_a, client_b = Principal("client-a", "operator"), Principal("client-b", "operator")
+        executor = self.orders(self.issue())
+
+        def server(client):
+            gate = OperationalGate(store, client, account="account", agent=AGENT, strategy=STRATEGY)
+            evidence = EvidenceStore(self.root / "evidence", "a" * 40)
+            return gate, build_server(
+                SimmerRestReads(transport=lambda *_: self.fail("unexpected read")),
+                evidence=evidence, journal=self.journal, sim_orders=executor, local_admin_gate=gate)
+
+        async def run():
+            gate_a, server_a = server(client_a)
+            _, server_b = server(client_b)
+            name = "sm_sim_order"
+            scope = dict(gate_a.scope, tool=name)
+            grant = store.confirm(owner, store.propose(owner, "issue", scope=scope, expires=self.now + 90))
+            async with create_connected_server_and_client_session(server_a) as a:
+                async with create_connected_server_and_client_session(server_b) as b:
+                    self.assertEqual([x.name for x in (await a.list_tools()).tools], [name])
+                    self.assertEqual((await b.list_tools()).tools, [])
+                    self.assertTrue((await b.call_tool(name, BASE)).isError)
+                    self.assertFalse((await a.call_tool(name, BASE)).isError)
+                    store.confirm(owner, store.propose(owner, "revoke", grant_id=grant))
+                    self.assertEqual((await a.list_tools()).tools, [])
+                    self.assertTrue((await a.call_tool(name, BASE)).isError)
+            self.assertEqual(len(self.calls), 1)
+            self.assertEqual([x["action"] for x in store.audit(owner)].count("admit"), 1)
+        anyio.run(run)
+
     def test_expiry_is_checked_at_claim_after_observation(self):
         grant = self.issue(expires_at=self.now + 1)
         with patch("simmer_master.storage.journal.time_ns", side_effect=[

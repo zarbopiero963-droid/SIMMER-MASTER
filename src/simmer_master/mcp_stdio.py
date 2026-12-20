@@ -748,9 +748,19 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                 details["retry_after_ms"] = retry
             return {"status": "error", "request_id": request_id, "error": details}
 
+        from .mcp.admin import AdminDenied, OperationalGate
+        operation_policy = None
+        if type(local_admin_gate) is OperationalGate and name in dispatch and not deny_tool(name):
+            try:
+                operation_policy = local_admin_gate.pin(name)
+            except (AdminDenied, OSError, sqlite3.Error):
+                pass
+
         if deny_tool(name) or name not in dispatch:
             result = error("POLICY_DENIED")
-        elif local_admin_gate is not None and not local_admin_gate.allows(name):
+        elif (type(local_admin_gate) is OperationalGate and operation_policy is None
+              or local_admin_gate is not None and type(local_admin_gate) is not OperationalGate
+              and not local_admin_gate.allows(name)):
             result = error("SCOPE_DENIED")
         elif not registry.accepts(name, "inputSchema", arguments):
             result = error("VALIDATION_ERROR")
@@ -803,16 +813,11 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                 else:
                     adapter = sim_close if name == SIM_CLOSE else sim_orders
                     def execute_sim():
-                        from .mcp.admin import AdminDenied, OperationalGate
                         admission = None
-                        if type(local_admin_gate) is OperationalGate:
-                            try:
-                                policy = local_admin_gate.pin(name)
-                            except (AdminDenied, OSError, sqlite3.Error):
-                                raise ProviderError("SCOPE_DENIED", "SIM permission unavailable.", phase="local_preflight") from None
+                        if operation_policy is not None:
                             def admission(effect):
                                 try:
-                                    return policy(effect)
+                                    return operation_policy(effect)
                                 except (AdminDenied, OSError, sqlite3.Error):
                                     raise ProviderError("SCOPE_DENIED", "SIM permission unavailable.", phase="local_preflight") from None
                         if not provider_sim_orders:

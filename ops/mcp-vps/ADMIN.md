@@ -78,3 +78,38 @@ riceve diniego. Il profilo non costruisce un trasporto provider.
 | M17: dashboard, report/export | Osservazione locale esplicita e saldi con provenienza nel ledger | Fixture e ledger locale; HARD-FINAL per stato produzione |
 | #98: controllo di ogni tool/categoria operativa e revoca delle strategie in esecuzione | Non coperto universalmente: altri gateway invariati, kill switch esistente resta separato | Non verificato |
 | #98: pannello remoto e OAuth effettivo per client esterni | Nessuna estensione del profilo read-only #122 | Non verificato |
+
+### Profilo operativo locale esplicito (unità 09)
+
+Il launcher STDIO ammette l'opzione congiunta
+`--sim-operational-admin-db`, `--sim-operational-admin-client` e
+`--sim-operational-admin-account` solo sulla corsia SIM già autorizzata.
+Il gestore locale decide il binding account/client. Agente e strategia vengono
+dal permesso o grant già verificato della corsia, non dagli argomenti MCP.
+La modalità è SIM, la venue è sim e il trasporto è quello Simmer già fissato.
+In questo profilo sono governati `sm_sim_order` e
+`sm_sim_close_position` quando presenti nel registry. Nessun altro tool
+viene ammesso automaticamente; la diagnostica e il pannello restano
+profili separati. Il launcher storico privo di binding non è certificato
+come governato dal nuovo registro.
+
+| Caso richiesto | Gate locale #125 e criterio di estensione |
+|---|---|
+| Strategia attiva | Registro strategia e grant amministrativo valgono entrambi a ogni nuova ammissione; per altri worker, prova di stop dei nuovi effetti nel rispettivo gate strategia. |
+| Operazione asincrona | Verifica dopo l'ultimo await esplicito di preparazione, prima dell'ammissione del trasporto. |
+| Retry/cooldown | Il trasporto corrente non ritenta; ogni futuro tentativo deve rivalutare il grant nel gate del worker. |
+| Prima dell'invio | Il pin del grant è riletto nella transazione di ammissione, serializzata con la revoca; il lock non resta aperto durante la rete. |
+| Più client | Sessioni contemporanee con identità launcher distinte non condividono il grant. Il test client remoti resta nell'unità 16 / gate per client. |
+| Riavvio | Revoca e audit SQLite persistono; non si rigenera un grant al restart. |
+| Scadenza | Scadenza controllata sia al pin sia al momento dell'ammissione. |
+| Sessione precedente | La revoca nega dispatch futuri e fa fallire un pin già acquisito ma non ammesso, anche con una nuova concessione identica. |
+| Isolamento | Account, agente, strategia, venue, modo, strumento e client esatti; provider Simmer fisso, nessun fallback. Altri adattatori richiedono binding e prova nel loro gate. |
+| Audit | Revoche e ammissioni registrate nel ledger amministrativo; stato di invio conservato separatamente dal Journal. |
+
+L'ammissione, non la risposta del provider, è il punto che ordina l'operazione
+rispetto alla revoca. Non si può ritirare retroattivamente un tentativo ammesso
+o già inviato: il Journal conserva l'esito incerto e la riconciliazione è in
+sola lettura, senza reinvio o liquidazione automatica. Il kill switch
+rimane indipendente; le operazioni manuali già autorizzate mantengono il proprio
+grant e il proprio percorso. La prova impiega fixture offline; non certifica
+grant su strategie H24 future, OAuth remoto, provider aggiuntivi o LIVE.
