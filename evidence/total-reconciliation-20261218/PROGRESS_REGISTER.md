@@ -182,3 +182,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - CW-INV1: [controllo inverso V3-01–06](V3_01_06_INVENTORY_REVERSE_TRACE.md) con 58 righe fonte recuperate e verifica di criteri/recovery. Prossimo: V3-07–26 e lato #88, senza equivalenze per omonimia. Nessun test operativo.
 
 - CW-INV2: [controllo inverso V3-07–16](V3_07_16_INVENTORY_REVERSE_TRACE.md), 189 righe fonte, requisiti verificati anche per V3-13 trasversale. Ripartiti i casi cashout, TIF/batch, stop, webhook, multistrategia e client. Prossimo: V3-17–26 e lato #88. Nessun test operativo.
+
+- CW-INV3: [controllo inverso V3-17–26](V3_17_26_INVENTORY_REVERSE_TRACE.md) con 120 riferimenti. Completato il passaggio inverso V3 sulle 26 schede e 367 righe, distinto dai 137 gruppi e dai conteggi di capacità. Restano controllo diretto #88, decisioni successive e revisione, nessun test operativo.
