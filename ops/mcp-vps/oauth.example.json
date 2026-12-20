@@ -1,0 +1,7 @@
+{
+  "resource": "https://mcp.example.test/mcp",
+  "issuer": "https://issuer.example.test",
+  "introspection_url": "https://issuer.example.test/introspect",
+  "client_id": "resource-client",
+  "subject": "operator-with-health-read-grant"
+}
