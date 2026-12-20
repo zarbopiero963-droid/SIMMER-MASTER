@@ -1,0 +1,7 @@
+"finding_id","gravita","verdetto_sessione","evidenza_prima","risoluzione_o_azione","stato"
+"A-05","BLOCCANTE","NON APPROVABILE","V3-14-DELTA e V3-15-GATE: criteri non equivalenti alle clausole","29 delta/gate con criterio specifico della fonte; soglie e 55 ID invariati","CORRETTO_DA_RIVEDERE"
+"B-03","BLOCCANTE","NON APPROVABILE","OPENAPI_FIELD_GAPS.md +2 righe: link crosswalk obsoleti","Prefazione in una riga e 88 link verificati per route e metodo","CORRETTO_DA_RIVEDERE"
+"C-03","NESSUN_BLOCKER","APPROVABILE","Due registri e main Replay confermano 18 correzioni","Verdetto f354704 soltanto","DA_RIVEDERE_SU_NUOVO_SHA"
+"D-01","NESSUN_BLOCKER","APPROVABILE","Diff 127 file documentali e #111/HRM non promossi","Verdetto f354704 soltanto","DA_RIVEDERE_SU_NUOVO_SHA"
+"E-05","BLOCCANTE","NON APPROVABILE","#113 M11/M12: criteri incompleti e nota sulla riga M01","Riparto matching, ledger ed uscite/strategie con criteri verificabili","APERTO"
+"F-04","BLOCCANTE","NON APPROVABILE","Traguardo Toronto client completo dipende dalle sole singole","Matrice prova per capacità, ruolo, client/versione e SHA, distinta dalle singole","APERTO"
