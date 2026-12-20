@@ -158,3 +158,5 @@ Aggiornato a ogni blocco. Una nuova sessione riparte dall'ultima riga: legge "Pr
 - CW3: +17 righe da #88 PR-15–26, 48 prospetti con ID unici da 26/26 fonti canoniche toccate. Inventari storici e piani non sono attestazioni. Aperte due lacune di perimetro (admin #98 e manuale multiprovider PR-26 #88), oltre ai gate H24 e per client. Prossimo: direzione inversa V3 e verifica dei gruppi/decisioni poi piano E.
 
 - CW4: +15 requisiti/varianti rilevati dal lato V3. Controllo strutturale: 63 ID distinti, copertura nominale 26+26 fonti, senza dichiarare equivalenza per cardinalità. Persistono gateway/continuità, delta decisioni, righe per tutti i gruppi, piano ricalcolato e sei review.
+
+- REVIEW-C2: 15 righe allineate tra C e MCP_FUNCTIONAL_TRACE. Confermati su main pin C-01/02/03: cashout registrato con portfolio ma trasporto solo se adattatore SELL; selected-score separato dal dutching fixture; opt-in EVENTS/REPLAY/PUBLIC_SKILLS distinti da directory. 31 CALLABLE + 1 condizionale sui 98 Python, nessuna prova promossa. Correzione in attesa di nuova revisione.
