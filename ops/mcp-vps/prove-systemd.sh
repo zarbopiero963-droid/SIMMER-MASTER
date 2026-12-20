@@ -1,7 +1,20 @@
 #!/usr/bin/env bash
 # Disposable GitHub-hosted runner only. Uses synthetic credentials and loopback.
 set -Eeuo pipefail
-trap 'printf "U-98 proof failed at script line %s\n" "$LINENO" >&2' ERR
+diagnose() {
+  printf 'U-98 proof failed at script line %s\n' "$1" >&2
+  sudo systemctl show simmer-mcp.service nginx.service \
+    -p ActiveState -p SubState -p Result -p ExecMainCode -p ExecMainStatus -p MainPID >&2 || true
+  curl --noproxy '*' --silent --max-time 2 --output /dev/null \
+    --write-out 'Backend metadata HTTP %{http_code}\n' -H 'Host: 127.0.0.1:8765' \
+    http://127.0.0.1:8765/.well-known/oauth-protected-resource/mcp >&2 || true
+  if [[ -n "${stage:-}" && -f "$stage/cert" ]]; then
+    curl --noproxy '*' --silent --max-time 2 --cacert "$stage/cert" --output /dev/null \
+      --write-out 'Frontend metadata HTTP %{http_code}; TLS verification %{ssl_verify_result}\n' \
+      https://127.0.0.1/.well-known/oauth-protected-resource/mcp >&2 || true
+  fi
+}
+trap 'diagnose "$LINENO"' ERR
 test "${GITHUB_ACTIONS:-}" = true
 test "${RUNNER_ENVIRONMENT:-}" = github-hosted
 test "$(ps -p 1 -o comm=)" = systemd
@@ -72,6 +85,7 @@ for phase in before-restart after-restart; do
 import json,ssl,sys,time,urllib.request,urllib.error
 base="https://127.0.0.1"
 ctx=ssl.create_default_context(cafile=sys.argv[1])
+opener=urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=ctx))
 def request(path,token=None):
     data=None; headers={}
     if path == "/mcp":
@@ -79,7 +93,7 @@ def request(path,token=None):
         data=b'{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
     if token: headers["Authorization"]="Bearer "+token
     try:
-        with urllib.request.urlopen(urllib.request.Request(base+path,data,headers),context=ctx,timeout=2) as res:
+        with opener.open(urllib.request.Request(base+path,data,headers),timeout=2) as res:
             return res.status,res.read()
     except urllib.error.HTTPError as error:
         return error.code,error.read()
@@ -97,7 +111,7 @@ status,body=request("/mcp","fixture-private-valid-token")
 assert status==200, status
 assert [x["name"] for x in json.loads(body)["result"]["tools"]]==["sm_get_health"]
 try:
-    urllib.request.urlopen("http://127.0.0.1:443/mcp",timeout=2)
+    opener.open("http://127.0.0.1:443/mcp",timeout=2)
 except (urllib.error.HTTPError, OSError) as exc:
     if isinstance(exc,urllib.error.HTTPError):
         assert exc.code==400
