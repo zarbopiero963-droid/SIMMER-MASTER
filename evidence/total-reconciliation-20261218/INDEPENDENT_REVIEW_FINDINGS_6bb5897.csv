@@ -1,0 +1,8 @@
+"finding_id","gravita","verdetto_sessione","evidenza_prima","risoluzione_o_azione","stato"
+"A-04","BLOCCANTE","NON APPROVABILE","V3 PR14/15 riga 11: soglie non mantenute","Traccia fonti e clausole fuori inventario di tutte le 26 schede verso criterio e responsabile","APERTO"
+"B-02","BLOCCANTE","NON APPROVABILE","OPENAPI_NONCALLABLE_GAPS: quattro primari non allineati; introduzione della tranche 1","Due settings e due import assegnati agli ID condizionali di E; introduzione marcata storica; NOT_RUN invariato","CORRETTO_DA_RIVEDERE"
+"C-03","BLOCCANTE","NON APPROVABILE","C e trace: --replay-dir su 18 righe; main mcp_stdio.py:688–692,1129–1135,1174–1179,1270; replay/tools.py:50–120","Separare flag comune, i quattro lettori con dataset, diagnostica locale e stub; PUBLIC_SKILLS resta separato","CORRETTO_DA_RIVEDERE"
+"D-01","NESSUN_BLOCKER","APPROVABILE","Window B #111 7867122596; runner 88–90; 24 HRM correnti NOT_RUN","Verdetto limitato a 6bb5897; da ripetere sul prossimo candidato","DA_RIVEDERE_SU_NUOVO_SHA"
+"E-03/F-03","BLOCCANTE","NON APPROVABILE","SX-RFQ→SX-MCP→Toronto: output di binding non assegnato e qualifica circolare","Assegnare esposizione condizionata e fixture per prova prima di qualifica; non bloccare singole","APERTO"
+"E-04","BLOCCANTE","NON APPROVABILE","M06 #113: transazioni pubbliche e risoluzioni ridotte a letture generiche","Criteri REST/WS separati e verificabili","APERTO"
+"F-01","BLOCCANTE","NON APPROVABILE","#115: permessi minimi per capacità; binding_scope è oggi uno stato","Separare auth, scope provider documentato/non documentato, registry/call/client; datare SX30","APERTO"

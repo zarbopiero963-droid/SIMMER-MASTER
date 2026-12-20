@@ -1,6 +1,8 @@
-# DOC-FUNCTIONAL — parità campo per campo, tranche 1
+# DOC-FUNCTIONAL — parità campo per campo
 
-Base `8e0814a`. Confronto statico (non chiamata). Se `responses.200` non ha uno schema, distinguiamo prosa, forma accettata dal codice e osservazioni. I riferimenti SDK 0.27.3 e MCP nativo 3.5.13 sono all'archivio storico; non implicano che quest'ultimo sia il binario attuale. Le altre operazioni della matrice B hanno già traccia statica di route o decisione, non la profondità di confronto qui descritta.
+La prima tabella conserva il perimetro della tranche 1. Per i risultati accumulati usare le 88 ancore in [crosswalk OpenAPI](OPENAPI_REVIEW_CROSSWALK.csv).
+
+Base `8e0814a`. Confronto statico (non chiamata). Se `responses.200` non ha uno schema, distinguiamo prosa, forma accettata dal codice e osservazioni. I riferimenti SDK 0.27.3 e MCP nativo 3.5.13 sono all'archivio storico; non implicano che quest'ultimo sia il binario attuale. Al momento della tranche 1, le altre operazioni della matrice B disponevano soltanto della traccia statica di route o decisione.
 
 | GET ufficiale | Input documentato → effettivo | Response ufficiale → proiezione progetto | SDK / MCP nativo |
 |---|---|---|---|
