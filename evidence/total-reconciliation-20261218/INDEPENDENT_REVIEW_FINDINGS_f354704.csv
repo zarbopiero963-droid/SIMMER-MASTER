@@ -3,5 +3,5 @@
 "B-03","BLOCCANTE","NON APPROVABILE","OPENAPI_FIELD_GAPS.md +2 righe: link crosswalk obsoleti","Prefazione in una riga e 88 link verificati per route e metodo","CORRETTO_DA_RIVEDERE"
 "C-03","NESSUN_BLOCKER","APPROVABILE","Due registri e main Replay confermano 18 correzioni","Verdetto f354704 soltanto","DA_RIVEDERE_SU_NUOVO_SHA"
 "D-01","NESSUN_BLOCKER","APPROVABILE","Diff 127 file documentali e #111/HRM non promossi","Verdetto f354704 soltanto","DA_RIVEDERE_SU_NUOVO_SHA"
-"E-05","BLOCCANTE","NON APPROVABILE","#113 M11/M12: criteri incompleti e nota sulla riga M01","Riparto matching, ledger ed uscite/strategie con criteri verificabili","APERTO"
-"F-04","BLOCCANTE","NON APPROVABILE","Traguardo Toronto client completo dipende dalle sole singole","Matrice prova per capacità, ruolo, client/versione e SHA, distinta dalle singole","APERTO"
+"E-05","BLOCCANTE","NON APPROVABILE","#113 M11/M12: criteri incompleti e nota sulla riga M01","Riparto matching, ledger e uscite/strategie in primari, E_MAPPING, DAG e criteri; nota errata rimossa da M01","CORRETTO_DA_RIVEDERE"
+"F-04","BLOCCANTE","NON APPROVABILE","Traguardo Toronto client completo dipende dalle sole singole","Matrice Toronto per capacità×client e livelli distinti singole/completo; prove tutte non certificate","CORRETTO_DA_RIVEDERE"
