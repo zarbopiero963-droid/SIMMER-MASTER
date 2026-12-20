@@ -45,7 +45,7 @@ Rispetto alla sequenza del 17/12 ci sono due scostamenti, entrambi dichiarati:
 - FU-102-JD è inserita nel blocco #102, prima della 102-C;
 - R103 precede R101, perché #103 si dichiara dipendenza del motore delle strategie #101.
 
-Le voci successive a #101 sono una **proposta** e richiedono l'approvazione dell'owner.
+Nella sequenza storica del 17/12 le voci successive a #101 erano una proposta. Per l'ordine corrente vale il DAG e l’[assenso del 20/12](E_OWNER_DECISION_20261220.md).
 
 1. PR-DOC-RECON (questa PR)
 2. FU-102-JD
