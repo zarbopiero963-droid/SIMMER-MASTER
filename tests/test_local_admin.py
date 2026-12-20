@@ -58,7 +58,7 @@ class LocalAdminTests(unittest.TestCase):
         with self.assertRaises(AdminDenied):
             self.store.propose(self.client, "issue", scope=self.scope, expires=500)
         with self.assertRaises(AdminDenied):
-            self.store.propose(self.admin, "issue", scope={**self.scope, "tool": "sm_sim_order"}, expires=500)
+            self.store.propose(self.admin, "issue", scope={**self.scope, "tool": "sm_sim_order", "mode": "PAPER"}, expires=500)
         p = self.store.propose(self.admin, "issue", scope=self.scope, expires=500)
         self.now += 120
         with self.assertRaises(AdminDenied):

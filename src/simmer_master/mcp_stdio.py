@@ -720,10 +720,15 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                         transport=gateway_transport, authorized_scope=tool_scope)
     dispatch = registry.dispatch
     if local_admin_gate is not None:
-        from .mcp.admin import LegacyDiagnosticsGate
-        if (type(local_admin_gate) is not LegacyDiagnosticsGate or gateway_transport != "stdio"
-                or authentic or sdk_adapter_status.TOOL_NAME not in dispatch):
-            raise ValueError("Administrative binding is reserved for offline STDIO diagnostics")
+        from .mcp.admin import LegacyDiagnosticsGate, OperationalGate
+        if gateway_transport != "stdio" or type(local_admin_gate) not in (LegacyDiagnosticsGate, OperationalGate):
+            raise ValueError("Administrative binding is reserved for local STDIO")
+        if type(local_admin_gate) is LegacyDiagnosticsGate and (authentic or sdk_adapter_status.TOOL_NAME not in dispatch):
+            raise ValueError("Diagnostic binding requires the offline diagnostic profile")
+        if type(local_admin_gate) is OperationalGate and (
+                sim_fixture or type(sim_orders) is not SimOrders or sim_orders.pin != local_admin_gate.scope["agent"]
+                or (sim_orders.strategy_grant[0] if sim_orders.strategy_grant else "manual") != local_admin_gate.scope["strategy"]):
+            raise ValueError("Operational binding must match the configured SIM lane")
     server = Server("simmer-master", version="0.2.0")
     if local_admin_gate is None:
         register_resources(server, registry, transport=gateway_transport)
@@ -798,8 +803,20 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                 else:
                     adapter = sim_close if name == SIM_CLOSE else sim_orders
                     def execute_sim():
+                        from .mcp.admin import AdminDenied, OperationalGate
+                        admission = None
+                        if type(local_admin_gate) is OperationalGate:
+                            try:
+                                policy = local_admin_gate.pin(name)
+                            except (AdminDenied, OSError, sqlite3.Error):
+                                raise ProviderError("SCOPE_DENIED", "SIM permission unavailable.", phase="local_preflight") from None
+                            def admission(effect):
+                                try:
+                                    return policy(effect)
+                                except (AdminDenied, OSError, sqlite3.Error):
+                                    raise ProviderError("SCOPE_DENIED", "SIM permission unavailable.", phase="local_preflight") from None
                         if not provider_sim_orders:
-                            return adapter.call(**arguments), None
+                            return (adapter.call(**arguments) if admission is None else adapter._call(arguments, admit=admission)), None
                         attempted = None
                         def before_claim(operation, intent):
                             nonlocal attempted
@@ -813,7 +830,7 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                                 journal.record_sim_accounting_before(
                                     operation, hashlib.sha256(intent.wire()).hexdigest(), before_ref)
                             attempted = operation, intent, before_ref
-                        return adapter._call(arguments, before_claim=before_claim), attempted
+                        return adapter._call(arguments, before_claim=before_claim, **({"admit": admission} if admission is not None else {})), attempted
                     data, attempted = await anyio.to_thread.run_sync(execute_sim)
                     complete = data["state"] == "filled"
                     status = "preview" if data["state"] == "preview" else "ok" if complete else "pending"
@@ -1056,6 +1073,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--evidence-dir", type=Path, required=True)
     parser.add_argument("--build-sha", required=True)
+    parser.add_argument("--sim-operational-admin-db", type=Path)
+    parser.add_argument("--sim-operational-admin-client")
+    parser.add_argument("--sim-operational-admin-account")
     parser.add_argument("--pinned-sdk-sdist", type=Path)
     state_root = parser.add_mutually_exclusive_group()
     state_root.add_argument("--journal-dir", type=Path,
@@ -1271,6 +1291,21 @@ def main(argv=None):
                     parser.error("Could not verify the private SIM strategy grant")
                 if grant["max_sell_shares"] is not None:
                     cashout = SimClose(portfolio, orders)
+        admin_gate = None
+        admin_args = (args.sim_operational_admin_db, args.sim_operational_admin_client,
+                      args.sim_operational_admin_account)
+        if any(value is not None for value in admin_args):
+            if not all(admin_args) or not provider_write or orders is None:
+                parser.error("Use a complete local operational admin binding with the SIM lane")
+            from .mcp.admin import AdminStore, OperationalGate, Principal
+            try:
+                admin_gate = OperationalGate(
+                    AdminStore(args.sim_operational_admin_db),
+                    Principal(args.sim_operational_admin_client, "operator"),
+                    account=args.sim_operational_admin_account, agent=orders.pin,
+                    strategy=orders.strategy_grant[0] if orders.strategy_grant else "manual")
+            except (ValueError, OSError, sqlite3.Error):
+                parser.error("Could not verify local operational admin binding")
         server = build_server(reads, evidence=evidence, catalog=catalog,
                                   score_catalog=ScoreCatalogReads(catalog) if args.selected_score_read else None,
                                   journal=journal, sim_fixture=args.sim_order_fixture,
@@ -1288,7 +1323,7 @@ def main(argv=None):
                                   sim_catalog_recovery_key=recovery_key,
                                   sim_market_observation_enabled=args.sim_market_observations,
                                   sim_market_history_archive=archive, sim_venue_book_enabled=args.sim_public_venue_book,
-                                  sim_market_book_archive=book_archive)
+                                  sim_market_book_archive=book_archive, local_admin_gate=admin_gate)
         anyio.run(serve, server)
     except ProviderError as exc:
         if exc.phase != "local_preflight":

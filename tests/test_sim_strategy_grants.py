@@ -123,6 +123,35 @@ class StrategyAuthorizationTests(unittest.TestCase):
         self.assert_denied(self.orders(grant, journal=reopened), **BASE)
         self.assertFalse(self.calls)
 
+    def test_admin_revocation_during_async_entry_preserves_prepared_intent(self):
+        from simmer_master.mcp.admin import AdminDenied, AdminStore, OperationalGate, Principal
+        store = AdminStore(self.root / "admin.sqlite")
+        owner, client = Principal("owner", "owner"), Principal("client", "operator")
+        gate = OperationalGate(store, client, account="account", agent=AGENT, strategy=STRATEGY)
+        scope = dict(gate.scope, tool="sm_sim_order")
+        grant = store.confirm(owner, store.propose(owner, "issue", scope=scope, expires=self.now + 90))
+        pinned = gate.pin("sm_sim_order")
+        strategy = self.issue()
+        prepared = []
+        original_enter = httpx.AsyncClient.__aenter__
+
+        async def revoke_inside_enter(instance):
+            result = await original_enter(instance)
+            restarted = AdminStore(self.root / "admin.sqlite")
+            restarted.confirm(owner, restarted.propose(owner, "revoke", grant_id=grant))
+            restarted.confirm(owner, restarted.propose(owner, "issue", scope=scope, expires=self.now + 90))
+            return result
+
+        with patch.object(httpx.AsyncClient, "__aenter__", revoke_inside_enter):
+            with self.assertRaises(AdminDenied):
+                self.orders(strategy)._call(BASE, admit=pinned,
+                    before_claim=lambda op, _: prepared.append(op))
+        self.assertEqual(self.journal.operation_status(prepared[0])["status"], "PREPARED")
+        self.assertFalse(self.calls)
+        self.assertIn("revoke", [x["action"] for x in store.audit(owner)])
+        self.assertTrue(gate.allows("sm_sim_order"))
+        self.assertFalse(gate.allows("sm_sim_close_position"))
+
     def test_expiry_is_checked_at_claim_after_observation(self):
         grant = self.issue(expires_at=self.now + 1)
         with patch("simmer_master.storage.journal.time_ns", side_effect=[

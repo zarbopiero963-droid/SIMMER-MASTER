@@ -14,7 +14,8 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}\Z")
 DIMENSIONS = ("account", "agent", "strategy", "venue", "mode", "tool", "client")
 MODES = frozenset({"SIM", "PAPER", "DEMO", "TORONTO", "OFFLINE", "READ_ONLY", "BACKTEST"})
 ROLES = frozenset({"owner", "admin", "auditor", "operator"})
-SUPPORTED_TOOLS = frozenset({"sm_admin_dashboard", "sm_admin_ledger_export", "sm_sdk_adapter_status"})
+OPERATIONAL_TOOLS = frozenset({"sm_sim_order", "sm_sim_close_position"})
+SUPPORTED_TOOLS = frozenset({"sm_admin_dashboard", "sm_admin_ledger_export", "sm_sdk_adapter_status"}) | OPERATIONAL_TOOLS
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS proposals (
  id TEXT PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL,
@@ -107,6 +108,7 @@ class AdminStore:
                 raise AdminDenied("An explicit expiry in the next 24 hours is required")
             binding = exact_scope(scope)
             if (scope["tool"] not in SUPPORTED_TOOLS
+                    or (scope["tool"] in OPERATIONAL_TOOLS and (scope["mode"], scope["venue"]) != ("SIM", "sim"))
                     or (scope["tool"] == "sm_sdk_adapter_status" and scope["mode"] != "OFFLINE")):
                 raise AdminDenied("This tool and mode are not governed by this profile")
             payload = json.dumps([binding, expires])
@@ -170,6 +172,33 @@ class AdminStore:
                 "SELECT 1 FROM grants WHERE scope=? AND expires>? AND revoked IS NULL LIMIT 1",
                 (canonical, self._now())).fetchone() is not None
 
+    def pin(self, principal, scope):
+        self._require(principal, {"operator"})
+        canonical = exact_scope(scope)
+        if scope["client"] != principal.client:
+            raise AdminDenied("Client does not own scope")
+        with closing(sqlite3.connect(self.path, timeout=5)) as db:
+            row = db.execute(
+                "SELECT id FROM grants WHERE scope=? AND expires>? AND revoked IS NULL ORDER BY rowid DESC LIMIT 1",
+                (canonical, self._now())).fetchone()
+        if row is None:
+            raise AdminDenied("Grant unavailable")
+        return row[0]
+
+    def admit(self, principal, scope, grant_id, effect):
+        self._require(principal, {"operator"})
+        canonical = exact_scope(scope)
+        if scope["client"] != principal.client:
+            raise AdminDenied("Client does not own scope")
+        with self._transaction() as db:
+            row = db.execute(
+                "SELECT 1 FROM grants WHERE id=? AND scope=? AND expires>? AND revoked IS NULL",
+                (grant_id, canonical, self._now())).fetchone()
+            if row is None:
+                raise AdminDenied("Grant unavailable at admission")
+            effect()
+            self._audit(db, principal, "admit", grant_id)
+
     def audit(self, principal):
         self._require(principal, {"owner", "auditor"})
         with closing(sqlite3.connect(self.path, timeout=5)) as db:
@@ -193,5 +222,30 @@ class LegacyDiagnosticsGate:
             return False
         try:
             return self._store.authorized(self._principal, self._scope)
+        except (AdminDenied, OSError, sqlite3.Error):
+            return False
+
+
+class OperationalGate:
+    """A trusted local launcher binds a single SIM account, agent and strategy."""
+    def __init__(self, store, principal, *, account, agent, strategy):
+        self.store, self.principal = store, principal
+        self.scope = dict(account=account, agent=agent, strategy=strategy, venue="sim",
+                          mode="SIM", client=principal.client)
+        exact_scope(dict(self.scope, tool="sm_sim_order"))
+
+    def pin(self, tool):
+        if tool not in OPERATIONAL_TOOLS:
+            raise AdminDenied("Tool not governed in this profile")
+        scope = dict(self.scope, tool=tool)
+        grant_id = self.store.pin(self.principal, scope)
+        def authorize(effect):
+            return self.store.admit(self.principal, scope, grant_id, effect)
+        return authorize
+
+    def allows(self, tool):
+        try:
+            self.pin(tool)
+            return True
         except (AdminDenied, OSError, sqlite3.Error):
             return False

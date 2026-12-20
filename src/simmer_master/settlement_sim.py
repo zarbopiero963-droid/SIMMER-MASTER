@@ -47,10 +47,10 @@ class SimClose:
         return self._close(None, position_ref=position_ref, venue=venue, dry_run=dry_run,
                            close_all=close_all, idempotency_key=idempotency_key, shares=shares)
 
-    def _call(self, args, *, before_claim=None):
-        return self._close(before_claim, **args)
+    def _call(self, args, *, before_claim=None, admit=None):
+        return self._close(before_claim, admit=admit, **args)
 
-    def _close(self, before_claim, *, position_ref: str, venue, dry_run, close_all, idempotency_key, shares=None):
+    def _close(self, before_claim, *, admit=None, position_ref: str, venue, dry_run, close_all, idempotency_key, shares=None):
         if venue != "sim" or type(dry_run) is not bool:
             reject("POLICY_DENIED")
         if (type(close_all) is not bool or close_all != (shares is None)
@@ -87,7 +87,7 @@ class SimClose:
                 wire = dict(market_id=market,side=side,action="sell",shares=qty,venue="sim",
                             dry_run=dry_run,idempotency_key=idempotency_key)
                 if type(self.orders.post) is ProviderSimPost:
-                    return self.orders._call(wire, before_claim=before_claim)
+                    return self.orders._call(wire, before_claim=before_claim, admit=admit)
 
                 def attest(request, receipt):
                     if self.observe_close is None:
@@ -111,7 +111,7 @@ class SimClose:
                     strategy, grant_id = self.orders.strategy_grant
                     close_orders = SimOrders.for_strategy(**dependencies, strategy=strategy,
                                                           grant_id=grant_id)
-                return close_orders._call(wire, before_claim=before_claim)
+                return close_orders._call(wire, before_claim=before_claim, admit=admit)
         reject("SCOPE_DENIED")
 
 

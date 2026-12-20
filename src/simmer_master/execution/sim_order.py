@@ -463,7 +463,7 @@ class SimOrders:
     def call(self, **args):
         return self._call(args)
 
-    def _call(self, args, *, before_claim=None):
+    def _call(self, args, *, before_claim=None, admit=None):
         request = Order.parse(args)
         strategy_grant = self.strategy_grant
         if not (type(self.pin) is str and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", self.pin)
@@ -499,7 +499,8 @@ class SimOrders:
                 or (type(self.post) is SimPost and account.get("real_trading_enabled") is not False)):
             deny("SCOPE_DENIED")
         if request.dry_run:
-            response = SimPost.send(self.post, request, self.api_key, pin=self.pin)
+            response = SimPost.send(self.post, request, self.api_key, pin=self.pin,
+                                    admission=None if admit is None else lambda: admit(lambda: None))
             project(response, request)
             return self._result(request, "preview", None, None, None, None, False)
         if strategy_grant is not None and self.kill_switch is not None and self.kill_switch.halted():
@@ -525,6 +526,9 @@ class SimOrders:
 
         def claim():
             nonlocal admitted
+            if strategy_grant is not None and self.kill_switch is not None and self.kill_switch.halted():
+                raise ProviderError("POLICY_DENIED", "SIM automation kill switch is engaged.",
+                                    phase="local_kill_switch")
             try:
                 if strategy_grant is None:
                     claimed = self.journal.claim_sim_attempt(op, intent)
@@ -538,7 +542,8 @@ class SimOrders:
 
         response = None
         try:
-            response = SimPost.send(self.post, request, self.api_key, pin=self.pin, admission=claim)
+            response = SimPost.send(self.post, request, self.api_key, pin=self.pin,
+                                    admission=claim if admit is None else lambda: admit(claim))
             trade_id, quantity, price = _project(
                 response, request, provider_pin=self.pin if type(self.post) is ProviderSimPost else None)
         except Exception:
