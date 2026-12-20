@@ -36,7 +36,7 @@ Ponte dal vecchio 25: mantenute 25 unità; aggiunte 7 unità SX core (incl. WS e
 | Mercati SX Bet disponibili | 23 SX-MCP | SX-V3-READ copre le famiglie documentate; il certificato Toronto non può promettere tutti i mercati in ogni momento. |
 | Aggiornamenti SX in tempo reale | 19 SX-V3-REALTIME; via MCP 23 SX-MCP | Connessione, book, freschezza, seed e recupero; test Toronto nel relativo gate. |
 | Operazioni virtuali Toronto e singole | 24 SX-TORONTO-CERT | Permessi e prova virtuale autorizzati, nessun accesso mainnet. |
-| Multiple Toronto via MCP | 22 SX-RFQ → 24 SX-TORONTO-CERT | I percorsi supportati si qualificano per ruolo; la creazione bettor non è attestata via API pubblica e non diventa promessa da una demo GUI. |
+| Multiple Toronto via MCP | 22 SX-RFQ (binding isolato) + 23 SX-MCP (profilo base) → 24 SX-TORONTO-CERT (sottogate RFQ per ruolo) | Le singole non dipendono da 22; prima fixture e qualifica isolata, poi esposizione del solo ruolo qualificato; la creazione bettor non è attestata via API pubblica e non diventa promessa da una demo GUI. |
 | Strategie configurabili | 13 R101; riproducibilità in 14 R101-BACKTEST | Definizioni configurabili, revisione e gestione separate dall'attivazione. |
 | Strategie automatiche H24 | 15 R101-RUNTIME | Prove offline/recovery; per Toronto ulteriore 24; non sufficiente per abilitare azioni monetarie. |
 | Toronto completo per ChatGPT/Claude | 24 SX-TORONTO-CERT + HRM-05 per quel client | Perimetro supportato e autorizzato; eventuale RFQ bettor resta questione separata, non blocca le singole. |

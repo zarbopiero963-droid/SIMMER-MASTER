@@ -9,3 +9,9 @@ La [matrice a sottogate](E_SX_TORONTO_SUBGATE_DEPENDENCIES.csv) qualifica identi
 - **Interpretazione della posizione 24**: è il gate candidato SX-TORONTO-CERT, non una promessa di accesso completo. Per poter dire “Toronto utilizzabile dal client X” serve il sottogate X oltre alle prove di capacità; per dire “multiple complete” serve anche la prova del flusso bettor ufficiale. Una corsia non verificabile non invalida automaticamente una corsia indipendente e non può ricevere PASS.
 
 Rilettura di E-03/F-03 sullo SHA finale obbligatoria. Nessun accesso Toronto, SIM, Demo, mainnet, firma o cambi di credenziali.
+
+### Responsabilità RFQ e profilo isolato di qualifica
+
+- **22 SX-RFQ** consegna l'estensione MCP opzionale (schemi, registry, dispatch e test fixture) sul gateway comune FU-98-A. È disponibile nel profilo di test isolato prima di qualsiasi qualificazione; le fixture non consentono scritture o discovery/esecuzione nei profili utente.
+- **23 SX-MCP** consegna il profilo base, con le singole indipendenti dalla presenza di 22. Non contiene un placeholder invocabile né deve attendere la qualifica RFQ.
+- **24 SX-TORONTO-CERT** combina i due output solo per i sottogate RFQ applicabili. Alla qualifica si prova il binding nel profilo dedicato con mandato futuro e condizioni provider soddisfatti; solo dopo prova positiva l'operazione può essere esposta per lo stesso ruolo e ambiente. Un fallimento lascia il ruolo non abilitato e non invalida automaticamente le singole. Non si presume avvio bettor da API private o interfaccia grafica.
