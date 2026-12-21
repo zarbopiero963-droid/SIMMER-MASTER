@@ -3,6 +3,8 @@ from time import time
 from asyncio import to_thread
 import json
 
+from .strategy_config import FIELD_MAXIMUMS
+
 READ = "sm_strategy_config_read"
 CHANGE = "sm_strategy_config_change"
 
@@ -22,9 +24,10 @@ def _enum(*values):
 _ID = {"type":"string","pattern":"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,63}$"}
 _VERSION = _integer(1, 10**12)
 _STATE = _enum("draft","selected","suspended","archived","removed")
-_CONDITIONS = {"type":"array","minItems":1,"maxItems":16,"items":_object(
-    field=_enum("price_bps","score","elapsed_seconds","indicator_bps"),
-    op=_enum("lt","lte","eq","gte","gt"), value=_integer(0,10**7))}
+_CONDITIONS = {"type":"array","minItems":1,"maxItems":16,"items":{"type":"object","oneOf":[
+    _object(field=_enum(field), op=_enum("lt","lte","eq","gte","gt"), value=_integer(0,limit))
+    for field,limit in FIELD_MAXIMUMS.items()
+]}}
 _READ = {"type":"object", "oneOf":[
     _object(verb=_enum("get"), id=_ID, version={"anyOf":[_VERSION,{"type":"null"}]}),
     _object(verb=_enum("compare"), id=_ID, left=_VERSION, right=_VERSION),

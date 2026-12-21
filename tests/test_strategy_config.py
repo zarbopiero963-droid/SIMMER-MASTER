@@ -142,6 +142,30 @@ class StrategyMCPTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(json.loads(started.content[0].text)["execution"],"not_connected")
                 self.assertEqual(store.get("one")["state"],"selected")
 
+    async def test_discovered_condition_bounds_match_validate(self):
+        from jsonschema import Draft202012Validator
+        from mcp.shared.memory import create_connected_server_and_client_session
+        from simmer_master.strategy_config_stdio import configuration_server, READ
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ConfigStore(Path(tmp)/"bounds.db", provider="local", environment="paper",
+                                account="fixture", capabilities=["entry"])
+            async with create_connected_server_and_client_session(configuration_server(store)) as sdk:
+                schema = (await sdk.list_tools()).tools[0].inputSchema
+                validator = Draft202012Validator(schema)
+                for field, maximum in {"price_bps":10000,"indicator_bps":10000,
+                                       "score":10000000,"elapsed_seconds":10000000}.items():
+                    for value, valid in ((maximum,True),(maximum+1,False)):
+                        with self.subTest(field=field,value=value):
+                            spec = dict(config(),entry=[dict(field=field,op="eq",value=value)])
+                            query = dict(verb="validate",spec=spec)
+                            self.assertEqual(validator.is_valid(query),valid)
+                            self.assertEqual(not (await sdk.call_tool(READ,query)).isError,valid)
+                            if valid:
+                                self.assertEqual(store.validate(spec), spec)
+                            else:
+                                with self.assertRaises(ConfigError):
+                                    store.validate(spec)
+
     async def test_sdk_real_stdio(self):
         import json
         import os

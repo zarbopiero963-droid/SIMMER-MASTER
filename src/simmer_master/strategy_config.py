@@ -9,7 +9,7 @@ from pathlib import Path
 MODES = {"manual", "assisted", "experimental"}
 PROVIDERS = {"simmer": {"sim"}, "sx_bet": {"toronto"}, "kalshi": {"demo"},
              "polymarket": {"paper"}, "local": {"paper", "offline"}}
-_FIELDS = {"price_bps", "score", "elapsed_seconds", "indicator_bps"}
+FIELD_MAXIMUMS = {"price_bps": 10000, "score": 10**7, "elapsed_seconds": 10**7, "indicator_bps": 10000}
 _OPS = {"lt", "lte", "eq", "gte", "gt"}
 _ACTIONS = {"entry", "exit"}
 _TRANSITIONS = {
@@ -57,12 +57,12 @@ def validate(spec, capabilities):
         ranges = {}
         for condition in bounded(spec[name], 16):
             shape(condition, ("field", "op", "value"))
-            if not isinstance(condition["field"], str) or condition["field"] not in _FIELDS:
+            if not isinstance(condition["field"], str) or condition["field"] not in FIELD_MAXIMUMS:
                 raise ConfigError("Unsupported condition")
             if not isinstance(condition["op"], str) or condition["op"] not in _OPS:
                 raise ConfigError("Unsupported comparison")
             field, op = condition["field"], condition["op"]
-            cap = 10000 if field.endswith("_bps") else 10**7
+            cap = FIELD_MAXIMUMS[field]
             value = integer(condition["value"], high=cap)
             low, high = ranges.get(field, (0, cap))
             if op in {"eq", "gte", "gt"}:
