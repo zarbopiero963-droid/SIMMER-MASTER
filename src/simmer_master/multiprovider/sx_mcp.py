@@ -1,0 +1,233 @@
+"""Explicit, isolated local SX V3 MCP binding. No runtime registration or network."""
+from copy import deepcopy
+from dataclasses import dataclass
+from decimal import Decimal
+from functools import partial
+import hashlib
+import re
+
+from mcp.server import Server
+
+from ..mcp.registry import Registry
+from .core import Profile
+from .ledger import Account
+from .sx_realtime import TorontoBook
+from .sx_v3_contract import ROUTES
+from .sx_v3_order_fixture import SingleBinding, reconcile_fixture
+from .sx_v3_read import ReadError, SCOPES, SXV3Read, TORONTO
+
+_HASH = r"^0x[0-9a-fA-F]{64}$"
+_PRIVATE = re.compile(
+    r"^(?:accesstoken|refreshtoken|authtoken|token|apikey|xsxapikey|authorization|cookie|setcookie|"
+    r"password|secret|clientsecret|privatekey|mnemonic|seedphrase|signature|typeddata)$"
+)
+BOOK = "sm_sx_toronto_book_view"
+SINGLE = "sm_sx_toronto_single_fixture"
+SCHEMA_SCOPES = {"PUBLIC": "sx_public", "MARKET_DATA_READ": "sx_market_data",
+                 "ACCOUNT_READ": "sx_account"}
+# Snapshot the pre-existing allowlist at import; no dynamically registered endpoint.
+_READS = deepcopy(ROUTES)
+
+
+def _wire(value):
+    """Preserve decimal precision; disallow credentials in projected responses."""
+    if type(value) is Decimal:
+        if not value.is_finite():
+            raise ValueError("SX_INVALID_RESPONSE")
+        return str(value)
+    if type(value) is dict:
+        if any(type(k) is not str or _PRIVATE.fullmatch(re.sub(r"[^a-z0-9]", "", k.lower()))
+               for k in value):
+            raise ValueError("SX_INVALID_RESPONSE")
+        return {k: _wire(v) for k, v in value.items()}
+    if type(value) in (tuple, list):
+        return [_wire(v) for v in value]
+    if value is None or type(value) in (str, bool, int):
+        return value
+    raise ValueError("SX_INVALID_RESPONSE")
+
+
+def _object(props, required=None):
+    return {"type": "object", "properties": props,
+            "required": list(props) if required is None else required, "additionalProperties": False}
+
+
+def _query_schema(kind, rules):
+    if kind.startswith("array:"):
+        return {"type": "array", "items": _query_schema(kind[6:], {}), "minItems": 1, "maxItems": 1000}
+    out = {"type": kind}
+    if kind == "string":
+        out.update(minLength=rules.get("minLength", 1), maxLength=rules.get("maxLength", 8192),
+                   pattern=r"^[^\x00-\x1f\x7f]+$")
+        if rules.get("date"):
+            out["format"] = "date-time"
+        if "choices" in rules:
+            out["enum"] = list(rules["choices"])
+    if kind == "integer":
+        out.update(minimum=rules.get("minimum", -2**53), maximum=rules.get("maximum", 2**53))
+    return out
+
+
+def _tool_name(operation):
+    return "sm_sx_" + re.sub(r"(?<=[a-z0-9])(?=[A-Z])", "_", operation).lower()
+
+
+def _contract(name, description, input_schema, output_schema):
+    return dict(name=name, description=description, inputSchema=input_schema, outputSchema=output_schema)
+
+
+def _read_contract(operation, entry):
+    _, _, spec, shape, _ = entry
+    properties = {k: _query_schema(kind, rules) for k, (kind, _, rules) in spec.items()}
+    for key in ("marketHash",):
+        if key in properties:
+            properties[key]["pattern"] = _HASH
+    return _contract(_tool_name(operation),
+                     f"Validate the pinned SX V3 {operation} read through the isolated Toronto binding.",
+                     _object(properties, [k for k, (_, required, _) in spec.items() if required]),
+                     _object({"source": {"const": "ISOLATED_BACKEND"},
+                              "reference_environment": {"const": "TORONTO"},
+                              "operation": {"const": operation}, "data": {"type": shape}}))
+
+
+def book_owner_key(account):
+    """Opaque U19-compatible identifier for the full, canonical account scope."""
+    if type(account) is not Account or account.profile != TORONTO:
+        raise ValueError("SX_INVALID_BOOK_BINDING")
+    return "sx-toronto:" + hashlib.sha256(account.key().encode("ascii")).hexdigest()
+
+
+@dataclass(frozen=True, slots=True)
+class BookBinding:
+    account: Account
+    book: TorontoBook
+    clock_ms: object
+
+    def __post_init__(self):
+        if (type(self.account) is not Account or self.account.profile != TORONTO
+                or type(self.book) is not TorontoBook or self.book.account != book_owner_key(self.account)
+                or not re.fullmatch(_HASH, self.book.market) or not callable(self.clock_ms)):
+            raise ValueError("SX_INVALID_BOOK_BINDING")
+
+
+@dataclass(frozen=True, slots=True)
+class SingleScenario:
+    binding: SingleBinding
+    order: dict
+    fills: tuple
+    observed: int
+    fresh_since: int
+
+    def inspect(self):
+        result = reconcile_fixture(self.binding, account=self.binding.account, intent_id=self.binding.intent_id,
+                                   chain_id=self.binding.chain_id, observed=self.observed,
+                                   fresh_since=self.fresh_since, complete=True, order=self.order, fills=self.fills)
+        return {"source": "FIXTURE", "authentic": "NOT_RUN", "state": result.state,
+                "locked_or_settled_delta": str(result.locked_or_settled_delta),
+                "historical_settled_pnl_delta": str(result.historical_settled_pnl_delta),
+                "pnl_complete": result.pnl_complete,
+                "discarded_dust": None if result.discarded_dust is None else str(result.discarded_dust)}
+
+
+def build_isolated_registry(*, profile, public_transport, account=None, scoped_transport=None,
+                            scopes=frozenset(), book=None, singles=None):
+    """Private bootstrap. Only host code chooses the backend, identity and scopes."""
+    if (type(profile) is not Profile or profile != TORONTO or type(scopes) is not frozenset
+            or any(type(s) is not str for s in scopes) or scopes - SCOPES
+            or (account is None) != (scoped_transport is None)
+            or (account is None and scopes)
+            or account is not None and (type(account) is not Account or account.profile != profile
+                                        or not scopes)):
+        raise ValueError("SX_INVALID_BINDING")
+    reader = SXV3Read(profile, public_transport=public_transport,
+                      account=None if account is None else account.account,
+                      scoped_transport=scoped_transport, scopes=scopes)
+    tools, dispatch, visible = [], {}, {}
+
+    def add(tool, handler, scope):
+        name = tool["name"]
+        tools.append(tool)
+        dispatch[name], visible[name] = handler, scope
+
+    def read(op, scope, **params):
+        try:
+            result = reader.read(op, account=None if scope == "PUBLIC" else account.account, **params)
+        except ReadError as exc:
+            raise ValueError("SX_" + exc.code) from None
+        except Exception:
+            # Callback implementation errors or private upstream exception strings
+            # must never cross the MCP boundary.
+            raise ValueError("SX_TRANSPORT_FAILED") from None
+        return {"source": "ISOLATED_BACKEND", "reference_environment": "TORONTO",
+                "operation": op, "data": _wire(result["data"])}
+
+    for op, entry in _READS.items():
+        scope = entry[1]
+        if scope == "PUBLIC" or scope in scopes:
+            add(_read_contract(op, entry), partial(read, op, scope), SCHEMA_SCOPES[scope])
+
+    if book is not None:
+        if type(book) is not BookBinding or book.account != account or "MARKET_DATA_READ" not in scopes:
+            raise ValueError("SX_INVALID_BOOK_BINDING")
+        # Freeze the native market identity at registration; mutation must not cross this scope.
+        market, event, owner = book.book.market, book.book.event, book_owner_key(account)
+
+        def view(market_hash):
+            if (market_hash != market or (book.book.market, book.book.event, book.book.account)
+                    != (market, event, owner)):
+                raise ValueError("SX_BOOK_OUT_OF_SCOPE")
+            try:
+                status, state = book.book.view(now=book.clock_ms())
+            except Exception:
+                raise ValueError("SX_BOOK_UNAVAILABLE") from None
+            data = None
+            if state is not None:
+                sides = [[{"percentageOdds": price, "size": size, "newestOrderCreatedAtMs": stamp}
+                          for price, size, stamp in side] for side in state.sides]
+                data = {"version": state.version, "outcomeOne": sides[0], "outcomeTwo": sides[1]}
+            return {"source": "ISOLATED_BOOK", "state": status, "data": data}
+
+        add(_contract(BOOK, "Read the already-bound Toronto book; never subscribe, refresh or fall back.",
+                      _object({"market_hash": {"type": "string", "pattern": _HASH}}),
+                      _object({"source": {"const": "ISOLATED_BOOK"}, "state": {"type": "string"},
+                               "data": {"type": ["object", "null"]}})), view, "sx_market_data")
+
+    if singles is not None:
+        if type(singles) is not SingleScenario or type(singles.binding) is not SingleBinding or (
+                singles.binding.account != account or "ACCOUNT_READ" not in scopes):
+            raise ValueError("SX_INVALID_FIXTURE_BINDING")
+        # Copy host-provided evidence. No arbitrary order, receipt or operation from an RPC.
+        scenario = deepcopy(singles)
+        exact_integer = {"type": "string", "pattern": r"^-?[0-9]+$"}
+        output = _object({"source": {"const": "FIXTURE"}, "authentic": {"const": "NOT_RUN"},
+                          "state": {"type": "string"}, "locked_or_settled_delta": exact_integer,
+                          "historical_settled_pnl_delta": exact_integer, "pnl_complete": {"type": "boolean"},
+                          "discarded_dust": {"type": ["string", "null"], "pattern": r"^[0-9]+$"}})
+        add(_contract(SINGLE, "Inspect a host-bound synthetic single-order scenario, never place or cancel.",
+                      _object({}), output), scenario.inspect, "sx_single_fixture")
+
+    return Registry(tools, dispatch, scopes=visible)
+
+
+def build_isolated_server(**binding):
+    """Low-level STDIO-compatible server, not installed or enabled by a normal entrypoint."""
+    registry = build_isolated_registry(**binding)
+    server = Server("simmer-master-sx-isolated")
+
+    @server.list_tools()
+    async def list_tools():
+        return registry.tools()
+
+    @server.call_tool()
+    async def call_tool(name, arguments):
+        if not registry.accepts(name, "inputSchema", arguments):
+            raise ValueError("SX_UNAVAILABLE_OR_INVALID_INPUT")
+        try:
+            result = registry.dispatch[name](**arguments)
+        except Exception:
+            raise ValueError("SX_READ_UNAVAILABLE") from None
+        if not registry.accepts(name, "outputSchema", result):
+            raise ValueError("SX_INVALID_OUTPUT")
+        return result
+
+    return server
