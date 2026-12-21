@@ -111,3 +111,53 @@ class PersistentDraftTest(unittest.TestCase):
         self.path.chmod(0o644)
         with self.assertRaisesRegex(DraftError, "private regular file"):
             self.open()
+
+    def test_scoped_live_listing_and_history_pages(self):
+        for draft in ("a-1", "a-2", "b"):
+            self.store.save(draft, request=draft, expected_revision=0, payload={})
+        self.store.save("a-1", request="update", expected_revision=1, payload={})
+        other = self.open(account="other")
+        other.save("a-0", request="a-0", expected_revision=0, payload={})
+        first = self.store.list_drafts(id_contains="a-", limit=1)
+        self.assertEqual([(i["id"], i["revision"]) for i in first["items"]], [("a-1", 2)])
+        second = self.store.list_drafts(id_contains="a-", limit=1, after=first["next_after"])
+        self.assertEqual([i["id"] for i in second["items"]], ["a-2"])
+        self.assertIsNone(second["next_after"])
+        self.assertEqual(self.store.history("a-1", limit=1), {"revisions": [1], "next_after": 1})
+        self.assertEqual(self.store.history("a-1", after=1), {"revisions": [2], "next_after": None})
+        with self.assertRaisesRegex(DraftError, "Unknown draft"):
+            other.history("a-1")
+        with self.assertRaises(DraftError):
+            self.store.list_drafts(limit=True)
+
+    def test_restore_keeps_both_revisions_and_replays_original_receipt(self):
+        original = {"flag": True, "empty": None}
+        self.store.save("a", request="first", expected_revision=0, payload=original)
+        self.store.save("a", request="second", expected_revision=1, payload=original)
+        self.store.save("a", request="third", expected_revision=2, payload={"flag": 1})
+        self.assertEqual(self.store.compare("a", left_revision=1, right_revision=3)["changed_keys"],
+                         ["empty", "flag"])
+        receipt = self.store.restore("a", request="undo", expected_revision=3, source_revision=1)
+        self.assertEqual(receipt["revision"], 4)
+        self.assertEqual(receipt["payload"], original)
+        self.store.save("a", request="later", expected_revision=4, payload={})
+        self.assertEqual(self.open().restore("a", request="undo", expected_revision=3, source_revision=1),
+                         receipt)
+        with self.assertRaisesRegex(DraftError, "Request payload conflict"):
+            self.store.restore("a", request="undo", expected_revision=3, source_revision=2)
+        with self.assertRaisesRegex(DraftError, "Request payload conflict"):
+            self.store.save("a", request="undo", expected_revision=3, payload=original)
+        with self.assertRaisesRegex(DraftError, "Draft revision conflict"):
+            self.store.restore("a", request="stale", expected_revision=3, source_revision=1)
+        self.assertEqual(self.store.get("a", revision=3)["payload"], {"flag": 1})
+        self.assertFalse(receipt["executable"])
+
+    def test_v1_migration_preserves_receipt(self):
+        original = self.store.save("a", request="v1", expected_revision=0, payload={"saved": True})
+        with sqlite3.connect(self.path) as db:
+            db.execute("ALTER TABLE b1_draft_requests DROP COLUMN operation")
+            db.execute("PRAGMA user_version=1")
+        migrated = self.open()
+        self.assertEqual(migrated.save("a", request="v1", expected_revision=0, payload={"saved": True}),
+                         original)
+        self.assertEqual(migrated.history("a")["revisions"], [1])

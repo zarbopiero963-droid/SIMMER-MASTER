@@ -82,20 +82,26 @@ class DraftStore:
         with self._tx(write=True, initialize=True) as db:
             application_id, = db.execute("PRAGMA application_id").fetchone()
             version, = db.execute("PRAGMA user_version").fetchone()
+            if (application_id, version) == (_APPLICATION_ID, 2):
+                return
             if (application_id, version) == (_APPLICATION_ID, 1):
+                db.execute("ALTER TABLE b1_draft_requests ADD COLUMN "
+                           "operation TEXT NOT NULL DEFAULT 'SAVE'")
+                db.execute("PRAGMA user_version=2")
                 return
             if (application_id, version) != (0, 0) or db.execute(
                 "SELECT 1 FROM sqlite_schema LIMIT 1"
             ).fetchone():
                 raise DraftError("Not a draft database")
             db.execute(f"PRAGMA application_id={_APPLICATION_ID}")
-            db.execute("PRAGMA user_version=1")
+            db.execute("PRAGMA user_version=2")
             db.execute("""CREATE TABLE b1_draft_revisions (
                 scope TEXT NOT NULL, draft TEXT NOT NULL, revision INTEGER NOT NULL,
                 payload TEXT NOT NULL, PRIMARY KEY(scope, draft, revision))""")
             db.execute("""CREATE TABLE b1_draft_requests (
                 scope TEXT NOT NULL, request TEXT NOT NULL, draft TEXT NOT NULL,
-                revision INTEGER NOT NULL, PRIMARY KEY(scope, request),
+                revision INTEGER NOT NULL, operation TEXT NOT NULL DEFAULT 'SAVE',
+                PRIMARY KEY(scope, request),
                 FOREIGN KEY(scope, draft, revision)
                 REFERENCES b1_draft_revisions(scope, draft, revision))""")
 
@@ -116,7 +122,7 @@ class DraftStore:
                 if not initialize:
                     application_id, = db.execute("PRAGMA application_id").fetchone()
                     version, = db.execute("PRAGMA user_version").fetchone()
-                    if (application_id, version) != (_APPLICATION_ID, 1):
+                    if (application_id, version) != (_APPLICATION_ID, 2):
                         raise DraftError("Not a draft database")
                 yield db
                 db.commit()
@@ -129,32 +135,96 @@ class DraftStore:
                 "executable": False, "payload": json.loads(payload)}
 
     def save(self, draft, *, request, expected_revision, payload):
-        """Revision zero creates; request IDs are unique within the trusted scope."""
+        """Revision zero creates; request IDs are unique within the scope."""
+        return self._write(draft, request, expected_revision, "SAVE", encoded=_encode(payload))
+
+    def restore(self, draft, *, request, expected_revision, source_revision):
+        """Copy an immutable older snapshot to a new revision."""
+        source = _revision(source_revision)
+        if not 1 <= source < _revision(expected_revision):
+            raise DraftError("Restore requires an older revision")
+        return self._write(draft, request, expected_revision, f"RESTORE:{source}", source=source)
+
+    def _write(self, draft, request, expected_revision, operation, *, encoded=None, source=None):
         draft, request = _id(draft), _id(request)
         expected = _revision(expected_revision)
-        encoded = _encode(payload)
         with self._tx(write=True) as db:
-            prior = db.execute("""SELECT r.draft,r.revision,v.payload
+            if source is not None:
+                row = db.execute("""SELECT payload FROM b1_draft_revisions
+                    WHERE scope=? AND draft=? AND revision=?""",
+                    (self._scope, draft, source)).fetchone()
+                if row is None:
+                    raise DraftError("Unknown draft revision")
+                encoded, = row
+            prior = db.execute("""SELECT r.draft,r.revision,v.payload,r.operation
                 FROM b1_draft_requests r JOIN b1_draft_revisions v
                 ON (v.scope,v.draft,v.revision)=(r.scope,r.draft,r.revision)
                 WHERE r.scope=? AND r.request=?""", (self._scope, request)).fetchone()
             if prior is not None:
-                if prior != (draft, expected + 1, encoded):
+                if prior != (draft, expected + 1, encoded, operation):
                     raise DraftError("Request payload conflict")
-                receipt = self._result(*prior)
-            else:
-                current, = db.execute("""SELECT COALESCE(MAX(revision),0)
-                    FROM b1_draft_revisions WHERE scope=? AND draft=?""",
-                    (self._scope, draft)).fetchone()
-                if current != expected:
-                    raise DraftError("Draft revision conflict")
-                revision = _revision(current + 1)
-                db.execute("INSERT INTO b1_draft_revisions VALUES(?,?,?,?)",
-                           (self._scope, draft, revision, encoded))
-                db.execute("INSERT INTO b1_draft_requests VALUES(?,?,?,?)",
-                           (self._scope, request, draft, revision))
-                receipt = self._result(draft, revision, encoded)
-        return receipt
+                return self._result(*prior[:3])
+            current, = db.execute("""SELECT COALESCE(MAX(revision),0)
+                FROM b1_draft_revisions WHERE scope=? AND draft=?""",
+                (self._scope, draft)).fetchone()
+            if current != expected:
+                raise DraftError("Draft revision conflict")
+            revision = _revision(current + 1)
+            db.execute("INSERT INTO b1_draft_revisions VALUES(?,?,?,?)",
+                       (self._scope, draft, revision, encoded))
+            db.execute("""INSERT INTO b1_draft_requests
+                (scope,request,draft,revision,operation) VALUES(?,?,?,?,?)""",
+                (self._scope, request, draft, revision, operation))
+            return self._result(draft, revision, encoded)
+
+    @staticmethod
+    def _limit(limit):
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise DraftError("Invalid page size")
+        return limit
+
+    def list_drafts(self, *, id_contains="", after=None, limit=25):
+        """List latest scoped snapshots in draft-ID order; pages are live."""
+        if type(id_contains) is not str or id_contains != "":
+            _id(id_contains)
+        after = "" if after is None else _id(after)
+        limit = self._limit(limit)
+        with self._tx() as db:
+            rows = db.execute("""SELECT draft, MAX(revision)
+                   FROM b1_draft_revisions
+                   WHERE scope=? AND draft>? AND instr(draft, ?)>0
+                   GROUP BY draft ORDER BY draft LIMIT ?""",
+                (self._scope, after, id_contains, limit + 1)).fetchall()
+        return {
+            "items": [{"id": draft, "revision": revision, "state": "DRAFT",
+                       "executable": False} for draft, revision in rows[:limit]],
+            "next_after": rows[limit - 1][0] if len(rows) > limit else None,
+        }
+
+    def history(self, draft, *, after=0, limit=25):
+        """List immutable revisions in ascending order."""
+        draft, after = _id(draft), _revision(after)
+        limit = self._limit(limit)
+        with self._tx() as db:
+            if not db.execute("SELECT 1 FROM b1_draft_revisions "
+                              "WHERE scope=? AND draft=? LIMIT 1", (self._scope, draft)).fetchone():
+                raise DraftError("Unknown draft")
+            rows = db.execute("""SELECT revision FROM b1_draft_revisions
+                   WHERE scope=? AND draft=? AND revision>?
+                   ORDER BY revision LIMIT ?""",
+                (self._scope, draft, after, limit + 1)).fetchall()
+        return {"revisions": [r for (r,) in rows[:limit]],
+                "next_after": rows[limit - 1][0] if len(rows) > limit else None}
+
+    def compare(self, draft, *, left_revision, right_revision):
+        """Return two immutable scoped snapshots and changed top-level keys."""
+        left = self.get(draft, revision=_revision(left_revision))
+        right = self.get(draft, revision=_revision(right_revision))
+        a, b = left["payload"], right["payload"]
+        changed = sorted(k for k in a.keys() | b.keys()
+                         if k not in a or k not in b
+                         or _encode({k: a[k]}) != _encode({k: b[k]}))
+        return {"left": left, "right": right, "changed_keys": changed}
 
     def get(self, draft, *, revision=None):
         draft = _id(draft)
