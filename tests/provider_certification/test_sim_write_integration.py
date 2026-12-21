@@ -111,6 +111,7 @@ class RealWritePathTests(unittest.TestCase):
         mock_transport = httpx.MockTransport(post)
         with patch("httpx.HTTPTransport", return_value=self.world.transport()), \
              patch("httpx.AsyncHTTPTransport", return_value=mock_transport) as patched, \
+             patch.object(Journal, "sim_intent_checkpoint", return_value=(0, "PREPARED")), \
              patch.object(Journal, "claim_sim_attempt", broken_claim):
             results = run_sim_write(self.ctx, self.auth, journal_dir=self.root / "journal",
                                     kill_switch_path=self.root / "switch" / "state.json", pacer=self.pacer)

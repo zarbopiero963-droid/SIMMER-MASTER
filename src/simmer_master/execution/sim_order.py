@@ -1,6 +1,7 @@
 """SIM order contract and isolated fixture/provider dispatch lanes."""
 from __future__ import annotations
 
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from decimal import Decimal
 import hashlib
@@ -300,20 +301,20 @@ class SimPost:
             deny("POLICY_DENIED")
         return order.wire()
 
-    def send(self, order, key, *, pin=None):
+    def send(self, order, key, *, pin=None, admission=None):
         # The async boundary validates the lane immediately before creating
         # the transport. Do not fetch the same provider settings twice here.
-        return anyio.run(SimPost._post, self, order, key, pin)
+        return anyio.run(SimPost._post, self, order, key, pin, admission)
 
-    async def _post(self, order, key, pin):
+    async def _post(self, order, key, pin, admission=None):
         transport = _require_lane(self, pin, key)
         # Reconstruct the wire bytes inside the checked boundary; never accept
         # arbitrary JSON or caller-supplied headers, URL or native SDK.
         wire = SimPost._checked_wire(self, order, key)
-        return await _fixed_sim_post(wire, key, self.timeout, fixture_transport=transport)
+        return await _fixed_sim_post(wire, key, self.timeout, fixture_transport=transport, admission=admission)
 
 
-async def _fixed_sim_post(wire, key, timeout, *, fixture_transport=None, capture_non_success=False):
+async def _fixed_sim_post(wire, key, timeout, *, fixture_transport=None, capture_non_success=False, admission=None):
     """Fixed SIM HTTPS boundary; only called after an exact wire validation."""
     # The provider lane never uses a configurable transport, CA path,
     # proxy, signer, ambient environment, redirect or retry.
@@ -324,18 +325,19 @@ async def _fixed_sim_post(wire, key, timeout, *, fixture_transport=None, capture
             async with httpx.AsyncClient(trust_env=False, follow_redirects=False,
                   timeout=httpx.Timeout(timeout, connect=min(3.0,timeout)),
                   transport=transport) as client:
-                async with client.stream("POST", _ROUTE, content=wire, headers={
-                        "Authorization": "Bearer " + key, "Content-Type": "application/json",
-                        "Accept": "application/json", "Accept-Encoding": "identity"}) as response:
-                    data = bytearray()
-                    if response.status_code == 200 or capture_non_success:
-                        if response.headers.get("content-encoding", "identity").lower() != "identity":
-                            deny("BLOCKED_PROVIDER_CONTRACT")
-                        async for chunk in response.aiter_bytes(chunk_size=4096):
-                            data.extend(chunk)
-                            if len(data) > _MAX_BODY:
-                                break
-                    return HttpResponse(response.status_code, dict(response.headers), bytes(data))
+                with admission() if admission is not None else nullcontext():
+                    async with client.stream("POST", _ROUTE, content=wire, headers={
+                            "Authorization": "Bearer " + key, "Content-Type": "application/json",
+                            "Accept": "application/json", "Accept-Encoding": "identity"}) as response:
+                        data = bytearray()
+                        if response.status_code == 200 or capture_non_success:
+                            if response.headers.get("content-encoding", "identity").lower() != "identity":
+                                deny("BLOCKED_PROVIDER_CONTRACT")
+                            async for chunk in response.aiter_bytes(chunk_size=4096):
+                                data.extend(chunk)
+                                if len(data) > _MAX_BODY:
+                                    break
+                        return HttpResponse(response.status_code, dict(response.headers), bytes(data))
     except (TimeoutError, httpx.TimeoutException):
         deny("TIMEOUT")
     except httpx.RequestError:
@@ -461,7 +463,7 @@ class SimOrders:
     def call(self, **args):
         return self._call(args)
 
-    def _call(self, args, *, before_claim=None):
+    def _call(self, args, *, before_claim=None, admit=None):
         request = Order.parse(args)
         strategy_grant = self.strategy_grant
         if not (type(self.pin) is str and re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", self.pin)
@@ -497,7 +499,8 @@ class SimOrders:
                 or (type(self.post) is SimPost and account.get("real_trading_enabled") is not False)):
             deny("SCOPE_DENIED")
         if request.dry_run:
-            response = SimPost.send(self.post, request, self.api_key, pin=self.pin)
+            response = SimPost.send(self.post, request, self.api_key, pin=self.pin,
+                                    admission=None if admit is None else lambda: admit(lambda: None))
             project(response, request)
             return self._result(request, "preview", None, None, None, None, False)
         if strategy_grant is not None and self.kill_switch is not None and self.kill_switch.halted():
@@ -515,25 +518,45 @@ class SimOrders:
             deny("BLOCKED_AUTHORIZATION")
         except JournalDenied:
             deny("IDEMPOTENCY_CONFLICT")
-        if before_claim is not None:
-            if self.journal.sim_intent_checkpoint(op, intent) != (0, "PREPARED"):
-                raise AmbiguousOrder(op) from None
-            before_claim(op, request)
-        try:
-            if strategy_grant is None:
-                claimed = self.journal.claim_sim_attempt(op, intent)
-            else:
-                claimed = self.journal.claim_sim_attempt(op, intent, strategy_grant=grant_id)
-        except JournalDenied:
-            deny("BLOCKED_AUTHORIZATION")
-        if not claimed:
+        # Reject known replays before the transport performs its second
+        # preflight or allocates an async client. This read is not admission:
+        # racing requests still contend at the atomic claim below.
+        if self.journal.sim_intent_checkpoint(op, intent) != (0, "PREPARED"):
             raise AmbiguousOrder(op) from None
+        if before_claim is not None:
+            before_claim(op, request)
+        admitted = False
+
+        def claim():
+            nonlocal admitted
+            if strategy_grant is not None and self.kill_switch is not None and self.kill_switch.halted():
+                raise ProviderError("POLICY_DENIED", "SIM automation kill switch is engaged.",
+                                    phase="local_kill_switch")
+            try:
+                if strategy_grant is None:
+                    claimed = self.journal.claim_sim_attempt(op, intent)
+                else:
+                    claimed = self.journal.claim_sim_attempt(op, intent, strategy_grant=grant_id)
+            except JournalDenied:
+                deny("BLOCKED_AUTHORIZATION")
+            if not claimed:
+                raise AmbiguousOrder(op) from None
+            admitted = True
+
+        @contextmanager
+        def local_claim():
+            claim()
+            yield
+
         response = None
         try:
-            response = SimPost.send(self.post, request, self.api_key, pin=self.pin)
+            response = SimPost.send(self.post, request, self.api_key, pin=self.pin,
+                                    admission=local_claim if admit is None else lambda: admit(claim, op))
             trade_id, quantity, price = _project(
                 response, request, provider_pin=self.pin if type(self.post) is ProviderSimPost else None)
         except Exception:
+            if not admitted:
+                raise
             # Even a timeout, response drift or HTTP error ends this write
             # attempt. Never propagate an indication that automatic retry is safe.
             # Expose only an observed HTTP status, never upstream message/headers
