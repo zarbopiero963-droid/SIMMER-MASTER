@@ -39,7 +39,7 @@ def trade(**extra):
 
 
 def page(rows, cursor=None):
-    return {"data": rows, "pagination": {"has_more": cursor is not None, "next_cursor": cursor}}
+    return {"data": rows, "pagination": {"limit": 20, "offset": 0, "has_more": cursor is not None, "next_cursor": cursor}}
 
 
 def resolution(**extra):
@@ -137,7 +137,8 @@ class PublicReadTests(unittest.TestCase):
         }))
         self.queue(page([], first.cursor.token))
         self.deny("INVALID_RESPONSE", "trades", condition=CONDITION, limit=1, cursor=first.cursor)
-        self.queue({"data": [], "pagination": {"next_cursor": "exists", "has_more": False}})
+        self.queue({"data": [], "pagination": {"limit": 20, "offset": 0,
+                                                  "next_cursor": "exists", "has_more": False}})
         self.deny("INVALID_RESPONSE", "trades", condition=CONDITION)
 
     def test_book_identity_price_precision_and_empty_side(self):
@@ -150,7 +151,8 @@ class PublicReadTests(unittest.TestCase):
         self.assertEqual(self.calls[-1], ("GET", CLOB + "/book", {"token_id": "56"}))
         self.queue(b'{"price":0.200000000000000001}')
         p = self.reader.read("price", market=m, asset_id="57", side="SELL")
-        self.assertEqual(p.data, {"condition_id": CONDITION, "asset_id": "57", "requested_side": "SELL",
+        self.assertEqual(p.data, {"requested_condition_id": CONDITION, "requested_asset_id": "57",
+                                  "requested_side": "SELL", "identity_evidence": "REQUEST_ONLY",
                                   "price": Decimal("0.200000000000000001")})
         self.assertEqual(self.calls[-1], ("GET", CLOB + "/price", {"token_id": "57", "side": "SELL"}))
         self.deny("INVALID_PARAMETERS", "book", market=m, asset_id="1234567", before_io=True)
@@ -161,6 +163,50 @@ class PublicReadTests(unittest.TestCase):
             self.queue(wrong)
             self.deny("INSTRUMENT_MISMATCH", "book", market=m, asset_id="56")
 
+    def test_price_never_confirms_caller_fabricated_condition(self):
+        genuine = self.market()
+        fabricated = Market(MarketKey(PAPER_PUBLIC, OTHER), "other", outcomes=genuine.outcomes)
+        self.queue({"price": 0.45})
+        z = self.reader.read("price", market=fabricated, asset_id="56", side="BUY")
+        self.assertEqual(z.data["requested_condition_id"], OTHER)
+        self.assertEqual(z.data["requested_asset_id"], "56")
+        self.assertEqual(z.data["identity_evidence"], "REQUEST_ONLY")
+        self.assertNotIn("condition_id", z.data)
+        self.assertNotIn("asset_id", z.data)
+        self.assertEqual(self.calls[-1], ("GET", CLOB + "/price", {"token_id": "56", "side": "BUY"}))
+        self.queue(book())
+        self.deny("INSTRUMENT_MISMATCH", "book", market=fabricated, asset_id="56")
+
+    def test_data_v2_terminal_may_omit_next_cursor_but_more_must_supply_it(self):
+        self.queue({"data": [], "pagination": {"limit": 20, "offset": 0, "has_more": False}})
+        snapshot = self.reader.read("trades", condition=CONDITION)
+        self.assertIsNone(snapshot.cursor)
+        for pagination in ({"has_more": True}, {"has_more": True, "next_cursor": None},
+                           {"has_more": True, "next_cursor": ""}, {"next_cursor": None}):
+            self.queue({"data": [], "pagination": {"limit": 20, "offset": 0, **pagination}})
+            self.deny("INVALID_RESPONSE", "trades", condition=CONDITION)
+        self.queue({"data": [], "pagination": {"limit": 20, "offset": False, "has_more": False}})
+        self.deny("INVALID_RESPONSE", "trades", condition=CONDITION)
+
+    def test_official_sdk_wire_variants_preserve_absence_and_exact_price(self):
+        m = self.market()
+        for value in (b'{"price":0.200000000000000001}', b'{"price":"0.200000000000000001"}'):
+            self.queue(value)
+            p = self.reader.read("price", market=m, asset_id="56", side="BUY")
+            self.assertEqual(p.data["price"], Decimal("0.200000000000000001"))
+        self.queue(book(timestamp=None, last_trade_price=""))
+        b = self.reader.read("book", market=m, asset_id="56")
+        self.assertIsNone(b.data["timestamp"])
+        self.assertIsNone(b.data["last_trade_price"])
+        self.queue({k: v for k, v in book().items() if k not in ("timestamp", "last_trade_price")})
+        b = self.reader.read("book", market=m, asset_id="56")
+        self.assertNotIn("timestamp", b.data)
+        self.assertNotIn("last_trade_price", b.data)
+        for row in (book(timestamp=""), book(timestamp=123), book(timestamp=" +123"),
+                    book(last_trade_price=" ")):
+            self.queue(row)
+            self.deny("INVALID_RESPONSE", "book", market=m, asset_id="56")
+
     def test_invalid_decimal_and_orderbook_levels(self):
         m = self.market()
         for row in (book(bids=[{"price": "1.1", "size": "1"}]),
@@ -168,7 +214,7 @@ class PublicReadTests(unittest.TestCase):
                     book(bids=[{"price": "0.1", "size": "1"}, {"price": "0.10", "size": "2"}])):
             self.queue(row)
             self.deny("INVALID_RESPONSE", "book", market=m, asset_id="56")
-        for raw in (b'{"price":"0.5"}', b'{"price":-0.1}', b'{"price":NaN}',
+        for raw in (b'{"price":" 0.5"}', b'{"price":-0.1}', b'{"price":NaN}',
                     b'{"price":0.8,"price":0.7}', b'{"price":1e9999}', b'{"price":1e-9999}'):
             self.queue(raw)
             self.deny("INVALID_RESPONSE", "price", market=m, asset_id="56", side="BUY")

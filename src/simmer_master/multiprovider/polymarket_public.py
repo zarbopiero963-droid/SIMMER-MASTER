@@ -197,13 +197,19 @@ def _catalog(row, operation, version, condition):
     return result
 
 
+def _book_trade_price(value):
+    return None if value == "" else _decimal(value, encoded=True, probability=True)
+
+
 def _book(row, condition, asset):
     if _bytes32(row["market"]) != condition or _asset(row["asset_id"]) != asset:
         raise ReadError("INSTRUMENT_MISMATCH")
-    stamp = row["timestamp"]
-    if type(stamp) is not str or _STAMP.fullmatch(stamp) is None:
-        raise ValueError
-    result = {"market": condition, "asset_id": asset, "timestamp": stamp}
+    result = {"market": condition, "asset_id": asset}
+    if "timestamp" in row:
+        stamp = row["timestamp"]
+        if stamp is not None and (type(stamp) is not str or _STAMP.fullmatch(stamp) is None):
+            raise ValueError
+        result["timestamp"] = stamp
     for side in ("bids", "asks"):
         levels = tuple({
             "price": _decimal(_object(x)["price"], encoded=True, probability=True),
@@ -216,7 +222,7 @@ def _book(row, condition, asset):
         "hash": lambda x: _text(x, 128),
         "min_order_size": lambda x: _decimal(x, encoded=True, positive=True),
         "tick_size": lambda x: _decimal(x, encoded=True, positive=True, probability=True),
-        "neg_risk": _bool, "last_trade_price": lambda x: _decimal(x, encoded=True, probability=True),
+        "neg_risk": _bool, "last_trade_price": _book_trade_price,
     }))
     return result
 
@@ -338,14 +344,21 @@ def _project(op, raw, context):
     if op == "book":
         return _book(raw, context["condition"], context["asset"]), None
     if op == "price":
-        return {"condition_id": context["condition"], "asset_id": context["asset"],
-                "requested_side": context["side"], "price": _decimal(raw["price"], probability=True)}, None
+        # /price accepts a token only and echoes neither that token nor its
+        # condition. A caller-supplied Market does not establish provenance.
+        price = raw["price"]
+        return {"requested_condition_id": context["condition"], "requested_asset_id": context["asset"],
+                "requested_side": context["side"], "identity_evidence": "REQUEST_ONLY",
+                "price": _decimal(price, encoded=type(price) is str, probability=True)}, None
     if op == "resolution":
         return _resolution(raw, context["condition"]), None
     if op == "trades":
         data = tuple(_trade(x, context["condition"]) for x in _array(raw["data"], context["limit"]))
         page = _object(raw["pagination"])
-        token = page["next_cursor"]
+        # Both integers are required server metadata, never continuation inputs.
+        _integer(page["limit"], hi=2**31 - 1)
+        _integer(page["offset"], hi=2**31 - 1)
+        token = page.get("next_cursor")
         if _bool(page["has_more"]) != (token is not None):
             raise ValueError
         return {"trades": data}, token

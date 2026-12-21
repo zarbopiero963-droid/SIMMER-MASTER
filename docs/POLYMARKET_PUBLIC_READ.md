@@ -11,7 +11,7 @@ abilitata per LIVE. Non usa Simmer o un altro provider come fallback.
 | `events` | Gamma `GET /events/keyset` | Versione singola v1/v2, stato chiuso/aperto, ID/slug/titolo, cursore |
 | `markets` | Gamma `GET /markets/keyset` | Stesso filtro, con `condition_ids` opzionale (un solo condition); `closed=any` solo se condizionato |
 | `book` | CLOB `GET /book` | Asset di un Market PAPER Polymarket, condition e asset riscontrati; profondità e timestamp nativi |
-| `price` | CLOB `GET /price` | Asset e lato BUY/SELL espliciti, prezzo decimale; l'API non ripete gli identificativi, che restano quelli richiesti |
+| `price` | CLOB `GET /price` | Asset e lato BUY/SELL espliciti, prezzo decimale; l'API non ripete gli identificativi; `REQUEST_ONLY` e campi `requested_*` non li attestano |
 | `trades` | Data API `GET /v2/trades` | Un condition, taker-only esplicito, cursore; senza profili, wallet o selettori utente |
 | `resolution` | Data API `GET /v2/resolutions` | Un condition; stato e prove fornite dal provider, nessuna deduzione da book, prezzo o flag Gamma |
 
@@ -43,12 +43,19 @@ sostituisce un timestamp del provider né prova la freschezza.
   Flag Gamma chiuso/aperto ed eventuale quotazione non attestano risoluzione.
 - Book: si conserva l'ordine dei livelli fornito dal servizio, anche quando
   vuoti. I numeri sono `Decimal`; non si calcola uno spread né si dichiara
-  eseguibilità. Un mismatch tra asset/condition del book e Gamma è un errore,
+  eseguibilità. Il [decoder ufficiale e i relativi esempi SDK](https://github.com/Polymarket/py-sdk/blob/8d7f6a75524375a5fcbf08cea9d137c0d262021a/tests/unit/test_clob_actions.py#L197-L201)
+  attestano la variante prezzo stringa decimale oltre al numero della referenza;
+  nessun passaggio via float. Nello [stesso SDK](https://github.com/Polymarket/py-sdk/blob/8d7f6a75524375a5fcbf08cea9d137c0d262021a/tests/unit/test_clob_actions.py#L347-L395)
+  timestamp assente o nullo e ultimo prezzo assente, nullo o vuoto significano
+  dato non disponibile. Si conserva l'assenza, non si scrivono orario inventato
+  o zero. Un mismatch tra asset/condition del book e Gamma è un errore,
   non un permesso per cercare un mercato alternativo.
 - Paginazione: 1–100 righe per richiesta (limite locale); token opaco legato a
   profilo/operazione/filtri originari. Gamma invia `after_cursor`, Data v2
   invia `cursor` con gli stessi filtri (mai offset). Nessun ciclo automatico;
-  un cursore identico a quello richiesto è rifiutato.
+  un cursore identico a quello richiesto è rifiutato. Una pagina Data v2
+  terminale può omettere il campo opzionale `next_cursor`; se `has_more` è
+  vero serve un token non vuoto.
 - Trade: si conserva l'identità di mercato, l’asset storico, lato, indice,
   timestamp, importi e hash della transazione, non gli identificativi del
   partecipante. L'hash non è un ID univoco di fill. Non si deduce un outcome
