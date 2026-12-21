@@ -62,21 +62,27 @@ class View:
     source_at: datetime | None
     received_at: datetime | None
     values: tuple[tuple[str, str], ...] = ()
+    oldest_source_at: datetime | None = None
+    field_source_at: tuple[tuple[str, datetime], ...] = ()
 
 
 @dataclass
 class _State:
+    generation: object = field(default_factory=object)
     status: str = "awaiting_snapshot"
     last: Frame | None = None
     watermark: int = -1
     received: datetime | None = None
-    values: dict[str, str] = field(default_factory=dict)
+    values: dict[str, tuple[str, datetime]] = field(default_factory=dict)
+    content_at: datetime | None = None
+    read_high: datetime | None = None
+    clock_floor: datetime | None = None
 
 
 class Collector:
     """Trusted adapters supply normalized frames; consumers only receive atomic views.
 
-    Cursors are per-stream integer sequences in a single process-lifetime epoch.
+    Cursors are per-stream integer sequences for one subscription generation.
     Deltas must be contiguous. A gap requires an authoritative snapshot at or
     beyond the watermark; no fallback, automatic reconnect or replay is provided.
     """
@@ -88,7 +94,8 @@ class Collector:
         self._streams: dict[Stream, _State] = {}
         self._lock = RLock()
 
-    def subscribe(self, stream: Stream):
+    def subscribe(self, stream: Stream) -> object:
+        """Return the opaque token to bind at adapter subscription, before delivery."""
         if not isinstance(stream, Stream):
             raise ValueError("Explicit scoped stream required")
         with self._lock:
@@ -96,6 +103,7 @@ class Collector:
                 if len(self._streams) >= self._capacity:
                     raise ValueError("Collector subscription capacity reached")
                 self._streams[stream] = _State()
+            return self._streams[stream].generation
 
     def unsubscribe(self, stream: Stream):
         with self._lock:
@@ -111,12 +119,14 @@ class Collector:
         with self._lock:
             self._state(stream).status = "disconnected"
 
-    def ingest(self, frame: Frame, *, received_at: datetime) -> str:
+    def ingest(self, frame: Frame, *, generation: object, received_at: datetime) -> str:
         received_at = _utc(received_at)
-        if not isinstance(frame, Frame) or frame.source_at > received_at:
+        if not isinstance(frame, Frame):
             raise ValueError("Invalid frame provenance")
         with self._lock:
             state = self._state(frame.stream)
+            if generation is not state.generation:
+                return "wrong_subscription"
             last = state.last
             if frame.sequence < state.watermark:
                 return "older" if frame.snapshot or state.status != "gap" else "gap"
@@ -125,8 +135,6 @@ class Collector:
                     return "duplicate"
                 state.status = "conflict"
                 return "conflict"
-            if last is not None and (frame.source_at < last.source_at or received_at < state.received):
-                return "older"
             if not frame.snapshot:
                 if state.status != "ready":
                     state.watermark = max(state.watermark, frame.sequence)
@@ -135,17 +143,27 @@ class Collector:
                     state.status = "gap"
                     state.watermark = frame.sequence
                     return state.status
+            if (frame.source_at > received_at
+                    or last is not None and (frame.source_at < last.source_at or received_at < state.received)
+                    or state.clock_floor is not None and frame.source_at < state.clock_floor):
+                state.watermark = max(state.watermark, frame.sequence)
+                if state.status != "gap":
+                    state.status = "clock_error"
+                return state.status
             values = {} if frame.snapshot else state.values.copy()
             for k, v in frame.fields:
                 if v is None:
                     values.pop(k, None)
                 else:
-                    values[k] = v
+                    values[k] = (v, frame.source_at)
             if len(values) > 4096:
                 state.status = "overflow"
                 state.watermark = frame.sequence
                 return state.status
+            state.clock_floor = None
             state.status, state.last, state.received, state.values = "ready", frame, received_at, values
+            if frame.snapshot or frame.fields:
+                state.content_at = frame.source_at
             state.watermark = frame.sequence
             return "accepted"
 
@@ -155,13 +173,22 @@ class Collector:
             state = self._state(stream)
             status = state.status
             last = state.last
+            if ((state.read_high is not None and now < state.read_high)
+                    or (state.received is not None and now < state.received)):
+                # Do not let a wall-clock correction resurrect an expired view.
+                # Preserve stronger gap/overflow/disconnect diagnostics.
+                state.clock_floor = max(t for t in (state.clock_floor, state.read_high, state.received) if t is not None)
+                if status in {"ready", "clock_error"}:
+                    state.status = status = "clock_error"
+            else:
+                state.read_high = now
+            oldest = min((ts for _, ts in state.values.values()), default=state.content_at)
             if status == "ready":
-                if now < state.received:
-                    status = "clock_error"
-                elif now - last.source_at >= self._max_age:
-                    status = "stale"
-                else:
-                    status = "fresh"
-            return View(stream, status, last.sequence if last else None,
-                        last.source_at if last else None, state.received,
-                        tuple(sorted(state.values.items())) if status == "fresh" else ())
+                status = "stale" if now - oldest >= self._max_age else "fresh"
+            return View(
+                stream, status, last.sequence if last else None, last.source_at if last else None,
+                state.received,
+                tuple(sorted((k, v) for k, (v, _) in state.values.items())) if status == "fresh" else (),
+                oldest,
+                tuple(sorted((k, ts) for k, (_, ts) in state.values.items())) if status == "fresh" else (),
+            )

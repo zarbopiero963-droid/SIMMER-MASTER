@@ -13,18 +13,28 @@ nuovo server pubblico né un'estensione implicita dei profili già installati.
   le chiavi hanno significato concordato con l'adattatore (per il book
   identificare esito, lato e livello). Snapshot sostituisce; delta contiguo
   sostituisce singole chiavi, `null` rimuove. La sequenza intera esplicita
-  appartiene a un'epoca in memoria per corsia; non trattare un millisecondo
+  appartiene a una generazione in memoria per corsia. `subscribe` restituisce
+  un token opaco: l'adattatore lo associa alla callback al momento
+  dell'iscrizione, mai alla consegna. Una callback pendente della vecchia
+  iscrizione non può alimentare la nuova. Non trattare un millisecondo
   del provider come sequenza. Non inventare una sequenza se il contratto
   non dimostra l'ordine necessario per ricostruire un delta.
 - Nessun delta prima di snapshot iniziale, dopo gap, conflitto o
-  disconnessione. Solo snapshot autorevole non precedente alla soglia
-  osservata può ripristinare la vista; non riproduce eventi persi.
-  Replay identico dell'ultima sequenza non aggiorna i timestamp.
-- La freschezza è della vista ricostruita, non una conferma di esecuzione
-  o di aggiornamento di ciascun campo. Si misura dalla data di fonte, non
-  dall'ultimo arrivo o heartbeat. Il limite è inclusivo. Stato non fresco
-  non espone valori e non è utilizzabile per decisioni. Fonte e ricezione
-  sono separate, utili per misurare ritardo; non si promette perdita zero.
+  disconnessione. Il gap è rilevato prima del controllo cronologico:
+  un timestamp regressivo non nasconde la soglia già osservata. Solo un
+  nuovo snapshot autorevole, non precedente alla soglia e temporalmente
+  coerente, ripristina la vista; non riproduce eventi persi. Il replay
+  identico dell'ultima sequenza non aggiorna timestamp né riapre la vista.
+- La freschezza della vista composita usa il timestamp di fonte più vecchio
+  fra i campi ancora presenti. `field_source_at` li distingue dal timestamp
+  di ricostruzione dell'ultimo frame; un delta vuoto o non correlato non
+  rinnova campi vecchi. Una vista senza campi usa la data dell'ultima
+  ricostruzione significativa. Il limite è inclusivo. Stato non fresco
+  non espone valori né chiavi di mercato, anche nella mappa timestamp;
+  conserva solo la diagnosi aggregata `oldest_source_at`. Un arretramento del clock rispetto alla ricezione o
+  a una lettura osservata chiude la vista; serve un nuovo snapshot con
+  fonte non precedente alla soglia cronologica preservata. La ricezione
+  è separata dalla fonte; non si promette perdita zero.
 - `market_data_server(collector, streams)` e
   `serve_market_data_stdio(collector, streams)` sono il compositore MCP
   locale opt-in. Tool `sm_collector_snapshot`, schema

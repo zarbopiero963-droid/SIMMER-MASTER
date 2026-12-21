@@ -49,6 +49,9 @@ def market_data_server(collector: Collector, streams: Iterable[Stream], *, clock
             "status": view.status, "sequence": view.sequence,
             "source_at": view.source_at.isoformat() if view.source_at else None,
             "received_at": view.received_at.isoformat() if view.received_at else None,
+            "oldest_source_at": view.oldest_source_at.isoformat() if view.oldest_source_at else None,
+            "field_source_at": ({k: ts.isoformat() for k, ts in view.field_source_at}
+                                if view.status == "fresh" else None),
             "values": dict(view.values) if view.status == "fresh" else None,
         }, ensure_ascii=True))]
 
