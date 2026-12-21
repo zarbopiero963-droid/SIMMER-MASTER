@@ -144,6 +144,7 @@ class WireTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(OSError):
             await task
         self.socket = Socket()
+        self.seeds[M] = book(version="003", level="7")
         task, _ = await self.connect(offsets=(11, 4), recovered={
             "recovered": True, "was_recovering": True, "publications": [pub(11)]})
         await self.wait_count("rest_seed", 6)
@@ -172,6 +173,93 @@ class WireTests(unittest.IsolatedAsyncioTestCase):
         await self.socket.reply(push(pub(33, version="005")))
         await self.wait_count("stream_updates", 1)
         self.assertEqual(self.feed.view(M)[1].version, "005")
+
+    async def test_older_rest_seed_cannot_mask_newer_valid_live_book(self):
+        task, _ = await self.connect()
+        await self.wait_count("rest_seed", 2)
+        await self.socket.reply(push(pub(11, version="010")))
+        await self.wait_count("stream_updates", 1)
+        await self.socket.incoming.put(OSError())
+        with self.assertRaises(OSError):
+            await task
+        self.socket = Socket()
+        _, _ = await self.connect(offsets=(11, 4), recovered={"recovered": True})
+        await self.wait_count("seed_older_than_fence", 1)
+        self.assertIsNone(self.feed.view(M)[1])
+        self.assertEqual(self.feed.metrics["stream_updates"], 1)
+        await self.socket.reply(push(pub(12, version="011", stamp=AT-2000)))
+        await self.wait_count("stale_publications", 1)
+        self.assertIsNone(self.feed.view(M)[1])
+        await self.socket.reply(push(pub(13, version="012")))
+        await self.wait_count("stream_updates", 2)
+        self.assertEqual(self.feed.view(M)[1].version, "012")
+        self.assertEqual(self.feed.metrics["stream_baseline"], 1)
+
+    async def test_expired_seed_allows_only_a_fresh_newer_live_baseline(self):
+        ready, release = threading.Event(), threading.Event()
+
+        def slow_seed(market):
+            if market == M:
+                ready.set()
+                release.wait(2)
+            return self.seeds[market]
+
+        self.feed.seed = slow_seed
+        try:
+            await self.connect()
+            self.assertTrue(await asyncio.to_thread(ready.wait, 1))
+            self.mono += 1500
+            release.set()
+            await self.wait_count("stale_seed", 1)
+            self.assertIsNone(self.feed.view(M)[1])
+            await self.socket.reply(push(pub(11, version="001")))
+            await asyncio.sleep(.01)
+            self.assertIsNone(self.feed.view(M)[1])
+            self.assertEqual(self.feed.metrics["stream_updates"], 0)
+            await self.socket.reply(push(pub(12, version="003")))
+            await self.wait_count("stream_updates", 1)
+            self.assertEqual(self.feed.view(M)[1].version, "003")
+            self.assertEqual(self.feed.metrics["stream_baseline"], 1)
+        finally:
+            release.set()
+
+    async def test_terminal_and_transient_application_disconnect_advice(self):
+        for code, error in ((3503, rt.FeedDenied), (3010, rt.FeedError)):
+            with self.subTest(code=code):
+                self.socket = Socket()
+                task, _ = await self.connect()
+                await self.socket.reply({"push": {"disconnect": {"code": code}}})
+                with self.assertRaises(error) as outcome:
+                    await asyncio.wait_for(task, .5)
+                self.assertIs(type(outcome.exception), error)
+                self.assertIsNone(self.feed.view(M)[1])
+
+    async def test_terminal_unsubscribe_halts_without_replaying(self):
+        task, _ = await self.connect()
+        await self.wait_count("rest_seed", 2)
+        await self.socket.reply(
+            {"push": {"channel": f"orderbook_v3:{M}",
+                      "unsubscribe": {"code": 2000, "reason": "PRIVATE"}}},
+            push(pub(11)))
+        with self.assertRaisesRegex(rt.FeedDenied, "FEED_UNSUBSCRIBE_DENIED"):
+            await asyncio.wait_for(task, .5)
+        self.assertIsNone(self.feed.view(M)[1])
+        self.assertEqual(self.feed.metrics["stream_updates"], 0)
+
+    async def test_temporary_server_invalidation_drops_only_affected_cursor(self):
+        task, _ = await self.connect()
+        await self.wait_count("rest_seed", 2)
+        await self.socket.reply(
+            {"push": {"channel": f"orderbook_v3:{M}", "unsubscribe": {"code": 2502}}})
+        with self.assertRaisesRegex(rt.FeedError, "FEED_SUBSCRIPTION_RETRY"):
+            await asyncio.wait_for(task, .5)
+        self.assertIsNone(self.feed.slots[M].cursor)
+        self.assertEqual(self.feed.slots[N].cursor, ("E", 4))
+        self.assertIsNone(self.feed.view(N)[1])
+        self.socket = Socket()
+        _, commands = await self.connect()
+        self.assertNotIn("recover", commands[0]["subscribe"])
+        self.assertTrue(commands[1]["subscribe"]["recover"])
 
     async def test_wrong_book_scope_fails_closed(self):
         task, _ = await self.connect()
@@ -207,6 +295,8 @@ class WireTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(rt.FeedError, "INCOMPLETE_RECOVERY_RANGE"):
             await asyncio.wait_for(task, .5)
         self.assertIsNone(self.feed.view(M)[1])
+        self.assertEqual(self.feed.metrics["transport_recovered_declared"], 1)
+        self.assertEqual(self.feed.metrics["transport_recovered"], 0)
 
     async def test_old_seed_cannot_publish_after_socket_loss(self):
         release = threading.Event()
@@ -337,3 +427,56 @@ class LocalRedirectTest(unittest.IsolatedAsyncioTestCase):
                                    open_timeout=1):
                     self.fail("Unexpected handshake success")
         self.assertEqual(paths, [b"GET /original HTTP/1.1"])
+
+
+class RevocationTransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_real_wire_close_codes_do_not_reconnect_or_log_reason(self):
+        try:
+            from websockets.asyncio.server import serve
+        except ImportError:
+            self.skipTest("Toronto realtime optional dependency")
+        for code in (1008, 3500, 3999, 4500, 4999):
+            accepted = []
+            observations = []
+
+            async def close_with_advice(ws):
+                accepted.append(json.loads(await ws.recv()))
+                await ws.close(code, "PRIVATE-provider-reason")
+
+            async with serve(close_with_advice, "127.0.0.1", 0) as listener:
+                port = listener.sockets[0].getsockname()[1]
+                factory = type(rt._open_socket())
+                with patch.object(rt, "_open_socket",
+                                  lambda: factory(f"ws://127.0.0.1:{port}/fixture", proxy=None)):
+                    feed = rt.Feed({M: "L123"}, token=lambda: SECRET, seed=None,
+                                   socket=rt._production_socket)
+                    status = await asyncio.wait_for(feed.run(
+                        lambda *event: observations.append(event)), .5)
+            self.assertEqual(status, 2, code)
+            self.assertEqual(len(accepted), 1)
+            self.assertEqual(observations[0][0], "DENIED")
+            self.assertNotIn("PRIVATE-provider-reason", repr(observations))
+            self.assertNotIn(SECRET, repr(observations))
+            self.assertIsNone(feed.view(M)[1])
+
+    async def test_real_wire_transient_close_is_retryable(self):
+        try:
+            from websockets.asyncio.server import serve
+        except ImportError:
+            self.skipTest("Toronto realtime optional dependency")
+
+        async def close_with_advice(ws):
+            await ws.recv()
+            await ws.close(3010, "offline transient")
+
+        async with serve(close_with_advice, "127.0.0.1", 0) as listener:
+            port = listener.sockets[0].getsockname()[1]
+            factory = type(rt._open_socket())
+            with patch.object(rt, "_open_socket",
+                              lambda: factory(f"ws://127.0.0.1:{port}/fixture", proxy=None)):
+                feed = rt.Feed({M: "L123"}, token=lambda: SECRET, seed=None,
+                               socket=rt._production_socket)
+                with self.assertRaises(rt.FeedError) as outcome:
+                    await asyncio.wait_for(feed.session(), .5)
+                self.assertIs(type(outcome.exception), rt.FeedError)
+                self.assertIsNone(feed.view(M)[1])

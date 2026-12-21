@@ -34,7 +34,11 @@ eccezioni del provider. Non abilita esecuzioni né trasferimenti.
    (`/etc/ssl/certs/ca-certificates.crt`), destinazione immutabile
    `wss://realtime.toronto.sx.bet/connection/websocket`, senza proxy
    d'ambiente né redirect (anche sulla stessa origine). Un diniego di
-   handshake o errore TLS riconosciuto non viene aggirato.
+   handshake o errore TLS riconosciuto non viene aggirato. Le chiusure
+   terminali di Centrifugo e le revoche terminali della sottoscrizione
+   fermano tutta l'istanza locale; non sono trattate come perdita di rete.
+   Un'invalidazione temporanea 2502 rimuove il cursore del solo canale
+   coinvolto prima della successiva sottoscrizione e reseed.
 3. Solo dopo l'upgrade verificato, GET autenticato a
    `https://api.toronto.sx.bet/user/realtime-token-v3/api-key`. Il token
    effimero è inviato nel comando JSON `connect` e resta in memoria; non
@@ -69,17 +73,24 @@ eccezioni del provider. Non abilita esecuzioni né trasferimenti.
   un risultato REST tardivo della generazione chiusa viene scartato.
   Sulla riconnessione si propone il cursore validato in memoria, con
   epoch/offset per canale. Si verifica la sequenza contigua di replay
-  quando il server dichiara `recovered=true`, e si risemina sempre via
-  REST prima di esporre la vista. Se il recupero manca, il nuovo ACK è
-  unicamente un nuovo punto di partenza e lo snapshot non ricostruisce la
-  cronologia mancante. Il riavvio del processo parte a freddo, con
+  quando il server dichiara `recovered=true`, e si richiede sempre un nuovo
+  snapshot REST. Se questo è scaduto o più vecchio della versione già
+  osservata, il solo sostituto ammesso è un book WebSocket completo e
+  ancora fresco, non proveniente da replay, con canale, hash, evento,
+  sequenza e versione validati. Una pubblicazione più vecchia, stantia
+  o di un altro mercato non riapre la vista. Se il recupero manca, il
+  nuovo ACK è unicamente un nuovo punto di partenza e la nuova baseline
+  non ricostruisce la cronologia mancante. Il riavvio parte a freddo, con
   sottoscrizione e nuovi snapshot; non è promessa una cronologia durabile.
 - Il namespace del singolo book conserva una sola pubblicazione e non
   supporta history esplicita. Il namespace aggregato per evento ha
   capacità diverse ed è fuori perimetro.
 - Telemetria distinta per handshake, autenticazione, ACK, recupero
-  dichiarato, pubblicazioni replay/realtime, aggiornamenti accettati,
-  duplicati, pubblicazioni stale e rischio di perdita di dati. Lo stato
+  dichiarato (`transport_recovered_declared`) e range validato
+  (`transport_recovered`). Si separano pubblicazioni replay/realtime,
+  aggiornamenti WebSocket validati (`stream_valid_updates`) e resi
+  effettivamente visibili (`stream_updates`). Un replay incompleto non
+  supera il controllo del range. Lo stato
   di un processo che “si connette” non equivale a copertura realtime o H24.
 
 ## Livelli di prova
@@ -99,4 +110,5 @@ Fonti: [SX Bet Initialisation](https://docs.sx.bet/developers/realtime-initializ
 [SX Bet Channel and limit reference](https://docs.sx.bet/developers/realtime-reference),
 [SX Bet Order Book Updates](https://docs.sx.bet/api-reference/channel-orderbook-v3),
 [Centrifugo client protocol](https://centrifugal.dev/docs/transports/client_protocol),
+[Centrifugo protocol codes](https://centrifugal.dev/docs/server/codes),
 [Agent37 #115](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/115#issuecomment-7908658700).

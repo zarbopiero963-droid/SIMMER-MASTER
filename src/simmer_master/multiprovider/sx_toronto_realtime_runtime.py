@@ -42,6 +42,8 @@ class Slot:
     source: str | None = None
     valid_until: int = 0
     generation: object = None
+    live_book: bool = False
+    stream_baseline_needed: bool = False
 
 
 def routes(values):
@@ -114,9 +116,16 @@ def _open_socket():
                       compression=None, ping_interval=20, ping_timeout=15)
 
 
+def _terminal_disconnect(code):
+    # Centrifugo reserves these application-code intervals as no-reconnect.
+    # An RFC 6455 policy violation is likewise never retried automatically.
+    return type(code) is int and (code == 1008 or 3500 <= code < 4000
+                                  or 4500 <= code < 5000)
+
+
 @asynccontextmanager
 async def _production_socket():
-    from websockets.exceptions import InvalidStatus
+    from websockets.exceptions import ConnectionClosed, InvalidStatus
 
     try:
         async with _open_socket() as ws:
@@ -127,13 +136,17 @@ async def _production_socket():
         raise FeedError("HANDSHAKE_UNAVAILABLE") from None
     except ssl.SSLError:
         raise FeedDenied("HANDSHAKE_TLS_ERROR") from None
+    except ConnectionClosed as err:
+        if err.rcvd is not None and _terminal_disconnect(err.rcvd.code):
+            raise FeedDenied("FEED_CLOSE_DENIED") from None
+        raise FeedError("FEED_CONNECTION_CLOSED") from None
 
 
 class Feed:
     """Trusted local consumer. All methods except I/O callbacks run on one event loop.
 
     Each socket owns a new generation. Reconnect restores only the validated cursor
-    and version fence in memory; no book is queryable before a new REST seed.
+    and version fence in memory. An ACK alone cannot make any book queryable.
     """
     def __init__(self, selection, *, seed, token, socket, freshness_ms=30_000,
                  now=lambda: time.monotonic_ns() // 1_000_000,
@@ -150,8 +163,10 @@ class Feed:
 
     def observations(self):
         names = ("socket_connected", "authenticated", "subscriptions_ack", "rest_seed",
-                 "transport_recovered", "transport_recovery_missed", "replayed_publications",
-                 "replayed_updates", "stream_publications", "stream_updates",
+                 "transport_recovered_declared", "transport_recovered",
+                 "transport_recovery_missed", "replayed_publications", "replayed_updates",
+                 "stream_publications", "stream_valid_updates", "stream_updates",
+                 "stream_baseline",
                  "cursor_duplicate", "stale_publications")
         return {**dict.fromkeys(names, 0), **self.metrics}
 
@@ -175,6 +190,18 @@ class Feed:
         s.book, s.source, s.valid_until = book, origin, until
         return True
 
+    def _seed_replacement(self, s, b, generation):
+        """Admit only a fresh, complete non-replay WS book after an unusable seed."""
+        f = s.fence
+        if f is None or f.version < b.version:
+            s.fence, s.book, s.live_book = b, None, False
+        if s.live_book and s.book is not None and self.now() < s.valid_until:
+            s.generation = generation
+            self.metrics["stream_baseline"] += 1
+            self.metrics["stream_updates"] += 1
+        else:
+            s.stream_baseline_needed = True
+
     async def _seed(self, market, generation, disconnect):
         try:
             async with self.seed_serial:
@@ -186,17 +213,18 @@ class Feed:
                 return
             s = self.slots[market]
             b = _book(payload, market, s.event)
+            f = s.fence
+            if f is not None and f.version == b.version and f.digest != b.digest:
+                raise FeedError("CONFLICTING_BOOK")
             if self.now() >= requested + self.freshness:
                 self.metrics["stale_seed"] += 1
+                self._seed_replacement(s, b, generation)
                 return
-            f = s.fence
-            if (f is not None and f.version > b.version and s.source == "STREAM"
-                    and self.now() < s.valid_until):
-                self.metrics["seed_older_than_stream"] += 1
-            elif not self._accept(s, b, "REST_SEED", requested + self.freshness):
+            if not self._accept(s, b, "REST_SEED", requested + self.freshness):
                 self.metrics["seed_older_than_fence"] += 1
+                self._seed_replacement(s, b, generation)
                 return
-            s.generation = generation
+            s.generation, s.live_book = generation, False
             self.metrics["rest_seed"] += 1
         except ReadError as err:
             if err.http_status in (401, 403):
@@ -239,11 +267,21 @@ class Feed:
         self.metrics["publication_max_lag_ms"] = max(self.metrics["publication_max_lag_ms"], age)
         if age < self.freshness:
             if self._accept(s, b, "STREAM", received + self.freshness - max(0, age)):
-                self.metrics["replayed_updates" if replay else "stream_updates"] += 1
+                s.live_book = not replay
+                if replay:
+                    self.metrics["replayed_updates"] += 1
+                else:
+                    self.metrics["stream_valid_updates"] += 1
+                    if s.stream_baseline_needed:
+                        s.stream_baseline_needed = False
+                        s.generation = self.generation
+                        self.metrics["stream_baseline"] += 1
+                    if s.generation is self.generation:
+                        self.metrics["stream_updates"] += 1
         else:
             self.metrics["stale_publications"] += 1
             if s.fence is None or b.version > s.fence.version:
-                s.fence, s.book = b, None  # never leave an older book visible
+                s.fence, s.book, s.live_book = b, None, False  # never leave older data visible
         s.cursor = epoch, offset
 
     def _subscribed(self, market, result, resume, generation, disconnect):
@@ -257,11 +295,12 @@ class Feed:
         if resume is not None and result.get("recovered") is True:
             if epoch != resume[0] or offset < resume[1]:
                 raise FeedError("INVALID_RECOVERY_RANGE")
-            self.metrics["transport_recovered"] += 1
+            self.metrics["transport_recovered_declared"] += 1
             for pub in pubs:
                 self._publication(market, pub, epoch=epoch, replay=True)
             if s.cursor != (epoch, offset):
                 raise FeedError("INCOMPLETE_RECOVERY_RANGE")
+            self.metrics["transport_recovered"] += 1
         else:
             if pubs or result.get("recovered") is True:
                 raise FeedError("UNSOLICITED_REPLAY")
@@ -274,6 +313,7 @@ class Feed:
     def _hide(self):
         for slot in self.slots.values():
             slot.book = slot.generation = slot.source = None
+            slot.live_book = slot.stream_baseline_needed = False
 
     @asynccontextmanager
     async def _owned_socket(self, disconnect):
@@ -385,14 +425,24 @@ class Feed:
                             push = reply.get("push")
                             if type(push) is not dict:
                                 raise FeedError("INVALID_PUSH")
-                            if "disconnect" in push or "unsubscribe" in push:
-                                advice = push.get("disconnect")
+                            if "disconnect" in push:
+                                advice = push["disconnect"]
                                 code = advice.get("code") if type(advice) is dict else None
-                                if type(code) is int and (3500 <= code < 4000
-                                                      or 4500 <= code < 5000):
+                                if _terminal_disconnect(code) or type(code) is not int:
                                     raise FeedDenied("FEED_DISCONNECT_DENIED")
                                 raise FeedError("FEED_DISCONNECTED")
                             channel = push.get("channel")
+                            if "unsubscribe" in push:
+                                advice = push["unsubscribe"]
+                                code = advice.get("code") if type(advice) is dict else None
+                                if (type(channel) is not str or channel not in channels
+                                        or type(code) is not int or not 2500 <= code < 3000):
+                                    # Stop the multiplexed feed rather than resubscribe
+                                    # a terminally removed or unrecognized scope.
+                                    raise FeedDenied("FEED_UNSUBSCRIBE_DENIED")
+                                if code == 2502:  # provider invalidated subscription state
+                                    self.slots[channels[channel]].cursor = None
+                                raise FeedError("FEED_SUBSCRIPTION_RETRY")
                             if type(channel) is not str or channel not in channels or "pub" not in push:
                                 raise FeedError("UNAPPROVED_PUSH")
                             market = channels[channel]
