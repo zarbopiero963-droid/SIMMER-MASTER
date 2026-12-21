@@ -1,6 +1,6 @@
 """Local PAPER accounting. No network, credential, provider, or dispatch surface."""
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from fractions import Fraction
 from hashlib import sha256
 import json
@@ -16,9 +16,12 @@ from ..storage.journal import KEY, SCOPE, match, private_dir, verify_files
 _DB = "paper.sqlite3"
 _APP = 0x50415031
 _LIFECYCLE_APP = 0x50415032
+_SEQUENCE_APP = 0x50415033
 _DECIMAL = re.compile(r"(?:0|[1-9][0-9]{0,17})(?:\.[0-9]{1,18})?")
 _TOKEN = re.compile(r"[A-Za-z0-9_.:-]{1,192}")
 _ZERO = Fraction(0)
+_SEQUENCE_DEPTH = "@polymarket_sequence_condition"
+_MAX_SEQUENCE_DEBT = 8192
 # POSIX closes on the header descriptor can drop this process's SQLite
 # advisory locks on the same inode. Serialize local transaction lifetimes;
 # SQLite still supplies isolation across processes.
@@ -64,9 +67,23 @@ def _book(bids, asks):
     return bids, asks
 
 
+def _source_identity(snapshot):
+    evidence = snapshot.sequence_evidence
+    return snapshot.ws_hash if evidence is None else ["POLYMARKET_SEQUENCE_V1", evidence.condition]
+
+
 def _book_digest(snapshot, bids, asks):
-    return _digest([snapshot.ws_hash, [[str(p), str(q)] for p, q in bids],
+    return _digest([_source_identity(snapshot), [[str(p), str(q)] for p, q in bids],
                     [[str(p), str(q)] for p, q in asks]])
+
+
+@dataclass(frozen=True)
+class SequenceEvidence:
+    """Private, process-local admission lease; never accepted from MCP."""
+    condition: str
+    epoch: str
+    sequence: int
+    current: object = field(repr=False, compare=False)
 
 
 @dataclass(frozen=True)
@@ -79,14 +96,15 @@ class Snapshot:
     """
     token: str
     event_ms: int
-    ws_hash: str
-    rest_hash: str
+    ws_hash: str | None
+    rest_hash: str | None
     rest_event_ms: int
     ws_bids: tuple
     ws_asks: tuple
     rest_bids: tuple
     rest_asks: tuple
     market_status: str
+    sequence_evidence: SequenceEvidence | None = None
 
     def normalized(self, token, *, now_ms, freshness_ms):
         if match(_TOKEN, self.token) != token or self.market_status != "OPEN":
@@ -94,9 +112,23 @@ class Snapshot:
         event_ms = _ts(self.event_ms)
         if not 0 <= now_ms - event_ms <= freshness_ms:
             raise ValueError("PAPER source stale or future-dated")
-        if (match(_TOKEN, self.ws_hash) != match(_TOKEN, self.rest_hash)
-                or _ts(self.rest_event_ms) != event_ms):
-            raise ValueError("PAPER source hashes differ")
+        if _ts(self.rest_event_ms) != event_ms:
+            raise ValueError("PAPER source timestamps differ")
+        evidence = self.sequence_evidence
+        if evidence is None:
+            if match(_TOKEN, self.ws_hash) != match(_TOKEN, self.rest_hash):
+                raise ValueError("PAPER source hashes differ")
+        elif (type(evidence) is not SequenceEvidence
+              or type(evidence.condition) is not str
+              or re.fullmatch(r"0x[0-9a-f]{64}", evidence.condition) is None
+              or type(evidence.epoch) is not str or not 1 <= len(evidence.epoch) <= 128
+              or not evidence.epoch.isascii() or not evidence.epoch.isprintable()
+              or type(evidence.sequence) is not int or not 0 <= evidence.sequence < 2**63
+              or not callable(evidence.current) or evidence.current(self) is not True):
+            raise ValueError("PAPER sequence evidence absent or expired")
+        elif self.ws_hash is not None and self.rest_hash is not None:
+            if match(_TOKEN, self.ws_hash) != match(_TOKEN, self.rest_hash):
+                raise ValueError("PAPER source hashes differ")
         ws = _book(self.ws_bids, self.ws_asks)
         if ws != _book(self.rest_bids, self.rest_asks):
             raise ValueError("PAPER source levels differ")
@@ -170,7 +202,7 @@ class PaperLedger:
         app = con.execute("PRAGMA application_id").fetchone()[0]
         if initializing and not app:
             return
-        if app not in (_APP, _LIFECYCLE_APP) or con.execute("SELECT policy FROM metadata").fetchall() != [(self._policy,)]:
+        if app not in (_APP, _LIFECYCLE_APP, _SEQUENCE_APP) or con.execute("SELECT policy FROM metadata").fetchall() != [(self._policy,)]:
             raise ValueError("PAPER policy or namespace mismatch")
 
     @staticmethod
@@ -306,18 +338,42 @@ class PaperLedger:
         digest = _book_digest(snapshot, bids, asks)
         row = con.execute("SELECT stamp, digest, consumed FROM books WHERE token=?", (token,)).fetchone()
         consumed = {}
+        evidence = snapshot.sequence_evidence
         if row:
             if snapshot.event_ms < row[0] or (snapshot.event_ms == row[0] and digest != row[1]):
                 raise ValueError("Regressing or ambiguous PAPER snapshot")
             previous = json.loads(row[2])
+            bound = previous.get(_SEQUENCE_DEPTH)
+            if bound is not None and (evidence is None or evidence.condition != bound):
+                raise ValueError("PAPER sequence source cannot change")
+            if evidence is not None:
+                consumed = previous.copy()
+                if bound is None:
+                    # Legacy books discarded debt for vanished price levels.
+                    # Recover the conservative total from existing fill receipts
+                    # before allowing the first sequenced fill on this asset.
+                    totals = {}
+                    for (payload,) in con.execute("SELECT payload FROM receipts ORDER BY seq"):
+                        record = json.loads(payload)
+                        if record.get("token") != token or record.get("side") not in {"BUY", "SELL"}:
+                            continue
+                        for fill in record.get("fills", ()):
+                            key_name = record["side"] + ":" + str(Fraction(fill["price"]))
+                            totals[key_name] = totals.get(key_name, _ZERO) + Fraction(fill["quantity"])
+                            if len(totals) > _MAX_SEQUENCE_DEBT:
+                                raise ValueError("PAPER sequence depth history limit")
+                    for key_name, amount in totals.items():
+                        consumed[key_name] = str(max(amount, Fraction(consumed.get(key_name, "0"))))
             # Visible quantity at a surviving price does not prove that our
             # hypothetical fills were replenished. Carry consumed depth,
             # preserving cumulative debt across temporary size reductions.
             for side_name, levels_at_side in (("BUY", asks), ("SELL", bids)):
                 for price, size in levels_at_side:
                     level_key = side_name + ":" + str(price)
-                    if level_key in previous:
+                    if evidence is None and level_key in previous:
                         consumed[level_key] = previous[level_key]
+        if evidence is not None:
+            consumed[_SEQUENCE_DEPTH] = evidence.condition
         cash, realized = self._wallet(con)
         free_cash, free_shares = self._available(con, token, exclude=order_id)
         owned, basis = self._position(con, token)
@@ -348,6 +404,12 @@ class PaperLedger:
             fee += per_share_fee * take
             if filled == qty:
                 break
+        if evidence is not None:
+            if len(consumed) - 1 > _MAX_SEQUENCE_DEBT:
+                raise ValueError("PAPER sequence depth history limit")
+            # Plans/leases may be rejected here; no accounting state committed.
+            snapshot.normalized(token, now_ms=now_ms, freshness_ms=self.freshness)
+            con.execute(f"PRAGMA application_id={_SEQUENCE_APP}")
         if side == "BUY":
             cash -= gross + fee
             owned += filled
@@ -379,6 +441,12 @@ class PaperLedger:
                   "position_quantity": str(owned), "position_basis": str(basis),
                   "source_timestamp_ms": snapshot.event_ms, "source_hash": snapshot.ws_hash,
                   "book_sha256": digest, "fills": fills, "observed_at_ms": now_ms}
+        if evidence is not None:
+            result["source_evidence"] = {
+                "kind": "POLYMARKET_SEQUENCE_V1", "condition": evidence.condition,
+                "epoch": evidence.epoch, "seq": evidence.sequence,
+                "rest_hash": snapshot.rest_hash,
+            }
         payload = _json(result)
         chain = _digest([parent, key, intent, payload])
         con.execute("INSERT INTO receipts VALUES (?, ?, ?, ?, ?)", (seq + 1, key, intent, payload, chain))
@@ -388,7 +456,8 @@ class PaperLedger:
     def _order_schema(con):
         # The same BEGIN IMMEDIATE that creates reservations updates the on-disk
         # application ID; v1 writers reject it on their next transaction.
-        con.execute(f"PRAGMA application_id={_LIFECYCLE_APP}")
+        if con.execute("PRAGMA application_id").fetchone()[0] != _SEQUENCE_APP:
+            con.execute(f"PRAGMA application_id={_LIFECYCLE_APP}")
         con.execute("""CREATE TABLE IF NOT EXISTS paper_orders (
             id TEXT PRIMARY KEY, token TEXT NOT NULL, side TEXT NOT NULL,
             kind TEXT NOT NULL, qty TEXT NOT NULL, remaining TEXT NOT NULL,

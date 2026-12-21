@@ -7,8 +7,9 @@ import logging
 import re
 import ssl
 import time
+from threading import get_ident
 
-from ..execution.paper import Snapshot as PaperSnapshot
+from ..execution.paper import SequenceEvidence, Snapshot as PaperSnapshot
 from .polymarket_public import (
     MAX_LEVELS, PAPER_PUBLIC, ROUTES, PolymarketPublicRead, ReadError,
     _array, _asset, _book, _bytes32, _constant, _decimal, _object, _side, _text, _unique,
@@ -130,6 +131,8 @@ class MarketFeed:
         self.generation = None
         self.books, self.rest_books, self.trades, self.sequence = {}, {}, {}, {}
         self.book_floor, self.dedup = {}, {}
+        self.numbered_snapshot = set()
+        self.last_numbered = {}
         self.lifecycle = None
         self.rest_terminal_seen = False
         self.rest_resolution = None
@@ -155,6 +158,8 @@ class MarketFeed:
         self.rest_books.clear()
         self.trades.clear()
         self.sequence.clear()
+        self.numbered_snapshot.clear()
+        self.last_numbered.clear()
         self.dedup.clear()
         self.rest_resolution = None
         self.revision += 1
@@ -220,6 +225,9 @@ class MarketFeed:
             if position is None or position[0] != previous[0]:
                 raise FeedError("SEQUENCE_GAP")
             if position[1] <= previous[1]:
+                last = self.last_numbered.get(asset)
+                if position == previous and last is not None and last != ("DELTA", fingerprint):
+                    raise FeedError("SEQUENCE_CONFLICT")
                 return
             if position[1] != previous[1] + 1 or stamp < old.stamp:
                 raise FeedError("SEQUENCE_GAP")
@@ -241,6 +249,7 @@ class MarketFeed:
         self.book_floor[asset] = self.books[asset]
         if position is not None:
             self.sequence[asset] = position
+            self.last_numbered[asset] = ("DELTA", fingerprint)
         else:
             if de_stamp != stamp:
                 seen = set()
@@ -264,19 +273,35 @@ class MarketFeed:
             asset = self._asset_for(e["asset_id"])
             position = _position(e)
             previous = self.sequence.get(asset)
-            if position is not None and previous is not None and position[0] == previous[0]:
-                if position[1] <= previous[1]:
+            if position is not None and previous is not None:
+                if position[0] != previous[0]:
+                    raise FeedError("SEQUENCE_EPOCH_CHANGED")
+                if position[1] < previous[1]:
                     return
             # Empty hash is the documented absence of the deprecated field.
             # Do not let REST's nonempty hash silently fill a missing WS hash.
             wire = {k: v for k, v in e.items() if k != "hash" or v != ""}
             book = self._book(_book(wire, self.condition, asset), asset, "WS")
-            advanced = position is not None and previous is not None and position[0] == previous[0]
+            if position is not None and position == previous:
+                current = self.books.get(asset)
+                if current is None or (current.stamp, current.digest, current.bids, current.asks) != (
+                    book.stamp, book.digest, book.bids, book.asks
+                ):
+                    raise FeedError("SEQUENCE_CONFLICT")
+                # A duplicate full image arriving after unanchored deltas
+                # does not attest continuity back to the original image.
+                return
+            if position is None and asset in self.numbered_snapshot:
+                raise FeedError("SEQUENCE_SNAPSHOT_UNNUMBERED")
+            advanced = position is not None and previous is not None
             if self._admit(asset, book, same_time_advance=advanced):
                 if position is None:
                     self.sequence.pop(asset, None)
+                    self.last_numbered.pop(asset, None)
                 else:
                     self.sequence[asset] = position
+                    self.numbered_snapshot.add(asset)
+                    self.last_numbered.pop(asset, None)
                 self.dedup.pop(asset, None)
         elif kind == "price_change":
             for row in _array(e["price_changes"], MAX_LEVELS):
@@ -383,8 +408,11 @@ class MarketFeed:
         self._asset_for(asset)
         generation, revision = self.generation, self.revision
         _, ws, _ = self.snapshot_view(asset)
-        if (ws is None or ws.source != "WS" or not ws.digest
-                or self.lifecycle is not None or self.rest_terminal_seen):
+        position = self.sequence.get(asset)
+        sequenced = asset in self.numbered_snapshot and position is not None
+        if (ws is None or ws.source != "WS" or generation is None
+                or self.lifecycle is not None or self.rest_terminal_seen
+                or (not ws.digest and not sequenced)):
             raise FeedError("PAPER_RECONCILIATION_REQUIRED")
         raw = await asyncio.to_thread(_checked, self.rest, "book", market=self.market, asset_id=asset)
         rb = self._book(raw, asset, "REST")
@@ -393,20 +421,34 @@ class MarketFeed:
         if (generation is self.generation and resolution.get("condition_id") == self.condition
                 and resolution.get("state") == "RESOLVED"):
             self.rest_terminal_seen = True
-        if (generation is not self.generation or revision != self.revision
-                or self.books.get(asset) != ws or not self._fresh(ws.stamp)
+        if (generation is not self.generation or (not sequenced and revision != self.revision)
+                or self.books.get(asset) is not ws or not self._fresh(ws.stamp)
                 or self.lifecycle is not None or self.rest_terminal_seen
                 or resolution.get("condition_id") != self.condition
                 or resolution.get("state") != "UNRESOLVED"
                 or rows.get("closed") is not False or rows.get("active") is not True
                 or rows.get("acceptingOrders") is not True or rows.get("enableOrderBook") is not True
                 or rows.get("outcomeAssetIds") != self.assets
-                or (rb.bids, rb.asks, rb.stamp, rb.digest) != (ws.bids, ws.asks, ws.stamp, ws.digest)):
+                or (rb.bids, rb.asks, rb.stamp) != (ws.bids, ws.asks, ws.stamp)
+                or (ws.digest is not None and (rb.digest is not None or not sequenced) and
+                    rb.digest != ws.digest)
+                or (sequenced and (asset not in self.numbered_snapshot or
+                                   self.sequence.get(asset) != position))):
             raise FeedError("PAPER_RECONCILIATION_REQUIRED")
         def wire(pairs):
             return tuple((format(p, "f"), format(q, "f")) for p, q in pairs)
-        return PaperSnapshot(asset, ws.stamp, ws.digest, rb.digest, rb.stamp,
-                             wire(ws.bids), wire(ws.asks), wire(rb.bids), wire(rb.asks), "OPEN")
+        lease = None
+        if sequenced:
+            owner = get_ident()
+            def current(candidate):
+                return (get_ident() == owner and candidate is admitted and
+                        generation is self.generation and self.books.get(asset) is ws and self.sequence.get(asset) == position and
+                        asset in self.numbered_snapshot and self._fresh(ws.stamp) and
+                        self.lifecycle is None and not self.rest_terminal_seen)
+            lease = SequenceEvidence(self.condition, *position, current)
+        admitted = PaperSnapshot(asset, ws.stamp, ws.digest, rb.digest, rb.stamp,
+                                 wire(ws.bids), wire(ws.asks), wire(rb.bids), wire(rb.asks), "OPEN", lease)
+        return admitted
 
     async def correlate_resolution(self):
         """Compare a notice with same-condition Data API, never settle locally."""
