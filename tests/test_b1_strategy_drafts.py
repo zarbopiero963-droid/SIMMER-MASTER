@@ -1,3 +1,7 @@
+from contextlib import closing
+import os
+import subprocess
+import sys
 import concurrent.futures
 import sqlite3
 import tempfile
@@ -155,9 +159,121 @@ class PersistentDraftTest(unittest.TestCase):
     def test_v1_migration_preserves_receipt(self):
         original = self.store.save("a", request="v1", expected_revision=0, payload={"saved": True})
         with sqlite3.connect(self.path) as db:
+            db.execute("DROP TABLE b1_draft_confirmations")
+            db.execute("DROP TABLE b1_draft_reviews")
             db.execute("ALTER TABLE b1_draft_requests DROP COLUMN operation")
             db.execute("PRAGMA user_version=1")
         migrated = self.open()
         self.assertEqual(migrated.save("a", request="v1", expected_revision=0, payload={"saved": True}),
                          original)
         self.assertEqual(migrated.history("a")["revisions"], [1])
+
+    def test_exact_review_persists_but_stale_unconfirmed_review_fails(self):
+        def validate(payload):
+            if "name" not in payload:
+                raise DraftError("Incomplete strategy")
+            return {"name": payload["name"]}
+
+        self.store.save("a", request="zero", expected_revision=0, payload={})
+        author = DraftStore(self.path, **self.scope, validate_for_review=validate)
+        with self.assertRaisesRegex(DraftError, "Incomplete"):
+            author.prepare_review("a", expected_revision=1)
+        author.save("a", request="one", expected_revision=1, payload={"name": "first"})
+        stale = author.prepare_review("a", expected_revision=2)
+        author.save("a", request="two", expected_revision=2, payload={"name": "second"})
+        with self.assertRaisesRegex(DraftError, "Draft revision conflict"):
+            author.confirm_review("a", revision=2, review_id=stale["review_id"])
+        review = author.prepare_review("a", expected_revision=3)
+        self.assertEqual(review, author.prepare_review("a", expected_revision=3))
+        other = self.open(account="other")
+        other.save("a", request="new", expected_revision=0, payload={"name": "other"})
+        with self.assertRaisesRegex(DraftError, "Unknown draft review"):
+            other.confirm_review("a", revision=3, review_id=review["review_id"])
+        saved = self.open().confirm_review("a", revision=3, review_id=review["review_id"])
+        self.assertEqual(saved["state"], "SAVED")
+        self.assertFalse(saved["executable"])
+        self.assertEqual(saved["summary"], {"name": "second"})
+        author.restore("a", request="restore", expected_revision=3, source_revision=2)
+        self.assertEqual(self.open().get("a")["state"], "DRAFT")
+        self.assertEqual(self.open().confirm_review("a", revision=3, review_id=review["review_id"]), saved)
+        with self.assertRaisesRegex(DraftError, "Unknown draft review"):
+            author.confirm_review("a", revision=4, review_id=stale["review_id"])
+
+    def test_subprocess_exit_before_commit_and_after_commit_before_ack(self):
+        child = """
+import os, sys
+from contextlib import contextmanager
+from simmer_master.strategy_drafts import DraftStore
+
+path, mode, owner, provider, environment, account = sys.argv[1:]
+store = DraftStore(path, subject=owner, provider=provider,
+                   environment=environment, account=account)
+original = store._tx
+
+@contextmanager
+def interrupted(**kwargs):
+    with original(**kwargs) as db:
+        yield db
+        if mode == "pre":
+            os._exit(73)
+    if mode == "post":
+        os._exit(74)
+
+store._tx = interrupted
+store.save("crash", request="r", expected_revision=0, payload={"draft": True})
+raise AssertionError("caller received a result")
+"""
+        for mode, code in (("pre", 73), ("post", 74)):
+            result = subprocess.run(
+                [sys.executable, "-c", child, str(self.path), mode,
+                 *(self.scope[k] for k in ("subject", "provider", "environment", "account"))],
+                capture_output=True, timeout=10,
+            )
+            self.assertEqual(result.returncode, code, result.stderr)
+            self.assertEqual(result.stdout, b"")
+            if mode == "pre":
+                with self.assertRaisesRegex(DraftError, "Unknown draft"):
+                    self.open().get("crash")
+                with closing(sqlite3.connect(self.path)) as db:
+                    self.assertEqual(db.execute("SELECT COUNT(*) FROM b1_draft_requests").fetchone(), (0,))
+        original = self.open().get("crash")
+        self.open().save("crash", request="later", expected_revision=1, payload={})
+        self.assertEqual(self.open().save(
+            "crash", request="r", expected_revision=0, payload={"draft": True}
+        ), original)
+        self.assertEqual(self.open().history("crash")["revisions"], [1, 2])
+
+    def test_sqlite_backup_restores_history_and_restore_receipt(self):
+        self.store.save("a", request="first", expected_revision=0, payload={"step": 1})
+        self.store.save("a", request="second", expected_revision=1, payload={"step": 2})
+        receipt = self.store.restore("a", request="restore", expected_revision=2,
+                                     source_revision=1)
+        backup = self.path.with_name("backup.sqlite")
+        fd = os.open(backup, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(fd)
+        with closing(sqlite3.connect(self.path)) as source, closing(sqlite3.connect(backup)) as target:
+            source.backup(target)
+            self.assertEqual(target.execute("PRAGMA integrity_check").fetchall(), [("ok",)])
+            self.assertEqual(target.execute("PRAGMA foreign_key_check").fetchall(), [])
+        self.store.save("a", request="later", expected_revision=3, payload={"step": 4})
+        recovered = DraftStore(backup, **self.scope)
+        self.assertEqual(recovered.history("a")["revisions"], [1, 2, 3])
+        self.assertEqual(recovered.get("a", revision=2)["payload"], {"step": 2})
+        self.assertEqual(recovered.restore("a", request="restore", expected_revision=2,
+                                           source_revision=1), receipt)
+        with self.assertRaisesRegex(DraftError, "Request payload conflict"):
+            recovered.restore("a", request="restore", expected_revision=3, source_revision=2)
+        self.assertEqual(recovered.get("a"), receipt)
+        self.assertEqual(self.store.get("a")["revision"], 4)
+
+    def test_edit_while_review_is_rendering_rejects_stale_review(self):
+        def validate(payload):
+            self.store.save("a", request="concurrent", expected_revision=1, payload={"new": True})
+            return payload
+
+        self.store.save("a", request="old", expected_revision=0, payload={"old": True})
+        author = DraftStore(self.path, **self.scope, validate_for_review=validate)
+        with self.assertRaisesRegex(DraftError, "Draft revision conflict"):
+            author.prepare_review("a", expected_revision=1)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM b1_draft_reviews").fetchone(), (0,))

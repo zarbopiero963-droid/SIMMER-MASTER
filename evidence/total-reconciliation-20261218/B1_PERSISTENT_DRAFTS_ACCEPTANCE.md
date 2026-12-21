@@ -14,6 +14,9 @@ Base: `4534b2838bc7ffc945a9f9799b695c9cb0b5f141`. Requisiti: #101, #88, #97 e DA
 | Elenco e cronologia | Ricerca esatta per sottostringa dell'ID, pagine limitate nello stesso namespace; pagine live per ID, non snapshot del catalogo. Confronto tipizzato tra due revisioni immutabili. |
 | Ripristino | Il ripristino crea una nuova revisione CAS. La ricevuta distingue salvataggio e ripristino, inclusa la revisione sorgente anche quando il contenuto coincide. Migrazione v1→v2 senza riscrivere le ricevute. |
 
-**Aperti prima della chiusura B1:** campi e metadati della configurazione guidata, duplicazione/archiviazione/eliminazione confermata, riepilogo associato alla revisione esatta e conferma invalidata dalle modifiche, prova di crash separata dall'errore transazionale, backup/ripristino con evidenze. M1 gestirà l'esposizione MCP nel perimetro autorizzato; T1 è distinto. Nessuna attestazione ChatGPT/Claude, credenziale, rete o sistema H24 qui.
+| Riepilogo e conferma | Il callback locale fidato convalida la bozza; il riepilogo è congelato per revisione e scope. La prima conferma rifiuta una revisione non più corrente, una ripetizione esatta restituisce la sola ricevuta storica. SAVED non attiva né pubblica nel ConfigStore. |
+| Recupero | Arresti del processo prima del commit e dopo il commit prima dell'ACK, backup SQLite privato con ripristino di revisioni e ricevute. Non prova perdita di alimentazione né migrazione VPS. |
+
+**Aperti prima della chiusura B1:** campi e metadati della configurazione guidata, duplicazione/archiviazione/eliminazione confermata; convalida e riepilogo completi del dominio strategie, ulteriori test di concorrenza della conferma e revisione indipendente. M1 gestirà l'esposizione MCP nel perimetro autorizzato; T1 è distinto. Nessuna attestazione ChatGPT/Claude, credenziale, rete o sistema H24 qui.
 
 Test: `PYTHONPATH=src python -m unittest discover -s tests -p test_b1_strategy_drafts.py`.

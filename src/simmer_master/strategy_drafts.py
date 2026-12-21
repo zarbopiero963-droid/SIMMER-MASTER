@@ -3,6 +3,7 @@
 import json
 import os
 import re
+import secrets
 import sqlite3
 import stat
 from contextlib import contextmanager, closing
@@ -68,7 +69,10 @@ def _encode(value):
 class DraftStore:
     """Append-only scoped snapshots; not a ConfigStore or activation source."""
 
-    def __init__(self, path, *, subject, provider, environment, account):
+    def __init__(self, path, *, subject, provider, environment, account,
+                 validate_for_review=None):
+        # Trusted local callback. Never take this from an untrusted client.
+        self._validate_for_review = validate_for_review
         self._scope = json.dumps(tuple(map(_id, (subject, provider, environment, account))))
         self._path = Path(path).absolute()
         try:
@@ -82,28 +86,35 @@ class DraftStore:
         with self._tx(write=True, initialize=True) as db:
             application_id, = db.execute("PRAGMA application_id").fetchone()
             version, = db.execute("PRAGMA user_version").fetchone()
-            if (application_id, version) == (_APPLICATION_ID, 2):
+            if (application_id, version) == (_APPLICATION_ID, 3):
                 return
             if (application_id, version) == (_APPLICATION_ID, 1):
                 db.execute("ALTER TABLE b1_draft_requests ADD COLUMN "
                            "operation TEXT NOT NULL DEFAULT 'SAVE'")
-                db.execute("PRAGMA user_version=2")
-                return
-            if (application_id, version) != (0, 0) or db.execute(
-                "SELECT 1 FROM sqlite_schema LIMIT 1"
-            ).fetchone():
-                raise DraftError("Not a draft database")
-            db.execute(f"PRAGMA application_id={_APPLICATION_ID}")
-            db.execute("PRAGMA user_version=2")
-            db.execute("""CREATE TABLE b1_draft_revisions (
+            elif (application_id, version) != (_APPLICATION_ID, 2):
+                if (application_id, version) != (0, 0) or db.execute(
+                    "SELECT 1 FROM sqlite_schema LIMIT 1"
+                ).fetchone():
+                    raise DraftError("Not a draft database")
+                db.execute(f"PRAGMA application_id={_APPLICATION_ID}")
+                db.execute("""CREATE TABLE b1_draft_revisions (
+                    scope TEXT NOT NULL, draft TEXT NOT NULL, revision INTEGER NOT NULL,
+                    payload TEXT NOT NULL, PRIMARY KEY(scope, draft, revision))""")
+                db.execute("""CREATE TABLE b1_draft_requests (
+                    scope TEXT NOT NULL, request TEXT NOT NULL, draft TEXT NOT NULL,
+                    revision INTEGER NOT NULL, operation TEXT NOT NULL DEFAULT 'SAVE',
+                    PRIMARY KEY(scope, request), FOREIGN KEY(scope, draft, revision)
+                    REFERENCES b1_draft_revisions(scope, draft, revision))""")
+            db.execute("""CREATE TABLE b1_draft_reviews (
                 scope TEXT NOT NULL, draft TEXT NOT NULL, revision INTEGER NOT NULL,
-                payload TEXT NOT NULL, PRIMARY KEY(scope, draft, revision))""")
-            db.execute("""CREATE TABLE b1_draft_requests (
-                scope TEXT NOT NULL, request TEXT NOT NULL, draft TEXT NOT NULL,
-                revision INTEGER NOT NULL, operation TEXT NOT NULL DEFAULT 'SAVE',
-                PRIMARY KEY(scope, request),
+                review TEXT NOT NULL, summary TEXT NOT NULL,
+                PRIMARY KEY(scope, draft, revision), UNIQUE(scope, review),
                 FOREIGN KEY(scope, draft, revision)
                 REFERENCES b1_draft_revisions(scope, draft, revision))""")
+            db.execute("""CREATE TABLE b1_draft_confirmations (
+                scope TEXT NOT NULL, review TEXT NOT NULL, PRIMARY KEY(scope, review),
+                FOREIGN KEY(scope, review) REFERENCES b1_draft_reviews(scope, review))""")
+            db.execute("PRAGMA user_version=3")
 
     @contextmanager
     def _tx(self, *, write=False, initialize=False):
@@ -122,7 +133,7 @@ class DraftStore:
                 if not initialize:
                     application_id, = db.execute("PRAGMA application_id").fetchone()
                     version, = db.execute("PRAGMA user_version").fetchone()
-                    if (application_id, version) != (_APPLICATION_ID, 2):
+                    if (application_id, version) != (_APPLICATION_ID, 3):
                         raise DraftError("Not a draft database")
                 yield db
                 db.commit()
@@ -225,6 +236,65 @@ class DraftStore:
                          if k not in a or k not in b
                          or _encode({k: a[k]}) != _encode({k: b[k]}))
         return {"left": left, "right": right, "changed_keys": changed}
+
+    def _review_result(self, draft, revision, review, summary, state):
+        return {"draft": draft, "revision": revision, "review_id": review,
+                "summary_version": 1, "summary": json.loads(summary),
+                "scope": dict(zip(("subject", "provider", "environment", "account"),
+                                  json.loads(self._scope))),
+                "state": state, "executable": False}
+
+    def prepare_review(self, draft, *, expected_revision):
+        """Freeze a review of the exact current snapshot; validation is local."""
+        draft, expected = _id(draft), _revision(expected_revision)
+        if not callable(self._validate_for_review):
+            raise DraftError("Draft review validation not configured")
+        # Validate outside the SQLite writer lock, then recheck the same
+        # monotonically increasing revision in the write transaction.
+        record = self.get(draft)
+        if record["revision"] != expected:
+            raise DraftError("Draft revision conflict")
+        summary = _encode(self._validate_for_review(record["payload"]))
+        with self._tx(write=True) as db:
+            if self._current_revision(db, draft) != expected:
+                raise DraftError("Draft revision conflict")
+            existing = db.execute("""SELECT review,summary FROM b1_draft_reviews
+                WHERE scope=? AND draft=? AND revision=?""", (self._scope, draft, expected)).fetchone()
+            if existing is None:
+                review = secrets.token_hex(24)
+                db.execute("INSERT INTO b1_draft_reviews VALUES(?,?,?,?,?)",
+                           (self._scope, draft, expected, review, summary))
+            else:
+                review, frozen = existing
+                if summary != frozen:
+                    raise DraftError("Review summary changed; save a new revision")
+            return self._review_result(draft, expected, review, summary, "VALIDATED")
+
+    def _current_revision(self, db, draft):
+        return db.execute("""SELECT COALESCE(MAX(revision),0)
+            FROM b1_draft_revisions WHERE scope=? AND draft=?""", (self._scope, draft)).fetchone()[0]
+
+    def confirm_review(self, draft, *, revision, review_id):
+        """Persist confirmation, never publish or activate a strategy.
+
+        An exact repeat returns the historical receipt; revision still identifies
+        that receipt even if the draft has since been edited.
+        """
+        draft, review = _id(draft), _id(review_id)
+        revision = _revision(revision)
+        with self._tx(write=True) as db:
+            row = db.execute("""SELECT r.summary,c.review FROM b1_draft_reviews r
+                LEFT JOIN b1_draft_confirmations c ON (c.scope,c.review)=(r.scope,r.review)
+                WHERE r.scope=? AND r.draft=? AND r.revision=? AND r.review=?""",
+                (self._scope, draft, revision, review)).fetchone()
+            if row is None:
+                raise DraftError("Unknown draft review")
+            summary, confirmed = row
+            if confirmed is None:
+                if self._current_revision(db, draft) != revision:
+                    raise DraftError("Draft revision conflict")
+                db.execute("INSERT INTO b1_draft_confirmations VALUES(?,?)", (self._scope, review))
+            return self._review_result(draft, revision, review, summary, "SAVED")
 
     def get(self, draft, *, revision=None):
         draft = _id(draft)
