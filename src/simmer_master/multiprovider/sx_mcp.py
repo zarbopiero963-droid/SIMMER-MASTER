@@ -13,6 +13,7 @@ from .core import Profile
 from .ledger import Account
 from .sx_realtime import TorontoBook
 from .sx_discovery import CONTEXT_CURSOR, CONTEXT_DOMAINS, MARKET_CURSOR, TorontoContextPager, TorontoMarketPager
+from .sx_market_observation import BOOK_STATES, MARKET_STATES, observe_toronto_market
 from .sx_v3_contract import ROUTES
 from .sx_v3_order_fixture import SingleBinding, reconcile_fixture
 from .sx_v3_read import ReadError, SCOPES, SXV3Read, TORONTO
@@ -27,6 +28,7 @@ SINGLE = "sm_sx_toronto_single_fixture"
 CATALOG = "sm_sx_toronto_catalog_scan"
 CAPABILITIES = "sm_sx_toronto_discovery_capabilities"
 CONTEXT = "sm_sx_toronto_catalog_context"
+OBSERVE = "sm_sx_toronto_observe_market"
 SCHEMA_SCOPES = {"PUBLIC": "sx_public", "MARKET_DATA_READ": "sx_market_data",
                  "ACCOUNT_READ": "sx_account"}
 # Snapshot the pre-existing allowlist at import; no dynamically registered endpoint.
@@ -269,6 +271,37 @@ def build_isolated_registry(*, profile, public_transport, account=None, scoped_t
                                "freshness": {"enum": ["WITHIN_READ_WINDOW", "HISTORICAL_SNAPSHOT", "UNAVAILABLE"]},
                                "nextCursor": {"type": ["string", "null"], "pattern": CONTEXT_CURSOR}})),
             context, SCHEMA_SCOPES["PUBLIC"])
+
+        def observe(marketHash):
+            return {"source": read_source, "reference_environment": profile.environment.value,
+                    **_market_observation(marketHash)}
+
+        add(_contract(OBSERVE, "Observe a Toronto market and, if already in scope, book state. "
+                      "Neither presence nor a recent response implies permission or executability.",
+                      _object({"marketHash": {"type": "string", "pattern": _HASH}}),
+                      _object({"source": {"const": read_source},
+                               "reference_environment": {"const": profile.environment.value},
+                               "marketHash": {"type": "string", "pattern": _HASH},
+                               "marketState": {"enum": list(MARKET_STATES)},
+                               "providerStatus": {"type": ["string", "null"]},
+                               "bookState": {"enum": list(BOOK_STATES)},
+                               "bookSource": {"enum": ["NONE", "BOUND_VIEW", "REST_RESPONSE"]},
+                               "observedAt": {"type": "string", "format": "date-time"},
+                               "orderability": {"const": "NOT_ASSESSED"}})),
+            observe, SCHEMA_SCOPES["PUBLIC"])
+
+    def _market_observation(market_hash):
+        bound = None
+        if book is not None:
+            # When this instance was created for a particular bound book, use
+            # that exact book only; never let a different ID trigger a REST fallback.
+            if (market_hash.lower() == market.lower()
+                    and (book.book.market, book.book.event, book.book.account) == (market, event, owner)):
+                bound = lambda: book.book.view(now=book.clock_ms())
+            else:
+                return observe_toronto_market(reader, market_hash, book_permitted=False)
+        return observe_toronto_market(reader, market_hash, book_permitted="MARKET_DATA_READ" in scopes,
+                                      bound_book=bound)
 
     if wallet is not None:
         add(_contract("sm_sx_toronto_wallet_status",
