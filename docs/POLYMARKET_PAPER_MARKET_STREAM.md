@@ -65,8 +65,10 @@ transazioni, partecipanti, scritture, routing o altri profili.
 
 Il bridge verso il ledger privato rimane un metodo per il chiamante
 fidato, non un comando MCP. La corsia legacy richiede tuttora entrambi gli
-hash provider uguali. Con hash WS assente, la corsia PAPER a sequenza
-richiede un book WS pieno ricevuto con `epoch` e `seq`: il primo delta
+hash provider uguali. Una volta disponibile uno snapshot pieno con
+`epoch` e `seq`, si usa la stessa corsia numerata anche se il campo
+hash compare o scompare. Due hash presenti e discordanti negano sempre
+l'ammissione. Il primo delta
 numerato non colma un intervallo da uno snapshot non numerato. Buchi,
 conflitti, cambio di epoch o disconnessione invalidano la generazione
 prima della nuova snapshot WS. Una REST non può sostituire quella snapshot
@@ -79,8 +81,10 @@ confermare lo stato non terminale. Questa uguaglianza osservata non è
 un'attestazione crittografica o un replay. L'evidenza è legata all'oggetto
 emesso e al thread del feed; il chiamante fidato la passa al matching
 sincrono senza serializzare, clonare o trasferire la lease. Il matching
-ricontrolla generazione, revisione, sequenza, freschezza e stato, incluse
-eventuali variazioni durante le letture REST. Nessuna esecuzione viene
+ricontrolla generazione, book e sequenza dell'asset, freschezza e stato.
+Advisory e cambi indipendenti sull'altro asset non invalidano la lease se
+la generazione, l'asset e lo stato di mercato rimangono invariati. Ogni
+mutazione del book richiesto o evento terminale invalida la prova. Nessuna esecuzione viene
 avviata dal bridge.
 
 Il ledger conserva le quantità già consumate anche se un livello scompare,

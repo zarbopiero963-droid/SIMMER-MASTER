@@ -409,9 +409,10 @@ class MarketFeed:
         generation, revision = self.generation, self.revision
         _, ws, _ = self.snapshot_view(asset)
         position = self.sequence.get(asset)
+        sequenced = asset in self.numbered_snapshot and position is not None
         if (ws is None or ws.source != "WS" or generation is None
                 or self.lifecycle is not None or self.rest_terminal_seen
-                or (not ws.digest and (asset not in self.numbered_snapshot or position is None))):
+                or (not ws.digest and not sequenced)):
             raise FeedError("PAPER_RECONCILIATION_REQUIRED")
         raw = await asyncio.to_thread(_checked, self.rest, "book", market=self.market, asset_id=asset)
         rb = self._book(raw, asset, "REST")
@@ -420,8 +421,8 @@ class MarketFeed:
         if (generation is self.generation and resolution.get("condition_id") == self.condition
                 and resolution.get("state") == "RESOLVED"):
             self.rest_terminal_seen = True
-        if (generation is not self.generation or revision != self.revision
-                or self.books.get(asset) != ws or not self._fresh(ws.stamp)
+        if (generation is not self.generation or (not sequenced and revision != self.revision)
+                or self.books.get(asset) is not ws or not self._fresh(ws.stamp)
                 or self.lifecycle is not None or self.rest_terminal_seen
                 or resolution.get("condition_id") != self.condition
                 or resolution.get("state") != "UNRESOLVED"
@@ -429,19 +430,19 @@ class MarketFeed:
                 or rows.get("acceptingOrders") is not True or rows.get("enableOrderBook") is not True
                 or rows.get("outcomeAssetIds") != self.assets
                 or (rb.bids, rb.asks, rb.stamp) != (ws.bids, ws.asks, ws.stamp)
-                or (ws.digest is not None and rb.digest != ws.digest)
-                or (ws.digest is None and (asset not in self.numbered_snapshot or
-                                           self.sequence.get(asset) != position))):
+                or (ws.digest is not None and (rb.digest is not None or not sequenced) and
+                    rb.digest != ws.digest)
+                or (sequenced and (asset not in self.numbered_snapshot or
+                                   self.sequence.get(asset) != position))):
             raise FeedError("PAPER_RECONCILIATION_REQUIRED")
         def wire(pairs):
             return tuple((format(p, "f"), format(q, "f")) for p, q in pairs)
         lease = None
-        if ws.digest is None:
+        if sequenced:
             owner = get_ident()
             def current(candidate):
                 return (get_ident() == owner and candidate is admitted and
-                        generation is self.generation and revision == self.revision and
-                        self.books.get(asset) is ws and self.sequence.get(asset) == position and
+                        generation is self.generation and self.books.get(asset) is ws and self.sequence.get(asset) == position and
                         asset in self.numbered_snapshot and self._fresh(ws.stamp) and
                         self.lifecycle is None and not self.rest_terminal_seen)
             lease = SequenceEvidence(self.condition, *position, current)

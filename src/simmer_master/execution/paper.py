@@ -118,7 +118,7 @@ class Snapshot:
         if evidence is None:
             if match(_TOKEN, self.ws_hash) != match(_TOKEN, self.rest_hash):
                 raise ValueError("PAPER source hashes differ")
-        elif (type(evidence) is not SequenceEvidence or self.ws_hash is not None
+        elif (type(evidence) is not SequenceEvidence
               or type(evidence.condition) is not str
               or re.fullmatch(r"0x[0-9a-f]{64}", evidence.condition) is None
               or type(evidence.epoch) is not str or not 1 <= len(evidence.epoch) <= 128
@@ -126,6 +126,9 @@ class Snapshot:
               or type(evidence.sequence) is not int or not 0 <= evidence.sequence < 2**63
               or not callable(evidence.current) or evidence.current(self) is not True):
             raise ValueError("PAPER sequence evidence absent or expired")
+        elif self.ws_hash is not None and self.rest_hash is not None:
+            if match(_TOKEN, self.ws_hash) != match(_TOKEN, self.rest_hash):
+                raise ValueError("PAPER source hashes differ")
         ws = _book(self.ws_bids, self.ws_asks)
         if ws != _book(self.rest_bids, self.rest_asks):
             raise ValueError("PAPER source levels differ")

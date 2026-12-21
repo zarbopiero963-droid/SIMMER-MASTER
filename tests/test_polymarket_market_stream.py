@@ -249,6 +249,79 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(again["cash"], result["cash"])
             self.assertEqual(buy(restored, "first", admitted), result)
 
+    async def test_sequence_admission_does_not_downgrade_when_hash_appears(self):
+        for seq, (ws_hash, rest_hash) in enumerate((
+                ("", "rest-only"), ("same-both", "same-both"), ("", "rest-only-2"), ("ws-only", None))):
+            stamp = STAMP + seq
+            self.books["56"].update(timestamp=str(stamp), hash=rest_hash)
+            if rest_hash is None:
+                self.books["56"].pop("hash")
+            self.send(whole(hash=ws_hash, timestamp=str(stamp), seq=seq, epoch="epoch1"))
+            shot = await self.feed.paper_snapshot("56")
+            self.assertEqual(shot.sequence_evidence.sequence, seq)
+            self.assertEqual(shot.ws_hash, ws_hash or None)
+        self.books["56"].update(timestamp=str(STAMP+4), hash="different-rest")
+        self.send(whole(hash="different-ws", timestamp=str(STAMP+4), seq=4, epoch="epoch1"))
+        with self.assertRaisesRegex(FeedError, "RECONCILIATION_REQUIRED"):
+            await self.feed.paper_snapshot("56")
+
+    async def test_sequence_lease_allows_unrelated_frames_but_rejects_replaced_book(self):
+        self.feed = self.fixture(include_resolution=True)
+        self.gen = self.feed.begin()
+        self.send([whole(hash="", seq=0, epoch="epoch1"),
+                   whole(asset="57", hash="", seq=0, epoch="epoch1")])
+        original = asyncio.to_thread
+        async def noise(fn, *args, **kw):
+            result = await original(fn, *args, **kw)
+            self.send({"event_type": "best_bid_ask"})
+            self.send(delta(1, asset="57"))
+            return result
+        with patch("asyncio.to_thread", noise):
+            shot = await self.feed.paper_snapshot("56")
+        shot.normalized("56", now_ms=self.now, freshness_ms=100)
+        self.send(delta(1))
+        with self.assertRaises(ValueError):
+            shot.normalized("56", now_ms=self.now, freshness_ms=100)
+        self.books["56"]["bids"][0]["size"] = "30"
+        async def terminal(fn, *args, **kw):
+            result = await original(fn, *args, **kw)
+            self.send({"event_type": "market_resolved", "market": CONDITION,
+                       "assets_ids": ["56", "57"], "winning_asset_id": "56",
+                       "winning_outcome": "Yes", "timestamp": str(STAMP)})
+            return result
+        with patch("asyncio.to_thread", terminal):
+            with self.assertRaisesRegex(FeedError, "RECONCILIATION_REQUIRED"):
+                await self.feed.paper_snapshot("56")
+
+    async def test_transition_recovers_legacy_fill_even_when_old_book_forgot_level(self):
+        asks = [{"price": "0.45", "size": "1"}]
+        def frame(stamp, asks, epoch=None, seq=None):
+            data = {"asks": asks, "timestamp": str(stamp)}
+            self.books["56"].update(**data)
+            if epoch is not None:
+                data.update(hash="", epoch=epoch, seq=seq)
+            self.send(whole(**data))
+
+        with tempfile.TemporaryDirectory() as d:
+            ledger = PaperLedger(Path(d), "sample", mode="PAPER", opening_cash="10",
+                                 fee_rate="0", freshness_ms=100)
+            async def buy(n):
+                return ledger.execute(key=f"u40-legacy-seq-test-{n}", token="56",
+                                      side="BUY", quantity="1", limit_price="0.5",
+                                      snapshot=await self.feed.paper_snapshot("56"), now_ms=self.now)
+            frame(STAMP, asks)
+            first = await buy(0)
+            self.assertEqual(first["status"], "FILLED")
+            frame(STAMP+1, [])
+            self.assertEqual((await buy(1))["status"], "UNFILLED")
+            with sqlite3.connect(ledger.path / "paper.sqlite3") as raw:
+                self.assertEqual(raw.execute("SELECT consumed FROM books").fetchone()[0], "{}")
+            frame(STAMP+2, [], "epoch1", 0)
+            self.assertEqual((await buy(2))["status"], "UNFILLED")
+            frame(STAMP+3, asks, "epoch1", 1)
+            back = await buy(3)
+            self.assertEqual((back["status"], back["cash"]), ("UNFILLED", first["cash"]))
+
     async def test_hashless_sequence_denies_independent_rest_mismatch(self):
         self.send(whole(hash="", seq=0, epoch="epoch1", timestamp=str(STAMP+1)))
         with self.assertRaisesRegex(FeedError, "RECONCILIATION_REQUIRED"):
