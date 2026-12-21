@@ -1,0 +1,88 @@
+# TOR-MCP-REMOTE-READ · proposta di esposizione, non deployment
+
+Base: #143, `b5f0ebcc01ee4fa088f07da2bc4804ed00801cb3`. Unità 51,
+seconda priorità Toronto. [Checkpoint architettura #115](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/115#issuecomment-7908693827).
+Il servizio dedicato **non** estende U122 health-only, STDIO locale, OAuth locale
+esistente, dashboard, bridge, strumenti di amministrazione o processi H24.
+
+## Perimetro e risultato
+
+| Capacità | Esito |
+|---|---|
+| SDK MCP su socket loopback, Streamable HTTP stateless, OAuth introspection fixture, trasporto provider fixture | Test software |
+| 12 strumenti di catalogo con `toronto:catalog:read` | Allowlist remota separata |
+| 4 letture di quote/book e ordini pubblici per mercato, con scope addizionale `toronto:market:read` e credenziale Toronto protetta | Allowlist remota separata |
+| Saldo personale, wallet/Safe, fee personali, posizioni/storico privati, lookup per indirizzo, token realtime, invio/cancellazione/firma, mainnet, altri provider | Non esposti |
+| HTTPS pubblico, issuer reale, registrazione OAuth, riavvio VPS, prove da ChatGPT, Claude o Codex | NOT_RUN |
+| Compatibilità con il piano/account di ciascun client, costo di ingress/issuer, liquidità, realtime e certificazione H24 | Non verificati / fuori perimetro |
+
+La prova #143 su Agent37 rimane prova del percorso Toronto locale, non di
+questo nuovo endpoint né di alcun client cloud. Quota/market sono due ambiti
+distinti: il secondo non amplia il primo verso dati personali. I risultati
+degli ordini **pubblici** per mercato sono dati pubblici del provider, non un
+report del conto utente.
+
+## Assegnazione e fiducia
+
+Una futura composizione fidata usa
+`simmer_master.mcp.toronto_http.application` con porta loopback, issuer HTTPS
+esatto, risorsa canonica HTTPS `/mcp`, soggetto proprietario esatto,
+endpoint HTTPS di introspezione deciso dal gestore e coppia separata di
+credenziali del resource server. `read_env` è opzionale: senza file il
+profilo espone solo il catalogo. Non sono inclusi un processo di avvio
+automatico, un authorization server, registrazione dinamica o configurazioni
+pubbliche.
+
+L'ingress HTTPS deve preservare percorso, `Authorization`, header MCP e
+risposte `WWW-Authenticate` originali verso il client, ma inviare al backend il
+solo Host di upstream fisso `127.0.0.1:<porta>`, scartare forwarded headers
+e non usare cookie come autenticazione. Legare il server ASGI esclusivamente
+a IPv4 loopback, con proxy headers disattivati (es. Uvicorn
+`--no-proxy-headers`) e niente access logging del payload/credential. Non
+riutilizzare porte pubbliche Agent37 o listener esistenti. L'app non desume
+issuer, URL pubblico, account o stato TLS da header inoltrati.
+
+La discovery RFC 9728 pubblica solo resource, issuer e ambiti. Il server
+ricontrolla ogni richiesta MCP contro RFC 7662: active, issuer, unico
+audience esatto, soggetto, exp/nbf e scope. Non si presume validità da una
+sessione pregressa; non viene restituito né accettato un session ID. Una
+lettura già ammessa non viene cancellata retroattivamente; la revoca viene
+osservata alle successive introspezioni, secondo propagazione/caching
+dell'issuer. La risorsa non emette token né implementa il flusso di login.
+Per il client reale l'authorization server deve offrire discovery ufficiale
+(RFC 8414/OIDC), authorization code + PKCE S256, resource indicators e supporto
+alla modalità di registrazione del client verificata. L'introspezione reale
+deve restituire esattamente i claim attesi; un token con sola audience del
+client non è intercambiabile con un token della risorsa.
+
+La key SX rimane in `read.env` locale protetto e non è il bearer OAuth.
+Il catalogo inoltra solo GET senza key, lo scope quote usa la key solo nei
+GET del perimetro. La chain Toronto viene verificata prima del primo accesso
+autorizzato. Non è previsto un endpoint di salute della nuova risorsa.
+
+## Verifiche necessarie prima di qualsiasi esposizione
+
+1. Approvazione del proprietario, indicando host, issuer, ambiti, 16 strumenti,
+   responsabilità sul servizio, retention, costo verificato e gestione delle
+   credenziali tramite file protetti/secret store a runtime. Nessun segreto in
+   GitHub, argv, URL o chat. Verificare che il provider OAuth e ingress non
+   comportino spese; oggi il costo è non verificato, non implicitamente zero.
+2. Verificare metadata dell'issuer, HTTPS/certificato e discovery
+   pubblico protetto, access log senza header o body, rigetto host/origini
+   inattesi, richiesta senza token e diniego senza I/O SX. Configurare client
+   OAuth separati quando il prodotto lo consente. L'ambito richiesto nella
+   challenge iniziale è catalogo. Verificare l'effettivo rilascio del
+   secondo scope per quote; non presumere che un client lo richieda da sé.
+3. Controllare revoca e scadenza con due client test, e avvio/riavvio del solo
+   servizio dedicato. Per revoca/rollback: revocare grant/token nell'issuer,
+   disabilitare ingress dedicato e fermare il processo isolato; preservare
+   U122 e runtime STDIO. Rotazione della chiave SX solo se necessaria e
+   autorizzata.
+4. U17/U24: prove separate da Claude web e ChatGPT web su account realmente
+   idonei, con consenso personale e chiamate autentiche non mutative. Plus,
+   Android e Codex non sono dichiarati compatibili. Per ogni prova conservare
+   risposta redatta, scope, tool, ambiente e SHA senza token/indirizzi privati.
+
+Riferimenti: [MCP Authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization),
+[RFC 7662](https://www.rfc-editor.org/rfc/rfc7662), [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728),
+[RFC 8707](https://www.rfc-editor.org/rfc/rfc8707), [RFC 7636](https://www.rfc-editor.org/rfc/rfc7636).

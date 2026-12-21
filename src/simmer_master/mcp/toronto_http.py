@@ -1,0 +1,332 @@
+"""Dedicated Toronto read-only MCP resource for explicitly configured private ingress."""
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+import re
+import threading
+from time import time
+from urllib.parse import unquote_plus, urlsplit
+
+import anyio
+from mcp.server import Server
+from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
+from mcp.server.transport_security import TransportSecuritySettings
+from starlette.applications import Starlette
+from starlette.responses import JSONResponse, Response
+
+from ..multiprovider.sx_mcp import _read_contract, _tool_name, _wire
+from ..multiprovider.sx_toronto_runtime import (
+    _curl_get, _reject_secret_echo, _transport, load_read_env,
+)
+from ..multiprovider.sx_safe import TORONTO_CHAIN_ID
+from ..multiprovider.sx_v3_contract import ROUTES
+from ..multiprovider.sx_v3_read import ReadError, SXV3Read, TORONTO
+from .oauth import HTTPSIntrospection, _numeric, bearer
+from .registry import Registry
+from .request_context import RateBucket
+
+HOST = "127.0.0.1"
+PATH = "/mcp"
+WELL_KNOWN = "/.well-known/oauth-protected-resource/mcp"
+CATALOG = "toronto:catalog:read"
+MARKET = "toronto:market:read"
+MAX_BODY = 65_536
+VERSIONS = {b"2025-03-26", b"2025-06-18", b"2025-11-25"}
+
+CATALOG_OPS = (
+    "getSports", "getLeagues", "getActiveLeagues", "getActiveFixtures", "getFixtureStatus",
+    "searchEvents", "getLiveScores", "getActiveMarkets", "findMarkets", "getPopularMarkets",
+    "getPublicTradesV3", "getMetadataObv3",
+)
+MARKET_OPS = (
+    "getMarketOrderbookSnapshotV3", "getEventOrderbookSnapshotV3", "getBestOddsV3", "getPublicOrdersV3",
+)
+# This is a fixed surface, not a filter over whatever a later runtime registers.
+ACCOUNT_SLOT = "toronto-remote-market-read"
+_HOSTNAME = re.compile(r"[a-z0-9](?:[a-z0-9.-]*[a-z0-9])?\Z")
+
+
+def _https(url):
+    if (type(url) is not str or len(url) > 1024
+            or not re.fullmatch(r"https://[a-z0-9.:-]+(?:/[A-Za-z0-9._~/-]*)?", url)):
+        raise ValueError("An exact HTTPS identity is required")
+    parsed = urlsplit(url)
+    if (not parsed.hostname or not _HOSTNAME.fullmatch(parsed.hostname)
+            or parsed.netloc not in {parsed.hostname, f"{parsed.hostname}:{parsed.port}"}
+            or parsed.port == 0 or any(part in (".", "..") for part in parsed.path.split("/"))):
+        raise ValueError("An exact HTTPS identity is required")
+    return parsed
+
+
+@dataclass(frozen=True)
+class TorontoOAuth:
+    issuer: str
+    resource: str
+    subject: str = field(repr=False)
+    introspect: object = field(repr=False)
+    clock: object = field(default=time, repr=False)
+
+    def __post_init__(self):
+        _https(self.issuer)
+        if (_https(self.resource).path != PATH or type(self.subject) is not str
+                or not self.subject.strip() or not callable(self.introspect) or not callable(self.clock)):
+            raise ValueError("An exact Toronto OAuth binding is required")
+
+    async def verify(self, token):
+        if token is None:
+            return 401, False
+        try:
+            with anyio.fail_after(2):
+                info = await self.introspect(token)
+            now = self.clock()
+        except Exception:
+            return 401, False
+        if type(info) is not dict:
+            return 401, False
+        audience = info.get("aud")
+        exp, nbf = info.get("exp"), info.get("nbf", now)
+        if (info.get("active") is not True or info.get("iss") != self.issuer
+                or not (audience == self.resource or type(audience) is list and audience == [self.resource])
+                or info.get("sub") != self.subject
+                or not (_numeric(now) and _numeric(exp) and _numeric(nbf) and nbf <= now < exp)):
+            return 401, False
+        scopes = info.get("scope")
+        if type(scopes) is not str or CATALOG not in scopes.split(" "):
+            return 403, False
+        return 200, MARKET in scopes.split(" ")
+
+
+def _server(public, market, *, source):
+    include_market = market is not None
+    reader = SXV3Read(TORONTO, public_transport=public, scoped_transport=market,
+                      account=ACCOUNT_SLOT if include_market else None,
+                      scopes={"MARKET_DATA_READ"} if include_market else ())
+    tools, handlers = [], {}
+    for operation in (*CATALOG_OPS, *(MARKET_OPS if include_market else ())):
+        entry = ROUTES[operation]
+        scoped = operation in MARKET_OPS
+        if entry[1] != ("MARKET_DATA_READ" if scoped else "PUBLIC") or "userAddress" in entry[2]:
+            raise ValueError("Unexpected Toronto remote read contract")
+        tool = _read_contract(operation, entry, source)
+        tools.append(tool)
+        handlers[_tool_name(operation)] = operation, ACCOUNT_SLOT if scoped else None
+
+    registry = Registry(tools, {name: reader.read for name in handlers})
+    server = Server("simmer-master-sx-toronto-remote-read")
+
+    @server.list_tools()
+    async def list_tools():
+        return registry.tools()
+
+    @server.call_tool(validate_input=False)
+    async def call_tool(name, arguments):
+        if not registry.accepts(name, "inputSchema", arguments):
+            raise ValueError("SX_REMOTE_UNAVAILABLE_OR_INVALID_INPUT")
+        operation, account = handlers[name]
+
+        def execute():
+            result = reader.read(operation, account=account, **arguments)
+            return {"source": source, "reference_environment": "TORONTO",
+                    "operation": operation, "data": _wire(result["data"])}
+
+        try:
+            data = await anyio.to_thread.run_sync(execute)
+        except ReadError as exc:
+            code = exc.code
+            if code in {"PROVIDER_BAD_REQUEST", "PROVIDER_UNAUTHENTICATED", "PROVIDER_DENIED",
+                        "PROVIDER_NOT_FOUND", "PROVIDER_RATE_LIMIT", "PROVIDER_UNAVAILABLE",
+                        "PROVIDER_HTTP_ERROR", "INVALID_RESPONSE"}:
+                raise ValueError("SX_" + code) from None
+            raise ValueError("SX_REMOTE_READ_UNAVAILABLE") from None
+        except Exception:
+            raise ValueError("SX_REMOTE_READ_UNAVAILABLE") from None
+        if not registry.accepts(name, "outputSchema", data):
+            raise ValueError("SX_REMOTE_INVALID_OUTPUT")
+        return data
+
+    return server
+
+
+def _app(*, port, oauth, public, market, source):
+    if type(oauth) is not TorontoOAuth or type(port) is not int or not 1 <= port <= 65535:
+        raise ValueError("Explicit loopback listener and Toronto OAuth required")
+    host = f"{HOST}:{port}"
+    origin = "https://" + urlsplit(oauth.resource).netloc
+    metadata = origin + WELL_KNOWN
+    limiter = anyio.CapacityLimiter(8)
+    preauth, authorized = RateBucket(48, 120), RateBucket(24, 60)
+
+    def manager(transport):
+        return StreamableHTTPSessionManager(
+            _server(public, transport, source=source), json_response=True, stateless=True,
+            max_request_body_size=MAX_BODY, security_settings=TransportSecuritySettings(
+                allowed_hosts=[host], allowed_origins=[origin]),
+        )
+
+    catalog_manager = manager(None)
+    market_manager = manager(market) if market is not None else catalog_manager
+
+    @asynccontextmanager
+    async def lifespan(app):
+        async with catalog_manager.run():
+            if market_manager is catalog_manager:
+                yield
+            else:
+                async with market_manager.run():
+                    yield
+
+    lifecycle = Starlette(lifespan=lifespan)
+
+    async def app(scope, receive, send):
+        if scope["type"] == "lifespan":
+            await lifecycle(scope, receive, send)
+            return
+        if scope["type"] == "websocket":
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        pairs = scope.get("headers", ())
+        get = lambda key: [v for k, v in pairs if k == key]
+
+        async def no_store(message):
+            if message["type"] == "http.response.start":
+                headers = [(k, v) for k, v in message.get("headers", ()) if k != b"cache-control"]
+                message = dict(message, headers=[*headers, (b"cache-control", b"no-store")])
+            await send(message)
+
+        async def respond(status, headers=None):
+            await Response(status_code=status, headers=headers)(scope, receive, no_store)
+
+        peer = scope.get("client")
+        if (not peer or peer[0] != HOST or scope.get("scheme") != "http"
+                or get(b"host") != [host.encode()]
+                or get(b"origin") not in ([], [origin.encode()])):
+            await respond(403)
+            return
+        method, path = scope["method"], scope["path"]
+        if scope.get("query_string") or get(b"cookie"):
+            await respond(400)
+            return
+        if scope.get("raw_path") != path.encode():
+            await respond(404)
+            return
+        if path == WELL_KNOWN and method == "GET":
+            await JSONResponse({
+                "resource": oauth.resource, "authorization_servers": [oauth.issuer],
+                "scopes_supported": [CATALOG] + ([MARKET] if market is not None else []),
+                "bearer_methods_supported": ["header"],
+            })(scope, receive, no_store)
+            return
+        if path != PATH:
+            await respond(404)
+            return
+        if (retry := preauth.retry_after()) is not None:
+            await respond(429, {"Retry-After": str(retry)})
+            return
+        try:
+            limiter.acquire_nowait()
+        except anyio.WouldBlock:
+            await respond(429, {"Retry-After": "1"})
+            return
+        try:
+            auth = get(b"authorization")
+            token = bearer(auth[0]) if len(auth) == 1 else None
+            versions = get(b"mcp-protocol-version")
+            if get(b"mcp-session-id") or (versions and (len(versions) != 1 or versions[0] not in VERSIONS)):
+                await respond(400)
+                return
+            # Bound and read a POST before introspecting, so slow uploads cannot
+            # spend the lifetime of a successfully verified grant.
+            body = bytearray()
+            if token is not None and method == "POST":
+                with anyio.move_on_after(5) as deadline:
+                    while True:
+                        frame = await receive()
+                        if frame["type"] != "http.request":
+                            return
+                        body.extend(frame.get("body", b""))
+                        if len(body) > MAX_BODY:
+                            await respond(413)
+                            return
+                        if not frame.get("more_body", False):
+                            break
+                if deadline.cancel_called:
+                    await respond(408)
+                    return
+            status, market_scope = await oauth.verify(token)
+            if status != 200:
+                challenge = f'Bearer resource_metadata="{metadata}", scope="{CATALOG}"'
+                if status == 403:
+                    challenge += ', error="insufficient_scope"'
+                await respond(status, {"WWW-Authenticate": challenge})
+                return
+            if method != "POST":
+                await respond(405, {"Allow": "POST"})
+                return
+            if (retry := authorized.retry_after()) is not None:
+                await respond(429, {"Retry-After": str(retry)})
+                return
+            delivered = False
+
+            async def replay():
+                nonlocal delivered
+                if delivered:
+                    return await receive()
+                delivered = True
+                return {"type": "http.request", "body": bytes(body), "more_body": False}
+
+            # Only SDK protocol headers pass inward; OAuth, cookies and forwarded
+            # headers are never passed to a tool or to the provider.
+            allowed = {b"accept", b"content-type", b"host", b"origin", b"mcp-protocol-version"}
+            clean = dict(scope, headers=[(k, v) for k, v in pairs if k in allowed])
+            selected = market_manager if market_scope else catalog_manager
+            await selected.handle_request(clean, replay, no_store)
+        finally:
+            limiter.release()
+
+    return app
+
+
+def application(*, port, issuer, resource, subject, introspection_url,
+                introspection_client_id, introspection_client_secret, read_env=None):
+    """Trusted assembly only. Does not listen, deploy ingress, or enrol OAuth clients."""
+    oauth = TorontoOAuth(issuer, resource, subject, HTTPSIntrospection(
+        introspection_url, introspection_client_id, introspection_client_secret))
+    _https(introspection_url)
+    key = None if read_env is None else load_read_env(read_env).key
+    gate = [threading.Lock(), 0.0, 0.0]
+
+    def guarded_request(url, credential):
+        # The SX credential is never a URL parameter, even if a caller happened
+        # to supply that literal as part of a search or pagination value.
+        if key is not None and key in unquote_plus(url):
+            raise ReadError("TORONTO_QUERY_DENIED")
+        result = _curl_get(url, credential)
+        if key is not None and result[0] == 200:
+            _reject_secret_echo(result[1], key)
+        return result
+
+    public = _transport(frozenset(ROUTES[op][0] for op in CATALOG_OPS), gate, guarded_request)
+    market = None if key is None else _transport(
+        frozenset(ROUTES[op][0] for op in MARKET_OPS), gate, guarded_request, key)
+
+    # Check Toronto chain on the first authorized read, not during startup or
+    # discovery. Hold a lock so simultaneous first reads cannot skip validation.
+    pin_lock = threading.Lock()
+    pinned = False
+
+    def checked(transport):
+        def read(url, pairs):
+            nonlocal pinned
+            with pin_lock:
+                if not pinned:
+                    metadata = SXV3Read(TORONTO, public_transport=public).read("getMetadataObv3")["data"]
+                    domain = metadata.get("domain")
+                    if (type(metadata.get("chainId")) is not int or metadata["chainId"] != TORONTO_CHAIN_ID
+                            or type(domain) is not dict or type(domain.get("chainId")) is not int
+                            or domain["chainId"] != TORONTO_CHAIN_ID):
+                        raise ReadError("TORONTO_CHAIN_MISMATCH")
+                    pinned = True
+            return transport(url, pairs)
+        return read
+
+    return _app(port=port, oauth=oauth, public=checked(public),
+                market=None if market is None else checked(market), source="TORONTO_HTTPS_GET")

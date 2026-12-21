@@ -1,0 +1,17 @@
+operationId,tool,method,path,requiredOAuthScopes,authenticRemote
+getSports,sm_sx_get_sports,GET,/sports,toronto:catalog:read,NOT_RUN
+getLeagues,sm_sx_get_leagues,GET,/leagues,toronto:catalog:read,NOT_RUN
+getActiveLeagues,sm_sx_get_active_leagues,GET,/leagues/active,toronto:catalog:read,NOT_RUN
+getActiveFixtures,sm_sx_get_active_fixtures,GET,/fixture/active,toronto:catalog:read,NOT_RUN
+getFixtureStatus,sm_sx_get_fixture_status,GET,/fixture/status,toronto:catalog:read,NOT_RUN
+searchEvents,sm_sx_search_events,GET,/search,toronto:catalog:read,NOT_RUN
+getLiveScores,sm_sx_get_live_scores,GET,/live-scores,toronto:catalog:read,NOT_RUN
+getActiveMarkets,sm_sx_get_active_markets,GET,/markets/active,toronto:catalog:read,NOT_RUN
+findMarkets,sm_sx_find_markets,GET,/markets/find,toronto:catalog:read,NOT_RUN
+getPopularMarkets,sm_sx_get_popular_markets,GET,/markets/popular,toronto:catalog:read,NOT_RUN
+getPublicTradesV3,sm_sx_get_public_trades_v3,GET,/trades-v3/public,toronto:catalog:read,NOT_RUN
+getMetadataObv3,sm_sx_get_metadata_obv3,GET,/metadata/obv3,toronto:catalog:read,NOT_RUN
+getMarketOrderbookSnapshotV3,sm_sx_get_market_orderbook_snapshot_v3,GET,/orderbook-v3/snapshot/market,toronto:catalog:read toronto:market:read,NOT_RUN
+getEventOrderbookSnapshotV3,sm_sx_get_event_orderbook_snapshot_v3,GET,/orderbook-v3/snapshot/event,toronto:catalog:read toronto:market:read,NOT_RUN
+getBestOddsV3,sm_sx_get_best_odds_v3,GET,/orders-v3/odds/best,toronto:catalog:read toronto:market:read,NOT_RUN
+getPublicOrdersV3,sm_sx_get_public_orders_v3,GET,/orders-v3/public,toronto:catalog:read toronto:market:read,NOT_RUN
