@@ -16,7 +16,12 @@ nuovo server pubblico né un'estensione implicita dei profili già installati.
   appartiene a una generazione in memoria per corsia. `subscribe` restituisce
   un token opaco: l'adattatore lo associa alla callback al momento
   dell'iscrizione, mai alla consegna. Una callback pendente della vecchia
-  iscrizione non può alimentare la nuova. Non trattare un millisecondo
+  iscrizione non può alimentare, disconnettere o eliminare la nuova.
+  Anche `disconnect` e `unsubscribe` richiedono il token: una richiesta
+  ritardata di una generazione chiusa è un no-op. Un nuovo binding di
+  trasporto richiede un nuovo token; `disconnect` non ruota da solo il
+  token, e uno snapshot non duplicato può ripristinare la stessa corsia
+  logica (distinto dalla riconnessione). Non trattare un millisecondo
   del provider come sequenza. Non inventare una sequenza se il contratto
   non dimostra l'ordine necessario per ricostruire un delta.
 - Nessun delta prima di snapshot iniziale, dopo gap, conflitto o
@@ -31,8 +36,9 @@ nuovo server pubblico né un'estensione implicita dei profili già installati.
   rinnova campi vecchi. Una vista senza campi usa la data dell'ultima
   ricostruzione significativa. Il limite è inclusivo. Stato non fresco
   non espone valori né chiavi di mercato, anche nella mappa timestamp;
-  conserva solo la diagnosi aggregata `oldest_source_at`. Un arretramento del clock rispetto alla ricezione o
-  a una lettura osservata chiude la vista; serve un nuovo snapshot con
+  conserva solo la diagnosi aggregata `oldest_source_at`. Ricezione e lettura
+  condividono un massimo temporale locale per generazione. Un arretramento
+  raggiunto anche da un frame scartato chiude la vista; serve un nuovo snapshot con
   fonte non precedente alla soglia cronologica preservata. La ricezione
   è separata dalla fonte; non si promette perdita zero.
 - `market_data_server(collector, streams)` e

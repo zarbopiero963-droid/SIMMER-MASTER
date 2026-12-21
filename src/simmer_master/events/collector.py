@@ -75,7 +75,7 @@ class _State:
     received: datetime | None = None
     values: dict[str, tuple[str, datetime]] = field(default_factory=dict)
     content_at: datetime | None = None
-    read_high: datetime | None = None
+    local_time_high: datetime | None = None
     clock_floor: datetime | None = None
 
 
@@ -105,29 +105,61 @@ class Collector:
                 self._streams[stream] = _State()
             return self._streams[stream].generation
 
-    def unsubscribe(self, stream: Stream):
+    def _active(self, stream: Stream, generation: object) -> _State | None:
+        if not isinstance(stream, Stream):
+            raise ValueError("Explicit scoped stream required")
+        state = self._streams.get(stream)
+        return state if state is not None and generation is state.generation else None
+
+    def unsubscribe(self, stream: Stream, *, generation: object) -> bool:
         with self._lock:
-            self._state(stream)
+            if self._active(stream, generation) is None:
+                return False
             del self._streams[stream]
+            return True
 
     def _state(self, stream: Stream):
         if not isinstance(stream, Stream) or stream not in self._streams:
             raise ValueError("Stream not subscribed")
         return self._streams[stream]
 
-    def disconnect(self, stream: Stream):
+    def disconnect(self, stream: Stream, *, generation: object) -> bool:
         with self._lock:
-            self._state(stream).status = "disconnected"
+            state = self._active(stream, generation)
+            if state is None:
+                return False
+            state.status = "disconnected"
+            return True
+
+    @staticmethod
+    def _observe_time(state: _State, observed: datetime) -> bool:
+        """Observe local wall time under the same lock for read and ingest."""
+        high = state.local_time_high
+        if high is not None and observed < high:
+            state.clock_floor = high
+            if state.status in {"ready", "awaiting_snapshot"}:
+                state.status = "clock_error"
+            return False
+        state.local_time_high = observed
+        return True
 
     def ingest(self, frame: Frame, *, generation: object, received_at: datetime) -> str:
         received_at = _utc(received_at)
         if not isinstance(frame, Frame):
             raise ValueError("Invalid frame provenance")
         with self._lock:
-            state = self._state(frame.stream)
-            if generation is not state.generation:
+            state = self._active(frame.stream, generation)
+            if state is None:
                 return "wrong_subscription"
             last = state.last
+            if not self._observe_time(state, received_at):
+                # Even under clock fault an observed gap advances the watermark.
+                # Preserve stronger existing loss/transport diagnoses.
+                if (state.status == "clock_error" and not frame.snapshot and last is not None
+                        and frame.sequence > last.sequence + 1):
+                    state.status = "gap"
+                state.watermark = max(state.watermark, frame.sequence)
+                return state.status
             if frame.sequence < state.watermark:
                 return "older" if frame.snapshot or state.status != "gap" else "gap"
             if last is not None and frame.sequence == last.sequence:
@@ -147,7 +179,7 @@ class Collector:
                     or last is not None and (frame.source_at < last.source_at or received_at < state.received)
                     or state.clock_floor is not None and frame.source_at < state.clock_floor):
                 state.watermark = max(state.watermark, frame.sequence)
-                if state.status != "gap":
+                if state.status in {"ready", "awaiting_snapshot"}:
                     state.status = "clock_error"
                 return state.status
             values = {} if frame.snapshot else state.values.copy()
@@ -171,17 +203,9 @@ class Collector:
         now = _utc(now)
         with self._lock:
             state = self._state(stream)
+            self._observe_time(state, now)
             status = state.status
             last = state.last
-            if ((state.read_high is not None and now < state.read_high)
-                    or (state.received is not None and now < state.received)):
-                # Do not let a wall-clock correction resurrect an expired view.
-                # Preserve stronger gap/overflow/disconnect diagnostics.
-                state.clock_floor = max(t for t in (state.clock_floor, state.read_high, state.received) if t is not None)
-                if status in {"ready", "clock_error"}:
-                    state.status = status = "clock_error"
-            else:
-                state.read_high = now
             oldest = min((ts for _, ts in state.values.values()), default=state.content_at)
             if status == "ready":
                 status = "stale" if now - oldest >= self._max_age else "fresh"
