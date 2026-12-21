@@ -78,11 +78,21 @@ autorizzato. Non è previsto un endpoint di salute della nuova risorsa.
    disabilitare ingress dedicato e fermare il processo isolato; preservare
    U122 e runtime STDIO. Rotazione della chiave SX solo se necessaria e
    autorizzata.
-4. U17/U24: prove separate da Claude web e ChatGPT web su account realmente
-   idonei, con consenso personale e chiamate autentiche non mutative. Plus,
-   Android e Codex non sono dichiarati compatibili. Per ogni prova conservare
-   risposta redatta, scope, tool, ambiente e SHA senza token/indirizzi privati.
+4. U17/U24: ChatGPT web e Claude web hanno la stessa priorità, con consenso
+   personale e chiamate autentiche non mutative. Per il Plus del proprietario
+   l'aggiunta di MCP è **OWNER_CONFIRMED** (Agent37 MCP già in uso,
+   [decisione #88](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88#issuecomment-7909686131)); non è un blocco e non certifica il collegamento
+   SIMMER-MASTER. Configurazione web, uso smartphone e Codex sono superfici
+   distinte da provare. Per ogni prova conservare risposta redatta, scope,
+   tool, ambiente e SHA senza token/indirizzi privati.
 
 Riferimenti: [MCP Authorization](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization),
 [RFC 7662](https://www.rfc-editor.org/rfc/rfc7662), [RFC 9728](https://www.rfc-editor.org/rfc/rfc9728),
 [RFC 8707](https://www.rfc-editor.org/rfc/rfc8707), [RFC 7636](https://www.rfc-editor.org/rfc/rfc7636).
+
+## Confronto di portabilità e issuer (preparazione, nessun deployment)
+
+- **Agent37 MCP già utilizzato:** dimostra che l'account ChatGPT del proprietario può aggiungere e usare un MCP. Non sono accertati il trasporto, il modello OAuth, la discovery o i redirect di quel connettore specifico. Si riutilizzano i principi interoperabili (URL HTTPS stabile, Streamable HTTP, discovery e contratto MCP), non credenziali, callback o dipendenze Agent37/Composio/OpenClaw.
+- **Profilo auto-ospitato prioritario:** issuer OIDC/OAuth e reverse proxy HTTPS isolati, stessi controlli su qualsiasi VPS compatibile. [Keycloak documenta PKCE e integrazione MCP](https://www.keycloak.org/securing-apps/mcp-authz-server), ma classifica Resource Indicators e CIMD come sperimentali nei profili pertinenti. Candidato da provare in loopback, non idoneità o rilascio dimostrati. Verificare introspezione con Basic, audience esatta unica e scope effettivi senza disabilitare i controlli dell'issuer o dell'app. Secret store, stato persistente, backup, aggiornamenti, operazioni di arresto e risorse della VPS sono prerequisiti; software senza costo di licenza non equivale a hosting aggiuntivo gratuito.
+- **Opzioni esterne:** WorkOS non è requisito; la sua [introspezione documentata](https://workos.com/docs/reference/workos-connect/introspection) usa credenziali nel corpo, non il contratto Basic qui configurato, e gli scope richiesti devono essere dimostrati. L'[annuncio RFC 8707 per Hydra OEL](https://www.ory.com/docs/self-hosted/oel/oauth2/changelog) non prova la stessa capacità nella distribuzione open source. Nessuna adozione automatica o modifica degli standard per adattare un fornitore.
+- **Prova privata minima:** access token ad audience esatta, PKCE S256, metadati OIDC/RFC 8414 e risorsa, scope catalogo/quote distinti, account sbagliato e token per altro servizio respinti, revoca osservabile, scadenza, riconnessione e riavvio. Simulare due client distinti prima dei client reali. Dati personali, scritture virtuali e LIVE non fanno parte del profilo #144; [#145](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/145) è separata. Dopo approvazione di URL/issuer/configurazione, consegnare istruzioni web per ciascun client e verificare lo smartphone separatamente. Nessun URL assegnato o accesso aperto.
