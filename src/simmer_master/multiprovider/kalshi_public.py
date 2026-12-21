@@ -1,7 +1,7 @@
 """Contract-bound credentialless Kalshi Predictions REST; no installed transport."""
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Context, Decimal, localcontext
 from calendar import timegm
 import json
 import re
@@ -76,6 +76,34 @@ def _ticker(x):
     return x
 
 
+_MARKET_TIME_STATUSES = {
+    "created": frozenset({"", "unopened", "open", "paused"}),
+    "close": frozenset({"", "closed"}),
+    "settled": frozenset({"", "settled"}),
+    "updated": frozenset({""}),
+}
+
+
+def _market_filters(params):
+    # The reference prose specifies cross-field constraints not present in the
+    # individual OpenAPI parameter schemas. Both bounds of one family are valid.
+    families = {family for family in _MARKET_TIME_STATUSES
+                if params.keys() & {"min_" + family + "_ts", "max_" + family + "_ts"}}
+    if len(families) > 1:
+        raise ValueError
+    if not families:
+        return
+    family = next(iter(families))
+    if params.get("status", "") not in _MARKET_TIME_STATUSES[family]:
+        raise ValueError
+    if family == "updated" and (
+            params.keys() - {"limit", "cursor", "status", "min_updated_ts", "max_updated_ts",
+                             "series_ticker", "mve_filter"}
+            or params.get("mve_filter") not in {None, "exclude"}
+            or ("series_ticker" in params and params.get("mve_filter") != "exclude")):
+        raise ValueError
+
+
 def _query(profile, operation, spec, params):
     unknown = params.keys() - spec.keys()
     if unknown:
@@ -96,7 +124,8 @@ def _query(profile, operation, spec, params):
                 value = ",".join(items)
             elif kind == "string":
                 value = _text(value)
-                if value not in constraints.get("enum", [value]):
+                empty_market_status = operation == "GetMarkets" and name == "status" and value == ""
+                if value not in constraints.get("enum", [value]) and not empty_market_status:
                     raise ValueError
             elif kind == "boolean":
                 if type(value) is not bool:
@@ -119,12 +148,10 @@ def _query(profile, operation, spec, params):
             if name.startswith("min_") and "max_" + name[4:] in params:
                 if params[name] > params["max_" + name[4:]]:
                     raise ValueError
-        if operation == "GetMarkets" and params.keys() & {"min_updated_ts", "max_updated_ts"}:
-            if (params.keys() - {"limit", "cursor", "min_updated_ts", "max_updated_ts",
-                                "series_ticker", "mve_filter"}
-                    or params.get("mve_filter") not in {None, "exclude"}
-                    or ("series_ticker" in params and params.get("mve_filter") != "exclude")):
-                raise ValueError
+        if operation == "GetMarkets":
+            _market_filters(params)
+        if operation == "GetEvent" and params.get("exclude_markets") is True and params.get("with_nested_markets") is True:
+            raise ValueError
         filters = tuple(sorted(pairs.items()))
         if "cursor" in params:
             if (type(cursor) is not Cursor
@@ -277,6 +304,13 @@ def _level_side(raw, depth):
     return levels
 
 
+def _complement(raw_price):
+    # Provider prices have up to six fractional digits; isolate arithmetic
+    # from application Decimal precision or rounding traps.
+    with localcontext(Context(prec=16)):
+        return str(1 - Decimal(raw_price))
+
+
 def _book(raw, ticker, depth):
     book = _object(raw["orderbook_fp"])
     if "ticker" in raw and raw["ticker"] != ticker:
@@ -286,8 +320,8 @@ def _book(raw, ticker, depth):
     # A missing side has no inferred price, and empty may also mean unknown ticker.
     return {"ticker": ticker, "orderbook_fp": {"yes_dollars": yes, "no_dollars": no},
             "empty_or_unknown": not (yes or no),
-            "implied_best_yes_ask_dollars": str(1 - Decimal(no[-1][0])) if no else None,
-            "implied_best_no_ask_dollars": str(1 - Decimal(yes[-1][0])) if yes else None,
+            "implied_best_yes_ask_dollars": _complement(no[-1][0]) if no else None,
+            "implied_best_no_ask_dollars": _complement(yes[-1][0]) if yes else None,
             "provider_timestamp": None}
 
 
@@ -303,8 +337,9 @@ def _trade(row, params):
     if not _text(row["trade_id"], 256):
         raise ValueError
     _number(row["count_fp"], positive=True)
-    if sum(_number(row[k], price=True) for k in ("yes_price_dollars", "no_price_dollars")) != 1:
-        raise ValueError
+    with localcontext(Context(prec=16)):
+        if sum(_number(row[k], price=True) for k in ("yes_price_dollars", "no_price_dollars")) != 1:
+            raise ValueError
     stamp = _timestamp(row["created_time"])
     tail = stamp[19:]
     fraction, offset = (tail[1:-1], "+00:00") if tail.endswith("Z") else (tail[1:-6], tail[-6:])
@@ -331,7 +366,7 @@ def _market_rows(operation, data):
 
 def _unpaged_markets(op, params):
     # The sole ticker/event filter returns all matches regardless of limit.
-    scope = params.keys() - {"limit"}
+    scope = params.keys() - {"limit"} - ({"status"} if params.get("status") == "" else set())
     return op == "GetMarkets" and scope in ({"event_ticker"}, {"tickers"})
 
 

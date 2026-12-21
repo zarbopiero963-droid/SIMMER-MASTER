@@ -186,3 +186,55 @@ class Reference(unittest.TestCase):
         api,calls=self.make(result={"market":MARKET|{"ticker":"lowercase"}})
         self.assertEqual(api.read("GetMarket",ticker="lowercase").data["market"]["ticker"],"lowercase")
         self.assertEqual(calls,[("GET",PROD+"/markets/lowercase",())])
+
+    def test_market_timestamp_family_and_status_contract_before_transport(self):
+        api,calls=self.make(result={"markets":[],"cursor":""})
+        accepted=(
+            {"min_created_ts":1,"max_created_ts":2},
+            {"min_created_ts":1,"status":""},
+            {"min_created_ts":1,"status":"unopened"},
+            {"min_created_ts":1,"status":"open"},
+            {"min_created_ts":1,"status":"paused"},
+            {"min_close_ts":1,"max_close_ts":2,"status":"closed"},
+            {"min_settled_ts":1,"max_settled_ts":2,"status":"settled"},
+            {"min_updated_ts":1,"max_updated_ts":2,"series_ticker":S,"mve_filter":"exclude","status":""},
+        )
+        for params in accepted:
+            with self.subTest(accepted=params):
+                self.assertEqual(api.read("GetMarkets",**params).data,{"markets":[]})
+        self.assertEqual(len(calls),len(accepted))
+        invalid=(
+            {"min_created_ts":1,"max_close_ts":2}, {"max_created_ts":2,"min_settled_ts":1},
+            {"max_close_ts":2,"min_settled_ts":1}, {"min_updated_ts":1,"max_settled_ts":2},
+            {"min_created_ts":1,"status":"closed"}, {"max_created_ts":2,"status":"settled"},
+            {"min_close_ts":1,"status":"open"}, {"min_close_ts":1,"status":"settled"},
+            {"min_settled_ts":1,"status":"closed"}, {"max_settled_ts":2,"status":"paused"},
+            {"min_updated_ts":1,"status":"open"},
+        )
+        for params in invalid:
+            with self.subTest(invalid=params), self.assertRaisesRegex(ReadError,"INVALID_PARAMETERS"):
+                api.read("GetMarkets",**params)
+        self.assertEqual(len(calls),len(accepted))
+
+    def test_event_cannot_exclude_and_nest_markets_in_the_same_request(self):
+        api,calls=self.make(result={"event":EVENT,"markets":[]})
+        with self.assertRaisesRegex(ReadError,"INVALID_PARAMETERS"):
+            api.read("GetEvent",event_ticker=E,exclude_markets=True,with_nested_markets=True)
+        self.assertEqual(calls,[])
+        for exclude,nested in ((False,False),(True,False),(False,True)):
+            api.read("GetEvent",event_ticker=E,exclude_markets=exclude,with_nested_markets=nested)
+        self.assertEqual(len(calls),3)
+
+    def test_ambient_decimal_context_cannot_round_prices_or_hide_bad_sums(self):
+        from decimal import localcontext
+        book,_=self.make(result=BOOK)
+        good,_=self.make(result={"trades":[TRADE],"cursor":""})
+        bad,_=self.make(result={"trades":[TRADE|{"no_price_dollars":"0.579998"}],"cursor":""})
+        with localcontext() as ambient:
+            ambient.prec=2
+            result=book.read("GetMarketOrderbook",ticker=M).data
+            self.assertEqual(result["implied_best_yes_ask_dollars"],"0.439999")
+            self.assertEqual(result["implied_best_no_ask_dollars"],"0.579999")
+            self.assertEqual(len(good.read("GetTrades").data["trades"]),1)
+            with self.assertRaisesRegex(ReadError,"INVALID_RESPONSE"):
+                bad.read("GetTrades")
