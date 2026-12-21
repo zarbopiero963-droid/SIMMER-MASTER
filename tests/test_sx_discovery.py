@@ -184,6 +184,11 @@ class TorontoRegistryTests(unittest.TestCase):
         self.assertFalse(reg.accepts(CONTEXT, "inputSchema", {"cursor": cursor, "maxRows": 1}))
         with self.assertRaisesRegex(ValueError, "SX_CONTEXT_CURSOR_UNAVAILABLE"):
             other.dispatch[CONTEXT](cursor=cursor)
+        ahead = cursor.split(".")[0] + ".200"
+        with self.assertRaisesRegex(ValueError, "SX_CONTEXT_CURSOR_UNAVAILABLE"):
+            reg.dispatch[CONTEXT](cursor=ahead)
+        with self.assertRaisesRegex(ValueError, "SX_CONTEXT_CURSOR_UNAVAILABLE"):
+            reg.dispatch[CONTEXT](cursor=cursor + "\n")
         native[:]=[{"eventId": "changed", "leagueId": 8}]
         mid = reg.dispatch[CONTEXT](cursor=cursor)
         again = reg.dispatch[CONTEXT](cursor=cursor)
@@ -211,9 +216,31 @@ class TorontoRegistryTests(unittest.TestCase):
         two = pager.open("events", {"leagueId": 8}, 1)
         blocked = pager.open("events", {"leagueId": 8}, 1)
         self.assertEqual(blocked["reason"], "SNAPSHOT_CAPACITY")
-        self.assertTrue(pager.resume(one["nextCursor"])["complete"])
+        self.assertEqual((one["dataMode"], one["freshness"]), ("PROVIDER_RESPONSE", "WITHIN_READ_WINDOW"))
+        self.assertEqual((blocked["dataMode"], blocked["freshness"]), ("NO_DATA", "UNAVAILABLE"))
+        now[0] = 19.9
+        recent = pager.resume(one["nextCursor"])
+        self.assertEqual((recent["complete"], recent["dataMode"], recent["freshness"]),
+                         (True, "LOCAL_SNAPSHOT", "WITHIN_READ_WINDOW"))
+        now[0] = 20.0
+        historical = pager.resume(one["nextCursor"])
+        self.assertEqual((historical["complete"], historical["dataMode"], historical["freshness"]),
+                         (True, "LOCAL_SNAPSHOT", "HISTORICAL_SNAPSHOT"))
         self.assertTrue(pager.resume(two["nextCursor"])["complete"])
         now[0] = 120.0
         with self.assertRaisesRegex(ValueError, "SX_CONTEXT_CURSOR_UNAVAILABLE"):
             pager.resume(one["nextCursor"])
         self.assertEqual(len(calls), 2)
+
+
+    def test_invalid_tail_prevents_a_false_first_page(self):
+        from simmer_master.multiprovider.sx_discovery import TorontoContextPager
+        for tail, reason in (({"eventId": "L100", "leagueId": 99}, "INVALID_PAGE"),
+                             ({"eventId": "L0", "leagueId": 8}, "PAGINATION_DRIFT")):
+            rows = [{"eventId": f"L{i}", "leagueId": 8} for i in range(100)] + [tail]
+            def get(*args):
+                return 200, json.dumps({"status": "success", "data": rows}).encode()
+            pager = TorontoContextPager(SXV3Read(TORONTO, public_transport=get))
+            page = pager.open("events", {"leagueId": 8}, 100)
+            self.assertEqual((page["rows"], page["reason"], page["complete"], page["nextCursor"]),
+                             ([], reason, False, None))

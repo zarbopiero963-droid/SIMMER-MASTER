@@ -135,6 +135,7 @@ def read_toronto_context(reader, *, kind, filters, max_rows=100, max_age_seconds
     return result
 
 
+_CONTEXT_FRESH_SECONDS = 20
 CONTEXT_CURSOR = r"^[A-Za-z0-9_-]{24}\.[1-9][0-9]{0,7}$"
 
 
@@ -159,7 +160,7 @@ class TorontoContextPager:
             self._snapshots.clear()
             raise ValueError("SX_CONTEXT_CURSOR_UNAVAILABLE")
         self._latest = value
-        for key, (_, _, _, start) in tuple(self._snapshots.items()):
+        for key, (_, _, _, start, _) in tuple(self._snapshots.items()):
             if value - start >= self._ttl_seconds:
                 del self._snapshots[key]
         return value
@@ -169,6 +170,9 @@ class TorontoContextPager:
         more = end < len(rows)
         return {"kind": kind, "rows": [dict(row) for row in rows[offset:end]], "complete": not more,
                 "reason": "ROW_BUDGET" if more else None, "age_seconds": now - start,
+                "dataMode": "LOCAL_SNAPSHOT" if offset else "PROVIDER_RESPONSE",
+                "freshness": "HISTORICAL_SNAPSHOT" if now - start >= _CONTEXT_FRESH_SECONDS
+                             else "WITHIN_READ_WINDOW",
                 "totalRows": len(rows), "nextCursor": f"{key}.{end}" if more else None}
 
     def open(self, kind, filters, max_rows):
@@ -176,16 +180,18 @@ class TorontoContextPager:
         start = self._time()
         if len(self._snapshots) >= self._max_snapshots:
             return {"kind": kind, "rows": [], "complete": False, "reason": "SNAPSHOT_CAPACITY",
-                    "age_seconds": 0.0, "totalRows": None, "nextCursor": None}
-        result = _read_context_snapshot(self._reader, kind, filters, 20, self._time)
+                    "age_seconds": 0.0, "totalRows": None, "nextCursor": None,
+                    "dataMode": "NO_DATA", "freshness": "UNAVAILABLE"}
+        result = _read_context_snapshot(self._reader, kind, filters, _CONTEXT_FRESH_SECONDS, self._time)
         now = self._time()
         if not result.complete:
             return {"kind": kind, "rows": [], "complete": False, "reason": result.reason,
-                    "age_seconds": result.age_seconds, "totalRows": None, "nextCursor": None}
+                    "age_seconds": result.age_seconds, "totalRows": None, "nextCursor": None,
+                    "dataMode": "NO_DATA", "freshness": "UNAVAILABLE"}
         key = None
         if len(result.rows) > max_rows:
             key = token_urlsafe(18)
-            self._snapshots[key] = (kind, result.rows, max_rows, start)
+            self._snapshots[key] = (kind, result.rows, max_rows, start, max_rows)
         return self._response(key, kind, result.rows, max_rows, start, now, 0)
 
     def resume(self, cursor):
@@ -197,7 +203,10 @@ class TorontoContextPager:
         state = self._snapshots.get(key)
         if state is None:
             raise ValueError("SX_CONTEXT_CURSOR_UNAVAILABLE")
-        kind, rows, per_page, start = state
-        if offset >= len(rows) or offset % per_page:
+        kind, rows, per_page, start, issued = state
+        if offset >= len(rows) or offset > issued or offset % per_page:
             raise ValueError("SX_CONTEXT_CURSOR_UNAVAILABLE")
+        following = offset + per_page
+        if issued < following < len(rows):
+            self._snapshots[key] = (kind, rows, per_page, start, following)
         return self._response(key, kind, rows, per_page, start, now, offset)

@@ -243,7 +243,8 @@ def build_isolated_registry(*, profile, public_transport, account=None, scoped_t
                                   "maxRows": {"type": "integer", "minimum": 1, "maximum": 1000},
                                   "cursor": cursor_schema}, [])
         context_schema["oneOf"] = variants
-        add(_contract(CONTEXT, "Read one public Toronto listing; use nextCursor to continue the same snapshot.",
+        add(_contract(CONTEXT, "Read one public Toronto listing; use nextCursor to continue the same snapshot. "
+                      "Complete means all captured rows were paged, not that they are still active.",
                       context_schema,
                       _object({"source": {"const": read_source},
                                "reference_environment": {"const": profile.environment.value},
@@ -252,6 +253,8 @@ def build_isolated_registry(*, profile, public_transport, account=None, scoped_t
                                "complete": {"type": "boolean"}, "reason": {"type": ["string", "null"]},
                                "age_seconds": {"type": "number", "minimum": 0},
                                "totalRows": {"type": ["integer", "null"], "minimum": 0},
+                               "dataMode": {"enum": ["PROVIDER_RESPONSE", "LOCAL_SNAPSHOT", "NO_DATA"]},
+                               "freshness": {"enum": ["WITHIN_READ_WINDOW", "HISTORICAL_SNAPSHOT", "UNAVAILABLE"]},
                                "nextCursor": {"type": ["string", "null"], "pattern": CONTEXT_CURSOR}})),
             context, SCHEMA_SCOPES["PUBLIC"])
 
