@@ -88,6 +88,42 @@ class ScopedSdkReads(unittest.TestCase):
                     self.assertNotIn("fixture-never-render", str(observed))
         self.socket.assert_not_called()
 
+    def test_fast_venue_is_retained_and_flags_use_raw_fixture_tri_state(self):
+        self.payload["/api/sdk/fast-markets"] = {"markets": [
+            {"id": "m0", "has_fresh_venue_price": False, "sim_tradeable": None},
+            {"id": "m1", "current_probability": 0, "private_field": "never-render"},
+        ]}
+        sdk, rest = self.adapter(), self.adapter(False)
+        params = dict(asset="BTC", window="5m", venue="polymarket",
+                      limit=2, sort="volume", market_status="upcoming")
+        upstream = sdk._sdk_reads._upstream
+        with patch.object(upstream, "get_fast_markets", wraps=upstream.get_fast_markets) as invoked, \
+                patch.object(upstream, "_parse_market", side_effect=AssertionError("SDK hydration")):
+            observed = CatalogReads(sdk).fast(**params)
+        self.assertEqual(invoked.call_count, 1)
+        self.assertNotIn("venue", invoked.call_args.kwargs)
+        expected = [("/api/sdk/agents/me", {}), ("/api/sdk/fast-markets", {**params, "limit": "2"})]
+        self.assertEqual(self.calls, expected)
+        self.calls.clear()
+        self.assertEqual(observed, CatalogReads(rest).fast(**params))
+        self.assertEqual(self.calls, expected)
+        self.assertNotIn("never-render", str(observed))
+        record = {f["field_id"]: (f["kind"], f["value"]) for f in observed["records"][0]["fields"]}
+        self.assertEqual(record["has_fresh_venue_price"], ("boolean", False))
+        self.assertEqual(record["sim_tradeable"], ("null", None))
+        self.assertNotIn("current_probability", record)
+        self.socket.assert_not_called()
+
+    def test_bad_fast_sdk_wire_omissions_do_not_trigger_fallback(self):
+        sdk = self.adapter()
+        with patch.object(sdk._sdk_reads._upstream, "get_fast_markets",
+                lambda obj, **params: obj._request("GET", "/api/sdk/fast-markets", params={"limit": 1})):
+            with self.assertRaises(ProviderError) as err:
+                CatalogReads(sdk).fast(venue="polymarket")
+        self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
+        self.assertEqual(self.calls, [("/api/sdk/agents/me", {})])
+        self.socket.assert_not_called()
+
     def test_mismatch_refused_without_rest_retry_or_unscoped_dispatch(self):
         sdk = self.adapter()
         with patch.object(sdk._sdk_reads._upstream, "get_portfolio",
@@ -257,12 +293,15 @@ with patch.object(socket.socket, "connect", side_effect=AssertionError("network 
 
     def test_explicit_sim_catalog_delegates_with_exact_rest_offset(self):
         sdk, rest = self.adapter(), self.adapter(False)
+        # One row at offset 2 is the final row of the provider's 3-row window.
+        self.payload["/api/sdk/markets"] = {**self.payload["/api/sdk/markets"], "total": 3}
         params = dict(venue="sim", status="active", limit=3, offset=2, q="fixture",
                       tradeable_only=False)
         with patch.object(sdk._sdk_reads._upstream, "get_markets",
                           wraps=sdk._sdk_reads._upstream.get_markets) as native:
             result = CatalogReads(sdk).markets(**params)
         native.assert_called_once()
+        self.assertEqual((result["page"]["offset"], result["page"]["total"]), (2, 3))
         expected = [("/api/sdk/agents/me", {}), ("/api/sdk/markets",
                     {"venue": "sim", "status": "active", "limit": "3", "offset": "2",
                      "q": "fixture", "tradeable_only": "false"})]

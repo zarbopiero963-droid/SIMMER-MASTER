@@ -106,6 +106,23 @@ def history_trade_id(row):
     return tid
 
 
+def _optional_trade_field(row, name, kind, value, unit=None):
+    if name not in row:
+        return []
+    if value is None:
+        return [{"field_id": name, "kind": "null", "value": None, "unit": None}]
+    return [{"field_id": name, "kind": kind, "value": value, "unit": unit}]
+
+
+def _provider_timestamp(value):
+    stamp = timestamp(value)
+    try:
+        # Validate offsets independently of selecting a time-window filter.
+        return stamp, _timestamp_utc_key(stamp)
+    except (ValueError, OverflowError):
+        reject("BLOCKED_PROVIDER_CONTRACT")
+
+
 def verify_sim_projection_scope(raw):
     if (("venue" in raw and raw["venue"] != "sim") or
             ("currency" in raw and raw["currency"] not in ("SIM", "$SIM"))):
@@ -139,7 +156,10 @@ class PortfolioReads:
 
     def _read(self, path, query):
         pin = self.client._verify_sim_identity()
-        return pin, _json_object(self.client._get(path, {"venue":"sim", **query}))
+        raw = _json_object(self.client._get(path, {"venue":"sim", **query}))
+        if "agent_id" in raw and raw["agent_id"] != pin:
+            reject("SCOPE_DENIED")
+        return pin, raw
 
     @staticmethod
     def _venue(venue):
@@ -170,7 +190,7 @@ class PortfolioReads:
                 "sim":{"balance":decimal(bucket.get("balance"),unsigned=True),
                        "pnl":decimal(bucket.get("pnl")),
                        "total_exposure":decimal(bucket.get("total_exposure"),unsigned=True),
-                       "positions_count":count,"pnl_as_of":timestamp(asof) if asof is not None else None},
+                       "positions_count":count,"pnl_as_of":_provider_timestamp(asof)[0] if asof is not None else None},
                 "warnings":["SIM bucket only; other venue totals and free text omitted."]}
 
     def _positions(self, *, require_owner=False):
@@ -179,6 +199,8 @@ class PortfolioReads:
 
     @staticmethod
     def _decode_positions(pin, raw, *, require_owner=False, include_zero=False, include_resolves_at=True):
+        verify_sim_projection_scope(raw)
+        verify_no_populated_other_venue(raw)
         entries = raw.get("positions")
         if type(entries) is not list or len(entries)>1000:
             reject("BLOCKED_PROVIDER_CONTRACT")
@@ -199,7 +221,7 @@ class PortfolioReads:
                     reject("BLOCKED_PROVIDER_CONTRACT")
                 used.add(key)
                 asof = row.get("resolves_at") if include_resolves_at else None
-                output.append((market,side,shares,timestamp(asof) if asof is not None else None))
+                output.append((market,side,shares,_provider_timestamp(asof)[0] if asof is not None else None))
         return output
 
     def positions(self, *, venue, page_size=50, cursor=None):
@@ -210,7 +232,6 @@ class PortfolioReads:
             # No documented provider cursor or snapshot contract.
             reject("BLOCKED_PROVIDER_CONTRACT")
         pin, raw = self.client._read_explicit_sim_projection("/api/sdk/positions", venue=venue)
-        verify_sim_projection_scope(raw)
         found = self._decode_positions(pin, raw)
         rows = [dict(market_id=m,side=s,shares=q,pnl_sim=None,
                      position_ref=safe_position_ref(self.client._sim_pin,m,s))
@@ -224,15 +245,18 @@ class PortfolioReads:
         # Derive from the explicitly SIM-filtered positions, not the unscoped
         # /positions/expiring endpoint.
         now = self.clock()
-        window = now+timedelta(hours=hours)
+        if not isinstance(now, datetime) or now.utcoffset() is None:
+            reject("BLOCKED_PROVIDER_CONTRACT")
+        now = now.astimezone(timezone.utc)
+        now_key = (now.replace(microsecond=0), now.microsecond * 1000)
+        end_key = (now_key[0] + timedelta(hours=hours), now_key[1])
         rows = []
         unknown = False
         for market,side,shares,deadline in self._positions():
             if deadline is None:
                 unknown = True
                 continue
-            end = datetime.fromisoformat(deadline.replace("Z","+00:00"))
-            if now <= end <= window:
+            if now_key <= _timestamp_utc_key(deadline) <= end_key:
                 rows.append(dict(record_id=market+":"+side, fields=fields(
                     market_id=("string",market,None), side=("string",side,None),
                     shares=("decimal",shares,"shares"), resolves_at=("timestamp",deadline,None))))
@@ -289,23 +313,19 @@ class PortfolioReads:
             side, action = row.get("side"), row.get("action")
             if tid in used or side not in ("yes","no") or action not in ("buy","sell"):
                 reject("BLOCKED_PROVIDER_CONTRACT")
-            created = timestamp(row["created_at"]) if row.get("created_at") else None
-            if window is not None:
-                if created is None:
-                    reject("BLOCKED_PROVIDER_CONTRACT")
-                try:
-                    instant = _timestamp_utc_key(created)
-                except (ValueError, OverflowError):
-                    reject("BLOCKED_PROVIDER_CONTRACT")
-                if not (window[0], 0) <= instant <= (window[1], 0):
-                    reject("BLOCKED_PROVIDER_CONTRACT")
+            created, instant = ((None, None) if row.get("created_at") is None
+                                else _provider_timestamp(row["created_at"]))
+            if window is not None and (instant is None or not (window[0], 0) <= instant <= (window[1], 0)):
+                reject("BLOCKED_PROVIDER_CONTRACT")
             used.add(tid)
-            rows.append(dict(record_id=tid,fields=fields(
-                market_id=("string",market,None),side=("string",side,None),
-                action=("string",action,None), shares=("decimal",decimal(row.get("shares"),unsigned=True),"shares"),
-                cost=("decimal",decimal(row.get("cost"),unsigned=True),"SIM"),
-                created_at=("timestamp",created,None),
-            )))
+            projected = fields(market_id=("string",market,None),side=("string",side,None),
+                               action=("string",action,None))
+            projected.extend(_optional_trade_field(
+                row, "shares", "decimal", decimal(row.get("shares"), unsigned=True), "shares"))
+            projected.extend(_optional_trade_field(
+                row, "cost", "decimal", decimal(row.get("cost"), unsigned=True), "SIM"))
+            projected.extend(_optional_trade_field(row, "created_at", "timestamp", created))
+            rows.append(dict(record_id=tid, fields=projected))
         end = offset+len(rows)
         more = end < total
         next_cursor = f"v1.{end}.{self._cursor_signature(end, page_size, since=since, until=until, market_id=market_id)}" if more and rows and end<100000 else None

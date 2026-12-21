@@ -138,12 +138,55 @@ class PortfolioTests(unittest.TestCase):
             ("/api/sdk/positions", {"venue": ["sim"], "status": ["active"]}),
         ])
 
+    def test_expiring_keeps_nanosecond_after_window_outside(self):
+        self.f.payloads["/api/sdk/positions"] = {"positions": [
+            dict(POSITION, market_id="exact", resolves_at="2026-01-01T04:00:00.000000000Z"),
+            dict(POSITION, market_id="after", resolves_at="2026-01-01T05:00:00.000000001+01:00"),
+        ]}
+        out = self.f.portfolio.expiring(hours=4)
+        self.assertEqual([row["record_id"] for row in out["records"]], ["exact:yes"])
+        self.assertFalse(out["page"]["truncated"])
+
     def test_expiring_invalid_window_makes_no_request(self):
         for hours in (False, True, 0, 169, 1.0, "4"):
             with self.subTest(hours=hours), self.assertRaises(ProviderError) as err:
                 self.f.portfolio.expiring(hours=hours)
             self.assertEqual(err.exception.code, "VALIDATION_ERROR")
         self.assertEqual(self.f.calls, [])
+
+    def test_history_optional_amounts_distinguish_missing_null_and_zero(self):
+        absent = {k: v for k, v in TRADE.items() if k not in ("shares", "cost", "created_at")}
+        explicit_null = dict(absent, id="null", shares=None, cost=None, created_at=None)
+        zero_amount = dict(absent, id="zero", shares=0, cost=0, created_at="2026-01-01T00:00:00Z")
+        self.f.payloads["/api/sdk/trades"] = {"trades":[absent, explicit_null, zero_amount], "total_count":3}
+        response = self.f.portfolio.trades(venue="sim")
+        fields = [{x["field_id"]: (x["kind"], x["value"], x["unit"]) for x in row["fields"]}
+                  for row in response["records"]]
+        for key in ("shares", "cost", "created_at"):
+            self.assertNotIn(key, fields[0])
+            self.assertEqual(fields[1][key], ("null", None, None))
+        self.assertEqual(fields[2]["shares"], ("decimal", "0", "shares"))
+        self.assertEqual(fields[2]["cost"], ("decimal", "0", "SIM"))
+        self.assertEqual(fields[2]["created_at"], ("timestamp", "2026-01-01T00:00:00Z", None))
+
+    def test_wrong_ownership_and_malformed_optional_timestamp_are_not_missing(self):
+        cases = [
+            ("/api/sdk/portfolio", {"agent_id":"other", "sim":{"balance":0}},
+             lambda: self.f.portfolio.portfolio(venue="sim"), "SCOPE_DENIED"),
+            ("/api/sdk/positions", {"agent_id":"other", "positions":[POSITION]},
+             lambda: self.f.portfolio.positions(venue="sim"), "SCOPE_DENIED"),
+            ("/api/sdk/positions", {"venue":"kalshi", "positions":[POSITION]},
+             lambda: self.f.portfolio.expiring(), "BLOCKED_PROVIDER_CONTRACT"),
+        ]
+        for malformed in ("", False, 0, "2026-01-01T00:00:00+01:60"):
+            cases.append(("/api/sdk/trades", {"trades":[dict(TRADE, created_at=malformed)], "total_count":1},
+                          lambda: self.f.portfolio.trades(venue="sim"), "BLOCKED_PROVIDER_CONTRACT"))
+        for path, data, read, code in cases:
+            self.f.payloads[path] = data
+            with self.subTest(path=path, data=data):
+                with self.assertRaises(ProviderError) as err:
+                    read()
+                self.assertEqual(err.exception.code, code)
 
     def test_trade_history_accepts_boolean_true_only_for_pinned_sim_get(self):
         f = Fixture()
@@ -642,6 +685,7 @@ from pr07_portfolio_runtime_test import TRADE
 f.payloads["/api/sdk/trades"]=lambda query: (
     {"trades": [], "total_count": 2} if query.get("limit") == ["2"] else
     {"trades": [], "total_count": 0} if query.get("limit") == ["3"] else
+    {"trades": [dict(TRADE, cost=None, shares=0)], "total_count": 1} if query.get("limit") == ["4"] else
     {"trades":[dict(TRADE,market_id="4571389a-1234-4067-8abc-123456789abc")],"total_count":1})
 anyio.run(serve,build_server(f.reads,portfolio=f.portfolio))
 """
@@ -675,6 +719,12 @@ anyio.run(serve,build_server(f.reads,portfolio=f.portfolio))
                             self.assertEqual(out["data"]["records"], [])
                             self.assertIs(out["data"]["page"]["truncated"], truncated)
                             self.assertIsNone(out["data"]["page"]["next_cursor"])
+                        response=await client.call_tool("sm_get_trades", {"venue":"sim", "page_size":4})
+                        self.assertFalse(response.isError, response.structuredContent)
+                        fields={f["field_id"]:(f["kind"],f["value"])
+                                for f in response.structuredContent["data"]["records"][0]["fields"]}
+                        self.assertEqual(fields["cost"], ("null", None))
+                        self.assertEqual(fields["shares"], ("decimal", "0"))
                         for name,args,code in [
                               ("sm_get_agents_agent_id_sim_positions",{"agent_id":"other"},"SCOPE_DENIED"),
                               ("sm_get_user_sim_positions",{},"BLOCKED_AUTHORIZATION"),

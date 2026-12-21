@@ -73,6 +73,38 @@ class CatalogRuntimeTests(unittest.TestCase):
         self.assertNotIn("recommended_side", str(self.c.opportunities()))
         self.assertTrue(all(call[2] for call in self.r.calls))
 
+    def test_fast_flags_distinguish_missing_null_false_and_true(self):
+        self.r.payloads["/api/sdk/fast-markets"] = {"markets": [
+            dict(MARKET, id="absent"),
+            dict(MARKET, id="null", has_fresh_venue_price=None, sim_tradeable=None),
+            dict(MARKET, id="flags", has_fresh_venue_price=False, sim_tradeable=True),
+        ]}
+        payload = self.c.fast(asset="BTC", window="5m", venue="polymarket",
+                              market_status="upcoming", sort="recent", limit=3)
+        rows = [{field["field_id"]: (field["kind"], field["value"]) for field in r["fields"]}
+                for r in payload["records"]]
+        for field in ("has_fresh_venue_price", "sim_tradeable"):
+            self.assertNotIn(field, rows[0])
+            self.assertEqual(rows[1][field], ("null", None))
+        self.assertEqual(rows[2]["has_fresh_venue_price"], ("boolean", False))
+        self.assertEqual(rows[2]["sim_tradeable"], ("boolean", True))
+        self.assertEqual(self.r.calls[-1][:2], ("/api/sdk/fast-markets", {
+            "asset": ["BTC"], "window": ["5m"], "venue": ["polymarket"],
+            "market_status": ["upcoming"], "sort": ["recent"], "limit": ["3"],
+        }))
+
+    def test_typed_market_flags_and_pagination_fail_closed(self):
+        self.r.payloads["/api/sdk/fast-markets"] = {"markets": [dict(MARKET, sim_tradeable="false")]}
+        self.r.payloads["/api/sdk/markets/opportunities"] = {
+            "opportunities": [dict(MARKET, has_fresh_venue_price=0)],
+        }
+        self.r.payloads["/api/sdk/markets"] = {"markets": [MARKET], "total": 3}
+        for read in (self.c.fast, self.c.opportunities, lambda: self.c.markets(offset=3, limit=1)):
+            with self.subTest(read=read):
+                with self.assertRaises(ProviderError) as err:
+                    read()
+                self.assertEqual(err.exception.code, "SCHEMA_MISMATCH")
+
     def test_public_leaderboards_dont_forward_key_or_identity(self):
         boards = self.c.leaderboards()
         self.assertEqual(len(boards["records"]), 4)
@@ -138,6 +170,8 @@ class CatalogRuntimeTests(unittest.TestCase):
         code = ("import anyio\nfrom pr04_catalog_runtime_test import FixtureReads\n"
                 "from simmer_master.mcp_stdio import build_server,serve\n"
                 "fixture=FixtureReads()\n"
+                "fixture.payloads['/api/sdk/fast-markets']['markets'] = "
+                "[{'id':'m1', 'current_probability':0, 'has_fresh_venue_price':False, 'sim_tradeable':None}]\n"
                 "anyio.run(serve,build_server(fixture.client,catalog=fixture.catalog))")
         root = Path(__file__).resolve().parents[1]
         spec = StdioServerParameters(command=sys.executable,args=["-c",code],
@@ -166,6 +200,13 @@ class CatalogRuntimeTests(unittest.TestCase):
                             self.assertFalse(result.isError, (name,result.structuredContent))
                             self.assertEqual(result.structuredContent["provenance"], "fixture")
                             self.assertEqual(result.structuredContent["status"], "partial")
+                            if name == "sm_get_fast_markets":
+                                fields = {f["field_id"]: (f["kind"], f["value"])
+                                          for f in result.structuredContent["data"]["records"][0]["fields"]}
+                                self.assertEqual(fields["current_probability"], ("integer", 0))
+                                self.assertEqual(fields["has_fresh_venue_price"], ("boolean", False))
+                                self.assertEqual(fields["sim_tradeable"], ("null", None))
+                                self.assertNotIn("is_orderbook_open", fields)
                         for name,expected in [("sm_get_context_market_id", "BLOCKED_PROVIDER_CONTRACT"),
                             ("sm_post_markets_import", "POLICY_DENIED")]:
                             result = await client.call_tool(name, {"market_id": "m1"})
