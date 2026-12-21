@@ -200,9 +200,15 @@ class SimReconciler:
             return SimReconciliation(operation, "INVIATO" if now_kind == "ACKNOWLEDGED" else "ESITO_INCERTO",
                                      now["checkpoint"][1], now_kind, "REFERENCE_CONFLICT", self.lane)
         except JournalDenied:
-            # Another reconciliation committed first: report what is recorded.
             now = self.journal.sim_reconciliation_inputs(operation, intent_sha)
-            return self._recorded(operation, now["checkpoint"][1], now["reference"][0], now["evidence"])
+            now_status, now_kind = now["checkpoint"][1], now["reference"][0]
+            if now_status == "AMBIGUOUS":
+                # A denied local commit (e.g. inspection-only journal) does
+                # not mean the already dispatched attempt was refused.
+                state = "INVIATO" if now_kind == "ACKNOWLEDGED" else "ESITO_INCERTO"
+                reason = "REFERENCE_CONFLICT" if now_kind == "CONFLICTED" else "JOURNAL_DENIED"
+                return SimReconciliation(operation, state, now_status, now_kind, reason, self.lane)
+            return self._recorded(operation, now_status, now_kind, now["evidence"])
         return SimReconciliation(operation, "CONFERMATO", "CONFIRMED", kind, "CONFIRMED", self.lane,
                                  fill.digest, fill, observation, record)
 
