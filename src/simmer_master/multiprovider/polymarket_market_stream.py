@@ -128,7 +128,7 @@ class MarketFeed:
             raise FeedError("CATALOG_IDENTITY_UNAVAILABLE")
         self.include_resolution = include_resolution
         self.generation = None
-        self.books, self.trades, self.sequence = {}, {}, {}
+        self.books, self.rest_books, self.trades, self.sequence = {}, {}, {}, {}
         self.book_floor, self.dedup = {}, {}
         self.lifecycle = None
         self.rest_terminal_seen = False
@@ -152,6 +152,7 @@ class MarketFeed:
     def end(self, reason="DISCONNECTED"):
         self.generation = None
         self.books.clear()
+        self.rest_books.clear()
         self.trades.clear()
         self.sequence.clear()
         self.dedup.clear()
@@ -176,11 +177,10 @@ class MarketFeed:
             return False
         old = self.books.get(asset)
         if floor is not None and floor.stamp == book.stamp and not same_time_advance:
-            consistent = (floor.digest == book.digest or
-                          (floor.source != book.source and None in (floor.digest, book.digest)))
+            consistent = floor.digest == book.digest
             if floor.bids != book.bids or floor.asks != book.asks or not consistent:
                 raise FeedError("BOOK_SAME_TIME_CONFLICT")
-            if old is not None and not (old.source == "REST" and book.source == "WS"):
+            if old is not None:
                 return False
         self.books[asset] = book
         self.book_floor[asset] = book
@@ -200,7 +200,8 @@ class MarketFeed:
 
     def _delta(self, row, stamp):
         # Official changes are aggregate replacement sizes, not arithmetic
-        # increments. Never apply a delta to a seed absent from this generation.
+        # increments. A separate REST observation cannot establish this
+        # publisher's baseline or sequence. Discard valid interim deltas.
         asset = self._asset_for(row["asset_id"])
         price = _decimal(row["price"], encoded=True, probability=True)
         size = _decimal(row["size"], encoded=True)
@@ -209,7 +210,7 @@ class MarketFeed:
         digest = _digest(row)
         old = self.books.get(asset)
         if old is None:
-            raise FeedError("DELTA_WITHOUT_BASELINE")
+            return
         fingerprint = (stamp, price, size, side, digest)
         de_stamp, seen = self.dedup.get(asset, (0, set()))
         if position is None and de_stamp == stamp and fingerprint in seen:
@@ -235,7 +236,7 @@ class MarketFeed:
         # In a single stream multiple changes can legitimately share one
         # millisecond, unlike two independent whole snapshots at that stamp.
         self.books[asset] = Book(stamp, digest, tuple(sorted(bids.items(), reverse=True)),
-                                 tuple(sorted(asks.items())), "WS" if old.source == "WS" else "REST_PLUS_WS",
+                                 tuple(sorted(asks.items())), "WS",
                                  self._time())
         self.book_floor[asset] = self.books[asset]
         if position is not None:
@@ -343,7 +344,9 @@ class MarketFeed:
             except (ValueError, KeyError, TypeError):
                 continue  # no timestamp/identity: REST cannot make a current book
             if generation is self.generation:
-                self._admit(asset, book)
+                floor = self.book_floor.get(asset)
+                if (floor is None or book.stamp >= floor.stamp) and self._fresh(book.stamp):
+                    self.rest_books[asset] = book
         try:
             r = await asyncio.to_thread(_checked, self.rest, "resolution", condition=self.condition)
         except ReadError as exc:
@@ -357,6 +360,12 @@ class MarketFeed:
     def snapshot_view(self, asset):
         self._asset_for(asset)
         book = self.books.get(asset)
+        # Keep independent sources: a WS book wins while fresh; otherwise
+        # REST data can be observed but never mutate WS sequence or levels.
+        if self.generation is not None and (book is None or not self._fresh(book.stamp)):
+            rest_book = self.rest_books.get(asset)
+            if rest_book is not None:
+                book = rest_book
         trade = self.trades.get(asset)
         if self.generation is None:
             state, book, trade = self.last_reason, None, None
@@ -386,7 +395,8 @@ class MarketFeed:
             self.rest_terminal_seen = True
         if (generation is not self.generation or revision != self.revision
                 or self.books.get(asset) != ws or not self._fresh(ws.stamp)
-                or self.lifecycle is not None or resolution.get("condition_id") != self.condition
+                or self.lifecycle is not None or self.rest_terminal_seen
+                or resolution.get("condition_id") != self.condition
                 or resolution.get("state") != "UNRESOLVED"
                 or rows.get("closed") is not False or rows.get("active") is not True
                 or rows.get("acceptingOrders") is not True or rows.get("enableOrderBook") is not True

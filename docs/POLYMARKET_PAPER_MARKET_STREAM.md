@@ -32,8 +32,10 @@ canale User e PolyBolt non sono attivati né qualificati da questa unità.
   valida solo per asset/epoch.
 - Ricostruzione: al reconnect, GET REST U38 per le snapshot dei due asset e
   lo stato condizione Data API. Snapshot più vecchie del fence corrente non
-  tornano visibili. Book da REST e delta sequenziati rimangono distinguibili
-  da un'origine WS; PONG, riconnessione o dato stantio non valgono come
+  tornano visibili. La snapshot REST resta separata: non può inizializzare
+  i delta WS, modificare la sequenza o sostituire un book WS fresco. Per
+  ogni asset si scartano aggiornamenti prima di un nuovo book pieno WS
+  dopo la connessione; PONG, riconnessione o dato stantio non valgono come
   conferma di freschezza. Valori mancanti, estranei, obsoleti o invalidi non
   diventano prezzi validi. Un restart di processo non conserva o riproduce
   i messaggi non visti.
@@ -65,14 +67,15 @@ Il bridge verso il ledger privato è un metodo per il chiamante fidato, non
 un comando MCP. Riutilizza la `Snapshot` di C111-OWNSIM: book WS corrente,
 livelli, timestamp e hash coincidono con REST, Gamma indica mercato aperto
 e Data API segnala esplicitamente lo stato non terminale. Nessuna notifica
-WS terminale, cambio di generazione o valore discordante può ammettere
+WS terminale, stato REST terminale osservato nel frattempo, cambio di generazione o valore discordante può ammettere
 una snapshot. Il campo hash deprecato può essere vuoto: non si ricostruisce
 e allora la vista resta consultabile, ma non è eleggibile per l'ammissione
 PAPER esistente. Nessuna esecuzione viene avviata dal bridge.
 
 ## Evidenze
 
-Solo fixture offline e prova locale di policy di trasporto; il test PAPER
+Solo fixture offline e prova locale di policy di trasporto; la suite CI
+installa anche l'extra fissato per non saltare la prova di trasporto. Il test PAPER
 usa il ledger esistente in directory temporanea e non un provider. Non
 qualificati qui: traffico WS autentico, Sports, client esterni, H24,
 completezza trade/replay, attivazione di strategie e regolamento. Qualsiasi

@@ -1,4 +1,5 @@
 """Public-only Polymarket WS/PAPER tests; never call a provider."""
+import asyncio
 from contextlib import asynccontextmanager
 from decimal import Decimal
 import json
@@ -145,6 +146,22 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.feed.snapshot_view("56")[1].source, "WS")
         self.assertEqual(self.feed.rest_resolution, "UNRESOLVED")
 
+    async def test_rest_seed_never_bootstraps_ws_deltas_or_sequence(self):
+        await self.feed.reseed(self.gen)
+        self.send(delta(99))
+        observed = self.feed.snapshot_view("56")[1]
+        self.assertEqual(observed.source, "REST")
+        self.assertEqual(observed.bids[0][1], Decimal("12.12345"))
+        self.assertNotIn("56", self.feed.sequence)
+        self.send(whole(epoch="epoch1", seq=40))
+        self.send(delta(41, size="2", stamp=STAMP+1))
+        self.assertEqual(self.feed.snapshot_view("56")[1].bids[0][1], Decimal(2))
+        self.books["56"]["timestamp"] = str(STAMP+3)
+        await self.feed.reseed(self.gen)
+        self.assertEqual(self.feed.snapshot_view("56")[1].bids[0][1], Decimal(2))
+        self.send(delta(42, size="3", stamp=STAMP+2))
+        self.assertEqual(self.feed.snapshot_view("56")[1].bids[0][1], Decimal(3))
+
     async def test_paper_bridge_reuses_ledger_and_denies_divergence(self):
         asks = [{"price": "0.45", "size": "12"}]
         self.books["56"]["asks"] = asks
@@ -183,6 +200,34 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         self.send(whole())
         with self.assertRaises(FeedError):
             await self.feed.paper_snapshot("56")
+
+    async def test_pending_nonterminal_rest_does_not_override_new_terminal_latch(self):
+        self.send(whole())
+        captured, release = asyncio.Event(), asyncio.Event()
+        real_to_thread = asyncio.to_thread
+        async def hold(function, *args, **kwargs):
+            result = await real_to_thread(function, *args, **kwargs)
+            if len(args) >= 2 and args[1] == "resolution" and not captured.is_set():
+                self.assertEqual(result["state"], "UNRESOLVED")
+                captured.set()
+                await release.wait()
+            return result
+        with patch("simmer_master.multiprovider.polymarket_market_stream.asyncio.to_thread", hold):
+            pending = asyncio.create_task(self.feed.paper_snapshot("56"))
+            try:
+                await asyncio.wait_for(captured.wait(), 2)
+                self.rows[ROUTES["resolution"]] = {"data": [resolution()]}
+                await self.feed.reseed(self.gen)
+                self.assertTrue(self.feed.rest_terminal_seen)
+                self.assertIsNotNone(self.feed.generation)
+                release.set()
+                with self.assertRaisesRegex(FeedError, "PAPER_RECONCILIATION_REQUIRED"):
+                    await asyncio.wait_for(pending, 2)
+            finally:
+                release.set()
+                if not pending.done():
+                    pending.cancel()
+                    await asyncio.gather(pending, return_exceptions=True)
 
     async def test_trade_comparison_requires_exact_asset_time_side_quantity_price(self):
         self.send({"event_type": "last_trade_price", "market": CONDITION, "asset_id": "56",
