@@ -65,6 +65,8 @@ class CollectorStdioTest(unittest.IsolatedAsyncioTestCase):
                 generation = c.subscribe(key)
                 c.ingest(Frame(key, 1, True, now, (("bid", "old"),)),
                          generation=generation, received_at=now)
+                c.ingest(Frame(key, 3, False, now, (("bid", "gap"),)),
+                         generation=generation, received_at=now)
             with open_collector(path, max_age=max_age) as reopened:
                 generation = reopened.subscribe(key)
                 server = market_data_server(reopened, [key], clock=lambda: now)
@@ -72,10 +74,17 @@ class CollectorStdioTest(unittest.IsolatedAsyncioTestCase):
                     self.assertEqual([x.name for x in (await client.list_tools()).tools], [TOOL])
                     cold = json.loads((await client.call_tool(TOOL, args)).content[0].text)
                     self.assertEqual(cold["status"], "awaiting_recovery_snapshot")
+                    self.assertEqual(cold["continuity"], "gap_observed")
                     self.assertIsNone(cold["values"])
                     self.assertIsNone(cold["field_source_at"])
-                    reopened.ingest(Frame(key, 2, True, now, (("bid", "new"),)),
+                    reopened.ingest(Frame(key, 4, True, now, (("bid", "new"),)),
                                     generation=generation, received_at=now)
                     recovered = json.loads((await client.call_tool(TOOL, args)).content[0].text)
                     self.assertEqual(recovered["status"], "fresh")
                     self.assertEqual(recovered["values"], {"bid": "new"})
+                    self.assertEqual(recovered["continuity"], "gap_observed")
+                    reopened._db.execute("CREATE TRIGGER broken_mcp BEFORE UPDATE ON fences "
+                                         "BEGIN SELECT RAISE(ABORT, 'fixture failure'); END")
+                    failed = await client.call_tool(TOOL, args)
+                    self.assertTrue(failed.isError)
+                    self.assertNotIn('"bid": "new"', failed.content[0].text)

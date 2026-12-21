@@ -41,3 +41,15 @@ Prove offline/fixture: checkpoint, processo concorrente, SIGKILL e
 ripristino, duplicate concorrenti, gap, clock, corruzione, errore di commit
 e isolamento. Reconnect di rete, disponibilità e confronto con fonte
 autentica, recapito alert e soak H24 appartengono ai gate di provider.
+
+Il writer appartiene al PID che apre il collector. Dopo `fork` il
+figlio chiude solo i propri duplicati del lease senza sbloccare quello
+del padre, non usa la connessione o il lock Python ereditato e deve
+aprire una nuova istanza dopo il rilascio del writer precedente.
+SQLite registra anche `continuity`: `no_gap_observed` è solo
+un'osservazione locale, `unknown` indica che la continuità non è provata,
+`gap_observed` rimane visibile anche dopo riavvio, ripristino del book e
+reset di epoca. Un dato può quindi essere `fresh` con storia incompleta:
+il collector non certifica un replay. Il campo MCP è diagnostico e non
+contiene dati di mercato scaduti. Recapito e deduplica degli alert fuori
+dal processo, e i relativi gate operativi, non sono provati.

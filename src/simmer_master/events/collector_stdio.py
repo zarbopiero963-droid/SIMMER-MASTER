@@ -46,7 +46,7 @@ def market_data_server(collector: Collector, streams: Iterable[Stream], *, clock
         view = collector.read(scope_index[scope], now=clock())
         return [TextContent(type="text", text=json.dumps({
             "schema": "collector.snapshot.v1", "scope": dict(zip(_SCOPE, scope)),
-            "status": view.status, "sequence": view.sequence,
+            "status": view.status, "continuity": view.continuity, "sequence": view.sequence,
             "source_at": view.source_at.isoformat() if view.source_at else None,
             "received_at": view.received_at.isoformat() if view.received_at else None,
             "oldest_source_at": view.oldest_source_at.isoformat() if view.oldest_source_at else None,
