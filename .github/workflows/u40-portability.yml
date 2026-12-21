@@ -60,6 +60,7 @@ jobs:
     outputs:
       boot: ${{ steps.test.outputs.boot }}
       application: ${{ steps.test.outputs.application }}
+      wheel: ${{ steps.test.outputs.wheel }}
       handoff: ${{ steps.test.outputs.handoff }}
       fence: ${{ steps.test.outputs.fence }}
     steps:
@@ -84,6 +85,7 @@ jobs:
           A_BOOT: ${{ needs.source.outputs.boot }}
           WHEEL_SHA: ${{ needs.source.outputs.wheel }}
           PREVIOUS_APP: ${{ needs.source.outputs.application }}
+          PREVIOUS_WHEEL: ${{ needs.source.outputs.wheel }}
           PREVIOUS_SHA: ${{ needs.source.outputs.handoff }}
           FENCE_SHA: ${{ needs.source.outputs.fence }}
         run: bash ops/hard-final/portable_fixture_ci.sh B
@@ -120,6 +122,7 @@ jobs:
           WHEEL_SHA: ${{ needs.source.outputs.wheel }}
           BASELINE_APP: ${{ needs.source.outputs.application }}
           PREVIOUS_APP: ${{ needs.destination.outputs.application }}
+          PREVIOUS_WHEEL: ${{ needs.destination.outputs.wheel }}
           PREVIOUS_SHA: ${{ needs.destination.outputs.handoff }}
           FENCE_SHA: ${{ needs.destination.outputs.fence }}
           B_BOOT: ${{ needs.destination.outputs.boot }}

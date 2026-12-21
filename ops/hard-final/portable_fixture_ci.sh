@@ -28,9 +28,10 @@ if [[ "$phase" == A ]]; then
   python -m pip wheel "$source_tree" --wheel-dir "$root/bundle/wheels"
   WHEEL_SHA=$(python ops/portable/seal.py "$root/bundle")
 else
-  : "${WHEEL_SHA:?}" "${PREVIOUS_SHA:?}" "${FENCE_SHA:?}" "${A_BOOT:?}" "${PREVIOUS_APP:?}"
+  : "${WHEEL_SHA:?}" "${PREVIOUS_SHA:?}" "${FENCE_SHA:?}" "${A_BOOT:?}" "${PREVIOUS_APP:?}" "${PREVIOUS_WHEEL:?}"
   [[ "$WHEEL_SHA" =~ ^[0-9a-f]{64}$ && "$PREVIOUS_SHA" =~ ^[0-9a-f]{64}$ &&
-     "$FENCE_SHA" =~ ^[0-9a-f]{64}$ && "$PREVIOUS_APP" =~ ^[0-9a-f]{64}$ ]]
+     "$FENCE_SHA" =~ ^[0-9a-f]{64}$ && "$PREVIOUS_APP" =~ ^[0-9a-f]{64}$ &&
+     "$PREVIOUS_WHEEL" =~ ^[0-9a-f]{64}$ ]]
   test "$boot" != "$A_BOOT"
   previous_release=$baseline
   previous_boot=$A_BOOT
@@ -44,15 +45,27 @@ else
   test "$(jq -r '.release' "$root/inbound/handoff.json")" = "$previous_release"
   test "$(jq -r '.boot' "$root/inbound/handoff.json")" = "$previous_boot"
   test "$(jq -r '.application_sha' "$root/inbound/handoff.json")" = "$PREVIOUS_APP"
+  test "$(jq -r '.wheel_bundle_sha' "$root/inbound/handoff.json")" = "$PREVIOUS_WHEEL"
   python ops/portable/install.py "$root/bundle" "$WHEEL_SHA"
   if [[ "$phase" == B ]]; then
-    # Change only the application wheel; use the same verified dependencies.
+    # Change only the application wheel; require byte-identical verified dependencies.
+    test "$WHEEL_SHA" = "$PREVIOUS_WHEEL"
+    deps_filter='.wheels | with_entries(select(.key | startswith("simmer_master-") | not))'
+    jq -S "$deps_filter" "$root/bundle/manifest.json" > "$root/deps-before.json"
     mapfile -t old_app < <(find "$root/bundle/wheels" -maxdepth 1 -type f -name 'simmer_master-*.whl')
     test "${#old_app[@]}" = 1
     test "$(sha256sum "${old_app[0]}" | cut -d' ' -f1)" = "$PREVIOUS_APP"
+    if python ops/hard-final/verify_portable_wheel.py "$source_tree" "$release" "${old_app[0]}" > "$root/old-as-new.log" 2>&1; then
+      echo "Baseline application incorrectly matched candidate source" >&2; exit 1
+    fi
+    grep -Fq "Wheel Python inventory differs from tracked source" "$root/old-as-new.log"
+    echo "Old wheel rejected against exact candidate source"
     rm -- "${old_app[0]}" "$root/bundle/manifest.json"
     python -m pip wheel --no-deps "$source_tree" --wheel-dir "$root/bundle/wheels"
     WHEEL_SHA=$(python ops/portable/seal.py "$root/bundle")
+    jq -S "$deps_filter" "$root/bundle/manifest.json" > "$root/deps-after.json"
+    cmp "$root/deps-before.json" "$root/deps-after.json"
+    echo "Non-application wheel names and byte digests unchanged"
   fi
 fi
 mkdir -m 700 "$root/state" "$root/outbound"
