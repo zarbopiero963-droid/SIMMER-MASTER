@@ -1,8 +1,12 @@
+from base64 import b64decode
 from hashlib import sha256
 from time import time
 import unittest
+from unittest.mock import patch
+from urllib.parse import parse_qs, unquote_plus
 
 import anyio
+import httpx
 
 from simmer_master.mcp.oauth import HTTPSIntrospection, LocalGrant, OAuthGrant, bearer
 
@@ -37,6 +41,54 @@ class OAuthBoundaryTests(unittest.TestCase):
                                     ({"scope":"simmer:read-only"},403), ({"scope":["simmer:read"]},403)):
             with self.subTest(overrides=overrides):
                 anyio.run(verify, overrides, expected)
+
+    def test_introspection_client_secret_basic_form_encodes_each_component(self):
+        cases = (
+            ("test-id", "test-secret", "test-id:test-secret"),
+            ("https://resource.example.invalid/mcp", "secret:fixture",
+             "https%3A%2F%2Fresource.example.invalid%2Fmcp:secret%3Afixture"),
+            ("lab+id% /é", "secret &+:%雪",
+             "lab%2Bid%25+%2F%C3%A9:secret+%26%2B%3A%25%E9%9B%AA"),
+        )
+        url = ISSUER + "/introspect"
+        real_client = httpx.AsyncClient
+
+        async def verify(client_id, client_secret, expected):
+            seen = []
+
+            def issuer(request):
+                seen.append(request)
+                if len(seen) == 1:
+                    return httpx.Response(200, json={"active": True})
+                return httpx.Response(302, headers={"Location": "https://other.invalid/introspect"})
+
+            with patch("simmer_master.mcp.oauth.httpx.AsyncClient",
+                       side_effect=lambda **opts: real_client(
+                           **opts, transport=httpx.MockTransport(issuer))) as client:
+                introspect = HTTPSIntrospection(url, client_id, client_secret)
+                self.assertEqual(await introspect(FIXTURE), {"active": True})
+                self.assertIsNone(await introspect(FIXTURE))
+            self.assertFalse(client.call_args.kwargs["trust_env"])
+            self.assertFalse(client.call_args.kwargs["follow_redirects"])
+            self.assertEqual(len(seen), 2)
+            for request in seen:
+                self.assertEqual((request.method, str(request.url)), ("POST", url))
+                self.assertEqual(parse_qs(request.content.decode("ascii")), {
+                    "token": [FIXTURE.decode("ascii")], "token_type_hint": ["access_token"],
+                })
+                authorization = request.headers.get_list("Authorization")
+                self.assertEqual(len(authorization), 1)
+                kind, credentials = authorization[0].split(" ", 1)
+                self.assertEqual(kind, "Basic")
+                raw = b64decode(credentials, validate=True).decode("ascii")
+                self.assertEqual(raw, expected)
+                username, password = raw.split(":")
+                self.assertEqual((unquote_plus(username), unquote_plus(password)),
+                                 (client_id, client_secret))
+
+        for client_id, client_secret, expected in cases:
+            with self.subTest(client_id=client_id):
+                anyio.run(verify, client_id, client_secret, expected)
 
     def test_trust_config_and_unavailable_verifier(self):
         for url in ("http://issuer.invalid", "https://example.invalid/?access=1", "https://user@example.invalid",
