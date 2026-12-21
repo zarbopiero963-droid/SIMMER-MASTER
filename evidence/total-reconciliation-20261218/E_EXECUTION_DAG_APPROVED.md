@@ -1,8 +1,10 @@
-# DAG esecutivo approvato · TOR-first
+# DAG esecutivo approvato · Toronto prima, prodotto chiavi in mano
 
-Mandato [#88](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88#issuecomment-7915776688), stato [#97](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/97#issuecomment-7915777528), [audit #101](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/101#issuecomment-7915383667). Questo [DAG CSV](E_EXECUTION_DAG_APPROVED.csv) è il nuovo riferimento operativo. I file CANDIDATE e le vecchie matrici sono snapshot storici, non eliminati. La numerazione originaria e i nomi restano stabili; il nuovo campo ordine_residuo indica la precedenza, non ridenomina gli ID. Baseline `af0dbe5024e2ef1ade6724307e6d76281e16469b`: **58 PR pianificate (38 BASE, 20 ESTERNA), 33 integrate software, 25 residue, 8 condizionali**, una riga commerciale esclusa. Software integrato non equivale a operativo o certificato.
+[Mandato del proprietario, 21 dicembre 2026 17:13 CET](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88#issuecomment-7918600426) · [Matrice prodotto](MASTER_PRODUCT_READINESS_MATRIX.md) · [DAG CSV](E_EXECUTION_DAG_APPROVED.csv) · [MASTER CONTROL](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88) · [MASTER EXECUTION STATE](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/97).
 
-## Ordine e dipendenze operative
+**75 PR principali (51 BASE + 24 ESTERNA), 33 integrate software, 42 residue incl. D1, fino a 19 condizionali separate.** 94 è il massimo modellato, non un impegno né una percentuale di operatività. Una riga commerciale storica esclusa dal totale; #89/#149 non autorizzano sviluppo. Mantieni gli ID originali 01–67 e assegna 68–95 alle nuove unità. Il campo `ordine_residuo` è la priorità, non cambia l'ID. Fonte stabile del software già verificato: main `af0dbe5024e2ef1ade6724307e6d76281e16469b`; questa revisione è sul branch D1, non ancora su main.
+
+## Ordine preferenziale tra unità senza impedimenti
 
 1. `D1`
 2. `R1`
@@ -27,19 +29,33 @@ Mandato [#88](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88#iss
 21. `R104-EXACT-DUTCH`
 22. `Q3`
 23. `Q4`
-24. `HARD-FINAL`
-25. `MC88-MANUAL`
+24. `P1`
+25. `P2`
+26. `PRODUCT-SETUP`
+27. `PRODUCT-OPS`
+28. `LIVE-GUARD`
+29. `EX-SX`
+30. `RC-SX`
+31. `WIRE-SX`
+32. `EX-SM`
+33. `RC-SM`
+34. `WIRE-SM`
+35. `EX-KA`
+36. `RC-KA`
+37. `WIRE-KA`
+38. `EX-PO`
+39. `RC-PO`
+40. `WIRE-PO`
+41. `HARD-FINAL`
+42. `MC88-MANUAL`
 
-L'ordine è preferenziale tra unità senza dipendenze reciproche. Riprendere un nodo bloccato quando il prerequisito diventa disponibile, senza promuovere o sostituire le prove mancanti. Le primissime versioni del catalogo sono comuni e usano Toronto per il primo collaudo; non dipendono da Simmer/Kalshi/Polymarket operativi. Gli adattatori successivi si registrano nello stesso contratto con evidenze per profilo, senza inventare equivalenze.
+### Milestone, dipendenze e blocchi
 
-**Sequenza Toronto:** D1/R1/B1/T1/M1 → L1/A1 → U17 reale su configurazione esplicitamente autorizzata → U24 per capacità di base → Q1 Toronto strategie e Q5 verifica dei due client reali. Q1 include attivazione virtuale soltanto con mandato specifico, ricevuta/saldo/storico e almeno 24 ore nelle condizioni preregistrate con entrambe le sessioni disconnesse; Q5 verifica handoff e azioni dal client, non duplica il rispettivo run provider. L2 resta condizionale e non blocca le singole. A1 riutilizza [#145](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/145); non amplia #144. Il requisito U17 non è un via libera per pubblicare un servizio.
+- **Toronto prima:** D1/R1/B1/T1/M1 → L1/A1 → HRM-05 e SX-TORONTO-CERT → Q1/Q5. HRM-05 richiede configurazione privata protetta e approvazione separata prima di una pubblicazione, non PRODUCT-SETUP. Q1 resta un collaudo con mandato specifico, prove autentiche virtuali e soglie H24 con i client scollegati; Q5 verifica separatamente ChatGPT e Claude. L2 resta condizionale e non blocca le singole.
+- **Virtuali successive:** Simmer $SIM, Kalshi Demo, Polymarket PAPER, rispettando esatti DAG e prerequisiti; un provider bloccato non blocca il successivo se indipendente. Simmer→Polymarket segnalato sospeso storicamente: #111/C111-RESTORE si applica alla venue interessata, non direttamente a Polymarket o a Kalshi. Non presumere indisponibilità attuale da un esito storico; verifica ufficiale separata. #152 resta sospesa e preserva le evidenze. H24 non si improvvisa né si duplica.
+- **P1/P2:** P1 produce nuova bozza inattiva con confronto e conferma della versione esatta, mai trasferimento di grants, ordini, fondi o posizioni. P2 espone quattro profili produzione con i limiti ufficiali, soli GET/letture autorizzate e nessun fallback. Non sono gate di Toronto.
+- **Protezione comune e WIRE:** LIVE-GUARD è prerequisito comune; EX, RC e WIRE separano contratti, riconciliazione e collegamenti. Implementazione dei WIRE autorizzata **solo disabilitata**. Setup, route, strumenti MCP esecutivi e trasporti restano non raggiungibili per invii reali; la presenza di una credenziale non costituisce consenso. Prove offline con sentinella di rete, fixture sintetiche, riavvio e revoca: nessun ordine, firma reale, deposito o movimento. I WIRE non sono QUAL. Prerequisiti/limitazioni ufficiali per provider documentati nella matrice; nessuna integrazione non ufficiale per aggirarli.
+- **Condizionali:** rimangono le 8 storiche; aggiunte 4 QUAL + 4 WAL + 3 RFQ. QUAL = suite e qualifica entro le autorizzazioni (futuri test reali non autorizzati); WAL = percorsi separati owner-only, nessuna capacità finanziaria attiva o richiamabile dallo scheduler; RFQ = solo API/ruoli ammessi, distinto da L2 Toronto e senza duplicare componenti riutilizzabili. Un prerequisito non verificato resta tale, non PASS.
+- **Chiavi in mano:** PRODUCT-SETUP/OPS precedono la qualifica del prodotto completo; non sono blocchi di Toronto. U40/HARD-FINAL verifica la configurazione produzione disabilitata e i gate autentici consentiti. Può proseguire con le prove indipendenti se un WIRE è bloccato, senza attestare completezza. U41 documenta evidenze, limiti, traguardi virtuali, setup, ripristino e decisioni owner in italiano. Nessuna prova produttiva monetaria è requisito autorizzato per completare il perimetro virtuale.
 
-**Fase successiva:** Simmer (#102/#111, U27–33/Q2) → Kalshi (#104, U36/U37/Q3) → Polymarket PAPER (Q4). Mantieni separati ambiente sintetico, quote pubbliche autentiche, match PAPER e ricevute provider virtuale. Usa #103 per feed/gettito e disponibilità del provider, #113 per ambienti/funzioni indipendenti e ledger, #115 per confini Toronto, #98/#77 per discovery e trasporti, #2/#88 per roadmap e #97 per handoff. #89/#149 restano fuori sviluppo.
-
-**U40/#152 e U41:** U40 sospesa in bozza su `b304bd0`; il riallineamento alla #153, le CI e le prove conservate rimangono valide per il rispettivo SHA/perimetro. U40 è gate trasversale dopo Q1–Q5 e comprende la portabilità su host indipendente, il fill locale con book autentico, la prova H24 e la matrice Hard Real; risultati indipendenti riutilizzabili non sostituiscono la qualifica del candidato finale. Non avviare un soak duplicato o prima dei controlli di isolamento, soglie, finestra e arresto sicuro. U41 documenta soltanto ciò che è verificato e le lacune dichiarate; non ereditare PASS storici.
-
-## Governance e accettazione
-
-Una PR attiva alla volta, main unico riferimento, revisione indipendente sullo SHA finale e CI pre/post. Nessuna percentuale operativa ricavata dal conteggio delle PR. Applicare la [matrice dei 20 casi](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/101#issuecomment-7915383667) per separare implementato, integrato, test offline, autentico, end-to-end, H24, parziale, bloccato e non supportato. Documentare dipendenze esterne con motivo, non segnare PASS da fixture. Nessun segreto o risposta personale grezza nelle evidenze.
-
-LIVE OFF; mainnet trading OFF; €0; nessuna statistica/indicatore esterno, nessun servizio commerciale obbligatorio, FUTODDS intatto. Solo perimetri e ambienti autorizzati; pubblicazione, installazioni permanenti non autorizzate, nuovi permessi/credenziali, scritture specifiche, spese e modifiche AGENTS.md restano decisioni del proprietario.
+Revisioni indipendenti sullo SHA esatto e CI verde prima/dopo ogni merge. Una PR operativa; niente push a main o merge per sola CI. LIVE OFF; mainnet trading OFF; €0; niente ordini, firme reali, depositi/prelievi/trasferimenti, pubblicazioni senza consenso, esposizione di credenziali, API statistiche esterne, indicatori personalizzati, modifiche FUTODDS o iniziative commerciali. I mandati specifici virtuali restano obbligatori.
