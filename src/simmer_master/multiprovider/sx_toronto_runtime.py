@@ -273,10 +273,14 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--public-only", action="store_true")
     mode.add_argument("--read-env")
+    parser.add_argument("--catalog-discovery", action="store_true")
     args = parser.parse_args(argv)
     try:
         config = None if args.public_only else load_read_env(args.read_env)
-        server = build_isolated_server(**_binding(config, _curl_get))
+        binding = _binding(config, _curl_get)
+        if args.catalog_discovery:
+            binding["discovery"] = True
+        server = build_isolated_server(**binding)
     except (ValueError, OSError):
         # Even unexpected remote error text and local paths stay off stdio/stderr.
         print("SX_TORONTO_STARTUP_BLOCKED", file=sys.stderr)

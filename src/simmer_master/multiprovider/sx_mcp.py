@@ -12,6 +12,8 @@ from ..mcp.registry import Registry
 from .core import Profile
 from .ledger import Account
 from .sx_realtime import TorontoBook
+from .sx_discovery import CONTEXT_CURSOR, CONTEXT_DOMAINS, MARKET_CURSOR, TorontoContextPager, TorontoMarketPager
+from .sx_market_observation import BOOK_STATES, MARKET_STATES, observe_toronto_market
 from .sx_v3_contract import ROUTES
 from .sx_v3_order_fixture import SingleBinding, reconcile_fixture
 from .sx_v3_read import ReadError, SCOPES, SXV3Read, TORONTO
@@ -23,6 +25,10 @@ _PRIVATE = re.compile(
 )
 BOOK = "sm_sx_toronto_book_view"
 SINGLE = "sm_sx_toronto_single_fixture"
+CATALOG = "sm_sx_toronto_catalog_scan"
+CAPABILITIES = "sm_sx_toronto_discovery_capabilities"
+CONTEXT = "sm_sx_toronto_catalog_context"
+OBSERVE = "sm_sx_toronto_observe_market"
 SCHEMA_SCOPES = {"PUBLIC": "sx_public", "MARKET_DATA_READ": "sx_market_data",
                  "ACCOUNT_READ": "sx_account"}
 # Snapshot the pre-existing allowlist at import; no dynamically registered endpoint.
@@ -131,9 +137,10 @@ class SingleScenario:
 
 def build_isolated_registry(*, profile, public_transport, account=None, scoped_transport=None,
                             scopes=frozenset(), book=None, singles=None, wallet=None,
-                            read_source="ISOLATED_BACKEND"):
+                            read_source="ISOLATED_BACKEND", discovery=False):
     """Private bootstrap. Only host code chooses the backend, identity and scopes."""
     if (type(profile) is not Profile or profile != TORONTO or type(scopes) is not frozenset
+            or type(discovery) is not bool
             or any(type(s) is not str for s in scopes) or scopes - SCOPES
             or (account is None) != (scoped_transport is None)
             or read_source not in ("ISOLATED_BACKEND", "TORONTO_HTTPS_GET")
@@ -145,7 +152,7 @@ def build_isolated_registry(*, profile, public_transport, account=None, scoped_t
     reader = SXV3Read(profile, public_transport=public_transport,
                       account=None if account is None else account.account,
                       scoped_transport=scoped_transport, scopes=scopes)
-    tools, dispatch, visible = [], {}, {}
+    tools, dispatch, visible, discovery_operations = [], {}, {}, {}
 
     def add(tool, handler, scope):
         name = tool["name"]
@@ -167,7 +174,134 @@ def build_isolated_registry(*, profile, public_transport, account=None, scoped_t
     for op, entry in _READS.items():
         scope = entry[1]
         if scope == "PUBLIC" or scope in scopes:
-            add(_read_contract(op, entry, read_source), partial(read, op, scope), SCHEMA_SCOPES[scope])
+            contract = _read_contract(op, entry, read_source)
+            add(contract, partial(read, op, scope), SCHEMA_SCOPES[scope])
+            discovery_operations[contract["name"]] = op
+
+    if discovery:
+        # Discovery follows the same effective allowlist and schemas as dispatch.
+        # It never returns URL/path, credentials, operator/account values or
+        # assurances of provider availability, market liquidity or trading rights.
+        def describe():
+            exposed = registry.profile_scopes()
+            operations = [
+                {"operation": discovery_operations[t.name], "tool": t.name,
+                 "scope": exposed[t.name], "arguments": t.inputSchema}
+                for t in registry.tools() if t.name in discovery_operations
+            ]
+            return {"provider": profile.provider, "reference_environment": profile.environment.value,
+                    "source": read_source, "view": "BOUND_V3_GET_ONLY",
+                    "provider_availability": "NOT_PROBED", "operations": operations}
+
+        add(_contract(CAPABILITIES,
+                      "Describe GET operations bound to this runtime. Does not probe the provider.",
+                      _object({}), _object({"provider": {"const": profile.provider},
+                          "reference_environment": {"const": profile.environment.value},
+                          "source": {"const": read_source}, "view": {"const": "BOUND_V3_GET_ONLY"},
+                          "provider_availability": {"const": "NOT_PROBED"},
+                          "operations": {"type": "array", "items": _object({
+                              "operation": {"type": "string"}, "tool": {"type": "string"},
+                              "scope": {"enum": list(SCHEMA_SCOPES.values())},
+                              "arguments": {"type": "object"}})}})),
+            describe, SCHEMA_SCOPES["PUBLIC"])
+
+        market_pager = TorontoMarketPager(reader)
+
+        def scan(filters=None, maxPages=4, cursor=None):
+            data = market_pager.resume(cursor) if cursor is not None else market_pager.open(filters, maxPages)
+            return {"source": read_source, "reference_environment": profile.environment.value,
+                    **data, "markets": _wire(data["markets"])}
+
+        source_filters = _READS["getActiveMarkets"][2]
+        filter_schema = {key: _query_schema(kind, rules)
+                         for key, (kind, _, rules) in source_filters.items() if key != "paginationKey"}
+        filter_schema["pageSize"].update(minimum=1, maximum=100)
+        fields = _object(filter_schema, [])
+        fields["not"] = {"required": ["type", "betGroup"]}
+        batch_size = {"type": "integer", "minimum": 1, "maximum": 4}
+        market_cursor = {"type": "string", "pattern": MARKET_CURSOR}
+        batch_schema = _object({"filters": fields, "maxPages": batch_size, "cursor": market_cursor}, [])
+        batch_schema["oneOf"] = [_object({"filters": fields, "maxPages": batch_size}, ["filters"]),
+                                 _object({"cursor": market_cursor})]
+        add(_contract(CATALOG, "Read Toronto active-market pages; continue with nextCursor. "
+                      "A completed traversal is not a single provider snapshot or trading permission.",
+                      batch_schema,
+                      _object({"source": {"const": read_source},
+                               "reference_environment": {"const": profile.environment.value},
+                               "markets": {"type": "array", "items": {"type": "object"}},
+                               "complete": {"type": "boolean"}, "reason": {"type": ["string", "null"]},
+                               "age_seconds": {"type": "number", "minimum": 0},
+                               "dataMode": {"enum": ["PROVIDER_PAGE_BATCH", "LOCAL_REPLAY"]},
+                               "coverage": {"const": "NON_ATOMIC_PROVIDER_TRAVERSAL"},
+                               "freshness": {"enum": ["WITHIN_READ_WINDOW", "HISTORICAL_BATCH", "UNAVAILABLE"]},
+                               "nextCursor": {"type": ["string", "null"], "pattern": MARKET_CURSOR}})),
+            scan, SCHEMA_SCOPES["PUBLIC"])
+
+        pager = TorontoContextPager(reader)
+
+        def context(kind=None, filters=None, maxRows=100, cursor=None):
+            data = pager.resume(cursor) if cursor is not None else pager.open(kind, filters, maxRows)
+            return {"source": read_source, "reference_environment": profile.environment.value,
+                    **data, "rows": _wire(data["rows"])}
+
+        variants = []
+        for kind, (_, _, keys, _, _, required) in CONTEXT_DOMAINS.items():
+            variants.append(_object({"kind": {"const": kind},
+                "filters": _object({key: {"type": "integer", "minimum": 0, "maximum": 2**53 - 1}
+                                    for key in keys}, list(required)),
+                "maxRows": {"type": "integer", "minimum": 1, "maximum": 1000}}, ["kind", "filters"]))
+        cursor_schema = {"type": "string", "pattern": CONTEXT_CURSOR}
+        variants.append(_object({"cursor": cursor_schema}))
+        context_schema = _object({"kind": {"enum": list(CONTEXT_DOMAINS)},
+                                  "filters": {"type": "object"},
+                                  "maxRows": {"type": "integer", "minimum": 1, "maximum": 1000},
+                                  "cursor": cursor_schema}, [])
+        context_schema["oneOf"] = variants
+        add(_contract(CONTEXT, "Read one public Toronto listing; use nextCursor to continue the same snapshot. "
+                      "Complete means all captured rows were paged, not that they are still active.",
+                      context_schema,
+                      _object({"source": {"const": read_source},
+                               "reference_environment": {"const": profile.environment.value},
+                               "kind": {"enum": list(CONTEXT_DOMAINS)},
+                               "rows": {"type": "array", "items": {"type": "object"}},
+                               "complete": {"type": "boolean"}, "reason": {"type": ["string", "null"]},
+                               "age_seconds": {"type": "number", "minimum": 0},
+                               "totalRows": {"type": ["integer", "null"], "minimum": 0},
+                               "dataMode": {"enum": ["PROVIDER_RESPONSE", "LOCAL_SNAPSHOT", "NO_DATA"]},
+                               "freshness": {"enum": ["WITHIN_READ_WINDOW", "HISTORICAL_SNAPSHOT", "UNAVAILABLE"]},
+                               "nextCursor": {"type": ["string", "null"], "pattern": CONTEXT_CURSOR}})),
+            context, SCHEMA_SCOPES["PUBLIC"])
+
+        def observe(marketHash):
+            return {"source": read_source, "reference_environment": profile.environment.value,
+                    **_market_observation(marketHash)}
+
+        add(_contract(OBSERVE, "Observe a Toronto market and, if already in scope, book state. "
+                      "Neither presence nor a recent response implies permission or executability.",
+                      _object({"marketHash": {"type": "string", "pattern": _HASH}}),
+                      _object({"source": {"const": read_source},
+                               "reference_environment": {"const": profile.environment.value},
+                               "marketHash": {"type": "string", "pattern": _HASH},
+                               "marketState": {"enum": list(MARKET_STATES)},
+                               "providerStatus": {"type": ["string", "null"]},
+                               "bookState": {"enum": list(BOOK_STATES)},
+                               "bookSource": {"enum": ["NONE", "BOUND_VIEW", "REST_RESPONSE"]},
+                               "observedAt": {"type": "string", "format": "date-time"},
+                               "orderability": {"const": "NOT_ASSESSED"}})),
+            observe, SCHEMA_SCOPES["PUBLIC"])
+
+    def _market_observation(market_hash):
+        bound = None
+        if book is not None:
+            # When this instance was created for a particular bound book, use
+            # that exact book only; never let a different ID trigger a REST fallback.
+            if (market_hash.lower() == market.lower()
+                    and (book.book.market, book.book.event, book.book.account) == (market, event, owner)):
+                bound = lambda: book.book.view(now=book.clock_ms())
+            else:
+                return observe_toronto_market(reader, market_hash, book_permitted=False)
+        return observe_toronto_market(reader, market_hash, book_permitted="MARKET_DATA_READ" in scopes,
+                                      bound_book=bound)
 
     if wallet is not None:
         add(_contract("sm_sx_toronto_wallet_status",
@@ -219,7 +353,8 @@ def build_isolated_registry(*, profile, public_transport, account=None, scoped_t
         add(_contract(SINGLE, "Inspect a host-bound synthetic single-order scenario, never place or cancel.",
                       _object({}), output), scenario.inspect, "sx_single_fixture")
 
-    return Registry(tools, dispatch, scopes=visible)
+    registry = Registry(tools, dispatch, scopes=visible)
+    return registry
 
 
 def build_isolated_server(**binding):
@@ -241,6 +376,9 @@ def build_isolated_server(**binding):
         except ValueError as exc:
             # A fixed allowlist, not the exception string furnished by a provider or callback.
             code = str(exc)
+            if (name, code) in {(CONTEXT, "SX_CONTEXT_CURSOR_UNAVAILABLE"),
+                                (CATALOG, "SX_MARKET_CURSOR_UNAVAILABLE")}:
+                raise ValueError(code) from None
             if binding.get("read_source") == "TORONTO_HTTPS_GET" and code in {
                 "SX_TRANSPORT_FAILED", "SX_PROVIDER_BAD_REQUEST", "SX_PROVIDER_UNAUTHENTICATED",
                 "SX_PROVIDER_DENIED", "SX_PROVIDER_NOT_FOUND", "SX_PROVIDER_RATE_LIMIT",
