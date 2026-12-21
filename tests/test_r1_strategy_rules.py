@@ -108,3 +108,48 @@ class TestRules(unittest.TestCase):
         self.assertNotEqual(rule_sha256(original), rule_sha256(changed))
         with self.assertRaises(ValueError):
             evaluate(original, {}, at=NOW.replace(tzinfo=None))
+
+    def test_temporal_syntax_rejects_bad_durations_fields_and_nested_once(self):
+        leaf = condition("EQ", "active", True)
+        once = {"op": "ONCE", "condition": leaf}
+        cases = [group("NOT", once), {"op": "FOR", "condition": leaf, "duration_s": True,
+                                     "max_gap_s": 1},
+                 {"op": "FOR", "condition": leaf, "duration_s": 2, "max_gap_s": 0},
+                 {"op": "CROSS_ABOVE", "field": "sport", "value": "a", "max_gap_s": 1},
+                 {"op": "CROSS_BELOW", "field": "price", "value": "1.00", "max_gap_s": 3601}]
+        for item in cases:
+            with self.subTest(op=item["op"]), self.assertRaises(ValueError):
+                compile_(item)
+        with self.assertRaises(ValueError):
+            evaluate(compile_(once), {"active": Observation(True, NOW)}, at=NOW)
+
+    def test_for_unknown_resets_and_out_of_order_never_advances(self):
+        from simmer_master.strategy_rules import TemporalEvaluator
+        node = {"op": "FOR", "condition": condition("EQ", "active", True),
+                "duration_s": 2, "max_gap_s": 1}
+        engine = TemporalEvaluator(compile_(node))
+        truths = []
+        for offset in range(5):
+            at = NOW + timedelta(seconds=offset)
+            obs = {"active": Observation(True, at)} if offset != 1 else {}
+            truths.append(engine.step(obs, at=at).truth)
+        self.assertEqual(truths, [Truth.FALSE, Truth.UNKNOWN, Truth.FALSE, Truth.FALSE, Truth.TRUE])
+        with self.assertRaises(ValueError):
+            engine.step({}, at=at.astimezone(timezone(timedelta(hours=2))))
+        with self.assertRaises(ValueError):
+            engine.step({}, at=at.replace(tzinfo=None))
+        self.assertIs(engine.step({"active": Observation(True, at + timedelta(seconds=1))},
+                                  at=at + timedelta(seconds=1)).truth, Truth.TRUE)
+
+    def test_cross_below_equality_and_future_observation_reset(self):
+        from simmer_master.strategy_rules import TemporalEvaluator
+        node = {"op": "CROSS_BELOW", "field": "price", "value": "2.1", "max_gap_s": 1}
+        engine = TemporalEvaluator(compile_(node))
+        second = timedelta(seconds=1)
+        results = []
+        for step, (value, future) in enumerate((("2.4", 0), ("2.1", 0), ("2.0", 0),
+                                               ("2.4", 0), ("2.0", 1), ("2.0", 0))):
+            at = NOW + step * second
+            results.append(engine.step({"price": Observation(value, at + future * second)}, at=at).truth)
+        self.assertEqual(results, [Truth.UNKNOWN, Truth.FALSE, Truth.TRUE, Truth.FALSE,
+                                   Truth.UNKNOWN, Truth.UNKNOWN])

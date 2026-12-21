@@ -74,3 +74,51 @@ class TestRuleReplay(unittest.TestCase):
         self.tape["signals"] = [[1, "m", "buy", 2, 2]]
         with self.assertRaises(TapeError):
             self.evaluate()
+
+    def temporal_case(self, samples, node, *, cutoff=20):
+        self.tape["quotes"] = [[t, "m", ask - 1, ask, 4, 4] for t, ask in samples]
+        one = branch("entry", "EQ", "ask_micros", 1, "buy")
+        one["condition"]["condition"] = node
+        self.strategy["branches"] = [one]
+        return self.evaluate(cutoff=cutoff)
+
+    def test_for_restarts_after_gap_and_never_uses_future_rows(self):
+        node = {"op": "FOR", "duration_s": 2, "max_gap_s": 1,
+                "condition": {"op": "GTE", "field": "ask_micros", "value": 40}}
+        data = [(1, 41), (2, 41), (4, 41), (5, 41), (6, 41), (7, 45)]
+        before = self.temporal_case(data, node, cutoff=7)
+        after = self.temporal_case(data[:-1] + [(7, 80), (8, 90)], node, cutoff=7)
+        self.assertEqual([x["signal_index"] for x in before["trace"]],
+                         [None, None, None, None, 0])
+        self.assertEqual(before["trace"], after["trace"])
+        self.assertEqual(before["replay"]["outcomes"], after["replay"]["outcomes"])
+        self.assertEqual(before["replay"]["outcomes"][0][1], "censored")
+
+    def test_cross_requires_previous_current_and_does_not_cross_at_equality(self):
+        node = {"op": "CROSS_ABOVE", "field": "ask_micros", "value": 42, "max_gap_s": 1}
+        report = self.temporal_case([(1, 40), (2, 42), (3, 43), (4, 39), (6, 44), (7, 45)], node)
+        self.assertEqual([x["signal_index"] for x in report["trace"]],
+                         [None, None, 0, None, None, None])
+        self.assertEqual(report["replay"]["outcomes"][0][2], 4)
+
+    def test_once_is_not_consumed_by_unselected_rule_and_does_not_reset_after_gap(self):
+        node = {"op": "ONCE", "condition": {"op": "GTE", "field": "ask_micros", "value": 40}}
+        self.temporal_case([(1, 45), (2, 43), (3, 44), (8, 50)], node)
+        self.strategy["branches"].insert(0, branch("higher", "EQ", "ask_micros", 45, "buy"))
+        result = self.evaluate(cutoff=10)
+        self.assertEqual(result["trace"][0]["deferred"][0]["decision"]["truth"], "TRUE")
+        self.assertEqual([x["signal_index"] for x in result["trace"]], [0, 1, None, None])
+        self.assertEqual(result, self.evaluate(cutoff=10))
+        self.strategy["branches"][1]["else"] = {"action": "sell", "quantity": 1, "expires_after_s": 2}
+        with self.assertRaises(TapeError):
+            self.evaluate(cutoff=10)
+
+    def test_if_else_uses_false_only_and_unknown_vetoes_lower_branch(self):
+        node = {"op": "CROSS_ABOVE", "field": "ask_micros", "value": 42, "max_gap_s": 1}
+        self.temporal_case([(1, 40), (2, 41), (4, 44), (5, 45)], node)
+        self.strategy["branches"][0]["else"] = {"action": "buy", "quantity": 1, "expires_after_s": 2}
+        self.strategy["branches"].append(branch("lower", "GTE", "ask_micros", 40, "buy"))
+        result = self.evaluate(cutoff=6)
+        self.assertEqual([x["signal_index"] for x in result["trace"]], [None, 0, None, 1])
+        self.assertEqual([x["selected_side"] for x in result["trace"]], [None, "ELSE", None, "ELSE"])
+        self.assertEqual(result["replay"]["outcomes"][0][4], 1)

@@ -39,6 +39,8 @@ class Node:
     kind: str | None = None
     max_age: timedelta | None = None
     values: tuple = ()
+    duration_s: int = 0
+    max_gap_s: int = 0
 
 
 @dataclass(frozen=True)
@@ -59,6 +61,22 @@ class Decision:
 _DECIMAL = re.compile(r"-?(?:0|[1-9][0-9]{0,17})(?:\.[0-9]{1,12})?")
 _FIELD = re.compile(r"[a-z][a-z0-9_.]{0,63}")
 _COMPARATORS = frozenset({"EQ", "NEQ", "LT", "LTE", "GT", "GTE", "BETWEEN", "IN", "NOT_IN"})
+
+
+_CROSS = frozenset({"CROSS_ABOVE", "CROSS_BELOW"})
+_TEMPORAL = _CROSS | {"FOR", "ONCE"}
+
+
+def _utc(value):
+    if type(value) is not datetime or value.utcoffset() is None:
+        raise ValueError("Expected timezone-aware timestamp")
+    return value.astimezone(timezone.utc)
+
+
+def _seconds(value):
+    if type(value) is not int or not 1 <= value <= 3600:
+        raise ValueError("Expected integer seconds in [1, 3600]")
+    return value
 
 
 def _value(value, kind):
@@ -91,6 +109,15 @@ def compile_rule(document: dict, fields: Mapping[str, Field]) -> Rule:
         if type(spec) is not dict or type(spec.get("op")) is not str:
             raise ValueError("Expected condition object and operator")
         op = spec["op"]
+        if op == "FOR":
+            if set(spec) != {"op", "condition", "duration_s", "max_gap_s"}:
+                raise ValueError("Expected FOR condition, duration and maximum observation gap")
+            return Node(op, children=(build(spec["condition"], depth + 1),),
+                        duration_s=_seconds(spec["duration_s"]), max_gap_s=_seconds(spec["max_gap_s"]))
+        if op == "ONCE":
+            if depth != 1 or set(spec) != {"op", "condition"}:
+                raise ValueError("ONCE must wrap the root condition")
+            return Node(op, children=(build(spec["condition"], depth + 1),))
         if op in {"AND", "OR", "NOT"}:
             group = spec.get("children")
             if set(spec) != {"op", "children"} or type(group) is not list:
@@ -98,7 +125,10 @@ def compile_rule(document: dict, fields: Mapping[str, Field]) -> Rule:
             if not (1 <= len(group) <= (1 if op == "NOT" else 32)):
                 raise ValueError("Invalid group arity")
             return Node(op, children=tuple(build(child, depth + 1) for child in group))
-        if op not in _COMPARATORS or set(spec) != {"op", "field", "value"}:
+        keys = {"op", "field", "value"}
+        if op in _CROSS:
+            keys.add("max_gap_s")
+        if op not in (_COMPARATORS | _CROSS) or set(spec) != keys:
             raise ValueError("Invalid comparison")
         name, raw = spec["field"], spec["value"]
         if type(name) is not str or not _FIELD.fullmatch(name) or name not in fields:
@@ -107,7 +137,7 @@ def compile_rule(document: dict, fields: Mapping[str, Field]) -> Rule:
         if (type(field) is not Field or field.kind not in {"decimal", "text", "bool"}
                 or type(field.max_age) is not timedelta or field.max_age < timedelta()):
             raise ValueError("Invalid field definition")
-        if op in {"LT", "LTE", "GT", "GTE", "BETWEEN"} and field.kind != "decimal":
+        if op in ({"LT", "LTE", "GT", "GTE", "BETWEEN"} | _CROSS) and field.kind != "decimal":
             raise ValueError("Ordered comparisons require decimal fields")
         if op in {"IN", "NOT_IN", "BETWEEN"}:
             if type(raw) is not list or not (
@@ -119,7 +149,8 @@ def compile_rule(document: dict, fields: Mapping[str, Field]) -> Rule:
                 raise ValueError("Inverted comparison interval")
         else:
             values = (_value(raw, field.kind),)
-        return Node(op, field=name, kind=field.kind, max_age=field.max_age, values=values)
+        return Node(op, field=name, kind=field.kind, max_age=field.max_age, values=values,
+                    max_gap_s=_seconds(spec["max_gap_s"]) if op in _CROSS else 0)
 
     return Rule(1, build(document["condition"], 1))
 
@@ -148,69 +179,122 @@ def rule_sha256(rule: Rule) -> str:
     return content_sha256(asdict(rule))
 
 
+def _stateful(node):
+    return node.op in _TEMPORAL or any(_stateful(child) for child in node.children)
+
+
 def evaluate(rule: Rule, snapshot: Mapping[str, Observation], *, at: datetime) -> Decision:
-    """Evaluate every child in declared order with three-valued logic.
-
-    Values missing, invalid, stale or not yet observed are unknown. A date at
-    the freshness cutoff is still valid. Timestamps are compared as instants.
-    """
-    def utc(t):
-        if type(t) is not datetime or t.utcoffset() is None:
-            raise ValueError("Expected timezone-aware timestamp")
-        return t.astimezone(timezone.utc)
-
-    now = utc(at)
+    """Evaluate a stateless rule. Temporal rules require an ordered stream."""
     if type(rule) is not Rule or rule.version != 1:
         raise ValueError("Expected compiled v1 rule")
+    if _stateful(rule.root):
+        raise ValueError("Temporal rule requires TemporalEvaluator")
+    return _decide(rule.root, snapshot, _utc(at), {}, {}, False)
 
-    def decide(node):
+
+class TemporalEvaluator:
+    """An isolated ordered offline observation stream, one rule and one subject."""
+
+    def __init__(self, rule: Rule):
+        if type(rule) is not Rule or rule.version != 1:
+            raise ValueError("Expected compiled v1 rule")
+        self.rule = rule
+        self._last_at = None
+        self._starts = {}
+        self._previous = {}
+        self._used = False
+        self._eligible = False
+
+    def step(self, snapshot: Mapping[str, Observation], *, at: datetime) -> Decision:
+        self._eligible = False
+        now = _utc(at)
+        if self._last_at is not None and now <= self._last_at:
+            raise ValueError("Observations must be strictly increasing")
+        starts = self._starts.copy()
+        previous = self._previous.copy()
+        decision = _decide(self.rule.root, snapshot, now, starts, previous, self._used)
+        self._eligible = self.rule.root.op == "ONCE" and decision.truth == Truth.TRUE
+        self._last_at, self._starts, self._previous = now, starts, previous
+        return decision
+
+    def consume(self) -> None:
+        """Latch ONCE only after the caller selected this row's action."""
+        if not self._eligible:
+            raise ValueError("No current ONCE decision to consume")
+        self._used, self._eligible = True, False
+
+
+def _decide(root, snapshot, now, starts, previous, used):
+    def decide(node, path=()):
+        op = node.op
         if node.children:
-            children = tuple(decide(c) for c in node.children)
+            children = tuple(decide(c, path + (i,)) for i, c in enumerate(node.children))
             truths = tuple(c.truth for c in children)
-            if node.op == "AND":
+            if op == "FOR":
+                gap = timedelta(seconds=node.max_gap_s)
+                old = starts.pop(path, None)
+                if truths[0] != Truth.TRUE:
+                    return Decision(op, truths[0], "RESET", children=children)
+                start = old[0] if old is not None and now - old[1] <= gap else now
+                starts[path] = (start, now)
+                held = now - start >= timedelta(seconds=node.duration_s)
+                return Decision(op, Truth.TRUE if held else Truth.FALSE,
+                                "HELD" if held else "WAITING", children=children)
+            if op == "ONCE":
+                return Decision(op, Truth.FALSE if used else truths[0],
+                                "LATCHED" if used else "UNUSED", children=children)
+            if op == "AND":
                 result = (Truth.FALSE if Truth.FALSE in truths else
                           Truth.UNKNOWN if Truth.UNKNOWN in truths else Truth.TRUE)
-            elif node.op == "OR":
+            elif op == "OR":
                 result = (Truth.TRUE if Truth.TRUE in truths else
                           Truth.UNKNOWN if Truth.UNKNOWN in truths else Truth.FALSE)
             else:
                 result = {Truth.TRUE: Truth.FALSE, Truth.FALSE: Truth.TRUE,
                           Truth.UNKNOWN: Truth.UNKNOWN}[truths[0]]
-            return Decision(node.op, result, "COMBINED", children=children)
+            return Decision(op, result, "COMBINED", children=children)
+        old = previous.pop(path, None) if op in _CROSS else None
         if node.field not in snapshot:
-            return Decision(node.op, Truth.UNKNOWN, "MISSING", node.field)
+            return Decision(op, Truth.UNKNOWN, "MISSING", node.field)
         observation = snapshot[node.field]
         try:
             if type(observation) is not Observation:
                 raise ValueError("Invalid observation")
-            instant = utc(observation.at)
+            instant = _utc(observation.at)
             value = _value(observation.value, node.kind)
         except (ValueError, OverflowError):
-            return Decision(node.op, Truth.UNKNOWN, "INVALID", node.field)
+            return Decision(op, Truth.UNKNOWN, "INVALID", node.field)
         age = now - instant
         if age < timedelta():
-            return Decision(node.op, Truth.UNKNOWN, "FUTURE", node.field)
+            return Decision(op, Truth.UNKNOWN, "FUTURE", node.field)
         if age > node.max_age:
-            return Decision(node.op, Truth.UNKNOWN, "STALE", node.field)
+            return Decision(op, Truth.UNKNOWN, "STALE", node.field)
         threshold = node.values[0]
-        if node.op == "EQ":
+        if op in _CROSS:
+            if old is not None and instant <= old[1]:
+                return Decision(op, Truth.UNKNOWN, "NONADVANCING_OBSERVATION", node.field)
+            previous[path] = (value, instant)
+            if old is None or instant - old[1] > timedelta(seconds=node.max_gap_s):
+                return Decision(op, Truth.UNKNOWN, "NO_CONTIGUOUS_PREDECESSOR", node.field)
+            match = old[0] <= threshold < value if op == "CROSS_ABOVE" else old[0] >= threshold > value
+        elif op == "EQ":
             match = value == threshold
-        elif node.op == "NEQ":
+        elif op == "NEQ":
             match = value != threshold
-        elif node.op == "LT":
+        elif op == "LT":
             match = value < threshold
-        elif node.op == "LTE":
+        elif op == "LTE":
             match = value <= threshold
-        elif node.op == "GT":
+        elif op == "GT":
             match = value > threshold
-        elif node.op == "GTE":
+        elif op == "GTE":
             match = value >= threshold
-        elif node.op == "BETWEEN":
+        elif op == "BETWEEN":
             match = threshold <= value <= node.values[1]
-        elif node.op == "IN":
+        elif op == "IN":
             match = value in node.values
         else:
             match = value not in node.values
-        return Decision(node.op, Truth.TRUE if match else Truth.FALSE, "COMPARED", node.field)
+        return Decision(op, Truth.TRUE if match else Truth.FALSE, "COMPARED", node.field)
 
-    return decide(rule.root)
+    return decide(root)
