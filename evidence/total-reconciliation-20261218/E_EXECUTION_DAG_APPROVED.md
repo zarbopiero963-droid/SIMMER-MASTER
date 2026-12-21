@@ -2,11 +2,11 @@
 
 [Mandato del proprietario, 21 dicembre 2026 17:13 CET](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88#issuecomment-7918600426) · [Matrice prodotto](MASTER_PRODUCT_READINESS_MATRIX.md) · [DAG CSV](E_EXECUTION_DAG_APPROVED.csv) · [MASTER CONTROL](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88) · [MASTER EXECUTION STATE](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/97).
 
-**75 PR principali (51 BASE + 24 ESTERNA), 34 integrate software, 41 residue, fino a 19 condizionali separate.** 94 è il massimo modellato, non un impegno né una percentuale di operatività. Una riga commerciale storica esclusa dal totale; #89/#149 non autorizzano sviluppo. Mantieni gli ID originali 01–67 e assegna 68–95 alle nuove unità. Il campo `ordine_residuo` è la priorità, non cambia l'ID. D1 #154 integrata su main `52666ec244de75eb0bdb4080c05a99fff6b165f8` con [CI su main verificata](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/97#issuecomment-7922468910); le prove remote e per client restano distinte.
+**75 PR principali (51 BASE + 24 ESTERNA), 35 integrate software, 40 residue, fino a 19 condizionali separate.** 94 è il massimo modellato, non un impegno né una percentuale di operatività. Una riga commerciale storica esclusa dal totale; #89/#149 non autorizzano sviluppo. Mantieni gli ID originali 01–67 e assegna 68–95 alle nuove unità. Il campo `ordine_residuo` è la priorità, non cambia l'ID. D1 #154 integrata su main `52666ec244de75eb0bdb4080c05a99fff6b165f8` con [CI su main verificata](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/97#issuecomment-7922468910); le prove remote e per client restano distinte.
 
 ## Ordine preferenziale tra unità senza impedimenti
 
-La posizione 1 (D1) è completata; le posizioni restano stabili per non rinumerare le unità residue.
+Le posizioni 1 (D1) e 2 (R1) sono integrate; [CI post-merge R1](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/97#issuecomment-7924827843). Le posizioni restano stabili per non rinumerare le unità residue.
 
 1. `D1`
 2. `R1`
