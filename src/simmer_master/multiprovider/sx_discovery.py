@@ -75,7 +75,7 @@ def read_toronto_catalog(reader, *, filters, max_pages=4, max_age_seconds=20):
     """Single bounded view when no continuation state is retained."""
     params = _market_params(reader, filters)
     return scan_catalog(lambda cursor: _read_market_page(reader, params, cursor),
-                        lambda row: row["marketHash"],
+                        lambda row: row["marketHash"].lower(),
                         max_pages=max_pages, max_age_seconds=max_age_seconds)
 
 
@@ -138,7 +138,7 @@ class TorontoMarketPager:
                 # The batch was not committed. Keep a previous cursor usable.
                 return self._result([], False, "STALE_SCAN" if age >= 20 else "CLOCK_UNCERTAIN",
                                     max(0.0, age) if isfinite(age) else 0.0, old)
-            staged = {row["marketHash"] for row in page.rows}
+            staged = {row["marketHash"].lower() for row in page.rows}
             if len(staged) != len(page.rows) or staged & ids or staged & state["ids"]:
                 reason = "PAGINATION_DRIFT"
                 break

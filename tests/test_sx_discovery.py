@@ -280,6 +280,7 @@ class TorontoRegistryTests(unittest.TestCase):
     def test_market_continuation_rejects_wrong_parent_and_cross_batch_duplicates(self):
         from simmer_master.multiprovider.sx_mcp import CATALOG, build_isolated_registry
         for row, expected in (({"marketHash": A, "leagueId": 8}, "PAGINATION_DRIFT"),
+                              ({"marketHash": "0x" + "A" * 64, "leagueId": 8}, "PAGINATION_DRIFT"),
                               ({"marketHash": B, "leagueId": 9}, "INVALID_PAGE")):
             replies = iter([{"markets": [{"marketHash": A, "leagueId": 8}], "nextKey": "next"},
                             {"markets": [row]}])
@@ -290,3 +291,51 @@ class TorontoRegistryTests(unittest.TestCase):
             final = registry.dispatch[CATALOG](cursor=first["nextCursor"])
             self.assertEqual((final["markets"], final["complete"], final["reason"], final["nextCursor"]),
                              ([], False, expected, None))
+
+
+    def test_market_rate_limit_reuses_only_unconsumed_continuation_and_replay_ages(self):
+        from simmer_master.multiprovider.sx_discovery import TorontoMarketPager
+        now = [0.0]
+        calls = []
+        attempts = 0
+
+        def get(url, pairs):
+            nonlocal attempts
+            attempts += 1
+            query = dict(pairs)
+            calls.append(query.get("paginationKey"))
+            if attempts in (2, 3):
+                return 429, b""
+            if attempts == 1:
+                data = {"markets": [{"marketHash": A}], "nextKey": "native-b"}
+            else:
+                data = {"markets": [{"marketHash": B}]}
+            return 200, json.dumps({"status": "success", "data": data}).encode()
+
+        reader = SXV3Read(TORONTO, public_transport=get)
+        pager = TorontoMarketPager(reader, clock=lambda: now[0])
+        first = pager.open({}, 2)
+        self.assertEqual((len(first["markets"]), first["reason"]), (1, "UPSTREAM_READ_FAILED"))
+        token = first["nextCursor"]
+        self.assertTrue(token)
+        stopped = pager.resume(token)
+        self.assertEqual((stopped["markets"], stopped["nextCursor"]), ([], token))
+        tail = pager.resume(token)
+        self.assertTrue(tail["complete"])
+        now[0] = 20.0
+        self.assertEqual(pager.resume(token)["freshness"], "HISTORICAL_BATCH")
+        now[0] = 120.0
+        with self.assertRaisesRegex(ValueError, "SX_MARKET_CURSOR_UNAVAILABLE"):
+            pager.resume(token)
+        self.assertEqual(calls, [None, "native-b", "native-b", "native-b"])
+
+    def test_hash_case_alias_is_drift_inside_one_batch_but_wire_keeps_native_case(self):
+        from simmer_master.multiprovider.sx_discovery import TorontoMarketPager
+        upper = "0x" + "A" * 64
+        for rows, reason in (([{"marketHash": upper}], None),
+                             ([{"marketHash": upper}, {"marketHash": A}], "PAGINATION_DRIFT")):
+            reader = SXV3Read(TORONTO, public_transport=lambda *args: (
+                200, json.dumps({"status": "success", "data": {"markets": rows}}).encode()))
+            result = TorontoMarketPager(reader).open({}, 1)
+            self.assertEqual(result["reason"], reason)
+            self.assertEqual(result["markets"], rows if reason is None else [])
