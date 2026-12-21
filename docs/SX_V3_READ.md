@@ -17,8 +17,9 @@ lo scope devono coincidere, prima dell'I/O. Le rotte market-data sono
 separate da quelle account-read anche se il dato è pubblico per il provider.
 
 I parametri sono consentiti su una singola operazione e validati per tipo
-e vincoli del pin. Array OpenAPI in query come coppie ripetute secondo
-form/explode predefinito; i campi dichiarati stringa restano stringhe.
+e vincoli del pin. Per mercati attivi, find e fixture status si usa CSV documentato,
+anche quando OpenAPI descrive il valore come array. Dove non è documentata
+un'eccezione si usa form/explode predefinito (coppie ripetute).
 Nessuna paginazione automatica; i cursori sono opachi. I livelli non sono
 normalizzati a float e le stringhe importo/quote mantengono le unità
 originali. Numeri frazionari JSON restano Decimal; i null tariffari non
@@ -34,3 +35,19 @@ contratto. L'envelope di successo segue gli esempi ufficiali
 [User fees](https://docs.sx.bet/api-reference/get-user-fees-v3).
 I campi annidati non conosciuti restano inalterati; il perimetro non è
 una certificazione di conformità di ogni proprietà annidata.
+
+Oltre ai tipi OpenAPI, i [filtri posizione](https://docs.sx.bet/api-reference/get-positions-v3)
+richiedono un insieme di stati documentati, vietano il filtro evento più
+mercato e limitano il sort P&L a SETTLED. [Mercati attivi](https://docs.sx.bet/api-reference/get-markets-active)
+non combina tipo e bet group e limita la dimensione pagina a 100.
+Commissioni, saldo, posizioni, book e quote devono contenere i campi
+indispensabili al modello, senza produrre valori impliciti per dati
+mancanti. Fixture indipendenti dai descrittori coprono le 24 rotte.
+
+[Find markets](https://docs.sx.bet/api-reference/get-markets-find) e
+[best odds](https://docs.sx.bet/api-reference/get-best-odds-v3) fissano
+limiti distinti di 30 e 100 hash. Si accettano hash mercato esadecimali
+32-byte con prefisso 0x. Nessuna inferenza della scala monetaria né della
+valuta: valori base restano testuali e i riferimenti a token, wallet ed
+escrow sono mantenuti. Mappa per operazione: copertura dei campi critici
+o del solo envelope; per tutte le operazioni verifica autentica NOT_RUN.

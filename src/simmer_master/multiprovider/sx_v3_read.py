@@ -3,6 +3,7 @@
 from datetime import datetime
 from decimal import Decimal
 import json
+import re
 
 from .core import Environment, Profile
 from .sx_v3_contract import ROUTES
@@ -42,7 +43,7 @@ def _scalar(value, kind, constraints):
     return value
 
 
-def _query(params, spec):
+def _query(operation, params, spec):
     if set(params) - spec.keys():
         raise ReadError("UNKNOWN_PARAMETER")
     pairs = []
@@ -55,7 +56,13 @@ def _query(params, spec):
         if kind.startswith("array:"):
             if not isinstance(value, (tuple, list)) or not 1 <= len(value) <= 1000:
                 raise ReadError("INVALID_QUERY")
-            pairs.extend((name, _scalar(item, kind[6:], {})) for item in value)
+            values = tuple(_scalar(item, kind[6:], {}) for item in value)
+            if (operation, name) in _COMMA_FIELDS:
+                if any("," in item for item in values):
+                    raise ReadError("INVALID_QUERY")
+                pairs.append((name, ",".join(values)))
+            else:
+                pairs.extend((name, item) for item in values)
         else:
             pairs.append((name, _scalar(value, kind, limits)))
     return tuple(pairs)
@@ -70,6 +77,122 @@ def _unique(items):
 
 def _finite(value):
     raise ValueError("Non-finite response number")
+
+
+_COMMA_FIELDS = {("getActiveMarkets", "sportIds"), ("getActiveMarkets", "type"),
+                 ("findMarkets", "marketHashes"), ("getFixtureStatus", "sportXEventIds")}
+_HASH = re.compile(r"0x[0-9a-fA-F]{64}")
+
+
+_FEE_FIELDS = ("refundFee", "makerPayoutFee", "takerPayoutFee",
+               "makerParlayPayoutFee", "takerParlayPayoutFee")
+_WIRE_DECIMAL = re.compile(r"-?[0-9]+(?:\.[0-9]+)?")
+_POS_STATES = frozenset({"MATCHED", "LOCKED", "SETTLED", "FAILED"})
+
+
+def _semantic_query(operation, params):
+    if "marketHash" in params and not _HASH.fullmatch(params["marketHash"]):
+        raise ReadError("INVALID_MARKET_HASH")
+    if operation in {"findMarkets", "getBestOddsV3"}:
+        hashes = params["marketHashes"]
+        if operation == "getBestOddsV3":
+            hashes = hashes.split(",")
+        if len(hashes) > (30 if operation == "findMarkets" else 100) or not all(_HASH.fullmatch(x) for x in hashes):
+            raise ReadError("INVALID_MARKET_HASHES")
+    if operation == "getFixtureStatus" and len(params["sportXEventIds"]) > 30:
+        raise ReadError("INVALID_QUERY")
+    if operation in {"getPositionsV3", "getPublicPositionsV3"}:
+        states = params["status"].split(",")
+        if not set(states) <= _POS_STATES or len(states) != len(set(states)):
+            raise ReadError("INVALID_POSITION_STATUS")
+        if "eventId" in params and "marketHash" in params:
+            raise ReadError("CONFLICTING_MARKET_FILTERS")
+        if params.get("sortBy") == "pnl" and states != ["SETTLED"]:
+            raise ReadError("PNL_REQUIRES_SETTLED")
+    if operation == "getActiveMarkets":
+        if "type" in params and "betGroup" in params:
+            raise ReadError("CONFLICTING_MARKET_FILTERS")
+        if "pageSize" in params and not 1 <= params["pageSize"] <= 100:
+            raise ReadError("INVALID_QUERY")
+
+
+def _field(row, name, kind, nullable=False):
+    if type(row) is not dict or name not in row:
+        raise ReadError("INVALID_RESPONSE")
+    value = row[name]
+    if value is None and nullable:
+        return
+    if kind == "decimal":
+        if type(value) is str and len(value) <= 256 and _WIRE_DECIMAL.fullmatch(value):
+            return
+    elif type(value) is kind and (kind is not str or value):
+        return
+    raise ReadError("INVALID_RESPONSE")
+
+
+def _data_rows(data, key):
+    _field(data, key, list)
+    return data[key]
+
+
+def _snapshot(data):
+    _field(data, "marketHash", str)
+    _field(data, "version", str)
+    for side in ("outcomeOne", "outcomeTwo"):
+        for level in _data_rows(data, side):
+            _field(level, "percentageOdds", "decimal")
+            _field(level, "size", "decimal")
+            _field(level, "newestOrderCreatedAtMs", int)
+
+
+def _semantic_response(operation, data):
+    if operation == "getUserFeesV3":
+        if not any(key in data for key in _FEE_FIELDS):
+            raise ReadError("INVALID_RESPONSE")
+        for key in _FEE_FIELDS:
+            if key in data:
+                _field(data, key, "decimal", nullable=True)
+    elif operation in {"getActiveMarkets", "findMarkets", "getPopularMarkets"}:
+        rows = _data_rows(data, "markets") if operation == "getActiveMarkets" else data
+        for row in rows:
+            _field(row, "marketHash", str)
+            if not _HASH.fullmatch(row["marketHash"]):
+                raise ReadError("INVALID_RESPONSE")
+            if "status" in row:
+                _field(row, "status", str)
+    elif operation == "getUserBalanceV3":
+        for row in _data_rows(data, "balances"):
+            for name in ("userAddress", "wallet", "tokenAddress", "escrowAddress"):
+                _field(row, name, str)
+            for name in ("availableAmount", "pendingAvailableAmount", "escrowedAmount", "pendingEscrowAmount"):
+                _field(row, name, "decimal")
+    elif operation in {"getPositionsV3", "getPublicPositionsV3"}:
+        for row in _data_rows(data, "positions"):
+            _field(row, "marketHash", str)
+            _field(row, "market", dict)
+            _field(row, "isOutcomeOneMaxWin", bool)
+            for name in ("totalStake", "maxWin", "maxLoss"):
+                _field(row, name, "decimal")
+            if operation == "getPositionsV3":
+                _field(row, "netMaxWin", "decimal")
+                # The official endpoint documents P&L only for exclusively SETTLED.
+                if "pnl" in row:
+                    _field(row, "pnl", "decimal", nullable=True)
+    elif operation == "getMarketOrderbookSnapshotV3":
+        _snapshot(data)
+    elif operation == "getEventOrderbookSnapshotV3":
+        _field(data, "eventId", str)
+        for row in _data_rows(data, "markets"):
+            _snapshot(row)
+    elif operation == "getBestOddsV3":
+        for row in _data_rows(data, "bestOdds"):
+            _field(row, "marketHash", str)
+            for side in ("outcomeOne", "outcomeTwo"):
+                _field(row, side, dict, nullable=True)
+                level = row[side]
+                if level is not None:
+                    _field(level, "percentageOdds", "decimal")
+                    _field(level, "size", "decimal")
 
 
 class SXV3Read:
@@ -109,7 +232,8 @@ class SXV3Read:
             if self._scoped is None or account is None or account != self.account or scope not in self._scopes:
                 raise ReadError("SCOPED_READ_DENIED")
             transport = self._scoped
-        query = _query(params, spec)
+        query = _query(operation, params, spec)
+        _semantic_query(operation, params)
         try:
             status, body = transport(ORIGIN + path, query)
         except (OSError, ValueError, TypeError):
@@ -132,4 +256,5 @@ class SXV3Read:
             raise ReadError("INVALID_RESPONSE")
         if type(data) is dict and data.get("nextKey") is not None and type(data["nextKey"]) is not str:
             raise ReadError("INVALID_RESPONSE")
+        _semantic_response(operation, data)
         return result
