@@ -1,0 +1,339 @@
+import asyncio
+from contextlib import asynccontextmanager
+import json
+import ssl
+import threading
+import unittest
+from unittest.mock import patch
+
+from simmer_master.multiprovider import sx_toronto_realtime_runtime as rt
+from simmer_master.multiprovider.ledger import Account
+from simmer_master.multiprovider.sx_v3_read import ORIGIN, TORONTO
+
+M = "0x" + "a" * 64
+N = "0x" + "b" * 64
+SECRET = "dummy.toronto.token"
+AT = 1_798_000_000_000
+
+
+def book(market=M, version="002", level="5", event="L123"):
+    return {"marketHash": market, "eventId": event, "version": version,
+            "outcomeOne": [] if level is None else [{"percentageOdds": "1", "size": level, "newestOrderCreatedAtMs": AT}],
+            "outcomeTwo": []}
+
+
+def pub(offset, market=M, version="003", *, level="7", event="L123", stamp=AT):
+    return {"offset": offset, "data": book(market, version, level, event),
+            "tags": {"publishedAt": str(stamp)}}
+
+
+def push(publication, channel=M):
+    return {"push": {"channel": f"orderbook_v3:{channel}", "pub": publication}}
+
+
+def ack(ident=2, offset=10, *, epoch="E", **fields):
+    return {"id": ident, "subscribe": {"epoch": epoch, "offset": offset,
+                                       "recoverable": True, **fields}}
+
+
+class Socket:
+    def __init__(self):
+        self.incoming, self.sent = asyncio.Queue(), asyncio.Queue()
+        self.closing, self.allow_close = asyncio.Event(), asyncio.Event()
+        self.allow_close.set()
+
+    @asynccontextmanager
+    async def open(self):
+        try:
+            yield self
+        finally:
+            self.closing.set()
+            await self.allow_close.wait()
+
+    async def send(self, raw):
+        await self.sent.put(json.loads(raw))
+
+    async def recv(self):
+        item = await self.incoming.get()
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    async def reply(self, *messages):
+        await self.incoming.put("\n".join(map(json.dumps, messages)))
+
+    async def sent_next(self):
+        return await asyncio.wait_for(self.sent.get(), 1)
+
+
+class WireTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.socket = Socket()
+        self.seeds = {M: book(), N: book(N, event="L456")}
+        self.mono = 100
+        self.feed = rt.Feed({M: "L123", N: "L456"}, seed=self.seeds.__getitem__,
+                            token=lambda: SECRET, socket=self.open, freshness_ms=1000,
+                            now=lambda: self.mono, wall=lambda: AT)
+        self.tasks = []
+
+    async def asyncTearDown(self):
+        self.socket.allow_close.set()
+        for task in self.tasks:
+            task.cancel()
+        await asyncio.gather(*self.tasks, return_exceptions=True)
+
+    @asynccontextmanager
+    async def open(self):
+        async with self.socket.open() as sock:
+            yield sock
+
+    async def wait_count(self, key, value):
+        async with asyncio.timeout(1):
+            while self.feed.metrics[key] < value:
+                await asyncio.sleep(.001)
+
+    async def connect(self, *, offsets=(10, 4), recovered=None):
+        task = asyncio.create_task(self.feed.session())
+        self.tasks.append(task)
+        self.assertEqual(await self.socket.sent_next(), {"id": 1, "connect": {"token": SECRET}})
+        self.assertEqual(self.feed.view(M), ("UNAVAILABLE", None))
+        await self.socket.reply({"id": 1, "connect": {"client": "client", "ping": 25, "pong": True}})
+        commands = [await self.socket.sent_next(), await self.socket.sent_next()]
+        for cmd, market, intro in zip(commands, (M, N), (2, 3)):
+            self.assertEqual(cmd["id"], intro)
+            self.assertEqual(cmd["subscribe"]["channel"], f"orderbook_v3:{market}")
+            self.assertTrue(cmd["subscribe"]["recoverable"])
+        keys = {} if recovered is None else recovered
+        await self.socket.reply(ack(offset=offsets[0], **keys), ack(3, offset=offsets[1]))
+        return task, commands
+
+    async def test_multiplex_seed_full_replace_no_quote_in_ack_and_age(self):
+        task, commands = await self.connect()
+        self.assertNotIn("recover", commands[0]["subscribe"])
+        await self.wait_count("rest_seed", 2)
+        self.assertEqual(self.feed.view(M)[0], "REST_SEED")
+        self.assertEqual(self.feed.metrics["stream_updates"], 0)
+        await self.socket.reply({}, push(pub(11, level=None, stamp=AT-400)))
+        self.assertEqual(await self.socket.sent_next(), {})
+        await self.wait_count("stream_updates", 1)
+        self.assertEqual(self.feed.view(M)[1].sides, ((), ()))
+        self.assertEqual(self.feed.view(N)[1].version, "002")
+        self.mono = 700
+        self.assertEqual(self.feed.view(M), ("STALE", None))
+        self.assertEqual(self.feed.view(N)[0], "REST_SEED")
+        self.assertFalse(task.done())
+
+    async def test_reconnect_resume_no_publication_then_real_replay_and_gap(self):
+        task, _ = await self.connect()
+        await self.wait_count("rest_seed", 2)
+        self.socket.allow_close.clear()
+        await self.socket.incoming.put(OSError("fixture stopped"))
+        await asyncio.wait_for(self.socket.closing.wait(), 1)
+        self.assertIsNone(self.feed.view(M)[1])
+        self.socket.allow_close.set()
+        with self.assertRaises(OSError):
+            await task
+        self.socket = Socket()
+        task, cmds = await self.connect(recovered={"recovered": True, "was_recovering": True})
+        self.assertEqual(cmds[0]["subscribe"]["offset"], 10)
+        await self.wait_count("rest_seed", 4)
+        self.assertEqual(self.feed.metrics["transport_recovered"], 1)
+        self.assertEqual(self.feed.metrics["replayed_publications"], 0)
+        self.assertEqual(self.feed.metrics["stream_updates"], 0)
+        await self.socket.incoming.put(OSError())
+        with self.assertRaises(OSError):
+            await task
+        self.socket = Socket()
+        task, _ = await self.connect(offsets=(11, 4), recovered={
+            "recovered": True, "was_recovering": True, "publications": [pub(11)]})
+        await self.wait_count("rest_seed", 6)
+        self.assertEqual(self.feed.metrics["replayed_publications"], 1)
+        self.assertEqual(self.feed.view(M)[1].version, "003")
+        await self.socket.reply(push(pub(13, version="004")))
+        with self.assertRaisesRegex(rt.FeedError, "BOOK_CURSOR_GAP"):
+            await task
+        self.assertIsNone(self.feed.view(M)[1])
+        self.assertEqual(self.feed.slots[M].cursor, ("E", 11))
+
+    async def test_recovery_miss_requires_fresh_rest_seed_and_reset_cursor(self):
+        task, _ = await self.connect()
+        await self.wait_count("rest_seed", 2)
+        await self.socket.incoming.put(OSError())
+        with self.assertRaises(OSError):
+            await task
+        self.socket = Socket()
+        self.seeds[M] = book(version="004")
+        task, _ = await self.connect(offsets=(32, 4), recovered={"recovered": False})
+        self.assertIsNone(self.feed.view(M)[1])
+        await self.wait_count("rest_seed", 4)
+        self.assertEqual(self.feed.metrics["transport_recovery_missed"], 2)
+        self.assertEqual(self.feed.slots[M].cursor, ("E", 32))
+        self.assertEqual(self.feed.view(M)[1].version, "004")
+        await self.socket.reply(push(pub(33, version="005")))
+        await self.wait_count("stream_updates", 1)
+        self.assertEqual(self.feed.view(M)[1].version, "005")
+
+    async def test_wrong_book_scope_fails_closed(self):
+        task, _ = await self.connect()
+        await self.wait_count("rest_seed", 2)
+        await self.socket.reply(push(pub(11, event="L456")))
+        with self.assertRaises(rt.FeedError):
+            await task
+        self.assertIsNone(self.feed.view(M)[1])
+        self.assertIsNone(self.feed.view(N)[1])
+
+    async def test_duplicate_and_stale_publication_cannot_refresh_an_old_book(self):
+        task, _ = await self.connect()
+        await self.wait_count("rest_seed", 2)
+        await self.socket.reply(push(pub(11, stamp=AT-500)), push(pub(11, stamp=AT)))
+        await self.wait_count("cursor_duplicate", 1)
+        self.mono = 600
+        self.assertIsNone(self.feed.view(M)[1])
+        await self.socket.reply(push(pub(12, version="004", stamp=AT-2000)))
+        await self.wait_count("stale_publications", 1)
+        self.assertIsNone(self.feed.view(M)[1])
+        self.assertEqual(self.feed.slots[M].fence.version, "004")
+        self.assertFalse(task.done())
+
+    async def test_replay_claim_without_sufficient_publications_fails_closed(self):
+        task, _ = await self.connect()
+        await self.wait_count("rest_seed", 2)
+        await self.socket.incoming.put(OSError())
+        with self.assertRaises(OSError):
+            await task
+        self.socket = Socket()
+        task, _ = await self.connect(offsets=(12, 4), recovered={
+            "recovered": True, "publications": [pub(11)]})
+        with self.assertRaisesRegex(rt.FeedError, "INCOMPLETE_RECOVERY_RANGE"):
+            await asyncio.wait_for(task, .5)
+        self.assertIsNone(self.feed.view(M)[1])
+
+    async def test_old_seed_cannot_publish_after_socket_loss(self):
+        release = threading.Event()
+        started, returned = threading.Event(), threading.Event()
+
+        def seed(market):
+            started.set()
+            release.wait(2)
+            returned.set()
+            return self.seeds[market]
+
+        self.feed.seed = seed
+        try:
+            task, _ = await self.connect()
+            self.assertTrue(await asyncio.to_thread(started.wait, 1))
+            self.socket.allow_close.clear()
+            await self.socket.incoming.put(OSError())
+            await asyncio.wait_for(self.socket.closing.wait(), 1)
+            release.set()
+            self.assertTrue(await asyncio.to_thread(returned.wait, 1))
+            await asyncio.sleep(.01)
+            self.assertIsNone(self.feed.view(M)[1])
+            self.assertEqual(self.feed.metrics["rest_seed"], 0)
+            self.socket.allow_close.set()
+            with self.assertRaises(OSError):
+                await task
+            self.socket = Socket()
+            await self.connect()
+            await self.wait_count("rest_seed", 2)
+            self.assertEqual(self.feed.metrics["rest_seed"], 2)
+        finally:
+            release.set()
+
+    async def test_connect_policy_denied_never_sends_subscription(self):
+        task = asyncio.create_task(self.feed.session())
+        self.tasks.append(task)
+        await self.socket.sent_next()
+        await self.socket.reply({"id": 1, "connect": {"client": "client", "subs": {"unexpected": {}}}})
+        with self.assertRaises(rt.FeedDenied):
+            await task
+        self.assertTrue(self.socket.sent.empty())
+        self.assertIsNone(self.feed.view(M)[1])
+
+
+class BoundaryTests(unittest.TestCase):
+    def test_exact_secure_transport_and_no_redirects(self):
+        try:
+            from websockets.datastructures import Headers
+            from websockets.exceptions import InvalidStatus
+            from websockets.http11 import Response
+        except ImportError:
+            self.skipTest("Toronto realtime optional dependency")
+        connection = rt._open_socket()
+        self.assertEqual(connection.uri, "wss://realtime.toronto.sx.bet/connection/websocket")
+        self.assertIs(connection.proxy, None)
+        self.assertTrue(connection.connection_kwargs["ssl"].check_hostname)
+        self.assertEqual(connection.connection_kwargs["ssl"].verify_mode, ssl.CERT_REQUIRED)
+        for loc in ("wss://host.invalid/elsewhere", "/elsewhere", "ws://host.invalid"):
+            redirect = InvalidStatus(Response(307, "Redirect", Headers(Location=loc)))
+            self.assertIs(connection.process_redirect(redirect), redirect)
+        self.assertFalse(connection.logger.isEnabledFor(50))
+
+    def test_route_and_binding_use_only_approved_exact_read_paths(self):
+        class Config:
+            key = "PRIVATE-NOT-TOKEN"
+        account = Account(TORONTO, "account", "account", "USDC")
+        seen = []
+
+        def fixture(url, key):
+            seen.append((url, key))
+            return 200, json.dumps({"token": SECRET}).encode()
+
+        def reads(url, query):
+            self.assertEqual(url, ORIGIN + "/orderbook-v3/snapshot/market")
+            self.assertEqual(dict(query), {"marketHash": M, "showTakerPerspective": "false"})
+            return 200, json.dumps({"status": "success", "data": book()}).encode()
+
+        with patch.object(rt, "_binding", return_value=dict(profile=TORONTO, account=account,
+                    public_transport=lambda *_: None, scoped_transport=reads,
+                    scopes={"MARKET_DATA_READ"})):
+            token, seed = rt._startup(Config(), fixture)
+        self.assertEqual(token(), SECRET)
+        self.assertEqual(seen, [(ORIGIN + "/user/realtime-token-v3/api-key", Config.key)])
+        self.assertEqual(seed(M), book())
+        for books in ([f"{M}=L123", f"{M}=L456"], ["any=L1"], [f"{M}=bad/value"], []):
+            with self.assertRaises(ValueError):
+                rt.routes(books)
+
+    def test_ephemeral_token_requested_only_after_verified_socket(self):
+        calls = []
+        @asynccontextmanager
+        async def socket():
+            raise OSError("handshake refused")
+            yield  # pragma: no cover
+
+        feed = rt.Feed({M: "L123"}, token=lambda: calls.append("requested"), seed=None, socket=socket)
+        with self.assertRaises(OSError):
+            asyncio.run(feed.session())
+        self.assertEqual(calls, [])
+
+
+class LocalRedirectTest(unittest.IsolatedAsyncioTestCase):
+    async def test_pinned_adapter_rejects_real_308_without_following_location(self):
+        try:
+            from websockets.exceptions import InvalidStatus
+        except ImportError:
+            self.skipTest("Toronto realtime optional dependency")
+        paths = []
+
+        async def handler(reader, writer):
+            try:
+                request = await reader.readuntil(b"\r\n\r\n")
+                paths.append(request.split(b"\r\n", 1)[0])
+                writer.write(b"HTTP/1.1 308 Permanent Redirect\r\nLocation: /wrong\r\n"
+                             b"Content-Length: 0\r\nConnection: close\r\n\r\n")
+                await writer.drain()
+            finally:
+                writer.close()
+                await writer.wait_closed()
+
+        async with await asyncio.start_server(handler, "127.0.0.1", 0) as listener:
+            port = listener.sockets[0].getsockname()[1]
+            # Test only the redirect hook via a synthetic loopback WS handshake.
+            # Production WSS URL and TLS are tested separately and never configurable.
+            factory = type(rt._open_socket())
+            with self.assertRaises(InvalidStatus):
+                async with factory(f"ws://127.0.0.1:{port}/original", proxy=None,
+                                   open_timeout=1):
+                    self.fail("Unexpected handshake success")
+        self.assertEqual(paths, [b"GET /original HTTP/1.1"])

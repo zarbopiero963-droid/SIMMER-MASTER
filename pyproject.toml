@@ -9,9 +9,13 @@ description = "SIMMER MASTER scoped MCP gateway and local SIM fixtures"
 requires-python = ">=3.11"
 dependencies = ["mcp==1.29.0", "jsonschema==4.26.0", "httpx==0.28.1", "starlette==1.6.0", "uvicorn==0.52.1"]
 
+[project.optional-dependencies]
+toronto-realtime = ["websockets==16.0"]
+
 [project.scripts]
 simmer-master-mcp = "simmer_master.mcp_stdio:main"
 simmer-master-paper-mcp = "simmer_master.paper_mcp_stdio:main"
+simmer-master-sx-toronto-realtime = "simmer_master.multiprovider.sx_toronto_realtime_runtime:main"
 simmer-master-sx-toronto-read = "simmer_master.multiprovider.sx_toronto_runtime:main"
 simmer-master-http = "simmer_master.mcp.http:main"
 simmer-master-offline = "simmer_master.ops.cli:main"
