@@ -42,17 +42,30 @@ def scan_catalog(
             or type(max_age_seconds) not in (int, float)
             or not isfinite(max_age_seconds) or not 0 < max_age_seconds <= 600):
         raise ValueError("Invalid catalog scan bounds")
-    start = clock()
-    if not isfinite(start):
-        raise ValueError("Invalid catalog clock")
+    def read_time():
+        try:
+            now = clock()
+            return now if type(now) in (float, int) and isfinite(now) else None
+        except Exception:
+            return None
+
+    start = read_time()
+    if start is None:
+        return CatalogScan((), False, "CLOCK_UNCERTAIN", 0.0)
+    latest = start
     rows = []
     cursor = None
     cursors = set()
     identities = set()
 
     def elapsed():
-        age = clock() - start
-        return age if isfinite(age) and age >= 0 else None
+        nonlocal latest
+        now = read_time()
+        if now is None or now < latest:
+            return None
+        latest = now
+        age = now - start
+        return age if isfinite(age) else None
 
     def stop(age, reason=None):
         if age is None:

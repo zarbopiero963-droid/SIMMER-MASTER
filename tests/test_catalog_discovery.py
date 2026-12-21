@@ -52,3 +52,51 @@ class CatalogDiscoveryTests(unittest.TestCase):
         time = iter([1.0, 0.0])
         self.assertEqual(self.scan([], clock=lambda: next(time)).reason, "CLOCK_UNCERTAIN")
         self.assertFalse(self.cursors)
+
+    def test_clock_regression_between_reads_discards_prior_rows(self):
+        time = iter([0.0, 0.0, 2.0, 1.0])
+        report = self.scan([CatalogPage(("a",), "p1")], clock=lambda: next(time))
+        self.assertEqual((report.rows, report.complete, report.reason), ((), False, "CLOCK_UNCERTAIN"))
+        self.assertEqual(self.cursors, [None])
+
+    def test_failed_or_non_numeric_clock_never_calls_reader(self):
+        for clock in (lambda: "0", lambda: False, lambda: float("nan"), iter(()).__next__):
+            report = self.scan([], clock=clock)
+            self.assertEqual((report.rows, report.complete, report.reason), ((), False, "CLOCK_UNCERTAIN"))
+            self.assertFalse(self.cursors)
+
+    def test_equal_ids_in_distinct_host_profiles_never_fallback(self):
+        from simmer_master.multiprovider.core import (
+            Capability, Environment, MarketKey, Profile, Registry, UnboundCapability,
+        )
+
+        toronto = Profile("sx-bet", Environment.TORONTO)
+        demo = Profile("kalshi", Environment.DEMO)
+        live = Profile("sx-bet", Environment.LIVE)
+        registry = Registry()
+        calls = []
+
+        def page(profile, *, fail=False):
+            def read(cursor):
+                calls.append((profile, cursor))
+                if fail:
+                    raise ValueError("provider denied the read")
+                return CatalogPage((MarketKey(profile, "same-id"),), None)
+            return read
+
+        registry.bind(toronto, Capability.MARKET_DATA, page(toronto, fail=True))
+        registry.bind(demo, Capability.MARKET_DATA, page(demo))
+
+        def scan(profile):
+            return scan_catalog(registry.require(profile, Capability.MARKET_DATA),
+                                lambda key: key.native_id, max_pages=2, max_age_seconds=5)
+        first = scan(toronto)
+        self.assertEqual((first.rows, first.reason), ((), "UPSTREAM_READ_FAILED"))
+        self.assertEqual(calls, [(toronto, None)])
+        second = scan(demo)
+        self.assertEqual(second.rows[0].native_id, "same-id")
+        self.assertNotEqual(second.rows[0], MarketKey(toronto, "same-id"))
+        self.assertEqual(second.rows[0].profile, demo)
+        with self.assertRaises(UnboundCapability):
+            scan(live)
+        self.assertEqual(calls, [(toronto, None), (demo, None)])

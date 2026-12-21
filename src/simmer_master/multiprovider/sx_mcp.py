@@ -25,6 +25,7 @@ _PRIVATE = re.compile(
 BOOK = "sm_sx_toronto_book_view"
 SINGLE = "sm_sx_toronto_single_fixture"
 CATALOG = "sm_sx_toronto_catalog_scan"
+CAPABILITIES = "sm_sx_toronto_discovery_capabilities"
 SCHEMA_SCOPES = {"PUBLIC": "sx_public", "MARKET_DATA_READ": "sx_market_data",
                  "ACCOUNT_READ": "sx_account"}
 # Snapshot the pre-existing allowlist at import; no dynamically registered endpoint.
@@ -148,7 +149,7 @@ def build_isolated_registry(*, profile, public_transport, account=None, scoped_t
     reader = SXV3Read(profile, public_transport=public_transport,
                       account=None if account is None else account.account,
                       scoped_transport=scoped_transport, scopes=scopes)
-    tools, dispatch, visible = [], {}, {}
+    tools, dispatch, visible, discovery_operations = [], {}, {}, {}
 
     def add(tool, handler, scope):
         name = tool["name"]
@@ -170,9 +171,37 @@ def build_isolated_registry(*, profile, public_transport, account=None, scoped_t
     for op, entry in _READS.items():
         scope = entry[1]
         if scope == "PUBLIC" or scope in scopes:
-            add(_read_contract(op, entry, read_source), partial(read, op, scope), SCHEMA_SCOPES[scope])
+            contract = _read_contract(op, entry, read_source)
+            add(contract, partial(read, op, scope), SCHEMA_SCOPES[scope])
+            discovery_operations[contract["name"]] = op
 
     if discovery:
+        # Discovery follows the same effective allowlist and schemas as dispatch.
+        # It never returns URL/path, credentials, operator/account values or
+        # assurances of provider availability, market liquidity or trading rights.
+        def describe():
+            exposed = registry.profile_scopes()
+            operations = [
+                {"operation": discovery_operations[t.name], "tool": t.name,
+                 "scope": exposed[t.name], "arguments": t.inputSchema}
+                for t in registry.tools() if t.name in discovery_operations
+            ]
+            return {"provider": profile.provider, "reference_environment": profile.environment.value,
+                    "source": read_source, "view": "BOUND_V3_GET_ONLY",
+                    "provider_availability": "NOT_PROBED", "operations": operations}
+
+        add(_contract(CAPABILITIES,
+                      "Describe GET operations bound to this runtime. Does not probe the provider.",
+                      _object({}), _object({"provider": {"const": profile.provider},
+                          "reference_environment": {"const": profile.environment.value},
+                          "source": {"const": read_source}, "view": {"const": "BOUND_V3_GET_ONLY"},
+                          "provider_availability": {"const": "NOT_PROBED"},
+                          "operations": {"type": "array", "items": _object({
+                              "operation": {"type": "string"}, "tool": {"type": "string"},
+                              "scope": {"enum": list(SCHEMA_SCOPES.values())},
+                              "arguments": {"type": "object"}})}})),
+            describe, SCHEMA_SCOPES["PUBLIC"])
+
         def scan(filters, maxPages=4):
             result = read_toronto_catalog(reader, filters=filters, max_pages=maxPages)
             return {"source": read_source, "reference_environment": "TORONTO",
@@ -243,7 +272,8 @@ def build_isolated_registry(*, profile, public_transport, account=None, scoped_t
         add(_contract(SINGLE, "Inspect a host-bound synthetic single-order scenario, never place or cancel.",
                       _object({}), output), scenario.inspect, "sx_single_fixture")
 
-    return Registry(tools, dispatch, scopes=visible)
+    registry = Registry(tools, dispatch, scopes=visible)
+    return registry
 
 
 def build_isolated_server(**binding):

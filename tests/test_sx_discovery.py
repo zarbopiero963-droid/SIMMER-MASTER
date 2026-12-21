@@ -76,3 +76,41 @@ class TorontoRegistryTests(unittest.TestCase):
         self.assertEqual(result["source"], "ISOLATED_BACKEND")
         self.assertEqual(result["reference_environment"], "TORONTO")
         self.assertEqual(queries[0][0], "https://api.toronto.sx.bet/markets/active")
+
+    def test_capability_view_tracks_actual_scoped_contracts_without_transport(self):
+        from simmer_master.multiprovider.ledger import Account
+        from simmer_master.multiprovider.sx_mcp import CAPABILITIES, build_isolated_registry
+
+        queries = []
+        def must_not_call(*args):
+            queries.append(args)
+            raise AssertionError("Capability discovery must not access the provider")
+
+        public = build_isolated_registry(profile=TORONTO, public_transport=must_not_call, discovery=True)
+        synthetic_owner = "0x" + "e" * 40
+        scoped = build_isolated_registry(
+            profile=TORONTO, public_transport=must_not_call, scoped_transport=lambda *args: must_not_call(*args),
+            account=Account(TORONTO, synthetic_owner, "private-portfolio", "USDC"),
+            scopes=frozenset({"MARKET_DATA_READ"}), discovery=True)
+        disabled = build_isolated_registry(profile=TORONTO, public_transport=must_not_call)
+
+        self.assertNotIn(CAPABILITIES, disabled.dispatch)
+        for registry, expected in ((public, {"sx_public"}), (scoped, {"sx_public", "sx_market_data"})):
+            result = registry.dispatch[CAPABILITIES]()
+            self.assertTrue(registry.accepts(CAPABILITIES, "outputSchema", result))
+            self.assertFalse(registry.accepts(CAPABILITIES, "inputSchema", {"includeHidden": True}))
+            self.assertEqual({e["scope"] for e in result["operations"]}, expected)
+            self.assertEqual(result["provider_availability"], "NOT_PROBED")
+            for row in result["operations"]:
+                tool = next(t for t in registry.tools() if t.name == row["tool"])
+                self.assertEqual(row["arguments"], tool.inputSchema)
+                self.assertEqual(set(row), {"operation", "tool", "scope", "arguments"})
+            self.assertNotIn(synthetic_owner, repr(result))
+            self.assertNotIn("private-portfolio", repr(result))
+        self.assertNotIn("sm_sx_get_best_odds_v3",
+                         {r["tool"] for r in public.dispatch[CAPABILITIES]()["operations"]})
+        self.assertIn("sm_sx_get_best_odds_v3",
+                      {r["tool"] for r in scoped.dispatch[CAPABILITIES]()["operations"]})
+        self.assertNotIn("sm_sx_get_user_balance_v3",
+                         {r["tool"] for r in scoped.dispatch[CAPABILITIES]()["operations"]})
+        self.assertFalse(queries)
