@@ -1,6 +1,7 @@
 """Owner-local, fixture-only PAPER scheduler. No provider or remote dispatch."""
 from contextlib import nullcontext
 import json
+import stat
 from fractions import Fraction
 
 from .execution.paper import PaperLedger, Snapshot, _TOKEN, _decimal, _digest, _json, _ts
@@ -18,11 +19,21 @@ class PaperRuntime:
         if type(config) is not ConfigStore or config.scope[1:] != ("paper", ledger.account):
             raise ValueError("Exact persisted local PAPER configuration scope required")
         self._ledger, self._config = ledger, config
-        with ledger._connect() as con:
+        self._binding = self._config_binding()
+        with config._tx(True), ledger._connect() as con:
+            if self._config_binding() != self._binding:
+                raise ValueError("PAPER configuration store identity changed")
+            existing = con.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name IN ('sr_binding','sr_switch')"
+            ).fetchall()
+            names = {row[0] for row in existing}
+            if names and names != {"sr_binding", "sr_switch"}:
+                raise ValueError("Unbound or incomplete PAPER runtime cannot be adopted")
             orders = con.execute("SELECT 1 FROM sqlite_master WHERE name='paper_orders'").fetchone()
             if orders and con.execute("SELECT 1 FROM paper_orders LIMIT 1").fetchone():
                 raise ValueError("Runtime cannot adopt a PAPER account with existing orders")
             for stmt in (
+                "CREATE TABLE IF NOT EXISTS sr_binding (id INTEGER PRIMARY KEY CHECK(id=1), identity TEXT NOT NULL)",
                 "CREATE TABLE IF NOT EXISTS sr_switch (id INTEGER PRIMARY KEY CHECK(id=1), enabled INTEGER NOT NULL)",
                 "CREATE TABLE IF NOT EXISTS sr_grants (grant_id TEXT PRIMARY KEY, strategy TEXT NOT NULL, principal TEXT NOT NULL, expires INTEGER NOT NULL, allowed_kind TEXT NOT NULL, version INTEGER NOT NULL, interval_ms INTEGER NOT NULL, revoked INTEGER NOT NULL)",
                 "CREATE TABLE IF NOT EXISTS sr_runs (strategy TEXT NOT NULL, run TEXT NOT NULL, intent TEXT NOT NULL, result TEXT NOT NULL, PRIMARY KEY(strategy,run))",
@@ -33,9 +44,25 @@ class PaperRuntime:
                 "CREATE TABLE IF NOT EXISTS sr_clock (id INTEGER PRIMARY KEY CHECK(id=1), stamp INTEGER NOT NULL)",
             ):
                 con.execute(stmt)
+            if not names:
+                con.execute("INSERT INTO sr_binding VALUES (1,?)", (self._binding,))
+            self._assert_bound(con)
             con.execute("INSERT OR IGNORE INTO sr_switch VALUES (1,0)")
             con.execute("INSERT OR IGNORE INTO sr_clock VALUES (1,0)")
             self._assert_managed(con)
+
+    def _config_binding(self):
+        path = self._config.path
+        meta = path.lstat()
+        if path.resolve(strict=True) != path or not stat.S_ISREG(meta.st_mode):
+            raise ValueError("PAPER configuration store must be a canonical regular file")
+        return _digest(["r101-runtime-binding-v1", self._config.scope,
+                        sorted(self._config.capabilities), str(path), meta.st_dev, meta.st_ino])
+
+    def _assert_bound(self, con):
+        if (self._config_binding() != self._binding or con.execute(
+                "SELECT identity FROM sr_binding WHERE id=1").fetchone() != (self._binding,)):
+            raise ValueError("PAPER runtime binding mismatch")
 
     @staticmethod
     def _assert_managed(con):
@@ -46,22 +73,26 @@ class PaperRuntime:
         if type(enabled) is not bool:
             raise ValueError("Explicit local switch required")
         with self._ledger._connect() as con:
+            self._assert_bound(con)
             con.execute("UPDATE sr_switch SET enabled=? WHERE id=1", (int(enabled),))
 
     def grant(self, grant_id, strategy, principal, *, expires, kind, version, interval_ms):
         self._kind(kind)
         with self._ledger._connect() as con:
+            self._assert_bound(con)
             con.execute("INSERT INTO sr_grants VALUES (?,?,?,?,?,?,?,0)",
                         (identifier(grant_id), identifier(strategy), identifier(principal), _ts(expires), kind, _ts(version), _ts(interval_ms)))
 
     def revoke(self, grant_id):
         with self._ledger._connect() as con:
+            self._assert_bound(con)
             if not con.execute("UPDATE sr_grants SET revoked=1 WHERE grant_id=?", (identifier(grant_id),)).rowcount:
                 raise ValueError("Unknown grant")
 
     def result(self, strategy, run):
         """Read committed evidence after crash; no retry or network."""
         with self._ledger._connect() as con:
+            self._assert_bound(con)
             row = con.execute("SELECT result FROM sr_runs WHERE strategy=? AND run=?",
                               (identifier(strategy), identifier(run))).fetchone()
             return json.loads(row[0]) if row else None
@@ -102,6 +133,7 @@ class PaperRuntime:
         # Trusted fixture observations have their own durable transaction.
         # A later admission denial cannot roll back the time or book watermark.
         with self._ledger._connect() as con:
+            self._assert_bound(con)
             self._assert_managed(con)
             old_clock = con.execute("SELECT stamp FROM sr_clock WHERE id=1").fetchone()[0]
             if old_clock > now_ms:
@@ -113,6 +145,7 @@ class PaperRuntime:
         # R101 writer lock is held through the PAPER commit. R101 is only read
         # while held, so there is no cross-database commit to reconcile.
         with lock as cfg, self._ledger._connect() as con:
+            self._assert_bound(con)
             config_identity = None
             if cfg is not None:
                 item = self._config._get(cfg, strategy)
@@ -209,7 +242,7 @@ class PaperRuntime:
             reason = decision.reason
             if reason not in {"STOP_LOSS", "TAKE_PROFIT"}:
                 return {"leg": index, "status": reason, "receipt": None}
-        key = _digest(["r101-paper-v1", strategy, run, index])
+        key = _digest(["r101-paper-v1", self._binding, strategy, run, index])
         receipt = self._ledger._match(con, key, token, side, qty, limit,
                                      _digest([token, side, str(qty), str(limit)]), snapshot, now_ms)
         if Fraction(receipt["position_quantity"]) > 0:

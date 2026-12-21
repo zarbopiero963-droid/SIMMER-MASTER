@@ -202,6 +202,29 @@ class RuntimeTests(unittest.TestCase):
                                    now_ms=3000,interval_ms=2000,kind="BATCH",legs=[leg("x",3)])
         self.assertEqual("FILLED",record["legs"][0]["status"])
 
+    def test_canonical_scope_and_physical_store_are_immutable(self):
+        self.runtime.enable(True)
+        out = self.run_tick("booked", 1, [leg("x", 1)])
+        for provider in ("polymarket", "local"):
+            other = ConfigStore(self.root / f"{provider}-alternate.sqlite",
+                                provider=provider, environment="paper", account="fixture",
+                                capabilities={"entry", "exit"})
+            with self.assertRaisesRegex(ValueError, "binding mismatch"):
+                PaperRuntime(self.reopen(), other)
+        reopened = ConfigStore(self.config.path, provider="local", environment="paper",
+                               account="fixture", capabilities={"entry", "exit"})
+        self.assertEqual(out, PaperRuntime(self.reopen(), reopened).result("s", "booked"))
+        self.config.path.rename(self.root / "prior.sqlite")
+        replaced = ConfigStore(self.config.path, provider="local", environment="paper",
+                               account="fixture", capabilities={"entry", "exit"})
+        with self.assertRaisesRegex(ValueError, "binding mismatch"):
+            PaperRuntime(self.reopen(), replaced)
+        with self.assertRaisesRegex(ValueError, "binding mismatch"):
+            self.runtime.result("s", "booked")
+        with self.assertRaisesRegex(ValueError, "binding mismatch"):
+            self.run_tick("attempt", 2, [leg("x", 2, "SELL")], "MANUAL_EXIT")
+        self.assertEqual(1, self.ledger.state()["receipt_count"])
+
     def test_grant_scope_and_dedicated_account(self):
         self.runtime.enable(True)
         with self.assertRaisesRegex(ValueError, "grant"):

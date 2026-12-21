@@ -13,6 +13,17 @@ separato non dipende dallo stato della strategia. La produzione dei segnali,
 le quote e il dimensionamento sono input della fixture, non interpretazione
 automatica di tutte le condizioni dichiarative R101.
 
+L'istanza registra una sola associazione nel ledger: provider, ambiente,
+account, capacità e identità fisica del ConfigStore (percorso canonico,
+device e inode). Con lo stesso account PAPER non si può passare da
+`local` a `polymarket` né sostituire il database della configurazione.
+Il normale riavvio sullo stesso file conserva grant, attribuzioni e
+risultati. Una copia, un trasferimento o un ripristino su un nuovo inode
+fallisce chiuso: questo unit non include una migrazione dell'identità.
+Un archivio runtime precedente privo di associazione non viene adottato.
+L'associazione viene controllata anche per il cashout manuale e le letture;
+il manuale resta indipendente dallo stato R101 e dal kill switch automatico.
+
 Il kill switch persistente parte spento. Un grant locale è vincolato a
 strategia, principal, tipo operazione, revisione, intervallo e scadenza.
 La revoca è permanente per ID ed è serializzata con l'ammissione. Il cashout
