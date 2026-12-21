@@ -63,3 +63,27 @@ di riqualifica sono in colonne distinte. Controllo riproducibile:
   versione o una certificazione OAuth/ledger sulla seconda VPS.
 - Il dimensionamento Agent37 e la disponibilità di una porta aggiuntiva
   restano distinti dai gate software. Non si apre alcuna porta in U40.
+
+## Prova complementare su runner Linux puliti
+
+`u40-portability.yml` usa tre runner effimeri Ubuntu 24.04 con systemd:
+A, B e un host di ritorno A' di classe uguale ma con boot ID distinto. A
+sigilla la wheelhouse, poi ogni host installa gli stessi byte verificati.
+La supervisione è reale; il processo fixture usa una rete privata. Prima di
+trasferire lo stato si mette in pausa e si maschera il servizio sorgente,
+verificando che non possa ripartire. Il gate di ripristino respinge il
+trasferimento senza prova di fencing. B avanza lo stato, A' riusa la
+release A e recupera lo stato avanzato senza una seconda ricevuta. I
+checksum attestano integrità di questi artefatti CI, non firme o
+protezione contro un amministratore malevolo.
+
+In ogni passaggio il vero MCP STDIO ispeziona il ledger locale fittizio
+con scope ristretto. L'export deve coincidere con saldo, riserve, valuta
+e precisione; il report legge un'osservazione sintetica dichiarata, e
+non va chiamato telemetria di produzione. Non si trasferiscono credenziali
+o grant privati reali. Lo stesso artefatto su A/B/A' non è prova di
+rollback fra versioni (scenario distinto di #124), né un ritorno sulla
+medesima macchina A, deploy sulla VPS owner, esposizione, book pubblico
+ammesso a PAPER o prova unica di 24 ore. Gli esiti delle tre fasi sullo
+SHA esatto restano prove offline e non autorizzano il merge di U40 se
+gli altri requisiti E-03/M17 sono aperti.
