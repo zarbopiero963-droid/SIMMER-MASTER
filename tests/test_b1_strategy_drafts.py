@@ -9,7 +9,8 @@ import threading
 import unittest
 from pathlib import Path
 
-from simmer_master.strategy_drafts import DraftError, DraftStore, make_legacy_wizard_validator
+from simmer_master.strategy_drafts import (DraftError, DraftStore, make_legacy_wizard_validator,
+                                           validate_r1_wizard)
 
 
 class PersistentDraftTest(unittest.TestCase):
@@ -283,7 +284,7 @@ raise AssertionError("caller received a result")
 
     def test_wizard_round_trips_incomplete_then_confirms_legacy_spec(self):
         partial = {"schema_version": 1, "name": "sample", "spec": None,
-                   "wizard": {"step": "market", "selections": {"league": None, "live": False},
+                   "wizard": {"step": "market", "selections": {"league": None, "live": False, "market": "another-fixture", "stake_units": 2},
                               "decisions": [], "pending": ["market"]}}
         validator = make_legacy_wizard_validator(capabilities=["entry"])
         wizard = DraftStore(self.path, **self.scope, validate_for_review=validator)
@@ -300,7 +301,9 @@ raise AssertionError("caller received a result")
         wizard.save("a", request="spec", expected_revision=1, payload=complete)
         result = wizard.prepare_review("a", expected_revision=2)
         self.assertEqual(result["summary"]["configuration"], spec)
-        self.assertIs(result["summary"]["wizard"]["selections"]["live"], False)
+        self.assertNotIn("wizard", result["summary"])
+        self.assertNotIn("another-fixture", repr(result["summary"]))
+        self.assertIs(wizard.get("a")["payload"]["wizard"]["selections"]["live"], False)
         saved = self.open().confirm_review("a", revision=2, review_id=result["review_id"])
         self.assertEqual(saved["summary"], result["summary"])
         self.assertFalse(saved["executable"])
@@ -400,3 +403,55 @@ raise AssertionError("caller received a result")
         self.assertEqual(recovered.confirm_review("legacy", revision=1, review_id=review), saved)
         recovered.archive("legacy", expected_revision=1, request="archive")
         self.assertIsNotNone(recovered.metadata("legacy")["recorded_at"])
+
+    def test_native_r1_deep_recipe_round_trip_and_exact_confirmation(self):
+        leaf = {"op": "BETWEEN", "field": "ask_micros", "value": ["10.00", "90.25"]}
+        nested = {"op": "OR", "children": [leaf, {"op": "FOR", "condition": leaf,
+                                                "duration_s": 2, "max_gap_s": 1}]}
+        for _ in range(9):
+            nested = {"op": "NOT", "children": [nested]}
+        spec = {"version": 1, "market": "demo-1", "branches": [{
+            "id": "test", "condition": {"version": 1, "condition": nested},
+            "action": "buy", "quantity": 1, "expires_after_s": 2,
+        }]}
+        wizard = {"step": "review", "pending": [],
+                  "selections": {"market": "another", "quantity": 200},
+                  "decisions": [{"message": "old selection"}]}
+        payload = {"schema_version": 1, "configuration_kind": "R1_REPLAY_V1",
+                   "name": "nested offline", "spec": spec, "wizard": wizard}
+        owner = DraftStore(self.path, **self.scope, validate_for_review=validate_r1_wizard)
+        owner.save("r1", request="r1-new", expected_revision=0, payload=payload)
+        reopened = DraftStore(self.path, **self.scope, validate_for_review=validate_r1_wizard)
+        self.assertEqual(reopened.get("r1")["payload"], payload)
+        review = reopened.prepare_review("r1", expected_revision=1)
+        self.assertEqual(review["summary"]["configuration"], spec)
+        self.assertNotIn("wizard", review["summary"])
+        self.assertNotIn("another", repr(review["summary"]))
+        saved = self.open().confirm_review("r1", revision=1, review_id=review["review_id"])
+        self.assertFalse(saved["executable"])
+        self.assertEqual(saved, self.open().confirm_review("r1", revision=1, review_id=review["review_id"]))
+        for bad_branch in (
+            dict(spec["branches"][0], action="withdraw"),
+            dict(spec["branches"][0], condition={"version": 1, "condition":
+                                                 {"op": "LT", "field": "balance", "value": "3"}}),
+        ):
+            with self.assertRaisesRegex(DraftError, "not supported"):
+                validate_r1_wizard(dict(payload, spec=dict(spec, branches=[bad_branch])))
+        too_deep = {}
+        for _ in range(33):
+            too_deep = {"next": too_deep}
+        with self.assertRaisesRegex(DraftError, "too complex"):
+            owner.save("deep", request="deep", expected_revision=0, payload=too_deep)
+
+    def test_pending_v4_review_requires_new_summary(self):
+        owner = DraftStore(self.path, **self.scope, validate_for_review=lambda value: value)
+        owner.save("a", request="a", expected_revision=0, payload={"name": "one"})
+        old = owner.prepare_review("a", expected_revision=1)["review_id"]
+        with sqlite3.connect(self.path) as db:
+            db.execute("PRAGMA user_version=4")
+        reopened = DraftStore(self.path, **self.scope, validate_for_review=lambda value: value)
+        with self.assertRaisesRegex(DraftError, "Unknown draft review"):
+            reopened.confirm_review("a", revision=1, review_id=old)
+        fresh = reopened.prepare_review("a", expected_revision=1)["review_id"]
+        self.assertNotEqual(old, fresh)
+        self.assertEqual(reopened.confirm_review("a", revision=1, review_id=fresh)["state"], "SAVED")

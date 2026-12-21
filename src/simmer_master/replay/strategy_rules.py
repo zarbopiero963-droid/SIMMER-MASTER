@@ -38,19 +38,8 @@ def _node_count(node):
     return 1 + sum(_node_count(c) for c in node.children)
 
 
-def replay_rules(
-    raw_tape: bytes, strategy: dict, *, end_epoch_s: int, slippage_bps: int = 0,
-) -> dict:
-    """Evaluate only the current tape row; use strictly later rows for fills.
-
-    The cutoff is exclusive for decisions, fills and marks. Each ordered branch
-    is eligible only when every higher-priority branch declined the row.
-    FALSE may select an explicit ELSE. UNKNOWN blocks lower branches and ELSE.
-    """
-    dataset = parse(raw_tape)
-    bounded(end_epoch_s, 2, 4_102_444_800)
-    if dataset.signals:
-        raise TapeError("Rule replay rejects precomputed tape signals")
+def compile_replay_strategy(strategy: dict) -> tuple[str, tuple[Branch, ...]]:
+    """Validate and compile an R1 recipe without market data or execution."""
     if type(strategy) is not dict or set(strategy) != {"version", "market", "branches"}:
         raise TapeError("Invalid rule strategy")
     if type(strategy["version"]) is not int or strategy["version"] != 1:
@@ -80,6 +69,23 @@ def replay_rules(
                 raise TapeError("Invalid ELSE or incompatible ONCE")
             otherwise = _action(raw_else)
         branches.append(Branch(name, condition, _action(spec), otherwise))
+    return market, tuple(branches)
+
+
+def replay_rules(
+    raw_tape: bytes, strategy: dict, *, end_epoch_s: int, slippage_bps: int = 0,
+) -> dict:
+    """Evaluate only the current tape row; use strictly later rows for fills.
+
+    The cutoff is exclusive for decisions, fills and marks. Each ordered branch
+    is eligible only when every higher-priority branch declined the row.
+    FALSE may select an explicit ELSE. UNKNOWN blocks lower branches and ELSE.
+    """
+    dataset = parse(raw_tape)
+    bounded(end_epoch_s, 2, 4_102_444_800)
+    if dataset.signals:
+        raise TapeError("Rule replay rejects precomputed tape signals")
+    market, branches = compile_replay_strategy(strategy)
     evaluators = [TemporalEvaluator(branch.condition) for branch in branches]
     rows = tuple(q for q in dataset.quote_rows if q.market == market and q.ts < end_epoch_s)
     if not rows:

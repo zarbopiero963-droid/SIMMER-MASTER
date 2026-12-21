@@ -15,6 +15,8 @@ class DraftError(ValueError):
 
 
 _APPLICATION_ID = 0x42314452  # B1DR
+# The R1 wizard adds nested objects/lists around a depth-bounded rule AST.
+_MAX_JSON_DEPTH = 32
 
 
 def _id(value):
@@ -37,7 +39,7 @@ def _encode(value):
     def check(v, depth):
         nonlocal count, characters
         count += 1
-        if depth > 16 or count > 4096:
+        if depth > _MAX_JSON_DEPTH or count > 4096:
             raise DraftError("Draft too complex")
         if type(v) is dict:
             for k, item in v.items():
@@ -86,44 +88,50 @@ class DraftStore:
         with self._tx(write=True, initialize=True) as db:
             application_id, = db.execute("PRAGMA application_id").fetchone()
             version, = db.execute("PRAGMA user_version").fetchone()
-            if (application_id, version) == (_APPLICATION_ID, 4):
+            if (application_id, version) == (_APPLICATION_ID, 5):
                 return
-            if (application_id, version) != (_APPLICATION_ID, 3):
-                if (application_id, version) == (_APPLICATION_ID, 1):
-                    db.execute("ALTER TABLE b1_draft_requests ADD COLUMN "
-                               "operation TEXT NOT NULL DEFAULT 'SAVE'")
-                elif (application_id, version) != (_APPLICATION_ID, 2):
-                    if (application_id, version) != (0, 0) or db.execute(
-                        "SELECT 1 FROM sqlite_schema LIMIT 1"
-                    ).fetchone():
-                        raise DraftError("Not a draft database")
-                    db.execute(f"PRAGMA application_id={_APPLICATION_ID}")
-                    db.execute("""CREATE TABLE b1_draft_revisions (
+            if (application_id, version) != (_APPLICATION_ID, 4):
+                if (application_id, version) != (_APPLICATION_ID, 3):
+                    if (application_id, version) == (_APPLICATION_ID, 1):
+                        db.execute("ALTER TABLE b1_draft_requests ADD COLUMN "
+                                   "operation TEXT NOT NULL DEFAULT 'SAVE'")
+                    elif (application_id, version) != (_APPLICATION_ID, 2):
+                        if (application_id, version) != (0, 0) or db.execute(
+                            "SELECT 1 FROM sqlite_schema LIMIT 1"
+                        ).fetchone():
+                            raise DraftError("Not a draft database")
+                        db.execute(f"PRAGMA application_id={_APPLICATION_ID}")
+                        db.execute("""CREATE TABLE b1_draft_revisions (
+                            scope TEXT NOT NULL, draft TEXT NOT NULL, revision INTEGER NOT NULL,
+                            payload TEXT NOT NULL, PRIMARY KEY(scope, draft, revision))""")
+                        db.execute("""CREATE TABLE b1_draft_requests (
+                            scope TEXT NOT NULL, request TEXT NOT NULL, draft TEXT NOT NULL,
+                            revision INTEGER NOT NULL, operation TEXT NOT NULL DEFAULT 'SAVE',
+                            PRIMARY KEY(scope, request), FOREIGN KEY(scope, draft, revision)
+                            REFERENCES b1_draft_revisions(scope, draft, revision))""")
+                    db.execute("""CREATE TABLE b1_draft_reviews (
                         scope TEXT NOT NULL, draft TEXT NOT NULL, revision INTEGER NOT NULL,
-                        payload TEXT NOT NULL, PRIMARY KEY(scope, draft, revision))""")
-                    db.execute("""CREATE TABLE b1_draft_requests (
-                        scope TEXT NOT NULL, request TEXT NOT NULL, draft TEXT NOT NULL,
-                        revision INTEGER NOT NULL, operation TEXT NOT NULL DEFAULT 'SAVE',
-                        PRIMARY KEY(scope, request), FOREIGN KEY(scope, draft, revision)
+                        review TEXT NOT NULL, summary TEXT NOT NULL,
+                        PRIMARY KEY(scope, draft, revision), UNIQUE(scope, review),
+                        FOREIGN KEY(scope, draft, revision)
                         REFERENCES b1_draft_revisions(scope, draft, revision))""")
-                db.execute("""CREATE TABLE b1_draft_reviews (
+                    db.execute("""CREATE TABLE b1_draft_confirmations (
+                        scope TEXT NOT NULL, review TEXT NOT NULL, PRIMARY KEY(scope, review),
+                        FOREIGN KEY(scope, review) REFERENCES b1_draft_reviews(scope, review))""")
+                db.execute("ALTER TABLE b1_draft_revisions ADD COLUMN state TEXT "
+                           "NOT NULL DEFAULT 'DRAFT'")
+                db.execute("ALTER TABLE b1_draft_revisions ADD COLUMN recorded_at TEXT")
+                db.execute("""CREATE TABLE b1_delete_previews (
                     scope TEXT NOT NULL, draft TEXT NOT NULL, revision INTEGER NOT NULL,
-                    review TEXT NOT NULL, summary TEXT NOT NULL,
-                    PRIMARY KEY(scope, draft, revision), UNIQUE(scope, review),
-                    FOREIGN KEY(scope, draft, revision)
-                    REFERENCES b1_draft_revisions(scope, draft, revision))""")
-                db.execute("""CREATE TABLE b1_draft_confirmations (
-                    scope TEXT NOT NULL, review TEXT NOT NULL, PRIMARY KEY(scope, review),
-                    FOREIGN KEY(scope, review) REFERENCES b1_draft_reviews(scope, review))""")
-            db.execute("ALTER TABLE b1_draft_revisions ADD COLUMN state TEXT "
-                       "NOT NULL DEFAULT 'DRAFT'")
-            db.execute("ALTER TABLE b1_draft_revisions ADD COLUMN recorded_at TEXT")
-            db.execute("""CREATE TABLE b1_delete_previews (
-                scope TEXT NOT NULL, draft TEXT NOT NULL, revision INTEGER NOT NULL,
-                confirmation TEXT NOT NULL, PRIMARY KEY(scope,draft,revision),
-                FOREIGN KEY(scope,draft,revision)
-                REFERENCES b1_draft_revisions(scope,draft,revision))""")
-            db.execute("PRAGMA user_version=4")
+                    confirmation TEXT NOT NULL, PRIMARY KEY(scope,draft,revision),
+                    FOREIGN KEY(scope,draft,revision)
+                    REFERENCES b1_draft_revisions(scope,draft,revision))""")
+            # Pending reviews produced before v5 may include unsafe overlapping
+            # wizard metadata. They must be presented again; historic receipts stay.
+            db.execute("""DELETE FROM b1_draft_reviews AS r WHERE NOT EXISTS (
+                SELECT 1 FROM b1_draft_confirmations c
+                WHERE (c.scope,c.review)=(r.scope,r.review))""")
+            db.execute("PRAGMA user_version=5")
 
     @contextmanager
     def _tx(self, *, write=False, initialize=False):
@@ -142,7 +150,7 @@ class DraftStore:
                 if not initialize:
                     application_id, = db.execute("PRAGMA application_id").fetchone()
                     version, = db.execute("PRAGMA user_version").fetchone()
-                    if (application_id, version) != (_APPLICATION_ID, 4):
+                    if (application_id, version) != (_APPLICATION_ID, 5):
                         raise DraftError("Not a draft database")
                 yield db
                 db.commit()
@@ -387,46 +395,67 @@ class DraftStore:
         return self._result(draft, *row)
 
 
-def make_legacy_wizard_validator(*, capabilities):
-    """Build the offline review adapter for the existing strategy config only.
+def _wizard_document(payload, *, kind=None):
+    fields = {"schema_version", "name", "spec", "wizard"}
+    if kind is not None:
+        fields.add("configuration_kind")
+    if (type(payload) is not dict or set(payload) != fields
+            or type(payload["schema_version"]) is not int or payload["schema_version"] != 1
+            or (kind is not None and payload["configuration_kind"] != kind)):
+        raise DraftError("Incomplete or unsupported wizard configuration")
+    name, wizard = payload["name"], payload["wizard"]
+    if (type(name) is not str or not name.strip() or len(name) > 160
+            or type(wizard) is not dict or set(wizard) != {"step", "selections", "decisions", "pending"}):
+        raise DraftError("Incomplete wizard metadata")
+    if (type(wizard["step"]) is not str or not wizard["step"].strip() or len(wizard["step"]) > 128
+            or type(wizard["selections"]) is not dict or type(wizard["decisions"]) is not list
+            or type(wizard["pending"]) is not list):
+        raise DraftError("Invalid wizard metadata")
+    if wizard["pending"]:
+        raise DraftError("Wizard has pending decisions")
+    # The wizard fields are navigation notes, not a second definition of the
+    # strategy. Keep them in the draft; the validated review never copies them.
+    return name, payload["spec"]
 
-    Capabilities come from the trusted installation, not from an AI-generated
-    document. An incomplete wizard document remains storable as a draft.
-    """
+
+def _wizard_summary(kind, name, config, *limitations):
+    return {
+        "configuration_kind": kind,
+        "name": name,
+        "configuration": config,
+        "limitations": ["LOCAL_CONFIRMATION_ONLY", "NO_PROVIDER_VALIDATION",
+                        "NO_EXECUTION_AUTHORIZATION", *limitations],
+    }
+
+
+def make_legacy_wizard_validator(*, capabilities):
+    """Build the offline review adapter for the existing strategy config only."""
     from .strategy_config import ConfigError, validate
 
     allowed = frozenset(capabilities)
 
     def review(payload):
-        if (type(payload) is not dict
-                or set(payload) != {"schema_version", "name", "spec", "wizard"}
-                or type(payload["schema_version"]) is not int
-                or payload["schema_version"] != 1):
-            raise DraftError("Incomplete or unsupported wizard configuration")
-        name, wizard = payload["name"], payload["wizard"]
-        if (type(name) is not str or not name.strip() or len(name) > 160
-                or type(wizard) is not dict
-                or set(wizard) != {"step", "selections", "decisions", "pending"}):
-            raise DraftError("Incomplete wizard metadata")
-        if (type(wizard["step"]) is not str or not wizard["step"].strip()
-                or len(wizard["step"]) > 128
-                or type(wizard["selections"]) is not dict
-                or type(wizard["decisions"]) is not list
-                or type(wizard["pending"]) is not list):
-            raise DraftError("Invalid wizard metadata")
-        if wizard["pending"]:
-            raise DraftError("Wizard has pending decisions")
+        name, spec = _wizard_document(payload)
         try:
-            config = json.loads(validate(payload["spec"], allowed))
+            config = json.loads(validate(spec, allowed))
         except ConfigError as exc:
             raise DraftError("Strategy configuration not supported") from exc
-        return {
-            "configuration_kind": "LEGACY_CONFIG_V1",
-            "name": name,
-            "configuration": config,
-            "wizard": wizard,
-            "limitations": ["LOCAL_CONFIRMATION_ONLY", "NO_PROVIDER_VALIDATION",
-                            "NO_EXECUTION_AUTHORIZATION"],
-        }
+        return _wizard_summary("LEGACY_CONFIG_V1", name, config)
 
     return review
+
+
+def validate_r1_wizard(payload):
+    """Review a native R1 replay recipe with the same compiler as backtest."""
+    from .replay.strategy_rules import compile_replay_strategy
+
+    kind = "R1_REPLAY_V1"
+    name, spec = _wizard_document(payload, kind=kind)
+    try:
+        # Keep the original JSON, including exact decimal strings and branch
+        # order. Validation checks both conditions and simulated actions.
+        compile_replay_strategy(spec)
+    except ValueError as exc:
+        raise DraftError("R1 strategy configuration not supported") from exc
+    return _wizard_summary(kind, name, spec, "BACKTEST_RECIPE_ONLY",
+                           "FEES_AND_FILL_RESULTS_DEPEND_ON_TAPE")
