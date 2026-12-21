@@ -12,7 +12,7 @@ from ..mcp.registry import Registry
 from .core import Profile
 from .ledger import Account
 from .sx_realtime import TorontoBook
-from .sx_discovery import CONTEXT_CURSOR, CONTEXT_DOMAINS, TorontoContextPager, read_toronto_catalog
+from .sx_discovery import CONTEXT_CURSOR, CONTEXT_DOMAINS, MARKET_CURSOR, TorontoContextPager, TorontoMarketPager
 from .sx_v3_contract import ROUTES
 from .sx_v3_order_fixture import SingleBinding, reconcile_fixture
 from .sx_v3_read import ReadError, SCOPES, SXV3Read, TORONTO
@@ -203,24 +203,36 @@ def build_isolated_registry(*, profile, public_transport, account=None, scoped_t
                               "arguments": {"type": "object"}})}})),
             describe, SCHEMA_SCOPES["PUBLIC"])
 
-        def scan(filters, maxPages=4):
-            result = read_toronto_catalog(reader, filters=filters, max_pages=maxPages)
-            return {"source": read_source, "reference_environment": "TORONTO",
-                    "markets": _wire(result.rows), "complete": result.complete,
-                    "reason": result.reason, "age_seconds": result.age_seconds}
+        market_pager = TorontoMarketPager(reader)
+
+        def scan(filters=None, maxPages=4, cursor=None):
+            data = market_pager.resume(cursor) if cursor is not None else market_pager.open(filters, maxPages)
+            return {"source": read_source, "reference_environment": profile.environment.value,
+                    **data, "markets": _wire(data["markets"])}
 
         source_filters = _READS["getActiveMarkets"][2]
         filter_schema = {key: _query_schema(kind, rules)
                          for key, (kind, _, rules) in source_filters.items() if key != "paginationKey"}
         filter_schema["pageSize"].update(minimum=1, maximum=100)
-        add(_contract(CATALOG, "Read Toronto active-market pages; partial coverage is explicit. No order action.",
-                      _object({"filters": _object(filter_schema, []),
-                               "maxPages": {"type": "integer", "minimum": 1, "maximum": 4}}, ["filters"]),
+        fields = _object(filter_schema, [])
+        fields["not"] = {"required": ["type", "betGroup"]}
+        batch_size = {"type": "integer", "minimum": 1, "maximum": 4}
+        market_cursor = {"type": "string", "pattern": MARKET_CURSOR}
+        batch_schema = _object({"filters": fields, "maxPages": batch_size, "cursor": market_cursor}, [])
+        batch_schema["oneOf"] = [_object({"filters": fields, "maxPages": batch_size}, ["filters"]),
+                                 _object({"cursor": market_cursor})]
+        add(_contract(CATALOG, "Read Toronto active-market pages; continue with nextCursor. "
+                      "A completed traversal is not a single provider snapshot or trading permission.",
+                      batch_schema,
                       _object({"source": {"const": read_source},
-                               "reference_environment": {"const": "TORONTO"},
+                               "reference_environment": {"const": profile.environment.value},
                                "markets": {"type": "array", "items": {"type": "object"}},
                                "complete": {"type": "boolean"}, "reason": {"type": ["string", "null"]},
-                               "age_seconds": {"type": "number", "minimum": 0}})),
+                               "age_seconds": {"type": "number", "minimum": 0},
+                               "dataMode": {"enum": ["PROVIDER_PAGE_BATCH", "LOCAL_REPLAY"]},
+                               "coverage": {"const": "NON_ATOMIC_PROVIDER_TRAVERSAL"},
+                               "freshness": {"enum": ["WITHIN_READ_WINDOW", "HISTORICAL_BATCH", "UNAVAILABLE"]},
+                               "nextCursor": {"type": ["string", "null"], "pattern": MARKET_CURSOR}})),
             scan, SCHEMA_SCOPES["PUBLIC"])
 
         pager = TorontoContextPager(reader)
@@ -331,7 +343,8 @@ def build_isolated_server(**binding):
         except ValueError as exc:
             # A fixed allowlist, not the exception string furnished by a provider or callback.
             code = str(exc)
-            if name == CONTEXT and code == "SX_CONTEXT_CURSOR_UNAVAILABLE":
+            if (name, code) in {(CONTEXT, "SX_CONTEXT_CURSOR_UNAVAILABLE"),
+                                (CATALOG, "SX_MARKET_CURSOR_UNAVAILABLE")}:
                 raise ValueError(code) from None
             if binding.get("read_source") == "TORONTO_HTTPS_GET" and code in {
                 "SX_TRANSPORT_FAILED", "SX_PROVIDER_BAD_REQUEST", "SX_PROVIDER_UNAUTHENTICATED",

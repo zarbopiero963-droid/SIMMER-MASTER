@@ -22,14 +22,14 @@ class TorontoDiscoveryTests(unittest.TestCase):
 
     def test_short_page_uses_only_official_cursor_and_projects(self):
         reader = self.reader([
-            (200, {"markets": [{"marketHash": A, "sportId": 2, "private": "do not return"}],
+            (200, {"markets": [{"marketHash": A, "sportId": 2, "leagueId": 8, "private": "do not return"}],
                    "nextKey": "p1"}),
-            (200, {"markets": [{"marketHash": B, "liveEnabled": False}]})
+            (200, {"markets": [{"marketHash": B, "leagueId": 8, "liveEnabled": False}]})
         ])
         result = read_toronto_catalog(reader, filters={"leagueId": 8})
         self.assertTrue(result.complete)
-        self.assertEqual(result.rows, ({"marketHash": A, "sportId": 2},
-                                       {"marketHash": B, "liveEnabled": False}))
+        self.assertEqual(result.rows, ({"marketHash": A, "sportId": 2, "leagueId": 8},
+                                       {"marketHash": B, "leagueId": 8, "liveEnabled": False}))
         self.assertEqual([url for url, _ in self.requests],
                          ["https://api.toronto.sx.bet/markets/active"] * 2)
         self.assertNotIn("paginationKey", self.requests[0][1])
@@ -244,3 +244,49 @@ class TorontoRegistryTests(unittest.TestCase):
             page = pager.open("events", {"leagueId": 8}, 100)
             self.assertEqual((page["rows"], page["reason"], page["complete"], page["nextCursor"]),
                              ([], reason, False, None))
+
+    def test_market_continuation_crosses_four_pages_preserving_filter_and_line(self):
+        from simmer_master.multiprovider.sx_mcp import CATALOG, build_isolated_registry
+        batches = []
+        def get(url, pairs):
+            query = dict(pairs)
+            batches.append((url, query))
+            i = len(batches)
+            row = {"marketHash": f"0x{i:064x}", "leagueId": 8, "line": 6.5}
+            data = {"markets": [row]}
+            if i < 6:
+                data["nextKey"] = f"native-{i}"
+            return 200, json.dumps({"status": "success", "data": data}).encode()
+        registry = build_isolated_registry(profile=TORONTO, public_transport=get, discovery=True)
+        args = {"filters": {"leagueId": 8, "pageSize": 1}, "maxPages": 4}
+        first = registry.dispatch[CATALOG](**args)
+        self.assertEqual((len(first["markets"]), first["reason"]), (4, "PAGE_BUDGET"))
+        token = first["nextCursor"]
+        self.assertTrue(registry.accepts(CATALOG, "inputSchema", {"cursor": token}))
+        self.assertFalse(registry.accepts(CATALOG, "inputSchema", {"cursor": token, **args}))
+        self.assertFalse(registry.accepts(CATALOG, "inputSchema",
+                                         {"filters": {"type": [1], "betGroup": "group"}}))
+        for _ in range(2):
+            last = registry.dispatch[CATALOG](cursor=token)
+            self.assertTrue(last["complete"])
+            self.assertIsNone(last["nextCursor"])
+            self.assertEqual(len(last["markets"]), 2)
+            self.assertEqual(last["markets"][0]["line"], "6.5")
+            self.assertTrue(registry.accepts(CATALOG, "outputSchema", last))
+        self.assertEqual([q.get("paginationKey") for _, q in batches], [None] + [f"native-{i}" for i in range(1, 6)])
+        self.assertTrue(all(q["leagueId"] == "8" for _, q in batches))
+        self.assertNotIn("native-", repr(first))
+
+    def test_market_continuation_rejects_wrong_parent_and_cross_batch_duplicates(self):
+        from simmer_master.multiprovider.sx_mcp import CATALOG, build_isolated_registry
+        for row, expected in (({"marketHash": A, "leagueId": 8}, "PAGINATION_DRIFT"),
+                              ({"marketHash": B, "leagueId": 9}, "INVALID_PAGE")):
+            replies = iter([{"markets": [{"marketHash": A, "leagueId": 8}], "nextKey": "next"},
+                            {"markets": [row]}])
+            def get(*args):
+                return 200, json.dumps({"status": "success", "data": next(replies)}).encode()
+            registry = build_isolated_registry(profile=TORONTO, public_transport=get, discovery=True)
+            first = registry.dispatch[CATALOG](filters={"leagueId": 8}, maxPages=1)
+            final = registry.dispatch[CATALOG](cursor=first["nextCursor"])
+            self.assertEqual((final["markets"], final["complete"], final["reason"], final["nextCursor"]),
+                             ([], False, expected, None))
