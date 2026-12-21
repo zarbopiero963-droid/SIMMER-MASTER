@@ -12,6 +12,7 @@ from ..mcp.registry import Registry
 from .core import Profile
 from .ledger import Account
 from .sx_realtime import TorontoBook
+from .sx_discovery import read_toronto_catalog
 from .sx_v3_contract import ROUTES
 from .sx_v3_order_fixture import SingleBinding, reconcile_fixture
 from .sx_v3_read import ReadError, SCOPES, SXV3Read, TORONTO
@@ -23,6 +24,7 @@ _PRIVATE = re.compile(
 )
 BOOK = "sm_sx_toronto_book_view"
 SINGLE = "sm_sx_toronto_single_fixture"
+CATALOG = "sm_sx_toronto_catalog_scan"
 SCHEMA_SCOPES = {"PUBLIC": "sx_public", "MARKET_DATA_READ": "sx_market_data",
                  "ACCOUNT_READ": "sx_account"}
 # Snapshot the pre-existing allowlist at import; no dynamically registered endpoint.
@@ -131,9 +133,10 @@ class SingleScenario:
 
 def build_isolated_registry(*, profile, public_transport, account=None, scoped_transport=None,
                             scopes=frozenset(), book=None, singles=None, wallet=None,
-                            read_source="ISOLATED_BACKEND"):
+                            read_source="ISOLATED_BACKEND", discovery=False):
     """Private bootstrap. Only host code chooses the backend, identity and scopes."""
     if (type(profile) is not Profile or profile != TORONTO or type(scopes) is not frozenset
+            or type(discovery) is not bool
             or any(type(s) is not str for s in scopes) or scopes - SCOPES
             or (account is None) != (scoped_transport is None)
             or read_source not in ("ISOLATED_BACKEND", "TORONTO_HTTPS_GET")
@@ -168,6 +171,27 @@ def build_isolated_registry(*, profile, public_transport, account=None, scoped_t
         scope = entry[1]
         if scope == "PUBLIC" or scope in scopes:
             add(_read_contract(op, entry, read_source), partial(read, op, scope), SCHEMA_SCOPES[scope])
+
+    if discovery:
+        def scan(filters, maxPages=4):
+            result = read_toronto_catalog(reader, filters=filters, max_pages=maxPages)
+            return {"source": read_source, "reference_environment": "TORONTO",
+                    "markets": _wire(result.rows), "complete": result.complete,
+                    "reason": result.reason, "age_seconds": result.age_seconds}
+
+        source_filters = _READS["getActiveMarkets"][2]
+        filter_schema = {key: _query_schema(kind, rules)
+                         for key, (kind, _, rules) in source_filters.items() if key != "paginationKey"}
+        filter_schema["pageSize"].update(minimum=1, maximum=100)
+        add(_contract(CATALOG, "Read Toronto active-market pages; partial coverage is explicit. No order action.",
+                      _object({"filters": _object(filter_schema, []),
+                               "maxPages": {"type": "integer", "minimum": 1, "maximum": 4}}, ["filters"]),
+                      _object({"source": {"const": read_source},
+                               "reference_environment": {"const": "TORONTO"},
+                               "markets": {"type": "array", "items": {"type": "object"}},
+                               "complete": {"type": "boolean"}, "reason": {"type": ["string", "null"]},
+                               "age_seconds": {"type": "number", "minimum": 0}})),
+            scan, SCHEMA_SCOPES["PUBLIC"])
 
     if wallet is not None:
         add(_contract("sm_sx_toronto_wallet_status",
