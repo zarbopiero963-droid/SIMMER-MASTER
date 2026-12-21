@@ -9,7 +9,7 @@ import threading
 import unittest
 from pathlib import Path
 
-from simmer_master.strategy_drafts import DraftError, DraftStore
+from simmer_master.strategy_drafts import DraftError, DraftStore, make_legacy_wizard_validator
 
 
 class PersistentDraftTest(unittest.TestCase):
@@ -277,3 +277,49 @@ raise AssertionError("caller received a result")
             author.prepare_review("a", expected_revision=1)
         with closing(sqlite3.connect(self.path)) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM b1_draft_reviews").fetchone(), (0,))
+
+    def test_wizard_round_trips_incomplete_then_confirms_legacy_spec(self):
+        partial = {"schema_version": 1, "name": "sample", "spec": None,
+                   "wizard": {"step": "market", "selections": {"league": None, "live": False},
+                              "decisions": [], "pending": ["market"]}}
+        validator = make_legacy_wizard_validator(capabilities=["entry"])
+        wizard = DraftStore(self.path, **self.scope, validate_for_review=validator)
+        wizard.save("a", request="begin", expected_revision=0, payload=partial)
+        self.assertEqual(self.open().get("a")["payload"], partial)
+        with self.assertRaisesRegex(DraftError, "pending"):
+            wizard.prepare_review("a", expected_revision=1)
+        spec = dict(sport="football", competition="fixture", market="fixture",
+                    entry=[dict(field="price_bps", op="lte", value=4000)],
+                    exit=[dict(field="elapsed_seconds", op="gte", value=3600)],
+                    actions=[dict(kind="entry", fraction_bps=10000)],
+                    budget_units=1000, stake_units=10, max_positions=3, interval_seconds=60)
+        complete = dict(partial, spec=spec, wizard=dict(partial["wizard"], pending=[]))
+        wizard.save("a", request="spec", expected_revision=1, payload=complete)
+        result = wizard.prepare_review("a", expected_revision=2)
+        self.assertEqual(result["summary"]["configuration"], spec)
+        self.assertIs(result["summary"]["wizard"]["selections"]["live"], False)
+        saved = self.open().confirm_review("a", revision=2, review_id=result["review_id"])
+        self.assertEqual(saved["summary"], result["summary"])
+        self.assertFalse(saved["executable"])
+        for bad in (
+            dict(complete, capabilities=["exit"]),
+            dict(complete, spec=dict(spec, actions=[dict(kind="exit", fraction_bps=10000)])),
+            dict(complete, spec={"condition": {"op": "AND", "args": []}}),
+        ):
+            with self.assertRaises(DraftError):
+                validator(bad)
+
+    def test_concurrent_exact_confirmation_has_one_receipt(self):
+        owner = DraftStore(self.path, **self.scope, validate_for_review=lambda value: value)
+        owner.save("a", request="new", expected_revision=0, payload={"name": "strategia"})
+        review = owner.prepare_review("a", expected_revision=1)["review_id"]
+        barrier = threading.Barrier(2)
+        def confirm(_):
+            barrier.wait(timeout=3)
+            return self.open().confirm_review("a", revision=1, review_id=review)
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+            a, b = list(pool.map(confirm, range(2)))
+        self.assertEqual(a, b)
+        self.assertFalse(a["executable"])
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM b1_draft_confirmations").fetchone(), (1,))

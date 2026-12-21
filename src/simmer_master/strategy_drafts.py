@@ -308,3 +308,48 @@ class DraftStore:
         if row is None:
             raise DraftError("Unknown draft")
         return self._result(draft, *row)
+
+
+def make_legacy_wizard_validator(*, capabilities):
+    """Build the offline review adapter for the existing strategy config only.
+
+    Capabilities come from the trusted installation, not from an AI-generated
+    document. An incomplete wizard document remains storable as a draft.
+    """
+    from .strategy_config import ConfigError, validate
+
+    allowed = frozenset(capabilities)
+
+    def review(payload):
+        if (type(payload) is not dict
+                or set(payload) != {"schema_version", "name", "spec", "wizard"}
+                or type(payload["schema_version"]) is not int
+                or payload["schema_version"] != 1):
+            raise DraftError("Incomplete or unsupported wizard configuration")
+        name, wizard = payload["name"], payload["wizard"]
+        if (type(name) is not str or not name.strip() or len(name) > 160
+                or type(wizard) is not dict
+                or set(wizard) != {"step", "selections", "decisions", "pending"}):
+            raise DraftError("Incomplete wizard metadata")
+        if (type(wizard["step"]) is not str or not wizard["step"].strip()
+                or len(wizard["step"]) > 128
+                or type(wizard["selections"]) is not dict
+                or type(wizard["decisions"]) is not list
+                or type(wizard["pending"]) is not list):
+            raise DraftError("Invalid wizard metadata")
+        if wizard["pending"]:
+            raise DraftError("Wizard has pending decisions")
+        try:
+            config = json.loads(validate(payload["spec"], allowed))
+        except ConfigError as exc:
+            raise DraftError("Strategy configuration not supported") from exc
+        return {
+            "configuration_kind": "LEGACY_CONFIG_V1",
+            "name": name,
+            "configuration": config,
+            "wizard": wizard,
+            "limitations": ["LOCAL_CONFIRMATION_ONLY", "NO_PROVIDER_VALIDATION",
+                            "NO_EXECUTION_AUTHORIZATION"],
+        }
+
+    return review
