@@ -1,20 +1,23 @@
 """Owner-local, fixture-only PAPER scheduler. No provider or remote dispatch."""
+from contextlib import nullcontext
 import json
 from fractions import Fraction
 
 from .execution.paper import PaperLedger, Snapshot, _TOKEN, _decimal, _digest, _json, _ts
 from .risk.paper_exit import decide_paper_exit
-from .strategy_config import identifier
+from .strategy_config import ConfigStore, identifier
 from .storage.journal import match
 
 
 class PaperRuntime:
     """One dedicated PAPER account; authorization and receipts commit together."""
 
-    def __init__(self, ledger):
+    def __init__(self, ledger, config):
         if type(ledger) is not PaperLedger or ledger._read_only:
             raise ValueError("Writable local PAPER ledger required")
-        self._ledger = ledger
+        if type(config) is not ConfigStore or config.scope[1:] != ("paper", ledger.account):
+            raise ValueError("Exact persisted local PAPER configuration scope required")
+        self._ledger, self._config = ledger, config
         with ledger._connect() as con:
             orders = con.execute("SELECT 1 FROM sqlite_master WHERE name='paper_orders'").fetchone()
             if orders and con.execute("SELECT 1 FROM paper_orders LIMIT 1").fetchone():
@@ -26,6 +29,7 @@ class PaperRuntime:
                 "CREATE TABLE IF NOT EXISTS sr_owned (token TEXT PRIMARY KEY, strategy TEXT NOT NULL)",
                 "CREATE TABLE IF NOT EXISTS sr_receipts (sequence INTEGER PRIMARY KEY, strategy TEXT NOT NULL, run TEXT NOT NULL, leg INTEGER NOT NULL, UNIQUE(strategy,run,leg))",
                 "CREATE TABLE IF NOT EXISTS sr_ticks (strategy TEXT PRIMARY KEY, stamp INTEGER NOT NULL)",
+                "CREATE TABLE IF NOT EXISTS sr_market (token TEXT PRIMARY KEY, stamp INTEGER NOT NULL, digest TEXT NOT NULL, status TEXT NOT NULL)",
                 "CREATE TABLE IF NOT EXISTS sr_clock (id INTEGER PRIMARY KEY CHECK(id=1), stamp INTEGER NOT NULL)",
             ):
                 con.execute(stmt)
@@ -95,8 +99,32 @@ class PaperRuntime:
             elif stop is not None or profit is not None:
                 raise ValueError("Threshold outside monitor")
             spec.append([token, side, quantity, limit, stop, profit])
-        request = _digest([strategy, principal, version, interval_ms, kind, spec])
+        # Trusted fixture observations have their own durable transaction.
+        # A later admission denial cannot roll back the time or book watermark.
         with self._ledger._connect() as con:
+            self._assert_managed(con)
+            old_clock = con.execute("SELECT stamp FROM sr_clock WHERE id=1").fetchone()[0]
+            if old_clock > now_ms:
+                raise ValueError("Regressing PAPER runtime clock")
+            con.execute("UPDATE sr_clock SET stamp=? WHERE id=1", (now_ms,))
+            for leg in legs:
+                self._observe(con, leg[0], leg[4], now_ms)
+        lock = self._config._tx(True) if kind != "MANUAL_EXIT" else nullcontext()
+        # R101 writer lock is held through the PAPER commit. R101 is only read
+        # while held, so there is no cross-database commit to reconcile.
+        with lock as cfg, self._ledger._connect() as con:
+            config_identity = None
+            if cfg is not None:
+                item = self._config._get(cfg, strategy)
+                spec_cfg = self._config.validate(item["spec"])
+                if (item["state"] != "selected" or item["current"] != version
+                        or interval_ms < spec_cfg["interval_seconds"] * 1000):
+                    raise ValueError("PAPER strategy configuration is not current and selected")
+                actions = {action["kind"] for action in spec_cfg["actions"]}
+                if any(("entry" if leg[1] == "BUY" else "exit") not in actions for leg in legs):
+                    raise ValueError("PAPER strategy action not configured")
+                config_identity = _digest([self._config.scope, item["revision"], spec_cfg])
+            request = _digest([strategy, principal, version, interval_ms, kind, spec, config_identity])
             self._assert_managed(con)
             if (con.execute("SELECT enabled FROM sr_switch WHERE id=1").fetchone() != (1,)
                     and kind != "MANUAL_EXIT"):
@@ -133,9 +161,39 @@ class PaperRuntime:
             con.execute("UPDATE sr_clock SET stamp=? WHERE id=1", (now_ms,))
             return record
 
+    def _observation(self, token, snapshot, now_ms):
+        if snapshot.market_status not in {"OPEN", "SUSPENDED", "RESOLVED"}:
+            raise ValueError("Unknown PAPER observation status")
+        # Validate source agreement and freshness independently of eligibility.
+        from dataclasses import replace
+        bids, asks = replace(snapshot, market_status="OPEN").normalized(
+            token, now_ms=now_ms, freshness_ms=self._ledger.freshness)
+        digest = _digest([snapshot.ws_hash, snapshot.market_status,
+                          [[str(p), str(q)] for p,q in bids], [[str(p), str(q)] for p,q in asks]])
+        return snapshot.event_ms, digest, snapshot.market_status
+
+    def _observe(self, con, token, snapshot, now_ms):
+        try:
+            stamp, digest, status = self._observation(token, snapshot, now_ms)
+        except ValueError:
+            return
+        old = con.execute("SELECT stamp,digest,status FROM sr_market WHERE token=?", (token,)).fetchone()
+        if old is not None:
+            if old[2] == "RESOLVED" or stamp < old[0]:
+                return
+            if stamp == old[0]:
+                if old[1] != digest:
+                    con.execute("UPDATE sr_market SET status=? WHERE token=?",
+                                ("RESOLVED" if status == "RESOLVED" else "CONFLICT", token))
+                return
+        con.execute("INSERT OR REPLACE INTO sr_market VALUES (?,?,?,?)", (token,stamp,digest,status))
+
     def _leg(self, con, strategy, run, index, kind, now_ms, leg):
         token, side, size, price, snapshot, stop, profit = leg
         qty, limit = _decimal(size), _decimal(price)
+        if (con.execute("SELECT stamp,digest,status FROM sr_market WHERE token=?", (token,)).fetchone()
+                != self._observation(token, snapshot, now_ms) or snapshot.market_status != "OPEN"):
+            raise ValueError("PAPER market observation is not current/open")
         owner = con.execute("SELECT strategy FROM sr_owned WHERE token=?", (token,)).fetchone()
         if owner and owner != (strategy,):
             raise ValueError("PAPER token belongs to another strategy")

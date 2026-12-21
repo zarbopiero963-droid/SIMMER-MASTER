@@ -5,7 +5,13 @@ su conto PAPER locale dedicato. Non è un demone, non è un tool MCP,
 non legge feed remoti e non avvia strategie sul provider. Il chiamante
 fornisce l'orario, la revisione e le quotazioni riconciliate della fixture.
 Una revisione è il riferimento dichiarato dal chiamante, non l'attivazione
-di un record R101. La cadenza minima è vincolata al grant.
+di un record R101. La cadenza minima è vincolata al grant e al piano R101 persistito.
+Per le automazioni il runtime risolve ID, scope, versione effettiva, stato
+`selected`, azioni e intervallo dal ConfigStore PAPER e tiene il suo writer
+lock fino al commit PAPER; non scrive nella configurazione. Il cashout manuale
+separato non dipende dallo stato della strategia. La produzione dei segnali,
+le quote e il dimensionamento sono input della fixture, non interpretazione
+automatica di tutte le condizioni dichiarative R101.
 
 Il kill switch persistente parte spento. Un grant locale è vincolato a
 strategia, principal, tipo operazione, revisione, intervallo e scadenza.
@@ -25,6 +31,15 @@ fixture; non si promette inventario concorrente sullo stesso token tra
 strategie distinte. I normali percorsi di mutazione del ledger non
 agiscono su un conto marcato come runtime. Nessun recupero di una
 posizione preesistente o regolamento automatico è consentito da qui.
+
+Il clock della fixture avanza anche su un'ammissione negata, prima del
+controllo grant; un timestamp precedente viene respinto dopo il riavvio.
+Una osservazione coerente e fresca aggiorna lo stato per token anche se
+l'ordine è disabilitato o negato. Un OPEN precedente non riapre il mercato;
+contraddizioni allo stesso timestamp bloccano quel timestamp e una
+risoluzione è terminale. Le prove sono osservazioni della fixture, non
+settlement autentici. Il digest dell'intento non include grant, timestamp
+o book: una ripetizione ammessa legge la ricevuta, senza rimatching.
 
 SL/TP riusa il decisore a profondità osservata; riconciliazione scaduta,
 mercato non aperto o evidenza locale terminale non producono nuove quote.
