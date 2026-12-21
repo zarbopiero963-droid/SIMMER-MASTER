@@ -86,35 +86,44 @@ class DraftStore:
         with self._tx(write=True, initialize=True) as db:
             application_id, = db.execute("PRAGMA application_id").fetchone()
             version, = db.execute("PRAGMA user_version").fetchone()
-            if (application_id, version) == (_APPLICATION_ID, 3):
+            if (application_id, version) == (_APPLICATION_ID, 4):
                 return
-            if (application_id, version) == (_APPLICATION_ID, 1):
-                db.execute("ALTER TABLE b1_draft_requests ADD COLUMN "
-                           "operation TEXT NOT NULL DEFAULT 'SAVE'")
-            elif (application_id, version) != (_APPLICATION_ID, 2):
-                if (application_id, version) != (0, 0) or db.execute(
-                    "SELECT 1 FROM sqlite_schema LIMIT 1"
-                ).fetchone():
-                    raise DraftError("Not a draft database")
-                db.execute(f"PRAGMA application_id={_APPLICATION_ID}")
-                db.execute("""CREATE TABLE b1_draft_revisions (
+            if (application_id, version) != (_APPLICATION_ID, 3):
+                if (application_id, version) == (_APPLICATION_ID, 1):
+                    db.execute("ALTER TABLE b1_draft_requests ADD COLUMN "
+                               "operation TEXT NOT NULL DEFAULT 'SAVE'")
+                elif (application_id, version) != (_APPLICATION_ID, 2):
+                    if (application_id, version) != (0, 0) or db.execute(
+                        "SELECT 1 FROM sqlite_schema LIMIT 1"
+                    ).fetchone():
+                        raise DraftError("Not a draft database")
+                    db.execute(f"PRAGMA application_id={_APPLICATION_ID}")
+                    db.execute("""CREATE TABLE b1_draft_revisions (
+                        scope TEXT NOT NULL, draft TEXT NOT NULL, revision INTEGER NOT NULL,
+                        payload TEXT NOT NULL, PRIMARY KEY(scope, draft, revision))""")
+                    db.execute("""CREATE TABLE b1_draft_requests (
+                        scope TEXT NOT NULL, request TEXT NOT NULL, draft TEXT NOT NULL,
+                        revision INTEGER NOT NULL, operation TEXT NOT NULL DEFAULT 'SAVE',
+                        PRIMARY KEY(scope, request), FOREIGN KEY(scope, draft, revision)
+                        REFERENCES b1_draft_revisions(scope, draft, revision))""")
+                db.execute("""CREATE TABLE b1_draft_reviews (
                     scope TEXT NOT NULL, draft TEXT NOT NULL, revision INTEGER NOT NULL,
-                    payload TEXT NOT NULL, PRIMARY KEY(scope, draft, revision))""")
-                db.execute("""CREATE TABLE b1_draft_requests (
-                    scope TEXT NOT NULL, request TEXT NOT NULL, draft TEXT NOT NULL,
-                    revision INTEGER NOT NULL, operation TEXT NOT NULL DEFAULT 'SAVE',
-                    PRIMARY KEY(scope, request), FOREIGN KEY(scope, draft, revision)
+                    review TEXT NOT NULL, summary TEXT NOT NULL,
+                    PRIMARY KEY(scope, draft, revision), UNIQUE(scope, review),
+                    FOREIGN KEY(scope, draft, revision)
                     REFERENCES b1_draft_revisions(scope, draft, revision))""")
-            db.execute("""CREATE TABLE b1_draft_reviews (
+                db.execute("""CREATE TABLE b1_draft_confirmations (
+                    scope TEXT NOT NULL, review TEXT NOT NULL, PRIMARY KEY(scope, review),
+                    FOREIGN KEY(scope, review) REFERENCES b1_draft_reviews(scope, review))""")
+            db.execute("ALTER TABLE b1_draft_revisions ADD COLUMN state TEXT "
+                       "NOT NULL DEFAULT 'DRAFT'")
+            db.execute("ALTER TABLE b1_draft_revisions ADD COLUMN recorded_at TEXT")
+            db.execute("""CREATE TABLE b1_delete_previews (
                 scope TEXT NOT NULL, draft TEXT NOT NULL, revision INTEGER NOT NULL,
-                review TEXT NOT NULL, summary TEXT NOT NULL,
-                PRIMARY KEY(scope, draft, revision), UNIQUE(scope, review),
-                FOREIGN KEY(scope, draft, revision)
-                REFERENCES b1_draft_revisions(scope, draft, revision))""")
-            db.execute("""CREATE TABLE b1_draft_confirmations (
-                scope TEXT NOT NULL, review TEXT NOT NULL, PRIMARY KEY(scope, review),
-                FOREIGN KEY(scope, review) REFERENCES b1_draft_reviews(scope, review))""")
-            db.execute("PRAGMA user_version=3")
+                confirmation TEXT NOT NULL, PRIMARY KEY(scope,draft,revision),
+                FOREIGN KEY(scope,draft,revision)
+                REFERENCES b1_draft_revisions(scope,draft,revision))""")
+            db.execute("PRAGMA user_version=4")
 
     @contextmanager
     def _tx(self, *, write=False, initialize=False):
@@ -133,7 +142,7 @@ class DraftStore:
                 if not initialize:
                     application_id, = db.execute("PRAGMA application_id").fetchone()
                     version, = db.execute("PRAGMA user_version").fetchone()
-                    if (application_id, version) != (_APPLICATION_ID, 3):
+                    if (application_id, version) != (_APPLICATION_ID, 4):
                         raise DraftError("Not a draft database")
                 yield db
                 db.commit()
@@ -141,8 +150,8 @@ class DraftStore:
             raise DraftError("Draft storage unavailable") from exc
 
     @staticmethod
-    def _result(draft, revision, payload):
-        return {"id": draft, "revision": revision, "state": "DRAFT",
+    def _result(draft, revision, payload, state="DRAFT"):
+        return {"id": draft, "revision": revision, "state": state,
                 "executable": False, "payload": json.loads(payload)}
 
     def save(self, draft, *, request, expected_revision, payload):
@@ -156,37 +165,102 @@ class DraftStore:
             raise DraftError("Restore requires an older revision")
         return self._write(draft, request, expected_revision, f"RESTORE:{source}", source=source)
 
-    def _write(self, draft, request, expected_revision, operation, *, encoded=None, source=None):
+    def duplicate(self, source, target, *, source_revision, request):
+        """Duplicate an exact same-scope revision, never its grants or reviews."""
+        source, target = _id(source), _id(target)
+        revision = _revision(source_revision)
+        if source == target or revision == 0:
+            raise DraftError("Duplicate requires a separate target and source revision")
+        operation = json.dumps(["DUPLICATE", source, revision], separators=(",", ":"))
+        return self._write(target, request, 0, operation, source=revision, source_id=source)
+
+    def archive(self, draft, *, expected_revision, request):
+        """Archive by appending an immutable, non-executable revision."""
+        return self._write(draft, request, expected_revision, "ARCHIVE", state="ARCHIVED")
+
+    def prepare_delete(self, draft, *, expected_revision):
+        """Issue a revision-scoped confirmation for logical removal only."""
+        draft, expected = _id(draft), _revision(expected_revision)
+        with self._tx(write=True) as db:
+            head = self._head(db, draft)
+            if head is None or head[0] != expected or head[2] == "REMOVED":
+                raise DraftError("Draft revision conflict")
+            row = db.execute("""SELECT confirmation FROM b1_delete_previews
+                WHERE scope=? AND draft=? AND revision=?""", (self._scope, draft, expected)).fetchone()
+            confirmation = row[0] if row else secrets.token_hex(24)
+            if row is None:
+                db.execute("INSERT INTO b1_delete_previews VALUES(?,?,?,?)",
+                           (self._scope, draft, expected, confirmation))
+            return {"id": draft, "revision": expected, "confirmation": confirmation,
+                    "effect": "LOGICAL_REMOVAL_HISTORY_RETAINED"}
+
+    def delete(self, draft, *, expected_revision, request, confirmation):
+        """Hide this draft from current views; keep scoped history and receipts."""
+        confirmation = _id(confirmation)
+        return self._write(draft, request, expected_revision, f"DELETE:{confirmation}",
+                           state="REMOVED", confirmation=confirmation)
+
+    def _head(self, db, draft):
+        return db.execute("""SELECT revision,payload,state,recorded_at FROM b1_draft_revisions
+            WHERE scope=? AND draft=? ORDER BY revision DESC LIMIT 1""",
+            (self._scope, draft)).fetchone()
+
+    def _write(self, draft, request, expected_revision, operation, *, encoded=None,
+               source=None, source_id=None, state="DRAFT", confirmation=None):
         draft, request = _id(draft), _id(request)
         expected = _revision(expected_revision)
         with self._tx(write=True) as db:
-            if source is not None:
-                row = db.execute("""SELECT payload FROM b1_draft_revisions
-                    WHERE scope=? AND draft=? AND revision=?""",
-                    (self._scope, draft, source)).fetchone()
-                if row is None:
-                    raise DraftError("Unknown draft revision")
-                encoded, = row
-            prior = db.execute("""SELECT r.draft,r.revision,v.payload,r.operation
+            prior = db.execute("""SELECT r.draft,r.revision,v.payload,v.state,r.operation
                 FROM b1_draft_requests r JOIN b1_draft_revisions v
                 ON (v.scope,v.draft,v.revision)=(r.scope,r.draft,r.revision)
                 WHERE r.scope=? AND r.request=?""", (self._scope, request)).fetchone()
             if prior is not None:
-                if prior != (draft, expected + 1, encoded, operation):
+                if ((prior[0], prior[1], prior[3], prior[4]) != (draft, expected + 1, state, operation)
+                        or (encoded is not None and prior[2] != encoded)):
                     raise DraftError("Request payload conflict")
-                return self._result(*prior[:3])
-            current, = db.execute("""SELECT COALESCE(MAX(revision),0)
-                FROM b1_draft_revisions WHERE scope=? AND draft=?""",
-                (self._scope, draft)).fetchone()
+                return self._result(*prior[:4])
+            head = self._head(db, draft)
+            current = head[0] if head else 0
             if current != expected:
                 raise DraftError("Draft revision conflict")
+            if head and (head[2] == "REMOVED" or (head[2] == "ARCHIVED" and state != "REMOVED")):
+                raise DraftError("Draft is not editable")
+            if state != "DRAFT":
+                if head is None:
+                    raise DraftError("Unknown draft")
+                if state == "REMOVED" and not db.execute("""SELECT 1 FROM b1_delete_previews
+                    WHERE scope=? AND draft=? AND revision=? AND confirmation=?""",
+                    (self._scope, draft, current, confirmation)).fetchone():
+                    raise DraftError("Unknown deletion confirmation")
+                encoded = "{}" if state == "REMOVED" else head[1]
+            if source is not None:
+                if source_id is not None:
+                    origin = self._head(db, source_id)
+                    if origin is None or origin[2] == "REMOVED":
+                        raise DraftError("Unknown source draft")
+                row = db.execute("""SELECT payload FROM b1_draft_revisions
+                    WHERE scope=? AND draft=? AND revision=? AND state!='REMOVED'""",
+                    (self._scope, source_id or draft, source)).fetchone()
+                if row is None:
+                    raise DraftError("Unknown draft revision")
+                encoded, = row
             revision = _revision(current + 1)
-            db.execute("INSERT INTO b1_draft_revisions VALUES(?,?,?,?)",
-                       (self._scope, draft, revision, encoded))
+            db.execute("""INSERT INTO b1_draft_revisions (scope,draft,revision,payload,state,recorded_at)
+                VALUES(?,?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))""",
+                (self._scope, draft, revision, encoded, state))
             db.execute("""INSERT INTO b1_draft_requests
                 (scope,request,draft,revision,operation) VALUES(?,?,?,?,?)""",
                 (self._scope, request, draft, revision, operation))
-            return self._result(draft, revision, encoded)
+            return self._result(draft, revision, encoded, state)
+
+    def metadata(self, draft):
+        """Current revision time (None for historical rows predating timestamps)."""
+        draft = _id(draft)
+        with self._tx() as db:
+            head = self._head(db, draft)
+        if head is None or head[2] == "REMOVED":
+            raise DraftError("Unknown draft")
+        return {"id": draft, "revision": head[0], "state": head[2], "recorded_at": head[3]}
 
     @staticmethod
     def _limit(limit):
@@ -201,14 +275,15 @@ class DraftStore:
         after = "" if after is None else _id(after)
         limit = self._limit(limit)
         with self._tx() as db:
-            rows = db.execute("""SELECT draft, MAX(revision)
-                   FROM b1_draft_revisions
-                   WHERE scope=? AND draft>? AND instr(draft, ?)>0
-                   GROUP BY draft ORDER BY draft LIMIT ?""",
+            rows = db.execute("""SELECT v.draft,v.revision,v.state FROM b1_draft_revisions v
+                   WHERE v.scope=? AND v.draft>? AND instr(v.draft, ?)>0 AND v.state!='REMOVED'
+                   AND v.revision=(SELECT MAX(n.revision) FROM b1_draft_revisions n
+                                   WHERE n.scope=v.scope AND n.draft=v.draft)
+                   ORDER BY v.draft LIMIT ?""",
                 (self._scope, after, id_contains, limit + 1)).fetchall()
         return {
-            "items": [{"id": draft, "revision": revision, "state": "DRAFT",
-                       "executable": False} for draft, revision in rows[:limit]],
+            "items": [{"id": draft, "revision": revision, "state": state,
+                       "executable": False} for draft, revision, state in rows[:limit]],
             "next_after": rows[limit - 1][0] if len(rows) > limit else None,
         }
 
@@ -254,6 +329,8 @@ class DraftStore:
         record = self.get(draft)
         if record["revision"] != expected:
             raise DraftError("Draft revision conflict")
+        if record["state"] != "DRAFT":
+            raise DraftError("Draft is not editable")
         summary = _encode(self._validate_for_review(record["payload"]))
         with self._tx(write=True) as db:
             if self._current_revision(db, draft) != expected:
@@ -298,14 +375,14 @@ class DraftStore:
 
     def get(self, draft, *, revision=None):
         draft = _id(draft)
-        query = "SELECT revision,payload FROM b1_draft_revisions WHERE scope=? AND draft=?"
+        query = "SELECT revision,payload,state FROM b1_draft_revisions WHERE scope=? AND draft=?"
         args = (self._scope, draft)
         if revision is not None:
             query += " AND revision=?"
             args += (_revision(revision),)
         with self._tx() as db:
             row = db.execute(query + " ORDER BY revision DESC LIMIT 1", args).fetchone()
-        if row is None:
+        if row is None or (revision is None and row[2] == "REMOVED"):
             raise DraftError("Unknown draft")
         return self._result(draft, *row)
 

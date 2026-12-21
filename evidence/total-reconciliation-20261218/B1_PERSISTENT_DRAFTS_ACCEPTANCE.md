@@ -19,6 +19,8 @@ Base: `4534b2838bc7ffc945a9f9799b695c9cb0b5f141`. Requisiti: #101, #88, #97 e DA
 
 | Wizard assistito | Bozza incompleta riprendibile senza inventare valori. Il validatore offline legacy, con capacità del chiamante fidato, congela configurazione e metadati; decisioni pendenti, azioni non supportate e AST R1 non convertibili bloccano la conferma in questo percorso. La conferma concorrente restituisce una sola ricevuta. |
 
-**Aperti prima della chiusura B1:** duplicazione, archivio, cancellazione confermata, timestamp e verifiche finali. Compatibilità completa con AST R1 e capacità effettive del provider richiede integrazione distinta, ancora non dimostrata; non equiparare ConfigStore legacy e R1. M1 gestirà l'esposizione MCP nel perimetro autorizzato; T1 è distinto. Nessuna attestazione ChatGPT/Claude, credenziale, rete o sistema H24 qui.
+| Ciclo di vita | Copia di una revisione esatta nello stesso namespace, senza conferme originarie. Archivio e rimozione sono nuove revisioni non eseguibili. Conferma di rimozione distinta e vincolata al draft/revisione. Rimozione logica: sparisce dalle viste correnti, storico e vecchie ricevute restano nel database privato; nessun riuso ID e nessuna cancellazione fisica. Timestamp nuovi in UTC, ignoti per record migrati. |
+
+**Aperti prima della chiusura B1:** verifica finale di isolamento, concorrenza e migrazione v3→v4 con conferme storiche; revisione indipendente sullo SHA esatto. Compatibilità completa con AST R1 e capacità effettive del provider richiede integrazione distinta, ancora non dimostrata; non equiparare ConfigStore legacy e R1. M1 gestirà l'esposizione MCP nel perimetro autorizzato; T1 è distinto. Nessuna attestazione ChatGPT/Claude, credenziale, rete o sistema H24 qui.
 
 Test: `PYTHONPATH=src python -m unittest discover -s tests -p test_b1_strategy_drafts.py`.

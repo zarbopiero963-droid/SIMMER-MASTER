@@ -161,6 +161,9 @@ class PersistentDraftTest(unittest.TestCase):
         with sqlite3.connect(self.path) as db:
             db.execute("DROP TABLE b1_draft_confirmations")
             db.execute("DROP TABLE b1_draft_reviews")
+            db.execute("DROP TABLE b1_delete_previews")
+            db.execute("ALTER TABLE b1_draft_revisions DROP COLUMN state")
+            db.execute("ALTER TABLE b1_draft_revisions DROP COLUMN recorded_at")
             db.execute("ALTER TABLE b1_draft_requests DROP COLUMN operation")
             db.execute("PRAGMA user_version=1")
         migrated = self.open()
@@ -323,3 +326,77 @@ raise AssertionError("caller received a result")
         self.assertFalse(a["executable"])
         with closing(sqlite3.connect(self.path)) as db:
             self.assertEqual(db.execute("SELECT COUNT(*) FROM b1_draft_confirmations").fetchone(), (1,))
+
+    def test_scoped_duplicate_copies_only_exact_snapshot_and_replays_receipt(self):
+        owner = DraftStore(self.path, **self.scope, validate_for_review=lambda value: value)
+        owner.save("source", request="one", expected_revision=0, payload={"name": "a"})
+        owner.save("source", request="two", expected_revision=1, payload={"name": "a"})
+        latest = owner.prepare_review("source", expected_revision=2)
+        owner.confirm_review("source", revision=2, review_id=latest["review_id"])
+        copy = owner.duplicate("source", "copy", source_revision=1, request="dup")
+        self.assertEqual(copy, {"id": "copy", "revision": 1, "state": "DRAFT",
+                                "executable": False, "payload": {"name": "a"}})
+        with self.assertRaisesRegex(DraftError, "Unknown draft review"):
+            owner.confirm_review("copy", revision=1, review_id=latest["review_id"])
+        with self.assertRaisesRegex(DraftError, "Request payload conflict"):
+            owner.duplicate("source", "copy", source_revision=2, request="dup")
+        with self.assertRaisesRegex(DraftError, "Unknown source"):
+            self.open(account="other").duplicate("source", "copy", source_revision=1, request="dup")
+        self.assertEqual(self.open().duplicate("source", "copy", source_revision=1, request="dup"), copy)
+        self.assertRegex(self.open().metadata("copy")["recorded_at"], r"T\d{2}:\d{2}:\d{2}\.\d{3}Z$")
+
+    def test_archive_invalidates_review_and_removal_requires_exact_confirmation(self):
+        owner = DraftStore(self.path, **self.scope, validate_for_review=lambda value: value)
+        owner.save("a", request="new", expected_revision=0, payload={"name": "retained"})
+        review = owner.prepare_review("a", expected_revision=1)
+        stale = owner.prepare_delete("a", expected_revision=1)
+        archived = owner.archive("a", expected_revision=1, request="archive")
+        self.assertEqual(archived["state"], "ARCHIVED")
+        self.assertEqual(owner.get("a"), archived)
+        with self.assertRaisesRegex(DraftError, "Draft revision conflict"):
+            owner.confirm_review("a", revision=1, review_id=review["review_id"])
+        with self.assertRaisesRegex(DraftError, "Draft is not editable"):
+            owner.prepare_review("a", expected_revision=2)
+        with self.assertRaisesRegex(DraftError, "Draft is not editable"):
+            owner.save("a", request="edit", expected_revision=2, payload={})
+        for token in (stale["confirmation"], review["review_id"], "unknown"):
+            with self.assertRaisesRegex(DraftError, "Unknown deletion confirmation"):
+                owner.delete("a", expected_revision=2, request="delete", confirmation=token)
+        token = owner.prepare_delete("a", expected_revision=2)["confirmation"]
+        wrong_scope = self.open(account="other")
+        wrong_scope.save("a", request="new", expected_revision=0, payload={})
+        wrong_scope.archive("a", expected_revision=1, request="archive")
+        with self.assertRaisesRegex(DraftError, "Unknown deletion confirmation"):
+            wrong_scope.delete("a", expected_revision=2, request="delete", confirmation=token)
+        removed = owner.delete("a", expected_revision=2, request="delete", confirmation=token)
+        self.assertEqual(removed, self.open().delete("a", expected_revision=2, request="delete",
+                                                      confirmation=token))
+        self.assertEqual(removed["state"], "REMOVED")
+        self.assertEqual(removed["payload"], {})
+        self.assertEqual(owner.list_drafts()["items"], [])
+        with self.assertRaisesRegex(DraftError, "Unknown draft"):
+            owner.get("a")
+        self.assertEqual(owner.get("a", revision=1)["payload"], {"name": "retained"})
+        with self.assertRaisesRegex(DraftError, "Draft is not editable"):
+            owner.restore("a", expected_revision=3, source_revision=1, request="undo")
+        with self.assertRaisesRegex(DraftError, "Unknown source"):
+            owner.duplicate("a", "new", request="copy", source_revision=1)
+        self.assertEqual(owner.archive("a", expected_revision=1, request="archive"), archived)
+
+    def test_v3_migration_preserves_review_receipt_and_does_not_invent_date(self):
+        owner = DraftStore(self.path, **self.scope, validate_for_review=lambda value: value)
+        original = owner.save("legacy", request="legacy", expected_revision=0, payload={"v": 3})
+        review = owner.prepare_review("legacy", expected_revision=1)["review_id"]
+        saved = owner.confirm_review("legacy", revision=1, review_id=review)
+        with sqlite3.connect(self.path) as db:
+            db.execute("DROP TABLE b1_delete_previews")
+            db.execute("ALTER TABLE b1_draft_revisions DROP COLUMN state")
+            db.execute("ALTER TABLE b1_draft_revisions DROP COLUMN recorded_at")
+            db.execute("PRAGMA user_version=3")
+        recovered = self.open()
+        self.assertIsNone(recovered.metadata("legacy")["recorded_at"])
+        self.assertEqual(recovered.save("legacy", request="legacy", expected_revision=0,
+                                        payload={"v": 3}), original)
+        self.assertEqual(recovered.confirm_review("legacy", revision=1, review_id=review), saved)
+        recovered.archive("legacy", expected_revision=1, request="archive")
+        self.assertIsNotNone(recovered.metadata("legacy")["recorded_at"])
