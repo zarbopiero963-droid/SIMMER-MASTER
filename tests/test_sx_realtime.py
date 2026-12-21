@@ -1,0 +1,150 @@
+import json
+import unittest
+
+from simmer_master.multiprovider.sx_realtime import Lease, TorontoBook, TorontoFixtureSubscription
+from simmer_master.multiprovider.sx_v3_read import SXV3Read, TORONTO
+
+
+def payload(version, size="100"):
+    return {"marketHash":"0x"+"1"*64,"eventId":"e","version":version,
+            "outcomeOne":[{"percentageOdds":"40000000000000000000",
+                           "size":size,"newestOrderCreatedAtMs":1}],"outcomeTwo":[]}
+
+
+def scope(checkpoint=None):
+    return TorontoBook(profile=TORONTO, account="a", market="0x"+"1"*64, event="e",
+                       freshness_ms=20, checkpoint=checkpoint)
+
+
+class Tests(unittest.TestCase):
+    def setUp(self):
+        self.b = scope()
+        self.g = self.b.start(Lease("a", 100), now=1)
+
+    def push(self, version, offset, now, epoch="e1", size="100"):
+        return self.b.publication(payload(version,size), generation=self.g,
+                                  epoch=epoch, offset=offset, now=now)
+
+    def reader(self, transport, account="a"):
+        return SXV3Read(TORONTO, public_transport=lambda *_: None, account=account,
+                        scoped_transport=transport, scopes={"MARKET_DATA_READ"})
+
+    def test_duplicates_ordering_gap_and_expiry(self):
+        self.assertEqual(self.push("001",1,2), "STREAM")
+        self.assertEqual(self.push("005",2,3), "STREAM")
+        self.assertEqual(self.push("001",3,4), "OLDER")
+        self.assertEqual(self.push("005",4,5), "DUPLICATE")
+        self.assertEqual(self.b.view(now=23), ("STALE",None))
+        self.assertEqual(self.push("010",6,24), "GAP")
+        self.assertEqual(self.b.view(now=24), ("GAP",None))
+        self.assertEqual(self.push("011",7,25), "INACTIVE")
+        self.g = self.b.start(Lease("a", 27), now=25)
+        self.assertEqual(self.push("012",23,27), "INACTIVE")
+        self.assertEqual(self.b.view(now=27), ("EXPIRED",None))
+
+    def test_epoch_and_conflict(self):
+        self.push("001", 1, 2)
+        self.assertEqual(self.push("001", 1, 3, size="101"), "CONFLICT")
+        self.g = self.b.start(Lease("a",100), now=4)
+        self.push("002", 1, 5)
+        self.assertEqual(self.push("003", 2, 6, epoch="e2"), "GAP")
+
+    def test_slow_snapshot_cannot_overwrite(self):
+        def read(url, query):
+            self.assertTrue(url.endswith("/orderbook-v3/snapshot/market"))
+            self.assertIn(("showTakerPerspective", "false"), query)
+            self.push("003", 10, 4)
+            return 200, json.dumps({"status":"success","data":payload("002")}).encode()
+        self.assertEqual(self.b.snapshot(self.reader(read), generation=self.g,
+                                        requested_ms=2, clock=lambda:5), "OLDER")
+        self.assertEqual(self.b.view(now=5)[1].version,"003")
+
+    def test_restart_read_seed_is_not_stream(self):
+        self.push("002", 5, 2)
+        b = scope(self.b.checkpoint())
+        self.assertEqual(b.view(now=3), ("DISCONNECTED",None))
+        g = b.start(Lease("a", 50), now=3)
+        f = lambda *_: (200, json.dumps({"status":"success","data":payload("002")}).encode())
+        self.assertEqual(b.snapshot(self.reader(f), generation=g, requested_ms=4,
+                                    clock=lambda:5), "REST_SEED")
+        self.assertEqual(b.publication(payload("003"), generation=g, epoch="new",
+                                       offset=90,now=6),"STREAM")
+        with self.assertRaises(ValueError):
+            b.snapshot(self.reader(f,"b"), generation=g, requested_ms=6,clock=lambda:7)
+        with self.assertRaises(ValueError):
+            b.view(now=4)
+        self.assertEqual(b.view(now=7),("CLOCK_REGRESSION",None))
+
+    def test_disconnect_and_invalid_frame(self):
+        self.push("001",1,2)
+        self.b.disconnect(self.g)
+        self.assertEqual(self.b.view(now=2),("DISCONNECTED",None))
+        self.g = self.b.start(Lease("a",100),now=3)
+        with self.assertRaises(ValueError):
+            self.push("002",10,4,size="x")
+        self.assertEqual(self.b.view(now=4),("INVALID_FRAME",None))
+
+    def test_slow_snapshot_stale_and_owner_clock(self):
+        def read(*_):
+            return 200, json.dumps({"status":"success","data":payload("002")}).encode()
+        with self.assertRaises(ValueError):
+            self.b.start(Lease("other", 100), now=2)
+        self.assertEqual(self.b.snapshot(self.reader(read), generation=self.g,
+                                         requested_ms=2, clock=lambda:22), "STALE_SNAPSHOT")
+        self.assertEqual(self.b.view(now=22), ("NEED_SEED",None))
+        old = self.g
+        self.g = self.b.start(Lease("a",200),now=23)
+        self.assertEqual(self.b.publication(payload("003"), generation=old, epoch="e1",
+                                           offset=1,now=24), "INACTIVE")
+        self.assertEqual(self.push("003",10,24),"STREAM")
+
+    def test_fence_scope_and_same_version_content(self):
+        self.push("001",1,2)
+        f = self.b.checkpoint()
+        with self.assertRaises(ValueError):
+            TorontoBook(profile=TORONTO,account="other",market="0x"+"1"*64,event="e",
+                        freshness_ms=20,checkpoint=f)
+        b = scope(f)
+        g = b.start(Lease("a",100),now=3)
+        response = lambda *_: (200, json.dumps({"status":"success","data":payload("001","101")}).encode())
+        self.assertEqual(b.snapshot(self.reader(response), generation=g, requested_ms=4,
+                                    clock=lambda:5),"CONFLICT")
+
+    def test_injected_subscriber_reseeds_after_gap_without_old_callbacks(self):
+        local = []
+        now = [2]
+        book = self.b
+
+        class Fixture:
+            def subscribe(inner, name, on_publication):
+                self.assertEqual(name, "orderbook_v3:0x"+"1"*64)
+                inner.publish = on_publication
+                inner.closed = False
+                return None
+
+            def close(inner):
+                inner.closed = True
+
+        def connect(profile, account):
+            self.assertEqual((profile,account),(TORONTO,"a"))
+            local.append(Fixture())
+            return local[-1]
+
+        def read(*_):
+            version = "001" if len(local) == 1 else "005"
+            if len(local) == 1:
+                self.assertEqual(local[-1].publish(payload("002"),"old",3),"STREAM")
+            return 200, json.dumps({"status":"success","data":payload(version)}).encode()
+
+        worker = TorontoFixtureSubscription(book, self.reader(read),connect=connect,clock=lambda:now[0])
+        self.assertEqual(worker.connect_and_seed(Lease("a",30)),"OLDER")
+        now[0] = 3
+        self.assertEqual(local[0].publish(payload("003"),"old",5),"GAP")
+        self.assertEqual(book.view(now=3),("GAP",None))
+        now[0] = 4
+        self.assertEqual(worker.connect_and_seed(Lease("a",35)),"REST_SEED")
+        self.assertTrue(local[0].closed)
+        self.assertEqual(local[0].publish(payload("099"),"old",6),"INACTIVE")
+        self.assertEqual(book.view(now=4)[1].version,"005")
+        worker.close()
+        self.assertTrue(local[1].closed)
