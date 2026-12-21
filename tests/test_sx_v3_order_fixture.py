@@ -15,19 +15,22 @@ USER, WALLET, MARKET = ("0x" + "1" * 40, "0x" + "2" * 40, "0x" + "3" * 64)
 ACCOUNT = Account(TORONTO, "test-account", "portfolio", "USDC")
 BINDING = SingleBinding(ACCOUNT, TORONTO_CHAIN_ID, "intent", "client-id", "order-1",
                         MARKET, USER, WALLET, True, 100, "GTC", False, 10, 5)
+V1 = "2026-12-20T09:00:00Z"
+V2 = "2026-12-20T09:00:01Z"
+V3 = "2026-12-20T09:00:02Z"
 IDENTITY = dict(marketHash=MARKET, userAddress=USER, wallet=WALLET,
                 isBettingOutcomeOne=True, clientOrderId="client-id")
 
 
 def order(status="ACTIVE", remaining=100, reason=None, **changes):
     return dict({**IDENTITY, "id": "order-1", "totalBetSize": "100", "remainingSize": str(remaining),
-                 "status": status, "inactiveReason": reason}, **changes)
+                 "status": status, "inactiveReason": reason, "updatedAt": V1}, **changes)
 
 
 def fill(stake=50, status="LOCKED", suffix="1", **changes):
     return dict({**IDENTITY, "id": "fill-" + suffix, "orderId": "order-1", "tradeId": "trade-1",
                  "matchId": "match-" + suffix, "fillAmount": str(stake), "status": status,
-                 "isMaker": True, "isParlay": False, "usedBetCredits": False}, **changes)
+                 "isMaker": True, "isParlay": False, "usedBetCredits": False, "updatedAt": V1}, **changes)
 
 
 def reconcile(binding=BINDING, **overrides):
@@ -57,10 +60,10 @@ class TestSXOrderFixture(unittest.TestCase):
     def test_partial_match_then_lock_then_replay(self):
         first = reconcile(order=order(remaining=50), fills=[fill(status="MATCHED")])
         self.assertEqual((first.state, first.locked_or_settled_delta), ("OPEN", 0))
-        second = reconcile(order=order(remaining=50), fills=[fill()], observed=11,
+        second = reconcile(order=order(remaining=50), fills=[fill(updatedAt=V2)], observed=11,
                            previous=first.checkpoint)
         self.assertEqual(second.locked_or_settled_delta, 50)
-        again = reconcile(order=order(remaining=50), fills=[fill()], observed=11,
+        again = reconcile(order=order(remaining=50), fills=[fill(updatedAt=V2)], observed=11,
                           previous=second.checkpoint)
         self.assertEqual(again.locked_or_settled_delta, 0)
         self.assertEqual(reconcile(previous=second.checkpoint).state, "UNKNOWN")
@@ -79,9 +82,9 @@ class TestSXOrderFixture(unittest.TestCase):
         self.assertEqual(reconcile(binding, order=order("INACTIVE", 0, "NO_LIQUIDITY")).state,
                          "TERMINAL_ZERO")
         self.assertEqual(reconcile(binding, order=order("INACTIVE", 0, "NO_LIQUIDITY"),
-                                   fills=[fill()]).state, "CONFLICT")
+                                   fills=[fill(isMaker=False)]).state, "CONFLICT")
         self.assertEqual(reconcile(binding, order=order("INACTIVE", 0, "FILLED"),
-                                   fills=[fill(100)]).state, "TERMINAL_FULL")
+                                   fills=[fill(100, isMaker=False)]).state, "TERMINAL_FULL")
 
     def test_dust_is_not_an_extra_fill(self):
         row = order("INACTIVE", 0, "FILLED")
@@ -102,7 +105,7 @@ class TestSXOrderFixture(unittest.TestCase):
         terminal = order("INACTIVE", 0, "USER_REQUESTED")
         seen = reconcile(order=terminal, fills=[fill(status="MATCHED")])
         self.assertEqual((seen.state, seen.locked_or_settled_delta), ("AWAITING_LOCK", 0))
-        late = reconcile(order=terminal, fills=[fill()], observed=11, previous=seen.checkpoint)
+        late = reconcile(order=terminal, fills=[fill(updatedAt=V2)], observed=11, previous=seen.checkpoint)
         self.assertEqual((late.state, late.locked_or_settled_delta), ("TERMINAL_PARTIAL", 50))
 
     def test_mixed_create_ack_not_atomic_or_idempotency(self):
@@ -137,7 +140,7 @@ class TestSXOrderFixture(unittest.TestCase):
         self.assertEqual((a.historical_settled_pnl_delta, a.pnl_complete), (25, True))
         b = reconcile(order=final, fills=[first], observed=11, previous=a.checkpoint)
         self.assertEqual((b.historical_settled_pnl_delta, b.locked_or_settled_delta), (0, 0))
-        revised = dict(first, ceRefundAmount="6")
+        revised = dict(first, ceRefundAmount="6", updatedAt=V2)
         c = reconcile(order=final, fills=[revised], observed=12, previous=b.checkpoint)
         self.assertEqual(c.historical_settled_pnl_delta, 1)
         first.pop("ceRefundAmount")
@@ -159,7 +162,7 @@ class TestSXOrderFixture(unittest.TestCase):
     def test_not_matched_and_failed_cannot_move_money(self):
         row = order("INACTIVE", 0, "SYSTEM")
         first = reconcile(order=row, fills=[fill(status="MATCHED")])
-        second = reconcile(order=row, fills=[fill(status="FAILED")], observed=11,
+        second = reconcile(order=row, fills=[fill(status="FAILED", updatedAt=V2)], observed=11,
                            previous=first.checkpoint)
         self.assertEqual((second.state, second.locked_or_settled_delta), ("TERMINAL_ZERO", 0))
 
@@ -173,6 +176,63 @@ class TestSXOrderFixture(unittest.TestCase):
                 self.assertEqual(value.checkpoint.reason, reason)
         for reason in ("CANCEL_PENDING", "CANCEL_AFTER_MATCH", "CANCELLED", None):
             self.assertEqual(reconcile(order=order("INACTIVE", 0, reason)).state, "UNKNOWN")
+
+    def test_provider_fill_revision_is_independent_of_arrival_time(self):
+        final = order("INACTIVE", 0, "FILLED")
+        row = fill(100, status="SETTLED", ceRefundAmount="15", updatedAt=V2,
+                   settlement={"settleReturnAmount": "120"})
+        seen = reconcile(order=final, fills=[row])
+        def check(**changes):
+            arrival = changes.pop("arrival", 11)
+            return reconcile(order=final, fills=[dict(row, **changes)], observed=arrival,
+                             previous=seen.checkpoint)
+        for version in (V1, None, "corrupt", "2026-12-20T09:00:05",
+                        "2026-12-20T09:00:05.0000001Z"):
+            r = check(ceRefundAmount="5", updatedAt=version)
+            self.assertEqual((r.state, r.historical_settled_pnl_delta, r.checkpoint),
+                             ("UNKNOWN", 0, seen.checkpoint))
+        equiv = "2026-12-20T10:00:01+01:00"
+        conflict = check(ceRefundAmount="5", updatedAt=equiv)
+        self.assertEqual((conflict.state, conflict.historical_settled_pnl_delta), ("CONFLICT", 0))
+        conflict = check(ceRefundFeeAmount="1", updatedAt=equiv)
+        self.assertEqual((conflict.state, conflict.checkpoint), ("CONFLICT", seen.checkpoint))
+        replay = check(updatedAt=equiv)
+        self.assertEqual((replay.state, replay.historical_settled_pnl_delta), ("TERMINAL_FULL", 0))
+        revised = check(ceRefundAmount="16", updatedAt=V3)
+        self.assertEqual(revised.historical_settled_pnl_delta, 1)
+        replay = reconcile(order=final, fills=[dict(row, ceRefundAmount="16", updatedAt=V3)],
+                           observed=12, previous=revised.checkpoint)
+        self.assertEqual(replay.historical_settled_pnl_delta, 0)
+        row.pop("updatedAt")
+        self.assertEqual(reconcile(order=final, fills=[row]).state, "UNKNOWN")
+
+    def test_provider_order_revision_is_independent_of_arrival_time(self):
+        seen = reconcile(order=order(updatedAt=V2))
+        for version in (V1, None, "2026-12-20T10:00:01"):
+            result = reconcile(order=order("INACTIVE", 0, "USER_REQUESTED", updatedAt=version),
+                               observed=11, previous=seen.checkpoint)
+            self.assertEqual((result.state, result.checkpoint), ("UNKNOWN", seen.checkpoint))
+        same = reconcile(order=order("INACTIVE", 0, "USER_REQUESTED",
+                                     updatedAt="2026-12-20T10:00:01+01:00"),
+                         observed=11, previous=seen.checkpoint)
+        self.assertEqual((same.state, same.checkpoint), ("CONFLICT", seen.checkpoint))
+        confirmed = reconcile(order=order("INACTIVE", 0, "USER_REQUESTED", updatedAt=V3),
+                              observed=11, previous=seen.checkpoint)
+        self.assertEqual(confirmed.state, "TERMINAL_ZERO")
+        row = order()
+        row.pop("updatedAt")
+        self.assertEqual(reconcile(order=row).state, "UNKNOWN")
+
+    def test_ioc_fok_only_taker_but_gtc_can_fill_either_role(self):
+        for tif in ("IOC", "FOK"):
+            with self.subTest(tif=tif), self.assertRaises(ValueError):
+                reconcile(replace(BINDING, tif=tif),
+                          order=order("INACTIVE", 0, "FILLED"),
+                          fills=[fill(100, isMaker=True)])
+        for maker in (True, False):
+            with self.subTest(maker=maker):
+                self.assertEqual(reconcile(order=order(remaining=50),
+                                           fills=[fill(isMaker=maker)]).state, "OPEN")
 
     def test_illegal_wire_values_and_wrong_surface_rejected(self):
         for value in (fill(fillAmount="1.0"), fill(fillAmount=50), fill(isMaker=0),

@@ -4,6 +4,7 @@ No transport, execution, signing, or ledger mutation. Money is in integer
 base units (not AttributionLedger's position quantities).
 """
 from dataclasses import dataclass
+from datetime import datetime, timezone
 import re
 
 from .ledger import Account, MAX_UNITS, _identifier, _integer
@@ -18,6 +19,22 @@ _UNITS = re.compile(r"[0-9]{1,19}")
 _FINAL = frozenset({"FILLED", "USER_REQUESTED", "EXPIRED", "NO_LIQUIDITY",
                     "INSUFFICIENT_BALANCE", "EVENT_LIFECYCLE", "MARKET_HALTED",
                     "HEARTBEAT_TIMEOUT", "POST_ONLY_WOULD_CROSS", "SYSTEM"})
+
+_VERSION = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}"
+    r"(?:\.[0-9]{1,6})?(?:Z|[+-](?:[01][0-9]|2[0-3]):[0-5][0-9])"
+)
+
+
+def _revision(row):
+    """Normalize aware ISO instants; never coarsen sub-microsecond versions."""
+    version = row.get("updatedAt")
+    if _fmt(version, _VERSION):
+        try:
+            return datetime.fromisoformat(version.replace("Z", "+00:00")).astimezone(timezone.utc)
+        except (ValueError, OverflowError):
+            pass
+    return None
 
 
 def _fmt(value, pattern):
@@ -84,6 +101,7 @@ class FillObservation:
     stake: int
     maker: bool
     status: str
+    revision: datetime
     received_refund: int | None
     refund_fee: int | None
     settle_return: int | None
@@ -103,6 +121,7 @@ class FillObservation:
 class AcceptedObservation:
     binding: SingleBinding
     observed: int
+    order_revision: datetime
     status: str
     reason: str | None
     remaining: int
@@ -129,11 +148,12 @@ def _identities(binding, row):
             and ("clientOrderId" not in row or row["clientOrderId"] == binding.client_order_id))
 
 
-def _fill(binding, row):
+def _fill(binding, row, revision):
     if (not _identities(binding, row) or row.get("orderId") != binding.order_id
             or row.get("isParlay") is not False or row.get("quarterlineMarketHash") is not None
             or row.get("usedBetCredits") is not False or type(row.get("isMaker")) is not bool
             or binding.post_only and not row["isMaker"]
+            or binding.tif != "GTC" and row["isMaker"]
             or row.get("status") not in ("MATCHED", "LOCKED", "SETTLED", "FAILED")):
         raise ValueError("Out-of-scope fixture fill")
     for field in ("id", "tradeId", "matchId"):
@@ -146,7 +166,7 @@ def _fill(binding, row):
         raise ValueError("Settlement before terminal fill")
     settlement = settlement or {}
     return FillObservation(
-        row["id"], row["tradeId"], row["matchId"], stake, row["isMaker"], row["status"],
+        row["id"], row["tradeId"], row["matchId"], stake, row["isMaker"], row["status"], revision,
         _optional_units(row, "ceRefundAmount"), _optional_units(row, "ceRefundFeeAmount"),
         _optional_units(settlement, "settleReturnAmount"), _optional_units(settlement, "settleFeeAmount"),
         _optional_units(settlement, "settleCeRefundAmount"),
@@ -165,17 +185,23 @@ def _evolution(old, new):
     by_id = {x.id: x for x in new}
     transitions = {"MATCHED": {"MATCHED", "LOCKED", "SETTLED", "FAILED"},
                    "LOCKED": {"LOCKED", "SETTLED"}, "SETTLED": {"SETTLED"}, "FAILED": {"FAILED"}}
+    stale = False
     for previous in old:
         item = by_id.get(previous.id)
         if item is None or (
             item.trade_id, item.match_id, item.stake, item.maker
         ) != (previous.trade_id, previous.match_id, previous.stake, previous.maker):
-            return False
+            return "CONFLICT"
+        if item.revision < previous.revision:
+            stale = True
+            continue
+        if item.revision == previous.revision and item != previous:
+            return "CONFLICT"
         if item.status not in transitions[previous.status]:
-            return False
+            return "CONFLICT"
         if previous.settled_pnl is not None and item.settled_pnl is None:
-            return False
-    return True
+            return "CONFLICT"
+    return "UNKNOWN" if stale else None
 
 
 def reconcile_fixture(binding, *, account, intent_id, chain_id, observed, fresh_since,
@@ -206,21 +232,35 @@ def reconcile_fixture(binding, *, account, intent_id, chain_id, observed, fresh_
             or status != "INACTIVE" and reason is not None
             or status == "ACTIVE" and binding.tif != "GTC"):
         raise ValueError("Invalid order lifecycle")
-    items = tuple(sorted((_fill(binding, row) for row in fills), key=lambda x: x.id))
+    if any(type(row) is not dict for row in fills):
+        raise ValueError("Malformed fill fixture")
+    order_revision = _revision(order)
+    fill_revisions = tuple(_revision(row) for row in fills)
+    if order_revision is None or any(version is None for version in fill_revisions):
+        return FixtureResult("UNKNOWN", previous)
+    if previous is not None and order_revision < previous.order_revision:
+        return FixtureResult("UNKNOWN", previous)
+    items = tuple(sorted((_fill(binding, row, version) for row, version in
+                          zip(fills, fill_revisions, strict=True)), key=lambda x: x.id))
     if len({x.id for x in items}) != len(items) or len({x.match_id for x in items}) != len(items):
         raise ValueError("Duplicate fixture fills")
     consumed = sum(x.stake for x in items if x.status != "FAILED")
     if consumed > binding.stake or status != "INACTIVE" and consumed + remaining > binding.stake:
         return FixtureResult("CONFLICT", previous)
-    candidate = AcceptedObservation(binding, observed, status, reason, remaining, items)
+    candidate = AcceptedObservation(binding, observed, order_revision, status, reason, remaining, items)
     if previous is not None and (
         observed == previous.observed and candidate != previous
+        or order_revision == previous.order_revision and (status, reason, remaining) != (
+            previous.status, previous.reason, previous.remaining)
         or previous.status == "ACTIVE" and status == "PENDING"
         or previous.status == "INACTIVE" and (status, reason, remaining) != (
             previous.status, previous.reason, previous.remaining)
-        or not _evolution(previous.fills, items)
     ):
         return FixtureResult("CONFLICT", previous)
+    if previous is not None:
+        evolution = _evolution(previous.fills, items)
+        if evolution is not None:
+            return FixtureResult(evolution, previous)
     if status == "INACTIVE" and (type(reason) is not str or reason not in _FINAL):
         return FixtureResult("UNKNOWN", previous)
     if binding.tif == "FOK" and consumed not in (0, binding.stake):
