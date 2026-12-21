@@ -67,8 +67,11 @@ di riqualifica sono in colonne distinte. Controllo riproducibile:
 ## Prova complementare su runner Linux puliti
 
 `u40-portability.yml` usa tre runner effimeri Ubuntu 24.04 con systemd:
-A, B e un host di ritorno A' di classe uguale ma con boot ID distinto. A
-sigilla la wheelhouse, poi ogni host installa gli stessi byte verificati.
+A, B e un host di ritorno A' con boot ID distinto. A e A' installano
+la base #150, B installa il candidato #152 con le medesime dipendenze
+sigillate. Le wheel espongono digest applicativi distinti, sono confrontate
+con i moduli Python dei rispettivi commit e l'import della venv verifica
+la presenza o assenza dei due moduli introdotti con #151.
 La supervisione è reale; il processo fixture usa una rete privata. Prima di
 trasferire lo stato si mette in pausa e si maschera il servizio sorgente,
 verificando che non possa ripartire. Il gate di ripristino respinge il
@@ -81,8 +84,7 @@ In ogni passaggio il vero MCP STDIO ispeziona il ledger locale fittizio
 con scope ristretto. L'export deve coincidere con saldo, riserve, valuta
 e precisione; il report legge un'osservazione sintetica dichiarata, e
 non va chiamato telemetria di produzione. Non si trasferiscono credenziali
-o grant privati reali. Lo stesso artefatto su A/B/A' non è prova di
-rollback fra versioni (scenario distinto di #124), né un ritorno sulla
+o grant privati reali. La prova tra versioni resta offline e non è un ritorno sulla
 medesima macchina A, deploy sulla VPS owner, esposizione, book pubblico
 ammesso a PAPER o prova unica di 24 ore. Gli esiti delle tre fasi sullo
 SHA esatto restano prove offline e non autorizzano il merge di U40 se

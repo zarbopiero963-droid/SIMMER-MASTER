@@ -1,6 +1,7 @@
 """Exact-candidate portability exercise with synthetic state; no provider qualification."""
 import argparse
 import asyncio
+from importlib.util import find_spec
 import json
 from pathlib import Path
 import shutil
@@ -15,6 +16,7 @@ from simmer_master.multiprovider.ledger import Account, Balance, Ledger, Snapsho
 from simmer_master.ops.replay_worker import DB, Job, ReplayWorker
 from simmer_master.ops.rollback import digest, restore, resume_handoff, snapshot
 
+BASELINE = "7266c75862f58a85d86dc8d5b2627bfb2011c6d8"
 PLAN = "1" * 64
 JOBS = {"fixture": Job(60, "pr17-synthetic-v2")}
 ACCOUNT = Account(Profile("fixture", Environment.PAPER), "qa", "portfolio", "USD")
@@ -45,15 +47,15 @@ def image(worker):
         return [list(row) for row in db.execute("SELECT job,slot,digest FROM schedule ORDER BY job,slot")]
 
 
-def source(root, output, sha, build):
+def source(root, output, phase, sha, build):
     journal = ReplayWorker(root / "worker")
     require(journal.status()["paused"], "Source not paused")
     checkpoint, checksum = snapshot(journal, output)
     ledger = Ledger(root / "ledger.sqlite").snapshot()
     write(output / "ledger.json", [ledger.accounts, ledger.reservations])
     write(output / "handoff.json", dict(candidate=sha, build=build, boot=BOOT,
-          checkpoint=checkpoint.name, checkpoint_sha=checksum, receipts=image(journal),
-          ledger_sha=digest(output / "ledger.json")))
+          phase=phase, checkpoint=checkpoint.name, checkpoint_sha=checksum, receipts=image(journal),
+          ledger_sha=digest(output / "ledger.json"), **read(root / "release.json")))
 
 
 async def inspect(root, ledger, phase):
@@ -98,6 +100,14 @@ async def inspect(root, ledger, phase):
 
 def supervise(root, phase, sha, build, previous, trusted):
     require("site-packages" in Path(__import__("simmer_master").__file__).parts, "Not installed")
+    identity = read(root / "release.json")
+    require(identity["release"] == (sha if phase == "B" else BASELINE), "Wrong installed release")
+    names = ("polymarket_market_stream", "polymarket_paper_stdio")
+    markers = {name: find_spec("simmer_master.multiprovider." + name) for name in names}
+    for spec in markers.values():
+        require((spec is not None) == (phase == "B"), "Installed runtime has wrong modules")
+        if spec is not None:
+            require(Path(spec.origin).is_relative_to(Path(sys.prefix).resolve()), "Module outside venv")
     ledger_path = root / "ledger.sqlite"
     recovered = secure(root / "worker")
     if phase == "A":
@@ -111,6 +121,9 @@ def supervise(root, phase, sha, build, previous, trusted):
         handoff = previous / "handoff.json"
         require(digest(handoff) == trusted, "Untrusted handoff")
         info = read(handoff)
+        require(info["phase"] == ("A" if phase == "B" else "B") and
+                info["release"] == (BASELINE if phase == "B" else sha) and
+                info["application_sha"] != identity["application_sha"], "Unexpected previous release")
         require(info["candidate"] == sha and info["build"] != build and info["boot"] != BOOT, "Source identity mismatch")
         checkpoint = previous / info["checkpoint"]
         require(checkpoint.parent == previous and not checkpoint.is_symlink() and
@@ -144,7 +157,8 @@ def supervise(root, phase, sha, build, previous, trusted):
         else:
             require(ledger.balance(ACCOUNT) == Balance(2, 75, 25), "Lost B advancement")
     result = asyncio.run(inspect(root, ledger, phase))
-    result.update(candidate=sha, build=build, boot=BOOT, phase=phase, receipts=image(worker), classification="OFFLINE_FIXTURE")
+    result.update(candidate=sha, build=build, boot=BOOT, phase=phase, receipts=image(worker), classification="OFFLINE_FIXTURE",
+                  u39_modules={name: spec is not None for name, spec in markers.items()}, **identity)
     write(root / ".result.tmp", result)
     (root / ".result.tmp").rename(root / "result.json")
     while True:
@@ -167,7 +181,7 @@ def main():
     elif a.action == "pause":
         ReplayWorker(a.root / "worker").pause()
     else:
-        source(a.root, a.transfer, a.sha, a.build)
+        source(a.root, a.transfer, a.phase, a.sha, a.build)
 
 
 if __name__ == "__main__":

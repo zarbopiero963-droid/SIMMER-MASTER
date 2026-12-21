@@ -12,27 +12,65 @@ test "$(ps -p 1 -o comm=)" = systemd
 boot=$(cat /proc/sys/kernel/random/boot_id)
 root="$RUNNER_TEMP/u40"
 mkdir -m 700 -p "$root"
+baseline=7266c75862f58a85d86dc8d5b2627bfb2011c6d8
+release=$baseline
+source_tree="$PWD/u40-baseline"
+if [[ "$phase" == B ]]; then
+  release=$CANDIDATE
+  source_tree=$PWD
+fi
+if [[ "$phase" != A-return ]]; then
+  test "$(git -C "$source_tree" rev-parse HEAD)" = "$release"
+  test -z "$(git -C "$source_tree" status --porcelain --untracked-files=no)"
+fi
 if [[ "$phase" == A ]]; then
   mkdir -m 700 -p "$root/bundle/wheels"
-  python -m pip wheel . --wheel-dir "$root/bundle/wheels"
+  python -m pip wheel "$source_tree" --wheel-dir "$root/bundle/wheels"
   WHEEL_SHA=$(python ops/portable/seal.py "$root/bundle")
 else
-  : "${WHEEL_SHA:?}" "${PREVIOUS_SHA:?}" "${FENCE_SHA:?}" "${A_BOOT:?}"
-  [[ "$WHEEL_SHA" =~ ^[0-9a-f]{64}$ && "$PREVIOUS_SHA" =~ ^[0-9a-f]{64}$ && "$FENCE_SHA" =~ ^[0-9a-f]{64}$ ]]
+  : "${WHEEL_SHA:?}" "${PREVIOUS_SHA:?}" "${FENCE_SHA:?}" "${A_BOOT:?}" "${PREVIOUS_APP:?}"
+  [[ "$WHEEL_SHA" =~ ^[0-9a-f]{64}$ && "$PREVIOUS_SHA" =~ ^[0-9a-f]{64}$ &&
+     "$FENCE_SHA" =~ ^[0-9a-f]{64}$ && "$PREVIOUS_APP" =~ ^[0-9a-f]{64}$ ]]
   test "$boot" != "$A_BOOT"
+  previous_release=$baseline
+  previous_boot=$A_BOOT
   if [[ "$phase" == A-return ]]; then
     test "$boot" != "${B_BOOT:?}"
+    previous_release=$CANDIDATE
+    previous_boot=$B_BOOT
   fi
   test "$(sha256sum "$root/inbound/handoff.json" | cut -d' ' -f1)" = "$PREVIOUS_SHA"
   test "$(sha256sum "$root/inbound/fence.json" | cut -d' ' -f1)" = "$FENCE_SHA"
+  test "$(jq -r '.release' "$root/inbound/handoff.json")" = "$previous_release"
+  test "$(jq -r '.boot' "$root/inbound/handoff.json")" = "$previous_boot"
+  test "$(jq -r '.application_sha' "$root/inbound/handoff.json")" = "$PREVIOUS_APP"
+  python ops/portable/install.py "$root/bundle" "$WHEEL_SHA"
+  if [[ "$phase" == B ]]; then
+    # Change only the application wheel; use the same verified dependencies.
+    mapfile -t old_app < <(find "$root/bundle/wheels" -maxdepth 1 -type f -name 'simmer_master-*.whl')
+    test "${#old_app[@]}" = 1
+    test "$(sha256sum "${old_app[0]}" | cut -d' ' -f1)" = "$PREVIOUS_APP"
+    rm -- "${old_app[0]}" "$root/bundle/manifest.json"
+    python -m pip wheel --no-deps "$source_tree" --wheel-dir "$root/bundle/wheels"
+    WHEEL_SHA=$(python ops/portable/seal.py "$root/bundle")
+  fi
 fi
 mkdir -m 700 "$root/state" "$root/outbound"
+mapfile -t apps < <(find "$root/bundle/wheels" -maxdepth 1 -type f -name 'simmer_master-*.whl')
+test "${#apps[@]}" = 1
+application_sha=$(sha256sum "${apps[0]}" | cut -d' ' -f1)
+if [[ "$phase" != A ]]; then test "$application_sha" != "$PREVIOUS_APP"; fi
+if [[ "$phase" == A-return ]]; then
+  test "$application_sha" = "${BASELINE_APP:?}"
+else
+  python ops/hard-final/verify_portable_wheel.py "$source_tree" "$release" "${apps[0]}"
+fi
+jq -n --arg release "$release" --arg application_sha "$application_sha" --arg wheel_bundle_sha "$WHEEL_SHA" \
+  '{release:$release,application_sha:$application_sha,wheel_bundle_sha:$wheel_bundle_sha}' > "$root/state/release.json"
 python ops/portable/install.py "$root/bundle" "$WHEEL_SHA" "$root/release"
 py="$root/release/venv/bin/python"
 script="$PWD/ops/hard-final/portable_fixture.py"
-pin_lane=A
-if [[ "$phase" == B ]]; then pin_lane=B; fi
-build=$(printf '%s %s %s\n' "$CANDIDATE" "$WHEEL_SHA" "$pin_lane" | sha256sum | cut -d' ' -f1)
+build=$(printf '%s %s %s %s\n' "$CANDIDATE" "$release" "$WHEEL_SHA" "$application_sha" | sha256sum | cut -d' ' -f1)
 unit=u40-portability-fixture.service
 cleanup() {
   result=$?
@@ -68,3 +106,4 @@ jq -n --arg hash "$sha" --arg active "$active" --arg state "$unit_state" --argjs
   '{handoff_sha256:$hash,active_state:$active,main_pid:$pid,unit_state:$state,restart_denied:true}' > "$root/outbound/fence.json"
 fence=$(sha256sum "$root/outbound/fence.json" | cut -d' ' -f1)
 printf 'boot=%s\nwheel=%s\nhandoff=%s\nfence=%s\n' "$boot" "$WHEEL_SHA" "$sha" "$fence" >> "$GITHUB_OUTPUT"
+printf 'application=%s\n' "$application_sha" >> "$GITHUB_OUTPUT"
