@@ -253,6 +253,24 @@ class PublicReadTests(unittest.TestCase):
             self.queue({"data": [invalid]})
             self.deny("INVALID_RESPONSE", "resolution", condition=CONDITION)
 
+    def test_resolution_condition_epoch_seconds_wire_form(self):
+        stamp = "1794612345"
+        row = {"condition_id": CONDITION, "status": "posed", "last_update_timestamp": stamp}
+        self.queue({"data": [row]})
+        reply = self.reader.read("resolution", condition=CONDITION)
+        self.assertEqual(reply.data["state"], "UNRESOLVED")
+        self.assertEqual(reply.data["record"]["last_update_timestamp"], stamp)
+        self.queue({"data": [{**row, "condition_id": OTHER}]})
+        self.deny("INSTRUMENT_MISMATCH", "resolution", condition=CONDITION)
+        for invalid in ("179461234", "1794612345000", "0794612345", " 1794612345",
+                        "1794612345\n", "179461234x", "2026-02-31T12:00:00Z",
+                        1794612345, True, None):
+            with self.subTest(invalid=invalid):
+                self.queue({"data": [{**row, "last_update_timestamp": invalid}]})
+                self.deny("INVALID_RESPONSE", "resolution", condition=CONDITION)
+        self.queue({"data": [resolution(resolved_at=stamp, last_update_timestamp=stamp)]})
+        self.deny("INVALID_RESPONSE", "resolution", condition=CONDITION)
+
     def test_closed_surface_bounds_and_provider_denials(self):
         for op, args, expected in (
             ("execute", {}, "OPERATION_NOT_AVAILABLE"),

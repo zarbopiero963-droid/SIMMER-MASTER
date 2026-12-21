@@ -118,6 +118,13 @@ def _utc_string(x):
     return x
 
 
+def _condition_update_timestamp(x):
+    # Data v2 condition rows are documented as RFC3339 but also return epoch seconds.
+    if type(x) is str and re.fullmatch(r"[1-9][0-9]{9}", x):
+        return x
+    return _utc_string(x)
+
+
 def _array(x, limit):
     if type(x) is not list or len(x) > limit:
         raise ValueError
@@ -268,7 +275,7 @@ def _resolution(raw, condition):
     if type(status) is not str or status not in _STATUS:
         raise ValueError
     record = {"condition_id": condition, "status": status,
-              "last_update_timestamp": _utc_string(row["last_update_timestamp"])}
+              "last_update_timestamp": _condition_update_timestamp(row["last_update_timestamp"])}
     record.update(_fields(row, {
         "resolved_at": _utc_string, "resolved_block": _integer, "question_id": _bytes32,
         "transaction_hash": lambda x: "" if x == "" else _bytes32(x), "log_index": _log_index,

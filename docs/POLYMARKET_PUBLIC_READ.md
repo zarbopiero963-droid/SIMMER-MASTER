@@ -64,7 +64,12 @@ sostituisce un timestamp del provider né prova la freschezza.
 - Risoluzione: una lista vuota è **UNKNOWN**, non aperto o chiuso. Uno stato
   di lifecycle non terminale è **UNRESOLVED**; solo `resolved` dichiarato
   tramite la risorsa documentata è **RESOLVED**. Conservati, quando presenti,
-  tempi, blocco e provenienza nativi, e payout per indice in micro-USDC. Nessun
+  tempi, blocco e provenienza nativi, e payout per indice in micro-USDC.
+  Per `last_update_timestamp` nelle righe filtrate per condition, la [specifica
+  Data v2](https://data-api.polymarket.com/v2/openapi.json) indica RFC3339; una
+  lettura pubblica ha osservato invece una stringa di 10 cifre in secondi Unix.
+  Si preservano entrambi i formati originali, senza inferire lo stato dal tempo.
+  La variante in secondi non è ammessa per gli altri campi temporali. Nessun
   vincitore, regolamento, riscatto, contabilità o posizione è inferito.
 
 ## Evidenze e separazione
