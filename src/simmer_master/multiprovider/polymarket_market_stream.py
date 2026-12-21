@@ -170,21 +170,20 @@ class MarketFeed:
     def _fresh(self, stamp):
         return 0 <= self._time() - stamp <= self.max_age
 
-    def _admit(self, asset, book):
-        if book.stamp < self.book_floor.get(asset, 0) or not self._fresh(book.stamp):
-            return
+    def _admit(self, asset, book, *, same_time_advance=False):
+        floor = self.book_floor.get(asset)
+        if (floor is not None and book.stamp < floor.stamp) or not self._fresh(book.stamp):
+            return False
         old = self.books.get(asset)
-        if old is not None and old.stamp == book.stamp:
-            consistent = (old.digest == book.digest or
-                          (old.source != book.source and None in (old.digest, book.digest)))
-            if old.bids == book.bids and old.asks == book.asks and consistent:
-                if old.source == "REST" and book.source == "WS":
-                    self.books[asset] = book
-                    return True
+        if floor is not None and floor.stamp == book.stamp and not same_time_advance:
+            consistent = (floor.digest == book.digest or
+                          (floor.source != book.source and None in (floor.digest, book.digest)))
+            if floor.bids != book.bids or floor.asks != book.asks or not consistent:
+                raise FeedError("BOOK_SAME_TIME_CONFLICT")
+            if old is not None and not (old.source == "REST" and book.source == "WS"):
                 return False
-            raise FeedError("BOOK_SAME_TIME_CONFLICT")
         self.books[asset] = book
-        self.book_floor[asset] = book.stamp
+        self.book_floor[asset] = book
         return True
 
     def _asset_for(self, raw):
@@ -238,7 +237,7 @@ class MarketFeed:
         self.books[asset] = Book(stamp, digest, tuple(sorted(bids.items(), reverse=True)),
                                  tuple(sorted(asks.items())), "WS" if old.source == "WS" else "REST_PLUS_WS",
                                  self._time())
-        self.book_floor[asset] = stamp
+        self.book_floor[asset] = self.books[asset]
         if position is not None:
             self.sequence[asset] = position
         else:
@@ -271,7 +270,8 @@ class MarketFeed:
             # Do not let REST's nonempty hash silently fill a missing WS hash.
             wire = {k: v for k, v in e.items() if k != "hash" or v != ""}
             book = self._book(_book(wire, self.condition, asset), asset, "WS")
-            if self._admit(asset, book):
+            advanced = position is not None and previous is not None and position[0] == previous[0]
+            if self._admit(asset, book, same_time_advance=advanced):
                 if position is None:
                     self.sequence.pop(asset, None)
                 else:

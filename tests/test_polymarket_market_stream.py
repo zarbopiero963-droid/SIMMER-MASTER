@@ -87,6 +87,16 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(FeedError):
             self.send(delta(2))
 
+    def test_same_time_advance_requires_comparable_authoritative_sequence(self):
+        self.send(whole(epoch="epoch1", seq=1))
+        bids = [{"price": "0.329", "size": "30"}]
+        self.send(whole(epoch="epoch1", seq=2, bids=bids))
+        self.assertEqual(self.feed.snapshot_view("56")[1].bids[0][1], Decimal(30))
+        self.gen = self.feed.begin()
+        with self.assertRaises(FeedError):
+            self.send(whole(epoch="epoch2", seq=1))
+        self.assertIsNone(self.feed.snapshot_view("56")[1])
+
     def test_invalid_missing_sequence_and_epoch_change(self):
         for d in (delta(2, epoch="wrong"), delta(True), delta(None)):
             with self.subTest(d=d):
@@ -136,11 +146,11 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.feed.rest_resolution, "UNRESOLVED")
 
     async def test_paper_bridge_reuses_ledger_and_denies_divergence(self):
+        asks = [{"price": "0.45", "size": "12"}]
+        self.books["56"]["asks"] = asks
         await self.feed.reseed(self.gen)
         with self.assertRaises(FeedError):
             await self.feed.paper_snapshot("56")
-        asks = [{"price": "0.45", "size": "12"}]
-        self.books["56"]["asks"] = asks
         self.gen = self.feed.begin()
         self.send(whole(asks=asks))
         s = await self.feed.paper_snapshot("56")
