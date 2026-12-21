@@ -59,3 +59,5 @@ Adattatori, quote/risoluzioni autentiche, estensioni REST o SDK remoti,
 recapito alert, misurazione di perdita e soak H24 dipendono dai gate
 successivi delle corsie e dalle autorizzazioni specifiche. Nessuna
 variazione a LIVE, account, portafogli o credenziali.
+
+Unità 11: [checkpoint e ripristino persistente](R103_RECOVERY.md) sono disponibili tramite un compositore distinto; i limiti in memoria di questa unità non cambiano.
