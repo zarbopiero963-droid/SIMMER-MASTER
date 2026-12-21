@@ -12,6 +12,8 @@ _ID = re.compile(r"[A-Za-z0-9_-]{1,128}\Z", re.ASCII)
 _BAD_ID = {"import", "importable", "check", "opportunities", "orders", "trade", "order"}
 _TEXT = re.compile(r"[^\x00-\x1f\x7f]{1,500}\Z")
 VENUES = {"sim", "polymarket", "kalshi"}
+_DISCOVERY_FLAGS = ("has_fresh_venue_price", "sim_tradeable")
+_MARKET_FLAGS = frozenset((*_DISCOVERY_FLAGS, "is_live_now", "is_orderbook_open"))
 CATALOG_DISPATCH = MappingProxyType({
     "sm_market_catalog": "markets", "sm_get_markets_market_id": "detail",
     "sm_get_markets_market_id_history": "history",
@@ -171,7 +173,10 @@ class CatalogReads:
         if len({item["id"] for item in markets}) != len(markets):
             fail()
         total = data.get("total")
-        if total is not None and (type(total) is not int or not len(markets) <= total <= 1000):
+        # The provider total describes the capped window before offset, not
+        # the count at this page. A genuinely empty page may be beyond its end.
+        if total is not None and (type(total) is not int or not 0 <= total <= 1000
+                                  or (markets and offset + len(markets) > total)):
             fail()
         reason = data.get("empty_reason")
         if reason not in (None, "filtered_untradeable", "filtered_expired", "no_matches"):
@@ -260,6 +265,11 @@ class CatalogReads:
         data = self._read(path, limit=limit, **query)
         entries = []
         for i, row in enumerate(rows(data, key, max_items=limit)):
+            for flag in _MARKET_FLAGS.intersection(keys) & row.keys():
+                if row[flag] is not None and type(row[flag]) is not bool:
+                    fail()
+            if "current_probability" in keys and row.get("current_probability") is not None:
+                probability(row["current_probability"])
             items = fields(row, keys, {"current_probability": "unit_fraction",
                                       "is_live_now": None, "volume": None})
             if not items:
@@ -274,7 +284,8 @@ class CatalogReads:
             fail("VALIDATION_ERROR")
         return self._market_rows("/api/sdk/fast-markets", "markets", "fast-markets",
                                  ("id", "question", "status", "current_probability",
-                                  "is_live_now", "is_orderbook_open"), integer(limit, 1, 100), **filters)
+                                  "is_live_now", "is_orderbook_open", *_DISCOVERY_FLAGS),
+                                 integer(limit, 1, 100), **filters)
 
     def importable(self, *, limit=50, min_volume=10000, **filters):
         if type(min_volume) in {int, float} and 0 <= min_volume <= 10**8:
@@ -290,7 +301,7 @@ class CatalogReads:
             fail("VALIDATION_ERROR")
         # No recommendation or signal is generated or passed through.
         return self._market_rows("/api/sdk/markets/opportunities", "opportunities", "market-observations",
-                                 ("id", "market_id", "question", "has_fresh_venue_price", "sim_tradeable"),
+                                 ("id", "market_id", "question", *_DISCOVERY_FLAGS),
                                  integer(limit, 1, 50), min_divergence=min_divergence, **filters)
 
     def leaderboards(self, *, limit=20):

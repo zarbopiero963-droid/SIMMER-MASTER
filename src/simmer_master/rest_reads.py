@@ -478,7 +478,10 @@ class SimmerRestReads:
         actual, payload = self._pin_identity()
         if type(payload.get("real_trading_enabled")) is not bool:
             raise ProviderError("SCOPE_DENIED", "The provider trading flag does not match its documented type.")
-        return actual, _json_object(self._get(path, query))
+        data = _json_object(self._get(path, query))
+        if "agent_id" in data and data["agent_id"] != actual:
+            raise ProviderError("SCOPE_DENIED", "The SIM projection identity does not match the configured pin.")
+        return actual, data
 
     def _read_explicit_sim_trades(self, *, venue: str, limit: int, offset: int,
                                   since: str | None = None, until: str | None = None,

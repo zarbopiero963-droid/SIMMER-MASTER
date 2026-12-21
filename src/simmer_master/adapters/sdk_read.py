@@ -334,9 +334,13 @@ def _route_plan(path, query):
     if path == "/api/sdk/markets/check" and len(query) == 1 and query.keys() <= {"url", "condition_id", "ticker"}:
         return "check_market_exists", dict(query)
     if path == "/api/sdk/fast-markets" and "limit" in query and query.keys() <= {
-        "limit", "asset", "window", "sort", "market_status",
+        "limit", "asset", "window", "sort", "market_status", "venue",
     }:
-        return "get_fast_markets", {**query, "limit": int(query["limit"])}
+        # The pinned SDK method has no venue argument. Keep the existing,
+        # validated REST selector in the one host-controlled sender.
+        kwargs = {key: value for key, value in query.items() if key != "venue"}
+        kwargs["limit"] = int(kwargs["limit"])
+        return "get_fast_markets", kwargs
     if path == "/api/sdk/markets/importable" and {"min_volume", "limit"} <= query.keys() <= {
         "min_volume", "limit", "category", "venue", "q",
     }:
@@ -377,6 +381,8 @@ class GuardedSdkRouteReads:
             # Pagination is REST-only in this SDK. Preserve the authorized
             # offset on the actual wire, not on the native SDK invocation.
             sdk_query = {key: value for key, value in query.items() if key != "offset"}
+        elif method_name == "get_fast_markets":
+            sdk_query = {key: value for key, value in query.items() if key != "venue"}
         elif method_name == "get_positions":
             # The SDK takes venue but has no status argument; preserve that
             # filter on the pre-authorized REST request.
@@ -411,7 +417,7 @@ class GuardedSdkRouteReads:
                 raise _status_error(response)
             decoded = _json_object(response)
             observed = response
-            if method_name == "get_markets" and type(decoded.get("markets")) is not list:
+            if method_name in {"get_markets", "get_fast_markets"} and type(decoded.get("markets")) is not list:
                 # The original response still reaches catalogue validation, so
                 # malformed lists retain the application's existing error code.
                 return {**decoded, "markets": []}
@@ -439,6 +445,10 @@ class GuardedSdkRouteReads:
             # SIM catalogue read. Keep raw rows for the existing projection.
             receiver._parse_market = lambda row: row
             receiver._list_response = self._upstream._list_response
+        elif method_name == "get_fast_markets":
+            # The facade consumes the original scoped response. Do not
+            # hydrate SDK defaults, signing metadata or a native Market.
+            receiver._parse_market = lambda row: row
         elif method_name == "get_positions":
             from types import MethodType
             # SDK live=True selects API reads rather than its in-memory
