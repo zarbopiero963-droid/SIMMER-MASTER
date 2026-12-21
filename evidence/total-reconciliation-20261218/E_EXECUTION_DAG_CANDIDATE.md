@@ -9,21 +9,31 @@ Base codice `8e0814ad2b0eba6c7163de25e9c28dea3fe97648`. [Sequenza a unità e dip
 | COMUNE | 3 | 0 | 0 | 0 |
 | SIMMER | 3 | 0 | 0 | 0 |
 | CONTABILITA | 2 | 0 | 0 | 0 |
-| MCP | 4 | 0 | 0 | 0 |
-| WS_H24 | 4 | 0 | 0 | 0 |
+| MCP | 4 | 1 | 0 | 0 |
+| WS_H24 | 4 | 1 | 0 | 0 |
 | SIMULATORE | 1 | 0 | 0 | 0 |
 | STRATEGIE | 3 | 0 | 0 | 0 |
 | CERTIFICAZIONE | 2 | 4 | 0 | 0 |
-| SX_BET | 3 | 1 | 0 | 0 |
+| SX_BET | 3 | 2 | 0 | 0 |
 | ESTERNA | 0 | 5 | 3 | 0 |
 | KALSHI | 1 | 2 | 0 | 0 |
 | POLYMARKET | 2 | 0 | 0 | 0 |
 | OPZIONALE | 0 | 0 | 4 | 0 |
 | DOCUMENTAZIONE | 1 | 0 | 0 | 0 |
 | COMMERCIALE | 0 | 0 | 0 | 1 |
-| Totale | 29 | 12 | 7 | 1 |
+| Totale | 29 | 15 | 7 | 1 |
 
-**41 PR candidate distinte nel percorso pianificato**: 29 con perimetro implementabile e verificabile offline/pubblicamente, dopo i gate della #114 e se il perimetro resta invariato, più 12 con condizioni esterne o autorizzazioni per il completamento. Le 7 righe condizionali sono stimate al massimo una unità ciascuna nel perimetro descritto e sono fuori dal totale base; COMM-89 è una decisione non stimabile, non una PR già contata. Le righe tecniche BASE non sono tutte eseguibili per prime: vale il grafo. L’indice elenca 49 registrazioni: fino a 48 unità se tutte le condizioni sono soddisfatte, esclusa #89. Perimetro approvato in anticipo secondo [decisione #88](E_OWNER_DECISION_20261220.md), sviluppo solo dopo i gate della #114. Esclusi #112 già integrata e #114 attuale.
+**44 PR pianificate distinte**: 29 BASE e 15 con condizioni esterne o autorizzazioni per il completamento. Le 7 condizionali rimangono distinte e fuori dal conteggio pianificato; COMM-89 non è stimabile. Il CSV contiene 52 voci, fino a 51 unità contando tutte le condizionali ed escludendo #89. Lo [snapshot #115](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/115#issuecomment-7908588076) riporta 26 integrate e 18 residue pianificate; non è un contatore in tempo reale.
+
+### Priorità operativa Toronto del 21 dicembre 2026
+
+Le posizioni storiche 01–49 e i relativi ID non cambiano. Le posizioni 50–52 identificano tre aggiunte, **non** il loro ordine di esecuzione rispetto al lavoro residuo: dopo la corrente unità già completata, la priorità autorizzata è **TOR-READ-RUNTIME → TOR-MCP-REMOTE-READ → TOR-REALTIME-RUNTIME**; riprendere le altre unità secondo il grafo e la disponibilità effettiva dei prerequisiti. Gli archi aggiunti ai gate precisano che la qualifica client di Toronto e il realtime non si deducono dalle fixture. U17 e U24 conservano i rispettivi criteri e non sono sostituiti.
+
+- **TOR-READ-RUNTIME**: runtime locale STDIO isolato, sola lettura, uso facoltativo di una credenziale personale Toronto; [configurazione e verifiche](../../docs/SX_TORONTO_READ_RUNTIME.md).
+- **TOR-MCP-REMOTE-READ**: superficie remota protetta di sola lettura; sottoporre l'architettura al proprietario prima di qualsiasi esposizione. Verificare i client separatamente.
+- **TOR-REALTIME-RUNTIME**: connessione Toronto persistente, continuità, sincronizzazione e recupero; senza aggiornamenti osservabili non si certificano quote o liquidità realtime.
+
+La pianificazione delle scritture Toronto (singole, maker/taker, RFQ, cancellazioni, settlement, riconciliazione e strategie) è separata: nessuna nuova unità di scrittura è contata o autorizzata con questo aggiornamento.
 
 Ponte dal vecchio 25: mantenute 25 unità; aggiunte 7 unità SX core (incl. WS e qualifica), 1 attribuzione ledger, 2 strategie (backtest e runtime), 3 Kalshi (WS, Demo, risultati esatti), 1 ramo Polymarket WS→PAPER. Rispetto alle 39+5, aggiunti U-98-ADMIN e MC88-MANUAL come unità base, SIMMER-SETTINGS-WRITE e SIMMER-IMPORT-WRITE come unità condizionali. Nessuna eliminazione. Le unità cross-provider sono attribuite per categoria primaria: per leggere ad esempio **SX Bet** includere la fase 1 (7) e i suoi prerequisiti comuni; non sommare di nuovo MCP, WS e certificazione. Account/privacy/partner è condizionale e fuori dalla fase 1. Recupero tokenizzato resta ambito legacy; un eventuale nuovo percorso esecutivo non è stimabile senza contratti/supporto, condizioni e un mandato separato.
 
@@ -59,4 +69,4 @@ I perimetri REST/WS/Demo non si sovrappongono: vedi [attribuzione primaria e cas
 
 ## Delta REV6–REV7 rispetto a `0154855`
 
-Stessi 49 ID e posizioni (41 previste, 7 condizionali, #89 non contata) e stessi 13 traguardi. Il grafo aggiunge due prerequisiti espliciti alla sola verifica trasversale `HARD-FINAL`: `U-98-HOST-RECOVERY` e `U-98-ADMIN`, già a monte in sequenza. Sono verifiche documentate dello scenario M17, non nuove unità né autorizzazioni: l’aggiornamento fra versioni supportate e il rollback si provano esplicitamente in U-98-HOST-RECOVERY. Le accettazioni M13/M14 passano dagli obiettivi generali a prove esplicite del mandato #113; `102-C` conserva il pre-gate operativo #111 B/C. Le letture client Toronto restano qualificabili senza una singola; le mutazioni mantengono prove per ruolo. Pubblicare il confronto finale al proprietario; qualunque effetto sostanziale sull’ordine/perimetro o sulle abilitazioni va sottoposto a decisione esplicita prima di applicarlo.
+La revisione storica successiva a SX30 conservava 49 ID e posizioni (41 previste, 7 condizionali, #89 non contata) e 13 traguardi; le tre aggiunte del 21 dicembre sono trattate nella priorità sopra. Il grafo aggiunge due prerequisiti espliciti alla sola verifica trasversale `HARD-FINAL`: `U-98-HOST-RECOVERY` e `U-98-ADMIN`, già a monte in sequenza. Sono verifiche documentate dello scenario M17, non nuove unità né autorizzazioni: l’aggiornamento fra versioni supportate e il rollback si provano esplicitamente in U-98-HOST-RECOVERY. Le accettazioni M13/M14 passano dagli obiettivi generali a prove esplicite del mandato #113; `102-C` conserva il pre-gate operativo #111 B/C. Le letture client Toronto restano qualificabili senza una singola; le mutazioni mantengono prove per ruolo. Pubblicare il confronto finale al proprietario; qualunque effetto sostanziale sull’ordine/perimetro o sulle abilitazioni va sottoposto a decisione esplicita prima di applicarlo.
