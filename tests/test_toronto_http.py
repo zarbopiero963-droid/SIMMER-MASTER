@@ -176,6 +176,10 @@ class TestTorontoHttp(unittest.TestCase):
                     reply = await raw(http, origin, "tools/call", {"name": name, "arguments": args})
                     assert reply.json()["result"]["isError"]
                     assert sentry not in reply.text
+                with self.assertNoLogs("mcp.server.lowlevel.server", level="WARNING"):
+                    rejected = await raw(http, origin, "tools/call", {"name": sentry, "arguments": {}})
+                    assert rejected.json()["result"]["isError"]
+                    assert sentry not in rejected.text
                 assert provider.requests == []
                 provider.failure = sentry
                 for name, args in (

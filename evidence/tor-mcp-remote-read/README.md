@@ -34,11 +34,11 @@ automatico, un authorization server, registrazione dinamica o configurazioni
 pubbliche.
 
 L'ingress HTTPS deve preservare percorso, `Authorization`, header MCP e
-risposte `WWW-Authenticate` originali verso il client, ma inviare al backend il
+risposte `WWW-Authenticate` originali verso il client. Inviare al backend il
 solo Host di upstream fisso `127.0.0.1:<porta>`, scartare forwarded headers
-e non usare cookie come autenticazione. Legare il server ASGI esclusivamente
+e rimuovere cookie e `Proxy-Authorization`. Legare il server ASGI esclusivamente
 a IPv4 loopback, con proxy headers disattivati (es. Uvicorn
-`--no-proxy-headers`) e niente access logging del payload/credential. Non
+`--no-proxy-headers`) e logging senza payload o credenziali, a livello non DEBUG. Non
 riutilizzare porte pubbliche Agent37 o listener esistenti. L'app non desume
 issuer, URL pubblico, account o stato TLS da header inoltrati.
 

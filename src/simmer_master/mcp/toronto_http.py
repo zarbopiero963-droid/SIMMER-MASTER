@@ -7,6 +7,7 @@ from time import time
 from urllib.parse import unquote_plus, urlsplit
 
 import anyio
+from mcp import types
 from mcp.server import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
@@ -143,6 +144,18 @@ def _server(public, market, *, source):
             raise ValueError("SX_REMOTE_INVALID_OUTPUT")
         return data
 
+    delegate = server.request_handlers[types.CallToolRequest]
+
+    async def dispatch(request):
+        # The stock SDK logs unknown tool names. Do not send untrusted names
+        # through that branch; the denial is fixed and is scoped to this server.
+        if request.params.name not in handlers:
+            return types.ServerResult(types.CallToolResult(isError=True, content=[
+                types.TextContent(type="text", text="SX_REMOTE_UNAVAILABLE_OR_INVALID_INPUT"),
+            ]))
+        return await delegate(request)
+
+    server.request_handlers[types.CallToolRequest] = dispatch
     return server
 
 
