@@ -1,0 +1,114 @@
+# SX Bet Toronto, runtime locale dei book in tempo reale
+
+Unità TOR-REALTIME-RUNTIME (U52). Processo locale esplicito, solo lettura.
+Non aggiunge strumenti o route MCP al runtime remoto. Non attiva un servizio,
+una porta pubblica o un collector nelle installazioni esistenti.
+
+Installazione in un ambiente Python isolato su Debian/Ubuntu, con curl e il
+bundle CA di sistema. Usare il file `read.env` privato già descritto in
+[SX_TORONTO_READ_RUNTIME](SX_TORONTO_READ_RUNTIME.md). La chiave già abilitata
+per letture e token realtime resta sulla macchina autorizzata.
+
+```text
+python -m pip install '.[toronto-realtime]'
+simmer-master-sx-toronto-realtime --read-env /percorso/privato/read.env \
+  --book 'MARKETHASH=EVENTID' --observe-seconds 45
+```
+
+Sostituire `MARKETHASH` (0x + 64 caratteri esadecimali minuscoli) e `EVENTID`
+con una coppia verificata dal catalogo Toronto. Ripetere `--book` per
+sottoscrizioni simultanee. La selezione locale esplicita, limitata a 32 coppie
+per contenere il lavoro iniziale di snapshot seriali, non è un limite del
+provider. Il catalogo non è scansionato automaticamente. Senza
+`--observe-seconds` il processo continua finché l'operatore lo ferma o viene
+rilevato un diniego; il comando produce solo diagnostica aggregata. Non stampa
+credenziali, payload, identificativi di canale, livelli, percorsi locali o
+eccezioni del provider. Non abilita esecuzioni né trasferimenti.
+
+## Confini del trasporto
+
+1. Metadati Toronto OBv3 verificati tramite chain ID `79479957` in entrambe
+   le posizioni documentate, proxy identificato attraverso il binding del
+   runtime di lettura. Se configurato il proxy atteso deve coincidere.
+2. TLS ordinario con verifica identità e CA di sistema
+   (`/etc/ssl/certs/ca-certificates.crt`), destinazione immutabile
+   `wss://realtime.toronto.sx.bet/connection/websocket`, senza proxy
+   d'ambiente né redirect (anche sulla stessa origine). Un diniego di
+   handshake o errore TLS riconosciuto non viene aggirato. Le chiusure
+   terminali di Centrifugo e le revoche terminali della sottoscrizione
+   fermano tutta l'istanza locale; non sono trattate come perdita di rete.
+   Un'invalidazione temporanea 2502 rimuove il cursore del solo canale
+   coinvolto prima della successiva sottoscrizione e reseed.
+3. Solo dopo l'upgrade verificato, GET autenticato a
+   `https://api.toronto.sx.bet/user/realtime-token-v3/api-key`. Il token
+   effimero è inviato nel comando JSON `connect` e resta in memoria; non
+   compare in URL, CLI, schema o log di trasporto.
+4. Si usa il protocollo JSON documentato di Centrifugo, in un sottoinsieme
+   esplicitamente di sola lettura. L'SDK Python Centrifuge 0.7.0 è una
+   referenza contrattuale, non il trasporto: non espone un'opzione pubblica
+   per impedire tutti i redirect. Il pin opzionale `websockets==16.0`
+   e la prova locale con risposta 308 verificano l'intercettazione prima di
+   qualsiasi invio del token sull'endpoint reindirizzato.
+5. Le sole sottoscrizioni sono `orderbook_v3:{marketHash}` già autorizzate
+   dalla selezione locale. Rifiutati canali aggiunti dal server o push
+   estranei. Nessun comando di pubblicazione, history, RPC o aggiornamento
+   delle impostazioni. Nessun fallback anonimo, mainnet, altri provider o
+   fixture.
+
+## Lettura, freschezza e recupero
+
+- Per ogni ACK, uno snapshot REST della stessa coppia e stesso ambiente
+  con `showTakerPerspective=false`. La versione del book è confrontata
+  anche quando una pubblicazione precede la risposta REST. Ogni versione
+  valida sostituisce il book intero, non applica delta; un book vuoto è
+  rappresentato come tale, non come disconnessione o mancanza di permessi.
+- La vista locale in memoria distingue `REST_SEED`, `STREAM`, `STALE` e
+  `UNAVAILABLE`. Una ricevuta, un heartbeat, un replay identico o un ACK
+  non prolungano la freschezza. Lo snapshot usa l'inizio della richiesta;
+  la pubblicazione usa il timestamp `tags.publishedAt` per sottrarre il
+  ritardo già accumulato dalla finestra di freschezza. Il ritardo osservato
+  risente della sincronizzazione degli orologi. Il timestamp del più
+  recente ordine su un livello non è la data di ricezione del book.
+- Alla perdita della connessione il book precedente non è più visibile;
+  un risultato REST tardivo della generazione chiusa viene scartato.
+  Sulla riconnessione si propone il cursore validato in memoria, con
+  epoch/offset per canale. Si verifica la sequenza contigua di replay
+  quando il server dichiara `recovered=true`, e si richiede sempre un nuovo
+  snapshot REST. Se questo è scaduto o più vecchio della versione già
+  osservata, il solo sostituto ammesso è un book WebSocket completo e
+  ancora fresco, non proveniente da replay, con canale, hash, evento,
+  sequenza e versione validati. Una pubblicazione più vecchia, stantia
+  o di un altro mercato non riapre la vista. Se il recupero manca, il
+  nuovo ACK è unicamente un nuovo punto di partenza e la nuova baseline
+  non ricostruisce la cronologia mancante. Il riavvio parte a freddo, con
+  sottoscrizione e nuovi snapshot; non è promessa una cronologia durabile.
+- Il namespace del singolo book conserva una sola pubblicazione e non
+  supporta history esplicita. Il namespace aggregato per evento ha
+  capacità diverse ed è fuori perimetro.
+- Telemetria distinta per handshake, autenticazione, ACK, recupero
+  dichiarato (`transport_recovered_declared`) e range validato
+  (`transport_recovered`). Si separano pubblicazioni replay/realtime,
+  aggiornamenti WebSocket validati (`stream_valid_updates`) e resi
+  effettivamente visibili (`stream_updates`). Un replay incompleto non
+  supera il controllo del range. Lo stato
+  di un processo che “si connette” non equivale a copertura realtime o H24.
+
+## Livelli di prova
+
+| Superficie | Riscontro |
+|---|---|
+| Baseline Agent37 precedente | Token 200; tre ACK; riconnessione con `recovered=true` e posizione conservata; zero pubblicazioni da recuperare. Non è una prova sul runtime U52. |
+| Baseline scansione quote | 1.620 risposte senza offerte e tre book vuoti; scansione interrotta da 403. Non prova che Toronto sia priva di liquidità. |
+| Candidato locale | Fixture deterministiche su più canali più handshake redirect via loopback, nessuna credenziale o chiamata al provider. |
+| U52 su Agent37 | NOT_RUN in questa evidenza. Richiede smoke in sola lettura sullo SHA esatto. |
+| Quote e recupero di pubblicazioni autentiche | NOT_RUN: occorre osservare vere variazioni, distinguere book vuoti e verificare la parità con REST. |
+| Stabilità H24 e ChatGPT/Claude | NOT_RUN: un test di connessione breve e la CI non abilitano né certificano questi ambienti. La configurazione MCP remota è separata. |
+| Acquisti, vendite, firme, ordini e mainnet | Esclusi. |
+
+Fonti: [SX Bet Initialisation](https://docs.sx.bet/developers/realtime-initialization),
+[SX Bet Reliability](https://docs.sx.bet/developers/realtime-reliability),
+[SX Bet Channel and limit reference](https://docs.sx.bet/developers/realtime-reference),
+[SX Bet Order Book Updates](https://docs.sx.bet/api-reference/channel-orderbook-v3),
+[Centrifugo client protocol](https://centrifugal.dev/docs/transports/client_protocol),
+[Centrifugo protocol codes](https://centrifugal.dev/docs/server/codes),
+[Agent37 #115](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/115#issuecomment-7908658700).

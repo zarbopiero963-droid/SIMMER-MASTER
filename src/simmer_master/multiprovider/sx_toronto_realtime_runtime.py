@@ -1,0 +1,532 @@
+"""Opt-in Toronto order-book realtime. No HTTP listener, MCP mutations or writes."""
+import argparse
+import asyncio
+from collections import Counter
+from contextlib import asynccontextmanager
+from dataclasses import dataclass
+import json
+import logging
+import re
+import ssl
+import sys
+import threading
+import time
+
+from .sx_realtime import _book, _integer, _text
+from .sx_toronto_runtime import _binding, _curl_get, _transport, load_read_env
+from .sx_v3_read import ORIGIN, ReadError, SXV3Read, _finite, _unique
+
+WSS = "wss://realtime.toronto.sx.bet/connection/websocket"
+TOKEN_PATH = "/user/realtime-token-v3/api-key"
+HASH = re.compile(r"0x[0-9a-f]{64}")
+TOKEN = re.compile(r"[A-Za-z0-9_.-]{1,8192}")
+MAX_BOOKS = 32  # Local initial seed work/concurrency bound, not a provider quota.
+MAX_WS = 1024 * 1024
+MAX_SKEW_MS = 5_000
+
+
+class FeedError(ValueError):
+    pass
+
+
+class FeedDenied(FeedError):
+    """Stop rather than repeatedly contacting an unauthorized service."""
+
+
+@dataclass
+class Slot:
+    event: str
+    cursor: tuple | None = None
+    fence: object = None
+    book: object = None
+    source: str | None = None
+    valid_until: int = 0
+    generation: object = None
+    live_book: bool = False
+    stream_baseline_needed: bool = False
+
+
+def routes(values):
+    result = {}
+    for value in values:
+        market, sep, event = value.partition("=")
+        if not sep or not HASH.fullmatch(market) or market in result:
+            raise FeedError("INVALID_BOOK_SELECTION")
+        result[market] = _text(event)
+    if not 1 <= len(result) <= MAX_BOOKS:
+        raise FeedError("INVALID_BOOK_COUNT")
+    return result
+
+
+def _json(raw):
+    try:
+        if not isinstance(raw, (str, bytes)) or len(raw) > MAX_WS:
+            raise ValueError
+        data = json.loads(raw, object_pairs_hook=_unique, parse_constant=_finite)
+        if type(data) is dict:
+            return data
+    except (ValueError, RecursionError):
+        pass
+    raise FeedError("INVALID_FEED_JSON") from None
+
+
+def _startup(config, request):
+    options = _binding(config, request)  # checks the Toronto chain and exact owner
+    account = options["account"].account
+    reader = SXV3Read(options["profile"], public_transport=options["public_transport"],
+                      account=account, scoped_transport=options["scoped_transport"],
+                      scopes=options["scopes"])
+    get = _transport(frozenset({TOKEN_PATH}), [threading.Lock(), 0.0, 0.0], request,
+                     config.key)
+
+    def get_token():
+        status, body = get(ORIGIN + TOKEN_PATH, ())
+        if status in (401, 403):
+            raise FeedDenied("TOKEN_ENDPOINT_DENIED")
+        if status != 200:
+            raise FeedError("TOKEN_ENDPOINT_UNAVAILABLE")
+        token = _json(body).get("token")
+        if type(token) is not str or not TOKEN.fullmatch(token):
+            raise FeedError("INVALID_FEED_TOKEN")
+        return token
+
+    def snapshot(market):
+        return reader.read("getMarketOrderbookSnapshotV3", account=account,
+                           marketHash=market, showTakerPerspective=False)["data"]
+
+    return get_token, snapshot
+
+
+def _open_socket():
+    # Version and handshake integration tests pin this library's redirect hook.
+    from websockets.asyncio.client import connect
+
+    class NoRedirect(connect):
+        def process_redirect(self, exc):
+            return exc  # rejects even same-origin redirects / path changes
+
+    if not hasattr(connect, "process_redirect"):
+        raise FeedDenied("INCOMPATIBLE_WEBSOCKET")
+    logger = logging.Logger("sx_toronto_private_transport", level=logging.CRITICAL + 1)
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    # Explicit Unix host trust, not SSL_CERT_FILE/SSL_CERT_DIR/SSLKEYLOGFILE.
+    tls.load_verify_locations(cafile="/etc/ssl/certs/ca-certificates.crt")
+    return NoRedirect(WSS, ssl=tls, proxy=None, logger=logger,
+                      open_timeout=10, close_timeout=2, max_size=MAX_WS, max_queue=16,
+                      compression=None, ping_interval=20, ping_timeout=15)
+
+
+def _terminal_disconnect(code):
+    # Centrifugo reserves these application-code intervals as no-reconnect.
+    # An RFC 6455 policy violation is likewise never retried automatically.
+    return type(code) is int and (code == 1008 or 3500 <= code < 4000
+                                  or 4500 <= code < 5000)
+
+
+@asynccontextmanager
+async def _production_socket():
+    from websockets.exceptions import ConnectionClosed, InvalidStatus
+
+    try:
+        async with _open_socket() as ws:
+            yield ws
+    except InvalidStatus as err:
+        if 300 <= err.response.status_code < 400 or err.response.status_code in (401, 403):
+            raise FeedDenied("HANDSHAKE_REFUSED") from None
+        raise FeedError("HANDSHAKE_UNAVAILABLE") from None
+    except ssl.SSLError:
+        raise FeedDenied("HANDSHAKE_TLS_ERROR") from None
+    except ConnectionClosed as err:
+        if err.rcvd is not None and _terminal_disconnect(err.rcvd.code):
+            raise FeedDenied("FEED_CLOSE_DENIED") from None
+        raise FeedError("FEED_CONNECTION_CLOSED") from None
+
+
+class Feed:
+    """Trusted local consumer. All methods except I/O callbacks run on one event loop.
+
+    Each socket owns a new generation. Reconnect restores only the validated cursor
+    and version fence in memory. An ACK alone cannot make any book queryable.
+    """
+    def __init__(self, selection, *, seed, token, socket, freshness_ms=30_000,
+                 now=lambda: time.monotonic_ns() // 1_000_000,
+                 wall=lambda: time.time_ns() // 1_000_000):
+        self.slots = {market: Slot(event) for market, event in routes(
+            f"{market}={event}" for market, event in selection.items()).items()}
+        if type(freshness_ms) is not int or freshness_ms <= 0:
+            raise ValueError("Invalid book freshness budget")
+        self.seed, self.token, self.socket = seed, token, socket
+        self.freshness, self.now, self.wall = freshness_ms, now, wall
+        self.metrics = Counter()
+        self.seed_serial = asyncio.Lock()
+        self.generation = None
+
+    def observations(self):
+        names = ("socket_connected", "authenticated", "subscriptions_ack", "rest_seed",
+                 "transport_recovered_declared", "transport_recovered",
+                 "transport_recovery_missed", "replayed_publications", "replayed_updates",
+                 "stream_publications", "stream_valid_updates", "stream_updates",
+                 "stream_baseline",
+                 "cursor_duplicate", "stale_publications")
+        return {**dict.fromkeys(names, 0), **self.metrics}
+
+    def view(self, market):
+        s = self.slots[market]
+        if self.generation is None or s.generation is not self.generation:
+            return "UNAVAILABLE", None
+        if s.book is None or self.now() >= s.valid_until:
+            return "STALE", None
+        return s.source, s.book
+
+    def _accept(self, s, book, origin, until):
+        f = s.fence
+        if f is not None and f.version == book.version and f.digest != book.digest:
+            raise FeedError("CONFLICTING_BOOK")
+        if f is not None and f.version > book.version:
+            return False
+        if origin == "STREAM" and f is not None and f.version == book.version:
+            return False  # replay or duplicate cannot extend freshness
+        s.fence = book
+        s.book, s.source, s.valid_until = book, origin, until
+        return True
+
+    def _seed_replacement(self, s, b, generation):
+        """Admit only a fresh, complete non-replay WS book after an unusable seed."""
+        f = s.fence
+        if f is None or f.version < b.version:
+            s.fence, s.book, s.live_book = b, None, False
+        if s.live_book and s.book is not None and self.now() < s.valid_until:
+            s.generation = generation
+            self.metrics["stream_baseline"] += 1
+            self.metrics["stream_updates"] += 1
+        else:
+            s.stream_baseline_needed = True
+
+    async def _seed(self, market, generation, disconnect):
+        try:
+            async with self.seed_serial:
+                if disconnect.is_set() or generation is not self.generation:
+                    return
+                requested = self.now()
+                payload = await asyncio.to_thread(self.seed, market)
+            if disconnect.is_set() or generation is not self.generation:
+                return
+            s = self.slots[market]
+            b = _book(payload, market, s.event)
+            f = s.fence
+            if f is not None and f.version == b.version and f.digest != b.digest:
+                raise FeedError("CONFLICTING_BOOK")
+            if self.now() >= requested + self.freshness:
+                self.metrics["stale_seed"] += 1
+                self._seed_replacement(s, b, generation)
+                return
+            if not self._accept(s, b, "REST_SEED", requested + self.freshness):
+                self.metrics["seed_older_than_fence"] += 1
+                self._seed_replacement(s, b, generation)
+                return
+            s.generation, s.live_book = generation, False
+            self.metrics["rest_seed"] += 1
+        except ReadError as err:
+            if err.http_status in (401, 403):
+                self.metrics["seed_denied"] += 1
+            elif err.http_status == 404:
+                self.metrics["seed_not_found"] += 1
+            else:
+                self.metrics["seed_failure"] += 1
+            disconnect.set()
+        except (ValueError, OSError, TypeError):
+            self.metrics["seed_failure"] += 1
+            disconnect.set()
+
+    def _publication(self, market, pub, *, epoch, replay):
+        s = self.slots[market]
+        if (type(pub) is not dict or type(pub.get("data")) is not dict
+                or pub["data"].get("eventId") != s.event):
+            raise FeedError("WRONG_BOOK_SCOPE")
+        offset = _integer(pub.get("offset"))
+        b = _book(pub["data"], market, s.event)
+        if (s.fence is not None and s.fence.version == b.version
+                and s.fence.digest != b.digest):
+            raise FeedError("CONFLICTING_BOOK")
+        if s.cursor is None or epoch != s.cursor[0]:
+            raise FeedError("WRONG_BOOK_EPOCH")
+        if offset <= s.cursor[1]:
+            self.metrics["cursor_duplicate"] += 1
+            return
+        if offset != s.cursor[1] + 1:
+            raise FeedError("BOOK_CURSOR_GAP")
+        tags = pub.get("tags")
+        stamp = tags.get("publishedAt") if type(tags) is dict else None
+        if type(stamp) is not str or not re.fullmatch(r"[0-9]{1,16}", stamp):
+            raise FeedError("INVALID_PUBLICATION_TIME")
+        received = self.now()
+        age = self.wall() - int(stamp)
+        if age < -MAX_SKEW_MS:
+            raise FeedError("PUBLICATION_CLOCK_SKEW")
+        self.metrics["replayed_publications" if replay else "stream_publications"] += 1
+        self.metrics["publication_max_lag_ms"] = max(self.metrics["publication_max_lag_ms"], age)
+        if age < self.freshness:
+            if self._accept(s, b, "STREAM", received + self.freshness - max(0, age)):
+                s.live_book = not replay
+                if replay:
+                    self.metrics["replayed_updates"] += 1
+                else:
+                    self.metrics["stream_valid_updates"] += 1
+                    if s.stream_baseline_needed:
+                        s.stream_baseline_needed = False
+                        s.generation = self.generation
+                        self.metrics["stream_baseline"] += 1
+                    if s.generation is self.generation:
+                        self.metrics["stream_updates"] += 1
+        else:
+            self.metrics["stale_publications"] += 1
+            if s.fence is None or b.version > s.fence.version:
+                s.fence, s.book, s.live_book = b, None, False  # never leave older data visible
+        s.cursor = epoch, offset
+
+    def _subscribed(self, market, result, resume, generation, disconnect):
+        if type(result) is not dict or result.get("recoverable") is not True:
+            raise FeedError("RECOVERY_NOT_AVAILABLE")
+        epoch, offset = _text(result.get("epoch")), _integer(result.get("offset", 0))
+        pubs = result.get("publications", [])
+        if type(pubs) is not list:
+            raise FeedError("INVALID_RECOVERY")
+        s = self.slots[market]
+        if resume is not None and result.get("recovered") is True:
+            if epoch != resume[0] or offset < resume[1]:
+                raise FeedError("INVALID_RECOVERY_RANGE")
+            self.metrics["transport_recovered_declared"] += 1
+            for pub in pubs:
+                self._publication(market, pub, epoch=epoch, replay=True)
+            if s.cursor != (epoch, offset):
+                raise FeedError("INCOMPLETE_RECOVERY_RANGE")
+            self.metrics["transport_recovered"] += 1
+        else:
+            if pubs or result.get("recovered") is True:
+                raise FeedError("UNSOLICITED_REPLAY")
+            if resume is not None:
+                self.metrics["transport_recovery_missed"] += 1
+            s.cursor = epoch, offset
+        self.metrics["subscriptions_ack"] += 1
+        return asyncio.create_task(self._seed(market, generation, disconnect))
+
+    def _hide(self):
+        for slot in self.slots.values():
+            slot.book = slot.generation = slot.source = None
+            slot.live_book = slot.stream_baseline_needed = False
+
+    @asynccontextmanager
+    async def _owned_socket(self, disconnect):
+        async with self.socket() as ws:
+            try:
+                yield ws
+            finally:
+                # The close handshake may wait; also fence in-flight REST results.
+                disconnect.set()
+                self._hide()
+
+    async def session(self):
+        if self.generation is not None:
+            raise FeedError("SOCKET_ALREADY_OWNED")
+        generation = self.generation = object()
+        disconnect = asyncio.Event()
+        seeds = []
+        pending_receive = pending_stop = None
+        denied_seeds = self.metrics["seed_denied"]
+        try:
+            # Defensive order: obtain ephemeral token only after exact WSS handshake.
+            async with self._owned_socket(disconnect) as ws:
+                token = await asyncio.to_thread(self.token)
+                self.metrics["socket_connected"] += 1
+                await asyncio.wait_for(ws.send(json.dumps(
+                    {"id": 1, "connect": {"token": token}})), timeout=10)
+                del token
+                deadline = asyncio.get_running_loop().time() + 15
+                idle = 30
+                pong = False
+                await_ack = {1: None}
+                channels = {}
+                pending_stop = asyncio.create_task(disconnect.wait())
+                while not disconnect.is_set():
+                    if pending_receive is None:
+                        pending_receive = asyncio.create_task(ws.recv())
+                    left = deadline - asyncio.get_running_loop().time()
+                    done, _ = await asyncio.wait(
+                        (pending_receive, pending_stop), timeout=max(0, min(left, idle)),
+                        return_when=asyncio.FIRST_COMPLETED)
+                    if pending_stop in done:
+                        if self.metrics["seed_denied"] > denied_seeds:
+                            raise FeedDenied("REST_SEED_DENIED")
+                        raise FeedError("REST_SEED_FAILED")
+                    if pending_receive not in done:
+                        raise FeedError("FEED_TIMEOUT_OR_REFRESH")
+                    raw = pending_receive.result()
+                    pending_receive = None
+                    if type(raw) is not str or raw.count("\n") > 512:
+                        raise FeedError("INVALID_FEED_FRAME")
+                    for line in raw.split("\n"):
+                        if not line:
+                            continue
+                        reply = _json(line)
+                        if not reply:
+                            if pong:
+                                await asyncio.wait_for(ws.send("{}"), timeout=10)
+                            # Centrifugo JSON server ping is not a book observation.
+                            continue
+                        ident = reply.get("id", 0)
+                        if type(ident) is not int:
+                            raise FeedError("INVALID_REPLY_ID")
+                        if ident:
+                            if ident not in await_ack:
+                                raise FeedError("UNEXPECTED_REPLY")
+                            item = await_ack.pop(ident)
+                            error = reply.get("error")
+                            if type(error) is dict:
+                                if error.get("temporary") is True or error.get("code") == 109:
+                                    raise FeedError("FEED_COMMAND_RETRY")
+                                raise FeedDenied("FEED_COMMAND_DENIED")
+                            if error is not None:
+                                raise FeedError("INVALID_FEED_REPLY")
+                            if item is None:
+                                self._connect_result(reply)
+                                connected = reply["connect"]
+                                ping = connected.get("ping", 0)
+                                pong = connected.get("pong") is True
+                                if type(ping) is int and ping > 0:
+                                    idle = min(ping + 10, 300)
+                                else:
+                                    idle = float("inf")  # native WebSocket keepalive remains on
+                                self.metrics["authenticated"] += 1
+                                for idx, (market, s) in enumerate(self.slots.items(), 2):
+                                    channel = f"orderbook_v3:{market}"
+                                    sub = {"channel": channel, "recoverable": True}
+                                    if s.cursor is not None:
+                                        sub.update(recover=True, epoch=s.cursor[0], offset=s.cursor[1])
+                                    await_ack[idx] = (channel, market, s.cursor)
+                                    await asyncio.wait_for(ws.send(json.dumps(
+                                        {"id": idx, "subscribe": sub})), timeout=10)
+                                deadline = asyncio.get_running_loop().time() + 15
+                                # Rotate instead of introducing additional token-bearing commands.
+                                if connected.get("expires") is True:
+                                    ttl = _integer(connected.get("ttl"))
+                                    if ttl <= 5:
+                                        raise FeedDenied("FEED_TOKEN_TTL_INVALID")
+                                    refresh = asyncio.get_running_loop().time() + ttl - 5
+                                else:
+                                    refresh = float("inf")
+                            else:
+                                channel, market, resume = item
+                                seeds.append(self._subscribed(
+                                    market, reply.get("subscribe"), resume, generation, disconnect))
+                                channels[channel] = market
+                                if not await_ack:
+                                    deadline = refresh
+                        else:
+                            push = reply.get("push")
+                            if type(push) is not dict:
+                                raise FeedError("INVALID_PUSH")
+                            if "disconnect" in push:
+                                advice = push["disconnect"]
+                                code = advice.get("code") if type(advice) is dict else None
+                                if _terminal_disconnect(code) or type(code) is not int:
+                                    raise FeedDenied("FEED_DISCONNECT_DENIED")
+                                raise FeedError("FEED_DISCONNECTED")
+                            channel = push.get("channel")
+                            if "unsubscribe" in push:
+                                advice = push["unsubscribe"]
+                                code = advice.get("code") if type(advice) is dict else None
+                                if (type(channel) is not str or channel not in channels
+                                        or type(code) is not int or not 2500 <= code < 3000):
+                                    # Stop the multiplexed feed rather than resubscribe
+                                    # a terminally removed or unrecognized scope.
+                                    raise FeedDenied("FEED_UNSUBSCRIBE_DENIED")
+                                if code == 2502:  # provider invalidated subscription state
+                                    self.slots[channels[channel]].cursor = None
+                                raise FeedError("FEED_SUBSCRIPTION_RETRY")
+                            if type(channel) is not str or channel not in channels or "pub" not in push:
+                                raise FeedError("UNAPPROVED_PUSH")
+                            market = channels[channel]
+                            self._publication(market, push["pub"],
+                                              epoch=self.slots[market].cursor[0], replay=False)
+        finally:
+            self.generation = None
+            disconnect.set()
+            self._hide()
+            tasks = [t for t in (pending_receive, pending_stop, *seeds) if t is not None]
+            for t in tasks:
+                t.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+
+    @staticmethod
+    def _connect_result(reply):
+        result = reply.get("connect")
+        if type(result) is not dict or type(result.get("client")) is not str or not result["client"]:
+            raise FeedError("INVALID_CONNECT_RESULT")
+        if result.get("subs"):
+            raise FeedDenied("UNAPPROVED_SERVER_SUBSCRIPTIONS")
+
+    async def run(self, report):
+        delay = 5
+        while True:
+            prior = self.metrics["rest_seed"]
+            try:
+                await self.session()
+            except FeedDenied:
+                report("DENIED", self.observations())
+                return 2
+            except Exception:
+                # The remote payload and exception objects are deliberately not logged.
+                report("RECONNECTING", self.observations())
+                await asyncio.sleep(delay)
+                delay = 5 if self.metrics["rest_seed"] > prior else min(delay * 2, 60)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--read-env", required=True)
+    parser.add_argument("--book", action="append", required=True, metavar="MARKETHASH=EVENTID")
+    parser.add_argument("--observe-seconds", type=int, choices=range(5, 3601),
+                        metavar="5..3600", help="Stop a bounded local observation")
+    args = parser.parse_args(argv)
+    try:
+        selection = routes(args.book)
+        import websockets
+        if websockets.__version__ != "16.0":
+            raise FeedDenied("INCOMPATIBLE_WEBSOCKET")
+        token, seed = _startup(load_read_env(args.read_env), _curl_get)
+        feed = Feed(selection, seed=seed, token=token, socket=_production_socket)
+    except (ImportError, ValueError, OSError):
+        print("SX_TORONTO_REALTIME_STARTUP_BLOCKED", file=sys.stderr)
+        return 2
+
+    def report(status, metrics):
+        print(json.dumps({"status": status, **metrics}, sort_keys=True), flush=True)
+
+    try:
+        async def service():
+            async def monitor():
+                while True:
+                    await asyncio.sleep(30)
+                    views = Counter(feed.view(market)[0] for market in feed.slots)
+                    report("LOCAL_OBSERVATION", {**feed.observations(), "books": dict(views)})
+            monitor_task = asyncio.create_task(monitor())
+            try:
+                if args.observe_seconds is None:
+                    return await feed.run(report)
+                try:
+                    return await asyncio.wait_for(feed.run(report), args.observe_seconds)
+                except TimeoutError:
+                    report("OBSERVATION_ENDED", feed.observations())
+                    return 0
+            finally:
+                monitor_task.cancel()
+                await asyncio.gather(monitor_task, return_exceptions=True)
+
+        return asyncio.run(service())
+    except KeyboardInterrupt:
+        report("STOPPED", feed.observations())
+        return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
