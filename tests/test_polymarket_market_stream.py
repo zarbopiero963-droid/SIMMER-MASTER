@@ -1,0 +1,363 @@
+"""Public-only Polymarket WS/PAPER tests; never call a provider."""
+import asyncio
+from contextlib import asynccontextmanager
+from decimal import Decimal
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from mcp import types
+from simmer_master.execution.paper import PaperLedger
+from simmer_master.multiprovider.polymarket_market_stream import (
+    ENDPOINT, FeedDenied, FeedError, MarketFeed, find_market, open_market_socket,
+)
+from simmer_master.multiprovider.polymarket_paper_stdio import observation_server
+from simmer_master.multiprovider.polymarket_public import ROUTES, PolymarketPublicRead
+from test_polymarket_public import CONDITION, OTHER, TX, LOCAL, book, market_row, trade, page, resolution
+
+STAMP = 1794612345678
+
+
+def whole(asset="56", **changes):
+    return {"event_type": "book", **{**book(asset_id=asset, hash="legacy-v"), **changes}}
+
+
+def delta(seq, *, asset="56", stamp=STAMP, epoch="epoch1", **changes):
+    level = {"asset_id": asset, "side": "BUY", "price": "0.329", "size": "30", **changes}
+    if seq is not None:
+        level.update(seq=seq, epoch=epoch)
+    return {"event_type": "price_change", "market": CONDITION, "timestamp": str(stamp),
+            "price_changes": [level]}
+
+
+class StreamTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.now, self.calls = STAMP + 10, []
+        self.rows = {ROUTES["markets"]: {"markets": [
+            market_row(closed=False, active=True, acceptingOrders=True, enableOrderBook=True)]},
+            ROUTES["resolution"]: {"data": [resolution(status="posed", resolved_at=None,
+                                                      resolved_block=None, payouts=None)]},
+            ROUTES["trades"]: page([trade()])}
+        self.books = {"56": book(hash="legacy-v"), "57": book(asset_id="57", hash="legacy-other")}
+        self.override = {}
+        self.rest = PolymarketPublicRead(self.transport, lambda: LOCAL)
+        self.feed = self.fixture()
+        self.gen = self.feed.begin()
+
+    def fixture(self, **kw):
+        return MarketFeed(rest=self.rest, catalog_row=find_market(self.rest, CONDITION, "v2"),
+                          freshness_ms=100, clock=lambda: self.now, **kw)
+
+    def transport(self, method, url, pairs):
+        assert method == "GET"
+        self.calls.append((url, dict(pairs)))
+        if url in self.override:
+            return self.override[url], b""
+        obj = self.books[dict(pairs)["token_id"]] if url == ROUTES["book"] else self.rows[url]
+        return 200, json.dumps(obj).encode()
+
+    def send(self, value, generation=None):
+        return self.feed.ingest(json.dumps(value), self.gen if generation is None else generation)
+
+    def test_explicit_asset_subscription_and_snapshot(self):
+        self.assertEqual(self.feed.subscription(), {"type": "market", "assets_ids": ["56", "57"]})
+        self.assertEqual(self.feed.snapshot_view("56"), ("AWAITING_SNAPSHOT", None, None))
+        self.send([whole(), whole(asset="57")])
+        state, got, _ = self.feed.snapshot_view("56")
+        self.assertEqual(state, "CURRENT")
+        self.assertEqual(got.bids, ((Decimal("0.329"), Decimal("12.12345")),))
+        self.assertEqual((got.source, got.stamp, len(self.calls)), ("WS", STAMP, 1))
+
+    def test_numbered_snapshots_mirrors_replay_and_gap(self):
+        self.send([whole(epoch="epoch1", seq=0), whole(asset="57", epoch="epoch1", seq=0)])
+        self.send(delta(1))
+        self.send(delta(1, asset="57"))
+        self.send(delta(0, size="2"))
+        self.assertEqual(self.feed.snapshot_view("56")[1].bids[0][1], Decimal("30"))
+        self.send(delta(2, size="0"))
+        self.assertEqual(self.feed.snapshot_view("56")[1].bids, ())
+        with self.assertRaises(FeedError):
+            self.send(delta(4, stamp=STAMP+2))
+        self.assertEqual(self.feed.snapshot_view("56"), ("INVALID_FRAME_OR_GAP", None, None))
+        self.assertIsNone(self.feed.snapshot_view("57")[1])
+
+    def test_snapshot_sequence_establishes_initial_gap_boundary(self):
+        self.send(whole(epoch="epoch1", seq=0))
+        with self.assertRaises(FeedError):
+            self.send(delta(2))
+
+    def test_same_time_advance_requires_comparable_authoritative_sequence(self):
+        self.send(whole(epoch="epoch1", seq=1))
+        bids = [{"price": "0.329", "size": "30"}]
+        self.send(whole(epoch="epoch1", seq=2, bids=bids))
+        self.assertEqual(self.feed.snapshot_view("56")[1].bids[0][1], Decimal(30))
+        self.gen = self.feed.begin()
+        with self.assertRaises(FeedError):
+            self.send(whole(epoch="epoch2", seq=1))
+        self.assertIsNone(self.feed.snapshot_view("56")[1])
+
+    def test_invalid_missing_sequence_and_epoch_change(self):
+        for d in (delta(2, epoch="wrong"), delta(True), delta(None)):
+            with self.subTest(d=d):
+                self.gen = self.feed.begin()
+                self.send(whole(seq=1, epoch="epoch1"))
+                with self.assertRaises(FeedError):
+                    self.send(d)
+
+    def test_unsequenced_same_ms_replay_does_not_restore_old_value(self):
+        self.send(whole())
+        a, b = delta(None, size="2"), delta(None, size="3")
+        self.send(a)
+        self.send(b)
+        self.send(a)
+        self.assertEqual(self.feed.snapshot_view("56")[1].bids[0][1], Decimal(3))
+
+    def test_foreign_identity_invalidates_obsolete_generation(self):
+        self.send(whole())
+        with self.assertRaises(FeedError):
+            self.send(delta(1, asset="999"))
+        self.assertIsNone(self.feed.snapshot_view("56")[1])
+        old = self.gen
+        self.gen = self.feed.begin()
+        self.assertFalse(self.send(whole(), old))
+        with self.assertRaises(FeedError):
+            self.send(whole(market=OTHER))
+
+    def test_book_freshness_pong_and_clock_rollback(self):
+        self.send(whole())
+        self.now = STAMP + 101
+        self.assertTrue(self.feed.ingest("PONG", self.gen))
+        self.assertEqual(self.feed.snapshot_view("56"), ("STALE", None, None))
+        self.send(whole(timestamp=str(self.now + 1)))
+        self.assertIsNone(self.feed.snapshot_view("56")[1])
+        self.now -= 1
+        with self.assertRaisesRegex(FeedDenied, "CLOCK_ROLLBACK"):
+            self.feed.snapshot_view("56")
+
+    async def test_reseed_and_fenced_old_publication(self):
+        self.send(whole(timestamp=str(STAMP+5)))
+        self.gen = self.feed.begin()
+        await self.feed.reseed(self.gen)
+        self.assertIsNone(self.feed.snapshot_view("56")[1])
+        self.assertEqual(self.feed.snapshot_view("57")[1].source, "REST")
+        self.send(whole(timestamp=str(STAMP+6)))
+        self.assertEqual(self.feed.snapshot_view("56")[1].source, "WS")
+        self.assertEqual(self.feed.rest_resolution, "UNRESOLVED")
+
+    async def test_rest_seed_never_bootstraps_ws_deltas_or_sequence(self):
+        await self.feed.reseed(self.gen)
+        self.send(delta(99))
+        observed = self.feed.snapshot_view("56")[1]
+        self.assertEqual(observed.source, "REST")
+        self.assertEqual(observed.bids[0][1], Decimal("12.12345"))
+        self.assertNotIn("56", self.feed.sequence)
+        self.send(whole(epoch="epoch1", seq=40))
+        self.send(delta(41, size="2", stamp=STAMP+1))
+        self.assertEqual(self.feed.snapshot_view("56")[1].bids[0][1], Decimal(2))
+        self.books["56"]["timestamp"] = str(STAMP+3)
+        await self.feed.reseed(self.gen)
+        self.assertEqual(self.feed.snapshot_view("56")[1].bids[0][1], Decimal(2))
+        self.send(delta(42, size="3", stamp=STAMP+2))
+        self.assertEqual(self.feed.snapshot_view("56")[1].bids[0][1], Decimal(3))
+
+    async def test_paper_bridge_reuses_ledger_and_denies_divergence(self):
+        asks = [{"price": "0.45", "size": "12"}]
+        self.books["56"]["asks"] = asks
+        await self.feed.reseed(self.gen)
+        with self.assertRaises(FeedError):
+            await self.feed.paper_snapshot("56")
+        self.gen = self.feed.begin()
+        self.send(whole(asks=asks))
+        s = await self.feed.paper_snapshot("56")
+        with tempfile.TemporaryDirectory() as d:
+            ledger = PaperLedger(Path(d), "sample", mode="PAPER", opening_cash="10",
+                                 fee_rate="0", freshness_ms=100)
+            result = ledger.execute(key="u39-fixture-paper-1", token="56", side="BUY", quantity="1",
+                                    limit_price="0.5", snapshot=s, now_ms=self.now)
+            self.assertEqual(result["mode"], "PAPER")
+        self.books["56"]["hash"] = "different"
+        with self.assertRaises(FeedError):
+            await self.feed.paper_snapshot("56")
+
+    async def test_deprecated_empty_hash_is_never_filled_from_rest(self):
+        self.send(whole(hash=""))
+        self.assertIsNone(self.feed.snapshot_view("56")[1].digest)
+        await self.feed.reseed(self.gen)
+        self.assertEqual(self.feed.snapshot_view("56")[1].source, "WS")
+        self.assertIsNone(self.feed.snapshot_view("56")[1].digest)
+        with self.assertRaises(FeedError):
+            await self.feed.paper_snapshot("56")
+
+    async def test_explicit_rest_terminal_latches_paper_refusal_after_reconnect(self):
+        self.rows[ROUTES["resolution"]] = {"data": [resolution()]}
+        await self.feed.reseed(self.gen)
+        self.assertTrue(self.feed.rest_terminal_seen)
+        self.rows[ROUTES["resolution"]] = {"data": [resolution(status="posed", resolved_at=None,
+                                                              resolved_block=None, payouts=None)]}
+        self.gen = self.feed.begin()
+        self.send(whole())
+        with self.assertRaises(FeedError):
+            await self.feed.paper_snapshot("56")
+
+    async def test_pending_nonterminal_rest_does_not_override_new_terminal_latch(self):
+        self.send(whole())
+        captured, release = asyncio.Event(), asyncio.Event()
+        real_to_thread = asyncio.to_thread
+        async def hold(function, *args, **kwargs):
+            result = await real_to_thread(function, *args, **kwargs)
+            if len(args) >= 2 and args[1] == "resolution" and not captured.is_set():
+                self.assertEqual(result["state"], "UNRESOLVED")
+                captured.set()
+                await release.wait()
+            return result
+        with patch("simmer_master.multiprovider.polymarket_market_stream.asyncio.to_thread", hold):
+            pending = asyncio.create_task(self.feed.paper_snapshot("56"))
+            try:
+                await asyncio.wait_for(captured.wait(), 2)
+                self.rows[ROUTES["resolution"]] = {"data": [resolution()]}
+                await self.feed.reseed(self.gen)
+                self.assertTrue(self.feed.rest_terminal_seen)
+                self.assertIsNotNone(self.feed.generation)
+                release.set()
+                with self.assertRaisesRegex(FeedError, "PAPER_RECONCILIATION_REQUIRED"):
+                    await asyncio.wait_for(pending, 2)
+            finally:
+                release.set()
+                if not pending.done():
+                    pending.cancel()
+                    await asyncio.gather(pending, return_exceptions=True)
+
+    async def test_trade_comparison_requires_exact_asset_time_side_quantity_price(self):
+        self.send({"event_type": "last_trade_price", "market": CONDITION, "asset_id": "56",
+                   "price": "0.56", "size": "0.1", "side": "BUY", "timestamp": str(STAMP),
+                   "transaction_hash": TX})
+        self.assertEqual(await self.feed.correlate_trade("56", limit=2), "SAMPLE_MATCH")
+        self.rows[ROUTES["trades"]] = page([trade(), trade()])
+        self.assertEqual(await self.feed.correlate_trade("56", limit=2), "AMBIGUOUS_SAMPLE")
+        self.rows[ROUTES["trades"]] = page([trade(size=30)])
+        self.assertEqual(await self.feed.correlate_trade("56", limit=2), "NOT_OBSERVED")
+        self.assertEqual(await self.feed.correlate_trade("57", limit=2), "INSUFFICIENT_IDENTITY")
+
+    async def test_resolution_opt_in_identity_and_payout_comparison(self):
+        r = {"event_type": "market_resolved", "market": CONDITION, "assets_ids": ["56", "57"],
+             "winning_asset_id": "56", "winning_outcome": "Yes", "timestamp": str(STAMP)}
+        with self.assertRaises(FeedError):
+            self.send(r)
+        self.feed = self.fixture(include_resolution=True)
+        self.gen = self.feed.begin()
+        self.assertTrue(self.feed.subscription()["custom_feature_enabled"])
+        self.send(r)
+        self.assertEqual(await self.feed.correlate_resolution(), "TERMINAL_NOT_CONFIRMED")
+        self.rows[ROUTES["resolution"]] = {"data": [resolution(payouts=[1000000, 0])]}
+        self.assertEqual(await self.feed.correlate_resolution(), "CONSISTENT_NOTICE")
+        self.rows[ROUTES["resolution"]] = {"data": [resolution(payouts=[0, 1000000])]}
+        self.assertEqual(await self.feed.correlate_resolution(), "INCONSISTENT_NOTICE")
+        with self.assertRaises(FeedError):
+            self.send({**r, "winning_asset_id": "57", "winning_outcome": "No"})
+        self.assertIsNone(self.feed.lifecycle[1])
+
+    async def test_network_policy_denial_no_reconnect(self):
+        opens = []
+        @asynccontextmanager
+        async def socket():
+            opens.append(1)
+            raise FeedDenied("HANDSHAKE_REFUSED")
+            yield
+        with self.assertRaises(FeedDenied):
+            await self.feed.run(socket, backoff=1)
+        self.assertEqual(opens, [1])
+        self.assertEqual(self.feed.snapshot_view("56"), ("FEED_DENIED", None, None))
+
+    async def test_recovery_provider_rate_limit_terminal(self):
+        self.override[ROUTES["book"]] = 429
+        with self.assertRaisesRegex(FeedDenied, "REST_DENIED"):
+            await self.feed.reseed(self.gen)
+
+    async def test_reconnect_resubscribes_from_clean_generation(self):
+        sockets = []
+        sent = []
+        class Dropped:
+            async def send(self, value):
+                sent.append(json.loads(value))
+            async def recv(self):
+                raise OSError("fixture socket lost")
+        @asynccontextmanager
+        async def open_socket():
+            sockets.append(self.feed.generation)
+            if len(sockets) == 1:
+                yield Dropped()
+            else:
+                self.assertIsNone(self.feed.snapshot_view("56")[1])
+                raise FeedDenied("FIXTURE_STOP")
+        async def no_wait(_):
+            return
+        with patch("simmer_master.multiprovider.polymarket_market_stream.asyncio.sleep", no_wait):
+            with self.assertRaises(FeedDenied):
+                await self.feed.run(open_socket)
+        self.assertEqual(len(sockets), 2)
+        self.assertIsNot(sockets[0], sockets[1])
+        self.assertEqual(sent, [self.feed.subscription()])
+
+    async def test_paper_snapshot_cannot_return_after_generation_change(self):
+        self.send(whole())
+        async def fenced(function, *args, **kwargs):
+            result = function(*args, **kwargs)
+            self.feed.end()
+            return result
+        with patch("simmer_master.multiprovider.polymarket_market_stream.asyncio.to_thread", fenced):
+            with self.assertRaises(FeedError):
+                await self.feed.paper_snapshot("56")
+
+    async def test_mcp_scope_is_paper_no_catalog_network_or_execution(self):
+        self.send(whole())
+        server = observation_server(self.feed)
+        handler = server.request_handlers[types.ListToolsRequest]
+        out = await handler(types.ListToolsRequest())
+        self.assertEqual([x.name for x in out.root.tools], ["paper_polymarket_public_view"])
+        call = server.request_handlers[types.CallToolRequest]
+        async def invoke(name, **args):
+            return (await call(types.CallToolRequest(params=types.CallToolRequestParams(
+                name=name, arguments=args)))).root
+        count = len(self.calls)
+        got = await invoke("paper_polymarket_public_view", mode="PAPER", asset_id="56")
+        self.assertFalse(got.isError)
+        self.assertEqual(got.structuredContent["mode"], "PAPER")
+        self.assertEqual(got.structuredContent["source"], "INJECTED_NOT_QUALIFIED")
+        for tool, args in (
+            ("submit_order", {"mode": "PAPER", "asset_id": "56"}),
+            ("paper_polymarket_public_view", {"mode": "LIVE", "asset_id": "56"}),
+            ("paper_polymarket_public_view", {"mode": "PAPER", "asset_id": "99"}),
+        ):
+            self.assertTrue((await invoke(tool, **args)).isError)
+        self.assertEqual(len(self.calls), count)
+
+    async def test_transport_configuration_no_proxy_redirect_or_auth(self):
+        try:
+            import websockets
+        except ImportError:
+            self.skipTest("Optional WebSocket dependency not installed")
+        if websockets.__version__ != "16.0":
+            self.skipTest("Optional pinned WebSocket version not installed")
+        captured = []
+        class Stub:
+            def __init__(self, path, **kwargs):
+                captured.append((path, kwargs))
+            def process_redirect(self, exc):
+                return "bad"
+            async def __aenter__(self):
+                exc = ValueError()
+                assert self.process_redirect(exc) is exc
+                return "private-fixture"
+            async def __aexit__(self, *exc):
+                return False
+        with patch("websockets.asyncio.client.connect", Stub):
+            async with open_market_socket() as s:
+                self.assertEqual(s, "private-fixture")
+        url, opts = captured[0]
+        self.assertEqual(url, ENDPOINT)
+        self.assertIsNone(opts["proxy"])
+        self.assertTrue(opts["ssl"].check_hostname)
+        self.assertNotIn("additional_headers", opts)
+        self.assertIn("open_timeout", opts)
