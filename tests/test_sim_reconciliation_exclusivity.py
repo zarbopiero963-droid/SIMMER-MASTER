@@ -9,6 +9,8 @@ N-R1  exclusivity is re-checked in the commit transaction, and a conflict
       without rewriting the append-only journal or permitting a retry.
 B1    an identical earlier confirmation is idempotent only while the
       reference it names is still exclusive (review of 5d8d43c).
+JD    a denied journal commit keeps a dispatched attempt unresolved,
+      and a competing commit is reported using the current reference (M7).
 """
 import hashlib
 import sqlite3
@@ -19,7 +21,7 @@ from pathlib import Path
 
 from pr07_portfolio_runtime_test import PIN
 from simmer_master.sim_reconciliation import SimReconciler
-from simmer_master.storage.journal import Journal, JournalDenied, SimReferenceChanged
+from simmer_master.storage.journal import Journal, JournalDenied, RESTORED_INSPECTION, SimReferenceChanged
 from test_sim_reconciliation import World, trade_ref
 
 
@@ -180,6 +182,76 @@ class ConfirmationExclusivity(Base):
         self.assertEqual((again.state, again.reference, again.reason),
                          (result.state, result.reference, result.reason))
         self.assert_conflicted((op, intent), other)
+
+    def _mark_inspection_only(self):
+        # The same SQLite marker written by the production journal restore.
+        with sqlite3.connect(self.w.journal.path) as conn:
+            conn.execute(f"PRAGMA application_id={RESTORED_INSPECTION}")
+
+    def _assert_commit_denied_unresolved(self, op, intent, *, state, reference):
+        result = self.w.reconciler.reconcile(op, intent)
+        self.assertEqual((result.state, result.journal_status, result.reference),
+                         (state, "AMBIGUOUS", reference))
+        self.assertEqual(result.reason, "REFERENCE_CONFLICT" if reference == "CONFLICTED" else "JOURNAL_DENIED")
+        self.assertFalse(result.retry_permitted)
+        self.assertIsNone(result.evidence_digest)
+        self.assertIsNone(result.fill)
+        self.assertIsNone(result.observation)
+        self.assertIsNone(result.record)
+        self.assertEqual(self.status(op), "AMBIGUOUS")
+
+    def test_inspection_only_journal_preserves_post_submit_states(self):
+        for kind, state, reference in (
+            ("ack", "INVIATO", "ACKNOWLEDGED"),
+            ("uncertain", "ESITO_INCERTO", "UNCERTAIN"),
+        ):
+            with self.subTest(reference=kind):
+                self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+                self.w = World(self.root)
+                self.w.assertTrue, self.w.assertEqual = self.assertTrue, self.assertEqual
+                op, intent = self.w.attempt("inspection-key-0001", reference=kind, trade_id="t-inspection")
+                self.w.fill("t-inspection")
+                self._mark_inspection_only()
+                self.w.reconciler = self.restarted()
+                self._assert_commit_denied_unresolved(op, intent, state=state, reference=reference)
+
+    def test_inspection_only_between_evaluation_and_commit_rereads_reference(self):
+        op, intent = self.w.attempt("inspection-key-0002", trade_id="t-inspection")
+        other = self.w.attempt("inspection-key-0003", reference=None)
+        self.w.fill("t-inspection")
+        evaluate = self.w.reconciler._evaluate
+
+        def racing(*args):
+            outcome = evaluate(*args)
+            self.w.journal.record_sim_uncertain_receipt(other[0], sha(other[1]), trade_ref("t-inspection"))
+            self._mark_inspection_only()
+            return outcome
+
+        self.w.reconciler._evaluate = racing
+        self._assert_commit_denied_unresolved(op, intent, state="ESITO_INCERTO", reference="CONFLICTED")
+
+    def test_journal_denied_after_competing_commit_preserves_current_contested_reference(self):
+        op, intent = self.w.attempt("inspection-key-0004", trade_id="t-inspection")
+        other = self.w.attempt("inspection-key-0005", reference=None)
+        self.w.fill("t-inspection")
+        evaluate = self.w.reconciler._evaluate
+        elected_digest = "c" * 64
+
+        def racing(*args):
+            outcome = evaluate(*args)
+            self.assertNotEqual(elected_digest, outcome[0].digest)
+            self.w.journal.confirm_sim_reconciliation(
+                op, sha(intent), ("ACKNOWLEDGED", trade_ref("t-inspection")), elected_digest)
+            self.w.journal.record_sim_uncertain_receipt(other[0], sha(other[1]), trade_ref("t-inspection"))
+            return outcome
+
+        self.w.reconciler._evaluate = racing
+        result = self.w.reconciler.reconcile(op, intent)
+        self.assertEqual((result.state, result.journal_status, result.reference, result.reason),
+                         ("ESITO_INCERTO", "CONFIRMED", "CONFLICTED", "CONFIRMATION_CONTESTED"))
+        self.assertFalse(result.retry_permitted)
+        self.assertEqual(result.evidence_digest, elected_digest)
+        self.assertEqual(self.status(op), "CONFIRMED")
 
     def test_commit_api_requires_the_current_exclusive_reference(self):
         op, intent = self.w.attempt("exclusive-key-0014", trade_id="t-14")
