@@ -148,3 +148,69 @@ class Tests(unittest.TestCase):
         self.assertEqual(book.view(now=4)[1].version,"005")
         worker.close()
         self.assertTrue(local[1].closed)
+
+    def test_bad_best_first_denied(self):
+        p = payload("002")
+        p["outcomeOne"].append({"percentageOdds":"50000000000000000000","size":"50"})
+        with self.assertRaises(ValueError):
+            self.b.publication(p,generation=self.g,epoch="e",offset=1,now=3)
+        self.assertEqual(self.b.view(now=3),("INVALID_FRAME",None))
+
+    def test_competing_connect_and_close_during_seed(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Event, Lock
+
+        class Fixture:
+            def subscribe(inner, name, publish):
+                inner.publish = publish
+            def close(inner):
+                inner.closes += 1
+
+        sessions = []
+        locked = Lock()
+        first_connect, release_first = Event(), Event()
+        third_seed, release_third = Event(), Event()
+        seeds = 0
+
+        def connect(*_):
+            with locked:
+                f = Fixture()
+                f.closes = 0
+                sessions.append(f)
+                index = len(sessions)
+            if index == 1:
+                first_connect.set()
+                if not release_first.wait(3):
+                    raise AssertionError("fixture blocked")
+            return f
+
+        def read(*_):
+            nonlocal seeds
+            with locked:
+                seeds += 1
+                index = seeds
+            if index == 2:
+                third_seed.set()
+                if not release_third.wait(3):
+                    raise AssertionError("fixture blocked")
+            return 200,json.dumps({"status":"success","data":payload("005")}).encode()
+
+        worker = TorontoFixtureSubscription(self.b,self.reader(read),connect=connect,clock=lambda:2)
+        with ThreadPoolExecutor() as pool:
+            a = pool.submit(worker.connect_and_seed, Lease("a",30))
+            try:
+                self.assertTrue(first_connect.wait(3))
+                self.assertEqual(worker.connect_and_seed(Lease("a",31)),"REST_SEED")
+            finally:
+                release_first.set()
+            self.assertEqual(a.result(3),"INACTIVE")
+            self.assertEqual([x.closes for x in sessions],[1,0])
+            c = pool.submit(worker.connect_and_seed, Lease("a",32))
+            try:
+                self.assertTrue(third_seed.wait(3))
+                worker.close()
+            finally:
+                release_third.set()
+            self.assertEqual(c.result(3),"INACTIVE")
+        self.assertEqual([x.closes for x in sessions],[1,1,1])
+        self.assertEqual(self.b.view(now=2),("DISCONNECTED",None))

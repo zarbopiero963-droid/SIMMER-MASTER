@@ -57,7 +57,7 @@ def _book(payload, market, event):
         if type(rows) is not list or len(rows) > 1024:
             raise ValueError("Invalid SX levels")
         out = []
-        seen = set()
+        last = None
         for row in rows:
             if type(row) is not dict:
                 raise ValueError("Invalid SX level")
@@ -65,9 +65,9 @@ def _book(payload, market, event):
             if any(type(x) is not str or not _DEC.fullmatch(x) for x in (odds, size)):
                 raise ValueError("Invalid SX level units")
             price = Decimal(odds)
-            if not 0 < price < 10**20 or Decimal(size) <= 0 or price in seen:
+            if not 0 < price < 10**20 or Decimal(size) <= 0 or (last is not None and price >= last):
                 raise ValueError("Invalid maker level order")
-            seen.add(price)
+            last = price
             stamp = row.get("newestOrderCreatedAtMs")
             if stamp is not None:
                 _integer(stamp)
@@ -209,12 +209,12 @@ class TorontoBook:
 
 
 class TorontoFixtureSubscription:
-    """Injected subscriber lifecycle; connect must return a local fixture session.
+    """Injected subscriber lifecycle; connect returns a fresh fixture session.
 
     Session.subscribe(channel, callback) must return after installing callback.
-    Session.close() must stop callbacks; the generation independently fences
-    callbacks already in flight. One explicit seed attempt per connection;
-    recovery never claims a cursor the single-market cache cannot replay.
+    Session.close() must be nonblocking and safe from inside its own callback.
+    No callbacks, subscribe, connect or session shutdown under the owner lock.
+    Only the owning generation can detach its current subscriber.
     """
     def __init__(self, book, reader, *, connect, clock):
         if (type(book) is not TorontoBook or type(reader) is not SXV3Read
@@ -223,30 +223,78 @@ class TorontoFixtureSubscription:
             raise ValueError("Wrong SX fixture subscription profile")
         self._book, self._reader = book, reader
         self._connect, self._clock = connect, clock
+        self._lock = RLock()
         self._session = self._gen = None
 
+    def _detach(self, generation):
+        with self._lock:
+            if generation is not self._gen:
+                return None
+            session, self._session = self._session, None
+            self._gen = None
+            self._book.disconnect(generation)
+            return session
+
+    def _retire(self, generation):
+        session = self._detach(generation)
+        if session is not None:
+            session.close()
+
     def close(self):
-        session, generation = self._session, self._gen
-        self._session = self._gen = None
-        self._book.disconnect(generation)
+        with self._lock:
+            session = self._detach(self._gen)
         if session is not None:
             session.close()
 
     def connect_and_seed(self, lease):
         """One reconnect/renewal attempt; no retries, history, or token issuance."""
-        self.close()
-        generation = self._book.start(lease, now=self._clock())
-        self._gen = generation
+        with self._lock:
+            old = self._detach(self._gen)
+            try:
+                generation = self._book.start(lease, now=self._clock())
+                self._gen = generation
+            except ValueError:
+                generation = None
+        if old is not None:
+            old.close()
+        if generation is None:
+            raise ValueError("Invalid SX subscription lease or clock")
 
         def receive(payload, epoch, offset):
-            return self._book.publication(payload, generation=generation,
-                                          epoch=epoch, offset=offset, now=self._clock())
+            try:
+                result = self._book.publication(payload, generation=generation,
+                                                epoch=epoch, offset=offset, now=self._clock())
+            except ValueError:
+                self._retire(generation)
+                raise
+            if result in {"GAP", "CONFLICT", "INACTIVE"}:
+                self._retire(generation)
+            return result
 
         try:
-            self._session = self._connect(TORONTO, self._book.account)
-            self._session.subscribe(f"orderbook_v3:{self._book.market}", receive)
-            return self._book.snapshot(self._reader, generation=generation,
-                                       requested_ms=self._clock(), clock=self._clock)
+            session = self._connect(TORONTO, self._book.account)
+            with self._lock:
+                owned = generation is self._gen
+            if not owned:
+                session.close()
+                return "INACTIVE"
+            try:
+                session.subscribe(f"orderbook_v3:{self._book.market}", receive)
+            except Exception:
+                session.close()
+                raise
+            with self._lock:
+                owned = generation is self._gen
+                if owned:
+                    self._session = session
+            if not owned:
+                session.close()
+                return "INACTIVE"
+            if (result := self._book.snapshot(self._reader, generation=generation,
+                                              requested_ms=self._clock(), clock=self._clock)
+                    ) in {"CONFLICT", "INACTIVE"}:
+                self._retire(generation)
+            return result
         except Exception:
-            self.close()
+            self._retire(generation)
             raise
