@@ -64,6 +64,7 @@ class View:
     values: tuple[tuple[str, str], ...] = ()
     oldest_source_at: datetime | None = None
     field_source_at: tuple[tuple[str, datetime], ...] = ()
+    continuity: str = "not_tracked"
 
 
 @dataclass

@@ -51,3 +51,40 @@ class CollectorStdioTest(unittest.IsolatedAsyncioTestCase):
             recovery = json.loads((await client.call_tool(TOOL, args)).content[0].text)
             self.assertEqual(recovery["status"], "fresh")
             self.assertEqual(recovery["values"], {"bid": "0.3"})
+
+    async def test_protocol_recovery_exposes_no_pre_restart_data(self):
+        from tempfile import TemporaryDirectory
+        from simmer_master.events.collector_recovery import open_collector
+
+        now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+        max_age = timedelta(seconds=5)
+        key = Stream(MarketKey(Profile("fixture", Environment.FIXTURE), "x"), "book", Transport.WEBSOCKET)
+        args = dict(provider="fixture", environment="FIXTURE", market_id="x", feed="book", transport="websocket")
+        with TemporaryDirectory() as path:
+            with open_collector(path, max_age=max_age, initialize=True) as c:
+                generation = c.subscribe(key)
+                c.ingest(Frame(key, 1, True, now, (("bid", "old"),)),
+                         generation=generation, received_at=now)
+                c.ingest(Frame(key, 3, False, now, (("bid", "gap"),)),
+                         generation=generation, received_at=now)
+            with open_collector(path, max_age=max_age) as reopened:
+                generation = reopened.subscribe(key)
+                server = market_data_server(reopened, [key], clock=lambda: now)
+                async with create_connected_server_and_client_session(server) as client:
+                    self.assertEqual([x.name for x in (await client.list_tools()).tools], [TOOL])
+                    cold = json.loads((await client.call_tool(TOOL, args)).content[0].text)
+                    self.assertEqual(cold["status"], "awaiting_recovery_snapshot")
+                    self.assertEqual(cold["continuity"], "gap_observed")
+                    self.assertIsNone(cold["values"])
+                    self.assertIsNone(cold["field_source_at"])
+                    reopened.ingest(Frame(key, 4, True, now, (("bid", "new"),)),
+                                    generation=generation, received_at=now)
+                    recovered = json.loads((await client.call_tool(TOOL, args)).content[0].text)
+                    self.assertEqual(recovered["status"], "fresh")
+                    self.assertEqual(recovered["values"], {"bid": "new"})
+                    self.assertEqual(recovered["continuity"], "gap_observed")
+                    reopened._db.execute("CREATE TRIGGER broken_mcp BEFORE UPDATE ON fences "
+                                         "BEGIN SELECT RAISE(ABORT, 'fixture failure'); END")
+                    failed = await client.call_tool(TOOL, args)
+                    self.assertTrue(failed.isError)
+                    self.assertNotIn('"bid": "new"', failed.content[0].text)
