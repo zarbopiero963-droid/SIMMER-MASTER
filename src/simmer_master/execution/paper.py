@@ -15,6 +15,7 @@ from ..storage.journal import KEY, SCOPE, match, private_dir, verify_files
 
 _DB = "paper.sqlite3"
 _APP = 0x50415031
+_LIFECYCLE_APP = 0x50415032
 _DECIMAL = re.compile(r"(?:0|[1-9][0-9]{0,17})(?:\.[0-9]{1,18})?")
 _TOKEN = re.compile(r"[A-Za-z0-9_.:-]{1,192}")
 _ZERO = Fraction(0)
@@ -169,7 +170,7 @@ class PaperLedger:
         app = con.execute("PRAGMA application_id").fetchone()[0]
         if initializing and not app:
             return
-        if app != _APP or con.execute("SELECT policy FROM metadata").fetchall() != [(self._policy,)]:
+        if app not in (_APP, _LIFECYCLE_APP) or con.execute("SELECT policy FROM metadata").fetchall() != [(self._policy,)]:
             raise ValueError("PAPER policy or namespace mismatch")
 
     @staticmethod
@@ -286,6 +287,15 @@ class PaperLedger:
         if type(snapshot) is not Snapshot:
             raise ValueError("A reconciled PAPER snapshot is required")
         now_ms = _ts(now_ms)
+        prior = con.execute("SELECT payload FROM receipts ORDER BY seq DESC")
+        last_observed = None
+        for (payload,) in prior:
+            last_observed = json.loads(payload).get("observed_at_ms")
+            if last_observed is not None:
+                break
+        prior.close()
+        if last_observed is not None and now_ms < last_observed:
+            raise ValueError("Regressing PAPER observation clock")
         bids, asks = snapshot.normalized(token, now_ms=now_ms, freshness_ms=self.freshness)
         digest = _book_digest(snapshot, bids, asks)
         row = con.execute("SELECT stamp, digest, consumed FROM books WHERE token=?", (token,)).fetchone()
@@ -296,12 +306,12 @@ class PaperLedger:
             previous = json.loads(row[2])
             # Visible quantity at a surviving price does not prove that our
             # hypothetical fills were replenished. Carry consumed depth,
-            # retaining at most the quantity in the new visible snapshot.
+            # preserving cumulative debt across temporary size reductions.
             for side_name, levels_at_side in (("BUY", asks), ("SELL", bids)):
                 for price, size in levels_at_side:
                     level_key = side_name + ":" + str(price)
                     if level_key in previous:
-                        consumed[level_key] = str(min(size, Fraction(previous[level_key])))
+                        consumed[level_key] = previous[level_key]
         cash, realized = self._wallet(con)
         free_cash, free_shares = self._available(con, token, exclude=order_id)
         owned, basis = self._position(con, token)
@@ -315,9 +325,8 @@ class PaperLedger:
             if (side == "BUY" and price > limit) or (side == "SELL" and price < limit):
                 break
             level_key = side + ":" + str(price)
-            available = size - Fraction(consumed.get(level_key, "0"))
-            if available < 0:
-                raise ValueError("Inconsistent PAPER consumed depth")
+            debt = Fraction(consumed.get(level_key, "0"))
+            available = max(_ZERO, size - debt)
             capacity = qty - filled
             per_share_fee = self.rate * price * (1 - price)
             if side == "BUY":
@@ -326,7 +335,7 @@ class PaperLedger:
             take = min(available, capacity)
             if take <= 0:
                 continue
-            consumed[level_key] = str(size - available + take)
+            consumed[level_key] = str(debt + take)
             fills.append({"price": str(price), "quantity": str(take)})
             filled += take
             gross += price * take
@@ -371,6 +380,9 @@ class PaperLedger:
 
     @staticmethod
     def _order_schema(con):
+        # The same BEGIN IMMEDIATE that creates reservations updates the on-disk
+        # application ID; v1 writers reject it on their next transaction.
+        con.execute(f"PRAGMA application_id={_LIFECYCLE_APP}")
         con.execute("""CREATE TABLE IF NOT EXISTS paper_orders (
             id TEXT PRIMARY KEY, token TEXT NOT NULL, side TEXT NOT NULL,
             kind TEXT NOT NULL, qty TEXT NOT NULL, remaining TEXT NOT NULL,
@@ -413,16 +425,17 @@ class PaperLedger:
         if qty <= 0 or not 0 < limit <= 1:
             raise ValueError("Invalid PAPER quantity or price")
         with self._connect() as con:
-            self._order_schema(con)
-            if self._untradeable(con, token):
-                raise ValueError("PAPER token has an unresolved or terminal result")
+            exists = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='paper_orders'").fetchone()
             old = con.execute("SELECT token,side,kind,qty,price,submitted,eligible FROM paper_orders WHERE id=?",
-                              (order_id,)).fetchone()
+                              (order_id,)).fetchone() if exists else None
             expected = (token, side, kind, str(qty), str(limit), submitted_ms, eligible)
             if old:
                 if old != expected:
                     raise ValueError("PAPER order id already used")
                 return self._order(con, order_id)
+            if self._untradeable(con, token):
+                raise ValueError("PAPER token has an unresolved or terminal result")
+            self._order_schema(con)
             cash, shares = self._available(con, token)
             if (side == "BUY" and qty * self._reserve_price(limit) > cash
                     or side == "SELL" and qty > shares):
@@ -512,6 +525,7 @@ class PaperLedger:
             with self._connect() as con:
                 if self._resolution(con, token) is not None:
                     raise ValueError("PAPER token already settled")
+                self._order_schema(con)
                 con.execute("CREATE TABLE IF NOT EXISTS paper_uncertain (token TEXT PRIMARY KEY, evidence TEXT NOT NULL)")
                 con.execute("INSERT OR REPLACE INTO paper_uncertain VALUES (?,?)", (token, evidence_id))
             return {"mode": "PAPER", "status": "UNRESOLVED", "evidence_id": evidence_id}

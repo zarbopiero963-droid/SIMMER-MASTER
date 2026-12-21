@@ -27,3 +27,30 @@ precedenti del software, che non possiedono il modello delle riserve.
 - Identità strategia, scheduler/trigger SL/TP, prova H24, adattatori e
   certificazioni autentiche sono perimetri distinti; nessun tool mutativo
   viene aggiunto al server MCP d'ispezione.
+
+## Migrazione e ispezione
+
+- Prima di attivare il ciclo ordini, arrestare i writer e conservare un
+  backup verificato del DB v1 con gli strumenti SQLite; non copiare un file
+  aperto. Il primo uso del ciclo promuove automaticamente, nella stessa
+  transazione SQLite, il marker da PAP1 a PAP2. La lettura corrente
+  accetta entrambi; il codice v1 nega PAP2. Il lock di scrittura copre
+  anche la transizione: un writer v1 già in una transazione conclude o
+  annulla prima della migrazione, poi ogni sua nuova transazione nega PAP2.
+  Non modificare il marker a mano. Per rollback ripristinare il backup
+  verificato in un portafoglio separato, chiuso; conservare il PAP2 per
+  ispezione e riconciliazione. Una copia v1 non include le mutazioni PAP2.
+- I dati del chiamante sono ricostruzioni storiche fidate: l'osservazione
+  accettata non può arretrare rispetto all'ultima ricevuta di mercato nel
+  portafoglio, e il tempo fonte non può arretrare sul medesimo token.
+  Dopo una riduzione del livello, il debito di consumo rimane cumulativo
+  mentre il livello esiste. L'assenza in uno snapshot riconciliato
+  autorizza un nuovo livello alla sua ricomparsa: è una convenzione
+  conservativa intra-livello, non una prova di rimpiazzo reale.
+- Replay identico di submit restituisce lo stato persistito anche dopo
+  blocco/settlement; input diverso con lo stesso ID è negato. Un advance
+  identico non genera ricevute nuove; rilegge lo stato. Le ricevute restano
+  consultabili per sequenza. La catena ricostruisce movimenti monetari,
+  fill e settlement terminali, non un audit storico di submit/cancel,
+  riserve, profondità o evidenze ambigue precedenti. Queste ultime sono
+  uno stato corrente, non una catena storica.
