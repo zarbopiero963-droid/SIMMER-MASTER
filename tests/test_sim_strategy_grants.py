@@ -24,6 +24,12 @@ BASE = dict(market_id=MARKET, side="yes", action="buy", amount="2.1250001",
             venue="sim", dry_run=False, idempotency_key="fixture-strategy-order-01")
 
 
+def confirm_displayed(store, owner, proposal):
+    preview = store.confirmation_preview(owner, proposal)
+    return store.confirm(owner, proposal,
+                         displayed_peers=tuple(x["grant_id"] for x in preview.get("affected_grants", [])))
+
+
 class StrategyAuthorizationTests(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory()
@@ -129,7 +135,7 @@ class StrategyAuthorizationTests(unittest.TestCase):
         owner, client = Principal("owner", "owner"), Principal("client", "operator")
         gate = OperationalGate(store, client, account=AGENT, agent=AGENT, strategy=STRATEGY)
         scope = dict(gate.scope, tool="sm_sim_order")
-        grant = store.confirm(owner, store.propose(owner, "issue", scope=scope, expires=self.now + 90))
+        grant = confirm_displayed(store, owner, store.propose(owner, "issue", scope=scope, expires=self.now + 90))
         pinned = gate.pin("sm_sim_order")
         strategy = self.issue()
         prepared = []
@@ -138,8 +144,8 @@ class StrategyAuthorizationTests(unittest.TestCase):
         async def revoke_inside_enter(instance):
             result = await original_enter(instance)
             restarted = AdminStore(self.root / "admin.sqlite")
-            restarted.confirm(owner, restarted.propose(owner, "revoke", grant_id=grant))
-            restarted.confirm(owner, restarted.propose(owner, "issue", scope=scope, expires=self.now + 90))
+            confirm_displayed(restarted, owner, restarted.propose(owner, "revoke", grant_id=grant))
+            confirm_displayed(restarted, owner, restarted.propose(owner, "issue", scope=scope, expires=self.now + 90))
             return result
 
         with patch.object(httpx.AsyncClient, "__aenter__", revoke_inside_enter):
@@ -158,7 +164,7 @@ class StrategyAuthorizationTests(unittest.TestCase):
         store = AdminStore(self.root / "expiry.sqlite", clock=lambda: now[0])
         owner, client = Principal("owner", "owner"), Principal("client", "operator")
         gate = OperationalGate(store, client, account=AGENT, agent=AGENT, strategy=STRATEGY)
-        store.confirm(owner, store.propose(owner, "issue", scope=dict(gate.scope, tool="sm_sim_order"),
+        confirm_displayed(store, owner, store.propose(owner, "issue", scope=dict(gate.scope, tool="sm_sim_order"),
                                          expires=now[0] + 1))
         pinned = gate.pin("sm_sim_order")
         original_enter = httpx.AsyncClient.__aenter__
@@ -178,7 +184,7 @@ class StrategyAuthorizationTests(unittest.TestCase):
         store = AdminStore(self.root / "drain.sqlite")
         owner, client = Principal("owner", "owner"), Principal("client", "operator")
         gate = OperationalGate(store, client, account=AGENT, agent=AGENT, strategy=STRATEGY)
-        grant = store.confirm(owner, store.propose(owner, "issue",
+        grant = confirm_displayed(store, owner, store.propose(owner, "issue",
             scope=dict(gate.scope, tool="sm_sim_order"), expires=self.now + 90))
         proposal = store.propose(owner, "revoke", grant_id=grant)
         pinned = gate.pin("sm_sim_order")
@@ -186,13 +192,13 @@ class StrategyAuthorizationTests(unittest.TestCase):
         @asynccontextmanager
         async def revoke_between_admission_and_stream(instance, *args, **kwargs):
             self.assertFalse(self.calls)
-            self.assertEqual(store.confirm(owner, proposal)["state"], "PENDING")
+            self.assertEqual(confirm_displayed(store, owner, proposal)["state"], "PENDING")
             self.assertFalse(gate.allows("sm_sim_order"))
             async with stream(instance, *args, **kwargs) as result:
                 yield result
         with patch.object(httpx.AsyncClient, "stream", revoke_between_admission_and_stream):
             self.orders(self.issue())._call(BASE, admit=pinned)
-        self.assertEqual(store.confirm(owner, proposal), grant)
+        self.assertEqual(confirm_displayed(store, owner, proposal), grant)
         self.assertEqual(len(self.calls), 1)
         self.assertFalse(gate.allows("sm_sim_order"))
 
@@ -218,21 +224,23 @@ class StrategyAuthorizationTests(unittest.TestCase):
 
         async def run():
             gate_a, server_a = server(client_a)
-            _, server_b = server(client_b)
+            gate_b, server_b = server(client_b)
             name = "sm_sim_order"
             scope = dict(gate_a.scope, tool=name)
-            grant = store.confirm(owner, store.propose(owner, "issue", scope=scope, expires=self.now + 90))
+            grant = confirm_displayed(store, owner, store.propose(owner, "issue", scope=scope, expires=self.now + 90))
             async with create_connected_server_and_client_session(server_a) as a:
                 async with create_connected_server_and_client_session(server_b) as b:
                     self.assertEqual([x.name for x in (await a.list_tools()).tools], [name])
                     self.assertEqual((await b.list_tools()).tools, [])
                     self.assertTrue((await b.call_tool(name, BASE)).isError)
                     self.assertFalse((await a.call_tool(name, BASE)).isError)
-                    store.confirm(owner, store.propose(owner, "revoke", grant_id=grant))
+                    store.confirm(owner, store.propose(owner, "issue", expires=self.now + 90,
+                                                     scope=dict(gate_b.scope, tool=name)))
+                    confirm_displayed(store, owner, store.propose(owner, "revoke", grant_id=grant))
                     self.assertEqual((await a.list_tools()).tools, [])
                     self.assertTrue((await a.call_tool(name, BASE)).isError)
                     fresh_intent = BASE | {"idempotency_key": "fixture-strategy-revoked-fresh-01"}
-                    for session in (a, b):
+                    for session in (a,):
                         reply = await session.call_tool(name, fresh_intent)
                         self.assertTrue(reply.isError)
                         denial = reply.structuredContent or json.loads(reply.content[0].text)
@@ -241,12 +249,15 @@ class StrategyAuthorizationTests(unittest.TestCase):
                     status_tool = "sm_operation_status"
                     recovery = dict(gate_a.scope, mode="READ_ONLY", tool=status_tool)
                     self.assertTrue((await a.call_tool(status_tool, {"operation_id": op})).isError)
-                    store.confirm(owner, store.propose(owner, "issue", scope=recovery, expires=self.now + 90))
+                    confirm_displayed(store, owner, store.propose(owner, "issue", scope=recovery, expires=self.now + 90))
                     self.assertEqual([x.name for x in (await a.list_tools()).tools], [status_tool])
                     self.assertFalse((await a.call_tool(status_tool, {"operation_id": op})).isError)
                     self.assertTrue((await b.call_tool(status_tool, {"operation_id": op})).isError)
-            self.assertEqual(len(self.calls), 1)
-            self.assertEqual([x["action"] for x in store.audit(owner)].count("admit"), 1)
+                    self.assertEqual([x.name for x in (await b.list_tools()).tools], [name])
+                    self.assertFalse((await b.call_tool(name, fresh_intent)).isError)
+            self.assertEqual(len(self.calls), 2)
+            self.assertEqual([x["client"] for x in reversed(store.audit(owner))
+                              if x["action"] == "admit"], [client_a.client, client_b.client])
         anyio.run(run)
 
     def test_two_authorized_mcp_clients_share_real_journal_claim(self):
@@ -265,7 +276,7 @@ class StrategyAuthorizationTests(unittest.TestCase):
             gate = OperationalGate(store, Principal(name, "operator"),
                                    account=AGENT, agent=AGENT, strategy=STRATEGY)
             for mode, tool in (("SIM", "sm_sim_order"), ("READ_ONLY", "sm_operation_status")):
-                store.confirm(owner, store.propose(owner, "issue", expires=self.now + 90,
+                confirm_displayed(store, owner, store.propose(owner, "issue", expires=self.now + 90,
                               scope=dict(gate.scope, mode=mode, tool=tool)))
             journal = Journal(self.root, AGENT)
             servers.append(build_server(
@@ -316,7 +327,7 @@ class StrategyAuthorizationTests(unittest.TestCase):
             return OperationalGate(admin, client, account=AGENT, agent=AGENT, strategy=STRATEGY)
         gate = gate_for(store)
         for mode, tool in (("SIM", "sm_sim_order"), ("READ_ONLY", "sm_operation_status")):
-            store.confirm(owner, store.propose(owner, "issue", expires=self.now + 90,
+            confirm_displayed(store, owner, store.propose(owner, "issue", expires=self.now + 90,
                           scope=dict(gate.scope, mode=mode, tool=tool)))
         with sqlite3.connect(path) as db:
             db.execute("CREATE TRIGGER marker_fault BEFORE INSERT ON claimed_attempts "
@@ -354,7 +365,7 @@ class StrategyAuthorizationTests(unittest.TestCase):
         owner, client = Principal("owner", "owner"), Principal("operator", "operator")
         gate = OperationalGate(store, client, account=AGENT, agent=AGENT, strategy=STRATEGY)
         def grant(tool):
-            return store.confirm(owner, store.propose(owner, "issue", expires=self.now + 90,
+            return confirm_displayed(store, owner, store.propose(owner, "issue", expires=self.now + 90,
                                                       scope=dict(gate.scope, tool=tool)))
         grant("sm_sim_order")
         close_grant = grant("sm_sim_close_position")
@@ -362,7 +373,7 @@ class StrategyAuthorizationTests(unittest.TestCase):
                     dry_run=False, close_all=False, shares="1", idempotency_key="fixture-close-strategy-first")
         close._call(args, admit=gate.pin("sm_sim_close_position"))
         pinned = gate.pin("sm_sim_close_position")
-        store.confirm(owner, store.propose(owner, "revoke", grant_id=close_grant))
+        confirm_displayed(store, owner, store.propose(owner, "revoke", grant_id=close_grant))
         fresh = args | {"idempotency_key": "fixture-close-strategy-second"}
         with self.assertRaises(AdminDenied):
             close._call(fresh, admit=pinned)

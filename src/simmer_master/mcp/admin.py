@@ -28,6 +28,9 @@ CREATE TABLE IF NOT EXISTS grants (
 CREATE TABLE IF NOT EXISTS pending_revokes (
  grant_id TEXT PRIMARY KEY, proposal TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS revoke_approvals (
+ proposal TEXT PRIMARY KEY, scope TEXT NOT NULL, peers TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS attempt_refs (
  audit_seq INTEGER PRIMARY KEY, operation TEXT NOT NULL
 );
@@ -172,6 +175,10 @@ class AdminStore:
                     details.update(scope=scope, expires=expires, row_state=row_state,
                                    state="REVOKED" if revoked is not None else status(expires))
                     if revoked is None:
+                        if len(peers) > 1 and scope["tool"] in OPERATIONAL_TOOLS:
+                            details["admission_note"] = (
+                                "Eligibility is not admission; an equivalent in-flight attempt can block admission."
+                            )
                         details["affected_grants"] = [
                             {"grant_id": peer_id, "expires": expiry, "state": status(expiry)}
                             for peer_id, expiry, _ in peers
@@ -201,7 +208,7 @@ class AdminStore:
         finally:
             os.close(fd)
 
-    def confirm(self, principal, request_id):
+    def confirm(self, principal, request_id, *, displayed_peers=None):
         self._require(principal, {"owner"})
         with self._transaction() as db:
             now = self._now()
@@ -232,11 +239,31 @@ class AdminStore:
                 bound = db.execute("SELECT scope FROM grants WHERE id=? AND revoked IS NULL", (grant_id,)).fetchone()
                 if bound is None:
                     raise AdminDenied("Grant missing or already revoked")
-                if db.execute("INSERT OR IGNORE INTO pending_revokes VALUES (?,?)", (grant_id, request_id)).rowcount:
-                    self._audit(db, principal, "revoke_pending", grant_id)
                 peers = ([row[0] for row in db.execute(
                     "SELECT id FROM grants WHERE scope=? AND revoked IS NULL ORDER BY id", (bound[0],))]
                     if json.loads(bound[0])["tool"] in OPERATIONAL_TOOLS else [grant_id])
+                existing = db.execute(
+                    "SELECT proposal FROM pending_revokes WHERE grant_id=?", (grant_id,)
+                ).fetchone()
+                if existing and existing[0] != request_id:
+                    raise AdminDenied("Use the existing pending confirmation")
+                if existing is None and any(db.execute(
+                        "SELECT 1 FROM pending_revokes WHERE grant_id=?", (peer,)
+                ).fetchone() for peer in peers):
+                    raise AdminDenied("Use the existing pending confirmation for this scope")
+                approval = db.execute(
+                    "SELECT scope,peers FROM revoke_approvals WHERE proposal=?", (request_id,)
+                ).fetchone()
+                snapshot = (bound[0], json.dumps(peers))
+                if approval is None:
+                    # First acceptance (also for legacy pending without an approval snapshot).
+                    if type(displayed_peers) is not tuple or displayed_peers != tuple(peers):
+                        raise AdminDenied("Revocation impact changed or not displayed; review a fresh preview")
+                    db.execute("INSERT INTO revoke_approvals VALUES (?,?,?)", (request_id, *snapshot))
+                elif approval != snapshot:
+                    raise AdminDenied("Accepted pending revocation does not match the current scope")
+                if db.execute("INSERT OR IGNORE INTO pending_revokes VALUES (?,?)", (grant_id, request_id)).rowcount:
+                    self._audit(db, principal, "revoke_pending", grant_id)
                 with ExitStack() as fence:
                     for peer in peers:
                         if not fence.enter_context(self._effect_lock(peer)):

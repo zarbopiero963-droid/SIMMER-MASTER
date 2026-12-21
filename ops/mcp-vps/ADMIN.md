@@ -142,3 +142,11 @@ dei relativi tentativi, anche scaduti. I launcher governati devono usare
 lo stesso DB amministrativo privato e i relativi lock locali. Gli
 orari sono rilevazioni in secondi, non un timestamp di rete o commit;
 la sequenza del registro ordina attesa, completamento e ammissioni.
+
+La prima conferma della revoca è vincolata agli identificativi mostrati
+nell'anteprima: se l'elenco cambia, occorre rivederlo prima di confermare.
+Una revoca già accettata e persistita riprende lo stesso perimetro dopo il
+riavvio, anche se la proposta è scaduta. Le revoche PENDING di versioni
+precedenti prive dello snapshot devono essere riviste dal proprietario.
+ACTIVE indica eleggibilità, non ammissione: un tentativo equivalente
+ancora in corso può impedirla anche prima che la revoca sia PENDING.

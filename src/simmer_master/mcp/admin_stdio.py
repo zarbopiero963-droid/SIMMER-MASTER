@@ -149,10 +149,12 @@ def main():
         if not args.confirm:
             print(json.dumps(store.audit(owner), indent=2))
         else:
-            print(json.dumps(store.confirmation_preview(owner, args.confirm), indent=2))
+            preview = store.confirmation_preview(owner, args.confirm)
+            print(json.dumps(preview, indent=2))
             if input("Type the proposal ID to confirm this local change: ").strip() != args.confirm:
                 parser.error("Confirmation cancelled")
-            result = store.confirm(owner, args.confirm)
+            peers = tuple(row["grant_id"] for row in preview.get("affected_grants", []))
+            result = store.confirm(owner, args.confirm, displayed_peers=peers)
             print(json.dumps(result) if isinstance(result, dict) else result)
         return
     if args.action == "diagnostics":
