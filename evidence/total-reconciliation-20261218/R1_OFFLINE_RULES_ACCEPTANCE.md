@@ -18,11 +18,15 @@ Questa prova non dimostra l'operatività MCP, il funzionamento H24 o la certific
 
 - FOR parte dal primo campione TRUE, si azzera su FALSE/UNKNOWN o se il
   tempo fra due campioni validi supera `max_gap_s`. La continuità è rispetto
-  ai campioni, non una prova dello stato fra le osservazioni; WAITING è
-  un esito FALSE noto per la durata ancora insufficiente.
+  ai campioni, non una prova dello stato fra le osservazioni. Una campionatura
+  può rileggere lo stesso dato finché è fresco secondo il profilo; non prova
+  l'arrivo di un nuovo evento. Il replay usa comunque un record per campione.
+  WAITING è un esito FALSE noto per la durata ancora insufficiente.
 - CROSS richiede due osservazioni valide e temporalmente crescenti;
   raggiungere esattamente la soglia non è un attraversamento. Dopo un gap o
-  un dato non utilizzabile serve un nuovo predecessore valido.
+  un dato non utilizzabile serve un nuovo predecessore valido. La più recente
+  marca temporale valida resta memorizzata anche quando si perde continuità:
+  un evento ritardato non può riavviare il confronto.
 - ONCE avvolge la radice della condizione e si consuma solo per il ramo
   effettivamente selezionato. Il latch non si azzera dopo gap, non sopravvive
   a un replay indipendente e non può essere combinato con ELSE.

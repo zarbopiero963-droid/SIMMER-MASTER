@@ -189,7 +189,7 @@ def evaluate(rule: Rule, snapshot: Mapping[str, Observation], *, at: datetime) -
         raise ValueError("Expected compiled v1 rule")
     if _stateful(rule.root):
         raise ValueError("Temporal rule requires TemporalEvaluator")
-    return _decide(rule.root, snapshot, _utc(at), {}, {}, False)
+    return _decide(rule.root, snapshot, _utc(at), {}, {}, {}, False)
 
 
 class TemporalEvaluator:
@@ -202,6 +202,7 @@ class TemporalEvaluator:
         self._last_at = None
         self._starts = {}
         self._previous = {}
+        self._watermarks = {}
         self._used = False
         self._eligible = False
 
@@ -212,9 +213,11 @@ class TemporalEvaluator:
             raise ValueError("Observations must be strictly increasing")
         starts = self._starts.copy()
         previous = self._previous.copy()
-        decision = _decide(self.rule.root, snapshot, now, starts, previous, self._used)
+        watermarks = self._watermarks.copy()
+        decision = _decide(self.rule.root, snapshot, now, starts, previous, watermarks, self._used)
         self._eligible = self.rule.root.op == "ONCE" and decision.truth == Truth.TRUE
         self._last_at, self._starts, self._previous = now, starts, previous
+        self._watermarks = watermarks
         return decision
 
     def consume(self) -> None:
@@ -224,7 +227,7 @@ class TemporalEvaluator:
         self._used, self._eligible = True, False
 
 
-def _decide(root, snapshot, now, starts, previous, used):
+def _decide(root, snapshot, now, starts, previous, watermarks, used):
     def decide(node, path=()):
         op = node.op
         if node.children:
@@ -271,8 +274,10 @@ def _decide(root, snapshot, now, starts, previous, used):
             return Decision(op, Truth.UNKNOWN, "STALE", node.field)
         threshold = node.values[0]
         if op in _CROSS:
-            if old is not None and instant <= old[1]:
+            # Breaking continuity never licenses a replay of earlier observations.
+            if path in watermarks and instant <= watermarks[path]:
                 return Decision(op, Truth.UNKNOWN, "NONADVANCING_OBSERVATION", node.field)
+            watermarks[path] = instant
             previous[path] = (value, instant)
             if old is None or instant - old[1] > timedelta(seconds=node.max_gap_s):
                 return Decision(op, Truth.UNKNOWN, "NO_CONTIGUOUS_PREDECESSOR", node.field)

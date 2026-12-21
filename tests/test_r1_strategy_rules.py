@@ -153,3 +153,31 @@ class TestRules(unittest.TestCase):
             results.append(engine.step({"price": Observation(value, at + future * second)}, at=at).truth)
         self.assertEqual(results, [Truth.UNKNOWN, Truth.FALSE, Truth.TRUE, Truth.FALSE,
                                    Truth.UNKNOWN, Truth.UNKNOWN])
+
+    def test_cross_retains_event_watermark_after_reordered_or_missing_delivery(self):
+        from simmer_master.strategy_rules import TemporalEvaluator
+        node = {"op": "CROSS_ABOVE", "field": "price", "value": "2.1", "max_gap_s": 10}
+        engine = TemporalEvaluator(compile_rule(
+            {"version": 1, "condition": node}, {"price": Field("decimal", timedelta(seconds=30))}))
+        results = []
+        # Older arrivals cannot reseed after continuity was cleared by a late delivery,
+        # even if they are still within the configured maximum age.
+        for evaluation_s, source_s, quote in ((3, 3, "2.2"), (4, 1, "2.0"),
+                                             (5, None, None), (6, 1, "2.0"),
+                                             (7, 2, "2.2"), (8, 8, "2.0"), (9, 9, "2.2")):
+            at = NOW + timedelta(seconds=evaluation_s)
+            obs = {} if source_s is None else {
+                "price": Observation(quote, NOW + timedelta(seconds=source_s))}
+            results.append(engine.step(obs, at=at).truth)
+        self.assertEqual(results, [Truth.UNKNOWN] * 6 + [Truth.TRUE])
+
+    def test_for_samples_current_snapshot_only_while_source_is_fresh(self):
+        from simmer_master.strategy_rules import TemporalEvaluator
+        node = {"op": "FOR", "condition": condition("EQ", "active", True),
+                "duration_s": 2, "max_gap_s": 1}
+        engine = TemporalEvaluator(compile_rule(
+            {"version": 1, "condition": node}, {"active": Field("bool", timedelta(seconds=2))}))
+        same_fact = {"active": Observation(True, NOW)}
+        observe = lambda s: engine.step(same_fact, at=NOW + timedelta(seconds=s)).truth
+        self.assertEqual([observe(s) for s in range(4)],
+                         [Truth.FALSE, Truth.FALSE, Truth.TRUE, Truth.UNKNOWN])
