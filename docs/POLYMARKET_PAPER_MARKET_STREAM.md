@@ -63,14 +63,36 @@ facoltativo. Lo strumento STDIO `paper_polymarket_public_view` richiede
 Distingue orario nativo e ricezione locale e non espone hash delle
 transazioni, partecipanti, scritture, routing o altri profili.
 
-Il bridge verso il ledger privato è un metodo per il chiamante fidato, non
-un comando MCP. Riutilizza la `Snapshot` di C111-OWNSIM: book WS corrente,
-livelli, timestamp e hash coincidono con REST, Gamma indica mercato aperto
-e Data API segnala esplicitamente lo stato non terminale. Nessuna notifica
-WS terminale, stato REST terminale osservato nel frattempo, cambio di generazione o valore discordante può ammettere
-una snapshot. Il campo hash deprecato può essere vuoto: non si ricostruisce
-e allora la vista resta consultabile, ma non è eleggibile per l'ammissione
-PAPER esistente. Nessuna esecuzione viene avviata dal bridge.
+Il bridge verso il ledger privato rimane un metodo per il chiamante
+fidato, non un comando MCP. La corsia legacy richiede tuttora entrambi gli
+hash provider uguali. Con hash WS assente, la corsia PAPER a sequenza
+richiede un book WS pieno ricevuto con `epoch` e `seq`: il primo delta
+numerato non colma un intervallo da uno snapshot non numerato. Buchi,
+conflitti, cambio di epoch o disconnessione invalidano la generazione
+prima della nuova snapshot WS. Una REST non può sostituire quella snapshot
+o fornire una sequenza WS.
+
+Il confronto usa due osservazioni indipendenti dello stesso mercato e
+asset, con timestamp provider identico e fresco e tutti i livelli
+coincidenti. Gamma deve indicare un mercato aperto e Data API deve
+confermare lo stato non terminale. Questa uguaglianza osservata non è
+un'attestazione crittografica o un replay. L'evidenza è legata all'oggetto
+emesso e al thread del feed; il chiamante fidato la passa al matching
+sincrono senza serializzare, clonare o trasferire la lease. Il matching
+ricontrolla generazione, revisione, sequenza, freschezza e stato, incluse
+eventuali variazioni durante le letture REST. Nessuna esecuzione viene
+avviata dal bridge.
+
+Il ledger conserva le quantità già consumate anche se un livello scompare,
+cambia epoch o la connessione riparte. Nel passaggio da legacy ricostruisce
+la quantità consumata dalle ricevute locali; non presume che sia tornata
+liquidità. Il limite del registro rifiuta l'operazione invece di espellere
+un debito. La prima ricevuta di sequenza attiva in transazione un ID SQLite
+che i writer precedenti respingono. Conservare il backup e il writer
+compatibile con la release secondo la procedura di recovery del progetto.
+Le ricevute della corsia nuova distinguono la sequenza WS dall'hash
+eventualmente restituito da REST. Non creano un hash provider; il
+checksum interno del ledger continua a essere solo un controllo locale.
 
 ## Evidenze
 
