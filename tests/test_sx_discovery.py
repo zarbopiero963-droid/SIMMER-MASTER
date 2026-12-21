@@ -114,3 +114,53 @@ class TorontoRegistryTests(unittest.TestCase):
         self.assertNotIn("sm_sx_get_user_balance_v3",
                          {r["tool"] for r in scoped.dispatch[CAPABILITIES]()["operations"]})
         self.assertFalse(queries)
+
+    def test_public_context_sports_leagues_events_and_filters(self):
+        from simmer_master.multiprovider.sx_mcp import CONTEXT, build_isolated_registry
+        replies = iter([[{"sportId": 5, "label": "Soccer", "extraProvider": "omitted"}],
+            [{"leagueId": 8, "sportId": 5, "label": "League"}],
+            [{"eventId": "L8", "leagueId": 8, "participantOneName": "Home", "status": 1,
+              "externalEventId": "unnecessary"}]])
+        sent = []
+
+        def get(url, pairs):
+            sent.append((url, dict(pairs)))
+            return 200, json.dumps({"status": "success", "data": next(replies)}).encode()
+
+        disabled = build_isolated_registry(profile=TORONTO, public_transport=get)
+        enabled = build_isolated_registry(profile=TORONTO, public_transport=get, discovery=True)
+        self.assertNotIn(CONTEXT, disabled.dispatch)
+        for args in ({"kind": "events", "filters": {}}, {"kind": "sports", "filters": {"url": "x"}},
+                     {"kind": "leagues", "filters": {"sportId": True}},
+                     {"kind": "events", "filters": {"leagueId": 8, "environment": "LIVE"}}):
+            self.assertFalse(enabled.accepts(CONTEXT, "inputSchema", args))
+        self.assertEqual(sent, [])
+        for kind, filters, key in (("sports", {}, "sportId"),
+                                   ("leagues", {"sportId": 5}, "leagueId"),
+                                   ("events", {"leagueId": 8}, "eventId")):
+            args = {"kind": kind, "filters": filters}
+            self.assertTrue(enabled.accepts(CONTEXT, "inputSchema", args))
+            result = enabled.dispatch[CONTEXT](**args)
+            self.assertTrue(enabled.accepts(CONTEXT, "outputSchema", result))
+            self.assertTrue(result["complete"])
+            self.assertEqual(len(result["rows"]), 1)
+            self.assertIn(key, result["rows"][0])
+            self.assertNotIn("extraProvider", result["rows"][0])
+            self.assertNotIn("externalEventId", result["rows"][0])
+        base = "https://api.toronto.sx.bet"
+        self.assertEqual(sent, [(base + "/sports", {}), (base + "/leagues/active", {"sportId": "5"}),
+                                (base + "/fixture/active", {"leagueId": "8"})])
+
+    def test_public_context_disambiguates_truncated_invalid_denied_and_empty(self):
+        from simmer_master.multiprovider.sx_discovery import read_toronto_context
+        for status, rows, reason, size in (
+            (200, [{"eventId": "L1", "leagueId": 8}, {"eventId": "L2", "leagueId": 8}], "ROW_BUDGET", 1),
+            (200, [{"eventId": "L1", "leagueId": 9}], "INVALID_PAGE", 0),
+            (200, [{"eventId": "L1", "leagueId": 8}, {"eventId": "L1", "leagueId": 8}], "PAGINATION_DRIFT", 0),
+            (403, [], "UPSTREAM_READ_FAILED", 0), (200, [], None, 0)):
+            limit = 1 if reason == "ROW_BUDGET" else 10
+            reader = SXV3Read(TORONTO, public_transport=lambda *args: (
+                status, json.dumps({"status": "success", "data": rows}).encode()))
+            result = read_toronto_context(reader, kind="events", filters={"leagueId": 8}, max_rows=limit)
+            self.assertEqual((result.reason, len(result.rows), result.complete),
+                             (reason, size, reason is None))

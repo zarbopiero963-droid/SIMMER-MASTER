@@ -12,7 +12,7 @@ from ..mcp.registry import Registry
 from .core import Profile
 from .ledger import Account
 from .sx_realtime import TorontoBook
-from .sx_discovery import read_toronto_catalog
+from .sx_discovery import CONTEXT_DOMAINS, read_toronto_catalog, read_toronto_context
 from .sx_v3_contract import ROUTES
 from .sx_v3_order_fixture import SingleBinding, reconcile_fixture
 from .sx_v3_read import ReadError, SCOPES, SXV3Read, TORONTO
@@ -26,6 +26,7 @@ BOOK = "sm_sx_toronto_book_view"
 SINGLE = "sm_sx_toronto_single_fixture"
 CATALOG = "sm_sx_toronto_catalog_scan"
 CAPABILITIES = "sm_sx_toronto_discovery_capabilities"
+CONTEXT = "sm_sx_toronto_catalog_context"
 SCHEMA_SCOPES = {"PUBLIC": "sx_public", "MARKET_DATA_READ": "sx_market_data",
                  "ACCOUNT_READ": "sx_account"}
 # Snapshot the pre-existing allowlist at import; no dynamically registered endpoint.
@@ -221,6 +222,33 @@ def build_isolated_registry(*, profile, public_transport, account=None, scoped_t
                                "complete": {"type": "boolean"}, "reason": {"type": ["string", "null"]},
                                "age_seconds": {"type": "number", "minimum": 0}})),
             scan, SCHEMA_SCOPES["PUBLIC"])
+
+        def context(kind, filters, maxRows=100):
+            result = read_toronto_context(reader, kind=kind, filters=filters, max_rows=maxRows)
+            return {"source": read_source, "reference_environment": profile.environment.value,
+                    "kind": kind, "rows": _wire(result.rows), "complete": result.complete,
+                    "reason": result.reason, "age_seconds": result.age_seconds}
+
+        variants = []
+        for kind, (_, _, keys, _, _, required) in CONTEXT_DOMAINS.items():
+            variants.append(_object({"kind": {"const": kind},
+                "filters": _object({key: {"type": "integer", "minimum": 0, "maximum": 2**53 - 1}
+                                    for key in keys}, list(required)),
+                "maxRows": {"type": "integer", "minimum": 1, "maximum": 1000}}, ["kind", "filters"]))
+        context_schema = _object({"kind": {"enum": list(CONTEXT_DOMAINS)},
+                                  "filters": {"type": "object"},
+                                  "maxRows": {"type": "integer", "minimum": 1, "maximum": 1000}},
+                                 ["kind", "filters"])
+        context_schema["oneOf"] = variants
+        add(_contract(CONTEXT, "Read public sports, active leagues or active events under a league.",
+                      context_schema,
+                      _object({"source": {"const": read_source},
+                               "reference_environment": {"const": profile.environment.value},
+                               "kind": {"enum": list(CONTEXT_DOMAINS)},
+                               "rows": {"type": "array", "items": {"type": "object"}},
+                               "complete": {"type": "boolean"}, "reason": {"type": ["string", "null"]},
+                               "age_seconds": {"type": "number", "minimum": 0}})),
+            context, SCHEMA_SCOPES["PUBLIC"])
 
     if wallet is not None:
         add(_contract("sm_sx_toronto_wallet_status",
