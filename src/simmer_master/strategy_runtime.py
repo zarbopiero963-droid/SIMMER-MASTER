@@ -4,7 +4,7 @@ import json
 import stat
 from fractions import Fraction
 
-from .execution.paper import PaperLedger, Snapshot, _TOKEN, _decimal, _digest, _json, _ts
+from .execution.paper import _source_identity, PaperLedger, Snapshot, _TOKEN, _decimal, _digest, _json, _ts
 from .risk.paper_exit import decide_paper_exit
 from .strategy_config import ConfigStore, identifier
 from .storage.journal import match
@@ -199,9 +199,11 @@ class PaperRuntime:
             raise ValueError("Unknown PAPER observation status")
         # Validate source agreement and freshness independently of eligibility.
         from dataclasses import replace
-        bids, asks = replace(snapshot, market_status="OPEN").normalized(
-            token, now_ms=now_ms, freshness_ms=self._ledger.freshness)
-        digest = _digest([snapshot.ws_hash, snapshot.market_status,
+        if snapshot.sequence_evidence is not None and snapshot.market_status != "OPEN":
+            raise ValueError("PAPER sequence evidence cannot certify a terminal observation")
+        checked = snapshot if snapshot.market_status == "OPEN" else replace(snapshot, market_status="OPEN")
+        bids, asks = checked.normalized(token, now_ms=now_ms, freshness_ms=self._ledger.freshness)
+        digest = _digest([_source_identity(snapshot), snapshot.market_status,
                           [[str(p), str(q)] for p,q in bids], [[str(p), str(q)] for p,q in asks]])
         return snapshot.event_ms, digest, snapshot.market_status
 
