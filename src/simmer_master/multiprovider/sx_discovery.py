@@ -1,6 +1,11 @@
 """Public SX Toronto catalog projection, using the existing GET-only reader."""
 
-from .discovery import CatalogPage, scan_catalog
+from math import isfinite
+import re
+from secrets import token_urlsafe
+from time import monotonic
+
+from .discovery import CatalogPage, CatalogScan, scan_catalog
 from .sx_v3_read import SXV3Read, TORONTO
 
 _FILTERS = frozenset({
@@ -84,31 +89,115 @@ def _context_row(raw, *, key, texts, numbers, parents):
     return clean
 
 
-def read_toronto_context(reader, *, kind, filters, max_rows=100, max_age_seconds=20):
-    """Read one existing nonpaginated listing; never assume a hidden cursor."""
+def _read_context_snapshot(reader, kind, filters, max_age_seconds, clock=monotonic):
+    """Project and validate the entire flat response before any page is returned."""
     if (type(reader) is not SXV3Read or reader.profile != TORONTO
-            or type(kind) is not str or kind not in CONTEXT_DOMAINS or type(filters) is not dict
-            or type(max_rows) is not int or not 1 <= max_rows <= 1000):
+            or type(kind) is not str or kind not in CONTEXT_DOMAINS or type(filters) is not dict):
         raise ValueError("Invalid catalog context")
     operation, key, allowed, texts, numbers, required = CONTEXT_DOMAINS[kind]
     if (set(filters) - set(allowed) or set(required) - filters.keys()
             or any(not _context_number(value) for value in filters.values())):
         raise ValueError("Invalid catalog listing filters")
     params = dict(filters)
-    clipped = False
-
-    def page(_):
-        nonlocal clipped
+    start = clock()
+    try:
+        # The reader already limits response bytes. No fake upstream page parameter.
         raw = reader.read(operation, **params)["data"]
-        # These routes return a flat array, not the market continuation protocol.
-        clipped = len(raw) > max_rows
-        return CatalogPage(tuple(raw[:max_rows]), None)
+    except Exception:
+        return CatalogScan((), False, "UPSTREAM_READ_FAILED", 0.0)
+    try:
+        rows = tuple(_context_row(row, key=key, texts=texts, numbers=numbers, parents=params)
+                     for row in raw)
+    except ValueError:
+        return CatalogScan((), False, "INVALID_PAGE", 0.0)
+    end = clock()
+    age = end - start
+    if not isfinite(age) or age < 0:
+        return CatalogScan((), False, "CLOCK_UNCERTAIN", 0.0)
+    if age >= max_age_seconds:
+        return CatalogScan((), False, "STALE_SCAN", age)
+    if len({row[key] for row in rows}) != len(rows):
+        return CatalogScan((), False, "PAGINATION_DRIFT", age)
+    return CatalogScan(rows, True, None, age)
 
-    result = scan_catalog(page, lambda raw: str(_context_row(
-        raw, key=key, texts=texts, numbers=numbers, parents=params)[key]),
-        max_pages=1, max_age_seconds=max_age_seconds)
-    projected = tuple(_context_row(raw, key=key, texts=texts, numbers=numbers, parents=params)
-                      for raw in result.rows)
-    if result.complete and clipped:
-        return type(result)(projected, False, "ROW_BUDGET", result.age_seconds)
-    return type(result)(projected, result.complete, result.reason, result.age_seconds)
+
+def _page_size(value):
+    if type(value) is not int or not 1 <= value <= 1000:
+        raise ValueError("Invalid catalog context page size")
+
+
+def read_toronto_context(reader, *, kind, filters, max_rows=100, max_age_seconds=20):
+    """Single bounded view for callers that do not retain a snapshot."""
+    _page_size(max_rows)
+    result = _read_context_snapshot(reader, kind, filters, max_age_seconds)
+    if len(result.rows) > max_rows:
+        return CatalogScan(result.rows[:max_rows], False, "ROW_BUDGET", result.age_seconds)
+    return result
+
+
+CONTEXT_CURSOR = r"^[A-Za-z0-9_-]{24}\.[1-9][0-9]{0,7}$"
+
+
+class TorontoContextPager:
+    """Process-local public snapshots. Continuations never call the provider.
+
+    Pages stay replayable within the short lifetime; no live refresh under
+    an existing cursor. This is a private STDIO registry, not shared HTTP.
+    """
+    def __init__(self, reader, *, clock=monotonic):
+        self._reader = reader
+        self._clock = clock
+        self._latest = None
+        self._snapshots = {}
+        self._ttl_seconds = 120
+        self._max_snapshots = 2
+
+    def _time(self):
+        value = self._clock()
+        if (type(value) not in (int, float) or not isfinite(value)
+                or self._latest is not None and value < self._latest):
+            self._snapshots.clear()
+            raise ValueError("SX_CONTEXT_CURSOR_UNAVAILABLE")
+        self._latest = value
+        for key, (_, _, _, start) in tuple(self._snapshots.items()):
+            if value - start >= self._ttl_seconds:
+                del self._snapshots[key]
+        return value
+
+    def _response(self, key, kind, rows, per_page, start, now, offset):
+        end = min(offset + per_page, len(rows))
+        more = end < len(rows)
+        return {"kind": kind, "rows": [dict(row) for row in rows[offset:end]], "complete": not more,
+                "reason": "ROW_BUDGET" if more else None, "age_seconds": now - start,
+                "totalRows": len(rows), "nextCursor": f"{key}.{end}" if more else None}
+
+    def open(self, kind, filters, max_rows):
+        _page_size(max_rows)
+        start = self._time()
+        if len(self._snapshots) >= self._max_snapshots:
+            return {"kind": kind, "rows": [], "complete": False, "reason": "SNAPSHOT_CAPACITY",
+                    "age_seconds": 0.0, "totalRows": None, "nextCursor": None}
+        result = _read_context_snapshot(self._reader, kind, filters, 20, self._time)
+        now = self._time()
+        if not result.complete:
+            return {"kind": kind, "rows": [], "complete": False, "reason": result.reason,
+                    "age_seconds": result.age_seconds, "totalRows": None, "nextCursor": None}
+        key = None
+        if len(result.rows) > max_rows:
+            key = token_urlsafe(18)
+            self._snapshots[key] = (kind, result.rows, max_rows, start)
+        return self._response(key, kind, result.rows, max_rows, start, now, 0)
+
+    def resume(self, cursor):
+        if type(cursor) is not str or not re.fullmatch(CONTEXT_CURSOR, cursor):
+            raise ValueError("SX_CONTEXT_CURSOR_UNAVAILABLE")
+        now = self._time()
+        key, index = cursor.split(".")
+        offset = int(index)
+        state = self._snapshots.get(key)
+        if state is None:
+            raise ValueError("SX_CONTEXT_CURSOR_UNAVAILABLE")
+        kind, rows, per_page, start = state
+        if offset >= len(rows) or offset % per_page:
+            raise ValueError("SX_CONTEXT_CURSOR_UNAVAILABLE")
+        return self._response(key, kind, rows, per_page, start, now, offset)

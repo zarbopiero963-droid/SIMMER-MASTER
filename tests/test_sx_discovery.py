@@ -164,3 +164,56 @@ class TorontoRegistryTests(unittest.TestCase):
             result = read_toronto_context(reader, kind="events", filters={"leagueId": 8}, max_rows=limit)
             self.assertEqual((result.reason, len(result.rows), result.complete),
                              (reason, size, reason is None))
+
+    def test_snapshot_continuation_preserves_all_events_and_never_refetches(self):
+        from simmer_master.multiprovider.sx_mcp import CONTEXT, build_isolated_registry
+        native = [{"eventId": f"L{i}", "leagueId": 8} for i in range(237)]
+        calls = []
+
+        def get(url, pairs):
+            calls.append((url, dict(pairs)))
+            return 200, json.dumps({"status": "success", "data": native}).encode()
+
+        reg = build_isolated_registry(profile=TORONTO, public_transport=get, discovery=True)
+        other = build_isolated_registry(profile=TORONTO, public_transport=get, discovery=True)
+        head = reg.dispatch[CONTEXT](kind="events", filters={"leagueId": 8}, maxRows=100)
+        self.assertEqual((head["complete"], head["totalRows"], len(head["rows"])), (False, 237, 100))
+        cursor = head["nextCursor"]
+        self.assertTrue(reg.accepts(CONTEXT, "inputSchema", {"cursor": cursor}))
+        self.assertFalse(reg.accepts(CONTEXT, "inputSchema", {"cursor": cursor, "filters": {"leagueId": 9}}))
+        self.assertFalse(reg.accepts(CONTEXT, "inputSchema", {"cursor": cursor, "maxRows": 1}))
+        with self.assertRaisesRegex(ValueError, "SX_CONTEXT_CURSOR_UNAVAILABLE"):
+            other.dispatch[CONTEXT](cursor=cursor)
+        native[:]=[{"eventId": "changed", "leagueId": 8}]
+        mid = reg.dispatch[CONTEXT](cursor=cursor)
+        again = reg.dispatch[CONTEXT](cursor=cursor)
+        tail = reg.dispatch[CONTEXT](cursor=mid["nextCursor"])
+        self.assertEqual(again["rows"], mid["rows"])
+        self.assertEqual([x["eventId"] for page in (head, mid, tail) for x in page["rows"]],
+                         [f"L{i}" for i in range(237)])
+        self.assertEqual((tail["complete"], tail["nextCursor"]), (True, None))
+        self.assertTrue(all(reg.accepts(CONTEXT, "outputSchema", page) for page in (head, mid, tail)))
+        self.assertEqual(calls, [("https://api.toronto.sx.bet/fixture/active", {"leagueId": "8"})])
+
+    def test_snapshot_expires_or_hits_capacity_without_silent_refetch_or_eviction(self):
+        from simmer_master.multiprovider.sx_discovery import TorontoContextPager
+        now = [0.0]
+        calls = []
+
+        def get(*args):
+            calls.append(args)
+            return 200, json.dumps({"status": "success", "data": [
+                {"eventId": "L1", "leagueId": 8}, {"eventId": "L2", "leagueId": 8}]}).encode()
+
+        reader = SXV3Read(TORONTO, public_transport=get)
+        pager = TorontoContextPager(reader, clock=lambda: now[0])
+        one = pager.open("events", {"leagueId": 8}, 1)
+        two = pager.open("events", {"leagueId": 8}, 1)
+        blocked = pager.open("events", {"leagueId": 8}, 1)
+        self.assertEqual(blocked["reason"], "SNAPSHOT_CAPACITY")
+        self.assertTrue(pager.resume(one["nextCursor"])["complete"])
+        self.assertTrue(pager.resume(two["nextCursor"])["complete"])
+        now[0] = 120.0
+        with self.assertRaisesRegex(ValueError, "SX_CONTEXT_CURSOR_UNAVAILABLE"):
+            pager.resume(one["nextCursor"])
+        self.assertEqual(len(calls), 2)
