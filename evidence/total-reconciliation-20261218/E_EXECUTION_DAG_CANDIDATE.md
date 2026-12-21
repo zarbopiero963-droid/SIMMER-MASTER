@@ -9,7 +9,7 @@ Base codice `8e0814ad2b0eba6c7163de25e9c28dea3fe97648`. [Sequenza a unità e dip
 | COMUNE | 3 | 0 | 0 | 0 |
 | SIMMER | 3 | 0 | 0 | 0 |
 | CONTABILITA | 2 | 0 | 0 | 0 |
-| MCP | 4 | 1 | 0 | 0 |
+| MCP | 5 | 1 | 0 | 0 |
 | WS_H24 | 4 | 1 | 0 | 0 |
 | SIMULATORE | 1 | 0 | 0 | 0 |
 | STRATEGIE | 3 | 0 | 0 | 0 |
@@ -21,9 +21,9 @@ Base codice `8e0814ad2b0eba6c7163de25e9c28dea3fe97648`. [Sequenza a unità e dip
 | OPZIONALE | 0 | 0 | 4 | 0 |
 | DOCUMENTAZIONE | 1 | 0 | 0 | 0 |
 | COMMERCIALE | 0 | 0 | 0 | 1 |
-| Totale | 29 | 15 | 7 | 1 |
+| Totale | 30 | 15 | 7 | 1 |
 
-**44 PR pianificate distinte**: 29 BASE e 15 con condizioni esterne o autorizzazioni per il completamento. Le 7 condizionali rimangono distinte e fuori dal conteggio pianificato; COMM-89 non è stimabile. Il CSV contiene 52 voci, fino a 51 unità contando tutte le condizionali ed escludendo #89. Lo [snapshot #115](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/115#issuecomment-7908588076) riporta 26 integrate e 18 residue pianificate; non è un contatore in tempo reale.
+**45 PR pianificate distinte**: 30 BASE e 15 con condizioni esterne o autorizzazioni per il completamento. Le 7 condizionali rimangono distinte e fuori dal conteggio pianificato; COMM-89 non è stimabile. Il CSV contiene 53 voci, fino a 52 unità contando tutte le condizionali ed escludendo #89. Lo [snapshot #115](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/115#issuecomment-7908588076) riporta 26 integrate e 18 residue pianificate; non è un contatore in tempo reale.
 
 ### Priorità operativa Toronto del 21 dicembre 2026
 
@@ -33,9 +33,11 @@ Le posizioni storiche 01–49 e i relativi ID non cambiano. Le posizioni 50–52
 - **TOR-MCP-REMOTE-READ**: superficie remota protetta di sola lettura; sottoporre l'architettura al proprietario prima di qualsiasi esposizione. Verificare i client separatamente.
 - **TOR-REALTIME-RUNTIME**: connessione Toronto persistente, continuità, sincronizzazione e recupero; senza aggiornamenti osservabili non si certificano quote o liquidità realtime.
 
+**U53 — TOR-OAUTH-BASIC-COMPAT**, aggiunta separata autorizzata il 21 dicembre: corregge soltanto la codifica `client_secret_basic` dell'introspezione HTTPS introdotta nel percorso Toronto #144, con regressioni offline. Per il profilo con ID risorsa URI, U53 è un prerequisito della prova client reale HRM-05/U17; non certifica ChatGPT, Claude o un issuer. La valutazione di capacità, ripristino e portabilità self-hosted resta nei requisiti esistenti #77, #98, U17 e M17; non è una seconda nuova PR autorizzata e non consente deploy o esposizione.
+
 La pianificazione delle scritture Toronto (singole, maker/taker, RFQ, cancellazioni, settlement, riconciliazione e strategie) è separata: nessuna nuova unità di scrittura è contata o autorizzata con questo aggiornamento.
 
-Ponte dal vecchio 25: mantenute 25 unità; aggiunte 7 unità SX core (incl. WS e qualifica), 1 attribuzione ledger, 2 strategie (backtest e runtime), 3 Kalshi (WS, Demo, risultati esatti), 1 ramo Polymarket WS→PAPER. Rispetto alle 39+5, aggiunti U-98-ADMIN e MC88-MANUAL come unità base, SIMMER-SETTINGS-WRITE e SIMMER-IMPORT-WRITE come unità condizionali. Nessuna eliminazione. Le unità cross-provider sono attribuite per categoria primaria: per leggere ad esempio **SX Bet** includere la fase 1 (7) e i suoi prerequisiti comuni; non sommare di nuovo MCP, WS e certificazione. Account/privacy/partner è condizionale e fuori dalla fase 1. Recupero tokenizzato resta ambito legacy; un eventuale nuovo percorso esecutivo non è stimabile senza contratti/supporto, condizioni e un mandato separato.
+Ponte dal vecchio 25: mantenute 25 unità; aggiunte 7 unità SX core (incl. WS e qualifica), 1 attribuzione ledger, 2 strategie (backtest e runtime), 3 Kalshi (WS, Demo, risultati esatti), 1 ramo Polymarket WS→PAPER. Rispetto alle 39+5, aggiunti U-98-ADMIN e MC88-MANUAL come unità base, SIMMER-SETTINGS-WRITE e SIMMER-IMPORT-WRITE come unità condizionali. Nessuna eliminazione. Le unità cross-provider sono attribuite per categoria primaria: per leggere ad esempio **SX Bet** includere le 7 unità storiche della fase 1, le aggiunte 50–53 e i prerequisiti comuni; non sommare di nuovo MCP, WS e certificazione. Account/privacy/partner è condizionale e fuori dalla fase 1. Recupero tokenizzato resta ambito legacy; un eventuale nuovo percorso esecutivo non è stimabile senza contratti/supporto, condizioni e un mandato separato.
 
 ## Traguardi e prove minime
 

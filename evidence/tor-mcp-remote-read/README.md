@@ -55,6 +55,13 @@ alla modalità di registrazione del client verificata. L'introspezione reale
 deve restituire esattamente i claim attesi; un token con sola audience del
 client non è intercambiabile con un token della risorsa.
 
+L'adattatore condiviso usa `client_secret_basic` secondo [RFC 6749 §2.3.1](https://www.rfc-editor.org/rfc/rfc6749#section-2.3.1).
+Configurare ID e segreto originali, **non** pre-codificati: l'adattatore
+applica la codifica form ai due valori separatamente prima di HTTP Basic,
+anche se l'ID contiene un URI. Nessun fallback nel corpo, nessuna modifica
+ai controlli TLS, audience, soggetto, scope o revoca. Il test di regressione
+usa un trasporto simulato; non certifica un issuer o un client esterno.
+
 La key SX rimane in `read.env` locale protetto e non è il bearer OAuth.
 Il catalogo inoltra solo GET senza key, lo scope quote usa la key solo nei
 GET del perimetro. La chain Toronto viene verificata prima del primo accesso

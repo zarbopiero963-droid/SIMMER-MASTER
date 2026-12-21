@@ -6,7 +6,7 @@ import json
 import math
 import re
 from time import time
-from urllib.parse import urlsplit
+from urllib.parse import quote_plus, urlsplit
 
 import anyio
 import httpx
@@ -115,8 +115,11 @@ class HTTPSIntrospection:
             raise ValueError("An exact HTTPS introspection configuration is required")
 
     async def __call__(self, token: bytes):
+        # RFC 6749 §2.3.1 applies form encoding to each component before HTTP Basic.
+        # In particular the colon inside a URI client ID is not the Basic separator.
+        auth = (quote_plus(self.client_id), quote_plus(self.client_secret))
         async with httpx.AsyncClient(timeout=1.5, follow_redirects=False, trust_env=False,
-                                     auth=(self.client_id, self.client_secret)) as client:
+                                     auth=auth) as client:
             async with client.stream("POST", self.url, headers={"Accept": "application/json"},
                                      data={"token": token.decode("ascii"),
                                            "token_type_hint": "access_token"}) as response:
