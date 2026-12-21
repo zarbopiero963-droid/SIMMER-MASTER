@@ -15,6 +15,7 @@ from ..storage.journal import KEY, SCOPE, match, private_dir, verify_files
 
 _DB = "paper.sqlite3"
 _APP = 0x50415031
+_LIFECYCLE_APP = 0x50415032
 _DECIMAL = re.compile(r"(?:0|[1-9][0-9]{0,17})(?:\.[0-9]{1,18})?")
 _TOKEN = re.compile(r"[A-Za-z0-9_.:-]{1,192}")
 _ZERO = Fraction(0)
@@ -169,7 +170,7 @@ class PaperLedger:
         app = con.execute("PRAGMA application_id").fetchone()[0]
         if initializing and not app:
             return
-        if app != _APP or con.execute("SELECT policy FROM metadata").fetchall() != [(self._policy,)]:
+        if app not in (_APP, _LIFECYCLE_APP) or con.execute("SELECT policy FROM metadata").fetchall() != [(self._policy,)]:
             raise ValueError("PAPER policy or namespace mismatch")
 
     @staticmethod
@@ -273,95 +274,300 @@ class PaperLedger:
             raise ValueError("Invalid PAPER order size or price limit")
         intent = _digest([token, side, str(qty), str(limit)])
         with self._connect() as con:
-            row = con.execute("SELECT intent, payload FROM receipts WHERE request_key=?", (key,)).fetchone()
-            if row:
-                if row[0] != intent:
-                    raise ValueError("PAPER key already used by another intent")
-                return json.loads(row[1])
-            if type(snapshot) is not Snapshot:
-                raise ValueError("A reconciled PAPER snapshot is required")
-            now_ms = _ts(now_ms)
-            bids, asks = snapshot.normalized(token, now_ms=now_ms, freshness_ms=self.freshness)
-            digest = _book_digest(snapshot, bids, asks)
-            row = con.execute("SELECT stamp, digest, consumed FROM books WHERE token=?", (token,)).fetchone()
-            consumed = {}
-            if row:
-                if snapshot.event_ms < row[0] or (snapshot.event_ms == row[0] and digest != row[1]):
+            return self._match(con, key, token, side, qty, limit, intent, snapshot, now_ms)
+
+    def _match(self, con, key, token, side, qty, limit, intent, snapshot, now_ms, *, order_id=None):
+        row = con.execute("SELECT intent, payload FROM receipts WHERE request_key=?", (key,)).fetchone()
+        if row:
+            if row[0] != intent:
+                raise ValueError("PAPER key already used by another intent")
+            return json.loads(row[1])
+        if self._untradeable(con, token):
+            raise ValueError("PAPER token has an unresolved or terminal result")
+        if type(snapshot) is not Snapshot:
+            raise ValueError("A reconciled PAPER snapshot is required")
+        now_ms = _ts(now_ms)
+        prior = con.execute("SELECT payload FROM receipts ORDER BY seq DESC")
+        last_observed = None
+        for (payload,) in prior:
+            last_observed = json.loads(payload).get("observed_at_ms")
+            if last_observed is not None:
+                break
+        prior.close()
+        if last_observed is not None and now_ms < last_observed:
+            raise ValueError("Regressing PAPER observation clock")
+        bids, asks = snapshot.normalized(token, now_ms=now_ms, freshness_ms=self.freshness)
+        digest = _book_digest(snapshot, bids, asks)
+        row = con.execute("SELECT stamp, digest, consumed FROM books WHERE token=?", (token,)).fetchone()
+        consumed = {}
+        if row:
+            if snapshot.event_ms < row[0] or (snapshot.event_ms == row[0] and digest != row[1]):
+                raise ValueError("Regressing or ambiguous PAPER snapshot")
+            previous = json.loads(row[2])
+            # Visible quantity at a surviving price does not prove that our
+            # hypothetical fills were replenished. Carry consumed depth,
+            # preserving cumulative debt across temporary size reductions.
+            for side_name, levels_at_side in (("BUY", asks), ("SELL", bids)):
+                for price, size in levels_at_side:
+                    level_key = side_name + ":" + str(price)
+                    if level_key in previous:
+                        consumed[level_key] = previous[level_key]
+        cash, realized = self._wallet(con)
+        free_cash, free_shares = self._available(con, token, exclude=order_id)
+        owned, basis = self._position(con, token)
+        if side == "SELL" and qty > free_shares:
+            raise ValueError("Insufficient PAPER shares")
+        gross = filled = fee = _ZERO
+        fills = []
+        levels = asks if side == "BUY" else bids
+        quantum = Fraction(1, 10**18)
+        for price, size in levels:
+            if (side == "BUY" and price > limit) or (side == "SELL" and price < limit):
+                break
+            level_key = side + ":" + str(price)
+            debt = Fraction(consumed.get(level_key, "0"))
+            available = max(_ZERO, size - debt)
+            capacity = qty - filled
+            per_share_fee = self.rate * price * (1 - price)
+            if side == "BUY":
+                affordable = (free_cash - gross - fee) / (price + per_share_fee)
+                capacity = min(capacity, (affordable // quantum) * quantum)
+            take = min(available, capacity)
+            if take <= 0:
+                continue
+            consumed[level_key] = str(debt + take)
+            fills.append({"price": str(price), "quantity": str(take)})
+            filled += take
+            gross += price * take
+            fee += per_share_fee * take
+            if filled == qty:
+                break
+        if side == "BUY":
+            cash -= gross + fee
+            owned += filled
+            basis += gross + fee
+            pnl = _ZERO
+        else:
+            released = basis * filled / owned
+            pnl = gross - fee - released
+            cash += gross - fee
+            realized += pnl
+            owned -= filled
+            basis -= released
+        if cash < 0 or min(owned, basis) < 0:
+            raise ValueError("PAPER accounting invariant failed")
+        con.execute("UPDATE wallet SET cash=?, realized=? WHERE id=1", (str(cash), str(realized)))
+        if owned:
+            con.execute("INSERT OR REPLACE INTO positions VALUES (?, ?, ?)", (token, str(owned), str(basis)))
+        else:
+            con.execute("DELETE FROM positions WHERE token=?", (token,))
+        con.execute("INSERT OR REPLACE INTO books VALUES (?, ?, ?, ?)",
+                    (token, snapshot.event_ms, digest, _json(consumed)))
+        seq, parent = con.execute("SELECT seq, chain FROM receipts ORDER BY seq DESC LIMIT 1").fetchone() or (0, "")
+        mark = levels[0][0] if levels else None
+        adverse = (gross - mark * filled if side == "BUY" else mark * filled - gross) if mark is not None else _ZERO
+        result = {"mode": "PAPER", "unit": "PAPER", "sequence": seq + 1,
+                  "token": token, "side": side, "status": "FILLED" if filled == qty else "PARTIAL" if filled else "UNFILLED",
+                  "quantity": str(filled), "gross": str(gross), "fee": str(fee), "slippage": str(adverse),
+                  "fee_model": "POLYMARKET_CURVE_UNROUNDED_LOCAL", "cash": str(cash), "net_realized_delta": str(pnl),
+                  "position_quantity": str(owned), "position_basis": str(basis),
+                  "source_timestamp_ms": snapshot.event_ms, "source_hash": snapshot.ws_hash,
+                  "book_sha256": digest, "fills": fills, "observed_at_ms": now_ms}
+        payload = _json(result)
+        chain = _digest([parent, key, intent, payload])
+        con.execute("INSERT INTO receipts VALUES (?, ?, ?, ?, ?)", (seq + 1, key, intent, payload, chain))
+        return result
+
+    @staticmethod
+    def _order_schema(con):
+        # The same BEGIN IMMEDIATE that creates reservations updates the on-disk
+        # application ID; v1 writers reject it on their next transaction.
+        con.execute(f"PRAGMA application_id={_LIFECYCLE_APP}")
+        con.execute("""CREATE TABLE IF NOT EXISTS paper_orders (
+            id TEXT PRIMARY KEY, token TEXT NOT NULL, side TEXT NOT NULL,
+            kind TEXT NOT NULL, qty TEXT NOT NULL, remaining TEXT NOT NULL,
+            price TEXT NOT NULL, submitted INTEGER NOT NULL, eligible INTEGER NOT NULL,
+            status TEXT NOT NULL, revision INTEGER NOT NULL, last_ms INTEGER)""")
+
+    def _available(self, con, token, *, exclude=None):
+        cash, _ = self._wallet(con)
+        shares, _ = self._position(con, token)
+        if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='paper_orders'").fetchone():
+            for oid, other, side, remaining, price in con.execute(
+                    "SELECT id,token,side,remaining,price FROM paper_orders WHERE status='OPEN'"):
+                if oid == exclude:
+                    continue
+                q = Fraction(remaining)
+                if side == "BUY":
+                    cash -= q * self._reserve_price(Fraction(price))
+                elif token == other:
+                    shares -= q
+        if min(cash, shares) < 0:
+            raise ValueError("PAPER reservations exceed holdings")
+        return cash, shares
+
+    def _reserve_price(self, price):
+        return price + self.rate / 4
+
+    def submit_order(self, *, order_id, token, side, kind, quantity, limit_price,
+                     submitted_ms, latency_ms=0):
+        """Reserve fictional cash/shares, without contacting any provider."""
+        if self._read_only:
+            raise ValueError("PAPER inspection cannot submit")
+        order_id, token = match(KEY, order_id), match(_TOKEN, token)
+        if side not in ("BUY", "SELL") or kind not in ("MARKET", "LIMIT"):
+            raise ValueError("Invalid PAPER order")
+        qty, limit = _decimal(quantity), _decimal(limit_price)
+        submitted_ms = _ts(submitted_ms)
+        if type(latency_ms) is not int or latency_ms < 0:
+            raise ValueError("Invalid PAPER latency")
+        eligible = _ts(submitted_ms + latency_ms)
+        if qty <= 0 or not 0 < limit <= 1:
+            raise ValueError("Invalid PAPER quantity or price")
+        with self._connect() as con:
+            exists = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='paper_orders'").fetchone()
+            old = con.execute("SELECT token,side,kind,qty,price,submitted,eligible FROM paper_orders WHERE id=?",
+                              (order_id,)).fetchone() if exists else None
+            expected = (token, side, kind, str(qty), str(limit), submitted_ms, eligible)
+            if old:
+                if old != expected:
+                    raise ValueError("PAPER order id already used")
+                return self._order(con, order_id)
+            if self._untradeable(con, token):
+                raise ValueError("PAPER token has an unresolved or terminal result")
+            self._order_schema(con)
+            cash, shares = self._available(con, token)
+            if (side == "BUY" and qty * self._reserve_price(limit) > cash
+                    or side == "SELL" and qty > shares):
+                raise ValueError("Insufficient unreserved PAPER holdings")
+            con.execute("INSERT INTO paper_orders VALUES (?,?,?,?,?,?,?,?,?,'OPEN',0,NULL)",
+                        (order_id, token, side, kind, str(qty), str(qty), str(limit), submitted_ms, eligible))
+            return self._order(con, order_id)
+
+    @staticmethod
+    def _order(con, order_id):
+        row = con.execute("SELECT * FROM paper_orders WHERE id=?", (order_id,)).fetchone()
+        if row is None:
+            raise ValueError("Unknown PAPER order")
+        return dict(zip(("id", "token", "side", "kind", "quantity", "remaining", "limit_price",
+                         "submitted_ms", "eligible_ms", "status", "revision", "last_ms"), row))
+
+    def advance_order(self, *, order_id, snapshot, now_ms):
+        if self._read_only:
+            raise ValueError("PAPER inspection cannot advance")
+        order_id, now_ms = match(KEY, order_id), _ts(now_ms)
+        with self._connect() as con:
+            self._order_schema(con)
+            order = self._order(con, order_id)
+            if order["status"] != "OPEN" or now_ms < order["eligible_ms"]:
+                return order
+            if self._untradeable(con, order["token"]):
+                raise ValueError("PAPER token has an unresolved or terminal result")
+            if type(snapshot) is not Snapshot or snapshot.event_ms < order["eligible_ms"]:
+                raise ValueError("PAPER order requires an eligible reconciled snapshot")
+            qty = Fraction(order["remaining"])
+            if order["last_ms"] == snapshot.event_ms:
+                bids, asks = snapshot.normalized(order["token"], now_ms=now_ms, freshness_ms=self.freshness)
+                book = con.execute("SELECT stamp,digest FROM books WHERE token=?", (order["token"],)).fetchone()
+                if book != (snapshot.event_ms, _book_digest(snapshot, bids, asks)):
                     raise ValueError("Regressing or ambiguous PAPER snapshot")
-                previous = json.loads(row[2])
-                # Visible quantity at a surviving price does not prove that our
-                # hypothetical fills were replenished. Carry consumed depth,
-                # retaining at most the quantity in the new visible snapshot.
-                for side_name, levels_at_side in (("BUY", asks), ("SELL", bids)):
-                    for price, size in levels_at_side:
-                        level_key = side_name + ":" + str(price)
-                        if level_key in previous:
-                            consumed[level_key] = str(min(size, Fraction(previous[level_key])))
+                return order
+            key = "paper-order:" + _digest([order_id, order["revision"]])
+            receipt = self._match(con, key, order["token"], order["side"], qty,
+                                  Fraction(order["limit_price"]), key, snapshot, now_ms, order_id=order_id)
+            left = qty - Fraction(receipt["quantity"])
+            state = "FILLED" if not left else "CANCELLED" if order["kind"] == "MARKET" else "OPEN"
+            con.execute("UPDATE paper_orders SET remaining=?,status=?,last_ms=?,revision=revision+1 WHERE id=?",
+                        (str(left), state, snapshot.event_ms, order_id))
+            return self._order(con, order_id) | {"receipt": receipt}
+
+    def cancel_order(self, order_id):
+        if self._read_only:
+            raise ValueError("PAPER inspection cannot cancel")
+        with self._connect() as con:
+            self._order_schema(con)
+            order_id = match(KEY, order_id)
+            con.execute("UPDATE paper_orders SET status='CANCELLED' WHERE id=? AND status='OPEN'", (order_id,))
+            return self._order(con, order_id)
+
+    def reserved_state(self, token):
+        token = match(_TOKEN, token)
+        with self._connect() as con:
+            free_cash, free_shares = self._available(con, token)
+            cash, _ = self._wallet(con)
+            shares, _ = self._position(con, token)
+            return {"cash_free": str(free_cash), "cash_reserved": str(cash-free_cash),
+                    "shares_free": str(free_shares), "shares_reserved": str(shares-free_shares)}
+
+    @staticmethod
+    def _resolution(con, token):
+        if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='paper_resolutions'").fetchone():
+            return con.execute("SELECT evidence, kind, payout, payload FROM paper_resolutions WHERE token=?",
+                               (token,)).fetchone()
+        return None
+
+    @classmethod
+    def _untradeable(cls, con, token):
+        if cls._resolution(con, token) is not None:
+            return True
+        if con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='paper_uncertain'").fetchone():
+            return con.execute("SELECT 1 FROM paper_uncertain WHERE token=?", (token,)).fetchone() is not None
+        return False
+
+    def settle_token(self, *, token, outcome, evidence_id, payout=None):
+        """Apply an explicit local fixture result; never infer it from market data."""
+        if self._read_only:
+            raise ValueError("PAPER inspection cannot settle")
+        token, evidence_id = match(_TOKEN, token), match(KEY, evidence_id)
+        if outcome == "AMBIGUOUS":
+            if payout is not None:
+                raise ValueError("Ambiguous fixture must not stipulate a payout")
+            with self._connect() as con:
+                if self._resolution(con, token) is not None:
+                    raise ValueError("PAPER token already settled")
+                self._order_schema(con)
+                con.execute("CREATE TABLE IF NOT EXISTS paper_uncertain (token TEXT PRIMARY KEY, evidence TEXT NOT NULL)")
+                con.execute("INSERT OR REPLACE INTO paper_uncertain VALUES (?,?)", (token, evidence_id))
+            return {"mode": "PAPER", "status": "UNRESOLVED", "evidence_id": evidence_id}
+        if outcome not in ("RESOLVED", "VOID") or (outcome == "VOID" and payout is not None):
+            raise ValueError("Invalid PAPER result")
+        ratio = _decimal(payout) if outcome == "RESOLVED" else None
+        if ratio is not None and not 0 <= ratio <= 1:
+            raise ValueError("Invalid PAPER payout")
+        rate = str(ratio) if ratio is not None else None
+        with self._connect() as con:
+            self._order_schema(con)
+            con.execute("""CREATE TABLE IF NOT EXISTS paper_resolutions (
+                token TEXT PRIMARY KEY, evidence TEXT NOT NULL, kind TEXT NOT NULL,
+                payout TEXT, payload TEXT NOT NULL)""")
+            old = self._resolution(con, token)
+            if old:
+                if old[:3] != (evidence_id, outcome, rate):
+                    raise ValueError("Conflicting PAPER settlement")
+                return json.loads(old[3])
             cash, realized = self._wallet(con)
             owned, basis = self._position(con, token)
-            if side == "SELL" and qty > owned:
-                raise ValueError("Insufficient PAPER shares")
-            gross = filled = fee = _ZERO
-            fills = []
-            levels = asks if side == "BUY" else bids
-            quantum = Fraction(1, 10**18)
-            for price, size in levels:
-                if (side == "BUY" and price > limit) or (side == "SELL" and price < limit):
-                    break
-                level_key = side + ":" + str(price)
-                available = size - Fraction(consumed.get(level_key, "0"))
-                if available < 0:
-                    raise ValueError("Inconsistent PAPER consumed depth")
-                capacity = qty - filled
-                per_share_fee = self.rate * price * (1 - price)
-                if side == "BUY":
-                    affordable = (cash - gross - fee) / (price + per_share_fee)
-                    capacity = min(capacity, (affordable // quantum) * quantum)
-                take = min(available, capacity)
-                if take <= 0:
-                    continue
-                consumed[level_key] = str(size - available + take)
-                fills.append({"price": str(price), "quantity": str(take)})
-                filled += take
-                gross += price * take
-                fee += per_share_fee * take
-                if filled == qty:
-                    break
-            if side == "BUY":
-                cash -= gross + fee
-                owned += filled
-                basis += gross + fee
-                pnl = _ZERO
-            else:
-                released = basis * filled / owned
-                pnl = gross - fee - released
-                cash += gross - fee
-                realized += pnl
-                owned -= filled
-                basis -= released
-            if cash < 0 or min(owned, basis) < 0:
-                raise ValueError("PAPER accounting invariant failed")
-            con.execute("UPDATE wallet SET cash=?, realized=? WHERE id=1", (str(cash), str(realized)))
-            if owned:
-                con.execute("INSERT OR REPLACE INTO positions VALUES (?, ?, ?)", (token, str(owned), str(basis)))
-            else:
-                con.execute("DELETE FROM positions WHERE token=?", (token,))
-            con.execute("INSERT OR REPLACE INTO books VALUES (?, ?, ?, ?)",
-                        (token, snapshot.event_ms, digest, _json(consumed)))
-            seq, parent = con.execute("SELECT seq, chain FROM receipts ORDER BY seq DESC LIMIT 1").fetchone() or (0, "")
-            mark = levels[0][0] if levels else None
-            adverse = (gross - mark * filled if side == "BUY" else mark * filled - gross) if mark is not None else _ZERO
-            result = {"mode": "PAPER", "unit": "PAPER", "sequence": seq + 1,
-                      "token": token, "side": side, "status": "FILLED" if filled == qty else "PARTIAL" if filled else "UNFILLED",
-                      "quantity": str(filled), "gross": str(gross), "fee": str(fee), "slippage": str(adverse),
-                      "fee_model": "POLYMARKET_CURVE_UNROUNDED_LOCAL", "cash": str(cash), "net_realized_delta": str(pnl),
-                      "position_quantity": str(owned), "position_basis": str(basis),
-                      "source_timestamp_ms": snapshot.event_ms, "source_hash": snapshot.ws_hash,
-                      "book_sha256": digest, "fills": fills, "observed_at_ms": now_ms}
-            payload = _json(result)
-            chain = _digest([parent, key, intent, payload])
-            con.execute("INSERT INTO receipts VALUES (?, ?, ?, ?, ?)", (seq + 1, key, intent, payload, chain))
-            return result
+            proceeds = owned * ratio if ratio is not None else basis
+            pnl = proceeds - basis
+            cash += proceeds
+            con.execute("UPDATE wallet SET cash=?,realized=? WHERE id=1", (str(cash), str(realized+pnl)))
+            con.execute("DELETE FROM positions WHERE token=?", (token,))
+            con.execute("UPDATE paper_orders SET status='CANCELLED' WHERE token=? AND status='OPEN'", (token,))
+            seq, parent = con.execute("SELECT seq,chain FROM receipts ORDER BY seq DESC LIMIT 1").fetchone() or (0, "")
+            row = {"mode": "PAPER", "unit": "PAPER", "sequence": seq+1, "token": token,
+                   "side": "SETTLE", "status": outcome, "evidence_id": evidence_id, "payout": rate,
+                   "quantity": str(owned), "gross": str(proceeds), "fee": "0", "fills": [],
+                   "net_realized_delta": str(pnl), "position_quantity": "0", "position_basis": "0", "cash": str(cash)}
+            payload = _json(row)
+            key, intent = "paper-settle:" + token, _digest([token, evidence_id, outcome, rate])
+            con.execute("INSERT INTO receipts VALUES (?,?,?,?,?)",
+                        (seq+1, key, intent, payload, _digest([parent, key, intent, payload])))
+            con.execute("INSERT INTO paper_resolutions VALUES (?,?,?,?,?)", (token, evidence_id, outcome, rate, payload))
+            return row
+
+    def cashout(self, **order):
+        """Cashout is a fictional SELL; quantity may be partial or all free shares."""
+        return self.submit_order(side="SELL", **order)
 
     def mark(self, snapshots, *, now_ms):
         """Mark open positions to reconciled best BID, not executable liquidation."""
@@ -399,6 +605,23 @@ class PaperLedger:
                 token, side = row["token"], row["side"]
                 filled, gross, fee, pnl = map(Fraction, (row["quantity"], row["gross"], row["fee"], row["net_realized_delta"]))
                 owned, basis = positions.get(token, (_ZERO, _ZERO))
+                if side == "SETTLE":
+                    status, rate = row["status"], row["payout"]
+                    ratio = Fraction(rate) if rate is not None else None
+                    record = self._resolution(con, token)
+                    if (status not in ("RESOLVED", "VOID") or (status == "VOID") != (ratio is None)
+                            or (ratio is not None and not 0 <= ratio <= 1)
+                            or record != (row["evidence_id"], status, rate, payload)
+                            or intent != _digest([token, row["evidence_id"], status, rate])
+                            or key != "paper-settle:" + token or filled != owned or fee or row["fills"]
+                            or gross != (basis if ratio is None else owned * ratio) or pnl != gross - basis
+                            or Fraction(row["cash"]) != cash + gross
+                            or Fraction(row["position_quantity"]) or Fraction(row["position_basis"])):
+                        raise ValueError("PAPER settlement accounting failed")
+                    cash += gross
+                    realized += pnl
+                    positions.pop(token, None)
+                    continue
                 expected_fee = sum(Fraction(f["quantity"]) * self.rate * Fraction(f["price"]) *
                                    (1 - Fraction(f["price"])) for f in row["fills"])
                 if (fee != expected_fee or filled < 0 or gross < 0 or
