@@ -76,7 +76,7 @@ def _contract(name, description, input_schema, output_schema):
     return dict(name=name, description=description, inputSchema=input_schema, outputSchema=output_schema)
 
 
-def _read_contract(operation, entry):
+def _read_contract(operation, entry, source):
     _, _, spec, shape, _ = entry
     properties = {k: _query_schema(kind, rules) for k, (kind, _, rules) in spec.items()}
     for key in ("marketHash",):
@@ -85,7 +85,7 @@ def _read_contract(operation, entry):
     return _contract(_tool_name(operation),
                      f"Validate the pinned SX V3 {operation} read through the isolated Toronto binding.",
                      _object(properties, [k for k, (_, required, _) in spec.items() if required]),
-                     _object({"source": {"const": "ISOLATED_BACKEND"},
+                     _object({"source": {"const": source},
                               "reference_environment": {"const": "TORONTO"},
                               "operation": {"const": operation}, "data": {"type": shape}}))
 
@@ -130,12 +130,15 @@ class SingleScenario:
 
 
 def build_isolated_registry(*, profile, public_transport, account=None, scoped_transport=None,
-                            scopes=frozenset(), book=None, singles=None):
+                            scopes=frozenset(), book=None, singles=None, wallet=None,
+                            read_source="ISOLATED_BACKEND"):
     """Private bootstrap. Only host code chooses the backend, identity and scopes."""
     if (type(profile) is not Profile or profile != TORONTO or type(scopes) is not frozenset
             or any(type(s) is not str for s in scopes) or scopes - SCOPES
             or (account is None) != (scoped_transport is None)
+            or read_source not in ("ISOLATED_BACKEND", "TORONTO_HTTPS_GET")
             or (account is None and scopes)
+            or wallet is not None and (not callable(wallet) or account is None)
             or account is not None and (type(account) is not Account or account.profile != profile
                                         or not scopes)):
         raise ValueError("SX_INVALID_BINDING")
@@ -158,13 +161,23 @@ def build_isolated_registry(*, profile, public_transport, account=None, scoped_t
             # Callback implementation errors or private upstream exception strings
             # must never cross the MCP boundary.
             raise ValueError("SX_TRANSPORT_FAILED") from None
-        return {"source": "ISOLATED_BACKEND", "reference_environment": "TORONTO",
+        return {"source": read_source, "reference_environment": "TORONTO",
                 "operation": op, "data": _wire(result["data"])}
 
     for op, entry in _READS.items():
         scope = entry[1]
         if scope == "PUBLIC" or scope in scopes:
-            add(_read_contract(op, entry), partial(read, op, scope), SCHEMA_SCOPES[scope])
+            add(_read_contract(op, entry, read_source), partial(read, op, scope), SCHEMA_SCOPES[scope])
+
+    if wallet is not None:
+        add(_contract("sm_sx_toronto_wallet_status",
+                      "Read the locally bound proxy and Safe status without returning addresses or signing data.",
+                      _object({}), _object({"proxyDeployed": {"type": ["boolean", "null"]},
+                                            "safePresent": {"type": "boolean"},
+                                            "threshold": {"type": ["integer", "null"]},
+                                            "signerCount": {"type": ["integer", "null"]},
+                                            "pendingState": {"enum": ["UNKNOWN", "NONE", "PRESENT"]}})),
+            wallet, "sx_wallet")
 
     if book is not None:
         if type(book) is not BookBinding or book.account != account or "MARKET_DATA_READ" not in scopes:
@@ -212,7 +225,8 @@ def build_isolated_registry(*, profile, public_transport, account=None, scoped_t
 def build_isolated_server(**binding):
     """Low-level STDIO-compatible server, not installed or enabled by a normal entrypoint."""
     registry = build_isolated_registry(**binding)
-    server = Server("simmer-master-sx-isolated")
+    server = Server("simmer-master-sx-toronto-read" if binding.get("read_source") == "TORONTO_HTTPS_GET"
+                    else "simmer-master-sx-isolated")
 
     @server.list_tools()
     async def list_tools():
@@ -224,6 +238,16 @@ def build_isolated_server(**binding):
             raise ValueError("SX_UNAVAILABLE_OR_INVALID_INPUT")
         try:
             result = registry.dispatch[name](**arguments)
+        except ValueError as exc:
+            # A fixed allowlist, not the exception string furnished by a provider or callback.
+            code = str(exc)
+            if binding.get("read_source") == "TORONTO_HTTPS_GET" and code in {
+                "SX_TRANSPORT_FAILED", "SX_PROVIDER_BAD_REQUEST", "SX_PROVIDER_UNAUTHENTICATED",
+                "SX_PROVIDER_DENIED", "SX_PROVIDER_NOT_FOUND", "SX_PROVIDER_RATE_LIMIT",
+                "SX_PROVIDER_UNAVAILABLE", "SX_PROVIDER_HTTP_ERROR", "SX_INVALID_RESPONSE",
+            }:
+                raise ValueError(code) from None
+            raise ValueError("SX_READ_UNAVAILABLE") from None
         except Exception:
             raise ValueError("SX_READ_UNAVAILABLE") from None
         if not registry.accepts(name, "outputSchema", result):
