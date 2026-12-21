@@ -100,6 +100,23 @@ class StrategyConfigTest(unittest.TestCase):
             with self.assertRaises(ConfigError):
                 self.store.create("bad","manual",dict(config(),**override),at=10)
 
+    def test_locked_writer_fails_without_changing_audit(self):
+        import sqlite3
+        with sqlite3.connect(self.args["path"]) as writer:
+            writer.execute("BEGIN IMMEDIATE")
+            with self.assertRaisesRegex(ConfigError, "store unavailable"):
+                self.store.create("busy","manual",config(),at=1)
+        self.store.create("busy","manual",config(),at=1)
+        self.assertEqual(len(self.store.history("busy")),1)
+        with self.assertRaises(ConfigError):
+            self.store.history("busy",limit=101)
+        impossible = dict(config(),entry=[dict(field="price_bps",op="gt",value=6000),
+                                         dict(field="price_bps",op="lte",value=4000)])
+        for invoke in (lambda:self.store.validate(impossible),
+                       lambda:self.store.create("invalid","manual",impossible,at=1)):
+            with self.assertRaisesRegex(ConfigError,"Incompatible conditions"):
+                invoke()
+
 
 class StrategyMCPTest(unittest.IsolatedAsyncioTestCase):
     async def test_sdk_scope_and_opt_in(self):
@@ -118,9 +135,77 @@ class StrategyMCPTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual([x.name for x in (await sdk.list_tools()).tools],[READ,CHANGE])
                 self.assertTrue((await sdk.call_tool(CHANGE,dict(create,account="other"))).isError)
                 accepted = await sdk.call_tool(CHANGE,create)
-                self.assertFalse(accepted.isError)
+                self.assertFalse(accepted.isError, accepted.content)
                 started = await sdk.call_tool(CHANGE,dict(verb="start",id="one",expected_version=1,
                                                          expected_state="draft",revision=1,spec=None))
                 self.assertFalse(started.isError)
                 self.assertEqual(json.loads(started.content[0].text)["execution"],"not_connected")
                 self.assertEqual(store.get("one")["state"],"selected")
+
+    async def test_sdk_real_stdio(self):
+        import json
+        import os
+        import sys
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+        from simmer_master.strategy_config_stdio import READ, CHANGE
+        with tempfile.TemporaryDirectory() as tmp:
+            ConfigStore(Path(tmp)/"config.db", provider="local", environment="paper",
+                        account="fx", capabilities=["entry"])
+            args = ["-m","simmer_master.strategy_config_stdio","--database",tmp+"/config.db",
+                    "--provider","local","--environment","paper","--account","fx","--action","entry"]
+            path = str(Path(__file__).resolve().parents[1]/"src")
+            for admin in (False,True):
+                parameters = StdioServerParameters(command=sys.executable,
+                    args=args+(["--allow-local-config-changes"] if admin else []),
+                    env={"PYTHONPATH":path,"PATH":os.environ["PATH"]})
+                async with stdio_client(parameters) as (read,write), ClientSession(read,write) as session:
+                    await session.initialize()
+                    discover = {t.name:t.inputSchema for t in (await session.list_tools()).tools}
+                    self.assertIn("oneOf",discover[READ])
+                    self.assertEqual(CHANGE in discover,admin)
+                    async def request(tool, **kw):
+                        response = await session.call_tool(tool,kw)
+                        self.assertFalse(response.isError,response.content)
+                        return json.loads(response.content[0].text)["data"]
+                    await request(READ,verb="validate",spec=config())
+                    self.assertTrue((await session.call_tool(READ,dict(verb="get",id="sample",version=None))).isError)
+                    if not admin:
+                        self.assertTrue((await session.call_tool(CHANGE,dict(verb="create",id="sample",mode="manual",spec=config()))).isError)
+                        continue
+                    await request(CHANGE,verb="create",id="sample",mode="assisted",spec=config())
+                    await request(CHANGE,verb="duplicate",id="copy",source="sample",version=1)
+                    await request(CHANGE,verb="edit",id="sample",expected_version=1,expected_state="draft",
+                                  revision=1,spec=dict(config(),stake_units=12))
+                    self.assertEqual((await request(READ,verb="compare",id="sample",left=1,right=2))["stake_units"]["after"],12)
+                    await request(CHANGE,verb="start",id="sample",expected_version=2,expected_state="draft",
+                                  revision=2,spec=None)
+                    history = await request(READ,verb="history",id="sample",after=0,limit=2)
+                    self.assertEqual(len(history),2)
+                    self.assertEqual((await request(READ,verb="get",id="sample",version=None))["state"],"selected")
+
+    async def test_restore_does_not_cross_scope_or_capability(self):
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            a = Path(tmp)/"a.db"
+            params = dict(provider="local",environment="paper",account="alpha",capabilities=["entry"])
+            current = ConfigStore(a,**params)
+            current.create("alpha","manual",config(),at=1)
+            for i,changes in enumerate(({"account":"beta"},{"capabilities":["entry","exit"]})):
+                b = Path(tmp)/f"b{i}.db"
+                held = Path(tmp)/f"hold{i}.db"
+                incoming = ConfigStore(b,**dict(params,**changes))
+                incoming.create("inner","manual",config(),at=1)
+                before = b.read_bytes()
+                os.replace(a, held)
+                os.replace(b,a)
+                for action in (lambda:current.get("inner"),lambda:current.create("extra","manual",config(),at=2)):
+                    with self.assertRaises(ConfigError):
+                        action()
+                self.assertEqual(a.read_bytes(),before)
+                os.replace(held,a)
+                self.assertEqual(current.get("alpha")["id"],"alpha")
+            a.unlink()
+            with self.assertRaises(ConfigError):
+                current.get("alpha")
+            self.assertFalse(a.exists())

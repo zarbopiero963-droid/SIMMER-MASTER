@@ -3,13 +3,15 @@ from contextlib import closing, contextmanager
 import json
 import re
 import sqlite3
+import os
+from pathlib import Path
 
 MODES = {"manual", "assisted", "experimental"}
 PROVIDERS = {"simmer": {"sim"}, "sx_bet": {"toronto"}, "kalshi": {"demo"},
              "polymarket": {"paper"}, "local": {"paper", "offline"}}
 _FIELDS = {"price_bps", "score", "elapsed_seconds", "indicator_bps"}
 _OPS = {"lt", "lte", "eq", "gte", "gt"}
-_ACTIONS = {"entry", "exit", "dutching", "stop_loss", "take_profit", "cashout"}
+_ACTIONS = {"entry", "exit"}
 _TRANSITIONS = {
     "start": ({"draft"}, "selected"),
     "suspend": ({"selected"}, "suspended"),
@@ -52,13 +54,24 @@ def validate(spec, capabilities):
     for name in ("sport", "competition", "market"):
         identifier(spec[name])
     for name in ("entry", "exit"):
+        ranges = {}
         for condition in bounded(spec[name], 16):
             shape(condition, ("field", "op", "value"))
             if not isinstance(condition["field"], str) or condition["field"] not in _FIELDS:
                 raise ConfigError("Unsupported condition")
             if not isinstance(condition["op"], str) or condition["op"] not in _OPS:
                 raise ConfigError("Unsupported comparison")
-            integer(condition["value"], high=10000 if condition["field"].endswith("_bps") else 10**7)
+            field, op = condition["field"], condition["op"]
+            cap = 10000 if field.endswith("_bps") else 10**7
+            value = integer(condition["value"], high=cap)
+            low, high = ranges.get(field, (0, cap))
+            if op in {"eq", "gte", "gt"}:
+                low = max(low, value + (op == "gt"))
+            if op in {"eq", "lte", "lt"}:
+                high = min(high, value - (op == "lt"))
+            if low > high:
+                raise ConfigError("Incompatible conditions")
+            ranges[field] = low, high
     seen = set()
     for action in bounded(spec["actions"], 6):
         shape(action, ("kind", "fraction_bps"))
@@ -77,7 +90,7 @@ def validate(spec, capabilities):
 class ConfigStore:
     """One trusted operator-owned database per exact synthetic scope."""
 
-    def __init__(self, path, *, provider, environment, account, capabilities):
+    def __init__(self, path, *, provider, environment, account, capabilities, create_if_missing=True):
         for value in (provider, environment, account):
             identifier(value)
         if environment not in PROVIDERS.get(provider, ()):
@@ -85,24 +98,49 @@ class ConfigStore:
         self.capabilities = frozenset(capabilities)
         if not self.capabilities or not self.capabilities <= _ACTIONS:
             raise ConfigError("Invalid capability profile")
-        self.path = path
+        self.path = Path(os.path.abspath(path))
         self.scope = (provider, environment, account)
-        with self._tx(True) as db:
-            db.execute("CREATE TABLE IF NOT EXISTS binding (id INTEGER PRIMARY KEY CHECK(id=1), scope TEXT NOT NULL, caps TEXT NOT NULL, watermark INTEGER NOT NULL)")
-            db.execute("CREATE TABLE IF NOT EXISTS configs (id TEXT PRIMARY KEY, mode TEXT NOT NULL, current INTEGER NOT NULL, state TEXT NOT NULL, revision INTEGER NOT NULL)")
-            db.execute("CREATE TABLE IF NOT EXISTS versions (id TEXT NOT NULL, version INTEGER NOT NULL, spec TEXT NOT NULL, PRIMARY KEY(id, version))")
-            db.execute("CREATE TABLE IF NOT EXISTS audit (seq INTEGER PRIMARY KEY, id TEXT NOT NULL, verb TEXT NOT NULL, version INTEGER NOT NULL, state TEXT NOT NULL, at INTEGER NOT NULL)")
-            bound = (json.dumps(self.scope), json.dumps(sorted(self.capabilities)))
-            db.execute("INSERT OR IGNORE INTO binding VALUES(1,?,?,0)", bound)
-            if db.execute("SELECT scope,caps FROM binding").fetchone() != bound:
-                raise ConfigError("Configuration store scope mismatch")
+        self._binding = (json.dumps(self.scope), json.dumps(sorted(self.capabilities)), 1)
+        if not create_if_missing:
+            with self._tx():
+                pass
+            return
+        try:
+            fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            with self._tx():
+                pass
+        except OSError as exc:
+            raise ConfigError("Configuration store unavailable") from exc
+        else:
+            os.close(fd)
+            with self._tx(True, initialize=True) as db:
+                if db.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone():
+                    raise ConfigError("New configuration store is not empty")
+                db.execute("CREATE TABLE binding (id INTEGER PRIMARY KEY CHECK(id=1), scope TEXT NOT NULL, caps TEXT NOT NULL, schema_version INTEGER NOT NULL, watermark INTEGER NOT NULL)")
+                db.execute("CREATE TABLE configs (id TEXT PRIMARY KEY, mode TEXT NOT NULL, current INTEGER NOT NULL, state TEXT NOT NULL, revision INTEGER NOT NULL)")
+                db.execute("CREATE TABLE versions (id TEXT NOT NULL, version INTEGER NOT NULL, spec TEXT NOT NULL, PRIMARY KEY(id, version))")
+                db.execute("CREATE TABLE audit (seq INTEGER PRIMARY KEY, id TEXT NOT NULL, verb TEXT NOT NULL, version INTEGER NOT NULL, state TEXT NOT NULL, revision INTEGER NOT NULL, at INTEGER NOT NULL, origin_id TEXT, origin_version INTEGER)")
+                db.execute("CREATE INDEX audit_page ON audit(id,seq)")
+                db.execute("INSERT INTO binding VALUES(1,?,?,?,0)", self._binding)
 
     @contextmanager
-    def _tx(self, write=False):
-        with closing(sqlite3.connect(self.path, isolation_level=None)) as db:
-            db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
-            yield db
-            db.commit()
+    def _tx(self, write=False, *, initialize=False):
+        uri = self.path.as_uri() + ("?mode=rw" if write else "?mode=ro")
+        try:
+            with closing(sqlite3.connect(uri, uri=True, isolation_level=None, timeout=.25)) as db:
+                db.execute("PRAGMA trusted_schema=OFF")
+                db.execute("BEGIN IMMEDIATE" if write else "BEGIN")
+                if not initialize:
+                    if db.execute("SELECT scope,caps,schema_version FROM binding WHERE id=1").fetchone() != self._binding:
+                        raise ConfigError("Configuration store scope mismatch")
+                yield db
+                db.commit()
+        except sqlite3.Error as exc:
+            raise ConfigError("Configuration store unavailable") from exc
+
+    def validate(self, spec):
+        return json.loads(validate(spec, self.capabilities))
 
     @staticmethod
     def _get(db, ref, version=None):
@@ -118,13 +156,13 @@ class ConfigStore:
                 "state": state, "revision": revision, "spec": json.loads(record[0])}
 
     @staticmethod
-    def _audit(db, ref, verb, version, state, at):
+    def _audit(db, ref, verb, version, state, at, revision, origin=(None, None)):
         integer(at)
         if at < db.execute("SELECT watermark FROM binding").fetchone()[0]:
             raise ConfigError("Clock moved backwards")
         db.execute("UPDATE binding SET watermark=?", (at,))
-        db.execute("INSERT INTO audit(id,verb,version,state,at) VALUES (?,?,?,?,?)",
-                   (ref, verb, version, state, at))
+        db.execute("INSERT INTO audit(id,verb,version,state,revision,at,origin_id,origin_version) VALUES (?,?,?,?,?,?,?,?)",
+                   (ref, verb, version, state, revision, at, *origin))
 
     def get(self, ref, version=None):
         with self._tx() as db:
@@ -136,10 +174,12 @@ class ConfigStore:
             b = self._get(db, ref, integer(right, 1))["spec"]
             return {k: {"before": a[k], "after": b[k]} for k in sorted(a) if a[k] != b[k]}
 
-    def history(self, ref):
+    def history(self, ref, *, after=0, limit=50):
+        integer(after)
+        integer(limit, 1, 100)
         with self._tx() as db:
             self._get(db, ref)
-            return db.execute("SELECT seq,verb,version,state,at FROM audit WHERE id=? ORDER BY seq", (ref,)).fetchall()
+            return db.execute("SELECT seq,verb,version,state,revision,at,origin_id,origin_version FROM audit WHERE id=? AND seq>? ORDER BY seq LIMIT ?", (ref,after,limit)).fetchall()
 
     def create(self, ref, mode, spec, *, at, duplicate_from=None):
         identifier(ref)
@@ -159,7 +199,7 @@ class ConfigStore:
                 raise ConfigError("Configuration identifier already used")
             db.execute("INSERT INTO configs VALUES(?,?,1,'draft',1)", (ref, mode))
             db.execute("INSERT INTO versions VALUES(?,1,?)", (ref, data))
-            self._audit(db, ref, verb, 1, "draft", at)
+            self._audit(db, ref, verb, 1, "draft", at, 1, duplicate_from or (None, None))
             return self._get(db, ref)
 
     def change(self, ref, verb, *, expected_version, expected_state, expected_revision, at, spec=None):
@@ -182,5 +222,5 @@ class ConfigStore:
                     raise ConfigError("Invalid configuration transition")
                 state = destination
             db.execute("UPDATE configs SET current=?,state=?,revision=revision+1 WHERE id=?", (version, state, ref))
-            self._audit(db, ref, verb, version, state, at)
+            self._audit(db, ref, verb, version, state, at, old["revision"] + 1)
             return self._get(db, ref)
