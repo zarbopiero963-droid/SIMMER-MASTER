@@ -7,7 +7,7 @@ from time import monotonic
 from .sx_v3_read import ReadError, SXV3Read, TORONTO
 
 MARKET_STATES = ("FOUND", "SUSPENDED", "NOT_RETURNED", "DENIED", "UNAVAILABLE", "INVALID", "STALE")
-BOOK_STATES = ("NOT_CHECKED", "SCOPE_MISSING", "EMPTY", "HAS_LEVELS", "DENIED",
+BOOK_STATES = ("NOT_CHECKED", "SCOPE_MISSING", "EMPTY", "HAS_LEVELS", "NOT_RETURNED", "DENIED",
                "UNAVAILABLE", "INVALID", "STALE")
 
 _HASH = re.compile(r"0x[0-9a-fA-F]{64}\Z")
@@ -81,7 +81,9 @@ def observe_toronto_market(reader, market_hash, *, book_permitted, bound_book=No
         book = reader.read("getMarketOrderbookSnapshotV3", account=reader.account,
                            marketHash=market_hash)["data"]
     except ReadError as exc:
-        result["bookState"] = _error_state(exc)
+        # A book GET can be 404 even when the immediately preceding catalogue
+        # lookup found the market. Preserve that observation independently.
+        result["bookState"] = "NOT_RETURNED" if exc.code == "PROVIDER_NOT_FOUND" else _error_state(exc)
         return result
     if _elapsed(request_clock, start) is None:
         result["bookState"] = "STALE"

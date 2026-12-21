@@ -73,3 +73,18 @@ class ObservationTests(unittest.TestCase):
         result = registry.dispatch[OBSERVE](marketHash=H)
         self.assertTrue(registry.accepts(OBSERVE, "outputSchema", result))
         self.assertEqual(result["bookState"], "SCOPE_MISSING")
+
+    def test_book_404_does_not_override_observed_market_or_equal_503(self):
+        for status, expected in ((404, "NOT_RETURNED"), (503, "UNAVAILABLE")):
+            calls = []
+            def public(*args):
+                return reply([{"marketHash": H, "status": "ACTIVE"}])
+            def scoped(*args):
+                calls.append(args)
+                return status, b""
+            reader = SXV3Read(TORONTO, public_transport=public, scoped_transport=scoped,
+                              account="local", scopes={"MARKET_DATA_READ"})
+            result = observe_toronto_market(reader, H, book_permitted=True)
+            self.assertEqual((result["marketState"], result["bookState"], result["bookSource"]),
+                             ("FOUND", expected, "REST_RESPONSE"))
+            self.assertEqual(len(calls), 1)
