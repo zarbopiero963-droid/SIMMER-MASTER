@@ -262,6 +262,11 @@ class PaperLedger:
             row = con.execute("SELECT payload FROM receipts WHERE seq=?", (sequence,)).fetchone()
             return json.loads(row[0]) if row else None
 
+    @staticmethod
+    def _require_unmanaged(con):
+        if con.execute("SELECT 1 FROM sqlite_master WHERE name='sr_switch' AND type='table'").fetchone():
+            raise ValueError("Dedicated PAPER runtime account requires the runtime admission path")
+
     def execute(self, *, key, token, side, quantity, limit_price, snapshot, now_ms):
         """Marketable limit order in shares; quantity may fill partially or not at all."""
         if self._read_only:
@@ -274,6 +279,7 @@ class PaperLedger:
             raise ValueError("Invalid PAPER order size or price limit")
         intent = _digest([token, side, str(qty), str(limit)])
         with self._connect() as con:
+            self._require_unmanaged(con)
             return self._match(con, key, token, side, qty, limit, intent, snapshot, now_ms)
 
     def _match(self, con, key, token, side, qty, limit, intent, snapshot, now_ms, *, order_id=None):
@@ -425,6 +431,7 @@ class PaperLedger:
         if qty <= 0 or not 0 < limit <= 1:
             raise ValueError("Invalid PAPER quantity or price")
         with self._connect() as con:
+            self._require_unmanaged(con)
             exists = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='paper_orders'").fetchone()
             old = con.execute("SELECT token,side,kind,qty,price,submitted,eligible FROM paper_orders WHERE id=?",
                               (order_id,)).fetchone() if exists else None
@@ -457,6 +464,7 @@ class PaperLedger:
             raise ValueError("PAPER inspection cannot advance")
         order_id, now_ms = match(KEY, order_id), _ts(now_ms)
         with self._connect() as con:
+            self._require_unmanaged(con)
             self._order_schema(con)
             order = self._order(con, order_id)
             if order["status"] != "OPEN" or now_ms < order["eligible_ms"]:
@@ -485,6 +493,7 @@ class PaperLedger:
         if self._read_only:
             raise ValueError("PAPER inspection cannot cancel")
         with self._connect() as con:
+            self._require_unmanaged(con)
             self._order_schema(con)
             order_id = match(KEY, order_id)
             con.execute("UPDATE paper_orders SET status='CANCELLED' WHERE id=? AND status='OPEN'", (order_id,))
@@ -523,6 +532,7 @@ class PaperLedger:
             if payout is not None:
                 raise ValueError("Ambiguous fixture must not stipulate a payout")
             with self._connect() as con:
+                self._require_unmanaged(con)
                 if self._resolution(con, token) is not None:
                     raise ValueError("PAPER token already settled")
                 self._order_schema(con)
@@ -536,6 +546,7 @@ class PaperLedger:
             raise ValueError("Invalid PAPER payout")
         rate = str(ratio) if ratio is not None else None
         with self._connect() as con:
+            self._require_unmanaged(con)
             self._order_schema(con)
             con.execute("""CREATE TABLE IF NOT EXISTS paper_resolutions (
                 token TEXT PRIMARY KEY, evidence TEXT NOT NULL, kind TEXT NOT NULL,
