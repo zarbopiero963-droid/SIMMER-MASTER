@@ -20,7 +20,7 @@ class ScheduleError(ValueError):
 
 
 _APPLICATION_ID = 0x54314F46
-_SCHEMA_VERSION = 4
+_SCHEMA_VERSION = 6
 _LEGACY_JOURNAL_ROWS = 512
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _FIELDS = ("bid_micros", "ask_micros", "bid_qty", "ask_qty")
@@ -98,7 +98,7 @@ class OfflineScheduler:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if (app_id, version) == (_APPLICATION_ID, _SCHEMA_VERSION):
                 return
-            if app_id == _APPLICATION_ID and version in (1, 2, 3):
+            if app_id == _APPLICATION_ID and version in (1, 2, 3, 4, 5):
                 db.execute("UPDATE control SET active_instance=NULL")
                 db.execute("UPDATE grants SET revoked=1")
                 if version == 1:
@@ -107,12 +107,15 @@ class OfflineScheduler:
                     db.execute("DELETE FROM selection")
                 if version < 3:
                     self._install_journal(db)
-                self._install_checkpoint(db)
+                if version < 4:
+                    self._install_checkpoint(db)
                 if version == 3:
                     # Only schema migration may mark an existing stream for replay.
                     db.execute("""INSERT INTO rule_checkpoint
                         SELECT scope,strategy,revision,MAX(slot_ms),NULL,NULL
                         FROM rule_journal GROUP BY scope,strategy,revision""")
+                self._install_shared_observation_index(db)
+                self._install_fixture_holds(db)
                 return
             if (app_id, version) != (0, 0) or db.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone():
                 raise ScheduleError("Not a scheduler database")
@@ -138,6 +141,8 @@ class OfflineScheduler:
             self._install_selection(db)
             self._install_journal(db)
             self._install_checkpoint(db)
+            self._install_shared_observation_index(db)
+            self._install_fixture_holds(db)
 
     @staticmethod
     def _install_selection(db):
@@ -163,6 +168,20 @@ class OfflineScheduler:
             FOREIGN KEY(scope,strategy,revision,slot_ms)
                 REFERENCES rule_journal(scope,strategy,revision,slot_ms),
             CHECK ((state IS NULL) = (binding IS NULL)))""")
+    @staticmethod
+    def _install_shared_observation_index(db):
+        db.execute("""CREATE INDEX IF NOT EXISTS evidence_scope_observed
+                      ON evidence(scope,observed_ms)""")
+
+    @staticmethod
+    def _install_fixture_holds(db):
+        db.execute("""CREATE TABLE IF NOT EXISTS fixture_quantity_hold (
+            scope TEXT NOT NULL, strategy TEXT NOT NULL, revision INTEGER NOT NULL,
+            slot_ms INTEGER NOT NULL, field TEXT NOT NULL CHECK(field IN ('bid_qty','ask_qty')),
+            units INTEGER NOT NULL CHECK(units>0 AND units<=1000000000000),
+            PRIMARY KEY(scope,strategy,revision,slot_ms,field),
+            FOREIGN KEY(scope,strategy,revision,slot_ms)
+                REFERENCES rule_journal(scope,strategy,revision,slot_ms))""")
         db.execute(f"PRAGMA user_version={_SCHEMA_VERSION}")
 
     @contextmanager
@@ -307,6 +326,92 @@ class OfflineScheduler:
                     "next_after_ms": items[-1]["slot_ms"] if len(rows) > limit else None,
                     "executable": False}
 
+    def record_fixture_allocation(self, *, strategy, revision, grant_id,
+                                  slot_ms, at_ms, field, units):
+        """Allocate abstract fixture quantity, never currency or a position.
+
+        This explicit, local test-only operation uses an already committed
+        synthetic evaluation. It does not interpret a rule as an order.
+        The source quantity is single-use per account, market, time and field.
+        A hold has no release/dispatch path: it is terminal fixture evidence.
+        """
+        strategy, grant_id = _identifier(strategy), _identifier(grant_id)
+        revision, slot_ms, at_ms = _time(revision), _time(slot_ms), _time(at_ms)
+        if field not in ("bid_qty", "ask_qty") or type(units) is not int or not 1 <= units <= 10**12:
+            raise ScheduleError("Invalid fixture allocation")
+        key = (self._scope, strategy, revision, slot_ms)
+        with self._tx() as db:
+            gate = self._observe_clock(db, at_ms)
+            if gate != "READY":
+                return {"status": gate, "executable": False}
+            if db.execute("""SELECT revision FROM selection
+                WHERE (scope,strategy)=(?,?)""", key[:2]).fetchone() != (revision,):
+                return {"status": "REVISION_NOT_SELECTED", "executable": False}
+            grant = db.execute("""SELECT instance,expires_ms,revoked FROM grants
+                WHERE (scope,id,strategy,revision)=(?,?,?,?)""",
+                (self._scope, grant_id, strategy, revision)).fetchone()
+            if grant is None or grant[0] != self._instance or at_ms >= grant[1] or grant[2]:
+                return {"status": "GRANT_DENIED", "executable": False}
+            row = db.execute("""SELECT s.market,s.cutoff_ms,s.interval_ms,s.max_age_ms,
+                    e.observed_ms,e.sample,e.grant_id,j.inputs
+                FROM evidence e JOIN schedules s USING(scope,strategy,revision)
+                JOIN rule_journal j USING(scope,strategy,revision,slot_ms)
+                WHERE (scope,strategy,revision,slot_ms)=(?,?,?,?)""", key).fetchone()
+            if row is None or row[6] != grant_id:
+                return {"status": "FIXTURE_EVIDENCE_DENIED", "executable": False}
+            market, cutoff, interval, max_age, observed, sample, _, inputs = row
+            if not observed <= at_ms < min(cutoff, slot_ms + interval) or at_ms - observed > max_age:
+                return {"status": "FIXTURE_EVIDENCE_STALE", "executable": False}
+            try:
+                values = json.loads(inputs)
+                if _quote_inputs(values) != inputs or field not in values:
+                    raise ScheduleError("Missing or invalid fixture capacity")
+            except (ValueError, TypeError):
+                return {"status": "FIXTURE_CAPACITY_UNKNOWN", "executable": False}
+            # Older schemas may contain conflicting observations; do not
+            # allocate from an ambiguous historical capacity.
+            conflict = db.execute("""SELECT 1 FROM evidence e
+                JOIN schedules s USING(scope,strategy,revision)
+                JOIN rule_journal j USING(scope,strategy,revision,slot_ms)
+                WHERE e.scope=? AND e.observed_ms=? AND s.market=?
+                AND (e.sample<>? OR j.inputs<>?) LIMIT 1""",
+                (self._scope, observed, market, sample, inputs)).fetchone()
+            if conflict is not None:
+                return {"status": "SHARED_OBSERVATION_CONFLICT", "executable": False}
+            held, = db.execute("""SELECT COALESCE(SUM(h.units),0) FROM fixture_quantity_hold h
+                JOIN evidence e USING(scope,strategy,revision,slot_ms)
+                JOIN schedules s USING(scope,strategy,revision)
+                WHERE h.scope=? AND e.observed_ms=? AND s.market=? AND h.field=?""",
+                (self._scope, observed, market, field)).fetchone()
+            prior = db.execute("""SELECT units FROM fixture_quantity_hold
+                WHERE (scope,strategy,revision,slot_ms,field)=(?,?,?,?,?)""",
+                (*key, field)).fetchone()
+            capacity = values[field]
+            if not 0 <= held <= capacity:
+                raise ScheduleError("Broken fixture capacity invariant")
+            if prior is not None and prior != (units,):
+                return {"status": "FIXTURE_ALLOCATION_CONFLICT", "executable": False}
+            if prior is None:
+                if units > capacity - held:
+                    return {"status": "FIXTURE_CAPACITY_EXHAUSTED", "executable": False}
+                db.execute("INSERT INTO fixture_quantity_hold VALUES(?,?,?,?,?,?)",
+                           (*key, field, units))
+            return {"status": "RECORDED_FIXTURE_ALLOCATION", "strategy": strategy,
+                    "revision": revision, "slot_ms": slot_ms, "field": field,
+                    "units": units, "executable": False}
+
+    def fixture_allocations(self, *, strategy, revision, slot_ms):
+        """Historical per-strategy attribution; no current grant or activation."""
+        key = (self._scope, _identifier(strategy), _time(revision), _time(slot_ms))
+        with self._tx() as db:
+            rows = db.execute("""SELECT field,units FROM fixture_quantity_hold
+                WHERE (scope,strategy,revision,slot_ms)=(?,?,?,?) ORDER BY field""",
+                key).fetchall()
+            return {"status": "HISTORICAL_FIXTURE_ALLOCATIONS", "strategy": strategy,
+                    "revision": revision, "slot_ms": slot_ms,
+                    "items": [{"field": field, "units": units} for field, units in rows],
+                    "executable": False}
+
     def grant(self, grant_id, *, strategy, revision, expires_ms):
         grant_id, strategy = _identifier(grant_id), _identifier(strategy)
         revision, expires_ms = _time(revision), _time(expires_ms)
@@ -397,6 +502,19 @@ class OfflineScheduler:
                     return {"status": "SLOT_ALREADY_RECORDED"}
                 trace = prior[4]
             else:
+                if inputs is not None:
+                    # A fixture observation is a common fact across strategies.
+                    # A contradictory sample at the same market/time must not
+                    # establish a second, incompatible observation. This is
+                    # evidence isolation, NOT liquidity or position allocation.
+                    conflict = db.execute("""SELECT 1 FROM evidence e
+                        JOIN schedules s USING(scope,strategy,revision)
+                        JOIN rule_journal j USING(scope,strategy,revision,slot_ms)
+                        WHERE e.scope=? AND e.observed_ms=? AND s.market=?
+                        AND (e.sample<>? OR j.inputs<>?) LIMIT 1""",
+                        (self._scope, frame.observed_ms, market, frame.sample_id, inputs)).fetchone()
+                    if conflict is not None:
+                        return {"status": "SHARED_OBSERVATION_CONFLICT"}
                 tail = db.execute("""SELECT e.slot_ms,e.observed_ms,e.sample,e.grant_id,j.inputs,j.trace
                     FROM evidence e LEFT JOIN rule_journal j USING(scope,strategy,revision,slot_ms)
                     WHERE (e.scope,e.strategy,e.revision)=(?,?,?)

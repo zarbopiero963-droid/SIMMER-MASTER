@@ -298,6 +298,117 @@ class OfflineSchedulerTest(unittest.TestCase):
         with self.assertRaises(ScheduleError):
             reopened.report_page(strategy="rule", revision=1, through_ms=2000)
 
+    def test_shared_fixture_identity_conflict_and_v4_migration(self):
+        recipe = self.configure_rules({"op": "GTE", "field": "ask_micros", "value": 40})
+        self.assertEqual(self.rule_tick(1001, recipe, {"ask_micros": 40})["status"],
+                         "ADMITTED_SYNTHETIC")
+        self.store.configure(Schedule("second", 1, "market", content_sha256(recipe),
+                                      1000, 1300, 100, 25))
+        self.store.select("second", 1)
+        self.store.grant("second-grant", strategy="second", revision=1, expires_ms=1300)
+        def second(store, quote, sample="sample", grant="second-grant", at=1001):
+            return store.admit(strategy="second", revision=1, grant_id=grant,
+                               at_ms=at, frame=SyntheticFrame("market", at, sample),
+                               recipe=recipe, quotes={"ask_micros": quote})
+        self.assertEqual(second(self.store, 41)["status"], "SHARED_OBSERVATION_CONFLICT")
+        self.assertEqual(second(self.store, 40, "different")["status"],
+                         "SHARED_OBSERVATION_CONFLICT")
+        self.assertEqual(self.evidence_count(), 1)
+        with closing(sqlite3.connect(self.path)) as db:
+            db.execute("DROP INDEX evidence_scope_observed")
+            db.execute("PRAGMA user_version=4")
+            db.commit()
+        restarted = self.open()
+        self.assertEqual(second(restarted, 40)["status"], "DISABLED")
+        restarted.set_enabled(True)
+        restarted.select("second", 1)
+        restarted.grant("fresh-second", strategy="second", revision=1, expires_ms=1300)
+        self.assertEqual(second(restarted, 41, grant="fresh-second")["status"],
+                         "SHARED_OBSERVATION_CONFLICT")
+        self.assertEqual(second(restarted, 40, grant="fresh-second")["status"],
+                         "ADMITTED_SYNTHETIC")
+        self.assertEqual(self.evidence_count(), 2)
+        self.assertIsNotNone(restarted.receipt(strategy="rule", revision=1, slot_ms=1000))
+        self.assertIsNotNone(restarted.receipt(strategy="second", revision=1, slot_ms=1000))
+        other = self.open(account="other")
+        other.configure(Schedule("second", 1, "market", content_sha256(recipe),
+                                 1000, 1300, 100, 25))
+        other.set_enabled(True)
+        other.select("second", 1)
+        other.grant("other", strategy="second", revision=1, expires_ms=1300)
+        self.assertEqual(second(other, 51, grant="other")["status"], "ADMITTED_SYNTHETIC")
+        self.assertEqual(self.evidence_count(), 3)
+
+    def test_fixture_capacity_atomic_scope_attribution_and_restart(self):
+        recipe = self.configure_rules({"op": "GTE", "field": "ask_micros", "value": 40})
+        quotes = {"ask_micros": 40, "ask_qty": 10, "bid_qty": 7}
+        self.rule_tick(1001, recipe, quotes)
+        self.store.configure(Schedule("second", 1, "market", content_sha256(recipe),
+                                      1000, 1300, 100, 25))
+        self.store.select("second", 1)
+        self.store.grant("second-grant", strategy="second", revision=1, expires_ms=1300)
+        self.store.admit(strategy="second", revision=1, grant_id="second-grant",
+                         at_ms=1001, frame=SyntheticFrame("market", 1001, "sample"),
+                         recipe=recipe, quotes=quotes)
+        grants = {"rule": "rule-grant", "second": "second-grant"}
+        def record(strategy, units, field="ask_qty", at=1001, store=None):
+            return (store or self.store).record_fixture_allocation(
+                strategy=strategy, revision=1, grant_id=grants[strategy], slot_ms=1000,
+                at_ms=at, field=field, units=units)
+        barrier = threading.Barrier(2)
+        def run(strategy):
+            barrier.wait(timeout=3)
+            return strategy, record(strategy, 6)
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            results = dict(pool.map(run, grants))
+        statuses = {k: v["status"] for k, v in results.items()}
+        self.assertEqual(sorted(statuses.values()), ["FIXTURE_CAPACITY_EXHAUSTED",
+                                                    "RECORDED_FIXTURE_ALLOCATION"])
+        winner = next(k for k in grants if statuses[k] == "RECORDED_FIXTURE_ALLOCATION")
+        loser = next(k for k in grants if k != winner)
+        self.assertEqual(record(winner, 6), results[winner])
+        self.assertEqual(record(winner, 5)["status"], "FIXTURE_ALLOCATION_CONFLICT")
+        self.assertEqual(record(loser, 4)["status"], "RECORDED_FIXTURE_ALLOCATION")
+        self.assertEqual(record(loser, 7, field="bid_qty")["status"],
+                         "RECORDED_FIXTURE_ALLOCATION")
+        self.assertEqual(record(winner, 1, field="bid_qty")["status"], "FIXTURE_CAPACITY_EXHAUSTED")
+        self.store.revoke(grants[winner])
+        self.assertEqual(record(winner, 6)["status"], "GRANT_DENIED")
+        restarted = self.open()
+        self.assertEqual(record(loser, 4, store=restarted)["status"], "DISABLED")
+        self.assertEqual(restarted.fixture_allocations(strategy=winner, revision=1,
+                                                       slot_ms=1000)["items"],
+                         [{"field": "ask_qty", "units": 6}])
+        self.assertEqual(restarted.fixture_allocations(strategy=loser, revision=1,
+                                                       slot_ms=1000)["items"],
+                         [{"field": "ask_qty", "units": 4}, {"field": "bid_qty", "units": 7}])
+        self.assertFalse(restarted.fixture_allocations(strategy=winner, revision=1,
+                                                       slot_ms=1000)["executable"])
+        self.assertEqual(self.open(account="other").fixture_allocations(
+            strategy=winner, revision=1, slot_ms=1000)["items"], [])
+        restarted.set_enabled(True)
+        restarted.select(loser, 1)
+        restarted.grant("replacement", strategy=loser, revision=1, expires_ms=1300)
+        self.assertEqual(restarted.record_fixture_allocation(
+            strategy=loser, revision=1, grant_id="replacement", slot_ms=1000,
+            at_ms=1001, field="ask_qty", units=4)["status"], "FIXTURE_EVIDENCE_DENIED")
+
+    def test_fixture_allocation_denies_missing_quantity_and_expired_receipt(self):
+        recipe = self.configure_rules({"op": "GTE", "field": "ask_micros", "value": 40})
+        self.rule_tick(1001, recipe, {"ask_micros": 40})
+        def record(at, field, units):
+            return self.store.record_fixture_allocation(
+                strategy="rule", revision=1, grant_id="rule-grant", slot_ms=1000,
+                at_ms=at, field=field, units=units)
+        self.assertEqual(record(1001, "ask_qty", 1)["status"], "FIXTURE_CAPACITY_UNKNOWN")
+        self.assertEqual(record(1027, "ask_qty", 1)["status"], "FIXTURE_EVIDENCE_STALE")
+        with self.assertRaises(ScheduleError):
+            record(1027, "money", 1)
+        with self.assertRaises(ScheduleError):
+            record(1027, "bid_qty", True)
+        self.assertEqual(self.store.fixture_allocations(strategy="rule", revision=1,
+                                                        slot_ms=1000)["items"], [])
+
     def test_journal_rebuild_after_reopen_keeps_once_and_commits_trace(self):
         recipe = self.configure_rules({"op": "ONCE", "condition": {
             "op": "GTE", "field": "ask_micros", "value": 40,
