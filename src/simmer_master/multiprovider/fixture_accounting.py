@@ -7,6 +7,7 @@ All amounts are integer minor units. No transport, credentials or provider I/O.
 from collections import defaultdict, deque
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
+import hashlib
 import json
 from pathlib import Path
 import sqlite3
@@ -64,6 +65,8 @@ class FixtureAccounting:
         self.path = Path(path).resolve()
         with self._transaction(write=True) as db:
             db.execute('CREATE TABLE IF NOT EXISTS fixture_budget_v1 (scope TEXT NOT NULL, strategy TEXT NOT NULL, opening INTEGER NOT NULL, PRIMARY KEY(scope,strategy))')
+            db.execute('CREATE TABLE IF NOT EXISTS fixture_integrity_v1 (scope TEXT PRIMARY KEY NOT NULL, digest TEXT NOT NULL)')
+            db.execute('CREATE TABLE IF NOT EXISTS fixture_mark_v1 (scope TEXT NOT NULL, observed INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(scope,observed))')
             db.execute('CREATE TABLE IF NOT EXISTS fixture_receipt_v1 (scope TEXT NOT NULL, ordinal INTEGER NOT NULL, receipt TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(scope,ordinal), UNIQUE(scope,receipt))')
 
     @contextmanager
@@ -95,13 +98,19 @@ class FixtureAccounting:
                     raise ValueError('Opening history is immutable')
                 return
             db.executemany('INSERT INTO fixture_budget_v1 VALUES (?,?,?)', ((scope, s, v) for s,v in sorted(budgets.items())))
+            self._write_binding(db, scope, budgets, [])
 
     @staticmethod
     def _history(db, scope):
-        budgets = dict(db.execute('SELECT strategy,opening FROM fixture_budget_v1 WHERE scope=? ORDER BY strategy', (scope,)))
-        if not budgets:
-            raise ValueError('Unknown fixture history')
-        rows = list(db.execute('SELECT ordinal,receipt,payload FROM fixture_receipt_v1 WHERE scope=? ORDER BY ordinal', (scope,)))
+        budgets = dict(db.execute('SELECT strategy,opening FROM fixture_budget_v1 WHERE scope=? ORDER BY strategy LIMIT 257', (scope,)))
+        if not budgets or len(budgets)>256:
+            raise ValueError('Unknown or invalid fixture history')
+        for strategy, amount in budgets.items():
+            _identifier(strategy); _integer(amount,0,MAX_UNITS)
+        _integer(sum(budgets.values()),0,MAX_UNITS)
+        rows = list(db.execute('SELECT ordinal,receipt,payload FROM fixture_receipt_v1 WHERE scope=? ORDER BY ordinal LIMIT 20001', (scope,)))
+        if len(rows)>20000:
+            raise ValueError('Invalid synthetic history size')
         fills = []
         for expected, (ordinal, receipt, raw) in enumerate(rows, 1):
             f = HistoricalFill(**json.loads(raw))
@@ -111,10 +120,101 @@ class FixtureAccounting:
         return budgets, fills
 
     @staticmethod
-    def _summarize(budgets, fills):
+    def _mark_payload(marks):
+        if type(marks) is not tuple or len(marks) > 20000:
+            raise ValueError('Explicit bounded mark tuple required')
+        result = {}
+        for entry in marks:
+            if type(entry) is not tuple or len(entry) != 3:
+                raise ValueError('Invalid synthetic mark')
+            m,o,v = entry
+            _identifier(m); _identifier(o); _integer(v,0,MAX_UNITS)
+            if (m,o) in result:
+                raise ValueError('Duplicate synthetic mark')
+            result[(m,o)] = v
+        return _json(sorted((m,o,v) for (m,o),v in result.items()))
+
+    @classmethod
+    def _marks_history(cls, db, scope):
+        exists = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fixture_mark_v1'").fetchone()
+        if not exists:
+            return []
+        rows = list(db.execute('SELECT observed,payload FROM fixture_mark_v1 WHERE scope=? ORDER BY observed LIMIT 20001',(scope,)))
+        if len(rows)>20000:
+            raise ValueError('Invalid mark history size')
+        for observed,raw in rows:
+            _integer(observed, 0, MAX_UNITS)
+            entries = tuple(tuple(p) for p in json.loads(raw))
+            if cls._mark_payload(entries) != raw:
+                raise ValueError('Incoherent synthetic mark snapshot')
+        return rows
+
+    @classmethod
+    def _latest_marks(cls, db, scope):
+        rows = cls._marks_history(db,scope)
+        if not rows:
+            return None, {}
+        observed,raw = rows[-1]
+        return observed, {(m,o):v for m,o,v in json.loads(raw)}
+
+    @classmethod
+    def _binding(cls, db, scope, budgets, fills):
+        data = _json({'scope':scope,'budgets':budgets,'fills':[asdict(f) for f in fills],
+                      'marks':cls._marks_history(db,scope)})
+        return hashlib.sha256(data.encode()).hexdigest()
+
+    @classmethod
+    def _check_binding(cls, db, scope, budgets, fills):
+        exists=db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='fixture_integrity_v1'").fetchone()
+        row=db.execute('SELECT digest FROM fixture_integrity_v1 WHERE scope=?',(scope,)).fetchone() if exists else None
+        if not row:
+            # Never certify old aggregate or draft data from its own contents.
+            return 'LEGACY_UNBOUND'
+        if row[0] != cls._binding(db,scope,budgets,fills):
+            raise ValueError('Fixture journal integrity mismatch')
+        return 'BOUND'
+
+    @classmethod
+    def _write_binding(cls, db, scope, budgets, fills):
+        value=cls._binding(db,scope,budgets,fills)
+        db.execute('INSERT INTO fixture_integrity_v1 VALUES (?,?) ON CONFLICT(scope) DO UPDATE SET digest=excluded.digest',(scope,value))
+
+    @classmethod
+    def _require_bound(cls, db, scope, budgets, fills):
+        if cls._check_binding(db,scope,budgets,fills) != 'BOUND':
+            raise ValueError('Legacy history requires independent explicit re-import into a new account history')
+
+    @classmethod
+    def _read_state(cls,db,scope):
+        budgets,fills=cls._history(db,scope)
+        status=cls._check_binding(db,scope,budgets,fills)
+        return cls._summarize(budgets,fills,*cls._latest_marks(db,scope)) | {'scope':scope,'integrity':status}
+
+    def record_marks(self, account, *, observed, marks):
+        """Append an explicit already-observed synthetic valuation, never fetch a price."""
+        scope = _scope(account)
+        _integer(observed,0,MAX_UNITS)
+        raw = self._mark_payload(marks)
+        with self._transaction(write=True) as db:
+            budgets,fills = self._history(db,scope)
+            self._require_bound(db,scope,budgets,fills)
+            latest,_ = self._latest_marks(db,scope)
+            prior = db.execute('SELECT payload FROM fixture_mark_v1 WHERE scope=? AND observed=?',(scope,observed)).fetchone()
+            if prior:
+                if prior[0] != raw:
+                    raise ValueError('Conflicting synthetic mark replay')
+                return
+            if (latest is not None and observed <= latest) or (fills and observed <= fills[-1].observed):
+                raise ValueError('Out-of-order synthetic valuation')
+            db.execute('INSERT INTO fixture_mark_v1 VALUES (?,?,?)',(scope,observed,raw))
+            self._write_binding(db,scope,budgets,fills)
+
+    @staticmethod
+    def _summarize(budgets, fills, mark_stamp=None, marks=None):
         cash = dict(budgets)
         fee = dict.fromkeys(budgets, 0)
         realized = dict.fromkeys(budgets, 0)
+        realized_fee = dict.fromkeys(budgets, 0)
         lots = defaultdict(deque)
         groups, books, observations = {}, {}, {}
         seen = set()
@@ -143,24 +243,28 @@ class FixtureAccounting:
             value = f.quantity * f.price
             if f.side == 'BUY':
                 cash[f.strategy] -= value + f.fee
-                lots[key].append((f.quantity, f.price))
+                lots[key].append((f.quantity, f.price, f.fee))
             else:
-                if sum(q for q,_ in lots[key]) < f.quantity:
+                if sum(q for q,_,_ in lots[key]) < f.quantity:
                     raise ValueError('Recorded sale exceeds this strategy position')
                 remaining = f.quantity
                 basis = 0
                 while remaining:
-                    q, p = lots[key].popleft()
+                    q, p, open_fee = lots[key].popleft()
                     used = min(q, remaining)
                     basis += used * p
+                    allocated = open_fee * used // q
+                    realized_fee[f.strategy] += allocated
                     remaining -= used
                     if used < q:
-                        lots[key].appendleft((q-used,p))
+                        lots[key].appendleft((q-used,p,open_fee-allocated))
                 cash[f.strategy] += value - f.fee
                 realized[f.strategy] += value - basis
+                realized_fee[f.strategy] += f.fee
             fee[f.strategy] += f.fee
             _integer(cash[f.strategy], 0, MAX_UNITS)
             _integer(fee[f.strategy], 0, MAX_UNITS)
+        fresh_marks = (marks or {}) if mark_stamp is not None and mark_stamp > last else {}
         strategies = {}
         aggregate = defaultdict(int)
         for s in budgets:
@@ -168,24 +272,50 @@ class FixtureAccounting:
             for (owner,m,o), inventory in sorted(lots.items()):
                 if owner != s or not inventory:
                     continue
-                units = sum(q for q,_ in inventory)
-                basis = sum(q*p for q,p in inventory)
-                positions.append({'market':m, 'outcome':o, 'units':units, 'cost_basis':basis})
+                units = sum(q for q,_,_ in inventory)
+                basis = sum(q*p for q,p,_ in inventory)
+                deferred = sum(f for _,_,f in inventory)
+                mark = fresh_marks.get((m,o))
+                positions.append({'market':m, 'outcome':o, 'units':units, 'cost_basis':basis,
+                                  'unrealized_fee_basis':deferred, 'synthetic_mark':mark,
+                                  'marked_value':None if mark is None else mark*units})
                 aggregate[(m,o)] += units
             exposure = sum(p['cost_basis'] for p in positions)
             if cash[s] + exposure != budgets[s] + realized[s] - fee[s]:
                 raise ValueError('Fixture balance conservation failed')
+            deferred = sum(p['unrealized_fee_basis'] for p in positions)
+            if realized_fee[s] + deferred != fee[s]:
+                raise ValueError('Fixture fee conservation failed')
+            marked = sum(p['marked_value'] for p in positions) if all(p['marked_value'] is not None for p in positions) else None
+            gross_unrealized = None if marked is None else marked-exposure
+            net = None if marked is None else cash[s]+marked-budgets[s]
+            if net is not None and net != realized[s]-realized_fee[s]+gross_unrealized-deferred:
+                raise ValueError('Fixture marked P&L conservation failed')
             strategies[s] = {'opening':budgets[s], 'cash':cash[s], 'cost_exposure':exposure,
                              'fees':fee[s], 'realized_gross':realized[s],
                              'realized_gross_less_all_fees':realized[s]-fee[s],
-                             'mark_to_market_pnl':None, 'positions':positions}
+                             'realized_fee':realized_fee[s], 'realized_net':realized[s]-realized_fee[s],
+                             'unrealized_fee_basis':deferred, 'marked_value':marked, 'marks_complete':marked is not None,
+                             'unrealized_gross':gross_unrealized,
+                             'unrealized_net':None if gross_unrealized is None else gross_unrealized-deferred,
+                             'pnl_gross':None if net is None else net+fee[s],
+                             'mark_to_market_pnl':net, 'positions':positions}
+        def total(field):
+            values = [s[field] for s in strategies.values()]
+            return sum(values) if all(v is not None for v in values) else None
         return {'environment':'FIXTURE', 'source':'EXPLICIT_SYNTHETIC_HISTORY', 'executable':False,
-                'receipt_count':len(fills), 'strategies':strategies,
+                'receipt_count':len(fills), 'mark_observed':mark_stamp,
+                'mark_status':'SNAPSHOT_AFTER_LAST_RECEIPT' if mark_stamp is not None and mark_stamp > last else 'UNKNOWN_OR_STALE',
+                'strategies':strategies,
                 'aggregate':{'opening':sum(budgets.values()), 'cash':sum(cash.values()),
                              'cost_exposure':sum(s['cost_exposure'] for s in strategies.values()),
                              'fees':sum(fee.values()), 'realized_gross':sum(realized.values()),
                              'realized_gross_less_all_fees':sum(realized.values())-sum(fee.values()),
-                             'mark_to_market_pnl':None,
+                             'realized_fee':total('realized_fee'), 'realized_net':total('realized_net'),
+                             'unrealized_fee_basis':total('unrealized_fee_basis'), 'marked_value':total('marked_value'),
+                             'marks_complete':all(s['marks_complete'] for s in strategies.values()),
+                             'unrealized_gross':total('unrealized_gross'), 'unrealized_net':total('unrealized_net'),
+                             'pnl_gross':total('pnl_gross'), 'mark_to_market_pnl':total('mark_to_market_pnl'),
                              'positions':[{'market':m,'outcome':o,'units':q} for (m,o),q in sorted(aggregate.items())]}}
 
     def record_history(self, account, receipts):
@@ -195,6 +325,7 @@ class FixtureAccounting:
             raise ValueError('Explicit bounded historical receipts required')
         with self._transaction(write=True) as db:
             budgets, fills = self._history(db, scope)
+            self._require_bound(db,scope,budgets,fills)
             known = {f.receipt: f for f in fills}
             new = []
             for f in receipts:
@@ -206,14 +337,15 @@ class FixtureAccounting:
                 new.append(f)
             if len(fills)+len(new) > 20000:
                 raise ValueError('Synthetic history exceeds supported review size')
-            report = self._summarize(budgets, fills+new)
+            report = self._summarize(budgets, fills+new, *self._latest_marks(db,scope))
             db.executemany('INSERT INTO fixture_receipt_v1 VALUES (?,?,?,?)', ((scope, i, f.receipt, _json(asdict(f))) for i,f in enumerate(new,len(fills)+1)))
-            return report
+            self._write_binding(db,scope,budgets,fills+new)
+            return report | {'scope':scope,'integrity':'BOUND'}
 
     def report(self, account):
         scope = _scope(account)
         with self._transaction() as db:
-            return self._summarize(*self._history(db, scope)) | {'scope':scope}
+            return self._read_state(db,scope)
 
     @classmethod
     def read_report(cls, path, account):
@@ -223,7 +355,7 @@ class FixtureAccounting:
         try:
             db.execute("PRAGMA query_only=ON")
             db.execute("BEGIN")
-            return cls._summarize(*cls._history(db, scope)) | {"scope":scope}
+            return cls._read_state(db,scope)
         finally:
             db.close()
 
@@ -235,7 +367,7 @@ class FixtureAccounting:
         differences to any strategy. No observation is fetched from a provider.
         """
         report = cls.read_report(path, account)
-        if complete is not True:
+        if complete is not True or report['integrity'] != 'BOUND':
             return {"status":"NOT_VERIFIABLE", "attribution_inferred":False}
         _integer(cash, 0, MAX_UNITS)
         if type(positions) is not tuple:
