@@ -7,6 +7,7 @@ execution. Callbacks are trusted fixture boundaries, not MCP request arguments.
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from decimal import Decimal
+from hashlib import sha256
 import json
 from time import monotonic
 from types import MappingProxyType
@@ -16,6 +17,7 @@ import httpx
 
 from .core import Environment, Profile
 from .public_read_limits import RateLimitedGET, is_direct, retry_delay
+from .sx_production_projection import project_public
 from . import kalshi_public as kalshi
 from . import polymarket_public as poly
 from . import sx_v3_read as sx
@@ -29,6 +31,8 @@ SIMMER_HEALTH = "https://api.simmer.markets/api/sdk/health"
 SX_PUBLIC = MappingProxyType({name: spec for name, spec in SX_ROUTES.items() if spec[1] == "PUBLIC"})
 MAX_URL = 16384
 DEADLINE = 10.0
+MAX_TRAVERSAL_TOKENS = 4096
+MAX_TRAVERSAL_IDS = 65536
 
 
 class ReadError(ValueError):
@@ -43,6 +47,8 @@ class Cursor:
     operation: str
     filters: tuple
     token: str
+    seen_tokens: frozenset = frozenset()
+    seen_ids: frozenset = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +59,7 @@ class Snapshot:
     source: str
     data: dict | list
     cursor: Cursor | None = None
+    filter_evidence: tuple = ()
 
 
 def _now():
@@ -257,7 +264,11 @@ class SXMainnetPublicRead:
                 if (cursor_field is None or type(cursor) is not Cursor
                         or (cursor.profile, cursor.operation, cursor.filters) != (self.profile, operation, filters)):
                     raise ReadError("CURSOR_SCOPE_DENIED")
-                token = sx._scalar(cursor.token, "string", {})
+                for history,limit in ((cursor.seen_tokens,MAX_TRAVERSAL_TOKENS),(cursor.seen_ids,MAX_TRAVERSAL_IDS)):
+                    if (type(history) is not frozenset or len(history)>limit
+                            or any(type(d) is not bytes or len(d)!=32 for d in history)):
+                        raise ReadError("CURSOR_SCOPE_DENIED")
+                token = sx._scalar(cursor.token, "string", {"maxLength":4096})
                 query = (*query, (cursor_field, token))
         except sx.ReadError as e:
             raise ReadError(e.code, e.http_status) from None
@@ -271,6 +282,10 @@ class SXMainnetPublicRead:
         data = metadata if operation == "getMetadataObv3" else self._read_wire(operation, query)
         next_cursor = None
         _sx_validate_context(operation,data,params)
+        seen_tokens=cursor.seen_tokens if has_cursor else frozenset()
+        seen_ids=cursor.seen_ids if has_cursor else frozenset()
+        ids=frozenset()
+        filter_evidence=[]
         if operation in {"getActiveMarkets", "findMarkets", "getPopularMarkets"}:
             rows = data["markets"] if operation == "getActiveMarkets" else data
             hashes = [row["marketHash"].lower() for row in rows]
@@ -279,15 +294,41 @@ class SXMainnetPublicRead:
             if operation == "getActiveMarkets":
                 if len(rows) > params["pageSize"]:
                     raise ReadError("INVALID_PAGE")
+                ids=frozenset(hashes)
                 for row in rows:
+                    if (("type" in params and (type(row.get("type")) is not int or row["type"] not in params["type"]))
+                        or ("gameTime" in params and (type(row.get("gameTime")) is not int or row["gameTime"]<params["gameTime"]))
+                        or (params.get("onlyMainLine") is True
+                            and ("mainLine" in row or row.get("line") is not None)
+                            and row.get("mainLine") is not True)
+                        or ("status" in row and row["status"]!="ACTIVE")
+                        or (params.get("liveOnly") is True and row.get("liveEnabled") is False)):
+                        raise ReadError("MARKET_FILTER_CONTRADICTION")
                     if (("eventId" in params and _sx_event_id(row,("sportXEventId","sportXeventId")) != params["eventId"])
                         or ("leagueId" in params and (type(row.get("leagueId")) is not int
                             or row["leagueId"] != params["leagueId"]))
                         or ("sportIds" in params and (type(row.get("sportId")) is not int
                             or row["sportId"] not in params["sportIds"]))):
                         raise ReadError("MARKET_OUTSIDE_PARENT")
+                for key in ("eventId","leagueId","sportIds","type","gameTime","pageSize"):
+                    if key in params:filter_evidence.append((key,"RESPONSE_CHECKED"))
+                if "onlyMainLine" in params:
+                    filter_evidence.append(("onlyMainLine","LINE_ROWS_CHECKED; NON_LINE_TYPES_UNVERIFIED"
+                                            if params["onlyMainLine"] else "NO_RESTRICTIVE_FILTER"))
+                if "liveOnly" in params:
+                    filter_evidence.append(("liveOnly","PROVIDER_FILTER_ONLY; CURRENT_INPLAY_UNVERIFIED"))
+                if "betGroup" in params:
+                    filter_evidence.append(("betGroup","PROVIDER_FILTER_ONLY"))
             elif operation == "findMarkets" and not set(hashes) <= {h.lower() for h in params["marketHashes"]}:
                 raise ReadError("MARKET_OUTSIDE_PARENT")
+        if operation=="getPublicTradesV3":
+            ids=frozenset(row["tradeId"] for row in data["trades"])
+        ids=frozenset(sha256(ident.encode()).digest() for ident in ids)
+        if seen_ids & ids:
+            raise ReadError("TRAVERSAL_DUPLICATE_ID")
+        if len(seen_ids)+len(ids)>MAX_TRAVERSAL_IDS:
+            raise ReadError("TRAVERSAL_LIMIT_INCOMPLETE")
+        seen_ids=seen_ids|ids
         if type(data) is dict and data.get("nextKey") is not None:
             token = data["nextKey"]
             try:
@@ -296,10 +337,19 @@ class SXMainnetPublicRead:
                 raise ReadError("INVALID_RESPONSE") from None
             if cursor_field is None or (has_cursor and token == cursor.token):
                 raise ReadError("INVALID_RESPONSE")
-            next_cursor = Cursor(self.profile, operation, filters, token)
+            digest=sha256(token.encode()).digest()
+            if digest in seen_tokens:
+                raise ReadError("TRAVERSAL_CURSOR_CYCLE")
+            if len(seen_tokens)>=MAX_TRAVERSAL_TOKENS:
+                raise ReadError("TRAVERSAL_LIMIT_INCOMPLETE")
+            next_cursor = Cursor(self.profile, operation, filters, token, seen_tokens|{digest},seen_ids)
+        try:
+            data=project_public(operation,data)
+        except (ValueError,TypeError,KeyError,RecursionError):
+            raise ReadError("INVALID_RESPONSE") from None
         return Snapshot(self.profile, operation, _instant(self.clock),
                         "SX_MAINNET_PUBLIC_HTTPS" if is_direct(self.transport, _sx_get) else "SX_MAINNET_PUBLIC_INJECTED",
-                        data, next_cursor)
+                        data, next_cursor, tuple(filter_evidence))
 
 
 class KalshiProductionPublicRead(kalshi.KalshiPublicRead):

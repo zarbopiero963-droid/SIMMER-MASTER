@@ -361,3 +361,94 @@ class CompleteMCPReadTests(IsolatedAsyncioTestCase):
                     checked.add(name)
                 self.assertEqual(checked,listed)
             self.assertFalse(t.responses)
+
+class R3ContextAndProjectionTests(TestCase):
+    def test_sx_mainline_type_time_and_inplay_contradictions(self):
+        row={"marketHash":"0x"+"ab"*32,"type":1,"line":2.5,"mainLine":True,"liveEnabled":True,"gameTime":100}
+        cases=[({"type":[1]},dict(row,type=7)),({"gameTime":100},dict(row,gameTime=99)),
+               ({"onlyMainLine":True},dict(row,mainLine=False)),({"onlyMainLine":True},{k:v for k,v in row.items() if k!="mainLine"}),
+               ({"liveOnly":True},dict(row,liveEnabled=False))]
+        for params,bad in cases:
+            with self.subTest(params=params),self.assertRaisesRegex(p2.ReadError,"MARKET_FILTER_CONTRADICTION"):
+                p2.SXMainnetPublicRead(Scripted(meta(),(200,sx_envelope({"markets":[bad]}))),lambda:NOW).read("getActiveMarkets",**params)
+        a=p2.SXMainnetPublicRead(Scripted(meta(),(200,sx_envelope({"markets":[row]}))),lambda:NOW)
+        snap=a.read("getActiveMarkets",type=[1],gameTime=100,onlyMainLine=True,liveOnly=True)
+        self.assertIn("UNVERIFIED",dict(snap.filter_evidence)["liveOnly"])
+        self.assertEqual(dict(snap.filter_evidence)["type"],"RESPONSE_CHECKED")
+        # No-line types need not report a mainLine flag.
+        row.pop("line"); row.pop("mainLine")
+        a=p2.SXMainnetPublicRead(Scripted(meta(),(200,sx_envelope({"markets":[row]}))),lambda:NOW)
+        self.assertIn("UNVERIFIED",dict(a.read("getActiveMarkets",onlyMainLine=True).filter_evidence)["onlyMainLine"])
+
+    def test_sx_cursor_cycle_and_distinct_token_duplicate(self):
+        def row(n):return {"marketHash":"0x"+("%02x"%n)*32}
+        def page_row(n,key):return (200,sx_envelope({"markets":[row(n)],"nextKey":key}))
+        t=Scripted(meta(),page_row(1,"A"),meta(),page_row(2,"B"),meta(),page_row(3,"A"))
+        api=p2.SXMainnetPublicRead(t,lambda:NOW)
+        c1=api.read("getActiveMarkets").cursor
+        c2=api.read("getActiveMarkets",cursor=c1).cursor
+        with self.assertRaisesRegex(p2.ReadError,"TRAVERSAL_CURSOR_CYCLE"):
+            api.read("getActiveMarkets",cursor=c2)
+        t=Scripted(meta(),page_row(1,"A"),meta(),page_row(1,"B"))
+        api=p2.SXMainnetPublicRead(t,lambda:NOW)
+        c1=api.read("getActiveMarkets").cursor
+        with self.assertRaisesRegex(p2.ReadError,"TRAVERSAL_DUPLICATE_ID"):
+            api.read("getActiveMarkets",cursor=c1)
+        with patch.object(p2,"MAX_TRAVERSAL_TOKENS",1):
+            t=Scripted(meta(),page_row(1,"A"),meta(),page_row(2,"B"))
+            api=p2.SXMainnetPublicRead(t,lambda:NOW)
+            c1=api.read("getActiveMarkets").cursor
+            with self.assertRaisesRegex(p2.ReadError,"TRAVERSAL_LIMIT_INCOMPLETE"):
+                api.read("getActiveMarkets",cursor=c1)
+
+    def test_public_projection_omits_undocumented_unknown_nested_objects(self):
+        from simmer_master.multiprovider.sx_production_projection import project_public
+        raw={"markets":[{"marketHash":"0x"+"ab"*32,"line":None,"teamOneMeta":{"email":"fake@example.invalid"},
+                         "marketMeta":{"apiKeyV2":"SYNTHETIC_SECRET"},"legs":[{"marketHash":"0x"+"cd"*32,"account":{"balance":"PRIVATE FIXTURE"}}]}],
+             "account":{"balance":"PRIVATE FIXTURE"}}
+        projected=project_public("getActiveMarkets",raw)
+        self.assertEqual(projected,{"markets":[{"marketHash":"0x"+"ab"*32,"line":None,"legs":[{"marketHash":"0x"+"cd"*32}]}]})
+        tape=project_public("getPublicTradesV3",{"trades":[{"tradeId":"1","userAddress":"public-wallet","username":"public-name",
+                                                         "account":{"apiKeyV2":"SYNTHETIC_SECRET"}}]})
+        self.assertEqual(tape["trades"],[{"tradeId":"1","userAddress":"public-wallet","username":"public-name"}])
+        meta_row=project_public("getMetadataObv3",{"chainId":4162,"domain":{"chainId":4162,"private":"secret"},"activeAsset":{"symbol":"USDC","baseToken":"public-contract"}})
+        self.assertEqual(meta_row,{"chainId":4162,"domain":{"chainId":4162},"activeAsset":{"symbol":"USDC","baseToken":"public-contract"}})
+
+class R3MCPTests(IsolatedAsyncioTestCase):
+    async def test_sdk_sx_no_unknown_account_or_malformed_search(self):
+        row={"sportId":1,"label":"sport","account":{"balance":"PRIVATE FIXTURE","email":"fake@example.invalid","apiKeyV2":"SYNTHETIC_SECRET"}}
+        t=Scripted(meta(),(200,sx_envelope([row])),meta(),(200,sx_envelope([1])),
+                   meta(),(200,sx_envelope([{"gameTime":"t","teamOneName":"a","teamTwoName":"b","providerEventId":"p",
+                                             "type":[1],"eventId":"e","chainVersion":"SXR","league":{"label":"l","leagueId":1,"sportId":1,"account":{"email":"no"}}}])) )
+        async with create_connected_server_and_client_session(build_server(p2.SXMainnetPublicRead(t,lambda:NOW))) as client:
+            sports=await client.call_tool("sm_prod_public_sx_bet_get_sports",{})
+            self.assertFalse(sports.is_error)
+            self.assertEqual(sports.structured_content["data"],[{"sportId":1,"label":"sport"}])
+            bad=await client.call_tool("sm_prod_public_sx_bet_search_events",{"query":"term"})
+            self.assertTrue(bad.is_error)
+            good=await client.call_tool("sm_prod_public_sx_bet_search_events",{"query":"term"})
+            self.assertFalse(good.is_error)
+            self.assertNotIn("account",good.structured_content["data"][0]["league"])
+    async def test_generic_mcp_cycle_kalshi_and_duplicate_poly_not_complete(self):
+        from test_kalshi_public_r104 import MARKET
+        t=Scripted(*[(200,{"markets":[dict(MARKET,ticker="TEST-"+str(i))],"cursor":key})
+                     for i,key in enumerate(("A","B","A"))])
+        async with create_connected_server_and_client_session(build_server(p2.KalshiProductionPublicRead(kalshi.PRODUCTION_PUBLIC,t,lambda:NOW))) as client:
+            name="sm_prod_public_kalshi_get_markets"
+            first=await client.call_tool(name,{})
+            self.assertFalse(first.is_error)
+            second=await client.call_tool(name,{"cursor":first.structured_content["next_cursor"]})
+            self.assertFalse(second.is_error)
+            third=await client.call_tool(name,{"cursor":second.structured_content["next_cursor"]})
+            self.assertTrue(third.is_error)
+            self.assertIn("TRAVERSAL_CURSOR_CYCLE",third.content[0].text)
+        t=Scripted((200,{"markets":[market_row()],"next_cursor":"A"}),
+                   (200,{"markets":[market_row()],"next_cursor":"B"}))
+        async with create_connected_server_and_client_session(build_server(poly.PolymarketProductionPublicRead(t,lambda:NOW))) as client:
+            name="sm_prod_public_polymarket_markets"
+            first=await client.call_tool(name,{"version":"v2"})
+            self.assertFalse(first.is_error)
+            self.assertIn("NOT_COMPLETE",first.structured_content["coverage"])
+            second=await client.call_tool(name,{"version":"v2","cursor":first.structured_content["next_cursor"]})
+            self.assertTrue(second.is_error)
+            self.assertIn("TRAVERSAL_DUPLICATE_ID",second.content[0].text)

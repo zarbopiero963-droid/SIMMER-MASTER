@@ -39,7 +39,13 @@ con riavvio o istanze parallele. Il clock di ricezione non prova freschezza del
 dato provider. I cursori MCP sono opachi, isolati per processo, profilo, operazione
 e filtri; TTL 15 minuti e cache LRU di 128 handle (non 128 pagine totali).
 Un input cursor è conservato per retry in caso di risposta persa; scadenza,
-evizione o riavvio richiedono riavviare la scansione. Nessun token provider
+evizione o riavvio richiedono riavviare la scansione. Cicli di continuazione
+e duplicati di ID documentati tra pagine sono rifiutati esplicitamente;
+al limite di 4096 token o 65536 ID per scansione, oppure al budget locale
+conservativo di 16 MiB per lo stato dei cursori MCP, viene restituito
+TRAVERSAL_LIMIT_INCOMPLETE: restringere il filtro, nessun falso completamento.
+Il tape Poly non ha una chiave di trade univoca provata dal contratto e non
+promuove record a identità uniche. Nessun token provider
 ritornato come handle MCP. Non è prova di snapshot completo dell'intero provider.
 
 P2 resta RESIDUA: prove dirette autentiche, valutazione delle risposte reali e dei
@@ -49,12 +55,27 @@ integrazione con D1, P1 e MCP remoto non dichiarata. Nessun aumento del conteggi
 delle unità completate. API REST/SDK precedenti conservate. La costruzione
 di un profilo non significa che sia abilitato all'esecuzione.
 
-Test mirati R2: 19 casi P2, 27/27 descrittori effettivamente chiamati via
+Test mirati R3: 24 casi P2, 27/27 descrittori effettivamente chiamati via
 SDK MCP in memoria, regressioni dei tre reader preesistenti, 130 pagine
 consecutive fixture, cursori, cross-profile, guard negative, source e
 separazione. SX: pageSize esplicito 25 di default; parent/event/league/sport,
 duplicati normalizzati e page bounds con rifiuto fail-closed; stato fixture,
 score, trades pubblici e filtri verificati. Le due grafie osservate/documentate
 di sportXeventId sono accettate soltanto se non in conflitto. Un cursore
-vuoto non è una prova di fine scansione.
+vuoto non è una prova di fine scansione. Le letture SX proiettano
+esclusivamente campi pubblici tipizzati dal pin, inclusi campi nested
+documentati; oggetti team/marketMeta non tipizzati e campi sconosciuti
+omessi (non certificati); searchEvents verifica le chiavi obbligatorie
+e la struttura league. Nessun campo account/credenziale estraneo inoltrato.
+PublicTradeV3 conserva userAddress/username pubblicati ufficialmente,
+non credenziali. Il filtro marketHash del tape con hash gruppo outright
+rimane non verificato: non si presume l'equivalenza con i singoli membri.
+Per active markets type e gameTime sono verificati, mainLine falso è
+contraddittorio quando presente sotto onlyMainLine; non inferire i flag
+assenti dei mercati senza linee. liveEnabled falso contraddice liveOnly;
+true non dimostra lo stato in-play corrente. betGroup non è dedotto da
+group1/group2. L'output filter_evidence esplicita queste distinzioni.
+Fonti: https://docs.sx.bet/api-reference/get-markets-active e
+https://docs.sx.bet/developers/markets-and-events. Nessun grado di
+completezza globale dichiarato per una pagina non atomica.
 La revisione indipendente e CI devono verificare lo SHA esatto prima del merge.

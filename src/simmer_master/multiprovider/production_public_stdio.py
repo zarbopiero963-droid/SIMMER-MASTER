@@ -5,6 +5,7 @@ No keys, HTTP listener, write tools, account binding or execution eligibility.
 import argparse
 import asyncio
 from copy import deepcopy
+from hashlib import sha256
 import json
 import re
 from time import monotonic
@@ -24,6 +25,7 @@ from .sx_mcp import _query_schema, _wire
 MAX_CURSORS = 128
 CURSOR_TTL = 900
 MAX_OUTPUT = 2 * 1024 * 1024
+MAX_TRACKED_STATE_BYTES = 16 * 1024 * 1024
 _SELECT = {p.provider: p for p in (p2.SX_MAINNET, p2.SIMMER_PRODUCTION,
                                    poly.PRODUCTION_PUBLIC, kalshi.PRODUCTION_PUBLIC)}
 _CURSOR = {"type":"string","pattern":"^[a-f0-9]{32}$"}
@@ -97,6 +99,27 @@ def _project(value):
     return value
 
 
+def _page_ids(profile,op,data):
+    if profile==kalshi.PRODUCTION_PUBLIC:
+        fields={"GetEvents":("events","event_ticker"),"GetMarkets":("markets","ticker"),
+                "GetTrades":("trades","trade_id")}
+    elif profile==poly.PRODUCTION_PUBLIC:
+        fields={"events":("events","id"),"markets":("markets","id")}
+    else:
+        # SX direct reader already tracks its documented traversal IDs.
+        return frozenset()
+    if op not in fields:return frozenset()
+    rows,key=fields[op]
+    return frozenset(sha256(row[key].encode()).digest() for row in data[rows])
+
+
+def _cursor_cost(entry):
+    cursor,_,tokens,ids=entry
+    # Conservative per-entry bound including duplicated persistent sets.
+    return 4096+128*(len(tokens)+len(ids)+len(getattr(cursor,"seen_tokens",()))
+                      +len(getattr(cursor,"seen_ids",())))
+
+
 def build_server(reader):
     readers={p2.SXMainnetPublicRead:p2.SX_MAINNET, p2.SimmerProductionPublicRead:p2.SIMMER_PRODUCTION,
              p2.KalshiProductionPublicRead:kalshi.PRODUCTION_PUBLIC,
@@ -146,15 +169,16 @@ def build_server(reader):
             now=monotonic()
             if now<retry_until:
                 return _err("PROVIDER_RATE_LIMIT")
-            for key,(_,expiry) in tuple(cursors.items()):
-                if expiry<=now:
+            for key,entry in tuple(cursors.items()):
+                if entry[1]<=now:
                     del cursors[key]
             args=dict(args)
             old=args.get("cursor")
+            seen_tokens=seen_ids=frozenset()
             if old is not None:
                 if old not in cursors:
                     return _err("CURSOR_SCOPE_DENIED")
-                cursor=cursors[old][0]
+                cursor,_,seen_tokens,seen_ids=cursors[old]
                 if cursor.operation!=op or cursor.profile!=profile:
                     return _err("CURSOR_SCOPE_DENIED")
                 args["cursor"]=cursor
@@ -168,12 +192,29 @@ def build_server(reader):
                 if profile==p2.SX_MAINNET and type(data) is dict:
                     data={k:v for k,v in data.items() if k!="nextKey"}
                 next_id=None
+                new_entry=None
+                ids=_page_ids(profile,op,data)
+                if seen_ids & ids:
+                    return _err("TRAVERSAL_DUPLICATE_ID")
+                if len(seen_ids)+len(ids)>p2.MAX_TRAVERSAL_IDS:
+                    return _err("TRAVERSAL_LIMIT_INCOMPLETE")
+                seen_ids=seen_ids|ids
                 if snap.cursor is not None:
+                    digest=sha256(snap.cursor.token.encode()).digest()
+                    if digest in seen_tokens:
+                        return _err("TRAVERSAL_CURSOR_CYCLE")
+                    if len(seen_tokens)>=p2.MAX_TRAVERSAL_TOKENS:
+                        return _err("TRAVERSAL_LIMIT_INCOMPLETE")
                     next_id=uuid4().hex
+                    new_entry=(snap.cursor,monotonic()+CURSOR_TTL,seen_tokens|{digest},seen_ids)
+                    if _cursor_cost(new_entry)+(_cursor_cost(cursors[old]) if old else 0)>MAX_TRACKED_STATE_BYTES:
+                        return _err("TRAVERSAL_LIMIT_INCOMPLETE")
                 result={"provider":profile.provider,"environment":"LIVE","operation":op,
                         "source":snap.source,"received_at":snap.received_at.isoformat(),
                         "execution":"DISABLED","certification":"NOT_RUN",
-                        "data":_wire(_project(data)),"next_cursor":next_id}
+                        "data":_wire(_project(data)),"next_cursor":next_id,
+                        "coverage":"NON_ATOMIC_PROVIDER_PAGE; NOT_COMPLETE_SNAPSHOT",
+                        "filter_evidence":dict(getattr(snap,"filter_evidence",()))}
                 if len(json.dumps(result,ensure_ascii=True).encode())>MAX_OUTPUT:
                     return _err("RESULT_TOO_LARGE_REDUCE_PAGE")
                 if next_id is not None:
@@ -182,9 +223,13 @@ def build_server(reader):
                     # sequential walk is never limited to MAX_CURSORS pages.
                     if old is not None:
                         cursors[old]=cursors.pop(old)
-                    if len(cursors)>=MAX_CURSORS:
-                        del cursors[next(iter(cursors))]
-                    cursors[next_id]=(snap.cursor,monotonic()+CURSOR_TTL)
+                    while (len(cursors)>=MAX_CURSORS or sum(_cursor_cost(v) for v in cursors.values())
+                           +_cursor_cost(new_entry)>MAX_TRACKED_STATE_BYTES):
+                        victim=next((key for key in cursors if key!=old),None)
+                        if victim is None:
+                            return _err("TRAVERSAL_LIMIT_INCOMPLETE")
+                        del cursors[victim]
+                    cursors[next_id]=new_entry
                 return result
             except (p2.ReadError,poly.ReadError,kalshi.ReadError) as e:
                 if e.http_status==429:
