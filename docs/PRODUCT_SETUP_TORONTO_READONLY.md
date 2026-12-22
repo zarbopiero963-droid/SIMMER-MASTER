@@ -1,0 +1,153 @@
+# Prima configurazione portabile · Toronto in sola lettura
+
+Questa guida prepara **le due risorse HTTPS del nostro SIMMER-MASTER**;
+non pubblica né avvia un servizio, non configura account di trading,
+non crea credenziali, non sostituisce la connettività del provider o
+la verifica di ChatGPT e Claude. È il primo percorso del prodotto,
+indipendente dal fornitore VPS. L'installazione di componenti esecutivi
+finanziari e qualsiasi attivazione LIVE non sono incluse.
+
+## 1. Release verificata su un host Linux compatibile
+
+Riutilizzare [install.py](../ops/portable/install.py), [seal.py](../ops/portable/seal.py)
+e il percorso documentato [R26/U98](../ops/portable/README.md): una wheelhouse
+prodotta dal commit approvato su un host/runner compatibile, con tutti
+i wheel necessari e SHA-256 del manifest ottenuto da una **fonte fidata
+indipendente**. Nessuna risoluzione di dipendenze in fase di installazione
+locale. L'installer crea la release affiancata in una nuova directory
+privata, non modifica una release in uso, non scarica pacchetti e non
+avvia processi. Conservare SHA del sorgente, manifest, CI e ricevuta
+`offline-install.json` nel registro locale, senza chiavi.
+
+La nuova CLI installata è `simmer-master-setup`; è equivalente a
+`RELEASE/venv/bin/python -m simmer_master.ops.product_setup`.
+Il comando `--plan` (anche senza argomenti) elenca i passi e lo stato
+dei profili, senza leggere segreti né contattare servizi; il check
+locale specifico per Toronto richiede Linux/Python ≥3.11. Non è
+necessario systemd per il solo avvio esplicito in foreground.
+Windows, Docker e altri scenari per l'installazione R26 rimangono
+distinti dal nuovo bootstrap protetto Linux.
+
+## 2. Directory private distinte per catalogo e account
+
+Usare directory create dal proprietario, accessibili soltanto all'utente
+locale di servizio (0700). Ognuna contiene due file regolari **0600**:
+
+- `setup.json`: configurazione non segreta, ma privata perché contiene
+  issuer, subject e identificativi OAuth.
+- `introspection-secret`: solo il segreto del relativo client server
+  di introspezione, con eventuale singola newline finale.
+
+Generare il modello senza scrivere automaticamente sul sistema:
+
+```text
+simmer-master-setup --template TORONTO_CATALOG_READ
+simmer-master-setup --template TORONTO_ACCOUNT_READ
+```
+
+Il modello contiene URL e valori segnaposto che devono essere sostituiti.
+Il profilo iniziale self-hosted richiede HTTPS, issuer e introspezione
+sullo stesso origin/namespazio (es. realm Keycloak), resource **esatta**
+`https://<host>/mcp` o `https://<host>/mcp/account`; verificare
+separatamente eventuale alternativa documentata con altro origin
+di introspezione, non accettata automaticamente in questa variante.
+Nessun provider OAuth commerciale obbligatorio. Usare lo stesso issuer
+e subject verificato del proprietario, client/secret di introspezione
+distinti per le due risorse, due porte loopback non occupate, manifest
+atteso della release. Nessun fallback in caso di dati mancanti.
+Modello di catalogo con `discovery=true` opt-in D1: 16 tool catalogo
+e 20 con ulteriore scope market e chiave dedicata; `false` conserva
+i 12/16 originali. Modello account: 8/12 GET con scope ordini additivo,
+non espone discovery catalogo.
+
+La chiave Toronto rimane nel file locale già previsto `read.env`,
+directory 0700 / file 0600. Il catalogo pubblico può non indicarlo
+(`read_env_path=null`), mentre market-data necessita di una chiave
+read-only appropriata. Per account è obbligatorio il file read-only
+e il pin `SX_TORONTO_EXPECTED_PROXY_ADDRESS` **confermato dal titolare**:
+mai autoimpostarlo dal solo risultato della chiave. Nessuna chiave
+d'ordine o mainnet, firma, prelievo o trasferimento. Non incollare
+credenziali in chat. La configurazione dell'identità OAuth, l'HTTPS
+effettivo e l'eventuale pubblicazione sono decisioni e verifiche
+separate. Il gestore Agent37 non è richiesto dal codice; nessun piano
+VPS, dominio o servizio nuovo è creato da questa CLI.
+
+## 3. Check in sola lettura, prima di ogni avvio
+
+Eseguire con il Python della nuova release, sostituendo i percorsi
+assoluti con quelli locali:
+
+```text
+simmer-master-setup --check --config-dir CATALOG_CONFIG --release-dir RELEASE
+simmer-master-setup --check --config-dir ACCOUNT_CONFIG --release-dir RELEASE
+simmer-master-setup --check-pair --config-dir CATALOG_CONFIG --account-config-dir ACCOUNT_CONFIG --release-dir RELEASE
+```
+
+Il check costruisce gli oggetti dei resource server senza contattare
+issuer/provider, leggere saldi, aprire un listener o scrivere file.
+Verifica schema, directory/path senza symlink, proprietario, permessi,
+formato segreto, pin richiesto, identità HTTPS, receipt e Python della
+release; rifiuta flag di configurazione finanziaria LIVE anche se
+impostati a false. Esegue solo una prova di bind e rilascio su loopback
+(porta non riservata), senza listen. Il report JSON non mostra secret,
+subject, credenziali, indirizzi, directory, URL o parametri personali.
+Il check coppia confronta issuer/subject, client e secret distinti,
+porte e resource distinti, pin artifact identico per la stessa release; informa se l'origin pubblico
+coincide. Non avvia processi.
+
+- `MATCHED_LOCAL_INSTALL_RECEIPT`: il receipt dell'installer corrisponde
+  al pin atteso, allo stesso interprete venv, alla versione installata
+  e al modulo caricato dalla release (non da checkout su PYTHONPATH).
+  Non è un'attestazione crittografica del sorgente: separatamente
+  verificare commit, manifest prodotto dalla CI e provenienza della
+  wheelhouse. Receipt mancante/mismatch o Python sbagliato => non avviare.
+- `LOOPBACK_BIND_AVAILABLE_AT_CHECK`: fotografia locale, non proprietà
+  permanente della porta. In caso di conflitto, nessun bind alternativo
+  implicito e nessuna interruzione di altri servizi.
+- Il contatore disco indica esplicitamente il filesystem della release
+  quando il receipt corrisponde; altrimenti il filesystem della directory
+  corrente. Non è una misura H24.
+- `local_launch_ready=true`: forma della configurazione, receipt
+  e disponibilità locale verificati. Non significa autenticità
+  del provider, HTTPS/OAuth esterno, H24 o pubblicazione autorizzata.
+- Status NOT_RUN resta tale senza evidenze autentiche.
+
+## 4. Avvio, arresto, qualifiche
+
+Solo quando l'operatore sceglie esplicitamente di iniziare una prova
+locale e ha verificato la release, la CLI offre:
+
+```text
+simmer-master-setup --serve --config-dir CATALOG_CONFIG --release-dir RELEASE
+simmer-master-setup --serve --config-dir ACCOUNT_CONFIG --release-dir RELEASE
+```
+
+Ogni processo rimane foreground su **127.0.0.1** e porta esplicita;
+proxy headers, access log e WebSocket entranti disabilitati. Nessuna
+pubblicazione, tunnel, service file, background job, DNS, provisioning
+o modifica delle installazioni esistenti. Arrestare con SIGINT/Ctrl+C.
+Nessun avvio se il receipt non corrisponde o il bind non è disponibile.
+Per l'HTTPS esterno, seguire il dossier HRM-05: configurazione approvata
+separatamente, proxy protetto e issuer, scope distinti, niente porte
+pubbliche prima del consenso. La CLI non sostituisce la qualifica.
+La verifica effettiva di ogni client (web/mobile separati), dati
+autentici, revoca/refresh, H24 e backup operativo resta da eseguire.
+
+Migrare conservando i file in privato e ricontrollando il pin artifact,
+issuer/resource e hostname dopo trasloco. Grant vecchi non si
+trasferiscono automaticamente; nessuno stato operativo/writer viene
+attivato da questo helper. U98-HOST-RECOVERY e PRODUCT-OPS mantengono
+le verifiche già concordate. Il nuovo helper non modifica
+`ops/mcp-vps/gateway.py` (U122 health-only) né le sue porte.
+
+## 5. Cosa resta non incluso
+
+Il piano elenca anche SIMMER SIM, Kalshi Demo, Polymarket PAPER e
+produzione. I componenti esistenti dei tre provider non sono ancora
+assemblati da questa procedura: non dichiarare tutti i profili
+configurabili/operativi. Le estensioni future, installazione autentica
+su VPS, setup issuer, migrazione e supervisore H24 restano separate,
+non si deducono dai test del wizard. Non espone creazione, invio o
+esecuzione automatica di ordini/scommesse o firme. LIVE OFF, mainnet
+trading OFF, costo reale €0, senza servizi o dipendenze a pagamento
+obbligatori.
