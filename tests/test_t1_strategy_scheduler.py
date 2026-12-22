@@ -128,7 +128,8 @@ class OfflineSchedulerTest(unittest.TestCase):
         self.assertEqual(self.tick(1102, grant="fresh")["status"], "REVISION_NOT_SELECTED")
         self.assertEqual(self.open().receipt(strategy="a", revision=1, slot_ms=1000),
                          {"status": "HISTORICAL_SYNTHETIC", "strategy": "a", "revision": 1,
-                          "slot_ms": 1000, "observed_ms": 1001, "sample": "sample", "executable": False})
+                          "slot_ms": 1000, "observed_ms": 1001, "sample": "sample", "executable": False,
+                          "source_validity": {"status": "EXPLICIT_NO_SOURCE_BOUND"}})
         self.assertIsNone(self.open(account="other").receipt(strategy="a", revision=1, slot_ms=1000))
 
     @staticmethod
@@ -456,6 +457,55 @@ class OfflineSchedulerTest(unittest.TestCase):
         self.assertEqual(ledger.balance(account).total, 100)
         self.assertEqual(ledger.balance(account).held, 0)
 
+    def test_expiry_evidence_corruption_is_detected_and_reported(self):
+        recipe = self.configure_rules({"op": "GTE", "field": "ask_micros", "value": 40})
+        quotes = {"ask_micros": 40, "ask_qty": 10}
+        self.store.admit(strategy="rule", revision=1, grant_id="rule-grant", at_ms=1001,
+                         frame=SyntheticFrame("market", 1001, "sample", 1010),
+                         recipe=recipe, quotes=quotes)
+        key = dict(strategy="rule", revision=1, slot_ms=1000)
+        self.assertEqual(self.store.receipt(**key)["source_validity"],
+                         {"status": "BOUND", "valid_before_ms": 1010})
+        self.assertEqual(self.store.report_page(strategy="rule", revision=1)["items"][0]["source_validity"],
+                         {"status": "BOUND", "valid_before_ms": 1010})
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("UPDATE source_validity SET valid_before_ms=NULL")
+        self.assertEqual(self.store.record_fixture_allocation(
+            **key, grant_id="rule-grant", at_ms=1010, field="ask_qty", units=1)["status"],
+            "FIXTURE_EVIDENCE_DENIED")
+        self.assertEqual(self.store.fixture_allocations(**key)["items"], [])
+        self.assertEqual(self.store.receipt(**key)["source_validity"], {"status": "INCONSISTENT"})
+        self.assertEqual(self.store.report_page(strategy="rule", revision=1)["items"][0]["source_validity"],
+                         {"status": "INCONSISTENT"})
+
+    def test_v7_source_expiry_is_not_retroactively_attested(self):
+        recipe = self.configure_rules({"op": "GTE", "field": "ask_micros", "value": 40})
+        quotes = {"ask_micros": 40, "ask_qty": 10}
+        self.store.admit(strategy="rule", revision=1, grant_id="rule-grant", at_ms=1001,
+                         frame=SyntheticFrame("market", 1001, "sample", 1010),
+                         recipe=recipe, quotes=quotes)
+        key = dict(strategy="rule", revision=1, slot_ms=1000)
+        self.assertEqual(self.store.record_fixture_allocation(
+            **key, grant_id="rule-grant", at_ms=1001, field="ask_qty", units=3)["status"],
+            "RECORDED_FIXTURE_ALLOCATION")
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("ALTER TABLE source_validity DROP COLUMN binding")
+            db.execute("PRAGMA user_version=7")
+        restored = self.open()
+        self.assertEqual(restored.receipt(**key)["source_validity"],
+                         {"status": "UNKNOWN_LEGACY_OR_MISSING"})
+        self.assertEqual(restored.fixture_allocations(**key)["items"], [{"field": "ask_qty", "units": 3}])
+        self.assertEqual(restored.record_fixture_allocation(
+            **key, grant_id="rule-grant", at_ms=1001, field="ask_qty", units=3)["status"],
+            "DISABLED")
+        self.start_rules(restored, "new")
+        after = restored.admit(strategy="rule", revision=1, grant_id="new", at_ms=1101,
+                               frame=SyntheticFrame("market", 1101, "new", 1110),
+                               recipe=recipe, quotes=quotes)
+        self.assertEqual(after["status"], "ADMITTED_SYNTHETIC")
+        self.assertEqual(restored.receipt(strategy="rule", revision=1, slot_ms=1100)["source_validity"],
+                         {"status": "BOUND", "valid_before_ms": 1110})
+
     def test_source_validity_is_shared_and_v6_migration_does_not_invent_it(self):
         recipe = self.configure_rules({"op": "GTE", "field": "ask_micros", "value": 40})
         quotes = {"ask_micros": 40, "ask_qty": 10}
@@ -483,7 +533,8 @@ class OfflineSchedulerTest(unittest.TestCase):
             db.execute("DROP TABLE source_validity")
             db.execute("PRAGMA user_version=6")
         restored = self.open()
-        self.assertIsNotNone(restored.receipt(strategy="rule", revision=1, slot_ms=1000))
+        self.assertEqual(restored.receipt(strategy="rule", revision=1, slot_ms=1000)["source_validity"],
+                         {"status": "UNKNOWN_LEGACY_OR_MISSING"})
         self.assertEqual(admit(restored, "third", "third-g", 1001, 1010)["status"], "DISABLED")
         restored.set_enabled(True)
         restored.select("third", 1)
