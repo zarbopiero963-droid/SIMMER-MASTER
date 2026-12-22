@@ -211,8 +211,8 @@ def _transport(paths, gate, request, key=None):
     return get
 
 
-def _binding(config, request):
-    gate = [threading.Lock(), 0.0, 0.0]
+def _binding(config, request, *, _gate=None):
+    gate = [threading.Lock(), 0.0, 0.0] if _gate is None else _gate
     public = _transport(_PUBLIC, gate, request)
     metadata = SXV3Read(TORONTO, public_transport=public).read("getMetadataObv3")["data"]
     domain = metadata.get("domain")
