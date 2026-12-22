@@ -472,25 +472,24 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
     async def test_mcp_scope_is_paper_no_catalog_network_or_execution(self):
         self.send(whole())
         server = observation_server(self.feed)
-        handler = server.request_handlers[types.ListToolsRequest]
-        out = await handler(types.ListToolsRequest())
-        self.assertEqual([x.name for x in out.root.tools], ["paper_polymarket_public_view"])
-        call = server.request_handlers[types.CallToolRequest]
-        async def invoke(name, **args):
-            return (await call(types.CallToolRequest(params=types.CallToolRequestParams(
-                name=name, arguments=args)))).root
-        count = len(self.calls)
-        got = await invoke("paper_polymarket_public_view", mode="PAPER", asset_id="56")
-        self.assertFalse(got.isError)
-        self.assertEqual(got.structuredContent["mode"], "PAPER")
-        self.assertEqual(got.structuredContent["source"], "INJECTED_NOT_QUALIFIED")
-        for tool, args in (
-            ("submit_order", {"mode": "PAPER", "asset_id": "56"}),
-            ("paper_polymarket_public_view", {"mode": "LIVE", "asset_id": "56"}),
-            ("paper_polymarket_public_view", {"mode": "PAPER", "asset_id": "99"}),
-        ):
-            self.assertTrue((await invoke(tool, **args)).isError)
-        self.assertEqual(len(self.calls), count)
+        from mcp import Client
+        async with Client(server, mode="legacy") as c:
+            out = await c.session.list_tools()
+            self.assertEqual([x.name for x in out.tools], ["paper_polymarket_public_view"])
+            async def invoke(name, **args):
+                return await c.session.call_tool(name,args)
+            count = len(self.calls)
+            got = await invoke("paper_polymarket_public_view", mode="PAPER", asset_id="56")
+            self.assertFalse(got.is_error)
+            self.assertEqual(got.structured_content["mode"], "PAPER")
+            self.assertEqual(got.structured_content["source"], "INJECTED_NOT_QUALIFIED")
+            for tool, args in (
+                ("submit_order", {"mode": "PAPER", "asset_id": "56"}),
+                ("paper_polymarket_public_view", {"mode": "LIVE", "asset_id": "56"}),
+                ("paper_polymarket_public_view", {"mode": "PAPER", "asset_id": "99"}),
+            ):
+                self.assertTrue((await invoke(tool, **args)).is_error)
+            self.assertEqual(len(self.calls), count)
 
     async def test_transport_configuration_no_proxy_redirect_or_auth(self):
         try:

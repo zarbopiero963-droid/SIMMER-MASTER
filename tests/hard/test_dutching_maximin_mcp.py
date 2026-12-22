@@ -39,21 +39,21 @@ class MaximinMCPTest(unittest.TestCase):
                         self.assertIn("sm_sim_dutch_order",tools)
                         self.assertNotIn("sm_sim_order",tools)
                         reply=await client.call_tool("sm_sim_dutch_order",ARGS)
-                        self.assertFalse(reply.isError,reply.structuredContent)
-                        self.assertEqual(reply.structuredContent,json.loads(reply.content[0].text))
-                        self.assertEqual(reply.structuredContent["provenance"],"fixture")
-                        plan=reply.structuredContent["data"]["plan"]
+                        self.assertFalse(reply.is_error,reply.structured_content)
+                        self.assertEqual(reply.structured_content,json.loads(reply.content[0].text))
+                        self.assertEqual(reply.structured_content["provenance"],"fixture")
+                        plan=reply.structured_content["data"]["plan"]
                         expected=(quote_plan_maximin if opt_in else quote_plan)(BOOK,IDS,"100.00",now=NOW)
                         self.assertEqual(plan,expected)
                         if opt_in:
                             self.assertEqual(plan["algorithm_version"],"fixture-maximin-v1")
                             repeat=await client.call_tool("sm_sim_dutch_order",ARGS|{"market_ids":IDS[::-1]})
-                            self.assertEqual(repeat.structuredContent["data"]["plan"],plan)
+                            self.assertEqual(repeat.structured_content["data"]["plan"],plan)
                         else:
                             self.assertNotIn("algorithm_version",plan)
                         rejection=await client.call_tool("sm_sim_dutch_order",ARGS|{"dry_run":False})
-                        self.assertTrue(rejection.isError)
-                        self.assertEqual(rejection.structuredContent["error"]["code"],"BLOCKED_AUTHORIZATION")
+                        self.assertTrue(rejection.is_error)
+                        self.assertEqual(rejection.structured_content["error"]["code"],"BLOCKED_AUTHORIZATION")
         for opt_in in (False,True):
             with self.subTest(opt_in=opt_in), tempfile.TemporaryDirectory() as raw:
                 journal=Journal(Path(raw),"score-fixture",create=True)

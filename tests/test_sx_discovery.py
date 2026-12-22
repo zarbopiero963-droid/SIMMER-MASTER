@@ -103,7 +103,7 @@ class TorontoRegistryTests(unittest.TestCase):
             self.assertEqual(result["provider_availability"], "NOT_PROBED")
             for row in result["operations"]:
                 tool = next(t for t in registry.tools() if t.name == row["tool"])
-                self.assertEqual(row["arguments"], tool.inputSchema)
+                self.assertEqual(row["arguments"], tool.input_schema)
                 self.assertEqual(set(row), {"operation", "tool", "scope", "arguments"})
             self.assertNotIn(synthetic_owner, repr(result))
             self.assertNotIn("private-portfolio", repr(result))

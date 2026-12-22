@@ -139,8 +139,8 @@ class ProfileStorageTest(unittest.TestCase):
                         await client.initialize()
                         self.assertNotIn("sm_sim_order", {x.name for x in (await client.list_tools()).tools})
                         result = await client.call_tool("sm_operation_status", {"operation_id":op})
-                        self.assertFalse(result.isError, result.structuredContent)
-                        values = result.structuredContent["data"]["records"][0]["fields"]
+                        self.assertFalse(result.is_error, result.structured_content)
+                        values = result.structured_content["data"]["records"][0]["fields"]
                         return {v["field_id"]:v["value"] for v in values}
 
         first = anyio.run(status,"fixture-a",ea,op_a)

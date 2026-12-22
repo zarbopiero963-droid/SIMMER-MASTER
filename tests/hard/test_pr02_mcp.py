@@ -31,7 +31,7 @@ class WireTests(unittest.TestCase):
                             tools = {t.name: t for t in (await session.list_tools()).tools}
                             self.assertEqual(set(tools), {"sm_get_health", "sm_agent_status", "sm_briefing", "sm_get_version_check"})
                             for t in tools.values():
-                                self.assertTrue(t.annotations.readOnlyHint)
+                                self.assertTrue(t.annotations.read_only_hint)
                             for name, args, expected in (
                                 ("sm_get_health", {"venue": "live", "token": "must-not-echo"}, "VALIDATION_ERROR"),
                                 ("sm_agent_status", {}, "BLOCKED_AUTHORIZATION"),
@@ -40,12 +40,12 @@ class WireTests(unittest.TestCase):
                                 ("sm_post_troubleshoot", {}, "POLICY_DENIED"),
                             ):
                                 res = await session.call_tool(name, arguments=args)
-                                self.assertTrue(res.isError)
-                                self.assertEqual(expected, res.structuredContent["error"]["code"])
-                                self.assertEqual(json.loads(res.content[0].text), res.structuredContent)
+                                self.assertTrue(res.is_error)
+                                self.assertEqual(expected, res.structured_content["error"]["code"])
+                                self.assertEqual(json.loads(res.content[0].text), res.structured_content)
                                 self.assertNotIn("must-not-echo", res.model_dump_json())
                                 if name in tools:
-                                    Draft202012Validator(tools[name].outputSchema).validate(res.structuredContent)
+                                    Draft202012Validator(tools[name].output_schema).validate(res.structured_content)
                             self.assertEqual(list(Path(work).iterdir()), [])
             anyio.run(check)
 
@@ -74,11 +74,11 @@ runpy.run_module("simmer_master.mcp_stdio", run_name="__main__")
                         await session.initialize()
                         tools = {t.name: t for t in (await session.list_tools()).tools}
                         result = await session.call_tool("sm_briefing", {})
-                        self.assertTrue(result.isError)
-                        self.assertEqual(result.structuredContent["error"]["code"],
+                        self.assertTrue(result.is_error)
+                        self.assertEqual(result.structured_content["error"]["code"],
                                          "BLOCKED_PROVIDER_CONTRACT")
-                        self.assertEqual(json.loads(result.content[0].text), result.structuredContent)
-                        Draft202012Validator(tools["sm_briefing"].outputSchema).validate(result.structuredContent)
+                        self.assertEqual(json.loads(result.content[0].text), result.structured_content)
+                        Draft202012Validator(tools["sm_briefing"].output_schema).validate(result.structured_content)
                         self.assertNotIn("synthetic-", result.model_dump_json())
         with tempfile.TemporaryDirectory() as work:
             anyio.run(check, work)
@@ -108,8 +108,8 @@ anyio.run(serve, build_server(Reads(), evidence=store))
                         async with ClientSession(reader, writer) as session:
                             await session.initialize()
                             result = await session.call_tool("sm_get_health", {})
-                            self.assertFalse(result.isError)
-                            return result.structuredContent
+                            self.assertFalse(result.is_error)
+                            return result.structured_content
             # Only fixture behavior is certified by this test, never a provider PASS.
             result = anyio.run(check, "fixture")
             self.assertEqual(result["provenance"], "fixture")

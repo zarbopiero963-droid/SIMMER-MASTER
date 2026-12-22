@@ -704,14 +704,14 @@ anyio.run(serve,build_server(f.reads,portfolio=f.portfolio))
                                          "since":"2025-12-31T23:59:55Z","until":"2026-01-01T00:00:05Z",
                                          "market_id":"4571389a-1234-4067-8abc-123456789abc"})]:
                             result=await client.call_tool(name,args)
-                            self.assertFalse(result.isError,(name,result.structuredContent))
-                            self.assertEqual(result.structuredContent["provenance"],"fixture")
+                            self.assertFalse(result.is_error,(name,result.structured_content))
+                            self.assertEqual(result.structured_content["provenance"],"fixture")
                         for limit, data_status, truncated in (
                             (2, "unverified", True), (3, "empty_documented", False),
                         ):
                             response = await client.call_tool("sm_get_trades", {"venue":"sim", "page_size":limit})
-                            self.assertFalse(response.isError, response.structuredContent)
-                            out = response.structuredContent
+                            self.assertFalse(response.is_error, response.structured_content)
+                            out = response.structured_content
                             self.assertEqual(out["provenance"], "fixture")
                             if truncated:
                                 self.assertEqual((out["status"], out["complete"]), ("partial", False))
@@ -720,9 +720,9 @@ anyio.run(serve,build_server(f.reads,portfolio=f.portfolio))
                             self.assertIs(out["data"]["page"]["truncated"], truncated)
                             self.assertIsNone(out["data"]["page"]["next_cursor"])
                         response=await client.call_tool("sm_get_trades", {"venue":"sim", "page_size":4})
-                        self.assertFalse(response.isError, response.structuredContent)
+                        self.assertFalse(response.is_error, response.structured_content)
                         fields={f["field_id"]:(f["kind"],f["value"])
-                                for f in response.structuredContent["data"]["records"][0]["fields"]}
+                                for f in response.structured_content["data"]["records"][0]["fields"]}
                         self.assertEqual(fields["cost"], ("null", None))
                         self.assertEqual(fields["shares"], ("decimal", "0"))
                         for name,args,code in [
@@ -735,8 +735,8 @@ anyio.run(serve,build_server(f.reads,portfolio=f.portfolio))
                               ("sm_sim_close_position",dict(venue="sim",close_all=True,dry_run=False,
                                 position_ref="fixture",idempotency_key="fixture-order-0001"),"BLOCKED_AUTHORIZATION")]:
                             error=await client.call_tool(name,args)
-                            self.assertTrue(error.isError,error.structuredContent)
-                            self.assertEqual(error.structuredContent["error"]["code"],code)
+                            self.assertTrue(error.is_error,error.structured_content)
+                            self.assertEqual(error.structured_content["error"]["code"],code)
         anyio.run(verify)
 
     @unittest.skipUnless(__import__("os").environ.get("SIMMER_SDK_RUNTIME_TEST")=="1","requires pinned SDK")

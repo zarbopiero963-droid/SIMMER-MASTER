@@ -259,7 +259,7 @@ class McpAllowlistDefenceTests(unittest.TestCase):
                 return False
 
             async def initialize(self):
-                return SimpleNamespace(serverInfo=SimpleNamespace(name="fake", version="0"))
+                return SimpleNamespace(server_info=SimpleNamespace(name="fake", version="0"))
 
             async def list_tools(self):
                 return SimpleNamespace(tools=[SimpleNamespace(name=t["name"], annotations=None) for t in TOOLS])

@@ -40,7 +40,7 @@ async def run():
                             start = time.perf_counter_ns()
                             result = await m.call_tool("sm_get_health", {"fixture-unknown": 1})
                             elapsed = (time.perf_counter_ns()-start)/1e6
-                            assert result.isError and result.structuredContent["error"]["code"] == "VALIDATION_ERROR"
+                            assert result.is_error and result.structured_content["error"]["code"] == "VALIDATION_ERROR"
                             if i >= 50:
                                 samples.append(elapsed)
                         series.append(summary(samples))

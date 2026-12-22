@@ -12,7 +12,7 @@ from unittest.mock import patch
 import anyio
 import httpx
 from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
+from mcp_wire_clients import streamable_http_client
 from pydantic import AnyUrl
 import uvicorn
 
@@ -62,23 +62,23 @@ class HttpMcpTests(unittest.TestCase):
                 async with streamable_http_client(base + "/mcp", http_client=hc) as (read, write, session_id):
                     async with ClientSession(read, write) as m:
                         protocol = await m.initialize()
-                        self.assertEqual(protocol.protocolVersion, "2025-11-25")
+                        self.assertEqual(protocol.protocol_version, "2025-11-25")
                         self.assertIsNone(session_id())
                         tools = (await m.list_tools()).tools
                         self.assertEqual([x.name for x in tools],[
                             "sm_agent_status","sm_briefing","sm_get_health","sm_get_version_check"])
                         health = await m.call_tool("sm_get_health")
-                        self.assertFalse(health.isError)
-                        self.assertEqual(health.structuredContent["data"], {"up":True,"http_status":200})
-                        self.assertEqual(health.structuredContent["provenance"], "fixture")
-                        self.assertEqual(json.loads(health.content[0].text), health.structuredContent)
+                        self.assertFalse(health.is_error)
+                        self.assertEqual(health.structured_content["data"], {"up":True,"http_status":200})
+                        self.assertEqual(health.structured_content["provenance"], "fixture")
+                        self.assertEqual(json.loads(health.content[0].text), health.structured_content)
                         account = await m.call_tool("sm_agent_status")
-                        self.assertTrue(account.isError)
-                        self.assertEqual(account.structuredContent["error"]["code"], "BLOCKED_AUTHORIZATION")
+                        self.assertTrue(account.is_error)
+                        self.assertEqual(account.structured_content["error"]["code"], "BLOCKED_AUTHORIZATION")
                         bad = await m.call_tool("sm_sim_order")
-                        self.assertTrue(bad.isError)
-                        self.assertEqual(bad.structuredContent["error"]["code"], "POLICY_DENIED")
-                        manifest = await m.read_resource(AnyUrl(URI))
+                        self.assertTrue(bad.is_error)
+                        self.assertEqual(bad.structured_content["error"]["code"], "POLICY_DENIED")
+                        manifest = await m.read_resource(URI)
                         payload = json.loads(manifest.contents[0].text)
                         self.assertEqual(payload["transport"], "streamable-http")
                         return payload["discovery_sha256"]
@@ -208,13 +208,13 @@ class ExplicitPublicCatalogTests(unittest.TestCase):
                     async with ClientSession(read, write) as m:
                         await m.initialize()
                         assert [x.name for x in (await m.list_tools()).tools] == ["sm_leaderboards"]
-                        assert (await m.call_tool("sm_get_context_market_id", {"market_id":"a"})).isError
-                        assert (await m.call_tool("sm_leaderboards", {"limit":999})).isError
+                        assert (await m.call_tool("sm_get_context_market_id", {"market_id":"a"})).is_error
+                        assert (await m.call_tool("sm_leaderboards", {"limit":999})).is_error
                         assert calls == []
                         result = await m.call_tool("sm_leaderboards", {"limit":1})
-                        assert not result.isError
-                        assert result.structuredContent["provenance"] == "fixture"
-                        assert "do-not-export" not in str(result.structuredContent)
+                        assert not result.is_error
+                        assert result.structured_content["provenance"] == "fixture"
+                        assert "do-not-export" not in str(result.structured_content)
         anyio.run(drive)
         assert calls == [("GET",path,False)]
 

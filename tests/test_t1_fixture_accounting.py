@@ -104,17 +104,17 @@ class HistoricalAccountingTest(unittest.TestCase):
                         await client.initialize()
                         tools = {t.name:t for t in (await client.list_tools()).tools}
                         self.assertEqual(set(tools),{'fixture_accounting_aggregate','fixture_accounting_strategy'})
-                        self.assertTrue(all(t.annotations.readOnlyHint for t in tools.values()))
+                        self.assertTrue(all(t.annotations.read_only_hint for t in tools.values()))
                         a = await client.call_tool('fixture_accounting_aggregate',{})
-                        self.assertFalse(a.isError,a.content)
-                        self.assertEqual(a.structuredContent['aggregate']['cash'],1747)
-                        self.assertFalse(a.structuredContent['executable'])
+                        self.assertFalse(a.is_error,a.content)
+                        self.assertEqual(a.structured_content['aggregate']['cash'],1747)
+                        self.assertFalse(a.structured_content['executable'])
                         s = await client.call_tool('fixture_accounting_strategy',{'strategy':'alpha'})
-                        self.assertFalse(s.isError,s.content)
-                        self.assertEqual(s.structuredContent['report']['positions'][0]['units'],6)
+                        self.assertFalse(s.is_error,s.content)
+                        self.assertEqual(s.structured_content['report']['positions'][0]['units'],6)
                         for name,args in [('fixture_accounting_strategy',{'strategy':'unknown'}),('fixture_accounting_strategy',{'strategy':'alpha','account':'b'}),
                                           ('fixture_accounting_aggregate',{'mode':'LIVE'}),('record_history',{})]:
-                            self.assertTrue((await client.call_tool(name,args)).isError)
+                            self.assertTrue((await client.call_tool(name,args)).is_error)
         anyio.run(verify)
         self.assertEqual(self.path.read_bytes(),before)
 
@@ -264,17 +264,17 @@ s.record_history(Account.from_key(sys.argv[2]),(HistoricalFill('b','b','beta','m
                     async with ClientSession(*channels) as client:
                         await client.initialize()
                         result=await client.call_tool('fixture_accounting_aggregate',{'page_size':1})
-                        p=result.structuredContent['aggregate']; self.assertEqual(p['positions_total'],2)
+                        p=result.structured_content['aggregate']; self.assertEqual(p['positions_total'],2)
                         self.assertEqual(p['strategy_ids'],['alpha','beta']); cursor=p['next_cursor']
                         result=await client.call_tool('fixture_accounting_aggregate',{'page_size':1,'cursor':cursor})
-                        q=result.structuredContent['aggregate']; self.assertIsNone(q['next_cursor'])
+                        q=result.structured_content['aggregate']; self.assertIsNone(q['next_cursor'])
                         self.assertEqual([x['market'] for x in p['positions']+q['positions']],['m','m2'])
                         self.assertEqual(q['cash'],p['cash'])
                         cross=await client.call_tool('fixture_accounting_strategy',{'strategy':'alpha','cursor':cursor})
-                        self.assertTrue(cross.isError)
+                        self.assertTrue(cross.is_error)
                         self.store.record_marks(self.account,observed=2,marks=(('m','o',50),('m2','o',40)))
                         changed=await client.call_tool('fixture_accounting_aggregate',{'cursor':cursor})
-                        self.assertTrue(changed.isError)
+                        self.assertTrue(changed.is_error)
         anyio.run(verify)
 
     def test_orphaned_scope_cannot_be_reinitialized_or_reattested(self):

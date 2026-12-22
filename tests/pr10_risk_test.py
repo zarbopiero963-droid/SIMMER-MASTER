@@ -172,10 +172,10 @@ class RiskReadsTest(unittest.TestCase):
                                 expected={"review":"POLICY_DENIED","blocked":"BLOCKED_PROVIDER_CONTRACT",
                                           "user_settings":"BLOCKED_AUTHORIZATION"}[lane]
                                 out=await client.call_tool(name,args)
-                                self.assertTrue(out.isError)
-                                self.assertEqual(out.structuredContent["error"]["code"],expected)
+                                self.assertTrue(out.is_error)
+                                self.assertEqual(out.structured_content["error"]["code"],expected)
                             wrong=await client.call_tool("sm_get_user_settings",{"wallet":"anything"})
-                            self.assertEqual(wrong.structuredContent["error"]["code"],"VALIDATION_ERROR")
+                            self.assertEqual(wrong.structured_content["error"]["code"],"VALIDATION_ERROR")
             anyio.run(go)
 
     @unittest.skipUnless(os.environ.get("SIMMER_SDK_RUNTIME_TEST") == "1", "requires pinned SDK")

@@ -240,12 +240,12 @@ class SimOrderTests(unittest.TestCase):
                         name = "sm_sim_order"
                         self.assertIn(name,[t.name for t in (await client.list_tools()).tools])
                         ok = await client.call_tool(name,{**BASE,"dry_run":True})
-                        self.assertFalse(ok.isError,ok.structuredContent)
-                        self.assertEqual(ok.structuredContent["provenance"],"fixture")
+                        self.assertFalse(ok.is_error,ok.structured_content)
+                        self.assertEqual(ok.structured_content["provenance"],"fixture")
                         for payload in (BASE,{**BASE,"venue":"kalshi"}):
                             error = await client.call_tool(name,payload)
-                            self.assertTrue(error.isError)
-                            self.assertIn(error.structuredContent["error"]["code"],
+                            self.assertTrue(error.is_error)
+                            self.assertIn(error.structured_content["error"]["code"],
                                           {"POLICY_DENIED","VALIDATION_ERROR"})
         anyio.run(verify)
 
@@ -275,19 +275,19 @@ anyio.run(serve,build_server(SimmerRestReads(transport=lambda *a: None),
                         await client.initialize()
                         name = "sm_sim_order"
                         tool = next(t for t in (await client.list_tools()).tools if t.name==name)
-                        self.assertTrue(tool.annotations.destructiveHint)
+                        self.assertTrue(tool.annotations.destructive_hint)
                         first = await client.call_tool(name,BASE)
-                        self.assertFalse(first.isError,first.structuredContent)
-                        obj = first.structuredContent
+                        self.assertFalse(first.is_error,first.structured_content)
+                        obj = first.structured_content
                         self.assertEqual((obj["status"],obj["provenance"]),("pending","fixture"))
                         self.assertEqual(obj,json.loads(first.content[0].text))
                         op = obj["data"]["legs"][0]["leg_ref"]
                         second = await client.call_tool(name,BASE)
-                        self.assertTrue(second.isError)
-                        err = second.structuredContent["error"]
+                        self.assertTrue(second.is_error)
+                        err = second.structured_content["error"]
                         self.assertEqual(err["code"],"AMBIGUOUS_COMMIT")
                         self.assertIn(op,err["message"])
                         history = await client.call_tool("sm_operation_status",{"operation_id":op})
-                        self.assertEqual(history.structuredContent["data"]["records"][0]["fields"][0]["value"],"AMBIGUOUS")
+                        self.assertEqual(history.structured_content["data"]["records"][0]["fields"][0]["value"],"AMBIGUOUS")
                         self.assertEqual(list(self.root.glob("*.json")),[])
         anyio.run(verify)

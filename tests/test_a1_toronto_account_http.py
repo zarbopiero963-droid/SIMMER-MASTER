@@ -13,7 +13,7 @@ from urllib.parse import urlsplit, parse_qs
 import httpx
 import uvicorn
 from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
+from mcp_wire_clients import streamable_http_client
 
 from simmer_master.mcp import toronto_account_http as remote
 from simmer_master.mcp import toronto_http as catalog
@@ -117,12 +117,18 @@ async def listening(f):
             await task
 
 
-async def raw(http,origin,method='tools/list',params=None,path=remote.PATH,token=TOKEN,headers=None):
+async def raw(http,origin,method='tools/list',params=None,path=remote.PATH,token=TOKEN,headers=None,modern=False):
     h={'Accept':'application/json, text/event-stream'}
     if token: h['Authorization']='Bearer '+token
     h.update(headers or {})
     body={'jsonrpc':'2.0','id':42,'method':method}
     if params is not None: body['params']=params
+    if modern:
+        h.update({'MCP-Protocol-Version':'2026-07-28','Mcp-Method':method})
+        if method=='tools/call': h['Mcp-Name']=params['name']
+        body['params']={**(params or {}),'_meta':{
+            'io.modelcontextprotocol/protocolVersion':'2026-07-28',
+            'io.modelcontextprotocol/clientCapabilities':{}}}
     return await http.post(origin+path,json=body,headers=h)
 
 
@@ -134,21 +140,24 @@ class A1Tests(unittest.TestCase):
         p=patch.object(tor,'_MIN_INTERVAL_SECONDS',0);p.start();self.addCleanup(p.stop)
 
     def test_native_wire_all_six_gets_and_orders_scope(self):
-        async def proof():
+        async def proof(modern):
             f=Fixture()
             async with listening(f) as origin, httpx.AsyncClient(headers={'Authorization':'Bearer '+TOKEN},trust_env=False) as http:
                 async with streamable_http_client(origin+remote.PATH,http_client=http) as (r,w,session):
                     async with ClientSession(r,w) as c:
-                        await c.initialize()
+                        if modern: await c.discover()
+                        else: await c.initialize()
+                        if modern: self.assertEqual(c.protocol_version,"2026-07-28")
+                        self.assertEqual(c.server_info.version,"2.4.0")
                         tools={t.name:t for t in (await c.list_tools()).tools}
                         self.assertEqual(len(tools),12);self.assertIsNone(session())
-                        self.assertTrue(all(t.annotations.readOnlyHint for t in tools.values()))
+                        self.assertTrue(all(t.annotations.read_only_hint for t in tools.values()))
                         self.assertEqual(f.calls,[])
                         for op,args in [('get_user_balance_v3',{}),('get_user_fees_v3',{}),('get_trades_v3',{}),
                                         ('get_fills_v3',{}),('get_positions_v3',{'status':'SETTLED'}),('get_ledger_v3',{})]:
                             result=await c.call_tool(name(op),{'filters':args})
-                            self.assertFalse(result.isError,result.content)
-                            data=result.structuredContent
+                            self.assertFalse(result.is_error,result.content)
+                            data=result.structured_content
                             for secret in (KEY,PROXY,USER,ASSET,ESCROW,'PRIVATE-PAGE-KEY','not-exposed'):
                                 self.assertNotIn(secret,str(data))
                             self.assertEqual(data['source'],'ISOLATED_FIXTURE')
@@ -159,37 +168,38 @@ class A1Tests(unittest.TestCase):
                             if op=='get_trades_v3':
                                 cursor=data['nextCursor'];self.assertIsNotNone(cursor)
                         point=await c.call_tool(name('get_trade_v3_by_id'),{'trade_id':'fixture-trade'})
-                        self.assertFalse(point.isError,point.content);self.assertEqual(point.structuredContent['data']['trade']['tradeId'],'fixture-trade')
-                        self.assertNotIn(PROXY,str(point.structuredContent))
+                        self.assertFalse(point.is_error,point.content);self.assertEqual(point.structured_content['data']['trade']['tradeId'],'fixture-trade')
+                        self.assertNotIn(PROXY,str(point.structured_content))
                         missing=await c.call_tool(name('get_trade_v3_by_id'),{'trade_id':'not-returned'})
-                        self.assertFalse(missing.isError);self.assertEqual(missing.structuredContent['coverage'],'NOT_RETURNED_UNKNOWN')
+                        self.assertFalse(missing.is_error);self.assertEqual(missing.structured_content['coverage'],'NOT_RETURNED_UNKNOWN')
                         privacy=await c.call_tool(name('get_user_privacy_v3'),{})
-                        self.assertEqual(privacy.structuredContent['data'],{'isPrivate':True})
+                        self.assertEqual(privacy.structured_content['data'],{'isPrivate':True})
                         before=len(f.calls)
                         page=await c.call_tool(name('get_trades_v3'),{'cursor':cursor})
-                        self.assertFalse(page.isError);self.assertIsNone(page.structuredContent['nextCursor'])
+                        self.assertFalse(page.is_error);self.assertIsNone(page.structured_content['nextCursor'])
                         self.assertEqual(f.calls[-1][2]['nextKey'],['PRIVATE-PAGE-KEY'])
                         self.assertEqual(len(f.calls),before+3)
                         again=await c.call_tool(name('get_trades_v3'),{'cursor':cursor})
-                        self.assertEqual(again.structuredContent['freshness'],'HISTORICAL_PAGE_REPLAY')
+                        self.assertEqual(again.structured_content['freshness'],'HISTORICAL_PAGE_REPLAY')
                         self.assertEqual(len(f.calls),before+3)
                         order=await c.call_tool(name('orders_active'),{'filters':{}})
-                        self.assertFalse(order.isError);self.assertEqual(order.structuredContent['orders'],[])
+                        self.assertFalse(order.is_error);self.assertEqual(order.structured_content['orders'],[])
                         self.assertEqual(f.calls[-1][0],'/orders-v3')
                         batch=await c.call_tool(name('orders_by_ids'),{'order_ids':[O,'0x'+'c'*64]})
-                        self.assertFalse(batch.isError);self.assertEqual(batch.structuredContent['coverage'],'PARTIAL_NOT_RETURNED_UNKNOWN')
+                        self.assertFalse(batch.is_error);self.assertEqual(batch.structured_content['coverage'],'PARTIAL_NOT_RETURNED_UNKNOWN')
                         detail=await c.call_tool(name('order_by_client_id'),{'client_id':'example'})
-                        self.assertFalse(detail.isError);self.assertEqual(detail.structuredContent['orders'][0]['status'],'PENDING')
-                        self.assertNotIn(PROXY,str(detail.structuredContent))
+                        self.assertFalse(detail.is_error);self.assertEqual(detail.structured_content['orders'][0]['status'],'PENDING')
+                        self.assertNotIn(PROXY,str(detail.structured_content))
                         f.info=claims(scope=remote.ACCOUNT)
                         reduced=(await c.list_tools()).tools;self.assertEqual(len(reduced),8)
                         call_count=len(f.calls)
-                        self.assertTrue((await c.call_tool(name('orders_active'),{'filters':{}})).isError)
+                        self.assertTrue((await c.call_tool(name('orders_active'),{'filters':{}})).is_error)
                         self.assertEqual(len(f.calls),call_count)
                         f.info=claims(active=False)
-                        denied=await raw(http,origin,'tools/call',{'name':name('get_user_balance_v3'),'arguments':{'filters':{}}})
+                        denied=await raw(http,origin,'tools/call',{'name':name('get_user_balance_v3'),'arguments':{'filters':{}}},modern=modern)
                         self.assertEqual(denied.status_code,401);self.assertEqual(len(f.calls),call_count)
-        asyncio.run(proof())
+        for modern in (False,True):
+            with self.subTest(modern=modern): asyncio.run(proof(modern))
 
     def test_wrong_subject_audience_scope_path_and_transport_rejected_before_provider(self):
         async def proof():
@@ -264,25 +274,31 @@ class A1Tests(unittest.TestCase):
                 no_network.assert_not_called()
 
     def test_bearer_echo_never_forwarded_even_json_escaped(self):
-        async def proof():
+        async def proof(modern):
             f=Fixture()
             async with listening(f) as origin,httpx.AsyncClient(trust_env=False) as http:
                 params={'name':name('get_fills_v3'),'arguments':{'filters':{'tradeId':TOKEN}}}
-                r=await raw(http,origin,'tools/call',params)
+                r=await raw(http,origin,'tools/call',params,modern=modern)
                 self.assertEqual(r.status_code,400);self.assertNotIn(TOKEN,r.text)
-                data=json.dumps({'jsonrpc':'2.0','id':42,'method':'tools/call','params':params}).replace(TOKEN,r'\u0066'+TOKEN[1:])
-                r=await http.post(origin+remote.PATH,content=data,headers={'Accept':'application/json, text/event-stream','Authorization':'Bearer '+TOKEN,'Content-Type':'application/json'})
+                payload={'jsonrpc':'2.0','id':42,'method':'tools/call','params':params}
+                headers={'Accept':'application/json, text/event-stream','Authorization':'Bearer '+TOKEN,'Content-Type':'application/json'}
+                if modern:
+                    payload['params']={**params,'_meta':{'io.modelcontextprotocol/protocolVersion':'2026-07-28','io.modelcontextprotocol/clientCapabilities':{}}}
+                    headers.update({'MCP-Protocol-Version':'2026-07-28','Mcp-Method':'tools/call','Mcp-Name':params['name']})
+                data=json.dumps(payload).replace(TOKEN,r'\u0066'+TOKEN[1:])
+                r=await http.post(origin+remote.PATH,content=data,headers=headers)
                 self.assertEqual(r.status_code,400);self.assertNotIn(TOKEN,r.text)
                 self.assertFalse(f.calls)
-        asyncio.run(proof())
+        for modern in (False,True):
+            with self.subTest(modern=modern): asyncio.run(proof(modern))
 
     def test_queued_requests_recheck_revocation_expiry_and_scope(self):
-        async def proof(changes,expected):
+        async def proof(changes,expected,modern):
             f=Fixture();f.enter=threading.Event();f.release=threading.Event()
             async with listening(f) as origin,httpx.AsyncClient(trust_env=False) as http:
-                first=asyncio.create_task(raw(http,origin,'tools/call',{'name':name('get_user_balance_v3'),'arguments':{'filters':{}}}))
+                first=asyncio.create_task(raw(http,origin,'tools/call',{'name':name('get_user_balance_v3'),'arguments':{'filters':{}}},modern=modern))
                 self.assertTrue(await asyncio.to_thread(f.enter.wait,2))
-                second=asyncio.create_task(raw(http,origin,'tools/call',{'name':name('orders_active'),'arguments':{'filters':{}}}))
+                second=asyncio.create_task(raw(http,origin,'tools/call',{'name':name('orders_active'),'arguments':{'filters':{}}},modern=modern))
                 try:
                     await asyncio.sleep(.1)
                     self.assertEqual(len(f.auth),1)
@@ -296,7 +312,8 @@ class A1Tests(unittest.TestCase):
                 self.assertEqual([x[0] for x in f.calls],['/metadata/obv3','/user/proxy','/user/balance-v3'])
                 self.assertEqual(len(f.auth),2)
         for changes,expected in [({'active':False},401),({'exp':CURRENT},401),({'scope':remote.ACCOUNT},200)]:
-            with self.subTest(changes=changes): asyncio.run(proof(changes,expected))
+            for modern in (False,True):
+                with self.subTest(changes=changes,modern=modern): asyncio.run(proof(changes,expected,modern))
 
     def test_cursor_bound_keeps_child_and_valid_parent(self):
         f=Fixture();f.repeat_next=True
@@ -319,9 +336,9 @@ class A1Tests(unittest.TestCase):
                         for n,args in [(name('get_user_balance_v3'),{'filters':{'account':'other'}}),
                                        ('sm_sx_create_orders_v3',{}),(name('get_sports'),{}),
                                        (name('get_trades_v3'),{'filters':{'nextKey':'guessed'}})]:
-                            self.assertTrue((await c.call_tool(n,args)).isError)
+                            self.assertTrue((await c.call_tool(n,args)).is_error)
                         self.assertFalse(f.calls)
                         order=await c.call_tool(name('order_by_id'),{'order_id':O})
-                        self.assertFalse(order.isError);self.assertEqual(order.structuredContent['coverage'],'NOT_RETURNED_UNKNOWN')
-                        self.assertEqual(order.structuredContent['settlement'],'NOT_INFERRED')
+                        self.assertFalse(order.is_error);self.assertEqual(order.structured_content['coverage'],'NOT_RETURNED_UNKNOWN')
+                        self.assertEqual(order.structured_content['settlement'],'NOT_INFERRED')
         asyncio.run(proof())

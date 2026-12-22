@@ -7,7 +7,7 @@ import unittest
 import anyio
 import httpx
 from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
+from mcp_wire_clients import streamable_http_client
 
 from hard.test_pr16_http import running
 from simmer_master.mcp.http import LOCAL_QUOTA_SCOPE, application
@@ -31,11 +31,12 @@ def headers(token):
 
 
 @asynccontextmanager
-async def session(url, token):
+async def session(url, token, *, modern=False):
     async with httpx.AsyncClient(headers=headers(token), trust_env=False) as hc:
         async with streamable_http_client(url, http_client=hc) as (read, write, _):
             async with ClientSession(read, write) as mcp:
-                await mcp.initialize()
+                if modern: await mcp.discover()
+                else: await mcp.initialize()
                 yield mcp
 
 
@@ -52,13 +53,14 @@ class LocalGrantQuotaTests(unittest.TestCase):
                                     authorised_sim_agent_id=AGENT)
             return application(port=port, grant=(local(A), local(B)), reads=reads)
 
-        async def test():
+        async def test(modern):
+            calls.clear()
             async with running(factory) as origin:
                 url = origin + "/mcp"
                 results = []
 
                 async def consume(token):
-                    async with session(url, token) as mcp:
+                    async with session(url, token, modern=modern) as mcp:
                         self.assertEqual([x.name for x in (await mcp.list_tools()).tools], ["sm_agent_status"])
                         results.append(await mcp.call_tool("sm_agent_status"))
 
@@ -66,10 +68,10 @@ class LocalGrantQuotaTests(unittest.TestCase):
                     tasks.start_soon(consume, A)
                     tasks.start_soon(consume, A)
                 self.assertEqual(len(results), 2)
-                self.assertTrue(all(not result.isError for result in results))
+                self.assertTrue(all(not result.is_error for result in results))
                 self.assertEqual(len(calls), 2)
                 # Reinitialize from a new connection without spending a tool slot.
-                async with session(url, A) as reconnect:
+                async with session(url, A, modern=modern) as reconnect:
                     self.assertEqual(len((await reconnect.list_tools()).tools), 1)
                 async with httpx.AsyncClient(trust_env=False) as raw:
                     anonymous = await raw.post(url, json=CALL, headers={"Accept": headers(A)["Accept"]})
@@ -87,7 +89,7 @@ class LocalGrantQuotaTests(unittest.TestCase):
                                      .status_code, 400)
                     self.assertEqual(len(calls), 2)
                     await consume(B)
-                    self.assertFalse(results[-1].isError)
+                    self.assertFalse(results[-1].is_error)
                     self.assertEqual(len(calls), 3)
                     # B would still have one own admission; A+A+B exhausted aggregate.
                     global_denied = await raw.post(url, json=CALL, headers=headers(B))
@@ -97,7 +99,8 @@ class LocalGrantQuotaTests(unittest.TestCase):
                 ("GET", "https://api.simmer.markets/api/sdk/agents/me", "Bearer upstream-only-fixture-key")
             ] * 3)
 
-        anyio.run(test)
+        for modern in (False,True):
+            with self.subTest(modern=modern): anyio.run(test,modern)
 
     def test_profile_requires_exact_pair_scope_and_loopback(self):
         for invalid in ((local(A),), (local(A), local(A)), (local(A), local(B, HEALTH_ONLY)),

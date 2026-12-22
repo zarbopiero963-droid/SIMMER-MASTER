@@ -43,13 +43,13 @@ class HistoryArchiveTests(unittest.TestCase):
                             self.assertNotIn("sm_sim_market_observation",names)
                             self.assertNotIn("sm_sim_order",names)
                             t=names[HISTORY_ARCHIVE_TOOL]
-                            self.assertTrue(t.annotations.readOnlyHint)
+                            self.assertTrue(t.annotations.read_only_hint)
                             q={"dataset":PRICE_CIVIL,"market_id":"book-test","interval_minutes":60,
                                "start":"2026-01-03 00:00:00","end":"2026-01-04 00:00:00"}
                             response=await client.call_tool(t.name,q)
-                            self.assertFalse(response.isError,response.structuredContent)
-                            out=response.structuredContent
-                            Draft202012Validator(t.outputSchema).validate(out)
+                            self.assertFalse(response.is_error,response.structured_content)
+                            out=response.structured_content
+                            Draft202012Validator(t.output_schema).validate(out)
                             self.assertEqual((out["source"],out["provenance"]),("project","derived"))
                             self.assertFalse(out["complete"])
                             data=out["data"]
@@ -59,5 +59,5 @@ class HistoryArchiveTests(unittest.TestCase):
                             self.assertEqual(data["observations"][0]["point"]["timestamp"],kwargs["points"][0]["timestamp"])
                             self.assertFalse(data["provider_coverage_attested"])
                             wrong=await client.call_tool(t.name,{**q,"start":"2026-01-03T00:00:00Z"})
-                            self.assertTrue(wrong.isError)
+                            self.assertTrue(wrong.is_error)
             anyio.run(verify)

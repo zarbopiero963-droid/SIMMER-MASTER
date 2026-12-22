@@ -27,6 +27,7 @@ from ..multiprovider.sx_v3_read import ReadError, SXV3Read, TORONTO
 from .oauth import HTTPSIntrospection, _numeric, bearer
 from .registry import Registry
 from .request_context import RateBucket
+from .http_protocol import VERSIONS, validate_routing
 
 HOST = "127.0.0.1"
 PATH = "/mcp"
@@ -34,7 +35,6 @@ WELL_KNOWN = "/.well-known/oauth-protected-resource/mcp"
 CATALOG = "toronto:catalog:read"
 MARKET = "toronto:market:read"
 MAX_BODY = 65_536
-VERSIONS = {b"2025-03-26", b"2025-06-18", b"2025-11-25"}
 
 CATALOG_OPS = (
     "getSports", "getLeagues", "getActiveLeagues", "getActiveFixtures", "getFixtureStatus",
@@ -152,14 +152,14 @@ def _server(public, market, *, source):
 
     delegate = sdk_compat.call_tool_delegate(server)
 
-    async def dispatch(request):
+    async def dispatch(ctx, params):
         # The stock SDK logs unknown tool names. Do not send untrusted names
         # through that branch; the denial is fixed and is scoped to this server.
-        if request.params.name not in handlers:
-            return types.ServerResult(types.CallToolResult(isError=True, content=[
+        if params.name not in handlers:
+            return types.CallToolResult(isError=True, content=[
                 types.TextContent(type="text", text="SX_REMOTE_UNAVAILABLE_OR_INVALID_INPUT"),
-            ]))
-        return await delegate(request)
+            ])
+        return await delegate(ctx, params)
 
     sdk_compat.set_call_tool_delegate(server, dispatch)
     return server
@@ -208,11 +208,11 @@ def _discovery_server(public, market, *, source):
         return result
 
     delegate=sdk_compat.call_tool_delegate(server)
-    async def dispatch(request):
-        if request.params.name not in registry.dispatch:
-            return types.ServerResult(types.CallToolResult(isError=True,content=[
-                types.TextContent(type="text",text="SX_REMOTE_UNAVAILABLE_OR_INVALID_INPUT")]))
-        return await delegate(request)
+    async def dispatch(ctx, params):
+        if params.name not in registry.dispatch:
+            return types.CallToolResult(isError=True,content=[
+                types.TextContent(type="text",text="SX_REMOTE_UNAVAILABLE_OR_INVALID_INPUT")])
+        return await delegate(ctx, params)
     sdk_compat.set_call_tool_delegate(server, dispatch)
     return server
 
@@ -358,6 +358,11 @@ def _protected_app(*, port, oauth, path, well_known, required_scope, extra_scope
             if method != "POST":
                 await respond(405, {"Allow": "POST"})
                 return
+            try:
+                validate_routing(pairs, body)
+            except ValueError:
+                await respond(400)
+                return
             if (retry := authorized.retry_after()) is not None:
                 await respond(429, {"Retry-After": str(retry)})
                 return
@@ -372,7 +377,7 @@ def _protected_app(*, port, oauth, path, well_known, required_scope, extra_scope
 
             # Only SDK protocol headers pass inward; OAuth, cookies and forwarded
             # headers are never passed to a tool or to the provider.
-            allowed = {b"accept", b"content-type", b"host", b"origin", b"mcp-protocol-version"}
+            allowed = {b"accept", b"content-type", b"host", b"origin", b"mcp-protocol-version", b"mcp-method", b"mcp-name"}
             clean = dict(scope, headers=[(k, v) for k, v in pairs if k in allowed])
             selected = market_manager if market_scope else catalog_manager
             await selected.handle_request(clean, replay, no_store)

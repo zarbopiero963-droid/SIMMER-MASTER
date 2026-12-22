@@ -53,21 +53,21 @@ class PaperStdioTest(unittest.TestCase):
             async with stdio_client(self._runtime()) as (reader, writer):
                 async with ClientSession(reader, writer) as session:
                     handshake = await session.initialize()
-                    self.assertEqual(handshake.serverInfo.name, "simmer-master-paper-inspection")
+                    self.assertEqual(handshake.server_info.name, "simmer-master-paper-inspection")
                     listed = (await session.list_tools()).tools
                     self.assertEqual({t.name for t in listed}, {"paper_state", "paper_audit", "paper_receipt"})
-                    self.assertTrue(all(t.annotations.readOnlyHint and not t.annotations.openWorldHint for t in listed))
+                    self.assertTrue(all(t.annotations.read_only_hint and not t.annotations.open_world_hint for t in listed))
                     for tool in listed:
-                        self.assertEqual(tool.inputSchema["properties"]["mode"]["const"], "PAPER")
+                        self.assertEqual(tool.input_schema["properties"]["mode"]["const"], "PAPER")
                     state = await session.call_tool("paper_state", {"mode": "PAPER"})
                     audit = await session.call_tool("paper_audit", {"mode": "PAPER"})
                     receipt = await session.call_tool("paper_receipt", {"mode": "PAPER", "sequence": 1})
                     for result in (state, audit, receipt):
-                        self.assertFalse(result.isError, result)
-                        self.assertEqual(result.structuredContent["source"], "LOCAL_PAPER_NOT_PROVIDER")
+                        self.assertFalse(result.is_error, result)
+                        self.assertEqual(result.structured_content["source"], "LOCAL_PAPER_NOT_PROVIDER")
                         self.assertNotIn("never-export-this-key", result.model_dump_json())
                         self.assertNotIn("fixture-not-a-credential", result.model_dump_json())
-                    wallet, proof, order = [r.structuredContent["data"] for r in (state, audit, receipt)]
+                    wallet, proof, order = [r.structured_content["data"] for r in (state, audit, receipt)]
                     self.assertEqual(wallet["cash"], proof["cash"])
                     self.assertEqual(proof["cash"], order["cash"])
                     self.assertEqual(wallet["positions"], {"T": {"basis": "21/40", "quantity": "1"}})
@@ -84,7 +84,7 @@ class PaperStdioTest(unittest.TestCase):
                                ("paper_state", {"mode": "PAPER", "path": str(self.root)})]
                     for name, args in invalid:
                         with self.subTest(name=name, args=args):
-                            self.assertTrue((await session.call_tool(name, args)).isError)
+                            self.assertTrue((await session.call_tool(name, args)).is_error)
         asyncio.run(run())
         self.assertEqual(self._files(), before)
 
@@ -103,12 +103,12 @@ class PaperStdioTest(unittest.TestCase):
             async with stdio_client(self._runtime()) as (reader, writer):
                 async with ClientSession(reader, writer) as session:
                     await session.initialize()
-                    self.assertFalse((await session.call_tool("paper_state", {"mode": "PAPER"})).isError)
+                    self.assertFalse((await session.call_tool("paper_state", {"mode": "PAPER"})).is_error)
                     replacement = alpha.path / "paper.sqlite3"
                     shutil.copyfile(beta.path / "paper.sqlite3", replacement)
                     for name, args in (("paper_state", {}), ("paper_audit", {}), ("paper_receipt", {"sequence": 1})):
                         outcome = await session.call_tool(name, {"mode": "PAPER", **args})
-                        self.assertEqual((outcome.isError, outcome.content[0].text), (True, "PAPER_INSPECTION_FAILED"))
+                        self.assertEqual((outcome.is_error, outcome.content[0].text), (True, "PAPER_INSPECTION_FAILED"))
         asyncio.run(run())
         self.assertEqual((alpha.path / "paper.sqlite3").read_bytes(),
                          (beta.path / "paper.sqlite3").read_bytes())

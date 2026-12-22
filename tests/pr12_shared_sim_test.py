@@ -137,12 +137,12 @@ class SharedSimTest(unittest.TestCase):
                                    {"agent_id":"fixture_a"} if f=="cooldowns" else {})
                             res=await c.call_tool(name,params)
                             if f=="accounting":
-                                self.assertFalse(res.isError)
-                                self.assertEqual(res.structuredContent["provenance"],"fixture")
-                                self.assertIn("SIM_cents",str(res.structuredContent))
+                                self.assertFalse(res.is_error)
+                                self.assertEqual(res.structured_content["provenance"],"fixture")
+                                self.assertIn("SIM_cents",str(res.structured_content))
                             else:
-                                self.assertTrue(res.isError)
-                                self.assertEqual(res.structuredContent["error"]["code"],
+                                self.assertTrue(res.is_error)
+                                self.assertEqual(res.structured_content["error"]["code"],
                                      "POLICY_DENIED" if f=="review" else "BLOCKED_AUTHORIZATION")
         anyio.run(go)
 

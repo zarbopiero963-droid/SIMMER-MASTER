@@ -66,13 +66,25 @@ def frozen_schemas():
     return {row["name"] for row in entries}
 
 
+def wire_attr(obj, legacy, modern):
+    # The notebook installs the user's exact reviewed checkout. Only the two
+    # documented SDK pins are supported; no fallback if an attribute is absent.
+    client = version("mcp")
+    if client == "1.29.0":
+        return getattr(obj, legacy)
+    if client == "2.4.0":
+        return getattr(obj, modern)
+    raise LabError("Unsupported pinned MCP client")
+
+
+
 def verify_response(response, tool, evidence, sha):
-    body = response.structuredContent
+    body = wire_attr(response, "structuredContent", "structured_content")
     must(type(body) is dict and len(response.content) == 1)
     must(json.loads(response.content[0].text) == body)
-    Draft202012Validator(tool.outputSchema).validate(body)
-    must(bool(response.isError) == (body["status"] == "error"))
-    if not response.isError:
+    Draft202012Validator(wire_attr(tool, "outputSchema", "output_schema")).validate(body)
+    must(bool(wire_attr(response, "isError", "is_error")) == (body["status"] == "error"))
+    if not wire_attr(response, "isError", "is_error"):
         must(body.get("provenance") == "provider")
         ref = body.get("evidence_ref", "")
         must(bool(re.fullmatch(r"sha256:[a-f0-9]{64}", ref)))
@@ -145,10 +157,10 @@ runpy.run_module("simmer_master.mcp_stdio", run_name="__main__")
                         await session.initialize()
                         tools = {t.name: t for t in (await session.list_tools()).tools}
                         enforce_discovery(tools)
-                        must(tools.keys() == allowed and all(t.annotations.readOnlyHint for t in tools.values()))
+                        must(tools.keys() == allowed and all(wire_attr(t.annotations, "readOnlyHint", "read_only_hint") for t in tools.values()))
                         for t in tools.values():
-                            Draft202012Validator.check_schema(t.inputSchema)
-                            Draft202012Validator.check_schema(t.outputSchema)
+                            Draft202012Validator.check_schema(wire_attr(t, "inputSchema", "input_schema"))
+                            Draft202012Validator.check_schema(wire_attr(t, "outputSchema", "output_schema"))
                         status("MCP_STDIO_DISCOVERY", "PASS_LOCAL", discovered=len(tools),
                                canonical_matches=len(frozen & tools.keys()))
                         if not key:
@@ -162,7 +174,7 @@ runpy.run_module("simmer_master.mcp_stdio", run_name="__main__")
                         for name in ("sm_get_health", "sm_agent_status"):
                             response = await session.call_tool(name, arguments={})
                             body = verify_response(response, tools[name], evidence, sha)
-                            if response.isError:
+                            if wire_attr(response, "isError", "is_error"):
                                 status(name, "PROVIDER_OBSERVATION_FAILED", code=body["error"]["code"])
                             else:
                                 status(name, "PROVIDER_READ_OBSERVED", receipt_sha256=body["evidence_ref"][7:])
@@ -170,7 +182,7 @@ runpy.run_module("simmer_master.mcp_stdio", run_name="__main__")
                             name = "sm_portfolio"
                             response = await session.call_tool(name, arguments={"venue":"sim"})
                             body = verify_response(response, tools[name], evidence, sha)
-                            if response.isError:
+                            if wire_attr(response, "isError", "is_error"):
                                 status("SIM_PORTFOLIO_REST_SDK_MCP", "PROVIDER_OBSERVATION_FAILED",
                                        code=body["error"]["code"])
                             else:

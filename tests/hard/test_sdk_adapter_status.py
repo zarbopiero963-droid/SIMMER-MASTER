@@ -47,32 +47,32 @@ class LocalSdkAdapterStatusTests(unittest.TestCase):
                         self.assertEqual(set(tools), expected)
                         self.assertTrue(set(tools).isdisjoint(registered_financial_names()))
                         denied = await session.call_tool("sm_wallet_link", {})
-                        self.assertTrue(denied.isError)
-                        self.assertEqual(denied.structuredContent["error"]["code"], "POLICY_DENIED")
+                        self.assertTrue(denied.is_error)
+                        self.assertEqual(denied.structured_content["error"]["code"], "POLICY_DENIED")
                         got = await session.call_tool(TOOL_NAME, {})
                         if not enabled:
-                            self.assertTrue(got.isError)
-                            self.assertEqual(got.structuredContent["error"]["code"], "POLICY_DENIED")
+                            self.assertTrue(got.is_error)
+                            self.assertEqual(got.structured_content["error"]["code"], "POLICY_DENIED")
                         else:
                             tool = tools[TOOL_NAME]
-                            self.assertTrue(tool.annotations.readOnlyHint)
-                            self.assertFalse(tool.annotations.destructiveHint)
-                            self.assertFalse(tool.annotations.openWorldHint)
-                            self.assertEqual(tool.inputSchema, contract(ERR)["inputSchema"])
-                            self.assertEqual(tool.outputSchema, contract(ERR)["outputSchema"])
-                            self.assertFalse(got.isError)
-                            payload = got.structuredContent
-                            Draft202012Validator(tool.outputSchema).validate(payload)
+                            self.assertTrue(tool.annotations.read_only_hint)
+                            self.assertFalse(tool.annotations.destructive_hint)
+                            self.assertFalse(tool.annotations.open_world_hint)
+                            self.assertEqual(tool.input_schema, contract(ERR)["inputSchema"])
+                            self.assertEqual(tool.output_schema, contract(ERR)["outputSchema"])
+                            self.assertFalse(got.is_error)
+                            payload = got.structured_content
+                            Draft202012Validator(tool.output_schema).validate(payload)
                             self.assertEqual(json.loads(got.content[0].text), payload)
                             self.assertEqual(payload["data"]["configured_guard"], "NOT_CONFIGURED")
                             self.assertEqual(payload["data"]["observed_provider_parity"], "NOT_RUN")
                             self.assertEqual(payload["evidence_ref"], "sha256:"+hashlib.sha256(
                                 canonical(payload["data"]).encode("ascii")).hexdigest())
                             bad = await session.call_tool(TOOL_NAME, {"api_key":"reject_me"})
-                            self.assertTrue(bad.isError)
-                            self.assertEqual(bad.structuredContent["error"]["code"], "VALIDATION_ERROR")
+                            self.assertTrue(bad.is_error)
+                            self.assertEqual(bad.structured_content["error"]["code"], "VALIDATION_ERROR")
                             self.assertNotIn("reject_me", bad.content[0].text)
-                            Draft202012Validator(tool.outputSchema).validate(bad.structuredContent)
+                            Draft202012Validator(tool.output_schema).validate(bad.structured_content)
             self.assertEqual(list(receipts.iterdir()), [])
         with tempfile.TemporaryDirectory() as raw:
             root = Path(raw)
@@ -113,12 +113,12 @@ class LocalSdkAdapterStatusTests(unittest.TestCase):
                     app = build_server(reads, evidence=evidence, sdk_status_enabled=True)
                     with patch.object(reads, "_get", side_effect=AssertionError("provider path")) as get, \
                          patch.object(evidence, "record", side_effect=AssertionError("provider receipt")) as record:
-                        raw_result = await app.request_handlers[types.CallToolRequest](
-                            types.CallToolRequest(method="tools/call",
-                                                  params=types.CallToolRequestParams(name=TOOL_NAME, arguments={})))
-                        self.assertFalse(raw_result.root.isError)
-                        self.assertEqual(raw_result.root.structuredContent["source"], "project")
-                        self.assertEqual(raw_result.root.structuredContent["data"]["configured_guard"],
+                        from mcp import Client
+                        async with Client(app, mode="legacy") as c:
+                            raw_result = await c.session.call_tool(TOOL_NAME, {})
+                        self.assertFalse(raw_result.is_error)
+                        self.assertEqual(raw_result.structured_content["source"], "project")
+                        self.assertEqual(raw_result.structured_content["data"]["configured_guard"],
                                          "INITIALIZED_LOCAL_ONLY")
                         self.assertEqual(get.call_count, 0)
                         self.assertEqual(record.call_count, 0)

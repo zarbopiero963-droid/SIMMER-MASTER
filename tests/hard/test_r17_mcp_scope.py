@@ -6,7 +6,7 @@ import unittest
 import anyio
 import httpx
 from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
+from mcp_wire_clients import streamable_http_client
 from pydantic import AnyUrl
 
 from simmer_master.mcp.http import HOST, application
@@ -46,16 +46,16 @@ class GrantToolScope(unittest.TestCase):
                     async with ClientSession(read, write) as m:
                         await m.initialize()
                         self.assertEqual([x.name for x in (await m.list_tools()).tools], ["sm_get_health"])
-                        resource = await m.read_resource(AnyUrl(URI))
+                        resource = await m.read_resource(URI)
                         self.assertEqual(json.loads(resource.contents[0].text)["tool_count"], 1)
                         for name in ("sm_agent_status", "sm_briefing", "sm_sim_order"):
                             denial = await m.call_tool(name)
-                            self.assertTrue(denial.isError)
-                            self.assertEqual(denial.structuredContent["error"]["code"], "POLICY_DENIED")
+                            self.assertTrue(denial.is_error)
+                            self.assertEqual(denial.structured_content["error"]["code"], "POLICY_DENIED")
                         self.assertEqual(upstream, [])
                         health = await m.call_tool("sm_get_health")
-                        self.assertFalse(health.isError)
-                        self.assertEqual(health.structuredContent["provenance"], "fixture")
+                        self.assertFalse(health.is_error)
+                        self.assertEqual(health.structured_content["provenance"], "fixture")
                         self.assertEqual(len(upstream), 1)
                         self.assertNotIn(TOKEN, repr(upstream))
                         active = False

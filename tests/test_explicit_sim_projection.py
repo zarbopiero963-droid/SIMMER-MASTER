@@ -117,13 +117,13 @@ with patch("simmer_master.rest_reads._read_with_deadline", wire):
                                              {"venue":"polymarket"}, {"venue":"kalshi"}, {"venue":"SIM"},
                                              {"venue":"sim", "mode":"SIM"}, {"venue":"simmer"}):
                                     with self.subTest(name=name, args=args):
-                                        self.assertTrue((await client.call_tool(name,args)).isError)
+                                        self.assertTrue((await client.call_tool(name,args)).is_error)
                             self.assertFalse(trace.exists())
                             for name in ("sm_portfolio","sm_positions"):
                                 result = await client.call_tool(name, {"venue":"sim"})
-                                self.assertFalse(result.isError, result.structuredContent)
-                                body = result.structuredContent
-                                Draft202012Validator(tools[name].outputSchema).validate(body)
+                                self.assertFalse(result.is_error, result.structured_content)
+                                body = result.structured_content
+                                Draft202012Validator(tools[name].output_schema).validate(body)
                                 self.assertEqual(body["provenance"], "fixture")
                                 self.assertEqual(body["data"]["currency"], "SIM")
                                 self.assertNotIn("not-for-client", str(body))

@@ -4,7 +4,7 @@ import asyncio
 import httpx
 import uvicorn
 from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
+from mcp_wire_clients import streamable_http_client
 import json
 import os
 from pathlib import Path

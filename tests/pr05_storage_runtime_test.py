@@ -159,19 +159,19 @@ class RuntimeStorage(unittest.TestCase):
                         await client.initialize()
                         tools = {t.name:t for t in (await client.list_tools()).tools}
                         tool = tools["sm_operation_status"]
-                        self.assertTrue(tool.annotations.readOnlyHint)
+                        self.assertTrue(tool.annotations.read_only_hint)
                         result = await client.call_tool(tool.name,{"operation_id":op})
-                        row = result.structuredContent
-                        self.assertFalse(result.isError,row)
+                        row = result.structured_content
+                        self.assertFalse(result.is_error,row)
                         self.assertEqual(json.loads(result.content[0].text),row)
                         self.assertEqual((row["source"],row["provenance"]),("project","derived"))
                         record = {x["field_id"]:x["value"] for x in row["data"]["records"][0]["fields"]}
                         self.assertEqual(record,self.journal.operation_status(op))
                         for args in ({"operation_id":op,"scope":"other"},{"operation_id":"../../etc"}):
                             error = await client.call_tool(tool.name,args)
-                            self.assertTrue(error.isError)
-                            self.assertEqual(error.structuredContent["error"]["code"], "VALIDATION_ERROR")
+                            self.assertTrue(error.is_error)
+                            self.assertEqual(error.structured_content["error"]["code"], "VALIDATION_ERROR")
                         miss = await client.call_tool(tool.name,{"operation_id":"op_"+"0"*32})
-                        self.assertEqual(miss.structuredContent["data"]["records"][0]["fields"][0]["value"],"NOT_FOUND")
+                        self.assertEqual(miss.structured_content["data"]["records"][0]["fields"][0]["value"],"NOT_FOUND")
                         self.assertEqual(list(evidence.iterdir()),[])
         anyio.run(verify)

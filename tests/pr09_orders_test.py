@@ -479,16 +479,16 @@ class Orders(unittest.TestCase):
                         for name,args in [("sm_get_orders_open",{}),("sm_sim_batch",BATCH),
                                           ("sm_delete_orders_order_id",cancel)]:
                             x=await client.call_tool(name,args)
-                            self.assertFalse(x.isError,x.structuredContent)
-                            self.assertEqual(x.structuredContent["provenance"],"fixture")
+                            self.assertFalse(x.is_error,x.structured_content)
+                            self.assertEqual(x.structured_content["provenance"],"fixture")
                         for name,args,code in [
                               ("sm_delete_orders",{"review_ref":"fixture"},"POLICY_DENIED"),
                               ("sm_delete_markets_market_id_orders",{"review_ref":"fixture"},"POLICY_DENIED"),
                               ("sm_delete_orders_order_id",dict(cancel,dry_run=False),"BLOCKED_PROVIDER_CONTRACT"),
                               ("sm_sim_batch",dict(BATCH,dry_run=False),"BLOCKED_AUTHORIZATION")]:
                             x=await client.call_tool(name,args)
-                            self.assertTrue(x.isError,x.structuredContent)
-                            self.assertEqual(x.structuredContent["error"]["code"],code)
+                            self.assertTrue(x.is_error,x.structured_content)
+                            self.assertEqual(x.structured_content["error"]["code"],code)
         anyio.run(verify)
 
     @staticmethod

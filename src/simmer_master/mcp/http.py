@@ -20,6 +20,7 @@ from starlette.routing import Route
 import uvicorn
 
 from .request_context import RateBucket, admit, http_request_id
+from .http_protocol import VERSIONS, validate_routing
 from .strategy_grant import StrategyGrantReports
 from .oauth import (HEALTH_ONLY, HTTP_EXPLICIT_READ_TOOLS, HTTP_PUBLIC_CATALOG_TOOLS, HTTP_PUBLIC_SKILL_TOOLS,
                     HTTP_READ_TOOLS, LocalGrant, OAuthGrant, SCOPE, bearer)
@@ -37,7 +38,6 @@ MAX_BODY = 65_536
 LOCAL_QUOTA_TOOL = "sm_agent_status"
 LOCAL_QUOTA_SCOPE = frozenset({LOCAL_QUOTA_TOOL})
 LOCAL_QUOTA_PROTOCOL = frozenset({"initialize", "notifications/initialized", "ping", "tools/list"})
-VERSIONS = {b"2025-03-26", b"2025-06-18", b"2025-11-25"}
 
 
 def _fixture(method, url, headers, timeout):
@@ -69,13 +69,13 @@ def _unique_json_fields(pairs):
     return result
 
 
-def _quota_operation(body):
+def _quota_operation(body, *, modern=False):
     """Reject ambiguous/batch envelopes before exposing them to the MCP layer."""
     value = json.loads(body.decode("utf-8"), object_pairs_hook=_unique_json_fields)
     if type(value) is not dict or value.get("jsonrpc") != "2.0" or type(value.get("method")) is not str:
         raise ValueError("Expected one MCP message")
     method = value["method"]
-    if method in LOCAL_QUOTA_PROTOCOL:
+    if method in LOCAL_QUOTA_PROTOCOL or (modern and method == "server/discover"):
         return False
     if method != "tools/call":
         raise PermissionError("MCP method outside this profile")
@@ -289,9 +289,14 @@ def application(*, port: int, grant, reads=None, evidence=None, canonical_https_
             if deadline.cancel_called:
                 await Response(status_code=408, headers=shared)(scope, receive, send)
                 return
+            try:
+                modern = validate_routing(pairs, body)
+            except ValueError:
+                await Response(status_code=400, headers=shared)(scope, receive, send)
+                return
             if matched is not None:
                 try:
-                    charge = _quota_operation(body)
+                    charge = _quota_operation(body, modern=modern)
                 except (ValueError, RecursionError):
                     await Response(status_code=400, headers=shared)(scope, receive, send)
                     return

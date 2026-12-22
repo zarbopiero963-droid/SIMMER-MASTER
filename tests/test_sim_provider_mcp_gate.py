@@ -410,14 +410,14 @@ with patch("simmer_master.execution.sim_order._verify_provider_sim_scope"), \\
                         async with ClientSession(read, write) as client:
                             await client.initialize()
                             first = await client.call_tool("sm_sim_order", args)
-                            self.assertFalse(first.isError, first.structuredContent)
-                            out = first.structuredContent
+                            self.assertFalse(first.is_error, first.structured_content)
+                            out = first.structured_content
                             self.assertEqual((out["status"], out["complete"]), ("pending", False))
                             self.assertIn("evidence_ref", out)
                             op = out["data"]["legs"][0]["leg_ref"]
                             repeated = await client.call_tool("sm_sim_order", args)
-                            self.assertTrue(repeated.isError)
-                            self.assertEqual(repeated.structuredContent["error"]["code"], "AMBIGUOUS_COMMIT")
+                            self.assertTrue(repeated.is_error)
+                            self.assertEqual(repeated.structured_content["error"]["code"], "AMBIGUOUS_COMMIT")
                             self.assertEqual(journal.operation_status(op)["status"], "AMBIGUOUS")
                             stored = json.loads((directory / ("sim-ack-" + op + ".json")).read_bytes())
                             self.assertEqual(stored["provider_receipt_ref"], out["data"]["receipt_ref"])
@@ -554,9 +554,9 @@ with patch("simmer_master.execution.sim_order._verify_provider_sim_scope") as pr
                                 await client.initialize()
                                 first = await client.call_tool(tool, params)
                                 if case in ("before", "paused", "timeout", "post-403", "post-429"):
-                                    self.assertTrue(first.isError, first.structuredContent)
+                                    self.assertTrue(first.is_error, first.structured_content)
                                     if case in ("timeout", "post-403", "post-429"):
-                                        error = first.structuredContent["error"]
+                                        error = first.structured_content["error"]
                                         self.assertEqual(error["code"], "AMBIGUOUS_COMMIT")
                                         self.assertNotIn("retry_after_ms", error)
                                         self.assertNotIn("fixture private response", first.model_dump_json())
@@ -568,25 +568,25 @@ with patch("simmer_master.execution.sim_order._verify_provider_sim_scope") as pr
                                         else:
                                             self.assertIn(expected_http, error["message"])
                                 else:
-                                    self.assertFalse(first.isError, first.structuredContent)
-                                    self.assertEqual(first.structuredContent["status"], "pending")
-                                    self.assertIn("evidence_ref", first.structuredContent)
+                                    self.assertFalse(first.is_error, first.structured_content)
+                                    self.assertEqual(first.structured_content["status"], "pending")
+                                    self.assertIn("evidence_ref", first.structured_content)
                                     self.assertNotIn("mocked-trade", first.model_dump_json())
                                     if case in ("buy", "sell"):
                                         expected_status = "matched" if buy else "mismatch"
                                         self.assertIn("SIM ledger position: " + expected_status,
-                                                      first.structuredContent["warnings"])
+                                                      first.structured_content["warnings"])
                                 if grant_id and buy:
                                     self.assertTrue(journal.revoke_sim_strategy_grant(grant_id))
                                     second = await client.call_tool(
                                         tool, dict(params, idempotency_key="test-key-00000002"))
-                                    self.assertEqual(second.structuredContent["error"]["code"], "BLOCKED_AUTHORIZATION")
+                                    self.assertEqual(second.structured_content["error"]["code"], "BLOCKED_AUTHORIZATION")
                                 elif case in ("buy", "after", "timeout", "post-403", "post-429"):
                                     repeat = await client.call_tool(tool, params)
-                                    self.assertEqual(repeat.structuredContent["error"]["code"], "AMBIGUOUS_COMMIT")
+                                    self.assertEqual(repeat.structured_content["error"]["code"], "AMBIGUOUS_COMMIT")
                                     self.assertNotIn("Provider HTTP status",
-                                                     repeat.structuredContent["error"]["message"])
-                                    self.assertNotIn("retry_after_ms", repeat.structuredContent["error"])
+                                                     repeat.structured_content["error"]["message"])
+                                    self.assertNotIn("retry_after_ms", repeat.structured_content["error"])
                 anyio.run(check)
                 seq = directory / "sequence.log"
                 observed = seq.read_text().splitlines() if seq.exists() else []

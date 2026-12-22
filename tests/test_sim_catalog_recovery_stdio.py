@@ -46,11 +46,11 @@ class RecoveryStdioTests(unittest.TestCase):
                         async with ClientSession(*channels) as client:
                             await client.initialize()
                             t = next(t for t in (await client.list_tools()).tools if t.name == RECOVERY_TOOL_NAME)
-                            self.assertTrue(t.annotations.readOnlyHint)
+                            self.assertTrue(t.annotations.read_only_hint)
                             result = await client.call_tool(t.name, args)
-                            self.assertEqual(result.isError, is_error, result.structuredContent)
-                            Draft202012Validator(t.outputSchema).validate(result.structuredContent)
-                            return result.structuredContent
+                            self.assertEqual(result.is_error, is_error, result.structured_content)
+                            Draft202012Validator(t.output_schema).validate(result.structured_content)
+                            return result.structured_content
             def offsets(path):
                 return [p["offset"][0] for route,p in json.loads(path.read_text()) if route == "/api/sdk/markets"]
             a,b,c = (Path(work) / v for v in "abc")

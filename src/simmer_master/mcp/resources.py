@@ -2,7 +2,6 @@
 
 from simmer_master.mcp import sdk_compat
 from mcp import types
-from pydantic import AnyUrl
 
 from .registry import canonical
 
@@ -14,7 +13,7 @@ def register(server, registry, *, transport):
         raise ValueError("Invalid MCP manifest transport")
     @sdk_compat.register_list_resources(server)
     async def list_resources():
-        return [types.Resource(uri=AnyUrl(URI), name="gateway-manifest", mimeType="application/json",
+        return [types.Resource(uri=URI, name="gateway-manifest", mimeType="application/json",
                                description="Local discovery fingerprint, not a provider attestation.")]
 
     @sdk_compat.register_list_resource_templates(server)

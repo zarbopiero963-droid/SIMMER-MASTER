@@ -68,15 +68,15 @@ class SimCatalogMcpTests(unittest.TestCase):
                             self.assertIn(TOOL_NAME, tools)
                             self.assertNotIn("sm_market_catalog", tools)
                             self.assertNotIn("sm_sim_order", tools)
-                            self.assertTrue(tools[TOOL_NAME].annotations.readOnlyHint)
-                            validator = Draft202012Validator(tools[TOOL_NAME].outputSchema)
+                            self.assertTrue(tools[TOOL_NAME].annotations.read_only_hint)
+                            validator = Draft202012Validator(tools[TOOL_NAME].output_schema)
                             for args in ({}, {"venue":"LIVE"}, {"venue":"SIM"}, {"venue":"polymarket"},
                                          {"venue":"simmer"}, {"venue":"sim","mode":"LIVE"},
                                          {"venue":"sim","category":"sports"}, {"venue":"sim","limit":501}):
                                 result = await client.call_tool(TOOL_NAME, args)
-                                self.assertTrue(result.isError)
-                                validator.validate(result.structuredContent)
-                                self.assertEqual(result.structuredContent["error"]["code"], "VALIDATION_ERROR")
+                                self.assertTrue(result.is_error)
+                                validator.validate(result.structured_content)
+                                self.assertEqual(result.structured_content["error"]["code"], "VALIDATION_ERROR")
                             self.assertFalse(trace.exists())
                             for args, row, next_offset in [
                                 ({"venue":"sim","limit":1}, "row-0", 1),
@@ -84,8 +84,8 @@ class SimCatalogMcpTests(unittest.TestCase):
                                   "tradeable_only":False}, "row-1", 2),
                             ]:
                                 result = await client.call_tool(TOOL_NAME, args)
-                                self.assertFalse(result.isError, result.structuredContent)
-                                body = result.structuredContent
+                                self.assertFalse(result.is_error, result.structured_content)
+                                body = result.structured_content
                                 validator.validate(body)
                                 self.assertEqual(json.loads(result.content[0].text), body)
                                 self.assertEqual(body["provenance"], "fixture")
@@ -134,12 +134,12 @@ class SimCatalogMcpTests(unittest.TestCase):
                             await client.initialize()
                             t = next(t for t in (await client.list_tools()).tools if t.name == TOOL_NAME)
                             invalid = await client.call_tool(t.name, {"venue":"sim","ids":["row-0", "row-0"]})
-                            self.assertTrue(invalid.isError)
+                            self.assertTrue(invalid.is_error)
                             self.assertFalse(trace.exists())
                             result = await client.call_tool(t.name, {"venue":"sim","ids":["missing","row-0"],"limit":2})
-                            self.assertFalse(result.isError, result.structuredContent)
-                            body = result.structuredContent
-                            Draft202012Validator(t.outputSchema).validate(body)
+                            self.assertFalse(result.is_error, result.structured_content)
+                            body = result.structured_content
+                            Draft202012Validator(t.output_schema).validate(body)
                             self.assertFalse(body["complete"])
                             self.assertEqual(body["data"]["id_lookup"], {"requested_ids":["missing","row-0"],
                                                                          "not_returned_ids": ["missing"]})
@@ -160,7 +160,7 @@ class SimCatalogMcpTests(unittest.TestCase):
                             result = {t.name for t in (await client.list_tools()).tools}
                             if opt_in:
                                 blocked = await client.call_tool(TOOL_NAME, {"venue":"sim"})
-                                self.assertEqual(blocked.structuredContent["error"]["code"], "BLOCKED_AUTHORIZATION")
+                                self.assertEqual(blocked.structured_content["error"]["code"], "BLOCKED_AUTHORIZATION")
                             return result
             base = anyio.run(names, False)
             extended = anyio.run(names, True)

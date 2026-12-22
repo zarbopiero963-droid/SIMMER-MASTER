@@ -39,10 +39,10 @@ jobs:
         run: |
           tmp="$(mktemp -d)"
           trap 'rm -rf -- "$tmp"' EXIT
-          # -t tests makes tests/hard and tests/fast importable as packages
-          # ("hard.*", "fast.*"), which partial workflows did not do.
+          # Python 3.12 top-level discovery misses non-package hard/fast/audit/postgres.
+          # The runner includes them explicitly and deduplicates identical imported tests.
           env -i "PATH=$PATH" "HOME=$tmp" "PYTHONPATH=$PWD/src:$PWD/tests" \
-            python -m unittest discover -s tests -p '*test*.py' -t tests
+            python -m run_full_offline
       - name: Agent37 SIM chat Node suite
         shell: bash
         run: |

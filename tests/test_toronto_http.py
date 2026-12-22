@@ -8,7 +8,7 @@ import httpx
 import unittest
 import uvicorn
 from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
+from mcp_wire_clients import streamable_http_client
 
 from simmer_master.mcp import toronto_http as remote
 
@@ -97,21 +97,21 @@ class TestTorontoHttp(unittest.TestCase):
                             expected = set(map(remote._tool_name, (*remote.CATALOG_OPS, *remote.MARKET_OPS)))
                             assert {item.name for item in full.tools} == expected
                             assert len(expected) == 16 and len(provider.requests) == 0
-                            assert all(tool.annotations.readOnlyHint for tool in full.tools)
+                            assert all(tool.annotations.read_only_hint for tool in full.tools)
                             read = await mcp.call_tool("sm_sx_get_sports", {})
-                            assert read.structuredContent == {"source": "FIXTURE", "reference_environment": "TORONTO",
+                            assert read.structured_content == {"source": "FIXTURE", "reference_environment": "TORONTO",
                                                               "operation": "getSports", "data": []}
                             market = "sm_sx_get_market_orderbook_snapshot_v3"
                             reply = await mcp.call_tool(market, {"marketHash": HASH})
-                            assert reply.structuredContent["data"]["outcomeOne"] == []
-                            assert reply.structuredContent["data"]["marketHash"] == HASH
+                            assert reply.structured_content["data"]["outcomeOne"] == []
+                            assert reply.structured_content["data"]["marketHash"] == HASH
                             assert [i[0] for i in provider.requests] == ["public", "market"]
                             # Same client, no server session: introspect the reduced grant again.
                             provider.claims = claims(scope=remote.CATALOG)
                             reduced = await mcp.list_tools()
                             assert {item.name for item in reduced.tools} == set(map(remote._tool_name, remote.CATALOG_OPS))
                             denied = await mcp.call_tool(market, {"marketHash": HASH})
-                            assert denied.isError and len(provider.requests) == 2
+                            assert denied.is_error and len(provider.requests) == 2
 
                 async with httpx.AsyncClient(trust_env=False) as http:
                     provider.claims = claims(active=False)

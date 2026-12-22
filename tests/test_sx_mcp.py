@@ -139,21 +139,21 @@ class TestSXMCP(unittest.TestCase):
                 table = PUBLIC if mode == "public" else PUBLIC | MARKET | ACCOUNT
                 extra = set() if mode == "public" else {BOOK, SINGLE}
                 self.assertEqual({x.name for x in found}, {"sm_sx_" + s for s in table} | extra)
-                self.assertTrue(all(x.annotations.readOnlyHint and not x.annotations.openWorldHint for x in found))
+                self.assertTrue(all(x.annotations.read_only_hint and not x.annotations.open_world_hint for x in found))
                 for n, (_, args, data) in table.items():
                     result = await client.call_tool("sm_sx_" + n, args)
-                    self.assertFalse(result.isError, (n, result.content))
-                    self.assertEqual(result.structuredContent["data"], data)
+                    self.assertFalse(result.is_error, (n, result.content))
+                    self.assertEqual(result.structured_content["data"], data)
                 if extra:
                     book = await client.call_tool(BOOK, {"market_hash": HASH})
-                    self.assertEqual(book.structuredContent["state"], "STREAM")
-                    self.assertEqual((await client.call_tool(SINGLE)).structuredContent["authentic"], "NOT_RUN")
+                    self.assertEqual(book.structured_content["state"], "STREAM")
+                    self.assertEqual((await client.call_tool(SINGLE)).structured_content["authentic"], "NOT_RUN")
                 for name, args in (
                     ("sm_sx_create_orders_v3", {}), ("sm_sx_rfq_qa_maker", {"market_hash": HASH}),
                     ("sm_sx_get_sports", {"account": "other"}), ("sm_sx_get_user_proxy", {}),
                     (BOOK, {"market_hash": HASH, "now": 3}), (SINGLE, {"complete": True}),
                 ):
-                    self.assertTrue((await client.call_tool(name, args)).isError)
+                    self.assertTrue((await client.call_tool(name, args)).is_error)
         for mode in ("public", "all"):
             asyncio.run(asyncio.wait_for(run(mode), timeout=30))
 

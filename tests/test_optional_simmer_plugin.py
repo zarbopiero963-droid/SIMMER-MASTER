@@ -46,7 +46,7 @@ main(['--without-simmer'])
                 async with stdio_client(spec) as (read, write):
                     async with ClientSession(read, write) as session:
                         result = await session.initialize()
-                        self.assertEqual(result.serverInfo.name, "simmer-master-core")
+                        self.assertEqual(result.server_info.name, "simmer-master-core")
                         self.assertEqual((await session.list_tools()).tools, [])
 
         anyio.run(handshake)
@@ -102,9 +102,9 @@ with patch('simmer_master.rest_reads._provider_https', unavailable):
                         await session.initialize()
                         self.assertIn("sm_get_health", [tool.name for tool in (await session.list_tools()).tools])
                         result = await session.call_tool("sm_get_health", {})
-                        self.assertTrue(result.isError)
-                        self.assertEqual(result.structuredContent["error"]["code"], "UPSTREAM_UNAVAILABLE")
-                        self.assertNotIn("data", result.structuredContent)
+                        self.assertTrue(result.is_error)
+                        self.assertEqual(result.structured_content["error"]["code"], "UPSTREAM_UNAVAILABLE")
+                        self.assertNotIn("data", result.structured_content)
 
         with TemporaryDirectory() as directory:
             anyio.run(handshake, directory)

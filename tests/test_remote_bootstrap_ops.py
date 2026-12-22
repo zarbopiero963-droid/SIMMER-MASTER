@@ -7,7 +7,7 @@ from unittest.mock import patch
 
 import httpx
 from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
+from mcp_wire_clients import streamable_http_client
 
 from simmer_master.ops import remote_bootstrap as rb
 from simmer_master.mcp import toronto_http as remote
@@ -342,12 +342,21 @@ class CounterTests(unittest.TestCase):
                 self.assertEqual(denied.status_code, 401)
                 self.assertIn('resource_metadata=', denied.headers["www-authenticate"])
                 self.assertEqual((await raw(http, url, extra={"Origin": "https://evil.example.test"})).status_code, 403)
-                self.assertEqual((await raw(http, url, token=None, extra={"MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "server/discover"})).status_code, 400)
+                # The approved modern version now reaches authentication, not an
+                # unsupported-version response. It still cannot enter anonymously.
+                self.assertEqual((await raw(http, url, token=None, extra={"MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "server/discover"})).status_code, 401)
+                self.assertEqual((await raw(http, url, extra={"MCP-Protocol-Version": "2026-07-28", "Mcp-Method": "server/discover"})).status_code, 400)
                 self.assertEqual((await raw(http, url, token=None, extra={"MCP-Protocol-Version": "2024-11-05"})).status_code, 400)
                 async with httpx.AsyncClient(headers={"Authorization": "Bearer " + CREDENTIAL}, trust_env=False) as client:
                     async with streamable_http_client(url + remote.PATH, http_client=client) as (read, write, _):
                         async with ClientSession(read, write) as mcp:
                             await mcp.initialize()
+                            self.assertEqual(len((await mcp.list_tools()).tools), 20)
+                    async with streamable_http_client(url + remote.PATH, http_client=client) as (read, write, _):
+                        async with ClientSession(read, write) as mcp:
+                            await mcp.discover()
+                            self.assertEqual(mcp.protocol_version, "2026-07-28")
+                            self.assertEqual(mcp.server_info.version, "2.4.0")
                             self.assertEqual(len((await mcp.list_tools()).tools), 20)
                 self.assertEqual(f.requests, [])  # catalog listing is not provider I/O
                 snapshot = observer.snapshot()
@@ -356,6 +365,8 @@ class CounterTests(unittest.TestCase):
                 self.assertTrue(any(r["phase"] == "401" and not r["authorization_present"] for r in snapshot))
                 self.assertTrue(any(r["phase"] == "403" and r["origin_present"] for r in snapshot))
                 self.assertTrue(any(r["phase"] == "400" and r["protocol"] == "MODERN_2026_07_28" and r["mcp_method_hint"] == "SERVER_DISCOVER" for r in snapshot))
+                self.assertTrue(any(r["phase"] == "401" and r["protocol"] == "MODERN_2026_07_28" and not r["authorization_present"] for r in snapshot))
+                self.assertTrue(any(r["phase"] == "200" and r["protocol"] == "MODERN_2026_07_28" and r["authorization_present"] and r["mcp_method_hint"] == "SERVER_DISCOVER" for r in snapshot))
                 self.assertTrue(any(r["phase"] == "200" and r["route"] == "RESOURCE_METADATA_CATALOG" for r in snapshot))
                 self.assertTrue(any(r["phase"] == "400" and r["protocol"] == "LEGACY_2024_11_05" for r in snapshot))
                 self.assertTrue(any(r["phase"] == "200" and r["authorization_present"] and r["route"] == "CATALOG_MCP" and r["mcp_method_hint"] == "ABSENT" for r in snapshot))

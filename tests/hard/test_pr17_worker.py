@@ -180,11 +180,11 @@ class WorkerTests(unittest.TestCase):
                             self.assertIn("sm_automation_status",names)
                             self.assertNotIn("sm_sim_order",names)
                             out=await m.call_tool("sm_automation_status",{"job_id":"alpha"})
-                            self.assertFalse(out.isError)
-                            self.assertEqual(out.structuredContent["provenance"],"derived")
-                            fields={x["field_id"]:x["value"] for x in out.structuredContent["data"]["records"][0]["fields"]}
+                            self.assertFalse(out.is_error)
+                            self.assertEqual(out.structured_content["provenance"],"derived")
+                            fields={x["field_id"]:x["value"] for x in out.structured_content["data"]["records"][0]["fields"]}
                             self.assertEqual(fields["total"],1)
                             self.assertFalse(fields["fresh"])
                             denied=await m.call_tool("sm_automation_status",{"job_id":"missing"})
-                            self.assertEqual(denied.structuredContent["error"]["code"],"SCOPE_DENIED")
+                            self.assertEqual(denied.structured_content["error"]["code"],"SCOPE_DENIED")
             anyio.run(check)

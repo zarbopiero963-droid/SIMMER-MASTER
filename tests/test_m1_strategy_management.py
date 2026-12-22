@@ -48,28 +48,28 @@ class M1DraftTest(unittest.TestCase):
                         await client.initialize()
                         tools={t.name:t for t in (await client.list_tools()).tools}
                         self.assertEqual(set(tools),{CATALOG,READ})
-                        self.assertTrue(all(t.annotations.readOnlyHint for t in tools.values()))
-                        self.assertTrue(all(t.name.startswith('sm_') and t.outputSchema for t in tools.values()))
+                        self.assertTrue(all(t.annotations.read_only_hint for t in tools.values()))
+                        self.assertTrue(all(t.name.startswith('sm_') and t.output_schema for t in tools.values()))
                         cat=await client.call_tool(CATALOG,{})
-                        c=cat.structuredContent['data']; self.assertEqual({f['name'] for f in c['fields']},set(REPLAY_FIELD_NAMES))
+                        c=cat.structured_content['data']; self.assertEqual({f['name'] for f in c['fields']},set(REPLAY_FIELD_NAMES))
                         self.assertEqual(c['provider_capabilities'],'NOT_QUERIED');self.assertFalse(c['executable'])
                         r=await client.call_tool(READ,{'verb':'get','id':'draft','revision':None})
-                        self.assertEqual(r.structuredContent['data']['revision'],1)
-                        self.assertFalse(r.structuredContent['executable'])
-                        self.assertTrue((await client.call_tool(EDIT,{'verb':'save','id':'draft','request':'x','expected_revision':1,'payload':{}})).isError)
-                        self.assertTrue((await client.call_tool(READ,{'verb':'get','id':'draft','revision':None,'account':'other'})).isError)
-                        self.assertTrue((await client.call_tool(READ,{'verb':'activate','id':'draft'})).isError)
+                        self.assertEqual(r.structured_content['data']['revision'],1)
+                        self.assertFalse(r.structured_content['executable'])
+                        self.assertTrue((await client.call_tool(EDIT,{'verb':'save','id':'draft','request':'x','expected_revision':1,'payload':{}})).is_error)
+                        self.assertTrue((await client.call_tool(READ,{'verb':'get','id':'draft','revision':None,'account':'other'})).is_error)
+                        self.assertTrue((await client.call_tool(READ,{'verb':'activate','id':'draft'})).is_error)
                 async with stdio_client(self.params(account='other')) as channels:
                     async with ClientSession(*channels) as client:
                         await client.initialize()
-                        self.assertTrue((await client.call_tool(READ,{'verb':'get','id':'draft','revision':None})).isError)
+                        self.assertTrue((await client.call_tool(READ,{'verb':'get','id':'draft','revision':None})).is_error)
         anyio.run(verify)
         self.assertEqual(before,self.path.read_bytes())
 
     def test_native_resume_cas_summary_and_explicit_confirmation(self):
         async def call(client,tool,args):
-            r=await client.call_tool(tool,args);self.assertFalse(r.isError,r.content)
-            self.assertFalse(r.structuredContent['executable']);return r.structuredContent['data']
+            r=await client.call_tool(tool,args);self.assertFalse(r.is_error,r.content)
+            self.assertFalse(r.structured_content['executable']);return r.structured_content['data']
         async def verify():
             with anyio.fail_after(20):
                 async with stdio_client(self.params(edits=True)) as channels:
@@ -81,12 +81,12 @@ class M1DraftTest(unittest.TestCase):
                         guide=await call(client,READ,{'verb':'guide','id':'d'})
                         self.assertEqual(guide['validation'],'INCOMPLETE_OR_UNSUPPORTED');self.assertIn('spec',guide['missing_top_level_fields']);self.assertFalse(guide['activation_allowed'])
                         invalid=await client.call_tool(EDIT,{'verb':'prepare_review','id':'d','expected_revision':1})
-                        self.assertTrue(invalid.isError)
+                        self.assertTrue(invalid.is_error)
                         rev=await call(client,EDIT,{'verb':'save','id':'d','request':'edit','expected_revision':1,'payload':PAYLOAD})
                         self.assertEqual(rev['revision'],2)
                         review=await call(client,EDIT,{'verb':'prepare_review','id':'d','expected_revision':2})
                         self.assertEqual(review['state'],'VALIDATED')
-                        self.assertTrue((await client.call_tool(CONFIRM,{'verb':'confirm_review','id':'d','revision':2,'review_id':review['review_id']})).isError)
+                        self.assertTrue((await client.call_tool(CONFIRM,{'verb':'confirm_review','id':'d','revision':2,'review_id':review['review_id']})).is_error)
                 async with stdio_client(self.params(edits=True,confirm=True)) as channels:
                     async with ClientSession(*channels) as client:
                         await client.initialize()
@@ -94,7 +94,7 @@ class M1DraftTest(unittest.TestCase):
                         self.assertEqual(status['configuration_state'],'VALIDATED')
                         self.assertEqual(status['review']['review_id'],review['review_id'])
                         await call(client,EDIT,{'verb':'save','id':'d','request':'rev3','expected_revision':2,'payload':PAYLOAD|{'name':'changed'}})
-                        self.assertTrue((await client.call_tool(CONFIRM,{'verb':'confirm_review','id':'d','revision':2,'review_id':review['review_id']})).isError)
+                        self.assertTrue((await client.call_tool(CONFIRM,{'verb':'confirm_review','id':'d','revision':2,'review_id':review['review_id']})).is_error)
                         review3=await call(client,EDIT,{'verb':'prepare_review','id':'d','expected_revision':3})
                         event_before=await call(client,READ,{'verb':'events','after':0,'limit':100}); last=event_before['items'][-1]; self.assertEqual(last['kind'],'REVIEW_VALIDATED'); self.assertEqual(last['revision'],3)
                         confirm={'verb':'confirm_review','id':'d','revision':3,'review_id':review3['review_id']}
@@ -109,11 +109,11 @@ class M1DraftTest(unittest.TestCase):
                         audit=await call(client,READ,{'verb':'audit','id':'d','after':0,'limit':2})
                         self.assertEqual([x['revision'] for x in audit['items']],[1,2]);self.assertEqual(audit['next_after'],2)
                         tail=await call(client,READ,{'verb':'audit','id':'d','after':2,'limit':2});self.assertEqual(tail['items'][0]['review_state'],'SAVED');self.assertIsNone(tail['items'][0]['review_receipt_timestamp']);self.assertEqual(tail['delivery'],'LOCAL_POLL_ONLY')
-                        self.assertTrue((await client.call_tool(EDIT,{'verb':'start','id':'d'})).isError)
+                        self.assertTrue((await client.call_tool(EDIT,{'verb':'start','id':'d'})).is_error)
                         dup=await call(client,EDIT,{'verb':'duplicate','source':'d','target':'copy','request':'duplicate','source_revision':3})
                         self.assertEqual(dup['state'],'DRAFT')
                         preview=await call(client,EDIT,{'verb':'prepare_delete','id':'copy','expected_revision':1})
-                        self.assertTrue((await client.call_tool(CONFIRM,{'verb':'delete','id':'copy','expected_revision':1,'request':'remove','confirmation':'wrong'})).isError)
+                        self.assertTrue((await client.call_tool(CONFIRM,{'verb':'delete','id':'copy','expected_revision':1,'request':'remove','confirmation':'wrong'})).is_error)
                         deleted=await call(client,CONFIRM,{'verb':'delete','id':'copy','expected_revision':1,'request':'remove','confirmation':preview['confirmation']})
                         self.assertEqual(deleted['state'],'REMOVED')
                         self.assertEqual((await call(client,READ,{'verb':'get','id':'copy','revision':1}))['state'],'DRAFT')
@@ -160,15 +160,15 @@ class M1DraftTest(unittest.TestCase):
                     async with ClientSession(*channels) as client:
                         await client.initialize()
                         tools={t.name:t for t in (await client.list_tools()).tools}
-                        self.assertEqual(set(tools),{CATALOG,READ,REPORT});self.assertTrue(tools[REPORT].annotations.readOnlyHint)
+                        self.assertEqual(set(tools),{CATALOG,READ,REPORT});self.assertTrue(tools[REPORT].annotations.read_only_hint)
                         a=await client.call_tool(REPORT,{'verb':'scheduler_report','strategy':'a','revision':1,'after_ms':None,'through_ms':None,'limit':1})
-                        self.assertFalse(a.isError,a.content);self.assertEqual(a.structuredContent['data']['items'][0]['sample'],'sample')
-                        self.assertFalse(a.structuredContent['executable']);self.assertNotIn('grant_id',a.structuredContent['data']['items'][0])
-                        state=await client.call_tool(REPORT,{'verb':'scheduler_status','strategy':'a','revision':1});self.assertFalse(state.isError);state=state.structuredContent['data'];self.assertTrue(state['fixture_lease_present']);self.assertEqual(state['runtime_liveness'],'NOT_VERIFIED');self.assertEqual(state['grant_current_validity'],'NOT_EVALUATED')
+                        self.assertFalse(a.is_error,a.content);self.assertEqual(a.structured_content['data']['items'][0]['sample'],'sample')
+                        self.assertFalse(a.structured_content['executable']);self.assertNotIn('grant_id',a.structured_content['data']['items'][0])
+                        state=await client.call_tool(REPORT,{'verb':'scheduler_status','strategy':'a','revision':1});self.assertFalse(state.is_error);state=state.structured_content['data'];self.assertTrue(state['fixture_lease_present']);self.assertEqual(state['runtime_liveness'],'NOT_VERIFIED');self.assertEqual(state['grant_current_validity'],'NOT_EVALUATED')
                         b=await client.call_tool(REPORT,{'verb':'accounting_strategy','strategy':'a'})
-                        self.assertFalse(b.isError,b.content);self.assertEqual(b.structuredContent['data']['report']['cash'],57)
-                        self.assertTrue((await client.call_tool(REPORT,{'verb':'accounting_aggregate','account':'other'})).isError)
-                        self.assertTrue((await client.call_tool(REPORT,{'verb':'activate','strategy':'a'})).isError)
+                        self.assertFalse(b.is_error,b.content);self.assertEqual(b.structured_content['data']['report']['cash'],57)
+                        self.assertTrue((await client.call_tool(REPORT,{'verb':'accounting_aggregate','account':'other'})).is_error)
+                        self.assertTrue((await client.call_tool(REPORT,{'verb':'activate','strategy':'a'})).is_error)
         anyio.run(verify)
         self.assertEqual(before,[p.read_bytes() for p in (self.path,sched_path,hist_path)])
         self.assertEqual(sched.admit(strategy='a',revision=1,grant_id='g',at_ms=1101,frame=SyntheticFrame('m',1101,'next'))['status'],'ADMITTED_SYNTHETIC')
@@ -184,7 +184,7 @@ class M1DraftTest(unittest.TestCase):
                                           (READ,{'verb':'get','id':'legacy','revision':None}),
                                           (EDIT,{'verb':'duplicate','source':'legacy','target':'copy','request':'copy','source_revision':1})]:
                             result=await client.call_tool(tool,args)
-                            self.assertTrue(result.isError);self.assertNotIn('SYNTHETIC-NOT-A-SECRET',str(result))
+                            self.assertTrue(result.is_error);self.assertNotIn('SYNTHETIC-NOT-A-SECRET',str(result))
         anyio.run(verify)
         for name in ('new','copy'):
             with self.assertRaises(DraftError): self.store.get(name)
@@ -197,12 +197,12 @@ class M1DraftTest(unittest.TestCase):
                         await client.initialize()
                         self.assertIn(EDIT,{t.name for t in (await client.list_tools()).tools})
                         ok=await client.call_tool(EDIT,{'verb':'save','id':'a','request':'new','expected_revision':0,'payload':{}})
-                        self.assertFalse(ok.isError)
+                        self.assertFalse(ok.is_error)
                         self.assertTrue(self.admin.revoke('grant'))
                         self.assertEqual((await client.list_tools()).tools,[])
                         for tool,args in [(CATALOG,{}),(READ,{'verb':'status','id':'a'}),(EDIT,{'verb':'save','id':'a','request':'after','expected_revision':1,'payload':{}}),
                                           (CONFIRM,{'verb':'confirm_review','id':'a','revision':1,'review_id':'x'})]:
-                            self.assertTrue((await client.call_tool(tool,args)).isError)
+                            self.assertTrue((await client.call_tool(tool,args)).is_error)
         anyio.run(verify)
         self.assertEqual(self.store.get('a')['revision'],1)
         with self.assertRaises(DraftError):
@@ -266,12 +266,12 @@ class M1DraftTest(unittest.TestCase):
                         await client.initialize()
                         self.assertIn(BACKTEST,{t.name for t in (await client.list_tools()).tools})
                         args={'verb':'replay','id':'r','revision':1,'end_epoch_s':4,'slippage_bps':0,'page_size':1}
-                        res=await client.call_tool(BACKTEST,args);self.assertFalse(res.isError,res.content)
-                        p=res.structuredContent['data']; self.assertEqual((p['gross_pnl_micros'],p['net_pnl_micros'],p['fee_micros']),(8,7,1))
+                        res=await client.call_tool(BACKTEST,args);self.assertFalse(res.is_error,res.content)
+                        p=res.structured_content['data']; self.assertEqual((p['gross_pnl_micros'],p['net_pnl_micros'],p['fee_micros']),(8,7,1))
                         self.assertFalse(p['executable']);self.assertEqual(p['trace_total'],3);self.assertNotIn('signal_index',p['trace'][0]);self.assertNotIn('signals',p)
-                        second=await client.call_tool(BACKTEST,args|{'cursor':p['next_cursor']});self.assertFalse(second.isError);q=second.structuredContent['data'];self.assertEqual(q['trace_offset'],1);self.assertEqual(q['report_sha256'],p['report_sha256'])
+                        second=await client.call_tool(BACKTEST,args|{'cursor':p['next_cursor']});self.assertFalse(second.is_error);q=second.structured_content['data'];self.assertEqual(q['trace_offset'],1);self.assertEqual(q['report_sha256'],p['report_sha256'])
                         draft.save('r',request='r2',expected_revision=1,payload=PAYLOAD)
-                        self.assertTrue((await client.call_tool(BACKTEST,args)).isError)
+                        self.assertTrue((await client.call_tool(BACKTEST,args)).is_error)
         anyio.run(verify)
         invalid=json.dumps(raw|{'source':'historical_import'}).encode()
         ro=DraftStore(self.path,**scope,read_only=True)
@@ -288,7 +288,7 @@ class M1DraftTest(unittest.TestCase):
                     async with ClientSession(*channels) as client:
                         await client.initialize()
                         res=await client.call_tool(CONFIRM,{'verb':'confirm_review','id':'bad','revision':1,'review_id':review['review_id']})
-                        self.assertTrue(res.isError);self.assertNotIn('SYNTHETIC-NOT-A-SECRET',str(res))
+                        self.assertTrue(res.is_error);self.assertNotIn('SYNTHETIC-NOT-A-SECRET',str(res))
         anyio.run(verify)
         self.assertEqual(self.store.review_status('bad')['configuration_state'],'VALIDATED')
 
@@ -331,9 +331,9 @@ class M1DraftTest(unittest.TestCase):
                     async with ClientSession(*channels) as client:
                         await client.initialize()
                         res=await client.call_tool(BACKTEST,{'verb':'replay','id':'saved','revision':1,'end_epoch_s':4,'slippage_bps':0})
-                        self.assertTrue(res.isError)
+                        self.assertTrue(res.is_error)
                         guide=await client.call_tool(READ,{'verb':'guide','id':'pending'})
-                        self.assertFalse(guide.isError);g=guide.structuredContent['data']
+                        self.assertFalse(guide.is_error);g=guide.structured_content['data']
                         self.assertEqual(g['review_qualification'],'REVIEW_MISMATCH');self.assertIn('save_new_revision_to_revalidate',g['available_local_steps']);self.assertNotIn('confirm_exact_configuration',g['available_local_steps'])
         anyio.run(verify)
         self.assertEqual(self.path.read_bytes(),before)
@@ -361,15 +361,15 @@ class M1DraftTest(unittest.TestCase):
                         await client.initialize()
                         args={'verb':'compare','left_id':'a','left_revision':1,'right_id':'b','right_revision':1,'end_epoch_s':4,'slippage_bps':0}
                         before=self.path.read_bytes()
-                        res=await client.call_tool(BACKTEST,args);self.assertFalse(res.isError,res.content);r=res.structuredContent['data']
+                        res=await client.call_tool(BACKTEST,args);self.assertFalse(res.is_error,res.content);r=res.structured_content['data']
                         self.assertEqual(r['left']['gross_pnl_micros'],8);self.assertEqual(r['right']['gross_pnl_micros'],16)
-                        ready=await client.call_tool(READ,{'verb':'guide','id':'a'});self.assertEqual(ready.structuredContent['data']['local_replay_readiness'],'READY_FOR_HISTORICAL_SYNTHETIC_REPLAY');self.assertEqual(ready.structuredContent['data']['readiness'],'NOT_OPERATIONALLY_QUALIFIED')
+                        ready=await client.call_tool(READ,{'verb':'guide','id':'a'});self.assertEqual(ready.structured_content['data']['local_replay_readiness'],'READY_FOR_HISTORICAL_SYNTHETIC_REPLAY');self.assertEqual(ready.structured_content['data']['readiness'],'NOT_OPERATIONALLY_QUALIFIED')
                         self.assertEqual(r['right_minus_left']['gross_pnl_micros'],8);self.assertFalse(r['executable']);self.assertIn('INDEPENDENT_COUNTERFACTUALS_NOT_ADDITIVE',r['limitations'])
                         self.assertEqual(before,self.path.read_bytes())
-                        notices=await client.call_tool(READ,{'verb':'notices','id':'a'});self.assertFalse(notices.isError);self.assertIn('SAVED_CONFIGURATION_NOT_ACTIVE',notices.structuredContent['data']['codes']);self.assertEqual(notices.structuredContent['data']['delivery'],'LOCAL_POLL_ONLY')
-                        self.assertTrue((await client.call_tool(BACKTEST,args|{'right_id':'a'})).isError)
+                        notices=await client.call_tool(READ,{'verb':'notices','id':'a'});self.assertFalse(notices.is_error);self.assertIn('SAVED_CONFIGURATION_NOT_ACTIVE',notices.structured_content['data']['codes']);self.assertEqual(notices.structured_content['data']['delivery'],'LOCAL_POLL_ONLY')
+                        self.assertTrue((await client.call_tool(BACKTEST,args|{'right_id':'a'})).is_error)
                         draft.save('b',request='b2',expected_revision=1,payload=changed)
-                        self.assertTrue((await client.call_tool(BACKTEST,args)).isError)
+                        self.assertTrue((await client.call_tool(BACKTEST,args)).is_error)
         anyio.run(verify)
 
     def test_native_m1_d1_reference_discovery_pagination_and_provenance(self):
@@ -393,10 +393,10 @@ class M1DraftTest(unittest.TestCase):
                     async with ClientSession(*channels) as client:
                         await client.initialize()
                         self.assertIn(DISCOVERY,{t.name for t in (await client.list_tools()).tools})
-                        cat=await client.call_tool(CATALOG,{});self.assertTrue(cat.structuredContent['data']['synthetic_reference_discovery_available']);self.assertEqual(cat.structuredContent['data']['provider_capabilities'],'NOT_QUERIED')
+                        cat=await client.call_tool(CATALOG,{});self.assertTrue(cat.structured_content['data']['synthetic_reference_discovery_available']);self.assertEqual(cat.structured_content['data']['provider_capabilities'],'NOT_QUERIED')
                         async def get(verb,request):
-                            result=await client.call_tool(DISCOVERY,{'verb':verb,'request':request});self.assertFalse(result.isError,result.content)
-                            self.assertEqual(result.structuredContent['source'],'D1_SYNTHETIC_REFERENCE');out=result.structuredContent['data'];self.assertEqual(out['provider_availability'],'NOT_PROBED');self.assertEqual(out['live_freshness'],'NOT_VERIFIED');self.assertFalse(out['executable']);return out['catalog']
+                            result=await client.call_tool(DISCOVERY,{'verb':verb,'request':request});self.assertFalse(result.is_error,result.content)
+                            self.assertEqual(result.structured_content['source'],'D1_SYNTHETIC_REFERENCE');out=result.structured_content['data'];self.assertEqual(out['provider_availability'],'NOT_PROBED');self.assertEqual(out['live_freshness'],'NOT_VERIFIED');self.assertFalse(out['executable']);return out['catalog']
                         x=await get('context',{'kind':'sports','filters':{},'maxRows':1})
                         self.assertEqual(x['rows'][0]['sportId'],5);self.assertIsNotNone(x['nextCursor'])
                         y=await get('context',{'cursor':x['nextCursor']});self.assertEqual(y['rows'][0]['sportId'],6);self.assertTrue(y['complete'])
@@ -406,7 +406,7 @@ class M1DraftTest(unittest.TestCase):
                         self.assertEqual(first['markets'][0]['marketHash'],a);self.assertIsNotNone(first['nextCursor'])
                         second=await get('markets',{'cursor':first['nextCursor']});self.assertEqual(second['markets'][0]['marketHash'],b)
                         unknown=await get('context',{'kind':'leagues','filters':{'sportId':99}});self.assertFalse(unknown['complete']);self.assertEqual(unknown['dataMode'],'NO_DATA')
-                        denied=await client.call_tool(DISCOVERY,{'verb':'context','request':{'kind':'sports','filters':{'account':'other'}}});self.assertTrue(denied.isError)
+                        denied=await client.call_tool(DISCOVERY,{'verb':'context','request':{'kind':'sports','filters':{'account':'other'}}});self.assertTrue(denied.is_error)
         anyio.run(verify)
 
     def test_event_atomicity_with_missing_event_table_and_legacy_no_inference(self):
