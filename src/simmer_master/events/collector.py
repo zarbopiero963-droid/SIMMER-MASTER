@@ -95,6 +95,11 @@ class Collector:
         self._streams: dict[Stream, _State] = {}
         self._lock = RLock()
 
+    @property
+    def max_age(self) -> timedelta:
+        """Immutable freshness bound used for the atomic view."""
+        return self._max_age
+
     def subscribe(self, stream: Stream) -> object:
         """Return the opaque token to bind at adapter subscription, before delivery."""
         if not isinstance(stream, Stream):

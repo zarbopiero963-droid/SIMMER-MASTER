@@ -1,7 +1,8 @@
 from datetime import datetime, timedelta, timezone
 import unittest
+import json
 
-from simmer_master.strategy_rules import Field, Observation, Truth, compile_rule, evaluate, rule_sha256
+from simmer_master.strategy_rules import Field, Observation, TemporalEvaluator, Truth, compile_rule, evaluate, rule_sha256
 
 NOW = datetime(2026, 12, 21, tzinfo=timezone.utc)
 FIELDS = {name: Field(kind, timedelta(seconds=5)) for name, kind in
@@ -181,3 +182,50 @@ class TestRules(unittest.TestCase):
         observe = lambda s: engine.step(same_fact, at=NOW + timedelta(seconds=s)).truth
         self.assertEqual([observe(s) for s in range(4)],
                          [Truth.FALSE, Truth.FALSE, Truth.TRUE, Truth.UNKNOWN])
+
+
+class TestTemporalCheckpoint(unittest.TestCase):
+    def test_roundtrip_preserves_for_and_cross_watermark_across_a_gap(self):
+        cross = condition("CROSS_ABOVE", "price", "2.000000000001") | {"max_gap_s": 5}
+        held = {"op": "FOR", "duration_s": 2, "max_gap_s": 2,
+                "condition": condition("EQ", "active", True)}
+        rule = compile_(group("AND", held, cross))
+        uninterrupted = TemporalEvaluator(rule)
+
+        def step(engine, second, price=None, price_second=None):
+            at = NOW + timedelta(seconds=second)
+            facts = {"active": Observation(True, at)}
+            if price is not None:
+                observed_at = at if price_second is None else NOW + timedelta(seconds=price_second)
+                facts["price"] = Observation(price, observed_at)
+            return engine.step(facts, at=at)
+
+        step(uninterrupted, 0, "2.000000000000")
+        step(uninterrupted, 1)
+        state = json.loads(json.dumps(uninterrupted.checkpoint()))
+        restored = TemporalEvaluator.from_checkpoint(rule, state)
+        a = step(uninterrupted, 2, "3", 0)
+        b = step(restored, 2, "3", 0)
+        self.assertEqual(a, b)
+        self.assertEqual(b.children[0].reason, "HELD")
+        self.assertEqual(b.children[1].reason, "NONADVANCING_OBSERVATION")
+        self.assertEqual(step(restored, 3, "2"), step(uninterrupted, 3, "2"))
+        self.assertEqual(step(restored, 4, "2.000000000002"),
+                         step(uninterrupted, 4, "2.000000000002"))
+        self.assertEqual(restored.checkpoint(), uninterrupted.checkpoint())
+
+    def test_rejects_other_rule_duplicate_path_and_future_time(self):
+        rule = compile_(condition("CROSS_ABOVE", "price", 2) | {"max_gap_s": 5})
+        stream = TemporalEvaluator(rule)
+        stream.step({"price": Observation("2.50", NOW)}, at=NOW)
+        blob = stream.checkpoint()
+        cases = [
+            (compile_(condition("GT", "price", 2)), blob),
+            (rule, blob | {"cross": blob["cross"] * 2}),
+            (rule, blob | {"cross": [[[], (NOW + timedelta(seconds=1)).isoformat(), "2"]]}),
+            (rule, blob | {"cross": [[[True], NOW.isoformat(), "2"]]}),
+            (rule, blob | {"once_used": True}),
+        ]
+        for compiled, state in cases:
+            with self.subTest(state=state), self.assertRaises(ValueError):
+                TemporalEvaluator.from_checkpoint(compiled, state)
