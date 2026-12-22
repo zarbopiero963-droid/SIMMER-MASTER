@@ -137,10 +137,14 @@ class SingleScenario:
 
 def build_isolated_registry(*, profile, public_transport, account=None, scoped_transport=None,
                             scopes=frozenset(), book=None, singles=None, wallet=None,
-                            read_source="ISOLATED_BACKEND", discovery=False):
+                            read_source="ISOLATED_BACKEND", discovery=False, allowed_reads=None):
     """Private bootstrap. Only host code chooses the backend, identity and scopes."""
     if (type(profile) is not Profile or profile != TORONTO or type(scopes) is not frozenset
             or type(discovery) is not bool
+            or allowed_reads is not None and (type(allowed_reads) is not frozenset
+                or not allowed_reads or not allowed_reads <= _READS.keys()
+                or discovery and not {"getSports","getActiveLeagues","getActiveFixtures","getActiveMarkets","findMarkets"} <= allowed_reads
+                or discovery and "MARKET_DATA_READ" in scopes and "getMarketOrderbookSnapshotV3" not in allowed_reads)
             or any(type(s) is not str for s in scopes) or scopes - SCOPES
             or (account is None) != (scoped_transport is None)
             or read_source not in ("ISOLATED_BACKEND", "TORONTO_HTTPS_GET")
@@ -173,7 +177,7 @@ def build_isolated_registry(*, profile, public_transport, account=None, scoped_t
 
     for op, entry in _READS.items():
         scope = entry[1]
-        if scope == "PUBLIC" or scope in scopes:
+        if (allowed_reads is None or op in allowed_reads) and (scope == "PUBLIC" or scope in scopes):
             contract = _read_contract(op, entry, read_source)
             add(contract, partial(read, op, scope), SCHEMA_SCOPES[scope])
             discovery_operations[contract["name"]] = op
