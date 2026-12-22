@@ -1,4 +1,6 @@
 """Embedded local MCP; owner determines scope and permissions outside requests."""
+
+from simmer_master.mcp import sdk_compat
 from time import time
 from asyncio import to_thread
 import json
@@ -59,16 +61,15 @@ def _schemas(capabilities):
 
 
 def configuration_server(store, *, allow_changes=False, clock=time):
-    from mcp.server import Server
     from mcp.types import TextContent, Tool
     from .strategy_config import ConfigError, shape
 
     if type(allow_changes) is not bool:
         raise ValueError("Explicit local permission required")
     schemas = _schemas(store.capabilities)
-    server = Server("simmer-master-strategy-configuration")
+    server = sdk_compat.new_server("simmer-master-strategy-configuration")
 
-    @server.list_tools()
+    @sdk_compat.register_list_tools(server)
     async def tools():
         return [Tool(name=name, description="Local strategy configuration only, no execution",
                      inputSchema=schemas[name]) for name in
@@ -111,7 +112,7 @@ def configuration_server(store, *, allow_changes=False, clock=time):
                                    at=at, spec=arguments["spec"])
         return [TextContent(type="text", text=json.dumps({"scope": store.scope,
                             "execution": "not_connected", "data": out}, sort_keys=True))]
-    @server.call_tool()
+    @sdk_compat.register_call_tool(server)
     async def call(name, arguments):
         return await to_thread(dispatch, name, arguments)
 

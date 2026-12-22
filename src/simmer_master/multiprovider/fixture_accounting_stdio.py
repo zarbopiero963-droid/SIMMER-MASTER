@@ -1,4 +1,6 @@
 """Private local read-only MCP for one operator-bound synthetic history."""
+
+from simmer_master.mcp import sdk_compat
 import argparse
 import asyncio
 import hashlib
@@ -6,7 +8,6 @@ import re
 import sqlite3
 
 from mcp import types
-from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
 from .core import Environment, Profile
@@ -47,10 +48,10 @@ def _denied():
 def report_server(path, account):
     _scope(account)
     FixtureAccounting.read_report(path, account)  # Existing DB only; never initialize through MCP.
-    server = Server('simmer-master-fixture-accounting')
+    server = sdk_compat.new_server('simmer-master-fixture-accounting')
     annotations = types.ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 
-    @server.list_tools()
+    @sdk_compat.register_list_tools(server)
     async def list_tools():
         return [types.Tool(name=_AGGREGATE, description='Inspect aggregate historical synthetic bookkeeping (not provider balances).',
                            inputSchema={'type':'object','properties':_PAGE_FIELDS,'additionalProperties':False}, annotations=annotations),
@@ -58,7 +59,7 @@ def report_server(path, account):
                            inputSchema={'type':'object','properties':{'strategy':{'type':'string','minLength':1}} | _PAGE_FIELDS,
                                         'required':['strategy'],'additionalProperties':False}, annotations=annotations)]
 
-    @server.call_tool(validate_input=False)
+    @sdk_compat.register_call_tool(server, validate_input=False)
     async def read(name, args):
         if type(args) is not dict or (name == _AGGREGATE and not set(args)<=set(_PAGE_FIELDS)) or (
             name == _STRATEGY and ('strategy' not in args or not set(args)<=set(_PAGE_FIELDS)|{'strategy'} or type(args['strategy']) is not str)) or name not in (_AGGREGATE,_STRATEGY):
@@ -74,14 +75,14 @@ def report_server(path, account):
         except (ValueError, KeyError, TypeError, OSError, sqlite3.Error):
             return _denied()
 
-    delegate = server.request_handlers[types.CallToolRequest]
+    delegate = sdk_compat.call_tool_delegate(server)
 
     async def dispatch(request):
         if request.params.name not in (_AGGREGATE,_STRATEGY):
             return types.ServerResult(_denied())
         return await delegate(request)
 
-    server.request_handlers[types.CallToolRequest] = dispatch
+    sdk_compat.set_call_tool_delegate(server, dispatch)
     return server
 
 

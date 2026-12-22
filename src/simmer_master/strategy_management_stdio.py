@@ -1,4 +1,6 @@
 """Private STDIO draft management only. Never activates strategies or contacts providers."""
+
+from simmer_master.mcp import sdk_compat
 import argparse
 import asyncio
 import sqlite3
@@ -7,7 +9,6 @@ import stat
 from pathlib import Path
 
 from mcp import types
-from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
 from .replay.strategy_rules import REPLAY_FIELD_NAMES, replay_rules
@@ -324,7 +325,7 @@ def management_server(store, *, allow_edits=False, allow_confirmations=False, ed
                         'inputSchema':schemas[n],'outputSchema':output} for n in names],
                       {n:n for n in names},effects={n:(n in read_names,n==CONFIRM,False) for n in names},
                       scopes={n:'local_strategy_management' for n in names})
-    server=Server('simmer-master-strategy-management-local')
+    server=sdk_compat.new_server('simmer-master-strategy-management-local')
 
     def envelope(name,source,data):
         value={'scope':scope,'source':source,'execution':'NOT_CONNECTED','executable':False,'data':data}
@@ -348,11 +349,11 @@ def management_server(store, *, allow_edits=False, allow_confirmations=False, ed
             allowed.append(n)
         return tuple(allowed)
 
-    @server.list_tools()
+    @sdk_compat.register_list_tools(server)
     async def list_tools():
         return [t for t in registry.tools() if t.name in visible_names()]
 
-    @server.call_tool(validate_input=False)
+    @sdk_compat.register_call_tool(server, validate_input=False)
     async def call(name,args):
         if name not in names or type(args) is not dict:
             return _denied()
@@ -437,12 +438,12 @@ def management_server(store, *, allow_edits=False, allow_confirmations=False, ed
         except (DraftError,ScheduleError,ValueError,TypeError,KeyError,sqlite3.Error,OSError):
             return _denied()
 
-    delegate=server.request_handlers[types.CallToolRequest]
+    delegate=sdk_compat.call_tool_delegate(server)
     async def dispatch(request):
         if request.params.name not in names:
             return types.ServerResult(_denied())
         return await delegate(request)
-    server.request_handlers[types.CallToolRequest]=dispatch
+    sdk_compat.set_call_tool_delegate(server, dispatch)
     return server
 
 

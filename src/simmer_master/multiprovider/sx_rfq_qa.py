@@ -1,9 +1,9 @@
 """Isolated QA-only SX Toronto parlay fixture observations; no operations."""
+
+from simmer_master.mcp import sdk_compat
 from dataclasses import dataclass
 from decimal import Decimal
 import re
-
-from mcp.server import Server
 
 from ..mcp.registry import Registry
 from .core import Environment, Profile
@@ -211,13 +211,13 @@ def build_qa_server(binding):
     if type(binding) is not Binding:
         raise ValueError("No QA binding")
     registry = binding.registry()
-    server = Server("simmer-master-sx-rfq-qa")
+    server = sdk_compat.new_server("simmer-master-sx-rfq-qa")
 
-    @server.list_tools()
+    @sdk_compat.register_list_tools(server)
     async def list_tools():
         return registry.tools()
 
-    @server.call_tool()
+    @sdk_compat.register_call_tool(server)
     async def call_tool(name, arguments):
         if not registry.accepts(name, "inputSchema", arguments):
             raise ValueError("Unknown QA tool or invalid input")

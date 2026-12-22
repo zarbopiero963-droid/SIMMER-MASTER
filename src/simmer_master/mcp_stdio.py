@@ -1,6 +1,8 @@
 """SIMMER MASTER STDIO gateway; JSON-RPC transport uses the pinned MCP SDK."""
 from __future__ import annotations
 
+from simmer_master.mcp import sdk_compat
+
 import argparse
 from decimal import Decimal
 import hashlib
@@ -15,7 +17,6 @@ from .mcp.request_context import correlation_id
 
 import anyio
 from mcp import types
-from mcp.server import Server
 
 from .mcp.registry import Registry, canonical, pack
 from .mcp.resources import register as register_resources
@@ -739,16 +740,16 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
                 sim_fixture or type(sim_orders) is not SimOrders or sim_orders.pin != local_admin_gate.scope["agent"]
                 or (sim_orders.strategy_grant[0] if sim_orders.strategy_grant else "manual") != local_admin_gate.scope["strategy"]):
             raise ValueError("Operational binding must match the configured SIM lane")
-    server = Server("simmer-master", version="0.2.0")
+    server = sdk_compat.new_server("simmer-master", version="0.2.0")
     if local_admin_gate is None:
         register_resources(server, registry, transport=gateway_transport)
 
-    @server.list_tools()
+    @sdk_compat.register_list_tools(server)
     async def list_tools():
         return [tool for tool in registry.tools()
                 if local_admin_gate is None or local_admin_gate.allows(tool.name)]
 
-    @server.call_tool(validate_input=False)
+    @sdk_compat.register_call_tool(server, validate_input=False)
     async def call(name, arguments):
         request_id = correlation_id()
 
@@ -1029,8 +1030,8 @@ def build_server(reads, *, evidence=None, catalog=None, journal=None, sim_orders
         if name in dispatch and not registry.accepts(name, "outputSchema", result):
             result = error("SCHEMA_MISMATCH")
             if not registry.accepts(name, "outputSchema", result):
-                from mcp.shared.exceptions import McpError
-                raise McpError(types.ErrorData(code=-32603, message="Tool contract mismatch"))
+
+                raise sdk_compat.rpc_error(types.ErrorData(code=-32603, message="Tool contract mismatch"))
         return types.CallToolResult(
             content=[types.TextContent(type="text", text=canonical(result))],
             structuredContent=result,

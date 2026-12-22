@@ -3,6 +3,8 @@
 A developer/operator-provided fixture is not provider availability, liquidity,
 execution rights or a fresh provider response. No network transport is present.
 """
+
+from simmer_master.mcp import sdk_compat
 import json
 from pathlib import Path
 import stat
@@ -58,7 +60,7 @@ class D1FixtureReference:
         return self._responses.get((url,_pairs(pairs)),(503,b''))
 
     def schemas(self):
-        return {t.name:t.inputSchema for t in self._registry.tools() if t.name in (CONTEXT,CATALOG)}
+        return {t.name:sdk_compat.tool_input_schema(t) for t in self._registry.tools() if t.name in (CONTEXT,CATALOG)}
 
     def read(self,kind,request):
         name={'context':CONTEXT,'markets':CATALOG}.get(kind)

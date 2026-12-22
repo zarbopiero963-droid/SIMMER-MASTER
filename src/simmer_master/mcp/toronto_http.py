@@ -1,4 +1,6 @@
 """Dedicated Toronto read-only MCP resource for explicitly configured private ingress."""
+
+from simmer_master.mcp import sdk_compat
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 import re
@@ -8,7 +10,6 @@ from urllib.parse import unquote_plus, urlsplit
 
 import anyio
 from mcp import types
-from mcp.server import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
@@ -117,13 +118,13 @@ def _server(public, market, *, source):
         handlers[_tool_name(operation)] = operation, ACCOUNT_SLOT if scoped else None
 
     registry = Registry(tools, {name: reader.read for name in handlers})
-    server = Server("simmer-master-sx-toronto-remote-read")
+    server = sdk_compat.new_server("simmer-master-sx-toronto-remote-read")
 
-    @server.list_tools()
+    @sdk_compat.register_list_tools(server)
     async def list_tools():
         return registry.tools()
 
-    @server.call_tool(validate_input=False)
+    @sdk_compat.register_call_tool(server, validate_input=False)
     async def call_tool(name, arguments):
         if not registry.accepts(name, "inputSchema", arguments):
             raise ValueError("SX_REMOTE_UNAVAILABLE_OR_INVALID_INPUT")
@@ -149,7 +150,7 @@ def _server(public, market, *, source):
             raise ValueError("SX_REMOTE_INVALID_OUTPUT")
         return data
 
-    delegate = server.request_handlers[types.CallToolRequest]
+    delegate = sdk_compat.call_tool_delegate(server)
 
     async def dispatch(request):
         # The stock SDK logs unknown tool names. Do not send untrusted names
@@ -160,7 +161,7 @@ def _server(public, market, *, source):
             ]))
         return await delegate(request)
 
-    server.request_handlers[types.CallToolRequest] = dispatch
+    sdk_compat.set_call_tool_delegate(server, dispatch)
     return server
 
 
@@ -181,12 +182,12 @@ def _discovery_server(public, market, *, source):
         discovery=True,allowed_reads=ops)
     expected={_tool_name(op) for op in ops}|{CAPABILITIES,D1_CATALOG,CONTEXT,OBSERVE}
     if set(registry.dispatch)!=expected: raise ValueError("Unexpected remote discovery surface")
-    server=Server("simmer-master-sx-toronto-remote-discovery-read")
+    server=sdk_compat.new_server("simmer-master-sx-toronto-remote-discovery-read")
 
-    @server.list_tools()
+    @sdk_compat.register_list_tools(server)
     async def tools(): return registry.tools()
 
-    @server.call_tool(validate_input=False)
+    @sdk_compat.register_call_tool(server, validate_input=False)
     async def call(name,args):
         if not registry.accepts(name,"inputSchema",args):
             raise ValueError("SX_REMOTE_UNAVAILABLE_OR_INVALID_INPUT")
@@ -206,13 +207,13 @@ def _discovery_server(public, market, *, source):
             raise ValueError("SX_REMOTE_INVALID_OUTPUT")
         return result
 
-    delegate=server.request_handlers[types.CallToolRequest]
+    delegate=sdk_compat.call_tool_delegate(server)
     async def dispatch(request):
         if request.params.name not in registry.dispatch:
             return types.ServerResult(types.CallToolResult(isError=True,content=[
                 types.TextContent(type="text",text="SX_REMOTE_UNAVAILABLE_OR_INVALID_INPUT")]))
         return await delegate(request)
-    server.request_handlers[types.CallToolRequest]=dispatch
+    sdk_compat.set_call_tool_delegate(server, dispatch)
     return server
 
 

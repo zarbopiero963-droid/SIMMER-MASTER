@@ -1,4 +1,6 @@
 """Loopback-only MCP Streamable HTTP, JSON response mode, no server-side sessions."""
+
+from simmer_master.mcp import sdk_compat
 import argparse
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
@@ -10,7 +12,6 @@ from uuid import uuid4
 
 import anyio
 from mcp import types
-from mcp.server import Server
 from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
@@ -88,9 +89,9 @@ STRATEGY_FIXTURE_TOOL = "sm_local_fixture_strategy_report"
 
 
 def _strategy_fixture_server(scope):
-    server = Server("simmer-private-strategy-fixture", version="0.1.0")
+    server = sdk_compat.new_server("simmer-private-strategy-fixture", version="0.1.0")
 
-    @server.list_tools()
+    @sdk_compat.register_list_tools(server)
     async def list_tools():
         if scope.get() is None:
             return []
@@ -99,7 +100,7 @@ def _strategy_fixture_server(scope):
                            inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
                            annotations=types.ToolAnnotations(readOnlyHint=True, openWorldHint=False))]
 
-    @server.call_tool(validate_input=False)
+    @sdk_compat.register_call_tool(server, validate_input=False)
     async def call_tool(name, arguments):
         operation = scope.get()
         result = None

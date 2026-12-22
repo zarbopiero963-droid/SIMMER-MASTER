@@ -1,10 +1,11 @@
 """Private, explicitly configured read-only Polymarket PAPER observation MCP."""
+
+from simmer_master.mcp import sdk_compat
 import argparse
 import asyncio
 from contextlib import suppress
 
 from mcp import types
-from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
 from .polymarket_market_stream import FeedError, MarketFeed, find_market, open_market_socket
@@ -24,15 +25,15 @@ def observation_server(feed, *, transport_label="INJECTED_NOT_QUALIFIED"):
     """Read an existing in-process view. Tool calls never touch the network."""
     if type(feed) is not MarketFeed or transport_label not in ("INJECTED_NOT_QUALIFIED", "POLYMARKET_PUBLIC"):
         raise ValueError("Trusted PAPER feed required")
-    s = Server("simmer-master-polymarket-paper-observation")
+    s = sdk_compat.new_server("simmer-master-polymarket-paper-observation")
 
-    @s.list_tools()
+    @sdk_compat.register_list_tools(s)
     async def list_tools():
         return [types.Tool(name=_TOOL, description="Inspect one configured public Polymarket asset for PAPER.",
                            inputSchema=_SCHEMA, annotations=types.ToolAnnotations(
                                readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))]
 
-    @s.call_tool(validate_input=False)
+    @sdk_compat.register_call_tool(s, validate_input=False)
     async def read(name, args):
         if name != _TOOL or type(args) is not dict or set(args) != {"mode", "asset_id"}:
             return _error("PAPER_OBSERVATION_DENIED")
@@ -60,7 +61,7 @@ def observation_server(feed, *, transport_label="INJECTED_NOT_QUALIFIED"):
                     "winning_outcome": lifecycle[2], "source": "WS_NOTICE_NOT_SETTLEMENT"},
                 "rest_resolution_state_at_reseed": feed.rest_resolution,
                 "explicit_terminal_rest_seen": feed.rest_terminal_seen}
-    delegate = s.request_handlers[types.CallToolRequest]
+    delegate = sdk_compat.call_tool_delegate(s)
 
     async def dispatch(request):
         # The stock SDK logs unknown tool names. Do not send untrusted names
@@ -69,7 +70,7 @@ def observation_server(feed, *, transport_label="INJECTED_NOT_QUALIFIED"):
             return types.ServerResult(_error("PAPER_OBSERVATION_DENIED"))
         return await delegate(request)
 
-    s.request_handlers[types.CallToolRequest] = dispatch
+    sdk_compat.set_call_tool_delegate(s, dispatch)
     return s
 
 
