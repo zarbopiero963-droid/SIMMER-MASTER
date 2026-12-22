@@ -14,7 +14,9 @@ from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
 from starlette.responses import JSONResponse, Response
 
-from ..multiprovider.sx_mcp import _read_contract, _tool_name, _wire
+from ..multiprovider.sx_mcp import (_read_contract, _tool_name, _wire, build_isolated_registry,
+                                     CAPABILITIES, CATALOG as D1_CATALOG, CONTEXT, OBSERVE)
+from ..multiprovider.ledger import Account
 from ..multiprovider.sx_toronto_runtime import (
     _curl_get, _reject_secret_echo, _transport, load_read_env,
 )
@@ -162,13 +164,67 @@ def _server(public, market, *, source):
     return server
 
 
-def _app(*, port, oauth, public, market, source):
-    if type(oauth) is not TorontoOAuth or type(port) is not int or not 1 <= port <= 65535:
+def _discovery_server(public, market, *, source):
+    """Opt-in reuse of reviewed D1 GET helpers on exactly the #144 surface."""
+    ops=frozenset((*CATALOG_OPS, *(MARKET_OPS if market is not None else ())))
+    for operation in ops:
+        entry=ROUTES[operation]
+        if entry[1] != ("MARKET_DATA_READ" if operation in MARKET_OPS else "PUBLIC") or "userAddress" in entry[2]:
+            raise ValueError("Unexpected Toronto remote read contract")
+    # This slot is not a real account identifier. No ACCOUNT_READ or wallet
+    # binding, user-address query, simulated execution, or order tool is present.
+    account=None if market is None else Account(TORONTO,ACCOUNT_SLOT,ACCOUNT_SLOT,"USDC")
+    registry=build_isolated_registry(
+        profile=TORONTO,public_transport=public,account=account,scoped_transport=market,
+        scopes=frozenset() if market is None else frozenset({"MARKET_DATA_READ"}),
+        read_source="TORONTO_HTTPS_GET" if source=="TORONTO_HTTPS_GET" else "ISOLATED_BACKEND",
+        discovery=True,allowed_reads=ops)
+    expected={_tool_name(op) for op in ops}|{CAPABILITIES,D1_CATALOG,CONTEXT,OBSERVE}
+    if set(registry.dispatch)!=expected: raise ValueError("Unexpected remote discovery surface")
+    server=Server("simmer-master-sx-toronto-remote-discovery-read")
+
+    @server.list_tools()
+    async def tools(): return registry.tools()
+
+    @server.call_tool(validate_input=False)
+    async def call(name,args):
+        if not registry.accepts(name,"inputSchema",args):
+            raise ValueError("SX_REMOTE_UNAVAILABLE_OR_INVALID_INPUT")
+        try:
+            result=await anyio.to_thread.run_sync(lambda:registry.dispatch[name](**args))
+        except ValueError as exc:
+            code=str(exc)
+            if code in {"SX_PROVIDER_BAD_REQUEST","SX_PROVIDER_UNAUTHENTICATED","SX_PROVIDER_DENIED",
+                       "SX_PROVIDER_NOT_FOUND","SX_PROVIDER_RATE_LIMIT","SX_PROVIDER_UNAVAILABLE",
+                       "SX_PROVIDER_HTTP_ERROR","SX_INVALID_RESPONSE","SX_CONTEXT_CURSOR_UNAVAILABLE",
+                       "SX_MARKET_CURSOR_UNAVAILABLE"}:
+                raise ValueError(code) from None
+            raise ValueError("SX_REMOTE_READ_UNAVAILABLE") from None
+        except Exception:
+            raise ValueError("SX_REMOTE_READ_UNAVAILABLE") from None
+        if not registry.accepts(name,"outputSchema",result):
+            raise ValueError("SX_REMOTE_INVALID_OUTPUT")
+        return result
+
+    delegate=server.request_handlers[types.CallToolRequest]
+    async def dispatch(request):
+        if request.params.name not in registry.dispatch:
+            return types.ServerResult(types.CallToolResult(isError=True,content=[
+                types.TextContent(type="text",text="SX_REMOTE_UNAVAILABLE_OR_INVALID_INPUT")]))
+        return await delegate(request)
+    server.request_handlers[types.CallToolRequest]=dispatch
+    return server
+
+
+def _app(*, port, oauth, public, market, source, discovery=False):
+    if type(oauth) is not TorontoOAuth or type(port) is not int or not 1 <= port <= 65535 or type(discovery) is not bool:
         raise ValueError("Explicit loopback listener and Toronto OAuth required")
+    factory=_discovery_server if discovery else _server
     return _protected_app(port=port, oauth=oauth, path=PATH, well_known=WELL_KNOWN,
                           required_scope=CATALOG, extra_scope=MARKET,
-                          basic=_server(public, None, source=source),
-                          extended=None if market is None else _server(public, market, source=source))
+                          basic=factory(public, None, source=source),
+                          extended=None if market is None else factory(public, market, source=source),
+                          private_serial=True)
 
 
 def _protected_app(*, port, oauth, path, well_known, required_scope, extra_scope, basic, extended, private_serial=False):
@@ -328,7 +384,7 @@ def _protected_app(*, port, oauth, path, well_known, required_scope, extra_scope
 
 
 def application(*, port, issuer, resource, subject, introspection_url,
-                introspection_client_id, introspection_client_secret, read_env=None):
+                introspection_client_id, introspection_client_secret, read_env=None, discovery=False):
     """Trusted assembly only. Does not listen, deploy ingress, or enrol OAuth clients."""
     oauth = TorontoOAuth(issuer, resource, subject, HTTPSIntrospection(
         introspection_url, introspection_client_id, introspection_client_secret))
@@ -371,4 +427,4 @@ def application(*, port, issuer, resource, subject, introspection_url,
         return read
 
     return _app(port=port, oauth=oauth, public=checked(public),
-                market=None if market is None else checked(market), source="TORONTO_HTTPS_GET")
+                market=None if market is None else checked(market), source="TORONTO_HTTPS_GET", discovery=discovery)
