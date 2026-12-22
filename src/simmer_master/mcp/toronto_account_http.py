@@ -119,7 +119,7 @@ def _app(*,port,oauth,reader):
         raise ValueError('Explicit owner account binding required')
     return _protected_app(port=port,oauth=oauth,path=PATH,well_known=WELL_KNOWN,
                           required_scope=ACCOUNT,extra_scope=ORDERS,
-                          basic=_server(reader,False),extended=_server(reader,True))
+                          basic=_server(reader,False),extended=_server(reader,True),private_serial=True)
 
 
 def application(*,port,issuer,resource,subject,introspection_url,

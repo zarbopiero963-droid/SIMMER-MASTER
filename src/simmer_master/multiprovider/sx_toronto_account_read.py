@@ -210,7 +210,7 @@ class AccountRead:
         self._cursors={k:v for k,v in self._cursors.items() if now-v[0]<120}
         return now
 
-    def _page(self,op,filters,key,seen):
+    def _page(self,op,filters,key,seen,protect=None):
         active=self._verify()
         params=dict(filters)
         if key is not None: params['nextKey']=key
@@ -224,8 +224,10 @@ class AccountRead:
                 raise ReadError('TOR_ACCOUNT_CURSOR_DRIFT')
             token=secrets.token_urlsafe(18)
             if token in self._cursors: raise ReadError('TOR_ACCOUNT_CURSOR_UNAVAILABLE')
-            if len(self._cursors)>=128: self._cursors.pop(next(iter(self._cursors)))
-            self._cursors[token]=(self._now(),op,dict(filters),nxt,seen|{nxt},None)
+            now=self._now()
+            if len(self._cursors)>=128:
+                self._cursors.pop(next(k for k in self._cursors if k!=protect))
+            self._cursors[token]=(now,op,dict(filters),nxt,seen|{nxt},None)
         return {'source':self.source,'reference_environment':'TORONTO','scope':'OWNER_ACCOUNT_READ',
                 'operation':op,'data':value,'nextCursor':token,
                 'coverage':'NON_ATOMIC_PROVIDER_PAGE' if op in _PAGES else 'SCOPED_OBSERVATION',
@@ -285,6 +287,6 @@ class AccountRead:
             ts,prior,filters,key,seen,cached=self._cursors[cursor]
             if prior!=op: raise ReadError('TOR_ACCOUNT_CURSOR_UNAVAILABLE')
             if cached is not None: return deepcopy(cached)|{'freshness':'HISTORICAL_PAGE_REPLAY'}
-            result=self._page(op,filters,key,seen)
-            self._cursors[cursor]=(ts,op,filters,key,seen,deepcopy(result))
+            result=self._page(op,filters,key,seen,protect=cursor)
+            if cursor in self._cursors: self._cursors[cursor]=(ts,op,filters,key,seen,deepcopy(result))
             return result

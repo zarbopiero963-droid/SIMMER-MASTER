@@ -22,8 +22,10 @@ Per ogni nuova osservazione la catena Toronto (79479957) e il proxy
 esatto vengono ricontrollati tramite GET metadata e user/proxy. Nessuna
 chiave nei tool, log, schema o parametri URL; provider key echo viene
 respinta, dati e indirizzi non necessari sono proiettati/server-side.
-Il token OAuth è verificato prima della chiamata; una lettura già in
-corso non può essere richiamata retroattivamente. Non si autorizza
+La risorsa privata serializza le richieste prima dell’introspezione,
+quindi una lettura ancora in coda non usa un grant revocato/scaduto.
+Il bearer non può essere inoltrato nel body, nemmeno con escape JSON.
+Una lettura già ammessa e in corso non può essere richiamata retroattivamente. Non si autorizza
 nessuna scrittura o invio. Le pagine storiche sono dichiarate tali.
 Le credenziali effettive e gli scope provider non sono provati dal
 software. Permessi ufficiali Account:read / Wallet:read (preflight)
@@ -68,6 +70,8 @@ tenant/proxy e non ad una corrispondenza inventata riga per riga.
 ## Paginazione e isolamento
 
 Cursor opachi per operazione e processo (120s; max 128 in memoria);
+si conserva il figlio restituito e il parent ancora valido; non si
+reinserisce il parent scaduto né si supera la capacità.
 valori upstream non esposti. Retry di una pagina restituisce
 HISTORICAL_PAGE_REPLAY, non nuovo dato. Nessuna prova che la traversata
 sia un singolo snapshot; un cursor ripetuto a monte è errore esplicito,
@@ -84,9 +88,18 @@ ripartenza esplicita. 429 condiviso tra metadata/proxy e dati.
   discovery, 8/12 strumenti, query, proiezioni, immediato diniego dopo
   revoca, subject/audience/issuer, scadenza, host/origin, key scope
   e identificazione chain/proxy, paginazione opaca ed errori.
-- Test mirati 23/23: 5 A1 (loopback nativo e boundary) + 18 regressioni
+- Test mirati 27/27: 8 A1 (loopback nativo e boundary) + 19 regressioni
   #144/L1/TOR-READ; censimento riproducibile cmp PASS; diff --check PASS.
+  R2: correzioni B1 bearer echo, B2 revoca/scadenza/scope durante coda,
+  M1 limite cursor (account e ordini condivisi), M2 4/4 GET ordini
+  attraverso MCP HTTP. Review R1 sullo SHA b033a48 NON APPROVABILE,
+  review R2 da verificare.
 - A1 software: candidato da revisionare e verificare CI.
+- Agent37: file read.env presente, permessi sicuri e chiave presente;
+  pin proxy atteso assente (sola verifica booleana, nessun valore letto
+  nel rapporto). BLOCKED_CONFIGURATION per autentico account owner
+  A1; serve pin confermato indipendentemente dal titolare, non derivato
+  implicitamente dalla stessa chiave. Nessun servizio aperto.
 - Autenticità: NOT_RUN sul candidato; non usare un elenco di strumenti
   come prova di saldo reale Toronto. HTTPS/OAuth effettivo, invocazione
   ChatGPT e Claude, restore su VPS e H24 restano HRM-05/Q1/Q5 e collaudi

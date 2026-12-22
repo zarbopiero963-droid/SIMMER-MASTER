@@ -3,6 +3,8 @@ import asyncio
 from contextlib import asynccontextmanager
 import json
 import socket
+import threading
+from time import monotonic
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -40,7 +42,7 @@ def response(data):
 class Fixture:
     def __init__(self):
         self.info=claims();self.calls=[];self.auth=[];self.proxy=PROXY;self.chain=TORONTO_CHAIN_ID
-        self.bad_wallet=False;self.echo=False;self.fail=None
+        self.bad_wallet=False;self.echo=False;self.fail=None;self.repeat_next=False;self.enter=None;self.release=None
         self.reader=AccountRead(ReadConfig(KEY,PROXY),request=self.request)
 
     async def introspect(self,token):
@@ -52,6 +54,8 @@ class Fixture:
         path=urlsplit(url).path; q=parse_qs(urlsplit(url).query)
         self.calls.append((path,key,q))
         if path=='/metadata/obv3':
+            if self.enter is not None and not self.enter.is_set():
+                self.enter.set();assert self.release.wait(3)
             assert key is None
             return response({'chainId':self.chain,'domain':{'chainId':self.chain},
                              'activeAsset':{'symbol':'USDC','baseToken':ASSET,'escrowAddress':ESCROW,'decimals':6}})
@@ -68,7 +72,7 @@ class Fixture:
         if path=='/trades-v3':
             row={'tradeId':'fixture-trade','wallet':wallet,'userAddress':USER,'marketHash':M,'totalStake':'100','status':'SETTLED',
                  'ownOrderIds':[O],'settlement':{'settleReturnAmount':'104','settleFeeAmount':'1','privateKey':'not-exposed'}}
-            return response({'trades':[row],**({'nextKey':'PRIVATE-PAGE-KEY'} if not q.get('nextKey') else {})})
+            return response({'trades':[row],**({'nextKey':'PRIVATE-PAGE-KEY'} if not q.get('nextKey') else {'nextKey':'CHILD-PRIVATE-KEY'} if self.repeat_next else {})})
         if path=='/fills-v3':
             return response({'fills':[{'id':'fixture-fill','wallet':wallet,'userAddress':USER,'tradeId':'fixture-trade',
                                       'orderId':O,'marketHash':M,'fillAmount':'100','status':'SETTLED','txHash':'not-exposed'}]})
@@ -88,6 +92,12 @@ class Fixture:
             return response({'orders':[]})
         if path=='/orders-v3/'+O:
             return 404,b''
+        if path in ('/orders-v3/batch','/orders-v3/client/example'):
+            row={'id':O,'marketHash':M,'wallet':PROXY,'userAddress':USER,'isBettingOutcomeOne':True,
+                 'percentageOdds':'40000000000000000000','totalBetSize':'1000000','remainingSize':'1000000',
+                 'status':'PENDING','expiry':None,'eventId':'L8','clientOrderId':'example',
+                 'createdAt':'2026-07-31T18:45:07Z','updatedAt':'2026-07-31T18:46:07Z'}
+            return response({'orders':[row]} if path.endswith('/batch') else {'order':row})
         raise AssertionError('unexpected path')
 
 
@@ -166,6 +176,11 @@ class A1Tests(unittest.TestCase):
                         order=await c.call_tool(name('orders_active'),{'filters':{}})
                         self.assertFalse(order.isError);self.assertEqual(order.structuredContent['orders'],[])
                         self.assertEqual(f.calls[-1][0],'/orders-v3')
+                        batch=await c.call_tool(name('orders_by_ids'),{'order_ids':[O,'0x'+'c'*64]})
+                        self.assertFalse(batch.isError);self.assertEqual(batch.structuredContent['coverage'],'PARTIAL_NOT_RETURNED_UNKNOWN')
+                        detail=await c.call_tool(name('order_by_client_id'),{'client_id':'example'})
+                        self.assertFalse(detail.isError);self.assertEqual(detail.structuredContent['orders'][0]['status'],'PENDING')
+                        self.assertNotIn(PROXY,str(detail.structuredContent))
                         f.info=claims(scope=remote.ACCOUNT)
                         reduced=(await c.list_tools()).tools;self.assertEqual(len(reduced),8)
                         call_count=len(f.calls)
@@ -247,6 +262,52 @@ class A1Tests(unittest.TestCase):
                 path.write_text(tor.KEY+'='+KEY+'\n'+tor.PROXY+'='+PROXY+'\n')
                 self.assertTrue(callable(remote.application(**params)))
                 no_network.assert_not_called()
+
+    def test_bearer_echo_never_forwarded_even_json_escaped(self):
+        async def proof():
+            f=Fixture()
+            async with listening(f) as origin,httpx.AsyncClient(trust_env=False) as http:
+                params={'name':name('get_fills_v3'),'arguments':{'filters':{'tradeId':TOKEN}}}
+                r=await raw(http,origin,'tools/call',params)
+                self.assertEqual(r.status_code,400);self.assertNotIn(TOKEN,r.text)
+                data=json.dumps({'jsonrpc':'2.0','id':42,'method':'tools/call','params':params}).replace(TOKEN,r'\u0066'+TOKEN[1:])
+                r=await http.post(origin+remote.PATH,content=data,headers={'Accept':'application/json, text/event-stream','Authorization':'Bearer '+TOKEN,'Content-Type':'application/json'})
+                self.assertEqual(r.status_code,400);self.assertNotIn(TOKEN,r.text)
+                self.assertFalse(f.calls)
+        asyncio.run(proof())
+
+    def test_queued_requests_recheck_revocation_expiry_and_scope(self):
+        async def proof(changes,expected):
+            f=Fixture();f.enter=threading.Event();f.release=threading.Event()
+            async with listening(f) as origin,httpx.AsyncClient(trust_env=False) as http:
+                first=asyncio.create_task(raw(http,origin,'tools/call',{'name':name('get_user_balance_v3'),'arguments':{'filters':{}}}))
+                self.assertTrue(await asyncio.to_thread(f.enter.wait,2))
+                second=asyncio.create_task(raw(http,origin,'tools/call',{'name':name('orders_active'),'arguments':{'filters':{}}}))
+                try:
+                    await asyncio.sleep(.1)
+                    self.assertEqual(len(f.auth),1)
+                    f.info=claims(**changes)
+                finally:
+                    f.release.set()
+                results=await asyncio.gather(first,second)
+                self.assertEqual(results[0].status_code,200)
+                self.assertEqual(results[1].status_code,expected)
+                if expected==200: self.assertTrue(results[1].json()['result']['isError'])
+                self.assertEqual([x[0] for x in f.calls],['/metadata/obv3','/user/proxy','/user/balance-v3'])
+                self.assertEqual(len(f.auth),2)
+        for changes,expected in [({'active':False},401),({'exp':CURRENT},401),({'scope':remote.ACCOUNT},200)]:
+            with self.subTest(changes=changes): asyncio.run(proof(changes,expected))
+
+    def test_cursor_bound_keeps_child_and_valid_parent(self):
+        f=Fixture();f.repeat_next=True
+        now=monotonic()
+        tokens=[('%024d'%i) for i in range(128)]
+        f.reader._cursors={c:(now,'getTradesV3',{},'old-'+c,{'old-'+c},None) for c in tokens}
+        result=f.reader.read('getTradesV3',cursor=tokens[0])
+        self.assertEqual(len(f.reader._cursors),128)
+        self.assertIn(result['nextCursor'],f.reader._cursors)
+        self.assertIn(tokens[0],f.reader._cursors)
+        self.assertEqual(f.reader.read('getTradesV3',cursor=tokens[0])['freshness'],'HISTORICAL_PAGE_REPLAY')
 
     def test_no_caller_identity_or_mutation_and_get_unknown(self):
         async def proof():

@@ -171,7 +171,7 @@ def _app(*, port, oauth, public, market, source):
                           extended=None if market is None else _server(public, market, source=source))
 
 
-def _protected_app(*, port, oauth, path, well_known, required_scope, extra_scope, basic, extended):
+def _protected_app(*, port, oauth, path, well_known, required_scope, extra_scope, basic, extended, private_serial=False):
     """Shared stateless boundary; route, scopes and servers come from trusted assembly."""
     if type(port) is not int or not 1 <= port <= 65535 or urlsplit(oauth.resource).path != path:
         raise ValueError("Explicit loopback listener and resource required")
@@ -179,6 +179,8 @@ def _protected_app(*, port, oauth, path, well_known, required_scope, extra_scope
     origin = "https://" + urlsplit(oauth.resource).netloc
     metadata = origin + well_known
     limiter = anyio.CapacityLimiter(8)
+    # Private account requests serialize before token verification, not after.
+    serial = anyio.Lock() if private_serial else None
     preauth, authorized = RateBucket(48, 120), RateBucket(24, 60)
 
     def manager(server):
@@ -252,6 +254,7 @@ def _protected_app(*, port, oauth, path, well_known, required_scope, extra_scope
         except anyio.WouldBlock:
             await respond(429, {"Retry-After": "1"})
             return
+        locked = False
         try:
             auth = get(b"authorization")
             token = bearer(auth[0]) if len(auth) == 1 else None
@@ -277,6 +280,9 @@ def _protected_app(*, port, oauth, path, well_known, required_scope, extra_scope
                 if deadline.cancel_called:
                     await respond(408)
                     return
+            if serial is not None:
+                await serial.acquire()
+                locked = True
             status, market_scope = await oauth.verify(token)
             if status != 200:
                 challenge = f'Bearer resource_metadata="{metadata}", scope="{required_scope}"'
@@ -284,6 +290,14 @@ def _protected_app(*, port, oauth, path, well_known, required_scope, extra_scope
                     challenge += ', error="insufficient_scope"'
                 await respond(status, {"WWW-Authenticate": challenge})
                 return
+            if private_serial and token is not None and method == "POST":
+                # Header stripping alone does not stop a caller accidentally
+                # copying its bearer into an accepted query/cursor string.
+                try:
+                    _reject_secret_echo(bytes(body), token.decode("ascii"))
+                except (ValueError, UnicodeError, RecursionError):
+                    await respond(400)
+                    return
             if method != "POST":
                 await respond(405, {"Allow": "POST"})
                 return
@@ -306,6 +320,8 @@ def _protected_app(*, port, oauth, path, well_known, required_scope, extra_scope
             selected = market_manager if market_scope else catalog_manager
             await selected.handle_request(clean, replay, no_store)
         finally:
+            if locked:
+                serial.release()
             limiter.release()
 
     return app
