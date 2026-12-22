@@ -43,6 +43,26 @@ jobs:
           # ("hard.*", "fast.*"), which partial workflows did not do.
           env -i "PATH=$PATH" "HOME=$tmp" "PYTHONPATH=$PWD/src:$PWD/tests" \
             python -m unittest discover -s tests -p '*test*.py' -t tests
+      - name: HARD-FINAL historical and candidate gate triage
+        run: python -B ops/hard-final/qualifications.py --check
+      - name: HARD-FINAL installed package without provider egress
+        shell: bash
+        run: |
+          set -euo pipefail
+          tmp="$(mktemp -d)"
+          trap 'rm -rf -- "$tmp"' EXIT
+          python -m pip wheel --disable-pip-version-check --wheel-dir "$tmp/wheels" .
+          python -m venv "$tmp/release"
+          mkdir "$tmp/home"
+          outer="$(readlink /proc/self/ns/net)"
+          sha="$(git rev-parse HEAD)"
+          sudo unshare --net --setgid "$(id -g)" --setuid "$(id -u)" -- \
+            env -i PATH=/usr/bin:/bin HOME="$tmp/home" \
+            sh -eu -c '
+              "$1/release/bin/python" -m pip --disable-pip-version-check install \
+                --no-index --find-links "$1/wheels" simmer-master
+              exec "$1/release/bin/python" -I "$2/ops/hard-final/prove.py" run "$3" "$4"
+            ' offline "$tmp" "$PWD" "$outer" "$sha"
       - name: Agent37 SIM chat Node suite
         shell: bash
         run: |

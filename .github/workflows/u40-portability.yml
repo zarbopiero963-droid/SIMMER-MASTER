@@ -1,0 +1,135 @@
+name: U40 clean Linux portability offline
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ops/hard-final/**'
+      - 'ops/portable/**'
+      - '.github/workflows/u40-portability.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'ops/hard-final/**'
+      - 'ops/portable/**'
+      - '.github/workflows/u40-portability.yml'
+permissions:
+  contents: read
+jobs:
+  source:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    outputs:
+      boot: ${{ steps.test.outputs.boot }}
+      wheel: ${{ steps.test.outputs.wheel }}
+      application: ${{ steps.test.outputs.application }}
+      handoff: ${{ steps.test.outputs.handoff }}
+      fence: ${{ steps.test.outputs.fence }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: 7266c75862f58a85d86dc8d5b2627bfb2011c6d8
+          path: u40-baseline
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - id: test
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: bash ops/hard-final/portable_fixture_ci.sh A
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: u40-bundle
+          path: ${{ runner.temp }}/u40/bundle
+          retention-days: 7
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: u40-origin
+          path: ${{ runner.temp }}/u40/outbound
+          retention-days: 7
+          if-no-files-found: error
+  destination:
+    needs: source
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    outputs:
+      boot: ${{ steps.test.outputs.boot }}
+      application: ${{ steps.test.outputs.application }}
+      wheel: ${{ steps.test.outputs.wheel }}
+      handoff: ${{ steps.test.outputs.handoff }}
+      fence: ${{ steps.test.outputs.fence }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: u40-bundle
+          path: ${{ runner.temp }}/u40/bundle
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: u40-origin
+          path: ${{ runner.temp }}/u40/inbound
+      - id: test
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha || github.sha }}
+          A_BOOT: ${{ needs.source.outputs.boot }}
+          WHEEL_SHA: ${{ needs.source.outputs.wheel }}
+          PREVIOUS_APP: ${{ needs.source.outputs.application }}
+          PREVIOUS_WHEEL: ${{ needs.source.outputs.wheel }}
+          PREVIOUS_SHA: ${{ needs.source.outputs.handoff }}
+          FENCE_SHA: ${{ needs.source.outputs.fence }}
+        run: bash ops/hard-final/portable_fixture_ci.sh B
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: u40-destination
+          path: ${{ runner.temp }}/u40/outbound
+          retention-days: 7
+          if-no-files-found: error
+  return:
+    needs: [source, destination]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.12'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: u40-bundle
+          path: ${{ runner.temp }}/u40/bundle
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: u40-destination
+          path: ${{ runner.temp }}/u40/inbound
+      - id: test
+        env:
+          CANDIDATE: ${{ github.event.pull_request.head.sha || github.sha }}
+          A_BOOT: ${{ needs.source.outputs.boot }}
+          WHEEL_SHA: ${{ needs.source.outputs.wheel }}
+          BASELINE_APP: ${{ needs.source.outputs.application }}
+          PREVIOUS_APP: ${{ needs.destination.outputs.application }}
+          PREVIOUS_WHEEL: ${{ needs.destination.outputs.wheel }}
+          PREVIOUS_SHA: ${{ needs.destination.outputs.handoff }}
+          FENCE_SHA: ${{ needs.destination.outputs.fence }}
+          B_BOOT: ${{ needs.destination.outputs.boot }}
+        run: bash ops/hard-final/portable_fixture_ci.sh A-return
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: u40-return
+          path: ${{ runner.temp }}/u40/outbound
+          retention-days: 7
+          if-no-files-found: error
