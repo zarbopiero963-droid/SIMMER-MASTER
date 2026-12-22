@@ -32,6 +32,8 @@ CONFIRM = 'sm_strategy_draft_confirm'
 REPORT = 'sm_strategy_history_report'
 BACKTEST = 'sm_strategy_fixture_backtest'
 DISCOVERY = 'sm_strategy_fixture_discovery'
+PORTABILITY_PREVIEW = 'sm_strategy_portability_preview'
+PORTABILITY_COPY = 'sm_strategy_portability_copy'
 _ID={'type':'string','pattern':'^[A-Za-z0-9._:@-]{1,128}$'}
 _REV={'type':'integer','minimum':0,'maximum':2**53-1}
 _POS_REV=_REV|{'minimum':1}
@@ -271,7 +273,7 @@ def _notices(store,draft,tools,synthetic_tape=None):
             'activation_allowed':False,'executable':False}
 
 
-def management_server(store, *, allow_edits=False, allow_confirmations=False, edit_store=None, confirmation_store=None, scheduler=None, accounting=None, synthetic_tape=None, d1_reference=None):
+def management_server(store, *, allow_edits=False, allow_confirmations=False, edit_store=None, confirmation_store=None, scheduler=None, accounting=None, synthetic_tape=None, d1_reference=None, portability=None):
     """Bind privileges at server creation, never from tool parameters."""
     if type(store) is not DraftStore or type(allow_edits) is not bool or type(allow_confirmations) is not bool:
         raise ValueError('Trusted scoped draft store and explicit permissions required')
@@ -302,6 +304,10 @@ def management_server(store, *, allow_edits=False, allow_confirmations=False, ed
         if account.profile != Profile(scope['provider'],Environment.FIXTURE) or account.account != scope['account']:
             raise ValueError('Fixture accounting scope mismatch')
         _accounting_read(apath,account)
+    if portability is not None:
+        from .strategy_portability import DraftPortability
+        if type(portability) is not DraftPortability or portability._source is not store:
+            raise ValueError('Explicit local source/target portability binding required')
     names=(CATALOG,READ)+((EDIT,) if allow_edits else ())+((CONFIRM,) if allow_confirmations else ())
     schemas=dict(_SCHEMAS)
     if scheduler is not None or accounting is not None:
@@ -316,11 +322,15 @@ def management_server(store, *, allow_edits=False, allow_confirmations=False, ed
         names+=(DISCOVERY,)
         schemas[DISCOVERY]={'type':'object','oneOf':[_shape('context',request=d1_reference.schemas()[D1_CONTEXT]),
                                                      _shape('markets',request=d1_reference.schemas()[D1_MARKETS])]}
+    if portability is not None:
+        names+=(PORTABILITY_PREVIEW,PORTABILITY_COPY)
+        schemas[PORTABILITY_PREVIEW]=_shape('preview',source_id=_ID,source_revision=_POS_REV,target_id=_ID)
+        schemas[PORTABILITY_COPY]=_shape('copy',source_id=_ID,source_revision=_POS_REV,target_id=_ID,request=_ID,preview_sha256={'type':'string','pattern':'^[0-9a-f]{64}$'})
     output={'type':'object','properties':{'scope':{'type':'object','properties':{k:{'type':'string'} for k in ('subject','provider','environment','account')},'required':['subject','provider','environment','account'],'additionalProperties':False},
              'source':{'enum':['LOCAL_DRAFT_STORE','T1_HISTORICAL_SYNTHETIC','T1_HISTORICAL_FIXTURE_ALLOCATIONS','T1_FIXTURE_ACCOUNTING','HISTORICAL_SYNTHETIC_REPLAY','D1_SYNTHETIC_REFERENCE']},
              'execution':{'const':'NOT_CONNECTED'},'executable':{'const':False},'data':{'type':'object'}},
              'required':['scope','source','execution','executable','data'],'additionalProperties':False}
-    read_names=(READ,CATALOG,REPORT,BACKTEST,DISCOVERY)
+    read_names=(READ,CATALOG,REPORT,BACKTEST,DISCOVERY,PORTABILITY_PREVIEW)
     registry=Registry([{'name':n,'description':'Local non-executable strategy draft '+('lookup' if n in read_names else 'configuration change'),
                         'inputSchema':schemas[n],'outputSchema':output} for n in names],
                       {n:n for n in names},effects={n:(n in read_names,n==CONFIRM,False) for n in names},
@@ -346,6 +356,9 @@ def management_server(store, *, allow_edits=False, allow_confirmations=False, ed
                         writer.access_guard.check(db,writer._scope,write=True)
                 except DraftError:
                     continue
+            if n in (PORTABILITY_PREVIEW,PORTABILITY_COPY):
+                try:portability.permits(write=n==PORTABILITY_COPY)
+                except DraftError:continue
             allowed.append(n)
         return tuple(allowed)
 
@@ -401,6 +414,10 @@ def management_server(store, *, allow_edits=False, allow_confirmations=False, ed
                 if verb=='confirm_review': out=confirmation_store.confirm_review(draft,**a)
                 elif verb=='delete': out=confirmation_store.delete(draft,**a)
                 else: return _denied()
+            elif name==PORTABILITY_PREVIEW:
+                out=portability.preview(a.pop('source_id'),**a)
+            elif name==PORTABILITY_COPY:
+                out=portability.copy(a.pop('source_id'),**a) | {'target_scope':portability.target_scope}
             elif name==DISCOVERY:
                 with store.read_authority():
                     return envelope(name,'D1_SYNTHETIC_REFERENCE',d1_reference.read(verb,a['request']))
@@ -447,8 +464,8 @@ def management_server(store, *, allow_edits=False, allow_confirmations=False, ed
     return server
 
 
-async def _serve(store, edits, confirmations, edit_store, confirmation_store, scheduler, accounting, synthetic_tape, d1_reference):
-    server=management_server(store,allow_edits=edits,allow_confirmations=confirmations,edit_store=edit_store,confirmation_store=confirmation_store,scheduler=scheduler,accounting=accounting,synthetic_tape=synthetic_tape,d1_reference=d1_reference)
+async def _serve(store, edits, confirmations, edit_store, confirmation_store, scheduler, accounting, synthetic_tape, d1_reference, portability=None):
+    server=management_server(store,allow_edits=edits,allow_confirmations=confirmations,edit_store=edit_store,confirmation_store=confirmation_store,scheduler=scheduler,accounting=accounting,synthetic_tape=synthetic_tape,d1_reference=d1_reference,portability=portability)
     async with stdio_server() as (reader,writer):
         await server.run(reader,writer,server.create_initialization_options())
 
@@ -467,7 +484,12 @@ def main(argv=None):
     cli.add_argument('--fixture-currency')
     cli.add_argument('--synthetic-tape')
     cli.add_argument('--d1-fixture-reference')
+    for key in ('provider','environment','account','grant-id'):
+        cli.add_argument('--portability-target-'+key)
     a=cli.parse_args(argv)
+    portability_args=(a.portability_target_provider,a.portability_target_environment,a.portability_target_account,a.portability_target_grant_id)
+    if any(portability_args) and (not all(portability_args) or not a.client_id or not a.grant_id):
+        cli.error('Explicit source and target portability grants and scopes required')
     if a.allow_draft_confirmations and not a.allow_draft_edits:
         cli.error('Draft confirmations require explicit local edit permission')
     if bool(a.client_id)!=bool(a.grant_id) or (a.allow_draft_edits and not a.client_id):
@@ -490,7 +512,12 @@ def main(argv=None):
         accounting=(a.fixture_accounting_db,Account(Profile(a.provider,Environment.FIXTURE),a.account,a.fixture_portfolio,a.fixture_currency)) if a.fixture_accounting_db else None
         tape=_load_tape(a.synthetic_tape) if a.synthetic_tape else None
         reference=D1FixtureReference.from_file(a.d1_fixture_reference) if a.d1_fixture_reference else None
-        asyncio.run(_serve(store,a.allow_draft_edits,a.allow_draft_confirmations,edit_store,confirmation_store,scheduler,accounting,tape,reference))
+        portability=None
+        if all(portability_args):
+            from .strategy_portability import DraftPortability
+            target=DraftStore(a.database,subject=a.subject,provider=a.portability_target_provider,environment=a.portability_target_environment,account=a.portability_target_account,existing_only=True,access_guard=DraftAccessGuard(a.client_id,a.portability_target_grant_id,'edit',clock=access_clock),validate_for_review=_m1_validator)
+            portability=DraftPortability(store,target)
+        asyncio.run(_serve(store,a.allow_draft_edits,a.allow_draft_confirmations,edit_store,confirmation_store,scheduler,accounting,tape,reference,portability))
     except (DraftError,ScheduleError,ValueError,OSError,sqlite3.Error):
         cli.error('Local draft store unavailable or permission denied')
 
