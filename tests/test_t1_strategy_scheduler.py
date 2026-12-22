@@ -393,6 +393,109 @@ class OfflineSchedulerTest(unittest.TestCase):
             strategy=loser, revision=1, grant_id="replacement", slot_ms=1000,
             at_ms=1001, field="ask_qty", units=4)["status"], "FIXTURE_EVIDENCE_DENIED")
 
+    def test_scheduler_evidence_is_separate_from_historical_fixture_accounting(self):
+        # Independent historical fixture ledger, never a receiver of scheduler actions.
+        from simmer_master.multiprovider.attribution import AttributionLedger, Intent, Receipt
+        from simmer_master.multiprovider.core import Environment, Profile
+        from simmer_master.multiprovider.ledger import Account
+
+        ledger_path = self.path.with_name("historical.sqlite")
+        account = Account(Profile("local", Environment.FIXTURE), "test", "p", "TST")
+        ledger = AttributionLedger(ledger_path)
+        ledger.open(account, scale=0, units=100)
+        recipe = self.configure_rules({"op": "GTE", "field": "ask_micros", "value": 40})
+        quotes = {"ask_micros": 40, "ask_qty": 10}
+        self.rule_tick(1001, recipe, quotes)
+        self.store.configure(Schedule("second", 1, "market", content_sha256(recipe),
+                                      1000, 1300, 100, 25))
+        self.store.select("second", 1)
+        self.store.grant("second-grant", strategy="second", revision=1, expires_ms=1300)
+        self.store.admit(strategy="second", revision=1, grant_id="second-grant",
+                         at_ms=1001, frame=SyntheticFrame("market", 1001, "sample"),
+                         recipe=recipe, quotes=quotes)
+        for strategy, grant, units in (("rule", "rule-grant", 6), ("second", "second-grant", 4)):
+            self.assertEqual(self.store.record_fixture_allocation(
+                strategy=strategy, revision=1, grant_id=grant, slot_ms=1000,
+                at_ms=1001, field="ask_qty", units=units)["status"],
+                "RECORDED_FIXTURE_ALLOCATION")
+            self.assertEqual(ledger.shares(account, strategy, "pos"), 0)
+        self.assertEqual(ledger.balance(account).total, 100)
+        self.assertEqual(ledger.balance(account).held, 0)
+
+        # The following records are explicit test inputs unrelated to rule evaluation;
+        # no transport, automatic conversion, live/PAPER order, or monetary movement.
+        for strategy, amount in (("rule", 6), ("second", 4)):
+            label = "historical-" + strategy
+            ledger.submit(account, label, Intent(strategy, "pos", "market", "yes",
+                                                "BUY", amount), not_before=5)
+            receipt = Receipt(account, label, label + "-ref", label + "-fill", amount, 10)
+            for _ in range(2):
+                self.assertEqual(ledger.reconcile(account, label, receipt,
+                                                 complete=True, fresh_since=8), "CONFIRMED")
+        ledger = AttributionLedger(ledger_path)
+        self.assertEqual(ledger.shares(account, "rule", "pos"), 6)
+        self.assertEqual(ledger.shares(account, "second", "pos"), 4)
+        ledger.submit(account, "historical-close", Intent("rule", "pos", "market", "yes",
+                                                        "SELL", 6), not_before=11)
+        close = Receipt(account, "historical-close", "close-ref", "close-fill", 6, 12)
+        for _ in range(2):
+            self.assertEqual(ledger.reconcile(account, "historical-close", close,
+                                             complete=True, fresh_since=11), "CONFIRMED")
+        self.assertEqual(ledger.shares(account, "rule", "pos"), 0)
+        self.assertEqual(ledger.shares(account, "second", "pos"), 4)
+        # Reopening both stores cannot cause a second historical mutation or enable a job.
+        ledger = AttributionLedger(ledger_path)
+        restored = self.open()
+        self.assertFalse(restored.receipt(strategy="rule", revision=1,
+                                          slot_ms=1000)["executable"])
+        self.assertEqual(restored.fixture_allocations(strategy="rule", revision=1,
+                                                       slot_ms=1000)["items"],
+                         [{"field": "ask_qty", "units": 6}])
+        self.assertEqual(ledger.shares(account, "rule", "pos"), 0)
+        self.assertEqual(ledger.shares(account, "second", "pos"), 4)
+        self.assertEqual(ledger.balance(account).total, 100)
+        self.assertEqual(ledger.balance(account).held, 0)
+
+    def test_source_validity_is_shared_and_v6_migration_does_not_invent_it(self):
+        recipe = self.configure_rules({"op": "GTE", "field": "ask_micros", "value": 40})
+        quotes = {"ask_micros": 40, "ask_qty": 10}
+        for strategy in ("second", "third"):
+            self.store.configure(Schedule(strategy, 1, "market", content_sha256(recipe),
+                                          1000, 1300, 100, 25))
+            self.store.select(strategy, 1)
+            self.store.grant(strategy + "-g", strategy=strategy, revision=1, expires_ms=1300)
+
+        def admit(store, name, grant, at, expiry):
+            return store.admit(strategy=name, revision=1, grant_id=grant, at_ms=at,
+                               frame=SyntheticFrame("market", at, "sample", expiry),
+                               recipe=recipe, quotes=quotes)
+
+        first = admit(self.store, "rule", "rule-grant", 1001, 1010)
+        self.assertEqual(first["status"], "ADMITTED_SYNTHETIC")
+        self.assertEqual(admit(self.store, "rule", "rule-grant", 1001, 1011)["status"],
+                         "SLOT_ALREADY_RECORDED")
+        self.assertEqual(admit(self.store, "second", "second-g", 1001, None)["status"],
+                         "SHARED_OBSERVATION_CONFLICT")
+        self.assertEqual(admit(self.store, "second", "second-g", 1001, 1010)["status"],
+                         "ADMITTED_SYNTHETIC")
+        # Emulate a pre-v7 database containing historical evidence but no expiry record.
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("DROP TABLE source_validity")
+            db.execute("PRAGMA user_version=6")
+        restored = self.open()
+        self.assertIsNotNone(restored.receipt(strategy="rule", revision=1, slot_ms=1000))
+        self.assertEqual(admit(restored, "third", "third-g", 1001, 1010)["status"], "DISABLED")
+        restored.set_enabled(True)
+        restored.select("third", 1)
+        restored.grant("next-third", strategy="third", revision=1, expires_ms=1300)
+        self.assertEqual(admit(restored, "third", "next-third", 1001, 1010)["status"],
+                         "SHARED_OBSERVATION_CONFLICT")
+        self.assertEqual(admit(restored, "third", "next-third", 1101, 1110)["status"],
+                         "ADMITTED_SYNTHETIC")
+        self.assertEqual(restored.record_fixture_allocation(
+            strategy="third", revision=1, grant_id="next-third", slot_ms=1100,
+            at_ms=1110, field="ask_qty", units=1)["status"], "FIXTURE_EVIDENCE_STALE")
+
     def test_fixture_allocation_denies_missing_quantity_and_expired_receipt(self):
         recipe = self.configure_rules({"op": "GTE", "field": "ask_micros", "value": 40})
         self.rule_tick(1001, recipe, {"ask_micros": 40})

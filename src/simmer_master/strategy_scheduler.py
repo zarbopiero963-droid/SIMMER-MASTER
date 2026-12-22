@@ -20,7 +20,7 @@ class ScheduleError(ValueError):
 
 
 _APPLICATION_ID = 0x54314F46
-_SCHEMA_VERSION = 6
+_SCHEMA_VERSION = 7
 _LEGACY_JOURNAL_ROWS = 512
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _FIELDS = ("bid_micros", "ask_micros", "bid_qty", "ask_qty")
@@ -65,11 +65,14 @@ class SyntheticFrame:
     market: str
     observed_ms: int
     sample_id: str
+    valid_before_ms: int | None = None
 
     def __post_init__(self):
         _identifier(self.market)
         _identifier(self.sample_id)
         _time(self.observed_ms)
+        if self.valid_before_ms is not None and _time(self.valid_before_ms) <= self.observed_ms:
+            raise ScheduleError("Invalid source freshness boundary")
 
 
 class OfflineScheduler:
@@ -98,7 +101,7 @@ class OfflineScheduler:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if (app_id, version) == (_APPLICATION_ID, _SCHEMA_VERSION):
                 return
-            if app_id == _APPLICATION_ID and version in (1, 2, 3, 4, 5):
+            if app_id == _APPLICATION_ID and version in (1, 2, 3, 4, 5, 6):
                 db.execute("UPDATE control SET active_instance=NULL")
                 db.execute("UPDATE grants SET revoked=1")
                 if version == 1:
@@ -116,6 +119,7 @@ class OfflineScheduler:
                         FROM rule_journal GROUP BY scope,strategy,revision""")
                 self._install_shared_observation_index(db)
                 self._install_fixture_holds(db)
+                self._install_source_validity(db)
                 return
             if (app_id, version) != (0, 0) or db.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone():
                 raise ScheduleError("Not a scheduler database")
@@ -143,6 +147,7 @@ class OfflineScheduler:
             self._install_checkpoint(db)
             self._install_shared_observation_index(db)
             self._install_fixture_holds(db)
+            self._install_source_validity(db)
 
     @staticmethod
     def _install_selection(db):
@@ -182,6 +187,14 @@ class OfflineScheduler:
             PRIMARY KEY(scope,strategy,revision,slot_ms,field),
             FOREIGN KEY(scope,strategy,revision,slot_ms)
                 REFERENCES rule_journal(scope,strategy,revision,slot_ms))""")
+    @staticmethod
+    def _install_source_validity(db):
+        db.execute("""CREATE TABLE IF NOT EXISTS source_validity (
+            scope TEXT NOT NULL, strategy TEXT NOT NULL, revision INTEGER NOT NULL,
+            slot_ms INTEGER NOT NULL, valid_before_ms INTEGER,
+            PRIMARY KEY(scope,strategy,revision,slot_ms),
+            FOREIGN KEY(scope,strategy,revision,slot_ms)
+                REFERENCES evidence(scope,strategy,revision,slot_ms))""")
         db.execute(f"PRAGMA user_version={_SCHEMA_VERSION}")
 
     @contextmanager
@@ -353,14 +366,16 @@ class OfflineScheduler:
             if grant is None or grant[0] != self._instance or at_ms >= grant[1] or grant[2]:
                 return {"status": "GRANT_DENIED", "executable": False}
             row = db.execute("""SELECT s.market,s.cutoff_ms,s.interval_ms,s.max_age_ms,
-                    e.observed_ms,e.sample,e.grant_id,j.inputs
+                    e.observed_ms,e.sample,e.grant_id,j.inputs,v.valid_before_ms
                 FROM evidence e JOIN schedules s USING(scope,strategy,revision)
                 JOIN rule_journal j USING(scope,strategy,revision,slot_ms)
+                JOIN source_validity v USING(scope,strategy,revision,slot_ms)
                 WHERE (scope,strategy,revision,slot_ms)=(?,?,?,?)""", key).fetchone()
             if row is None or row[6] != grant_id:
                 return {"status": "FIXTURE_EVIDENCE_DENIED", "executable": False}
-            market, cutoff, interval, max_age, observed, sample, _, inputs = row
-            if not observed <= at_ms < min(cutoff, slot_ms + interval) or at_ms - observed > max_age:
+            market, cutoff, interval, max_age, observed, sample, _, inputs, expiry = row
+            if (not observed <= at_ms < min(cutoff, slot_ms + interval)
+                    or at_ms - observed > max_age or expiry is not None and at_ms >= expiry):
                 return {"status": "FIXTURE_EVIDENCE_STALE", "executable": False}
             try:
                 values = json.loads(inputs)
@@ -373,9 +388,10 @@ class OfflineScheduler:
             conflict = db.execute("""SELECT 1 FROM evidence e
                 JOIN schedules s USING(scope,strategy,revision)
                 JOIN rule_journal j USING(scope,strategy,revision,slot_ms)
+                LEFT JOIN source_validity v USING(scope,strategy,revision,slot_ms)
                 WHERE e.scope=? AND e.observed_ms=? AND s.market=?
-                AND (e.sample<>? OR j.inputs<>?) LIMIT 1""",
-                (self._scope, observed, market, sample, inputs)).fetchone()
+                AND (e.sample<>? OR j.inputs<>? OR v.slot_ms IS NULL OR v.valid_before_ms IS NOT ?) LIMIT 1""",
+                (self._scope, observed, market, sample, inputs, expiry)).fetchone()
             if conflict is not None:
                 return {"status": "SHARED_OBSERVATION_CONFLICT", "executable": False}
             held, = db.execute("""SELECT COALESCE(SUM(h.units),0) FROM fixture_quantity_hold h
@@ -477,7 +493,9 @@ class OfflineScheduler:
             if grant is None or grant[0] != self._instance or at_ms >= grant[1] or grant[2]:
                 return {"status": "GRANT_DENIED"}
             slot = first + ((at_ms - first) // interval) * interval
-            if frame.market != market or not slot <= frame.observed_ms <= at_ms or at_ms - frame.observed_ms > max_age:
+            if (frame.market != market or not slot <= frame.observed_ms <= at_ms
+                    or at_ms - frame.observed_ms > max_age
+                    or frame.valid_before_ms is not None and at_ms >= frame.valid_before_ms):
                 return {"status": "FRAME_DENIED"}
             inputs = None
             if (recipe is None) != (quotes is None):
@@ -492,13 +510,15 @@ class OfflineScheduler:
                     inputs = _quote_inputs(quotes)
                 except (ValueError, TypeError, OverflowError):
                     return {"status": "RULE_INPUT_DENIED"}
-            prior = db.execute("""SELECT e.observed_ms,e.sample,e.grant_id,j.inputs,j.trace
+            prior = db.execute("""SELECT e.observed_ms,e.sample,e.grant_id,j.inputs,j.trace,
+                    v.slot_ms,v.valid_before_ms
                 FROM evidence e LEFT JOIN rule_journal j USING(scope,strategy,revision,slot_ms)
+                LEFT JOIN source_validity v USING(scope,strategy,revision,slot_ms)
                 WHERE (e.scope,e.strategy,e.revision,e.slot_ms)=(?,?,?,?)""", (*key, slot)).fetchone()
             identity = (frame.observed_ms, frame.sample_id, grant_id)
             trace = None
             if prior is not None:
-                if prior[:4] != (*identity, inputs):
+                if prior[:4] != (*identity, inputs) or prior[5:] != (slot, frame.valid_before_ms):
                     return {"status": "SLOT_ALREADY_RECORDED"}
                 trace = prior[4]
             else:
@@ -510,9 +530,10 @@ class OfflineScheduler:
                     conflict = db.execute("""SELECT 1 FROM evidence e
                         JOIN schedules s USING(scope,strategy,revision)
                         JOIN rule_journal j USING(scope,strategy,revision,slot_ms)
+                        LEFT JOIN source_validity v USING(scope,strategy,revision,slot_ms)
                         WHERE e.scope=? AND e.observed_ms=? AND s.market=?
-                        AND (e.sample<>? OR j.inputs<>?) LIMIT 1""",
-                        (self._scope, frame.observed_ms, market, frame.sample_id, inputs)).fetchone()
+                        AND (e.sample<>? OR j.inputs<>? OR v.slot_ms IS NULL OR v.valid_before_ms IS NOT ?) LIMIT 1""",
+                        (self._scope, frame.observed_ms, market, frame.sample_id, inputs, frame.valid_before_ms)).fetchone()
                     if conflict is not None:
                         return {"status": "SHARED_OBSERVATION_CONFLICT"}
                 tail = db.execute("""SELECT e.slot_ms,e.observed_ms,e.sample,e.grant_id,j.inputs,j.trace
@@ -537,6 +558,8 @@ class OfflineScheduler:
                     except (ValueError, TypeError, ArithmeticError):
                         return {"status": "RULE_HISTORY_DENIED"}
                 db.execute("INSERT INTO evidence VALUES(?,?,?,?,?,?,?)", (*key, slot, *identity))
+                db.execute("INSERT INTO source_validity VALUES(?,?,?,?,?)",
+                           (*key, slot, frame.valid_before_ms))
                 if trace is not None:
                     db.execute("INSERT INTO rule_journal VALUES(?,?,?,?,?,?)",
                                (*key, slot, inputs, trace))

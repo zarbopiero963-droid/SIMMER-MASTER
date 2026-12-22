@@ -98,7 +98,7 @@ class SyntheticCollectorSource:
         for stream in self._streams:
             view = self._collector.read(stream, now=now)
             if (view.status != "fresh" or view.continuity != "no_gap_observed" or
-                    view.source_at is None or view.sequence is None):
+                    view.source_at is None or view.oldest_source_at is None or view.sequence is None):
                 continue
             observed = view.source_at - _EPOCH
             if observed < timedelta() or observed.microseconds % 1000:
@@ -118,9 +118,14 @@ class SyntheticCollectorSource:
                                         stream.feed, stream.transport.value, view.sequence,
                                         source_ms, fields])
             try:
+                # The collector uses the oldest field (even one not consumed
+                # by T1). Preserve its exclusive expiry rather than weakening
+                # freshness to a potentially longer scheduler max_age.
+                expiry = view.oldest_source_at - _EPOCH + self._collector.max_age
+                expires_ms = (expiry + timedelta(microseconds=999)) // timedelta(milliseconds=1)
                 quotes.append(SyntheticQuote(SyntheticFrame(stream.market.native_id, source_ms,
-                                                             sample_id), values))
-            except ScheduleError:
+                                                             sample_id, expires_ms), values))
+            except (ScheduleError, OverflowError):
                 # Invalid numeric/book data is absent, not a synthetic zero.
                 continue
         return tuple(quotes)
@@ -148,9 +153,9 @@ class OfflineCycle:
         if len(by_market) != len(quotes):
             raise ScheduleError("Duplicate synthetic market")
         results = []
+        gate = self._scheduler.observe_clock(at_ms)
         if stop is not None and stop.is_set():
             return {"status": "STOPPED", "at_ms": at_ms, "results": results, "executable": False}
-        gate = self._scheduler.observe_clock(at_ms)
         if gate == "READY":
             for job in self._jobs:
                 if stop is not None and stop.is_set():
@@ -183,21 +188,32 @@ class OfflineCycle:
         clock = clock_ms if clock_ms is not None else lambda: time.time_ns() // 1_000_000
         while not stop.is_set():
             now = _time(clock())
+            # Every observed instant is fenced before a cutoff or stop return.
+            gate = self._scheduler.observe_clock(now)
             if now >= deadline:
                 return
-            # Fence before even collecting, including when the market has no data.
-            gate = self._scheduler.observe_clock(now)
             if gate != "READY":
                 yield {"status": gate, "at_ms": now, "results": [], "executable": False}
                 return
             quotes = source(now)
             now = _time(clock())
+            gate = self._scheduler.observe_clock(now)
             if now >= deadline or stop.is_set():
+                return
+            if gate != "READY":
+                yield {"status": gate, "at_ms": now, "results": [], "executable": False}
                 return
             report = self.step(now, quotes, stop=stop)
             yield report
             if report["status"] != "READY":
                 return
-            remaining = deadline - _time(clock())
-            if remaining <= 0 or stop.wait(min(poll_ms, remaining) / 1000):
+            now = _time(clock())
+            gate = self._scheduler.observe_clock(now)
+            remaining = deadline - now
+            if remaining <= 0 or stop.is_set():
+                return
+            if gate != "READY":
+                yield {"status": gate, "at_ms": now, "results": [], "executable": False}
+                return
+            if stop.wait(min(poll_ms, remaining) / 1000):
                 return

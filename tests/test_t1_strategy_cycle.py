@@ -83,6 +83,52 @@ class CycleTests(unittest.TestCase):
         self.assertEqual(self.cycle.step(1000, self.quote(1000))["status"], "CLOCK_REGRESSION")
         self.assertIsNone(self.store.receipt(strategy="alpha", revision=1, slot_ms=1000))
 
+    def test_all_observed_clock_reads_are_fenced_even_on_exit(self):
+        for reads, stop_in_source, reports in (
+                ((1500,), False, 0),             # initial cutoff
+                ((1000, 1500), False, 0),        # cutoff after collection
+                ((1000, 1450), True, 0),         # stop after collection
+                ((1000, 1000, 1500), False, 1),  # cutoff after yielding report
+        ):
+            with self.subTest(reads=reads, stop_in_source=stop_in_source):
+                tmp = tempfile.TemporaryDirectory()
+                self.addCleanup(tmp.cleanup)
+                store = OfflineScheduler(Path(tmp.name) / "clock.db", owner="owner",
+                                         account="synthetic")
+                for job in self.jobs:
+                    store.configure(Schedule(job.strategy, 1, "m", content_sha256(self.recipe),
+                                             1000, 1600, 100, 25))
+                store.set_enabled(True)
+                for job in self.jobs:
+                    store.select(job.strategy, 1)
+                    store.grant(job.grant_id, strategy=job.strategy, revision=1, expires_ms=1600)
+                cycle = OfflineCycle(store, self.jobs)
+                stop = SyntheticClock()
+                times = iter(reads)
+
+                def source(now):
+                    stop.stopped = stop_in_source
+                    return ()
+
+                self.assertEqual(len(list(cycle.run(source, stop=stop, until_ms=1500,
+                                                    poll_ms=100, clock_ms=lambda: next(times)))), reports)
+                self.assertEqual(cycle.step(1100, self.quote(1100))["status"], "CLOCK_REGRESSION")
+                self.assertIsNone(store.receipt(strategy="alpha", revision=1, slot_ms=1100))
+
+    def test_wait_clock_regression_never_allows_another_source_read(self):
+        self.authorize()
+        times = iter((1000, 1000, 999))
+        calls = []
+
+        def source(now):
+            calls.append(now)
+            return ()
+
+        reports = list(self.cycle.run(source, stop=self.clock, until_ms=1450,
+                                     poll_ms=100, clock_ms=lambda: next(times)))
+        self.assertEqual([r["status"] for r in reports], ["READY", "CLOCK_REGRESSION"])
+        self.assertEqual(calls, [1000])
+
     def test_disabled_does_not_collect_or_activate(self):
         def forbidden(_):
             self.fail("source called while disabled")
@@ -247,6 +293,32 @@ class CollectorBridgeTests(unittest.TestCase):
             SyntheticCollectorSource(self.collector, (self.stream, self.stream))
         self.ingest(1, 1000, (("ask_micros", "1.25"),))
         self.assertEqual(self.source(1000), ())
+
+    def test_collector_expiry_survives_handoff_and_allocation(self):
+        self.ingest(1, 1000, (("ask_micros", "10"), ("ask_qty", "10")))
+        quote = self.source(1010)
+        recipe = {"version": 1, "market": "m", "branches": [{
+            "id": "p", "condition": {"version": 1, "condition": {
+                "op": "GTE", "field": "ask_micros", "value": 10}},
+            "action": "buy", "quantity": 1, "expires_after_s": 1,
+        }]}
+        store = OfflineScheduler(self.directory / "expiry.db", owner="owner", account="fixture")
+        store.set_enabled(True)
+        jobs = []
+        for name in ("early", "late"):
+            store.configure(Schedule(name, 1, "m", content_sha256(recipe), 1000, 2000, 1000, 500))
+            store.select(name, 1)
+            store.grant(name + "-g", strategy=name, revision=1, expires_ms=2000)
+            jobs.append(CycleJob(name, 1, "m", name + "-g", json.dumps(recipe)))
+        early = OfflineCycle(store, (jobs[0],))
+        late = OfflineCycle(store, (jobs[1],))
+        self.assertEqual(early.step(1099, quote)["results"][0]["result"]["status"],
+                         "ADMITTED_SYNTHETIC")
+        self.assertEqual(late.step(1100, quote)["results"][0]["result"]["status"], "FRAME_DENIED")
+        self.assertIsNone(store.receipt(strategy="late", revision=1, slot_ms=1000))
+        result = store.record_fixture_allocation(strategy="early", revision=1, grant_id="early-g",
+                                                 slot_ms=1000, at_ms=1100, field="ask_qty", units=1)
+        self.assertEqual(result["status"], "FIXTURE_EVIDENCE_STALE")
 
     def test_conflict_recovered_between_polls_cannot_be_hidden_by_fresh_snapshot(self):
         self.ingest(1, 1000, (("ask_micros", "10"),))
