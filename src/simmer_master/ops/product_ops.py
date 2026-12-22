@@ -1,0 +1,234 @@
+"""Private offline diagnostics and inert setup transfer; not a service controller."""
+from __future__ import annotations
+
+import argparse
+import hashlib
+from hmac import compare_digest
+import json
+import os
+from pathlib import Path
+import secrets
+import sys
+
+from . import product_setup as setup
+
+BACKUP = "setup-backup.json"
+DRAFT = "setup.draft.json"
+_LIMIT = 16384
+_KIND = "TORONTO_PRIVATE_SETUP_DRAFT_V1"
+
+
+def _status(**fields):
+    return {"network": "NOT_RUN", "provider_calls": 0, "public_ingress": False,
+            "service_started": False, "live_enabled": False, "write_enabled": False,
+            "operational_certification": "NOT_RUN", **fields}
+
+
+def _guard():
+    setup._financial_guard()
+
+
+def plan():
+    return _status(mode="PLAN_ONLY", capabilities=["PRIVATE_STATIC_DIAGNOSTICS",
+                   "NON_SECRET_SETUP_BACKUP", "INERT_SETUP_DRAFT_RESTORE"],
+                   excluded=["SECRETS", "DATABASES", "TOKEN_OR_GRANT_TRANSFER", "SERVICE_CONTROL",
+                             "H24", "REMOTE_INGRESS", "PROVIDER_QUALIFICATION"])
+
+
+def _setup_config(directory):
+    fd = setup._directory(directory)
+    try:
+        return setup._config(setup._file(fd, setup.CONFIG_FILE, _LIMIT, secret=True))
+    finally:
+        os.close(fd)
+
+
+def _threshold(value):
+    if value is not None and (type(value) is not int or not 1 <= value <= 1048576):
+        raise setup.SetupError("RESOURCE_THRESHOLD_INVALID")
+    return value * 1024 * 1024 if value is not None else None
+
+
+def _assessment(value, threshold):
+    if threshold is None:
+        return "NOT_CONFIGURED"
+    if value is None or value < 0:
+        return "NOT_VERIFIABLE"
+    return "ABOVE_OR_EQUAL_THRESHOLD" if value >= threshold else "BELOW_THRESHOLD"
+
+
+def diagnose(directory, release_dir=None, *, min_ram_mib=None, min_disk_mib=None):
+    """Never read introspection-secret/read.env or assemble/listen on MCP."""
+    _guard()
+    ram = _threshold(min_ram_mib)
+    disk = _threshold(min_disk_mib)
+    cfg = _setup_config(directory)
+    artifact = setup._artifact(cfg, release_dir)
+    resources = setup._resources(release_dir if artifact == "MATCHED_LOCAL_INSTALL_RECEIPT" else None)
+    return _status(mode="PRIVATE_STATIC_DIAGNOSTICS", profile=cfg.profile,
+                   configuration="PRIVATE_SCHEMA_VALID", artifact=artifact,
+                   source_provenance="NOT_ATTESTED_BY_RECEIPT", credentials="NOT_INSPECTED",
+                   resource_check=resources, thresholds={"ram_available": _assessment(resources["ram_available_bytes"], ram),
+                   "disk_free": _assessment(resources["disk_free_bytes"], disk)},
+                   thresholds_mib={"ram": min_ram_mib, "disk": min_disk_mib},
+                   readiness="NOT_VERIFIED", port_check="NOT_RUN", h24="NOT_RUN")
+
+
+def _json_bytes(obj):
+    raw = (json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n").encode("ascii")
+    if not raw or len(raw) > _LIMIT:
+        raise setup.SetupError("BACKUP_SIZE")
+    return raw
+
+
+def _bundle(cfg):
+    # The private payload contains non-secret OAuth identifiers, not credentials.
+    # Absolute credential paths and release pins are deliberately not transferred.
+    return {"schema": 1, "kind": _KIND, "configuration": {
+        "schema": 1, "profile": cfg.profile, "port": cfg.port, "discovery": cfg.discovery,
+        "issuer": cfg.issuer, "resource": cfg.resource, "introspection_url": cfg.introspection_url,
+        "introspection_client_id": cfg.introspection_client_id, "subject": cfg.subject,
+        "read_env_path": None, "artifact_sha256": None,
+    }, "read_profile_rebind_required": cfg.read_env_path is not None}
+
+
+def _validate_bundle(raw):
+    obj = setup._json(raw)
+    if (set(obj) != {"schema", "kind", "configuration", "read_profile_rebind_required"}
+            or type(obj["schema"]) is not int or obj["schema"] != 1 or obj["kind"] != _KIND
+            or type(obj["read_profile_rebind_required"]) is not bool):
+        raise setup.SetupError("BACKUP_SCHEMA")
+    config = obj["configuration"]
+    if (type(config) is not dict or set(config) != setup._FIELDS or config["read_env_path"] is not None
+            or config["artifact_sha256"] is not None):
+        raise setup.SetupError("BACKUP_SCHEMA")
+    # Validate the original static schema, using only an inert placeholder for
+    # the path needed by ACCOUNT's schema. Never read or transfer any path.
+    if config["profile"] == setup.ACCOUNT and not obj["read_profile_rebind_required"]:
+        raise setup.SetupError("BACKUP_SCHEMA")
+    setup._config(_json_bytes(config | {"read_env_path": "/private/rebind/read.env"
+                                        if obj["read_profile_rebind_required"] else None}))
+    if raw != _json_bytes(obj):
+        raise setup.SetupError("BACKUP_NONCANONICAL")
+    return obj
+
+
+def _new_private_file(directory, name, raw):
+    """Create exactly one fresh private directory and publish without overwrite.
+
+    Holding parent/child directory descriptors avoids redirecting operations
+    through mutable path strings. Incomplete directories are never reused.
+    """
+    target = Path(directory)
+    if not target.is_absolute() or target.root != "/" or ".." in target.parts or len(target.parts) < 3:
+        raise setup.SetupError("DESTINATION_PATH")
+    parent = setup._directory(target.parent)
+    try:
+        os.mkdir(target.name, mode=0o700, dir_fd=parent)
+        child = os.open(target.name, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent)
+        try:
+            info = os.fstat(child)
+            if info.st_uid != os.geteuid() or info.st_mode & 0o7777 != 0o700:
+                raise setup.SetupError("DESTINATION_NOT_PRIVATE")
+            tmp = "." + secrets.token_hex(16) + ".tmp"
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                         0o600, dir_fd=child)
+            try:
+                with os.fdopen(fd, "wb") as handle:
+                    os.fchmod(handle.fileno(), 0o600)
+                    handle.write(raw)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.link(tmp, name, src_dir_fd=child, dst_dir_fd=child, follow_symlinks=False)
+            finally:
+                os.unlink(tmp, dir_fd=child)
+            os.fsync(child)
+        finally:
+            os.close(child)
+        os.fsync(parent)
+    finally:
+        os.close(parent)
+
+
+def backup(directory, destination):
+    _guard()
+    cfg = _setup_config(directory)
+    raw = _json_bytes(_bundle(cfg))
+    _validate_bundle(raw)
+    _new_private_file(destination, BACKUP, raw)
+    return _status(mode="PRIVATE_SETUP_BACKUP", profile=cfg.profile,
+                   backup_sha256=hashlib.sha256(raw).hexdigest(),
+                   secret_files_included=False, credentials="NOT_INSPECTED",
+                   source_provenance="NOT_ATTESTED_BY_DIGEST")
+
+
+def restore(backup_directory, expected_sha256, destination):
+    _guard()
+    if type(expected_sha256) is not str or not setup._SHA.fullmatch(expected_sha256):
+        raise setup.SetupError("BACKUP_PIN_INVALID")
+    fd = setup._directory(backup_directory)
+    try:
+        if set(os.listdir(fd)) != {BACKUP}:
+            raise setup.SetupError("BACKUP_DIRECTORY_LAYOUT")
+        raw = setup._file(fd, BACKUP, _LIMIT, secret=True)
+    finally:
+        os.close(fd)
+    if not compare_digest(hashlib.sha256(raw).hexdigest(), expected_sha256):
+        raise setup.SetupError("BACKUP_DIGEST_MISMATCH")
+    obj = _validate_bundle(raw)
+    # The filename is deliberately NOT setup.json, and the draft has no pin
+    # or credential path. No OAuth grant, service or release is restored.
+    _new_private_file(destination, DRAFT, _json_bytes(obj["configuration"]))
+    return _status(mode="INERT_SETUP_DRAFT_RESTORED", profile=obj["configuration"]["profile"],
+                   credentials="NOT_INSPECTED_OR_TRANSFERRED", activation="BLOCKED_DRAFT",
+                   independent_owner_rebind_required=True,
+                   read_profile_rebind_required=obj["read_profile_rebind_required"],
+                   artifact_repin_required=True, source_provenance="NOT_ATTESTED_BY_DIGEST")
+
+
+class _PrivateParser(argparse.ArgumentParser):
+    def error(self, message):
+        # argparse validation errors may include a supplied path or argument.
+        raise setup.SetupError("ARGUMENTS_INVALID")
+
+
+def main(argv=None):
+    parser = _PrivateParser(description=__doc__)
+    subs = parser.add_subparsers(dest="action")
+    subs.add_parser("plan")
+    diag = subs.add_parser("diagnose")
+    diag.add_argument("--config-dir", required=True)
+    diag.add_argument("--release-dir")
+    diag.add_argument("--min-ram-mib", type=int)
+    diag.add_argument("--min-disk-mib", type=int)
+    b = subs.add_parser("backup")
+    b.add_argument("--config-dir", required=True)
+    b.add_argument("--destination", required=True)
+    r = subs.add_parser("restore")
+    r.add_argument("--backup-dir", required=True)
+    r.add_argument("--expected-sha256", required=True)
+    r.add_argument("--destination", required=True)
+    try:
+        args = parser.parse_args(argv)
+        if args.action in (None, "plan"):
+            report = plan()
+        elif args.action == "diagnose":
+            report = diagnose(args.config_dir, args.release_dir, min_ram_mib=args.min_ram_mib,
+                              min_disk_mib=args.min_disk_mib)
+        elif args.action == "backup":
+            report = backup(args.config_dir, args.destination)
+        else:
+            report = restore(args.backup_dir, args.expected_sha256, args.destination)
+        print(json.dumps(report, sort_keys=True))
+        return 2 if report.get("thresholds") and any(v in ("BELOW_THRESHOLD", "NOT_VERIFIABLE")
+                        for v in report["thresholds"].values()) else 0
+    except setup.SetupError as exc:
+        print(json.dumps(_status(mode="BLOCKED", code=str(exc)), sort_keys=True), file=sys.stderr)
+        return 2
+    except (OSError, ValueError, TypeError, RecursionError):
+        print(json.dumps(_status(mode="BLOCKED", code="PRIVATE_OPERATION_FAILED"), sort_keys=True), file=sys.stderr)
+        return 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
