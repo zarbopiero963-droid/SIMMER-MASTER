@@ -83,11 +83,18 @@ class OfflineScheduler:
     directory must be protected by the trusted local owner.
     """
 
-    def __init__(self, path, *, owner, account):
+    def __init__(self, path, *, owner, account, read_only=False):
         self._scope = f"{_identifier(owner)}:{_identifier(account)}"
+        if type(read_only) is not bool:
+            raise ScheduleError("Explicit scheduler access mode required")
+        self._read_only = read_only
         self._path = Path(path).absolute()
         self._instance = secrets.token_hex(24)
         self._pid = os.getpid()
+        if self._read_only:
+            with self._tx(read=True):
+                pass
+            return
         try:
             fd = os.open(self._path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError:
@@ -205,19 +212,22 @@ class OfflineScheduler:
         db.execute(f"PRAGMA user_version={_SCHEMA_VERSION}")
 
     @contextmanager
-    def _tx(self, *, initialize=False):
+    def _tx(self, *, initialize=False, read=False):
+        if self._read_only and not read:
+            raise ScheduleError("Scheduler opened read-only")
         if self._pid != os.getpid():
             raise ScheduleError("Open scheduler in this process")
         try:
             mode = self._path.lstat().st_mode
             if not stat.S_ISREG(mode) or mode & 0o077:
                 raise ScheduleError("Scheduler requires a private regular database")
-            with closing(sqlite3.connect(self._path.as_uri() + "?mode=rw", uri=True, timeout=3,
+            with closing(sqlite3.connect(self._path.as_uri() + ("?mode=ro" if read else "?mode=rw"), uri=True, timeout=3,
                                          isolation_level=None)) as db:
                 db.execute("PRAGMA trusted_schema=OFF")
                 db.execute("PRAGMA foreign_keys=ON")
-                db.execute("PRAGMA synchronous=FULL")
-                db.execute("BEGIN IMMEDIATE")
+                if not read:
+                    db.execute("PRAGMA synchronous=FULL")
+                db.execute("BEGIN" if read else "BEGIN IMMEDIATE")
                 if not initialize and (db.execute("PRAGMA application_id").fetchone()[0],
                                        db.execute("PRAGMA user_version").fetchone()[0]) != (_APPLICATION_ID, _SCHEMA_VERSION):
                     raise ScheduleError("Not a scheduler database")
@@ -275,10 +285,19 @@ class OfflineScheduler:
             if prior is not None and prior != (revision,):
                 db.execute("UPDATE grants SET revoked=1 WHERE (scope,strategy)=(?,?)", key)
 
+    @property
+    def read_only(self):
+        return self._read_only
+
+    @property
+    def scope(self):
+        owner,account=self._scope.split(":",1)
+        return {"owner":owner,"account":account}
+
     def receipt(self, *, strategy, revision, slot_ms):
         """Read committed evidence in this scope without enabling the scheduler."""
         key = (self._scope, _identifier(strategy), _time(revision), _time(slot_ms))
-        with self._tx() as db:
+        with self._tx(read=True) as db:
             row = db.execute("""SELECT e.observed_ms,e.sample,e.grant_id,v.valid_before_ms,v.binding,
                     j.inputs,j.trace,v.proof_binding
                 FROM evidence e LEFT JOIN source_validity v USING(scope,strategy,revision,slot_ms)
@@ -312,7 +331,7 @@ class OfflineScheduler:
             _time(through_ms)
         if after_ms is not None and (through_ms is None or after >= through_ms):
             raise ScheduleError("Invalid report continuation")
-        with self._tx() as db:
+        with self._tx(read=True) as db:
             if through_ms is None:
                 through_ms = db.execute("""SELECT MAX(slot_ms) FROM evidence
                     WHERE (scope,strategy,revision)=(?,?,?)""", key).fetchone()[0]
@@ -436,7 +455,7 @@ class OfflineScheduler:
     def fixture_allocations(self, *, strategy, revision, slot_ms):
         """Historical per-strategy attribution; no current grant or activation."""
         key = (self._scope, _identifier(strategy), _time(revision), _time(slot_ms))
-        with self._tx() as db:
+        with self._tx(read=True) as db:
             rows = db.execute("""SELECT field,units FROM fixture_quantity_hold
                 WHERE (scope,strategy,revision,slot_ms)=(?,?,?,?) ORDER BY field""",
                 key).fetchall()

@@ -10,6 +10,8 @@ from simmer_master.strategy_rules import (
 from .backtest import replay
 from .tapes import Signal, TapeError, bounded, ident, parse
 
+REPLAY_FIELD_NAMES = ("bid_micros", "ask_micros", "bid_qty", "ask_qty", "spread_micros")
+
 
 @dataclass(frozen=True)
 class Action:
@@ -48,8 +50,7 @@ def compile_replay_strategy(strategy: dict) -> tuple[str, tuple[Branch, ...]]:
     specs = strategy["branches"]
     if type(specs) is not list or not 1 <= len(specs) <= 8:
         raise TapeError("Invalid number of branches")
-    fields = {name: Field("decimal", timedelta()) for name in
-              ("bid_micros", "ask_micros", "bid_qty", "ask_qty", "spread_micros")}
+    fields = {name: Field("decimal", timedelta()) for name in REPLAY_FIELD_NAMES}
     branches = []
     names = set()
     required = {"id", "condition", "action", "quantity", "expires_after_s"}

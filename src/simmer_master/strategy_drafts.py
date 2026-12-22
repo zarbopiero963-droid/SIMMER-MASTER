@@ -72,11 +72,18 @@ class DraftStore:
     """Append-only scoped snapshots; not a ConfigStore or activation source."""
 
     def __init__(self, path, *, subject, provider, environment, account,
-                 validate_for_review=None):
+                 validate_for_review=None, read_only=False):
         # Trusted local callback. Never take this from an untrusted client.
         self._validate_for_review = validate_for_review
+        if type(read_only) is not bool:
+            raise DraftError("Explicit draft access mode required")
+        self._read_only = read_only
         self._scope = json.dumps(tuple(map(_id, (subject, provider, environment, account))))
         self._path = Path(path).absolute()
+        if self._read_only:
+            with self._tx():
+                pass
+            return
         try:
             fd = os.open(self._path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError:
@@ -135,6 +142,8 @@ class DraftStore:
 
     @contextmanager
     def _tx(self, *, write=False, initialize=False):
+        if write and self._read_only:
+            raise DraftError("Draft storage is read-only")
         mode = "rw" if write else "ro"
         try:
             flags = self._path.lstat().st_mode
@@ -269,6 +278,34 @@ class DraftStore:
         if head is None or head[2] == "REMOVED":
             raise DraftError("Unknown draft")
         return {"id": draft, "revision": head[0], "state": head[2], "recorded_at": head[3]}
+
+    @property
+    def scope(self):
+        return dict(zip(("subject", "provider", "environment", "account"), json.loads(self._scope)))
+
+    @property
+    def read_only(self):
+        return self._read_only
+
+    def review_status(self, draft):
+        """One read snapshot: distinguish draft revision from frozen review/receipt."""
+        draft = _id(draft)
+        with self._tx() as db:
+            head = self._head(db, draft)
+            if head is None or head[2] == "REMOVED":
+                raise DraftError("Unknown draft")
+            revision, _, state, recorded_at = head
+            result = {"id":draft,"revision":revision,"draft_state":state,
+                      "recorded_at":recorded_at,"configuration_state":state,
+                      "review":None,"execution_status":"NOT_CONNECTED","executable":False}
+            if state == "DRAFT":
+                row = db.execute("""SELECT r.review,r.summary,c.review FROM b1_draft_reviews r
+                    LEFT JOIN b1_draft_confirmations c ON (c.scope,c.review)=(r.scope,r.review)
+                    WHERE r.scope=? AND r.draft=? AND r.revision=?""",(self._scope,draft,revision)).fetchone()
+                if row:
+                    result["configuration_state"] = "SAVED" if row[2] is not None else "VALIDATED"
+                    result["review"] = self._review_result(draft,revision,row[0],row[1],result["configuration_state"])
+            return result
 
     @staticmethod
     def _limit(limit):
