@@ -10,10 +10,12 @@ from mcp import types
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
-from .replay.strategy_rules import REPLAY_FIELD_NAMES
+from .replay.strategy_rules import REPLAY_FIELD_NAMES, replay_rules
+from .replay.tapes import parse
 from .strategy_drafts import DraftError, DraftStore, validate_r1_wizard, _encode
 from .strategy_rules import _COMPARATORS, _CROSS
 from .strategy_scheduler import OfflineScheduler, ScheduleError
+from .draft_access import DraftAccessGuard, DraftAccessClock
 from .multiprovider.core import Environment, Profile
 from .multiprovider.ledger import Account
 from .multiprovider.fixture_accounting import FixtureAccounting
@@ -24,6 +26,7 @@ READ = 'strategy_draft_read'
 EDIT = 'strategy_draft_edit'
 CONFIRM = 'strategy_draft_confirm'
 REPORT = 'strategy_history_report'
+BACKTEST = 'strategy_fixture_backtest'
 _ID={'type':'string','pattern':'^[A-Za-z0-9._:@-]{1,128}$'}
 _REV={'type':'integer','minimum':0,'maximum':2**53-1}
 _POS_REV=_REV|{'minimum':1}
@@ -52,9 +55,13 @@ def _report_schema(scheduler, accounting):
     return {'type':'object','oneOf':alternatives}
 
 
-_SCHEMAS={CATALOG:{'type':'object','properties':{},'additionalProperties':False},
+_BACKTEST_SCHEMA=_shape('replay',id=_ID,revision=_POS_REV,end_epoch_s={'type':'integer','minimum':2,'maximum':4102444800},slippage_bps={'type':'integer','minimum':0,'maximum':10000})
+_BACKTEST_SCHEMA['properties'] |= _PAGE_FIELDS
+
+_SCHEMAS={BACKTEST:_BACKTEST_SCHEMA,CATALOG:{'type':'object','properties':{},'additionalProperties':False},
     READ:{'type':'object','oneOf':[_shape('list',id_contains={'anyOf':[_ID,{'const':''}]},after=_NULLABLE_ID,limit=_LIMIT),
-                   _shape('get',id=_ID,revision=_NULLABLE_REV),_shape('status',id=_ID),
+                   _shape('get',id=_ID,revision=_NULLABLE_REV),_shape('status',id=_ID),_shape('guide',id=_ID),
+                   _shape('audit',id=_ID,after=_REV,limit=_LIMIT),
                    _shape('history',id=_ID,after=_REV,limit=_LIMIT),
                    _shape('compare',id=_ID,left_revision=_POS_REV,right_revision=_POS_REV)]},
     EDIT:{'type':'object','oneOf':[_shape('save',id=_ID,request=_ID,expected_revision=_REV,payload={'type':'object'}),
@@ -113,6 +120,39 @@ def _catalog(names):
             'limit':'LOCAL_OFFLINE_CONFIGURATION_ONLY; NO_PROVIDER_VALIDATION; NO_EXECUTION_AUTHORIZATION'}
 
 
+def _guide(store,draft,tools):
+    snapshot=store.get(draft)
+    status=store.review_status(draft)
+    if snapshot['revision']!=status['revision']:
+        raise DraftError('Draft changed during guidance')
+    payload=snapshot['payload']
+    _deny_credentials(payload)
+    required={'schema_version','configuration_kind','name','spec','wizard'}
+    missing=sorted(required-payload.keys())
+    wizard=payload.get('wizard')
+    missing_wizard=sorted({'step','selections','decisions','pending'}-wizard.keys()) if type(wizard) is dict else ['step','selections','decisions','pending']
+    pending=wizard.get('pending') if type(wizard) is dict else None
+    try:
+        validate_r1_wizard(payload)
+        validation='VALID_LOCAL_REPLAY_RECIPE'
+    except DraftError:
+        validation='INCOMPLETE_OR_UNSUPPORTED'
+    allowed=['inspect','audit']
+    if EDIT in tools and status['draft_state']=='DRAFT':
+        allowed+=['edit','duplicate','archive']
+        if snapshot['revision']>1: allowed+=['restore_older_revision']
+        if validation=='VALID_LOCAL_REPLAY_RECIPE' and status['configuration_state']=='DRAFT': allowed+=['prepare_review']
+        if CONFIRM in tools: allowed+=['prepare_logical_removal']
+    if CONFIRM in tools and status['configuration_state']=='VALIDATED':
+        allowed+=['confirm_exact_configuration']
+    return {'id':draft,'revision':snapshot['revision'],'configuration_state':status['configuration_state'],
+            'missing_top_level_fields':missing,'missing_wizard_fields':missing_wizard,
+            'pending_count':len(pending) if type(pending) is list else None,'validation':validation,
+            'available_local_steps':allowed,'rule_catalog_tool':CATALOG,'provider_discovery':'SEPARATE_D1_REQUIRED',
+            'readiness':'NOT_OPERATIONALLY_QUALIFIED','activation_allowed':False,'executable':False,
+            'blockers':['NO_PROVIDER_VALIDATION','NO_EXECUTION_AUTHORIZATION','NO_RUNTIME_CONNECTION']}
+
+
 def _accounting_read(path, account):
     mode=Path(path).lstat().st_mode
     if not stat.S_ISREG(mode) or mode & 0o077:
@@ -120,14 +160,69 @@ def _accounting_read(path, account):
     return FixtureAccounting.read_report(path,account)
 
 
-def management_server(store, *, allow_edits=False, allow_confirmations=False, scheduler=None, accounting=None):
+def _check_tape(raw):
+    if type(raw) is not bytes:
+        raise ValueError('Explicit immutable synthetic tape required')
+    tape=parse(raw)
+    if tape.source!='synthetic' or tape.signals:
+        raise ValueError('Only closed synthetic quotes without signals')
+    return tape
+
+
+def _load_tape(path):
+    p=Path(path)
+    st=p.lstat()
+    if not stat.S_ISREG(st.st_mode) or st.st_mode&0o077 or not 1<=st.st_size<=1024*1024:
+        raise ValueError('Private bounded regular synthetic tape required')
+    with p.open('rb') as f: raw=f.read(1024*1024+1)
+    _check_tape(raw)
+    return raw
+
+
+def _backtest(store,raw,args):
+    a=dict(args)
+    draft=a['id'];revision=a['revision']
+    status=store.review_status(draft)
+    if status['revision']!=revision or status['configuration_state']!='SAVED' or status['review'] is None:
+        raise DraftError('Exact current saved local configuration required')
+    frozen=status['review']['summary']
+    if frozen.get('configuration_kind')!='R1_REPLAY_V1':
+        raise DraftError('Unsupported local replay configuration')
+    _deny_credentials(frozen)
+    r=replay_rules(raw,frozen['configuration'],end_epoch_s=a['end_epoch_s'],slippage_bps=a['slippage_bps'])
+    result=r['replay']
+    view={'scope':store.scope,'draft':draft,'revision':revision,'report_sha256':r['report_sha256'],
+          'dataset_sha256':result['dataset_sha256'],'cutoff_exclusive_epoch_s':a['end_epoch_s'],
+          'slippage_bps':a['slippage_bps'],'environment':'OFFLINE','executable':False}
+    # Conserve every explanation through pagination, never emit generated signals
+    # or instructions suitable for operational dispatch.
+    trace=[{k:v for k,v in row.items() if k!='signal_index'} for row in r['trace']]
+    page=_page(view,{'positions':trace},a)
+    return view | {'mode':'HISTORICAL_SYNTHETIC_REPLAY','net_pnl_micros':r['net_pnl_micros'],
+                   'gross_pnl_micros':r['gross_pnl_micros'],'fee_micros':result['fee_micros'],
+                   'starting_cash_micros':result['starting_cash_micros'],'ending_cash_micros':result['ending_cash_micros'],
+                   'virtual_fills':result['virtual_fills'],'trace':page['positions'],
+                   'trace_total':page['positions_total'],'trace_offset':page['positions_offset'],'next_cursor':page['next_cursor']}
+
+
+def management_server(store, *, allow_edits=False, allow_confirmations=False, edit_store=None, confirmation_store=None, scheduler=None, accounting=None, synthetic_tape=None):
     """Bind privileges at server creation, never from tool parameters."""
     if type(store) is not DraftStore or type(allow_edits) is not bool or type(allow_confirmations) is not bool:
         raise ValueError('Trusted scoped draft store and explicit permissions required')
-    if (allow_edits and store.read_only) or (allow_confirmations and not allow_edits):
+    if not store.read_only or (allow_confirmations and not allow_edits):
         raise ValueError('Incompatible draft permissions')
+    if allow_edits:
+        read_guard=store.access_guard
+        if type(read_guard) is not DraftAccessGuard or read_guard.write_permission is not None:
+            raise ValueError('Explicit owner-issued client grant required')
+        for enabled,writer,purpose in ((allow_edits,edit_store,'edit'),(allow_confirmations,confirmation_store,'confirm')):
+            if enabled:
+                if (type(writer) is not DraftStore or writer.read_only or writer.scope!=store.scope or
+                    type(writer.access_guard) is not DraftAccessGuard or writer.access_guard.write_permission!=purpose or
+                    (writer.access_guard.client,writer.access_guard.grant)!=(read_guard.client,read_guard.grant) or writer._path!=store._path):
+                    raise ValueError('Invalid grant-bound draft writer')
     scope=store.scope
-    if scheduler is not None or accounting is not None:
+    if scheduler is not None or accounting is not None or synthetic_tape is not None:
         if scope['environment'] != 'FIXTURE':
             raise ValueError('Historical reports require an explicit fixture profile')
     if scheduler is not None and (scope['provider'] != 'local' or type(scheduler) is not OfflineScheduler or not scheduler.read_only or
@@ -145,13 +240,34 @@ def management_server(store, *, allow_edits=False, allow_confirmations=False, sc
     if scheduler is not None or accounting is not None:
         names+=(REPORT,)
         schemas[REPORT]=_report_schema(scheduler is not None,accounting is not None)
+    if synthetic_tape is not None:
+        _check_tape(synthetic_tape)
+        names+=(BACKTEST,)
     server=Server('simmer-master-strategy-management-local')
+
+    def visible_names():
+        try:
+            with store.read_authority():
+                pass
+        except DraftError:
+            return ()
+        allowed=[]
+        for n in names:
+            if n in (EDIT,CONFIRM):
+                writer=edit_store if n==EDIT else confirmation_store
+                try:
+                    with writer._tx() as db:
+                        writer.access_guard.check(db,writer._scope,write=True)
+                except DraftError:
+                    continue
+            allowed.append(n)
+        return tuple(allowed)
 
     @server.list_tools()
     async def list_tools():
-        return [types.Tool(name=n,description='Local non-executable strategy draft '+('lookup' if n in (READ,CATALOG,REPORT) else 'configuration change'),
-                           inputSchema=schemas[n],annotations=types.ToolAnnotations(readOnlyHint=n in (READ,CATALOG,REPORT),
-                            destructiveHint=n==CONFIRM,idempotentHint=n in (READ,CATALOG,REPORT),openWorldHint=False)) for n in names]
+        return [types.Tool(name=n,description='Local non-executable strategy draft '+('lookup' if n in (READ,CATALOG,REPORT,BACKTEST) else 'configuration change'),
+                           inputSchema=schemas[n],annotations=types.ToolAnnotations(readOnlyHint=n in (READ,CATALOG,REPORT,BACKTEST),
+                            destructiveHint=n==CONFIRM,idempotentHint=n in (READ,CATALOG,REPORT,BACKTEST),openWorldHint=False)) for n in visible_names()]
 
     @server.call_tool(validate_input=False)
     async def call(name,args):
@@ -164,58 +280,67 @@ def management_server(store, *, allow_edits=False, allow_confirmations=False, sc
         verb=a.pop('verb',None)
         try:
             if name==CATALOG:
-                out=_catalog(names) | {"synthetic_history_sources":[s for s,enabled in (("T1_SCHEDULER",scheduler is not None),("T1_FIXTURE_ACCOUNTING",accounting is not None)) if enabled]}
+                with store.read_authority():
+                    out=_catalog(visible_names()) | {"synthetic_history_sources":[s for s,enabled in (("T1_SCHEDULER",scheduler is not None),("T1_FIXTURE_ACCOUNTING",accounting is not None)) if enabled],
+                                                   'synthetic_backtest_available':synthetic_tape is not None}
             elif name==READ:
                 if verb=='list': out=store.list_drafts(**a)
                 elif verb=='get': out=store.get(a.pop('id'),**a)
                 elif verb=='status': out=store.review_status(a['id'])
+                elif verb=='guide': out=_guide(store,a['id'],visible_names())
+                elif verb=='audit': out=store.audit_history(a.pop('id'),**a)
                 elif verb=='history': out=store.history(a.pop('id'),**a)
                 elif verb=='compare': out=store.compare(a.pop('id'),**a)
                 else: return _denied()
             elif name==EDIT:
                 if verb=='duplicate':
                     _deny_credentials(store.get(a['source'],revision=a['source_revision'])['payload'])
-                    out=store.duplicate(**a)
+                    out=edit_store.duplicate(**a)
                 else:
                     draft=a.pop('id')
                     if verb=='save':
                         _encode(a['payload'])
                         _deny_credentials(a['payload'])
-                        out=store.save(draft,**a)
+                        out=edit_store.save(draft,**a)
                     elif verb=='restore':
                         _deny_credentials(store.get(draft,revision=a['source_revision'])['payload'])
-                        out=store.restore(draft,**a)
+                        out=edit_store.restore(draft,**a)
                     elif verb=='archive':
                         _deny_credentials(store.get(draft,revision=a['expected_revision'])['payload'])
-                        out=store.archive(draft,**a)
-                    elif verb=='prepare_review': out=store.prepare_review(draft,**a)
-                    elif verb=='prepare_delete': out=store.prepare_delete(draft,**a)
+                        out=edit_store.archive(draft,**a)
+                    elif verb=='prepare_review': out=edit_store.prepare_review(draft,**a)
+                    elif verb=='prepare_delete': out=edit_store.prepare_delete(draft,**a)
                     else: return _denied()
             elif name==CONFIRM:
                 draft=a.pop('id')
-                if verb=='confirm_review': out=store.confirm_review(draft,**a)
-                elif verb=='delete': out=store.delete(draft,**a)
+                if verb=='confirm_review': out=confirmation_store.confirm_review(draft,**a)
+                elif verb=='delete': out=confirmation_store.delete(draft,**a)
                 else: return _denied()
+            elif name==BACKTEST:
+                with store.read_authority():
+                    out=_backtest(store,synthetic_tape,a)
+                    return {'scope':scope,'source':'HISTORICAL_SYNTHETIC_REPLAY','execution':'NOT_CONNECTED','executable':False,'data':out}
             elif name==REPORT:
-                if scheduler is not None and verb=='scheduler_report':
-                    out=scheduler.report_page(**a)
-                    source='T1_HISTORICAL_SYNTHETIC'
-                elif scheduler is not None and verb=='scheduler_allocations':
-                    out=scheduler.fixture_allocations(**a)
-                    source='T1_HISTORICAL_FIXTURE_ALLOCATIONS'
-                elif accounting is not None and verb in ('accounting_aggregate','accounting_strategy'):
-                    r=_accounting_read(*accounting)
-                    common={'scope':r['scope'],'receipt_count':r['receipt_count'],'source':r['source'],
-                            'mark_observed':r['mark_observed'],'mark_status':r['mark_status'],'integrity':r['integrity']}
-                    if verb=='accounting_aggregate':
-                        data=r['aggregate'] | {'strategy_ids':sorted(r['strategies'])}
-                        out=common | {'aggregate':_page(common | {'view':'aggregate'},data,a)}
-                    else:
-                        strategy=a.pop('strategy')
-                        out=common | {'strategy':strategy,'report':_page(common | {'view':'strategy','strategy':strategy},r['strategies'][strategy],a)}
-                    source='T1_FIXTURE_ACCOUNTING'
-                else: return _denied()
-                return {'scope':scope,'source':source,'execution':'NOT_CONNECTED','executable':False,'data':out}
+                with store.read_authority():
+                    if scheduler is not None and verb=='scheduler_report':
+                        out=scheduler.report_page(**a)
+                        source='T1_HISTORICAL_SYNTHETIC'
+                    elif scheduler is not None and verb=='scheduler_allocations':
+                        out=scheduler.fixture_allocations(**a)
+                        source='T1_HISTORICAL_FIXTURE_ALLOCATIONS'
+                    elif accounting is not None and verb in ('accounting_aggregate','accounting_strategy'):
+                        r=_accounting_read(*accounting)
+                        common={'scope':r['scope'],'receipt_count':r['receipt_count'],'source':r['source'],
+                                'mark_observed':r['mark_observed'],'mark_status':r['mark_status'],'integrity':r['integrity']}
+                        if verb=='accounting_aggregate':
+                            data=r['aggregate'] | {'strategy_ids':sorted(r['strategies'])}
+                            out=common | {'aggregate':_page(common | {'view':'aggregate'},data,a)}
+                        else:
+                            strategy=a.pop('strategy')
+                            out=common | {'strategy':strategy,'report':_page(common | {'view':'strategy','strategy':strategy},r['strategies'][strategy],a)}
+                        source='T1_FIXTURE_ACCOUNTING'
+                    else: return _denied()
+                    return {'scope':scope,'source':source,'execution':'NOT_CONNECTED','executable':False,'data':out}
             else: return _denied()
             _deny_credentials(out)
             return {'scope':store.scope,'source':'LOCAL_DRAFT_STORE','execution':'NOT_CONNECTED','executable':False,'data':out}
@@ -231,8 +356,8 @@ def management_server(store, *, allow_edits=False, allow_confirmations=False, sc
     return server
 
 
-async def _serve(store, edits, confirmations, scheduler, accounting):
-    server=management_server(store,allow_edits=edits,allow_confirmations=confirmations,scheduler=scheduler,accounting=accounting)
+async def _serve(store, edits, confirmations, edit_store, confirmation_store, scheduler, accounting, synthetic_tape):
+    server=management_server(store,allow_edits=edits,allow_confirmations=confirmations,edit_store=edit_store,confirmation_store=confirmation_store,scheduler=scheduler,accounting=accounting,synthetic_tape=synthetic_tape)
     async with stdio_server() as (reader,writer):
         await server.run(reader,writer,server.create_initialization_options())
 
@@ -243,23 +368,36 @@ def main(argv=None):
         cli.add_argument('--'+key,required=True)
     cli.add_argument('--allow-draft-edits',action='store_true')
     cli.add_argument('--allow-draft-confirmations',action='store_true')
+    cli.add_argument('--client-id')
+    cli.add_argument('--grant-id')
     cli.add_argument('--scheduler-db')
     cli.add_argument('--fixture-accounting-db')
     cli.add_argument('--fixture-portfolio')
     cli.add_argument('--fixture-currency')
+    cli.add_argument('--synthetic-tape')
     a=cli.parse_args(argv)
     if a.allow_draft_confirmations and not a.allow_draft_edits:
         cli.error('Draft confirmations require explicit local edit permission')
+    if bool(a.client_id)!=bool(a.grant_id) or (a.allow_draft_edits and not a.client_id):
+        cli.error('Explicit owner-issued local client grant required for draft changes')
     if any((a.fixture_accounting_db,a.fixture_portfolio,a.fixture_currency)) and not all((a.fixture_accounting_db,a.fixture_portfolio,a.fixture_currency)):
         cli.error('Explicit fixture accounting database, portfolio and currency required')
-    if (a.scheduler_db or a.fixture_accounting_db) and a.environment!='FIXTURE':
+    if (a.scheduler_db or a.fixture_accounting_db or a.synthetic_tape) and a.environment!='FIXTURE':
         cli.error('Historical reports require explicit FIXTURE environment')
     try:
-        store=DraftStore(a.database,subject=a.subject,provider=a.provider,environment=a.environment,account=a.account,
-                         validate_for_review=validate_r1_wizard,read_only=not a.allow_draft_edits)
+        access_clock=DraftAccessClock()
+        def scoped_store(permission=None):
+            guard=DraftAccessGuard(a.client_id,a.grant_id,permission,clock=access_clock) if a.client_id else None
+            return DraftStore(a.database,subject=a.subject,provider=a.provider,environment=a.environment,account=a.account,
+                              validate_for_review=validate_r1_wizard,read_only=permission is None,
+                              existing_only=True,access_guard=guard)
+        store=scoped_store()
+        edit_store=scoped_store('edit') if a.allow_draft_edits else None
+        confirmation_store=scoped_store('confirm') if a.allow_draft_confirmations else None
         scheduler=OfflineScheduler(a.scheduler_db,owner=a.subject,account=a.account,read_only=True) if a.scheduler_db else None
         accounting=(a.fixture_accounting_db,Account(Profile(a.provider,Environment.FIXTURE),a.account,a.fixture_portfolio,a.fixture_currency)) if a.fixture_accounting_db else None
-        asyncio.run(_serve(store,a.allow_draft_edits,a.allow_draft_confirmations,scheduler,accounting))
+        tape=_load_tape(a.synthetic_tape) if a.synthetic_tape else None
+        asyncio.run(_serve(store,a.allow_draft_edits,a.allow_draft_confirmations,edit_store,confirmation_store,scheduler,accounting,tape))
     except (DraftError,ScheduleError,ValueError,OSError,sqlite3.Error):
         cli.error('Local draft store unavailable or permission denied')
 

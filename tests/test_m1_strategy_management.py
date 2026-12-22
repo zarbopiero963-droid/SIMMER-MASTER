@@ -2,6 +2,7 @@
 import os
 import sys
 import tempfile
+from time import time
 import unittest
 from pathlib import Path
 
@@ -11,6 +12,7 @@ from mcp.client.stdio import stdio_client
 
 from simmer_master.strategy_drafts import DraftError,DraftStore
 from simmer_master.strategy_management_stdio import CATALOG,READ,EDIT,CONFIRM
+from simmer_master.draft_access import DraftAccessAdmin,DraftAccessGuard
 from simmer_master.replay.strategy_rules import REPLAY_FIELD_NAMES
 
 
@@ -26,11 +28,13 @@ class M1DraftTest(unittest.TestCase):
         tmp=tempfile.TemporaryDirectory();self.addCleanup(tmp.cleanup)
         self.path=Path(tmp.name)/'drafts.db'
         self.store=DraftStore(self.path,**SCOPE)
+        self.admin=DraftAccessAdmin(self.store)
+        self.admin.issue(client="client",grant="grant",permissions=("read","edit","confirm"),expires=int(time())+3600)
 
     def params(self,*,edits=False,confirm=False,account='acct'):
         args=['-m','simmer_master.strategy_management_stdio','--database',str(self.path),
               '--subject','owner','--provider','fixture','--environment','fixture','--account',account]
-        if edits: args.append('--allow-draft-edits')
+        if edits: args+=['--allow-draft-edits','--client-id','client','--grant-id','grant']
         if confirm: args.append('--allow-draft-confirmations')
         return StdioServerParameters(command=sys.executable,args=args,env={'PYTHONPATH':os.pathsep.join(map(str,sys.path))})
 
@@ -73,6 +77,8 @@ class M1DraftTest(unittest.TestCase):
                         self.assertNotIn(CONFIRM,{t.name for t in (await client.list_tools()).tools})
                         a={'verb':'save','id':'d','request':'new','expected_revision':0,'payload':{}}
                         self.assertEqual(await call(client,EDIT,a),await call(client,EDIT,a))
+                        guide=await call(client,READ,{'verb':'guide','id':'d'})
+                        self.assertEqual(guide['validation'],'INCOMPLETE_OR_UNSUPPORTED');self.assertIn('spec',guide['missing_top_level_fields']);self.assertFalse(guide['activation_allowed'])
                         invalid=await client.call_tool(EDIT,{'verb':'prepare_review','id':'d','expected_revision':1})
                         self.assertTrue(invalid.isError)
                         rev=await call(client,EDIT,{'verb':'save','id':'d','request':'edit','expected_revision':1,'payload':PAYLOAD})
@@ -94,6 +100,11 @@ class M1DraftTest(unittest.TestCase):
                         self.assertEqual(saved,await call(client,CONFIRM,confirm));self.assertEqual(saved['state'],'SAVED')
                         status=await call(client,READ,{'verb':'status','id':'d'})
                         self.assertEqual(status['configuration_state'],'SAVED');self.assertEqual(status['execution_status'],'NOT_CONNECTED')
+                        guide=await call(client,READ,{'verb':'guide','id':'d'})
+                        self.assertEqual(guide['validation'],'VALID_LOCAL_REPLAY_RECIPE'); self.assertEqual(guide['readiness'],'NOT_OPERATIONALLY_QUALIFIED');self.assertNotIn('prepare_review',guide['available_local_steps'])
+                        audit=await call(client,READ,{'verb':'audit','id':'d','after':0,'limit':2})
+                        self.assertEqual([x['revision'] for x in audit['items']],[1,2]);self.assertEqual(audit['next_after'],2)
+                        tail=await call(client,READ,{'verb':'audit','id':'d','after':2,'limit':2});self.assertEqual(tail['items'][0]['review_state'],'SAVED');self.assertIsNone(tail['items'][0]['review_receipt_timestamp']);self.assertEqual(tail['delivery'],'LOCAL_POLL_ONLY')
                         self.assertTrue((await client.call_tool(EDIT,{'verb':'start','id':'d'})).isError)
                         dup=await call(client,EDIT,{'verb':'duplicate','source':'d','target':'copy','request':'duplicate','source_revision':3})
                         self.assertEqual(dup['state'],'DRAFT')
@@ -133,8 +144,8 @@ class M1DraftTest(unittest.TestCase):
         before=[p.read_bytes() for p in (self.path,sched_path,hist_path)]
         ro=OfflineScheduler(sched_path,owner='owner',account='acct',read_only=True)
         with self.assertRaises(ScheduleError): ro.set_enabled(False)
-        with self.assertRaises(ValueError): management_server(drafts,scheduler=sched)
-        with self.assertRaises(ValueError): management_server(DraftStore(self.path,**(scope|{'provider':'other'})),scheduler=ro)
+        with self.assertRaises(ValueError): management_server(DraftStore(self.path,**scope,read_only=True),scheduler=sched)
+        with self.assertRaises(ValueError): management_server(DraftStore(self.path,**(scope|{'provider':'other'}),read_only=True),scheduler=ro)
         # The report-only process never takes a scheduler lease or writes marks.
         params=self.params()
         params.args[params.args.index('--provider')+1]='local'; params.args[params.args.index('--environment')+1]='FIXTURE'
@@ -172,3 +183,92 @@ class M1DraftTest(unittest.TestCase):
         anyio.run(verify)
         for name in ('new','copy'):
             with self.assertRaises(DraftError): self.store.get(name)
+
+    def test_native_client_revocation_while_connected(self):
+        async def verify():
+            with anyio.fail_after(15):
+                async with stdio_client(self.params(edits=True,confirm=True)) as channels:
+                    async with ClientSession(*channels) as client:
+                        await client.initialize()
+                        self.assertIn(EDIT,{t.name for t in (await client.list_tools()).tools})
+                        ok=await client.call_tool(EDIT,{'verb':'save','id':'a','request':'new','expected_revision':0,'payload':{}})
+                        self.assertFalse(ok.isError)
+                        self.assertTrue(self.admin.revoke('grant'))
+                        self.assertEqual((await client.list_tools()).tools,[])
+                        for tool,args in [(CATALOG,{}),(READ,{'verb':'status','id':'a'}),(EDIT,{'verb':'save','id':'a','request':'after','expected_revision':1,'payload':{}}),
+                                          (CONFIRM,{'verb':'confirm_review','id':'a','revision':1,'review_id':'x'})]:
+                            self.assertTrue((await client.call_tool(tool,args)).isError)
+        anyio.run(verify)
+        self.assertEqual(self.store.get('a')['revision'],1)
+        with self.assertRaises(DraftError):
+            DraftStore(self.path,**SCOPE,read_only=True,access_guard=DraftAccessGuard('client','grant'))
+        with self.assertRaises(DraftError): self.admin.issue(client='client',grant='grant',permissions=('read',),expires=int(time())+3600)
+
+    def test_expiry_and_read_only_grant_denies_changes_no_scope_fallback(self):
+        fixed=[100]
+        admin=DraftAccessAdmin(self.store,clock=lambda:fixed[0]);admin.issue(client='readonly',grant='ro',permissions=('read',),expires=110)
+        ro=DraftStore(self.path,**SCOPE,read_only=True,access_guard=DraftAccessGuard('readonly','ro',clock=lambda:fixed[0]))
+        guarded_edit=DraftStore(self.path,**SCOPE,existing_only=True,access_guard=DraftAccessGuard('readonly','ro','edit',clock=lambda:fixed[0]))
+        self.assertEqual(ro.list_drafts()['items'],[])
+        with self.assertRaises(DraftError): guarded_edit.save('a',request='deny',expected_revision=0,payload={})
+        for overrides in ({'account':'wrong'},{'subject':'other'}):
+            with self.assertRaises(DraftError): DraftStore(self.path,**(SCOPE|overrides),read_only=True,access_guard=DraftAccessGuard('readonly','ro',clock=lambda:fixed[0]))
+        with self.assertRaises(DraftError): DraftStore(self.path,**SCOPE,read_only=True,access_guard=DraftAccessGuard('another','ro',clock=lambda:fixed[0]))
+        fixed[0]=110
+        with self.assertRaises(DraftError): ro.list_drafts()
+        fixed[0]=105
+        with self.assertRaises(DraftError): ro.list_drafts()
+        self.assertTrue(admin.revoke('ro')); self.assertTrue(admin.audit()[-1]['revoked'])
+
+    def test_edit_and_revocation_serialize_atomically_and_audit_persists(self):
+        from concurrent.futures import ThreadPoolExecutor
+        from threading import Barrier
+        guard=DraftAccessGuard('client','grant','edit')
+        writer=DraftStore(self.path,**SCOPE,existing_only=True,access_guard=guard)
+        barrier=Barrier(2)
+        def edit():
+            barrier.wait(timeout=3)
+            try: writer.save('race',request='first',expected_revision=0,payload={}); return True
+            except DraftError: return False
+        def revoke():
+            barrier.wait(timeout=3); return self.admin.revoke('grant')
+        with ThreadPoolExecutor(2) as pool:
+            a=pool.submit(edit);b=pool.submit(revoke); admitted=a.result(timeout=5);self.assertTrue(b.result(timeout=5))
+        if admitted: self.assertEqual(self.store.get('race')['revision'],1)
+        else:
+            with self.assertRaises(DraftError): self.store.get('race')
+        with self.assertRaises(DraftError): writer.save('race',request='second',expected_revision=int(admitted),payload={})
+        restored=DraftAccessAdmin(DraftStore(self.path,**SCOPE))
+        row=restored.audit()[0];self.assertTrue(row['revoked']);self.assertIsNotNone(row['revoked_at'])
+        with self.assertRaises(DraftError): DraftStore(self.path,**SCOPE,read_only=True,access_guard=DraftAccessGuard('client','grant'))
+        with self.assertRaises(DraftError): DraftAccessAdmin(writer)
+
+    def test_native_backtest_frozen_saved_recipe_synthetic_trace_only(self):
+        import json
+        from simmer_master.strategy_drafts import validate_r1_wizard
+        from simmer_master.strategy_management_stdio import BACKTEST,management_server
+        scope=SCOPE|{'provider':'local','environment':'FIXTURE'}
+        draft=DraftStore(self.path,**scope,validate_for_review=validate_r1_wizard)
+        draft.save('r',request='r1',expected_revision=0,payload=PAYLOAD)
+        review=draft.prepare_review('r',expected_revision=1);draft.confirm_review('r',revision=1,review_id=review['review_id'])
+        raw={'version':1,'source':'synthetic','quotes':[[1,'m',39,40,10,10],[2,'m',40,42,10,10],[3,'m',50,51,10,10]],'signals':[],'starting_cash_micros':1000,'fee_bps':100}
+        tape=self.path.with_name('tape.json');tape.write_text(json.dumps(raw));tape.chmod(0o600)
+        params=self.params();params.args[params.args.index('--provider')+1]='local';params.args[params.args.index('--environment')+1]='FIXTURE';params.args+=['--synthetic-tape',str(tape)]
+        async def verify():
+            with anyio.fail_after(15):
+                async with stdio_client(params) as channels:
+                    async with ClientSession(*channels) as client:
+                        await client.initialize()
+                        self.assertIn(BACKTEST,{t.name for t in (await client.list_tools()).tools})
+                        args={'verb':'replay','id':'r','revision':1,'end_epoch_s':4,'slippage_bps':0,'page_size':1}
+                        res=await client.call_tool(BACKTEST,args);self.assertFalse(res.isError,res.content)
+                        p=res.structuredContent['data']; self.assertEqual((p['gross_pnl_micros'],p['net_pnl_micros'],p['fee_micros']),(8,7,1))
+                        self.assertFalse(p['executable']);self.assertEqual(p['trace_total'],3);self.assertNotIn('signal_index',p['trace'][0]);self.assertNotIn('signals',p)
+                        second=await client.call_tool(BACKTEST,args|{'cursor':p['next_cursor']});self.assertFalse(second.isError);q=second.structuredContent['data'];self.assertEqual(q['trace_offset'],1);self.assertEqual(q['report_sha256'],p['report_sha256'])
+                        draft.save('r',request='r2',expected_revision=1,payload=PAYLOAD)
+                        self.assertTrue((await client.call_tool(BACKTEST,args)).isError)
+        anyio.run(verify)
+        invalid=json.dumps(raw|{'source':'historical_import'}).encode()
+        ro=DraftStore(self.path,**scope,read_only=True)
+        with self.assertRaises(ValueError): management_server(ro,synthetic_tape=invalid)
+        with self.assertRaises(ValueError): management_server(ro,synthetic_tape=json.dumps(raw|{'signals':[[1,'m','buy',1,2]]}).encode())

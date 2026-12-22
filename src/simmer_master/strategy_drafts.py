@@ -72,15 +72,16 @@ class DraftStore:
     """Append-only scoped snapshots; not a ConfigStore or activation source."""
 
     def __init__(self, path, *, subject, provider, environment, account,
-                 validate_for_review=None, read_only=False):
+                 validate_for_review=None, read_only=False, existing_only=False, access_guard=None):
         # Trusted local callback. Never take this from an untrusted client.
         self._validate_for_review = validate_for_review
-        if type(read_only) is not bool:
+        self._access_guard = access_guard
+        if type(read_only) is not bool or type(existing_only) is not bool:
             raise DraftError("Explicit draft access mode required")
         self._read_only = read_only
         self._scope = json.dumps(tuple(map(_id, (subject, provider, environment, account))))
         self._path = Path(path).absolute()
-        if self._read_only:
+        if self._read_only or existing_only or access_guard is not None:
             with self._tx():
                 pass
             return
@@ -161,6 +162,8 @@ class DraftStore:
                     version, = db.execute("PRAGMA user_version").fetchone()
                     if (application_id, version) != (_APPLICATION_ID, 5):
                         raise DraftError("Not a draft database")
+                    if self._access_guard is not None:
+                        self._access_guard.check(db, self._scope, write=write)
                 yield db
                 db.commit()
         except (sqlite3.Error, OSError) as exc:
@@ -287,6 +290,16 @@ class DraftStore:
     def read_only(self):
         return self._read_only
 
+    @property
+    def access_guard(self):
+        return self._access_guard
+
+    @contextmanager
+    def read_authority(self):
+        """Hold a scoped read admission snapshot through a local report."""
+        with self._tx():
+            yield
+
     def review_status(self, draft):
         """One read snapshot: distinguish draft revision from frozen review/receipt."""
         draft = _id(draft)
@@ -346,6 +359,26 @@ class DraftStore:
                 (self._scope, draft, after, limit + 1)).fetchall()
         return {"revisions": [r for (r,) in rows[:limit]],
                 "next_after": rows[limit - 1][0] if len(rows) > limit else None}
+
+    def audit_history(self,draft,*,after=0,limit=25):
+        """Immutable revision metadata and any review receipt; no activation audit."""
+        draft,after=_id(draft),_revision(after)
+        limit=self._limit(limit)
+        with self._tx() as db:
+            if self._head(db,draft) is None:
+                raise DraftError("Unknown draft")
+            rows=db.execute("""SELECT v.revision,v.state,v.recorded_at,r.review,c.review
+                FROM b1_draft_revisions v LEFT JOIN b1_draft_reviews r
+                ON (v.scope,v.draft,v.revision)=(r.scope,r.draft,r.revision)
+                LEFT JOIN b1_draft_confirmations c ON (r.scope,r.review)=(c.scope,c.review)
+                WHERE v.scope=? AND v.draft=? AND v.revision>? ORDER BY v.revision LIMIT ?""",
+                (self._scope,draft,after,limit+1)).fetchall()
+        return {"items":[{"revision":r,"draft_state":s,"recorded_at":t,
+                          "review_state":"SAVED" if c else "VALIDATED" if v else None,
+                          "review_receipt_timestamp":None,"executable":False}
+                         for r,s,t,v,c in rows[:limit]],
+                "next_after":rows[limit-1][0] if len(rows)>limit else None,
+                "delivery":"LOCAL_POLL_ONLY","execution_status":"NOT_CONNECTED"}
 
     def compare(self, draft, *, left_revision, right_revision):
         """Return two immutable scoped snapshots and changed top-level keys."""
