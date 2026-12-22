@@ -13,7 +13,7 @@ import unittest
 from unittest.mock import patch
 
 from simmer_master.draft_access import DraftAccessAdmin, DraftAccessGuard
-from simmer_master.strategy_drafts import DraftError, DraftStore
+from simmer_master.strategy_drafts import DraftError, DraftStore, _encode
 from simmer_master.strategy_management_stdio import _m1_validator,PORTABILITY_PREVIEW,PORTABILITY_COPY,CATALOG,READ
 from simmer_master.strategy_portability import DraftPortability, _PROFILES
 
@@ -150,6 +150,36 @@ class P1PortabilityTest(unittest.TestCase):
         with sqlite3.connect(self.path) as db:
             db.execute("UPDATE b1_draft_revisions SET payload='{}' WHERE scope=? AND draft='copy'",(self.target._scope,))
         with self.assertRaises(DraftError):self.save(plan)
+
+    def test_canonical_same_revision_mutation_invalidates_preview(self):
+        plan=self.plan()
+        changed=copy.deepcopy(PAYLOAD)
+        changed['spec']['branches'][0]['quantity']=999
+        with sqlite3.connect(self.path) as db:
+            db.execute("UPDATE b1_draft_revisions SET payload=? WHERE scope=? AND draft='original'",(_encode(changed),self.source._scope))
+        self.assertNotEqual(plan['source_payload_sha256'],self.plan()['source_payload_sha256'])
+        self.assertNotEqual(plan['preview_sha256'],self.plan()['preview_sha256'])
+        with self.assertRaises(DraftError):self.save(plan)
+        with self.assertRaises(DraftError):self.target.get('copy')
+
+    def test_valid_large_recipe_not_rejected_by_preview_wrapper(self):
+        leaf={'op':'LT','field':'ask_micros','value':'42'}
+        groups=[{'op':'AND','children':[copy.deepcopy(leaf) for _ in range(n)]} for n in (31,30,30,30)]
+        large=copy.deepcopy(PAYLOAD)
+        large['spec']['branches']=[{'id':f'r-{i}','condition':{'version':1,'condition':{'op':'AND','children':copy.deepcopy(groups)}},'action':'buy','quantity':1,'expires_after_s':10} for i in range(8)]
+        _m1_validator(large)
+        self.source.save('original',request='large',expected_revision=1,payload=large)
+        plan=self.service.preview('original',source_revision=2,target_id='big')
+        result=self.service.copy('original',source_revision=2,target_id='big',request='big-copy',preview_sha256=plan['preview_sha256'])
+        self.assertEqual(len(result['payload']['spec']['branches']),8)
+        self.assertFalse(result['executable'])
+
+    def test_non_portability_request_receipt_conflict(self):
+        plan=self.plan()
+        self.target.save('other',request='copy-request',expected_revision=0,payload={})
+        with self.assertRaises(DraftError):self.save(plan)
+        with self.assertRaises(DraftError):self.target.get('copy')
+        self.assertEqual(self.target.get('other')['payload'],{})
 
     def test_target_read_only_cannot_write(self):
         self.target_admin.issue(client='client',grant='read-only-target',permissions=('read',),expires=200)

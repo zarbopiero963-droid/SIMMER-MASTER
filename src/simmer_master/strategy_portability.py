@@ -73,7 +73,8 @@ class DraftPortability:
             raise DraftError('Source draft no longer matches the requested revision')
         if self._target._head(db, target_id) is not None:
             raise DraftError('Target draft already exists')
-        original = json.loads(row[1])
+        try:original = json.loads(row[1])
+        except (ValueError,TypeError) as exc:raise DraftError('Source draft integrity is uncertain') from exc
         if _encode(original) != row[1]:
             raise DraftError('Source draft integrity is uncertain')
         from .strategy_management_stdio import _m1_validator
@@ -97,7 +98,9 @@ class DraftPortability:
         }
         report = {
             'version': 1, 'source': self._source.scope, 'target': self._target.scope,
-            'source_id': source_id, 'source_revision': revision, 'target_id': target_id,
+            'source_id': source_id, 'source_revision': revision,
+            'source_payload_sha256': hashlib.sha256(row[1].encode('ascii')).hexdigest(),
+            'target_id': target_id,
             'target_expected_revision': 0, 'target_state': 'DRAFT',
             'compatibility': 'NOT_VERIFIED', 'executable': False,
             'differences': [{'field': k, 'status': 'TARGET_VERIFICATION_REQUIRED'}
@@ -109,7 +112,11 @@ class DraftPortability:
                                 'certifications', 'review_receipts'],
             'proposed_payload': proposal,
         }
-        digest = hashlib.sha256(_encode(report).encode('ascii')).hexdigest()
+        # The report wraps the already validated source projection plus fixed
+        # metadata; only the persisted draft must fit B1's draft limits.
+        _encode(proposal)
+        canonical_report = json.dumps(report, sort_keys=True, separators=(',', ':'), ensure_ascii=True, allow_nan=False)
+        digest = hashlib.sha256(canonical_report.encode('ascii')).hexdigest()
         return report | {'preview_sha256': digest}
 
     def preview(self, source_id, *, source_revision, target_id):
@@ -135,10 +142,14 @@ class DraftPortability:
                 ON (r.scope,r.draft,r.revision)=(v.scope,v.draft,v.revision)
                 WHERE r.scope=? AND r.request=?""", (target._scope, request)).fetchone()
             if prior is not None:
-                recorded = json.loads(prior[2])
+                try:
+                    recorded = json.loads(prior[2])
+                    stored_payload = json.loads(prior[3])
+                except (ValueError,TypeError) as exc:
+                    raise DraftError('Request payload conflict') from exc
                 if (prior[:2] != (target_id, 1) or prior[4] != 'DRAFT'
                         or recorded != operation_fields + [hashlib.sha256(prior[3].encode('ascii')).hexdigest()]
-                        or _encode(json.loads(prior[3])) != prior[3]):
+                        or _encode(stored_payload) != prior[3]):
                     raise DraftError('Request payload conflict')
                 return target._result(prior[0], prior[1], prior[3], prior[4])
             plan = self._plan(db, source_id, revision, target_id)
