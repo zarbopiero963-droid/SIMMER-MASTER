@@ -10,7 +10,7 @@ from mcp.server.stdio import stdio_server
 
 from ..mcp.registry import Registry
 from .sx_toronto_orders_read import TorontoOrdersRead,OrdersReadBinding,ActiveOrderPager,ORDERS_READ,_HEX,_CLIENT,_CURSOR
-from .sx_toronto_runtime import load_read_env,_binding,_transport,_curl_get
+from .sx_toronto_runtime import load_read_env,_binding,_transport,_curl_get,ReadConfig
 from .sx_v3_read import ORIGIN,ReadError
 from .sx_safe import TORONTO_CHAIN_ID
 
@@ -38,8 +38,8 @@ def orders_read_server(reader):
     schemas={ACTIVE:active,BY_ID:_object({'order_id':order_id}),BATCH:_object({'order_ids':{'type':'array','items':order_id,'minItems':1,'maxItems':100,'uniqueItems':True}}),BY_CLIENT:_object({'client_id':tag})}
     row=_object({'id':order_id,'marketHash':order_id,'eventId':{'type':'string'},'clientOrderId':{'anyOf':[tag,{'type':'null'}]},
                  'isBettingOutcomeOne':{'type':'boolean'},'percentageOdds':{'type':'string'},'totalBetSize':{'type':'string'},'remainingSize':{'type':'string'},
-                 'status':{'enum':['ACTIVE','INACTIVE']},'inactiveReason':{'type':['string','null']},'inactiveReasonState':{'enum':['KNOWN','ABSENT','UNRECOGNIZED']},
-                 'expiry':{'type':'string'},'createdAt':{'type':'string'},'updatedAt':{'type':'string'},'settlement':{'const':'NOT_INFERRED'},'executable':{'const':False}})
+                 'status':{'enum':['PENDING','ACTIVE','INACTIVE']},'inactiveReason':{'type':['string','null']},'inactiveReasonState':{'enum':['KNOWN','ABSENT','UNRECOGNIZED']},
+                 'expiry':{'type':['string','null']},'expiryState':{'enum':['VALUE','NULL','NOT_RETURNED']},'createdAt':{'type':'string'},'updatedAt':{'type':'string'},'settlement':{'const':'NOT_INFERRED'},'executable':{'const':False}})
     props={'source':{'const':reader.source},'environment':{'const':'TORONTO'},'scope':{'const':'OWNER_ORDERS_READ'},
            'orders':{'type':'array','items':row,'maxItems':100},'coverage':{'type':'string'},'not_returned':{'type':'array','items':order_id},
            'settlement':{'const':'NOT_INFERRED'},'executable':{'const':False}}
@@ -82,10 +82,11 @@ def orders_read_server(reader):
 
 def build_owner_read_runtime(config, *, request=_curl_get):
     """Explicit key/metadata proxy preflight, separate GET-only route allowlist."""
-    bound=_binding(config,request)
+    if type(config) is not ReadConfig or not callable(request): raise ValueError('SX_ORDER_INVALID_READ_BINDING')
+    gate=[threading.Lock(),0.0,0.0]
+    bound=_binding(config,request,_gate=gate)
     account=bound.get('account')
     binding=OrdersReadBinding(account,TORONTO_CHAIN_ID,frozenset({ORDERS_READ}))
-    gate=[threading.Lock(),0.0,0.0]
     def get(url,pairs):
         if not url.startswith(ORIGIN): raise ValueError('SX_ORDER_SCOPE_MISMATCH')
         path=url[len(ORIGIN):]

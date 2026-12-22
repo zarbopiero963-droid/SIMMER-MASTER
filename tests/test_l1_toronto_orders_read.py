@@ -85,6 +85,7 @@ class TorontoOrdersTest(unittest.TestCase):
         from simmer_master.multiprovider.sx_toronto_orders_read_stdio import build_owner_read_runtime
         config=tor.ReadConfig('synthetic-key',PROXY)
         calls=[]
+        with self.assertRaises(ValueError): build_owner_read_runtime(None,request=lambda *a: self.fail('unexpected request'))
         def req(url,key):
             calls.append((url,key))
             if url==ORIGIN+'/metadata/obv3':
@@ -99,6 +100,64 @@ class TorontoOrdersTest(unittest.TestCase):
         def mismatch(url,key):
             return 200,body({'chainId':TORONTO_CHAIN_ID,'domain':{'chainId':1}})
         with self.assertRaises(ValueError): build_owner_read_runtime(config,request=mismatch)
+
+    def test_pending_and_nullable_expiry_native_runtime(self):
+        script="""
+import asyncio
+from test_l1_toronto_orders_read import body,order,PROXY,A,B
+from simmer_master.multiprovider import sx_toronto_runtime as tor
+from simmer_master.multiprovider.sx_toronto_orders_read_stdio import build_owner_read_runtime,_serve
+from simmer_master.multiprovider.sx_v3_read import ORIGIN
+from simmer_master.multiprovider.sx_safe import TORONTO_CHAIN_ID
+class FakeTime:
+    value=0.0
+    def monotonic(self): return self.value
+    def sleep(self,delay): self.value+=delay
+tor.time=FakeTime()
+tor._MIN_INTERVAL_SECONDS=1.0
+last=None
+def request(url,key):
+    global last
+    now=tor.time.monotonic()
+    if last is not None: assert now-last>=1.0
+    last=now
+    assert url.startswith(ORIGIN)
+    path=url[len(ORIGIN):]
+    if path=='/metadata/obv3':
+        assert key is None
+        return 200,body({'chainId':TORONTO_CHAIN_ID,'domain':{'chainId':TORONTO_CHAIN_ID}})
+    assert key=='synthetic-key'
+    if path=='/user/proxy':
+        return 200,body({'obv3ProxyWalletAddress':PROXY,'deployed':True})
+    if path.startswith('/orders-v3?'):
+        return 200,body({'orders':[order(expiry=None)]})
+    if path=='/orders-v3/'+A:
+        return 200,body({'order':order(status='PENDING',expiry=None)})
+    if path.startswith('/orders-v3/batch?'):
+        return 200,body({'orders':[order(status='PENDING',expiry=None)]})
+    if path=='/orders-v3/client/example':
+        value=order(status='PENDING')
+        del value['expiry']
+        return 200,body({'order':value})
+    raise AssertionError(path)
+asyncio.run(_serve(build_owner_read_runtime(tor.ReadConfig('synthetic-key',PROXY),request=request)))
+"""
+        params=StdioServerParameters(command=sys.executable,args=['-c',script],env={'PYTHONPATH':os.pathsep.join(map(str,sys.path))})
+        async def verify():
+            with anyio.fail_after(15):
+                async with stdio_client(params) as channels:
+                    async with ClientSession(*channels) as client:
+                        await client.initialize()
+                        for n,params_,status,expiry in ((ACTIVE,{'filters':{}},'ACTIVE','NULL'),(BY_ID,{'order_id':A},'PENDING','NULL'),(BATCH,{'order_ids':[A,B]},'PENDING','NULL'),(BY_CLIENT,{'client_id':'example'},'PENDING','NOT_RETURNED')):
+                            read=await client.call_tool(n,params_)
+                            self.assertFalse(read.isError,read.content)
+                            row=read.structuredContent['orders'][0]
+                            self.assertEqual((row['status'],row['expiry'],row['expiryState']),(status,None,expiry))
+                            self.assertFalse(row['executable'])
+                            self.assertEqual(read.structuredContent['source'],'ISOLATED_FIXTURE')
+        anyio.run(verify)
+        r=self.reader([(200,body({'orders':[order(status='PENDING',expiry=None)]}))])
+        with self.assertRaises(ValueError): r.list_active_page({})
 
     def test_native_mcp_four_read_tools_only(self):
         script='''

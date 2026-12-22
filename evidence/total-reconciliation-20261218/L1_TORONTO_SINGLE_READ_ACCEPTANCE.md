@@ -27,6 +27,9 @@ Il processo locale opzionale usa il preflight metadata/proxy Toronto già
 integrato, host HTTPS fissato, GET esclusivo, TLS, limiti di richiesta,
 nessun redirect/retry automatico; i test usano solo trasporto sintetico.
 Non modifica il profilo MCP di default né la risorsa OAuth remota.
+Il preflight e le letture condividono il medesimo gate di richieste.
+Il dettaglio/batch accetta PENDING; expiry omesso, null e valore
+sono distinti. La lista attiva accetta soltanto ACTIVE.
 
 Validazione dell'identità wallet, dei valori numerici in unità originali,
 del formato e delle date. Firma, chiave, indirizzi wallet/user e campi
@@ -50,7 +53,10 @@ Non costituisce snapshot atomico nè conferma di assenza di ordini ulteriori.
 - Preflight chain/proxy e separazione dalla mainnet: test offline.
 - Nessun dato del conto reale nell'evidenza, nessun invio, firma,
   cancellazione, modifica ordini o movimentazione fondi.
-- Test mirati 13/13 (5 L1 read + 8 regressioni TOR-READ-RUNTIME).
+- Test mirati 14/14 (6 L1 read + 8 regressioni TOR-READ-RUNTIME).
+  R2: correzioni B1, M1, M2 rilevate nella review indipendente di
+  61a6ff9; prova MCP nativa sul builder, quattro letture, PENDING,
+  expiry nullable/omessa, configurazione invalida, gate condiviso.
 - CI e revisione indipendente sullo SHA del candidato: da eseguire.
 - Prove autentiche GET: NOT_RUN su questo candidato.
 - A1, HRM-05, Q1 e Q5: residui, non automaticamente completati.

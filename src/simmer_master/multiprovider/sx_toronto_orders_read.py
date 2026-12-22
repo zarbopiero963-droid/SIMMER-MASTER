@@ -78,7 +78,7 @@ def _project(binding,row):
     if not _match(row.get('userAddress'),_ADDRESS) or not _match(row.get('id'),_HEX) or not _match(row.get('marketHash'),_HEX):
         raise ValueError('SX_ORDER_INVALID_IDENTITY')
     status=row.get('status');reason=row.get('inactiveReason')
-    if status not in ('ACTIVE','INACTIVE') or (status=='ACTIVE' and reason is not None):
+    if status not in ('PENDING','ACTIVE','INACTIVE') or (status!='INACTIVE' and reason is not None):
         raise ValueError('SX_ORDER_INVALID_STATUS')
     if reason is not None:
         _text(reason,128)
@@ -86,7 +86,10 @@ def _project(binding,row):
     odds=_amount(row.get('percentageOdds'),10**20)
     if total<=0 or remaining>total or odds<=0 or odds>=10**20 or type(row.get('isBettingOutcomeOne')) is not bool:
         raise ValueError('SX_ORDER_INVALID_AMOUNT')
-    created=_instant(row.get('createdAt'));updated=_instant(row.get('updatedAt'));_instant(row.get('expiry'))
+    created=_instant(row.get('createdAt'));updated=_instant(row.get('updatedAt'))
+    expiry=row.get('expiry')
+    if expiry is not None: _instant(expiry)
+    expiry_state='VALUE' if expiry is not None else 'NULL' if 'expiry' in row else 'NOT_RETURNED'
     if updated<created: raise ValueError('SX_ORDER_INVALID_TIME')
     event=_text(row.get('eventId'),64,2)
     client=row.get('clientOrderId')
@@ -98,7 +101,7 @@ def _project(binding,row):
             'totalBetSize':row['totalBetSize'],'remainingSize':row['remainingSize'],'status':status,
             'inactiveReason':reason if reason in _FINAL else None,
             'inactiveReasonState':'KNOWN' if reason in _FINAL else 'ABSENT' if reason is None else 'UNRECOGNIZED',
-            'expiry':row['expiry'],'createdAt':row['createdAt'],'updatedAt':row['updatedAt'],
+            'expiry':expiry,'expiryState':expiry_state,'createdAt':row['createdAt'],'updatedAt':row['updatedAt'],
             'settlement':'NOT_INFERRED','executable':False}
 
 
