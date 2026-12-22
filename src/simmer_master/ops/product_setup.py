@@ -7,6 +7,7 @@ Plan/check never contacts the issuer/provider or starts a listener.
 from __future__ import annotations
 
 import argparse
+import asyncio
 from dataclasses import dataclass, field
 import importlib.metadata
 from hmac import compare_digest
@@ -20,12 +21,14 @@ import socket
 import stat
 import sys
 from urllib.parse import urlsplit
+from types import SimpleNamespace
 
 import uvicorn
 
 from ..financial_policy import FinancialBoundaryError, require_sim_process
 from ..mcp import toronto_http, toronto_account_http
 from ..multiprovider.sx_toronto_runtime import load_read_env
+from . import profile_setup
 
 CATALOG = "TORONTO_CATALOG_READ"
 ACCOUNT = "TORONTO_ACCOUNT_READ"
@@ -232,6 +235,7 @@ def _resources(release_dir=None):
 def plan():
     return {
         "mode":"PLAN_ONLY","release":"REUSE_U98_SEALED_WHEELHOUSE",
+        "profile_plans":[profile_setup.profile_plan(p) for p in profile_setup.PROFILES],
         "profiles":{
             CATALOG:"LOCAL_READ_ONLY_SETUP_AVAILABLE",
             ACCOUNT:"LOCAL_READ_ONLY_SETUP_AVAILABLE_REQUIRES_OWNER_PIN",
@@ -332,11 +336,34 @@ def main(argv=None):
     group.add_argument("--check",action="store_true")
     group.add_argument("--check-pair",action="store_true")
     group.add_argument("--serve",action="store_true")
+    group.add_argument("--profile-plan",choices=profile_setup.PROFILES)
+    group.add_argument("--check-public-profile",choices=profile_setup.PUBLIC_PROFILES)
+    parser.add_argument("--artifact-sha256")
     parser.add_argument("--config-dir")
     parser.add_argument("--release-dir")
     parser.add_argument("--account-config-dir")
     args=parser.parse_args(argv)
     try:
+        if args.profile_plan:
+            if args.config_dir or args.release_dir or args.account_config_dir or args.artifact_sha256:
+                raise SetupError("ACTION_ARGUMENTS")
+            print(json.dumps(profile_setup.profile_plan(args.profile_plan),sort_keys=True));return 0
+        if args.check_public_profile:
+            if args.config_dir or args.account_config_dir or not args.release_dir or not args.artifact_sha256:
+                raise SetupError("ACTION_ARGUMENTS")
+            if not _SHA.fullmatch(args.artifact_sha256):
+                raise SetupError("ARTIFACT_PIN_FORMAT")
+            _financial_guard()
+            artifact=_artifact(SimpleNamespace(artifact_sha256=args.artifact_sha256),args.release_dir)
+            if artifact!="MATCHED_LOCAL_INSTALL_RECEIPT":
+                print(json.dumps({"mode":"BLOCKED","code":"LOCAL_RELEASE_RECEIPT_NOT_VERIFIED",
+                                  "artifact":artifact,"service_started":False,"public_ingress":False}))
+                return 2
+            report=asyncio.run(profile_setup.inspect_public_profile(args.check_public_profile))
+            report.update(artifact=artifact,source_provenance="NOT_ATTESTED_BY_RECEIPT",
+                          local_launch_ready=False,resources=_resources(args.release_dir))
+            print(json.dumps(report,sort_keys=True));return 0
+        if args.artifact_sha256 is not None: raise SetupError("ACTION_ARGUMENTS")
         if args.template or args.plan or not (args.check or args.check_pair or args.serve):
             if args.config_dir or args.release_dir or args.account_config_dir: raise SetupError("ACTION_ARGUMENTS")
             outcome=template(args.template) if args.template else plan()
@@ -356,7 +383,7 @@ def main(argv=None):
                     access_log=False,server_header=False,ws="none",
                     timeout_keep_alive=5,limit_concurrency=20,log_level="warning",workers=1,reload=False)
         return 0
-    except SetupError as exc:
+    except (SetupError,profile_setup.ProfileSetupError) as exc:
         print(json.dumps({"mode":"BLOCKED","code":str(exc),"service_started":False,
                           "public_ingress":False,"live_enabled":False,"write_enabled":False}),file=sys.stderr)
         return 2

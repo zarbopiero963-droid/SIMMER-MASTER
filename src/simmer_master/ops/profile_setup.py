@@ -1,0 +1,140 @@
+"""Private guided profile inventory and offline P2 descriptor preflight.
+
+No network, credential discovery, launch command execution, account access,
+service publication, financial operation or production qualification.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from hashlib import sha256
+import json
+from types import MappingProxyType
+
+from ..financial_policy import enforce_discovery
+
+# Stable owner-facing profile IDs, never environment aliases/fallbacks.
+_PROFILES = MappingProxyType({
+    'SX_TORONTO': ('sx_bet', 'TORONTO', 'PRIVATE_TORONTO_SETUP'),
+    'SX_MAINNET_PUBLIC': ('sx_bet', 'LIVE', 'LOCAL_PUBLIC_READ_DESCRIPTOR_CHECK'),
+    'SIMMER_SIM': ('simmer', 'SIM', 'EXISTING_COMPONENTS_NOT_ASSEMBLED'),
+    'SIMMER_PRODUCTION_PUBLIC': ('simmer', 'LIVE', 'LOCAL_PUBLIC_READ_DESCRIPTOR_CHECK'),
+    'KALSHI_DEMO': ('kalshi', 'DEMO', 'EXISTING_COMPONENTS_NOT_ASSEMBLED'),
+    'KALSHI_PRODUCTION_PUBLIC': ('kalshi', 'LIVE', 'LOCAL_PUBLIC_READ_DESCRIPTOR_CHECK'),
+    'POLYMARKET_PAPER': ('polymarket', 'PAPER', 'EXISTING_COMPONENTS_NOT_ASSEMBLED'),
+    'POLYMARKET_DIRECT_PUBLIC': ('polymarket', 'LIVE', 'LOCAL_PUBLIC_READ_DESCRIPTOR_CHECK'),
+})
+PROFILES = tuple(_PROFILES)
+# This inventory is the reviewed P2 registry, not a count of provider coverage.
+_PUBLIC_OPS = MappingProxyType({
+    'SX_MAINNET_PUBLIC': ('get_sports', 'get_leagues', 'get_active_leagues', 'get_active_fixtures',
+        'get_fixture_status', 'search_events', 'get_live_scores', 'get_active_markets', 'find_markets',
+        'get_popular_markets', 'get_public_trades_v3', 'get_metadata_obv3'),
+    'SIMMER_PRODUCTION_PUBLIC': ('health',),
+    'KALSHI_PRODUCTION_PUBLIC': ('get_series_list', 'get_series', 'get_events', 'get_event',
+        'get_markets', 'get_market', 'get_market_orderbook', 'get_trades'),
+    'POLYMARKET_DIRECT_PUBLIC': ('events', 'markets', 'book', 'price', 'trades', 'resolution'),
+})
+PUBLIC_PROFILES = tuple(_PUBLIC_OPS)
+
+
+class ProfileSetupError(ValueError):
+    """Fixed diagnostics; never echo caller-supplied values."""
+
+
+def profile_plan(profile):
+    if type(profile) is not str or profile not in _PROFILES:
+        raise ProfileSetupError('PROFILE_NOT_SUPPORTED')
+    provider, environment, state = _PROFILES[profile]
+    result = {'profile': profile, 'provider': provider, 'environment': environment,
+              'mode': 'PLAN_ONLY', 'setup': state, 'network': 'NOT_RUN',
+              'provider_calls': 0, 'public_ingress': False, 'service_started': False,
+              'account_access': False, 'execution_enabled': False,
+              'operational_certification': 'NOT_RUN', 'fallback': False}
+    if profile in PUBLIC_PROFILES:
+        result.update({'expected_public_tools': len(_PUBLIC_OPS[profile]),
+                       'credentials_required_for_this_public_profile': False,
+                       'transport': 'PRIVATE_STDIO_PUBLIC_READ',
+                       'next_step': 'CHECK_PUBLIC_PROFILE_OFFLINE',
+                       'personal_account_and_venue_availability': 'NOT_RUN'})
+    elif profile == 'SX_TORONTO':
+        result.update({'next_step': 'EXISTING_TORONTO_TEMPLATE_CHECK_PAIR',
+                       'catalog_profile': 'TORONTO_CATALOG_READ',
+                       'account_profile': 'TORONTO_ACCOUNT_READ',
+                       'owner_proxy_pin_required_for_account': True,
+                       'remote_client_qualification': 'SEPARATE_NOT_RUN'})
+    else:
+        result.update({'next_step': 'ASSIGN_REMAINING_PROFILE_SETUP',
+                       'missing': 'GUIDED_PRIVATE_ASSEMBLY_NOT_IMPLEMENTED',
+                       'credentials': 'NOT_INSPECTED'})
+    return result
+
+
+def _deny_io(*args, **kwargs):
+    raise ProfileSetupError('PREFLIGHT_NETWORK_DENIED')
+
+
+def _fixture_reader(profile):
+    from ..multiprovider import production_public as p2, kalshi_public as kalshi, polymarket_public as poly
+    clock = lambda: datetime(2000, 1, 1, tzinfo=timezone.utc)
+    if profile == 'SX_MAINNET_PUBLIC':
+        return p2.SXMainnetPublicRead(_deny_io, clock)
+    if profile == 'SIMMER_PRODUCTION_PUBLIC':
+        return p2.SimmerProductionPublicRead(_deny_io, clock)
+    if profile == 'KALSHI_PRODUCTION_PUBLIC':
+        return p2.KalshiProductionPublicRead(kalshi.PRODUCTION_PUBLIC, _deny_io, clock)
+    if profile == 'POLYMARKET_DIRECT_PUBLIC':
+        return poly.PolymarketProductionPublicRead(_deny_io, clock)
+    raise ProfileSetupError('PUBLIC_PROFILE_NOT_SUPPORTED')
+
+
+async def inspect_public_profile(profile):
+    """Invoke the actual SDK tools/list handler on a transport-denying reader.
+
+    This is descriptor verification only, never a provider or client test.
+    Verify exact names, read-only annotations and JSON Schema validity.
+    Do not execute tools/call or start a listener, even if a descriptor drifts.
+    """
+    from jsonschema.validators import validator_for
+    from mcp import types
+    from ..multiprovider.production_public_stdio import build_server
+    plan = profile_plan(profile)
+    if profile not in PUBLIC_PROFILES:
+        raise ProfileSetupError('PUBLIC_PROFILE_NOT_SUPPORTED')
+    reader = _fixture_reader(profile)
+    if (reader.profile.provider != plan['provider']
+            or reader.profile.environment.value != plan['environment']):
+        raise ProfileSetupError('PROFILE_BINDING_MISMATCH')
+    server = build_server(reader)
+    entry = server.get_request_handler('tools/list')
+    if entry is None:
+        raise ProfileSetupError('DESCRIPTOR_HANDLER_MISSING')
+    results = await entry.handler(None, types.PaginatedRequestParams())
+    tools = results.tools
+    expected = frozenset('sm_prod_public_' + plan['provider'] + '_' + op for op in _PUBLIC_OPS[profile])
+    names = [t.name for t in tools]
+    if len(names) != len(expected) or frozenset(names) != expected or results.next_cursor is not None:
+        raise ProfileSetupError('DESCRIPTOR_INVENTORY_MISMATCH')
+    enforce_discovery(names)
+    descriptors = []
+    for tool in sorted(tools, key=lambda x: x.name):
+        annotation = tool.annotations
+        if (annotation is None or annotation.read_only_hint is not True
+                or annotation.destructive_hint is not False
+                or annotation.idempotent_hint is not True or annotation.open_world_hint is not True
+                or type(tool.input_schema) is not dict or tool.input_schema.get('type') != 'object'
+                or tool.input_schema.get('additionalProperties') is not False
+                or tool.output_schema is not None):
+            raise ProfileSetupError('DESCRIPTOR_READ_ONLY_MISMATCH')
+        try:
+            validator_for(tool.input_schema).check_schema(tool.input_schema)
+        except Exception:
+            raise ProfileSetupError('DESCRIPTOR_SCHEMA_INVALID') from None
+        descriptors.append({'name': tool.name, 'input_schema': tool.input_schema,
+                            'annotations': annotation.model_dump(mode='json', by_alias=True),
+                            'output_schema': tool.output_schema})
+    raw = json.dumps(descriptors, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
+    return plan | {'mode': 'OFFLINE_DESCRIPTOR_CHECK', 'descriptor_check': 'PASS',
+                   'tools_count': len(names), 'tool_names': sorted(names),
+                   'descriptor_sha256': sha256(raw).hexdigest(),
+                   'provider_calls': 0, 'tools_call': 'NOT_RUN',
+                   'client_wire': 'NOT_RUN', 'authentic_provider': 'NOT_RUN'}
