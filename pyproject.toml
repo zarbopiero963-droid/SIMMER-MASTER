@@ -21,6 +21,7 @@ simmer-master-sx-toronto-realtime = "simmer_master.multiprovider.sx_toronto_real
 simmer-master-sx-toronto-read = "simmer_master.multiprovider.sx_toronto_runtime:main"
 simmer-master-http = "simmer_master.mcp.http:main"
 simmer-master-offline = "simmer_master.ops.cli:main"
+simmer-master-setup = "simmer_master.ops.product_setup:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
