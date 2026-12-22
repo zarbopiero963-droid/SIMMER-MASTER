@@ -52,8 +52,11 @@ class StdioGatewayTests(unittest.TestCase):
                             await m.discover()
                             self.assertEqual(m.protocol_version, "2026-07-28")
                             self.assertEqual(m.server_info.name, "simmer-master")
+                            self.assertEqual(m.server_info.version, "0.2.0")
                         else:
-                            self.assertEqual((await m.initialize()).server_info.name, "simmer-master")
+                            hello = await m.initialize()
+                            self.assertEqual(hello.server_info.name, "simmer-master")
+                            self.assertEqual(hello.server_info.version, "0.2.0")
                         actual = (await m.list_tools()).tools
                         self.assertEqual([x.name for x in actual], sorted(expected))
                         for tool in actual:

@@ -65,6 +65,10 @@ async def snapshot(mode='legacy'):
     async def observe(name, server):
         from mcp import Client
         async with Client(server, mode=mode) as client:
+            if mode == "legacy":
+                expected_version = ("0.2.0" if name.startswith("gateway_") else
+                                    "0.1.0" if name.startswith("http_fixture_") else "2.4.0")
+                assert client.session.server_info.version == expected_version, name
             result[name] = digest((await client.session.list_tools()).tools)
     reads = gateway.SimmerRestReads(transport=deny_io, catalog_enabled=True,
                                    portfolio_enabled=True, risk_enabled=True, events_enabled=True,
@@ -147,6 +151,7 @@ async def snapshot(mode='legacy'):
         async with ClientSession(*streams) as client:
             if mode == 'legacy': await client.initialize()
             else: await client.discover()
+            assert client.server_info.version == "2.4.0"
             result['providerless_core']=digest((await client.list_tools()).tools)
     return result
 

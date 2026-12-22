@@ -40,6 +40,7 @@ class SDKWireTests(unittest.TestCase):
                         async with ClientSession(read, write) as m:
                             await m.discover()
                             self.assertEqual(m.protocol_version, VERSION)
+                            self.assertEqual(m.server_info.version, "2.4.0")
                             full = await m.list_tools()
                             self.assertEqual({x.name for x in full.tools},
                                 set(map(remote._tool_name, (*remote.CATALOG_OPS,*remote.MARKET_OPS))))
@@ -113,6 +114,7 @@ class SDKWireTests(unittest.TestCase):
                 self.assertEqual(r.headers.get("cache-control"),"no-store")
                 discover=r.json()["result"]
                 self.assertEqual(discover["resultType"],"complete")
+                self.assertEqual(discover["_meta"]["io.modelcontextprotocol/serverInfo"]["version"],"2.4.0")
                 self.assertEqual(discover["ttlMs"],0)
                 self.assertEqual(discover["cacheScope"],"private")
                 listed=await c.post(origin+remote.PATH,headers=base+[("MCP-Protocol-Version",VERSION),("Mcp-Method","tools/list")],json=envelope("tools/list"))
@@ -138,6 +140,10 @@ class SDKWireTests(unittest.TestCase):
                 self.assertEqual(old["structuredContent"],result["structuredContent"])
                 self.assertEqual(old["content"],result["content"])
                 self.assertEqual(len(provider.requests),2)
+                legacy_init=await c.post(origin+remote.PATH,headers=base,
+                    json={"jsonrpc":"2.0","id":9,"method":"initialize","params":{
+                        "protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"fixture","version":"1"}}})
+                self.assertEqual(legacy_init.json()["result"]["serverInfo"]["version"],"2.4.0")
         asyncio.run(run())
 
     def test_admin_native_semantic_result_and_error_redaction(self):

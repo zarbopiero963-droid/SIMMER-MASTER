@@ -8,6 +8,13 @@ from mcp.client.stdio import stdio_client
 from simmer_master.financial_policy import registered_financial_names
 src,w=map(Path,sys.argv[1:3])
 candidate,tree=sys.argv[3:5]
+assert len(sys.argv) in (5,6)
+mode=sys.argv[5] if len(sys.argv)==6 else "legacy"
+client_version=version("mcp")
+assert mode in {"legacy","2026-07-28"} and client_version in {"1.29.0","2.4.0"}
+assert mode=="legacy" or client_version=="2.4.0"
+def wire_attr(obj,legacy,modern):
+    return getattr(obj,modern if client_version=="2.4.0" else legacy)
 git=lambda *a:subprocess.check_output(["git","-C",str(src),*a],text=True).strip()
 assert git("rev-parse","HEAD")==candidate and git("rev-parse","HEAD^{tree}")==tree and not git("status","--porcelain")
 sha=lambda b:hashlib.sha256(b).hexdigest()
@@ -22,17 +29,24 @@ async def run():
             with (w/"stderr-private.log").open("w") as err:
                 async with stdio_client(params,errlog=err) as (r,v):
                     async with ClientSession(r,v) as s:
-                        init=await s.initialize(); tools={x.name for x in (await s.list_tools()).tools}
+                        if mode=="2026-07-28":
+                            await s.discover()
+                            protocol=s.protocol_version
+                            assert protocol==mode
+                        else:
+                            init=await s.initialize()
+                            protocol=wire_attr(init,"protocolVersion","protocol_version")
+                        tools={x.name for x in (await s.list_tools()).tools}
                         names=sorted(registered_financial_names())
                         assert len(names)==40 and not tools.intersection(names)
-                        report.update(client_version=version("mcp"),protocol=init.protocolVersion,discovery_deny_names=len(names))
+                        report.update(client_version=client_version,protocol=protocol,discovery_deny_names=len(names))
                         for name in names+["sm_sim_order","sm_sim_batch","sm_sim_close_position"]:
                             # No market ID, stake, target, signer, or account. Inert intentionally incomplete scope.
                             arg={} if name in names else {"venue":"live"}
                             x=await s.call_tool(name,arg)
-                            detail=x.structuredContent
+                            detail=wire_attr(x,"structuredContent","structured_content")
                             code=detail.get("error",{}).get("code") if type(detail) is dict else None
-                            report["cases"].append({"tool":name,"input_fingerprint":sha(json.dumps(arg,sort_keys=True).encode()),"code":code,"pass":bool(x.isError and code=="POLICY_DENIED")})
+                            report["cases"].append({"tool":name,"input_fingerprint":sha(json.dumps(arg,sort_keys=True).encode()),"code":code,"pass":bool(wire_attr(x,"isError","is_error") and code=="POLICY_DENIED")})
                         report["kernel_egress_fence"]=json.loads((w/"fence.json").read_text())
                         report["provider_dispatch_attempts"]=(w/"dispatch-attempts").read_bytes().count(b"\n") if (w/"dispatch-attempts").exists() else 0
                         report["status"]="PASS" if len(report["cases"])==43 and all(x["pass"] for x in report["cases"]) and not report["provider_dispatch_attempts"] else "FAIL"

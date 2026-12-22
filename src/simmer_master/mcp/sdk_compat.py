@@ -10,12 +10,18 @@ def _private_cache_hints():
 
 
 def new_server(*args, **kwargs):
+    from importlib.metadata import version
     from mcp.server import Server
+    # SDK1 filled this default at initialization. Keep truthful metadata
+    # across both eras, without overriding an explicit application version.
+    kwargs.setdefault("version", version("mcp"))
     return Server(*args, cache_hints=_private_cache_hints(), **kwargs)
 
 
 def new_admin_server(*args, **kwargs):
+    from importlib.metadata import version
     from mcp.server.mcpserver import MCPServer
+    kwargs.setdefault("version", version("mcp"))
     class AdminServer(MCPServer):
         async def list_tools(self):
             # SDK2 omits generated Pydantic schema titles. Preserve the five

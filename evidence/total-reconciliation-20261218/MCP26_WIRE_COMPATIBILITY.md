@@ -83,7 +83,48 @@ Il finding journal preesistente #102 resta separato, non risolto da WIRE.
   sull'artefatto finale installato PASS (anche con Pydantic risolto 2.14.4).
 - Provider certification OFFLINE 89/89 (fixture), Node 69/69.
   Verificatore statico 367/367, censimento strutturale 264 righe.
-- Benchmark STDIO (fixture): 3 × 1.000 misure, limiti storici superati;
+- Benchmark STDIO (fixture): 3 × 1.000 misure, limiti storici rispettati;
   nessuna certificazione di prestazioni VPS/H24.
 - Revisione indipendente e CI sullo SHA remoto finale obbligatorie
   prima del merge. Non sommare prove di commit/ambiente differenti.
+
+### R2 — correzione dei finding indipendenti
+
+Revisione R1 [#168](https://github.com/zarbopiero963-droid/SIMMER-MASTER/pull/168#issuecomment-7962502047):
+NON APPROVABILE, nonostante i golden e le prove mirate.
+
+- **B1 Colab**: il test HARD separato ha riprodotto nove regressioni
+  (146/155 PASS) non presenti nella base SDK1 (155/155 PASS).
+  I runner laboratorio e HTTP ora selezionano esplicitamente GUI/API del
+  client per i due pin documentati (1.29.0 storico, 2.4.0 attuale).
+  Nessun tentativo automatico su una versione differente. Il notebook
+  unificato rigenerato incorpora il runner compatibile senza cambiare
+  gli SHA storici, conferme, credenziali o condizioni dei test.
+  R2: 37/37 test Colab sull'SDK2; stessa famiglia lettura e STDIO sul
+  package base/SDK1 16/16 con lo script nuovo.
+- **B2 serverInfo.version**: 29/35 varianti senza versione esplicita
+  perdevano il default SDK1. Il costruttore dichiara la distribuzione
+  MCP realmente installata, preserva tutte le versioni esplicite
+  (gateway 0.2.0 e fixture 0.1.0); test legacy in tutte le varianti e
+  serverInfo sul wire effettivo HTTP/STDIO moderno.
+- **B3 HRM24/CI**: il runner riutilizzabile accetta i due pin espliciti,
+  modalità legacy di default e 2026-07-28 solo con SDK2. Harness
+  kernel negativo senza accesso di rete: su checkout sintetico locale
+  con tree verificato `1acff96bb20f0f9d2ee3f3ef6c05edf0cdcbe070`
+  43/43 denials legacy + 43/43 modern, zero dispatch provider e
+  socket IPv4/IPv6 EPERM, nessuna chiave o operazione. Questo non
+  promuove alcun HRM autentico. Il vecchio hash/report resta evidenza
+  storica, non viene sovrascritto.
+  Il precedente discovery unittest saltava le directory senza
+  `__init__.py`. Il gate CI usa `run_full_offline` che raccoglie anche
+  HARD, FAST, audit e PostgreSQL (solo fixture esplicita; altrimenti skip),
+  deduplicando esattamente lo stesso file/classe/metodo importato da
+  wrapper. Discovery locale: 1.469 casi unici, 31 import duplicati
+  soppressi; 1.154 top-level, 66 fast, 155 hard, 89 provider,
+  3 audit, 2 PostgreSQL. Non viene omesso o indebolito alcun test.
+  Suite completa R2 e CI/revisione sul candidato remoto da concludere.
+- Benchmark R1 HTTP fixture concluso: p95 massimo 53,826 ms,
+  p99 79,942 ms, handshake p95 6,381 ms, picco 77.400 KiB.
+  Soglie rispettate, nessuna certificazione H24.
+
+Conteggio effettivo invariato 41/78 fino alla chiusura verificata di WIRE.

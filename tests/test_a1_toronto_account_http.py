@@ -148,6 +148,7 @@ class A1Tests(unittest.TestCase):
                         if modern: await c.discover()
                         else: await c.initialize()
                         if modern: self.assertEqual(c.protocol_version,"2026-07-28")
+                        self.assertEqual(c.server_info.version,"2.4.0")
                         tools={t.name:t for t in (await c.list_tools()).tools}
                         self.assertEqual(len(tools),12);self.assertIsNone(session())
                         self.assertTrue(all(t.annotations.read_only_hint for t in tools.values()))

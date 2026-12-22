@@ -356,6 +356,7 @@ class CounterTests(unittest.TestCase):
                         async with ClientSession(read, write) as mcp:
                             await mcp.discover()
                             self.assertEqual(mcp.protocol_version, "2026-07-28")
+                            self.assertEqual(mcp.server_info.version, "2.4.0")
                             self.assertEqual(len((await mcp.list_tools()).tools), 20)
                 self.assertEqual(f.requests, [])  # catalog listing is not provider I/O
                 snapshot = observer.snapshot()

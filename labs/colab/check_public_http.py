@@ -1,5 +1,7 @@
 """Bounded keyless public reads via the native MCP loopback gateway."""
 import argparse
+from contextlib import asynccontextmanager
+from importlib.metadata import version
 import hashlib
 import json
 import os
@@ -12,7 +14,6 @@ import tempfile
 from time import time
 
 import anyio
-import httpx
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 from simmer_master.mcp.http import HOST, application
@@ -31,6 +32,37 @@ PLANS = {
     "skills-weather": (("sm_skill_catalog", {"category":"weather"}),),
     "core-status": (("sm_get_health", {}), ("sm_get_version_check", {"sdk_version":"0.27.3"})),
 }
+
+
+def _wire_attr(obj, legacy, modern):
+    client = version("mcp")
+    if client == "1.29.0":
+        return getattr(obj, legacy)
+    if client == "2.4.0":
+        return getattr(obj, modern)
+    raise ValueError("Unsupported pinned MCP client")
+
+
+@asynccontextmanager
+async def _wire_stream(url, token):
+    # This file is also embedded in the historically pinned Colab cell.
+    # Select only the installed, reviewed SDK pin; never retry/fallback.
+    client = version("mcp")
+    if client == "1.29.0":
+        import httpx
+        async with httpx.AsyncClient(headers={"Authorization": "Bearer " + token},
+                                     trust_env=False, follow_redirects=False) as hc:
+            async with streamable_http_client(url, http_client=hc) as (read, write, _):
+                yield read, write
+    elif client == "2.4.0":
+        import httpx2
+        async with httpx2.AsyncClient(headers={"Authorization": "Bearer " + token},
+                                      trust_env=False, follow_redirects=False) as hc:
+            async with streamable_http_client(url, http_client=hc) as (read, write):
+                yield read, write
+    else:
+        raise ValueError("Unsupported pinned MCP client")
+
 
 
 def run_public_http(sha, verify_response, profile="leaderboard"):
@@ -68,48 +100,44 @@ def run_public_http(sha, verify_response, profile="leaderboard"):
                     with anyio.fail_after(25):
                         while not server.started:
                             await anyio.sleep(.01)
-                        async with httpx.AsyncClient(headers={"Authorization": "Bearer " + token},
-                                                     trust_env=False, follow_redirects=False) as hc:
-                            async with streamable_http_client(
-                                f"http://{HOST}:{port}/mcp", http_client=hc,
-                            ) as (read, write, _):
-                                async with ClientSession(read, write) as m:
-                                    await m.initialize()
-                                    tools = (await m.list_tools()).tools
-                                    by_name = {tool.name:tool for tool in tools}
-                                    if (len(tools) != len(names) or set(by_name) != names
-                                            or any(t.annotations is None or t.annotations.readOnlyHint is not True
-                                                   for t in tools)):
-                                        raise ValueError("Unexpected loopback tool scope")
-                                    out["discovered"] = len(names)
-                                    observations = []
-                                    for name, args in plan:
-                                        record = {"tool":name,"status":"FAILED_CLOSED"}
-                                        result = await m.call_tool(name, args)
-                                        body = verify_response(result, by_name[name], evidence, sha)
-                                        if result.isError:
-                                            code = body["error"]["code"]
-                                            if type(code) is not str or not re.fullmatch(r"[A-Z_]{1,60}", code):
-                                                raise ValueError("Invalid error category")
-                                            record.update(status="PROVIDER_OBSERVATION_FAILED",code=code)
-                                        else:
-                                            ref = body["evidence_ref"][7:]
-                                            receipt = json.loads((evidence / (ref + ".json")).read_bytes())
-                                            projection = hashlib.sha256(canonical(body["data"]).encode()).hexdigest()
-                                            if (body.get("source") != "simmer_rest"
-                                                    or receipt.get("projection_sha256") != projection
-                                                    or receipt.get("evidence_class") != "local_provider_read_observation"):
-                                                raise ValueError("Unbound projection")
-                                            record.update(status="PROVIDER_READ_OBSERVED",
-                                                          receipt_sha256=ref, projection_sha256=projection)
-                                        observations.append(record)
-                                    if profile == "leaderboard":
-                                        out.update(observations[0])
+                        async with _wire_stream(f"http://{HOST}:{port}/mcp", token) as (read, write):
+                            async with ClientSession(read, write) as m:
+                                await m.initialize()
+                                tools = (await m.list_tools()).tools
+                                by_name = {tool.name:tool for tool in tools}
+                                if (len(tools) != len(names) or set(by_name) != names
+                                        or any(t.annotations is None or _wire_attr(t.annotations, "readOnlyHint", "read_only_hint") is not True
+                                               for t in tools)):
+                                    raise ValueError("Unexpected loopback tool scope")
+                                out["discovered"] = len(names)
+                                observations = []
+                                for name, args in plan:
+                                    record = {"tool":name,"status":"FAILED_CLOSED"}
+                                    result = await m.call_tool(name, args)
+                                    body = verify_response(result, by_name[name], evidence, sha)
+                                    if _wire_attr(result, "isError", "is_error"):
+                                        code = body["error"]["code"]
+                                        if type(code) is not str or not re.fullmatch(r"[A-Z_]{1,60}", code):
+                                            raise ValueError("Invalid error category")
+                                        record.update(status="PROVIDER_OBSERVATION_FAILED",code=code)
                                     else:
-                                        out.update(observations=observations,
-                                                   status="PROVIDER_READ_OBSERVED" if all(
-                                                       r["status"]=="PROVIDER_READ_OBSERVED" for r in observations)
-                                                   else "PROVIDER_OBSERVATION_FAILED")
+                                        ref = body["evidence_ref"][7:]
+                                        receipt = json.loads((evidence / (ref + ".json")).read_bytes())
+                                        projection = hashlib.sha256(canonical(body["data"]).encode()).hexdigest()
+                                        if (body.get("source") != "simmer_rest"
+                                                or receipt.get("projection_sha256") != projection
+                                                or receipt.get("evidence_class") != "local_provider_read_observation"):
+                                            raise ValueError("Unbound projection")
+                                        record.update(status="PROVIDER_READ_OBSERVED",
+                                                      receipt_sha256=ref, projection_sha256=projection)
+                                    observations.append(record)
+                                if profile == "leaderboard":
+                                    out.update(observations[0])
+                                else:
+                                    out.update(observations=observations,
+                                               status="PROVIDER_READ_OBSERVED" if all(
+                                                   r["status"]=="PROVIDER_READ_OBSERVED" for r in observations)
+                                               else "PROVIDER_OBSERVATION_FAILED")
                 finally:
                     server.should_exit = True
     try:
