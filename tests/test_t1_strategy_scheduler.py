@@ -1,14 +1,17 @@
 import concurrent.futures
+import json
 import sqlite3
 import subprocess
 import sys
-import textwrap
 import tempfile
+import textwrap
 import threading
 import unittest
 from contextlib import closing
-from simmer_master.strategy_rules import content_sha256
 from pathlib import Path
+from unittest.mock import patch
+
+from simmer_master.strategy_rules import content_sha256
 
 from simmer_master.strategy_scheduler import OfflineScheduler, Schedule, ScheduleError, SyntheticFrame
 
@@ -128,9 +131,10 @@ class OfflineSchedulerTest(unittest.TestCase):
                           "slot_ms": 1000, "observed_ms": 1001, "sample": "sample", "executable": False})
         self.assertIsNone(self.open(account="other").receipt(strategy="a", revision=1, slot_ms=1000))
 
-    def test_process_exit_on_both_sides_of_commit(self):
+    @staticmethod
+    def _crashing_child():
         child = textwrap.dedent("""
-            import os, sys
+            import json, os, sys
             from contextlib import contextmanager
             from simmer_master.strategy_scheduler import OfflineScheduler, SyntheticFrame
 
@@ -146,16 +150,23 @@ class OfflineSchedulerTest(unittest.TestCase):
                         os._exit(42)
 
             s = Interrupted(sys.argv[1], owner="owner", account="test")
+            recipe = json.loads(sys.argv[3])
+            strategy = "a" if recipe is None else "rule"
             s.set_enabled(True)
-            s.select("a", 1)
-            s.grant(sys.argv[2], strategy="a", revision=1, expires_ms=1300)
+            s.select(strategy, 1)
+            s.grant(sys.argv[2], strategy=strategy, revision=1, expires_ms=1300)
             s.armed = True
-            s.admit(strategy="a", revision=1, grant_id=sys.argv[2], at_ms=1001,
-                    frame=SyntheticFrame("market", 1001, "sample"))
+            s.admit(strategy=strategy, revision=1, grant_id=sys.argv[2], at_ms=1001,
+                    frame=SyntheticFrame("market", 1001, "sample"), recipe=recipe,
+                    quotes=None if recipe is None else {"ask_micros": 40})
         """)
+        return child
+
+    def test_process_exit_on_both_sides_of_commit(self):
         for stage, code in (("before", 41), ("after", 42)):
             with self.subTest(stage=stage):
-                proc = subprocess.run([sys.executable, "-c", child, str(self.path), stage],
+                proc = subprocess.run([sys.executable, "-c", self._crashing_child(),
+                                       str(self.path), stage, "null"],
                                       capture_output=True, timeout=10)
                 self.assertEqual(proc.returncode, code, proc.stderr)
                 store = self.open()
@@ -165,6 +176,33 @@ class OfflineSchedulerTest(unittest.TestCase):
         self.grant(grant="fresh")
         self.assertEqual(self.tick(1001, grant="fresh")["status"], "SLOT_ALREADY_RECORDED")
         self.assertEqual(self.evidence_count(), 1)
+
+    def test_rule_journal_crash_does_not_split_trace_or_consume_once_twice(self):
+        recipe = self.configure_rules({"op": "ONCE", "condition": {
+            "op": "GTE", "field": "ask_micros", "value": 40,
+        }})
+        for stage, code in (("before", 41), ("after", 42)):
+            with self.subTest(stage=stage):
+                proc = subprocess.run([sys.executable, "-c", self._crashing_child(),
+                                       str(self.path), stage, json.dumps(recipe)],
+                                      capture_output=True, timeout=10)
+                self.assertEqual(proc.returncode, code, proc.stderr)
+                restarted = self.open()
+                receipt = restarted.receipt(strategy="rule", revision=1, slot_ms=1000)
+                with closing(sqlite3.connect(self.path)) as db:
+                    count = db.execute("SELECT COUNT(*) FROM rule_journal").fetchone()[0]
+                self.assertEqual(self.evidence_count(), count)
+                if stage == "before":
+                    self.assertIsNone(receipt)
+                    self.assertEqual(count, 0)
+                else:
+                    self.assertEqual(receipt["rule_trace"]["selected_side"], "THEN")
+                    self.assertEqual(count, 1)
+                self.assertEqual(self.rule_tick(1001, recipe, {"ask_micros": 40},
+                                                store=restarted, grant=stage)["status"], "DISABLED")
+        self.start_rules(restarted, "fresh")
+        decision = self.rule_tick(1101, recipe, {"ask_micros": 42}, store=restarted, grant="fresh")
+        self.assertEqual(decision["rule_trace"]["examined"][0]["decision"]["reason"], "LATCHED")
 
     def test_admit_and_revoke_serialize(self):
         self.grant()
@@ -264,6 +302,41 @@ class OfflineSchedulerTest(unittest.TestCase):
     def test_plain_history_cannot_be_reinterpreted_as_rule_history(self):
         recipe = self.configure_rules({"op": "GTE", "field": "ask_micros", "value": 40})
         self.assertEqual(self.rule_tick(1001, None, None)["status"], "ADMITTED_SYNTHETIC")
+        self.assertEqual(self.rule_tick(1101, recipe, {"ask_micros": 50})["status"],
+                         "RULE_HISTORY_DENIED")
+        self.assertEqual(self.evidence_count(), 1)
+
+    def test_journal_limit_preserves_old_receipts_and_denies_new_slots(self):
+        recipe = self.configure_rules({"op": "GTE", "field": "ask_micros", "value": 40})
+        with patch("simmer_master.strategy_scheduler._JOURNAL_ROWS", 2):
+            for at in (1001, 1101):
+                self.assertEqual(self.rule_tick(at, recipe, {"ask_micros": 40})["status"],
+                                 "ADMITTED_SYNTHETIC")
+            self.assertEqual(self.rule_tick(1201, recipe, {"ask_micros": 40})["status"],
+                             "RULE_JOURNAL_FULL")
+        self.assertEqual(self.evidence_count(), 2)
+        self.assertIsNone(self.store.receipt(strategy="rule", revision=1, slot_ms=1200))
+
+    def test_v2_migration_preserves_receipt_and_fences_old_instance(self):
+        self.grant()
+        self.assertEqual(self.tick(1001)["status"], "ADMITTED_SYNTHETIC")
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("DROP TABLE rule_journal")
+            db.execute("PRAGMA user_version=2")
+        migrated = self.open()
+        self.assertEqual(self.tick(1100)["status"], "DISABLED")
+        self.assertEqual(migrated.receipt(strategy="a", revision=1, slot_ms=1000)["sample"],
+                         "sample")
+        migrated.set_enabled(True)
+        migrated.select("a", 1)
+        self.assertEqual(self.tick(1100, store=migrated)["status"], "GRANT_DENIED")
+
+    def test_inconsistent_prior_trace_denies_new_row_without_erasing_history(self):
+        recipe = self.configure_rules({"op": "GTE", "field": "ask_micros", "value": 40})
+        self.assertEqual(self.rule_tick(1001, recipe, {"ask_micros": 40})["status"],
+                         "ADMITTED_SYNTHETIC")
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("UPDATE rule_journal SET trace='{}'")
         self.assertEqual(self.rule_tick(1101, recipe, {"ask_micros": 50})["status"],
                          "RULE_HISTORY_DENIED")
         self.assertEqual(self.evidence_count(), 1)
