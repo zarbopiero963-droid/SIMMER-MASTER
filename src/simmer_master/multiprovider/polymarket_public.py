@@ -10,8 +10,10 @@ from types import MappingProxyType
 import httpx
 
 from .core import Environment, Market, MarketKey, Outcome, Profile
+from .public_read_limits import RateLimitedGET, is_direct, retry_delay
 
 PAPER_PUBLIC = Profile("polymarket", Environment.PAPER)
+PRODUCTION_PUBLIC = Profile("polymarket", Environment.LIVE)
 GAMMA = "https://gamma-api.polymarket.com"
 CLOB = "https://clob.polymarket.com"
 DATA = "https://data-api.polymarket.com"
@@ -42,8 +44,8 @@ _DIRECT_QUERIES = MappingProxyType({
 class ReadError(ValueError):
     """Fixed reason only, without provider body, identifiers or pagination token."""
 
-    def __init__(self, code, http_status=None):
-        self.code, self.http_status = code, http_status
+    def __init__(self, code, http_status=None, retry_after=60.0):
+        self.code, self.http_status, self.retry_after = code, http_status, retry_after
         super().__init__(code)
 
 
@@ -164,7 +166,7 @@ def _version(row, expected):
     return value
 
 
-def _catalog(row, operation, version, condition):
+def _catalog(row, operation, version, condition, profile=PAPER_PUBLIC):
     row = _object(row)
     title = "title" if operation == "events" else "question"
     ident = _text(row["id"], 20)
@@ -199,7 +201,7 @@ def _catalog(row, operation, version, condition):
         raise ValueError
     result["outcomeAssetIds"] = assets
     if labels is not None and result.get("conditionId") is not None:
-        result["market"] = Market(MarketKey(PAPER_PUBLIC, result["conditionId"]), result["question"],
+        result["market"] = Market(MarketKey(profile, result["conditionId"]), result["question"],
                                   outcomes=tuple(Outcome(a, label) for a, label in zip(assets, labels)))
     return result
 
@@ -294,8 +296,8 @@ def _resolution(raw, condition):
     return {"condition_id": condition, "state": "RESOLVED" if terminal else "UNRESOLVED", "record": record}
 
 
-def _instrument(market, asset):
-    if (type(market) is not Market or market.key.profile != PAPER_PUBLIC or len(market.outcomes) != 2
+def _instrument(market, asset, profile=PAPER_PUBLIC):
+    if (type(market) is not Market or market.key.profile != profile or len(market.outcomes) != 2
             or any(type(x) is not Outcome for x in market.outcomes)):
         raise ValueError
     condition, asset = _bytes32(market.key.native_id), _asset(asset)
@@ -304,7 +306,7 @@ def _instrument(market, asset):
     return condition, asset
 
 
-def _query(op, params):
+def _query(op, params, profile=PAPER_PUBLIC):
     fields = {
         "events": {"version", "closed", "limit", "cursor"},
         "markets": {"version", "closed", "condition", "limit", "cursor"},
@@ -331,7 +333,7 @@ def _query(op, params):
         context["condition"] = _bytes32(params["condition"])
         query["condition_ids" if op == "markets" else "condition"] = context["condition"]
     if op in {"book", "price"}:
-        context["condition"], context["asset"] = _instrument(params["market"], params["asset_id"])
+        context["condition"], context["asset"] = _instrument(params["market"], params["asset_id"], profile)
         query["token_id"] = context["asset"]
     if op == "price":
         query["side"] = context["side"] = _side(params["side"])
@@ -341,13 +343,13 @@ def _query(op, params):
     if "cursor" in params:
         cursor = params["cursor"]
         if (type(cursor) is not Cursor
-                or (cursor.profile, cursor.operation, cursor.filters) != (PAPER_PUBLIC, op, filters)):
+                or (cursor.profile, cursor.operation, cursor.filters) != (profile, op, filters)):
             raise ReadError("CURSOR_SCOPE_DENIED")
         query["after_cursor" if op in {"events", "markets"} else "cursor"] = _text(cursor.token)
     return tuple(sorted(query.items())), filters, context
 
 
-def _project(op, raw, context):
+def _project(op, raw, context, profile=PAPER_PUBLIC):
     if op == "book":
         return _book(raw, context["condition"], context["asset"]), None
     if op == "price":
@@ -369,14 +371,14 @@ def _project(op, raw, context):
         if _bool(page["has_more"]) != (token is not None):
             raise ValueError
         return {"trades": data}, token
-    data = tuple(_catalog(x, op, context["version"], context.get("condition"))
+    data = tuple(_catalog(x, op, context["version"], context.get("condition"), profile)
                  for x in _array(raw[op], context["limit"]))
     if len({x["id"] for x in data}) != len(data):
         raise ValueError
     return {op: data}, raw.get("next_cursor")
 
 
-def _direct_get(method, endpoint, query):
+def _direct_get(method, endpoint, query, *, honor_retry_after=False):
     """One bounded public HTTPS request; never forward client credentials."""
     if method != "GET" or endpoint not in _DIRECT_QUERIES:
         raise ReadError("TRANSPORT_DENIED")
@@ -395,6 +397,8 @@ def _direct_get(method, endpoint, query):
             with client.stream("GET", endpoint, params=query) as response:
                 if monotonic() > end:
                     raise ReadError("TRANSPORT_TIMEOUT")
+                if honor_retry_after and response.status_code == 429:
+                    raise ReadError("PROVIDER_RATE_LIMIT",429,retry_delay(response.headers.get("Retry-After")))
                 if response.status_code != 200:
                     return response.status_code, b""
                 if response.headers.get("content-encoding", "identity").lower() != "identity":
@@ -411,6 +415,10 @@ def _direct_get(method, endpoint, query):
         raise ReadError("TRANSPORT_TIMEOUT") from None
     except httpx.HTTPError:
         raise ReadError("TRANSPORT_FAILED") from None
+
+
+def _production_get(method, endpoint, query):
+    return _direct_get(method, endpoint, query, honor_retry_after=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -433,11 +441,15 @@ class PolymarketPublicRead:
         """Explicit private opt-in. No write operation or ambient configuration."""
         return cls(_direct_get, lambda: datetime.now(timezone.utc))
 
+    @property
+    def profile(self):
+        return PAPER_PUBLIC
+
     def read(self, operation, **params):
         if type(operation) is not str or operation not in ROUTES:
             raise ReadError("OPERATION_NOT_AVAILABLE")
         try:
-            query, filters, ctx = _query(operation, params)
+            query, filters, ctx = _query(operation, params, self.profile)
         except ReadError:
             raise
         except (ValueError, KeyError, TypeError):
@@ -461,19 +473,34 @@ class PolymarketPublicRead:
             raise ReadError("INVALID_RESPONSE")
         try:
             raw = _object(json.loads(body, parse_float=Decimal, parse_constant=_constant, object_pairs_hook=_unique))
-            data, token = _project(operation, raw, ctx)
+            data, token = _project(operation, raw, ctx, self.profile)
             cursor = None
             if token is not None:
                 token = _text(token)
                 if params.get("cursor") is not None and token == params["cursor"].token:
                     raise ValueError
-                cursor = Cursor(PAPER_PUBLIC, operation, filters, token)
+                cursor = Cursor(self.profile, operation, filters, token)
             when = self.clock()
             if type(when) is not datetime or when.utcoffset() is None:
                 raise ValueError
-            source = "POLYMARKET_PUBLIC_REST_HTTPS" if self.transport is _direct_get else "POLYMARKET_PUBLIC_REST_INJECTED"
-            return Snapshot(PAPER_PUBLIC, operation, endpoint, when.astimezone(timezone.utc), source, data, cursor)
+            source = ("POLYMARKET_PUBLIC_REST_HTTPS" if self.transport is _direct_get or
+                      is_direct(self.transport, _production_get) else "POLYMARKET_PUBLIC_REST_INJECTED")
+            return Snapshot(self.profile, operation, endpoint, when.astimezone(timezone.utc), source, data, cursor)
         except ReadError:
             raise
         except (ValueError, KeyError, TypeError, RecursionError, OverflowError, ArithmeticError):
             raise ReadError("INVALID_RESPONSE") from None
+
+
+class PolymarketProductionPublicRead(PolymarketPublicRead):
+    """Explicit LIVE-labelled public observation only; never an execution adapter."""
+
+    __slots__ = ()
+
+    @classmethod
+    def direct(cls):
+        return cls(RateLimitedGET(_production_get), lambda: datetime.now(timezone.utc))
+
+    @property
+    def profile(self):
+        return PRODUCTION_PUBLIC

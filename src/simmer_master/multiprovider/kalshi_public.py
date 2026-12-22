@@ -29,8 +29,8 @@ _DATE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\
 
 
 class ReadError(ValueError):
-    def __init__(self, code, http_status=None):
-        self.code, self.http_status = code, http_status
+    def __init__(self, code, http_status=None, retry_after=60.0):
+        self.code, self.http_status, self.retry_after = code, http_status, retry_after
         super().__init__(code)
 
 
@@ -463,6 +463,8 @@ class KalshiPublicRead:
             raise ReadError("PATH_OPERATION_MISMATCH")
         try:
             status, body = self.transport("GET", ROOTS[self.profile] + endpoint, query)
+        except ReadError:
+            raise
         except (OSError, ValueError, TypeError):
             raise ReadError("TRANSPORT_FAILED") from None
         if type(status) is not int:
