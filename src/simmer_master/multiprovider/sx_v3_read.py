@@ -238,23 +238,27 @@ class SXV3Read:
             status, body = transport(ORIGIN + path, query)
         except (OSError, ValueError, TypeError):
             raise ReadError("TRANSPORT_FAILED") from None
-        if status != 200:
-            code = {400:"PROVIDER_BAD_REQUEST", 401:"PROVIDER_UNAUTHENTICATED",
-                    403:"PROVIDER_DENIED", 404:"PROVIDER_NOT_FOUND", 429:"PROVIDER_RATE_LIMIT",
-                    503:"PROVIDER_UNAVAILABLE"}.get(status, "PROVIDER_HTTP_ERROR") if type(status) is int else "INVALID_RESPONSE"
-            raise ReadError(code, status if type(status) is int else None)
-        if type(body) is not bytes or len(body) > MAX_RESPONSE_BYTES:
-            raise ReadError("INVALID_RESPONSE")
-        try:
-            result = json.loads(body, parse_float=Decimal, parse_constant=_finite, object_pairs_hook=_unique)
-        except (ValueError, RecursionError, ArithmeticError):
-            raise ReadError("INVALID_RESPONSE") from None
-        if type(result) is not dict or result.get("status") != "success" or type(result.get("data")) is not (dict if shape == "object" else list):
-            raise ReadError("INVALID_RESPONSE")
-        data = result["data"]
-        if arrays and (type(data) is not dict or any(type(data.get(k)) is not list for k in arrays)):
-            raise ReadError("INVALID_RESPONSE")
-        if type(data) is dict and data.get("nextKey") is not None and type(data["nextKey"]) is not str:
-            raise ReadError("INVALID_RESPONSE")
-        _semantic_response(operation, data)
-        return result
+        return _decode_response(operation, status, body, shape, arrays)
+
+
+def _decode_response(operation, status, body, shape, arrays):
+    if status != 200:
+        code = {400:"PROVIDER_BAD_REQUEST", 401:"PROVIDER_UNAUTHENTICATED",
+                403:"PROVIDER_DENIED", 404:"PROVIDER_NOT_FOUND", 429:"PROVIDER_RATE_LIMIT",
+                503:"PROVIDER_UNAVAILABLE"}.get(status, "PROVIDER_HTTP_ERROR") if type(status) is int else "INVALID_RESPONSE"
+        raise ReadError(code, status if type(status) is int else None)
+    if type(body) is not bytes or len(body) > MAX_RESPONSE_BYTES:
+        raise ReadError("INVALID_RESPONSE")
+    try:
+        result = json.loads(body, parse_float=Decimal, parse_constant=_finite, object_pairs_hook=_unique)
+    except (ValueError, RecursionError, ArithmeticError):
+        raise ReadError("INVALID_RESPONSE") from None
+    if type(result) is not dict or result.get("status") != "success" or type(result.get("data")) is not (dict if shape == "object" else list):
+        raise ReadError("INVALID_RESPONSE")
+    data = result["data"]
+    if arrays and (type(data) is not dict or any(type(data.get(k)) is not list for k in arrays)):
+        raise ReadError("INVALID_RESPONSE")
+    if type(data) is dict and data.get("nextKey") is not None and type(data["nextKey"]) is not str:
+        raise ReadError("INVALID_RESPONSE")
+    _semantic_response(operation, data)
+    return result

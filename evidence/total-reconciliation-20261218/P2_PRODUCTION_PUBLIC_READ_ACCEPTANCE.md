@@ -1,0 +1,52 @@
+# P2 — profili pubblici di produzione, tranche locale in sola lettura
+
+Base verificata: main 6158bd616738e1d07ab5614392d9591eb47001c9. DAG P2 progressiva 69.
+Non abilita LIVE: "LIVE" qui è soltanto l'identità di un profilo di osservazione.
+Nessun ordine, firma, gestione fondi, account, credenziale, fallback, servizio
+pubblico o installazione. Tutti i test di questa tranche sono offline con fixture.
+Nessuna certificazione di produzione, E2E, H24 o disponibilità venue.
+
+| Profilo esplicitamente selezionato | Superficie STDIO locale | Limiti evidenziati |
+|---|---:|---|
+| SX Bet Mainnet | 12 GET pubblici del pin V3 | origin api.sx.bet, chain e domain 4162 verificati; book/quote scoped, chiavi/account esclusi |
+| Kalshi Production | 8 GET Predictions V2 | root production separata da Demo; riusa validazione R104; status di disponibilità UNKNOWN |
+| Polymarket diretto | 6 GET pubblici Gamma/CLOB/Data | profilo distinto da PAPER anche con ID nativi uguali; book/price da catalogo fresco identificato |
+| Simmer produzione | 1 health GET | solo raggiungibilità HTTP; non verifica venue, account o mercati autenticati |
+
+Fonti ufficiali da cui derivano i profili, verificate nel checkpoint P2 del
+22 dicembre: [SX testnet/mainnet](https://docs.sx.bet/developers/testnet-and-mainnet),
+[permessi API SX](https://docs.sx.bet/developers/api-key-permissions),
+[changelog SX](https://docs.sx.bet/changelog),
+[Kalshi public read](https://docs.kalshi.com/getting_started/making_your_first_request),
+[Polymarket SDK](https://docs.polymarket.com/migrate/clob-sdk-to-unified-sdk),
+[Polymarket market details](https://docs.polymarket.com/market-data/market-details),
+[Simmer health](https://docs.simmer.markets/api-reference/health),
+[Simmer markets](https://docs.simmer.markets/api-reference/list-markets).
+Conservati i contratti ufficiali versionati e i comportamenti precedenti.
+
+Avvio locale esplicito, non collegato al gateway standard:
+`python -m simmer_master.multiprovider.production_public_stdio --production-public-read sx_bet`
+(o `kalshi`, `polymarket`, `simmer`). Senza scelta esplicita rifiuta l'avvio.
+Il processo espone esclusivamente i tool del profilo scelto; nessuna selezione
+provider da parametri, redirect, credenziale o profilo di fallback. TLS verificato,
+client HTTP fresco senza proxy ambientali, cookie persistenti o Authorization;
+timeout e dimensione risposta limitati. Risposta oversize: errore esplicito,
+ridurre la pagina; nessuna troncatura. 429: nessun retry automatico e pausa
+locale di 60 s nel server MCP. Il clock di ricezione non prova freschezza del
+dato provider. I cursori MCP sono opachi, isolati per processo, profilo, operazione
+e filtri; TTL 15 minuti e cache LRU di 128 handle (non 128 pagine totali).
+Un input cursor è conservato per retry in caso di risposta persa; scadenza,
+evizione o riavvio richiedono riavviare la scansione. Nessun token provider
+ritornato come handle MCP. Non è prova di snapshot completo dell'intero provider.
+
+P2 resta RESIDUA: prove dirette autentiche, valutazione delle risposte reali e dei
+limiti dei provider; letture production private solo con autorizzazione
+specifica; quote SX con scope e mercati Simmer autenticati non eseguiti;
+integrazione con D1, P1 e MCP remoto non dichiarata. Nessun aumento del conteggio
+delle unità completate. API REST/SDK precedenti conservate. La costruzione
+di un profilo non significa che sia abilitato all'esecuzione.
+
+Test mirati: 14 casi P2, regressioni dei tre reader preesistenti, listing e tool
+call mediante SDK MCP reale in memoria, 130 pagine consecutive fixture,
+cursori, cross-profile, guard negative, source e separazione.
+La revisione indipendente e CI devono verificare lo SHA esatto prima del merge.

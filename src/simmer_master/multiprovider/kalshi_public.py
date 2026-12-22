@@ -463,6 +463,8 @@ class KalshiPublicRead:
             raise ReadError("PATH_OPERATION_MISMATCH")
         try:
             status, body = self.transport("GET", ROOTS[self.profile] + endpoint, query)
+        except ReadError:
+            raise
         except (OSError, ValueError, TypeError):
             raise ReadError("TRANSPORT_FAILED") from None
         if type(status) is not int:
