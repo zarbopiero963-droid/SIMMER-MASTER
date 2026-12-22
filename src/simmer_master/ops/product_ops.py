@@ -11,6 +11,7 @@ from pathlib import Path
 import secrets
 import stat
 import sys
+import time
 
 from . import product_setup as setup
 
@@ -32,7 +33,8 @@ def _guard():
 
 def plan():
     return _status(mode="PLAN_ONLY", capabilities=["PRIVATE_STATIC_DIAGNOSTICS",
-                   "NON_SECRET_SETUP_BACKUP", "INERT_SETUP_DRAFT_RESTORE"],
+                   "NON_SECRET_SETUP_BACKUP", "INERT_SETUP_DRAFT_RESTORE",
+                   "PRIVATE_RESOURCE_OBSERVATION"],
                    excluded=["SECRETS", "DATABASES", "TOKEN_OR_GRANT_TRANSFER", "SERVICE_CONTROL",
                              "H24", "REMOTE_INGRESS", "PROVIDER_QUALIFICATION"])
 
@@ -74,6 +76,131 @@ def diagnose(directory, release_dir=None, *, min_ram_mib=None, min_disk_mib=None
                    "disk_free": _assessment(resources["disk_free_bytes"], disk)},
                    thresholds_mib={"ram": min_ram_mib, "disk": min_disk_mib},
                    readiness="NOT_VERIFIED", port_check="NOT_RUN", h24="NOT_RUN")
+
+
+
+def _observation_bounds(duration_seconds, interval_seconds, max_gap_seconds):
+    if any(type(x) is not int or x <= 0 for x in
+           (duration_seconds, interval_seconds, max_gap_seconds)):
+        raise setup.SetupError("OBSERVATION_TIMING_INVALID")
+    if interval_seconds >= max_gap_seconds:
+        raise setup.SetupError("OBSERVATION_INTERVAL_NOT_BELOW_GAP")
+    return tuple(x * 1_000_000_000 for x in
+                 (duration_seconds, interval_seconds, max_gap_seconds))
+
+
+def _boottime_ns():
+    # Unlike CLOCK_MONOTONIC, CLOCK_BOOTTIME includes Linux suspend time.
+    # No wall-clock fallback: a gap cannot be hidden by NTP or clock changes.
+    return time.clock_gettime_ns(time.CLOCK_BOOTTIME)
+
+
+def _host_available_ram():
+    try:
+        with open("/proc/meminfo", "rb") as stream:
+            raw = stream.read(65537)
+        if not raw or len(raw) > 65536:
+            return None
+        values = [line.split() for line in raw.splitlines()
+                  if line.startswith(b"MemAvailable:")]
+        if len(values) != 1 or len(values[0]) != 3 or values[0][2] != b"kB":
+            return None
+        number = values[0][1]
+        if not number.isdigit():
+            return None
+        return int(number) * 1024
+    except (OSError, ValueError):
+        return None
+
+
+def _sample_resources(fd):
+    # Disk availability is tied to the opened directory's filesystem, not CWD.
+    # Only metadata is read; the contents of the private directory are unused.
+    try:
+        usage = os.fstatvfs(fd)
+        disk = usage.f_bavail * usage.f_frsize if usage.f_frsize > 0 else None
+    except OSError:
+        disk = None
+    return _host_available_ram(), disk
+
+
+def observe_resources(directory, *, duration_seconds, interval_seconds,
+                      max_gap_seconds, min_ram_mib, min_disk_mib, emit):
+    """Foreground, read-only host observation, not a workload/health certificate.
+
+    Each actual sample is emitted immediately; no file writes, child processes,
+    signals, network or service actions are performed by this observer. STOP_REQUIRED is an
+    instruction to the owner or their separately supervised test, not a kill.
+    """
+    _guard()
+    if not hasattr(time, "CLOCK_BOOTTIME"):
+        raise setup.SetupError("BOOTTIME_NOT_AVAILABLE")
+    duration, interval, gap = _observation_bounds(
+        duration_seconds, interval_seconds, max_gap_seconds)
+    ram, disk = _threshold(min_ram_mib), _threshold(min_disk_mib)
+    if ram is None or disk is None:
+        raise setup.SetupError("OBSERVATION_THRESHOLDS_REQUIRED")
+    fd = setup._directory(directory)
+    count = 0
+    minima = [None, None]
+    largest_gap = 0
+    try:
+        previous = _boottime_ns()
+        start = None
+        while True:
+            sample_start = _boottime_ns()
+            values = _sample_resources(fd)
+            now = _boottime_ns()
+            actual_gap = now - previous
+            clock_ok = previous <= sample_start <= now and (start is None or start <= previous)
+            if start is None:
+                start = now
+            elapsed = now - start
+            largest_gap = max(largest_gap, actual_gap)
+            checks = [_assessment(value, threshold)
+                      for value, threshold in zip(values, (ram, disk))]
+            if not clock_ok:
+                reason = "CLOCK_INVALID"
+            elif actual_gap > gap:
+                reason = "OBSERVATION_GAP"
+            elif "NOT_VERIFIABLE" in checks:
+                reason = "COUNTER_UNAVAILABLE"
+            elif "BELOW_THRESHOLD" in checks:
+                reason = "RESOURCE_BELOW_THRESHOLD"
+            else:
+                reason = None
+            count += 1
+            for index, value in enumerate(values):
+                if value is not None and value >= 0:
+                    minima[index] = value if minima[index] is None else min(minima[index], value)
+            emit(_status(mode="PRIVATE_RESOURCE_OBSERVATION_SAMPLE",
+                         sample_index=count, elapsed_ns=elapsed,
+                         unix_time_ns=time.time_ns(), gap_ns=actual_gap,
+                         ram_available_bytes=values[0], disk_free_bytes=values[1],
+                         thresholds={"ram_available": checks[0], "disk_free": checks[1]},
+                         reason=reason))
+            if reason or elapsed >= duration:
+                return _status(mode="PRIVATE_RESOURCE_OBSERVATION_SUMMARY",
+                               observation="STOP_REQUIRED" if reason else "OBSERVATION_COMPLETE",
+                               reason=reason, samples=count, elapsed_ns=elapsed,
+                               max_gap_ns=largest_gap, minimum_ram_bytes=minima[0],
+                               minimum_disk_bytes=minima[1],
+                               thresholds_mib={"ram": min_ram_mib, "disk": min_disk_mib},
+                               policy={"duration_seconds": duration_seconds,
+                                       "interval_seconds": interval_seconds,
+                                       "max_gap_seconds": max_gap_seconds},
+                               counters_scope="LINUX_VISIBLE_MEMAVAILABLE_PINNED_FILESYSTEM",
+                               workload="NOT_ATTESTED", h24="NOT_RUN",
+                               automatic_workload_stop=False)
+            previous = now
+            # Include report/output delays and suspend in the next gap check.
+            # Sleep cannot cause a missed deadline to be silently accepted.
+            remaining = start + duration - _boottime_ns()
+            wait = min(interval, max(0, remaining))
+            if wait:
+                time.sleep(wait / 1_000_000_000)
+    finally:
+        os.close(fd)
 
 
 def _json_bytes(obj):
@@ -270,6 +397,11 @@ def main(argv=None):
     diag.add_argument("--release-dir")
     diag.add_argument("--min-ram-mib", type=int)
     diag.add_argument("--min-disk-mib", type=int)
+    observe = subs.add_parser("observe-resources")
+    observe.add_argument("--filesystem-dir", required=True)
+    for name in ("duration-seconds", "interval-seconds", "max-gap-seconds",
+                 "min-ram-mib", "min-disk-mib"):
+        observe.add_argument("--" + name, type=int, required=True)
     b = subs.add_parser("backup")
     b.add_argument("--config-dir", required=True)
     b.add_argument("--destination", required=True)
@@ -284,17 +416,25 @@ def main(argv=None):
         elif args.action == "diagnose":
             report = diagnose(args.config_dir, args.release_dir, min_ram_mib=args.min_ram_mib,
                               min_disk_mib=args.min_disk_mib)
+        elif args.action == "observe-resources":
+            report = observe_resources(
+                args.filesystem_dir, duration_seconds=args.duration_seconds,
+                interval_seconds=args.interval_seconds, max_gap_seconds=args.max_gap_seconds,
+                min_ram_mib=args.min_ram_mib, min_disk_mib=args.min_disk_mib,
+                emit=lambda sample: print(json.dumps(sample, sort_keys=True), flush=True))
         elif args.action == "backup":
             report = backup(args.config_dir, args.destination)
         else:
             report = restore(args.backup_dir, args.expected_sha256, args.destination)
         print(json.dumps(report, sort_keys=True))
+        if report.get("observation") == "STOP_REQUIRED":
+            return 2
         return 2 if report.get("thresholds") and any(v in ("BELOW_THRESHOLD", "NOT_VERIFIABLE")
                         for v in report["thresholds"].values()) else 0
     except setup.SetupError as exc:
         print(json.dumps(_status(mode="BLOCKED", code=str(exc)), sort_keys=True), file=sys.stderr)
         return 2
-    except (OSError, ValueError, TypeError, RecursionError):
+    except (OSError, ValueError, TypeError, RecursionError, OverflowError):
         print(json.dumps(_status(mode="BLOCKED", code="PRIVATE_OPERATION_FAILED"), sort_keys=True), file=sys.stderr)
         return 2
 

@@ -263,6 +263,139 @@ class PrivateOpsTests(unittest.TestCase):
             self.assertIn("ARGUMENTS_INVALID", error.getvalue())
             self.assertNotIn("unknown-private-value", error.getvalue())
 
+
+    def observe_fixture(self, *, values=None, advance_on_emit=0, **changes):
+        now = [0]
+        samples = []
+        def emit(item):
+            samples.append(item)
+            now[0] += advance_on_emit
+        def sleep(seconds):
+            now[0] += int(seconds * 1_000_000_000)
+        kwargs = dict(duration_seconds=120, interval_seconds=60, max_gap_seconds=90,
+                      min_ram_mib=1536, min_disk_mib=1024, emit=emit)
+        kwargs.update(changes)
+        with patch.object(ops, "_boottime_ns", side_effect=lambda: now[0]), \
+                patch.object(ops.time, "sleep", side_effect=sleep), \
+                patch.object(ops, "_sample_resources", side_effect=values,
+                             return_value=(2 * 1024**3, 3 * 1024**3)) as reader:
+            summary = ops.observe_resources(self.config, **kwargs)
+        self.redact(summary)
+        for sample in samples:
+            self.redact(sample)
+        return summary, samples, reader.call_count
+
+    def test_resource_observation_completes_only_after_continuous_span(self):
+        report, samples, calls = self.observe_fixture()
+        self.assertEqual(calls, 3)
+        self.assertEqual(report["observation"], "OBSERVATION_COMPLETE")
+        self.assertEqual(report["elapsed_ns"], 120 * 10**9)
+        self.assertEqual(report["max_gap_ns"], 60 * 10**9)
+        self.assertEqual([x["elapsed_ns"] for x in samples], [0, 60 * 10**9, 120 * 10**9])
+        self.assertEqual(report["workload"], "NOT_ATTESTED")
+        self.assertEqual(report["h24"], "NOT_RUN")
+        self.assertFalse(report["automatic_workload_stop"])
+
+    def test_resource_observation_stops_on_counter_loss_or_low_threshold(self):
+        good = (2 * 1024**3, 3 * 1024**3)
+        for bad, reason in (((None, good[1]), "COUNTER_UNAVAILABLE"),
+                            ((good[0], None), "COUNTER_UNAVAILABLE"),
+                            ((1536*1024**2-1, good[1]), "RESOURCE_BELOW_THRESHOLD"),
+                            ((good[0], 1024**3-1), "RESOURCE_BELOW_THRESHOLD")):
+            with self.subTest(bad=bad):
+                report, samples, calls = self.observe_fixture(values=[good, bad])
+                self.assertEqual((report["observation"], report["reason"], calls),
+                                 ("STOP_REQUIRED", reason, 2))
+                self.assertEqual(samples[-1]["reason"], reason)
+                self.assertEqual(report["h24"], "NOT_RUN")
+
+    def test_resource_observation_does_not_turn_delayed_output_into_pass(self):
+        report, samples, calls = self.observe_fixture(advance_on_emit=31 * 10**9)
+        self.assertEqual((report["observation"], report["reason"], calls),
+                         ("STOP_REQUIRED", "OBSERVATION_GAP", 2))
+        self.assertEqual(report["max_gap_ns"], 91 * 10**9)
+
+    def test_resource_observation_threshold_equality_and_short_final_interval(self):
+        report, samples, calls = self.observe_fixture(
+            duration_seconds=61, values=[(1536*1024**2, 1024**3)] * 3)
+        self.assertEqual(calls, 3)
+        self.assertEqual(report["observation"], "OBSERVATION_COMPLETE")
+        self.assertEqual(samples[-1]["elapsed_ns"], 61 * 10**9)
+        self.assertEqual(report["minimum_ram_bytes"], 1536*1024**2)
+
+    def test_resource_observation_invalid_inputs_and_unsafe_dir(self):
+        for changes in ({"duration_seconds": 0}, {"interval_seconds": 90},
+                        {"max_gap_seconds": True}, {"min_ram_mib": None},
+                        {"min_disk_mib": 0}):
+            with self.subTest(changes=changes):
+                with self.assertRaises(setup.SetupError):
+                    self.observe_fixture(**changes)
+        public = self.root / "public"
+        public.mkdir(mode=0o755)
+        with self.assertRaises(setup.SetupError):
+            ops.observe_resources(public, duration_seconds=1, interval_seconds=1,
+                                  max_gap_seconds=2, min_ram_mib=1, min_disk_mib=1,
+                                  emit=lambda _: self.fail("sample emitted"))
+
+    def test_resource_observation_initial_read_latency_is_not_duration(self):
+        now = [0]
+        def sample(fd):
+            now[0] += 5 * 10**9
+            return 2 * 1024**3, 3 * 1024**3
+        def sleep(seconds):
+            now[0] += int(seconds * 10**9)
+        events = []
+        with patch.object(ops, "_boottime_ns", side_effect=lambda: now[0]), \
+                patch.object(ops, "_sample_resources", side_effect=sample), \
+                patch.object(ops.time, "sleep", side_effect=sleep):
+            report = ops.observe_resources(self.config, duration_seconds=1,
+                interval_seconds=1, max_gap_seconds=10, min_ram_mib=1, min_disk_mib=1,
+                emit=events.append)
+        self.assertEqual(len(events), 2)
+        self.assertEqual(events[0]["elapsed_ns"], 0)
+        self.assertEqual(report["elapsed_ns"], 6 * 10**9)
+
+    def test_resource_observation_clock_regression(self):
+        with patch.object(ops, "_boottime_ns", side_effect=[10, 11, 9]), \
+                patch.object(ops, "_sample_resources", return_value=(2*1024**3, 2*1024**3)):
+            report = ops.observe_resources(self.config, duration_seconds=1,
+                interval_seconds=1, max_gap_seconds=2, min_ram_mib=1, min_disk_mib=1,
+                emit=lambda _: None)
+        self.assertEqual(report["reason"], "CLOCK_INVALID")
+        self.assertEqual(report["observation"], "STOP_REQUIRED")
+
+    def test_host_available_ram_strict_parse_and_disk_fd_scope(self):
+        for raw, expected in ((b"MemAvailable: 100 kB\n", 102400),
+                              (b"MemAvailable: 100 MB\n", None),
+                              (b"MemAvailable: -1 kB\n", None),
+                              (b"MemAvailable: 1 kB\nMemAvailable: 2 kB\n", None)):
+            with self.subTest(raw=raw):
+                with patch("builtins.open", return_value=io.BytesIO(raw)):
+                    self.assertEqual(ops._host_available_ram(), expected)
+        fd = os.open(self.config, os.O_DIRECTORY)
+        try:
+            with patch.object(ops, "_host_available_ram", return_value=123):
+                self.assertEqual(ops._sample_resources(fd),
+                                 (123, os.fstatvfs(fd).f_bavail * os.fstatvfs(fd).f_frsize))
+        finally:
+            os.close(fd)
+
+    def test_resource_cli_exit_only_when_observation_complete(self):
+        stdout = io.StringIO()
+        with contextlib.redirect_stdout(stdout), \
+                patch.object(ops, "_sample_resources", return_value=(0, 0)):
+            code = ops.main(["observe-resources", "--filesystem-dir", str(self.config),
+                             "--duration-seconds", "1", "--interval-seconds", "1",
+                             "--max-gap-seconds", "2", "--min-ram-mib", "1",
+                             "--min-disk-mib", "1"])
+        self.assertEqual(code, 2)
+        sample, summary = [json.loads(line) for line in stdout.getvalue().splitlines()]
+        self.assertEqual(sample["reason"], "RESOURCE_BELOW_THRESHOLD")
+        self.assertEqual(summary["observation"], "STOP_REQUIRED")
+        self.redact(sample)
+        self.redact(summary)
+
+
     def test_backup_symlink_and_hardlink_rejected_by_restore(self):
         receipt = ops.backup(self.config, self.backup)
         src = self.backup / ops.BACKUP

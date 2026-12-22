@@ -101,7 +101,7 @@ identità isolate e `--check-pair` di #163 verifica la coppia dopo il rebind.
 
 ## Residui PRODUCT-OPS
 
-Questa tranche non qualifica i database, il ripristino PostgreSQL/issuer,
+La prima tranche non qualifica i database, il ripristino PostgreSQL/issuer,
 la migrazione dei dati operativi o il carico congiunto
 Keycloak/PostgreSQL/HTTPS/MCP/collector/motore. Non implementa aggiornamenti
 automatici, rotazione dei log, notifiche, arresto sicuro di workload o
@@ -109,3 +109,47 @@ monitoraggio continuativo. Gli altri ambienti e il collaudo H24 richiedono
 ancora i moduli e i gate del DAG; non si deducono dai fixture locali o
 dalla fotografia risorse. PRODUCT-OPS rimane residua. Il supporto Windows
 per questo helper specifico non è verificato; U98 rimane distinto.
+
+## Tranche successiva: osservazione locale delle risorse
+
+Il comando in foreground `observe-resources` osserva i contatori Linux
+visibili al processo e lo spazio disponibile del filesystem della directory
+privata selezionata (0700, directory FD aperto senza symlink). Non legge
+il contenuto della directory o credenziali, non avvia né arresta servizi,
+non controlla o modifica altri progetti, non usa rete o provider.
+
+Esempio per una **futura** prova esplicitamente autorizzata, con le soglie
+del titolare (1,5 GiB RAM disponibile, 1 GiB disco; intervallo 60 s,
+gap massimo 90 s):
+
+```text
+simmer-master-product-ops observe-resources --filesystem-dir PRIVATE_DIR --duration-seconds 86400 --interval-seconds 60 --max-gap-seconds 90 --min-ram-mib 1536 --min-disk-mib 1024
+```
+
+Le soglie, la durata e la cadenza sono parametri obbligatori; non sono
+ricavate dalle credenziali né imposte al motore. L'output è JSON Lines
+(singoli campioni, poi riepilogo). Si può redirigerlo in un file privato su
+un filesystem monitorato adeguatamente; il comando non gestisce i file dei
+log. Nessun percorso, hostname, subject, token o dato finanziario compare
+nei campioni. Controllo dell'intervallo in nanosecondi con Linux
+`CLOCK_BOOTTIME`, che include una sospensione; il timestamp UNIX è
+informativo, non decide la durata. Il primo campione non conta come
+tempo trascorso: tutta la durata è misurata dalla prima lettura completa.
+Campioni mancanti/contatori non verificabili, gap sopra soglia, clock
+incoerente o risorse sotto soglia restituiscono `STOP_REQUIRED` (exit 2).
+Il titolare o un supervisore separatamente autorizzato deve arrestare
+soltanto il proprio carico di prova. Il comando non invia segnali e non
+ha capacità di arresto; senza il riepilogo finale non c'è successo.
+`OBSERVATION_COMPLETE` (exit 0) significa soltanto durata e campioni
+osservati entro i limiti impostati. Non certifica che un singolo servizio
+sia attivo o che il carico richiesto sia stato effettivamente esercitato.
+
+`MemAvailable` è ciò che il kernel Linux visibile espone, non una misura
+di RSS/PSS dell'autenticazione, un limite cgroup o una garanzia di
+memoria fisica riservata. Lo spazio è quello del filesystem del FD aperto,
+non di tutti i mount o dell'eventuale database. CPU, cgroup, crescita
+dei database/log, carico congiunto, continuità dei servizi e latenza
+dovranno essere verificati separatamente. Una sessione completata non
+equivale a H24 certificato; nessun PASS H24 è emesso. Questa tranche è
+autonoma, non sostituisce le prove congiunte su Agent37 Basic e non
+autorizza alcuna pubblicazione.
