@@ -3,6 +3,7 @@ import asyncio
 import json
 import threading
 import unittest
+from unittest.mock import patch
 
 import httpx
 from mcp import ClientSession
@@ -99,6 +100,15 @@ class RemoteDiscoveryTest(unittest.TestCase):
                         self.assertTrue((await c.call_tool('sm_sx_toronto_owner_get_user_balance_v3',{'filters':{}})).isError)
                         self.assertEqual([x[0] for x in f.requests[n:]],['public'])
         asyncio.run(verify())
+
+    def test_discovery_assembly_fails_closed_on_contract_drift(self):
+        f=Fixture()
+        base=remote.ROUTES['getSports']
+        for mutated in [(base[0],'ACCOUNT_READ',base[2],base[3],base[4]),
+                        (base[0],base[1],{'userAddress':('string',True,{})},base[3],base[4])]:
+            with patch.dict(remote.ROUTES,{'getSports':mutated}):
+                with self.assertRaises(ValueError): f.app(18443)
+        self.assertFalse(f.requests)
 
     def test_bearer_echo_and_queued_revocation_catalog(self):
         async def verify():

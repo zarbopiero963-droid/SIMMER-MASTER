@@ -167,6 +167,10 @@ def _server(public, market, *, source):
 def _discovery_server(public, market, *, source):
     """Opt-in reuse of reviewed D1 GET helpers on exactly the #144 surface."""
     ops=frozenset((*CATALOG_OPS, *(MARKET_OPS if market is not None else ())))
+    for operation in ops:
+        entry=ROUTES[operation]
+        if entry[1] != ("MARKET_DATA_READ" if operation in MARKET_OPS else "PUBLIC") or "userAddress" in entry[2]:
+            raise ValueError("Unexpected Toronto remote read contract")
     # This slot is not a real account identifier. No ACCOUNT_READ or wallet
     # binding, user-address query, simulated execution, or order tool is present.
     account=None if market is None else Account(TORONTO,ACCOUNT_SLOT,ACCOUNT_SLOT,"USDC")

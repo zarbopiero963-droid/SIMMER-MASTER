@@ -19,8 +19,10 @@ dell'unità HRM-05. Non è la certificazione di ChatGPT, Claude o Toronto.
   scoperta paginata di sport, competizioni, eventi e mercati. Il cursor
   opaco è confinato a processo, variante e scope del resource server.
   La perdita di scope non consente di riprendere il cursor dell'altro
-  manager. Non marcare completa una scansione parziale o uno snapshot
-  scaduto; i limiti e il drift rimangono espliciti.
+  manager. Non marcare completa una scansione parziale; complete sul
+  contesto indica solo tutte le righe catturate, anche con freshness
+  HISTORICAL_SNAPSHOT (20–120s), non attualità. Cursor scaduto a 120s
+  è negato. I limiti e il drift rimangono espliciti.
 - Estensione delle correzioni A1 B1/B2 al confine protetto catalogo:
   bearer presente nel body, anche escape JSON, viene negato;
   richieste in coda serializzate prima della verifica OAuth per non
@@ -91,8 +93,9 @@ non autorizzata alla pubblicazione)
    Q1/Q5 rimangono separate; nessuna automazione di ordini o
    scommesse. Le prove degli altri connettori non valgono per noi.
 
-Test mirati 48/48: HRM-05 2 test nativi (catalogo completo in fixture, scope,
-continuazione, bearer echo e revoca in coda) + 46 regressioni D1/#144/A1/L1/TOR-READ;
+Test mirati 49/49: HRM-05 2 test nativi (catalogo completo in fixture, scope,
+continuazione, bearer echo e revoca in coda), 1 test di startup contract-drift
+(rifiuto scope inatteso o parametro userAddress) + 46 regressioni D1/#144/A1/L1/TOR-READ;
 censimento cmp e diff-check PASS.
 
 Stato: software preparatorio da revisionare; HTTPS/OAuth esterno
