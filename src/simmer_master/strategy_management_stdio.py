@@ -48,7 +48,7 @@ def _shape(verb, **fields):
 def _report_schema(scheduler, accounting):
     alternatives=[]
     if scheduler:
-        alternatives += [_shape('scheduler_report',strategy=_ID,revision=_REV,after_ms=_NULLABLE_TIME,
+        alternatives += [_shape('scheduler_status',strategy=_ID,revision=_REV),_shape('scheduler_report',strategy=_ID,revision=_REV,after_ms=_NULLABLE_TIME,
                                 through_ms=_NULLABLE_TIME,limit=_LIMIT),
                          _shape('scheduler_allocations',strategy=_ID,revision=_REV,slot_ms=_REV)]
     if accounting:
@@ -68,7 +68,7 @@ _COMPARE_SCHEMA=_shape('compare',left_id=_ID,left_revision=_POS_REV,right_id=_ID
 _SCHEMAS={BACKTEST:{'type':'object','oneOf':[_BACKTEST_SCHEMA,_COMPARE_SCHEMA]},CATALOG:{'type':'object','properties':{},'additionalProperties':False},
     READ:{'type':'object','oneOf':[_shape('list',id_contains={'anyOf':[_ID,{'const':''}]},after=_NULLABLE_ID,limit=_LIMIT),
                    _shape('get',id=_ID,revision=_NULLABLE_REV),_shape('status',id=_ID),_shape('guide',id=_ID),_shape('notices',id=_ID),
-                   _shape('audit',id=_ID,after=_REV,limit=_LIMIT),
+                   _shape('audit',id=_ID,after=_REV,limit=_LIMIT),_shape('events',after=_REV,limit=_LIMIT),
                    _shape('history',id=_ID,after=_REV,limit=_LIMIT),
                    _shape('compare',id=_ID,left_revision=_POS_REV,right_revision=_POS_REV)]},
     EDIT:{'type':'object','oneOf':[_shape('save',id=_ID,request=_ID,expected_revision=_REV,payload={'type':'object'}),
@@ -142,7 +142,7 @@ def _qualified(snapshot):
         return False
 
 
-def _guide(store,draft,tools):
+def _guide(store,draft,tools,synthetic_tape=None):
     status,=store.review_snapshots((draft,))
     payload=status['payload']
     _deny_credentials(payload)
@@ -166,12 +166,21 @@ def _guide(store,draft,tools):
         if CONFIRM in tools: allowed+=['prepare_logical_removal']
     if CONFIRM in tools and status['configuration_state']=='VALIDATED' and qualification=='QUALIFIED_LOCAL':
         allowed+=['confirm_exact_configuration']
+    replay_ready='REPLAY_NOT_CONFIGURED'
+    if synthetic_tape is not None:
+        if status['configuration_state']!='SAVED' or qualification!='QUALIFIED_LOCAL':
+            replay_ready='REPLAY_REQUIRES_QUALIFIED_SAVED_REVISION'
+        elif status['review']['summary']['configuration']['market'] not in {q.market for q in _check_tape(synthetic_tape).quote_rows}:
+            replay_ready='MARKET_NOT_IN_SYNTHETIC_TAPE'
+        else:
+            replay_ready='READY_FOR_HISTORICAL_SYNTHETIC_REPLAY'
+            if BACKTEST in tools: allowed+=['historical_synthetic_replay','historical_synthetic_comparison']
     return {'id':draft,'revision':status['revision'],'configuration_state':status['configuration_state'],
             'missing_top_level_fields':missing,'missing_wizard_fields':missing_wizard,
             'pending_count':len(pending) if type(pending) is list else None,'validation':validation,
             'review_qualification':qualification,
             'available_local_steps':allowed,'rule_catalog_tool':CATALOG,'provider_discovery':'SEPARATE_D1_REQUIRED','synthetic_reference_discovery_tool':DISCOVERY if DISCOVERY in tools else None,
-            'readiness':'NOT_OPERATIONALLY_QUALIFIED','activation_allowed':False,'executable':False,
+            'readiness':'NOT_OPERATIONALLY_QUALIFIED','local_replay_readiness':replay_ready,'activation_allowed':False,'executable':False,
             'blockers':['NO_PROVIDER_VALIDATION','NO_EXECUTION_AUTHORIZATION','NO_RUNTIME_CONNECTION']}
 
 
@@ -249,13 +258,14 @@ def _compare_backtests(store,raw,args):
             'limitations':['INDEPENDENT_COUNTERFACTUALS_NOT_ADDITIVE','NO_SHARED_EXECUTION_LIQUIDITY_CLAIM','NO_FUTURE_PERFORMANCE_CLAIM']}
 
 
-def _notices(store,draft,tools):
-    guidance=_guide(store,draft,tools)
+def _notices(store,draft,tools,synthetic_tape=None):
+    guidance=_guide(store,draft,tools,synthetic_tape)
     codes=['NO_OPERATIONAL_READINESS']
     if guidance['validation']!='VALID_LOCAL_REPLAY_RECIPE': codes.append('INCOMPLETE_OR_UNSUPPORTED_DRAFT')
     if guidance['review_qualification']=='REVIEW_MISMATCH': codes.append('NEW_REVISION_REQUIRED')
     elif guidance['configuration_state']=='VALIDATED': codes.append('CONFIGURATION_CONFIRMATION_PENDING')
     elif guidance['configuration_state']=='SAVED': codes.append('SAVED_CONFIGURATION_NOT_ACTIVE')
+    if guidance['local_replay_readiness']=='READY_FOR_HISTORICAL_SYNTHETIC_REPLAY': codes.append('HISTORICAL_REPLAY_AVAILABLE')
     return {'id':draft,'revision':guidance['revision'],'delivery':'LOCAL_POLL_ONLY','codes':codes,
             'activation_allowed':False,'executable':False}
 
@@ -359,8 +369,9 @@ def management_server(store, *, allow_edits=False, allow_confirmations=False, ed
                 if verb=='list': out=store.list_drafts(**a)
                 elif verb=='get': out=store.get(a.pop('id'),**a)
                 elif verb=='status': out=store.review_status(a['id'])
-                elif verb=='guide': out=_guide(store,a['id'],visible_names())
-                elif verb=='notices': out=_notices(store,a['id'],visible_names())
+                elif verb=='guide': out=_guide(store,a['id'],visible_names(),synthetic_tape)
+                elif verb=='notices': out=_notices(store,a['id'],visible_names(),synthetic_tape)
+                elif verb=='events': out=store.events_page(**a)
                 elif verb=='audit': out=store.audit_history(a.pop('id'),**a)
                 elif verb=='history': out=store.history(a.pop('id'),**a)
                 elif verb=='compare': out=store.compare(a.pop('id'),**a)
@@ -398,7 +409,10 @@ def management_server(store, *, allow_edits=False, allow_confirmations=False, ed
                     return envelope(name,'HISTORICAL_SYNTHETIC_REPLAY',out)
             elif name==REPORT:
                 with store.read_authority():
-                    if scheduler is not None and verb=='scheduler_report':
+                    if scheduler is not None and verb=='scheduler_status':
+                        out=scheduler.fixture_status(**a)
+                        source='T1_HISTORICAL_SYNTHETIC'
+                    elif scheduler is not None and verb=='scheduler_report':
                         out=scheduler.report_page(**a)
                         source='T1_HISTORICAL_SYNTHETIC'
                     elif scheduler is not None and verb=='scheduler_allocations':

@@ -274,7 +274,35 @@ class DraftStore:
             db.execute("""INSERT INTO b1_draft_requests
                 (scope,request,draft,revision,operation) VALUES(?,?,?,?,?)""",
                 (self._scope, request, draft, revision, operation))
+            kind={"ARCHIVED":"ARCHIVED","REMOVED":"LOGICALLY_REMOVED"}.get(state)
+            if kind is None:
+                kind="RESTORED" if operation.startswith("RESTORE:") else "DUPLICATED" if source_id is not None else "DRAFT_CREATED" if current==0 else "DRAFT_UPDATED"
+            self._record_local_event(db,draft,revision,kind)
             return self._result(draft, revision, encoded, state)
+
+    def _record_local_event(self,db,draft,revision,kind):
+        # Only M1 guarded mutations contribute to this local journal. Do not
+        # infer notifications from old unguarded B1 revisions.
+        if self._access_guard is None:
+            return
+        seq=db.execute('SELECT COALESCE(MAX(seq),0)+1 FROM m1_draft_event_v1 WHERE scope=?',(self._scope,)).fetchone()[0]
+        _revision(seq)
+        db.execute("""INSERT INTO m1_draft_event_v1 VALUES(?,?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))""",
+                   (self._scope,seq,draft,revision,kind))
+
+    def events_page(self,*,after=0,limit=25):
+        """Append-only local configuration events, not delivered notifications."""
+        after=_revision(after);limit=self._limit(limit)
+        with self._tx() as db:
+            present=db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='m1_draft_event_v1'").fetchone()
+            if not present:
+                return {"items":[],"next_after":None,"next_poll_after":after,"coverage":"M1_GUARDED_EVENTS_NOT_INITIALIZED","delivery":"LOCAL_POLL_ONLY","executable":False}
+            rows=db.execute("""SELECT seq,draft,revision,kind,recorded_at FROM m1_draft_event_v1
+                WHERE scope=? AND seq>? ORDER BY seq LIMIT ?""",(self._scope,after,limit+1)).fetchall()
+        return {"items":[{"seq":seq,"id":d,"revision":r,"kind":k,"recorded_at":t,"executable":False} for seq,d,r,k,t in rows[:limit]],
+                "next_after":rows[limit-1][0] if len(rows)>limit else None,
+                "next_poll_after":rows[min(len(rows),limit)-1][0] if rows else after,
+                "coverage":"M1_GUARDED_EVENTS_ONLY","delivery":"LOCAL_POLL_ONLY","executable":False}
 
     def metadata(self, draft):
         """Current revision time (None for historical rows predating timestamps)."""
@@ -436,6 +464,7 @@ class DraftStore:
                 review = secrets.token_hex(24)
                 db.execute("INSERT INTO b1_draft_reviews VALUES(?,?,?,?,?)",
                            (self._scope, draft, expected, review, summary))
+                self._record_local_event(db,draft,expected,"REVIEW_VALIDATED")
             else:
                 review, frozen = existing
                 if summary != frozen:
@@ -474,6 +503,7 @@ class DraftStore:
                 if self._current_revision(db, draft) != revision:
                     raise DraftError("Draft revision conflict")
                 db.execute("INSERT INTO b1_draft_confirmations VALUES(?,?)", (self._scope, review))
+                self._record_local_event(db,draft,revision,"CONFIGURATION_SAVED")
             return self._review_result(draft, revision, review, summary, "SAVED")
 
     def get(self, draft, *, revision=None):

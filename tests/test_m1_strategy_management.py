@@ -96,9 +96,11 @@ class M1DraftTest(unittest.TestCase):
                         await call(client,EDIT,{'verb':'save','id':'d','request':'rev3','expected_revision':2,'payload':PAYLOAD|{'name':'changed'}})
                         self.assertTrue((await client.call_tool(CONFIRM,{'verb':'confirm_review','id':'d','revision':2,'review_id':review['review_id']})).isError)
                         review3=await call(client,EDIT,{'verb':'prepare_review','id':'d','expected_revision':3})
+                        event_before=await call(client,READ,{'verb':'events','after':0,'limit':100}); last=event_before['items'][-1]; self.assertEqual(last['kind'],'REVIEW_VALIDATED'); self.assertEqual(last['revision'],3)
                         confirm={'verb':'confirm_review','id':'d','revision':3,'review_id':review3['review_id']}
                         saved=await call(client,CONFIRM,confirm)
                         self.assertEqual(saved,await call(client,CONFIRM,confirm));self.assertEqual(saved['state'],'SAVED')
+                        event_after=await call(client,READ,{'verb':'events','after':last['seq'],'limit':100}); self.assertEqual([(x['kind'],x['revision']) for x in event_after['items']],[('CONFIGURATION_SAVED',3)]);self.assertEqual(event_after['delivery'],'LOCAL_POLL_ONLY');self.assertEqual(event_after['next_poll_after'],event_after['items'][0]['seq'])
                         repeated=await call(client,EDIT,{'verb':'prepare_review','id':'d','expected_revision':3});self.assertEqual(repeated['state'],'SAVED');self.assertEqual(repeated['review_id'],saved['review_id'])
                         status=await call(client,READ,{'verb':'status','id':'d'})
                         self.assertEqual(status['configuration_state'],'SAVED');self.assertEqual(status['execution_status'],'NOT_CONNECTED')
@@ -162,6 +164,7 @@ class M1DraftTest(unittest.TestCase):
                         a=await client.call_tool(REPORT,{'verb':'scheduler_report','strategy':'a','revision':1,'after_ms':None,'through_ms':None,'limit':1})
                         self.assertFalse(a.isError,a.content);self.assertEqual(a.structuredContent['data']['items'][0]['sample'],'sample')
                         self.assertFalse(a.structuredContent['executable']);self.assertNotIn('grant_id',a.structuredContent['data']['items'][0])
+                        state=await client.call_tool(REPORT,{'verb':'scheduler_status','strategy':'a','revision':1});self.assertFalse(state.isError);state=state.structuredContent['data'];self.assertTrue(state['fixture_lease_present']);self.assertEqual(state['runtime_liveness'],'NOT_VERIFIED');self.assertEqual(state['grant_current_validity'],'NOT_EVALUATED')
                         b=await client.call_tool(REPORT,{'verb':'accounting_strategy','strategy':'a'})
                         self.assertFalse(b.isError,b.content);self.assertEqual(b.structuredContent['data']['report']['cash'],57)
                         self.assertTrue((await client.call_tool(REPORT,{'verb':'accounting_aggregate','account':'other'})).isError)
@@ -360,6 +363,7 @@ class M1DraftTest(unittest.TestCase):
                         before=self.path.read_bytes()
                         res=await client.call_tool(BACKTEST,args);self.assertFalse(res.isError,res.content);r=res.structuredContent['data']
                         self.assertEqual(r['left']['gross_pnl_micros'],8);self.assertEqual(r['right']['gross_pnl_micros'],16)
+                        ready=await client.call_tool(READ,{'verb':'guide','id':'a'});self.assertEqual(ready.structuredContent['data']['local_replay_readiness'],'READY_FOR_HISTORICAL_SYNTHETIC_REPLAY');self.assertEqual(ready.structuredContent['data']['readiness'],'NOT_OPERATIONALLY_QUALIFIED')
                         self.assertEqual(r['right_minus_left']['gross_pnl_micros'],8);self.assertFalse(r['executable']);self.assertIn('INDEPENDENT_COUNTERFACTUALS_NOT_ADDITIVE',r['limitations'])
                         self.assertEqual(before,self.path.read_bytes())
                         notices=await client.call_tool(READ,{'verb':'notices','id':'a'});self.assertFalse(notices.isError);self.assertIn('SAVED_CONFIGURATION_NOT_ACTIVE',notices.structuredContent['data']['codes']);self.assertEqual(notices.structuredContent['data']['delivery'],'LOCAL_POLL_ONLY')
@@ -404,3 +408,17 @@ class M1DraftTest(unittest.TestCase):
                         unknown=await get('context',{'kind':'leagues','filters':{'sportId':99}});self.assertFalse(unknown['complete']);self.assertEqual(unknown['dataMode'],'NO_DATA')
                         denied=await client.call_tool(DISCOVERY,{'verb':'context','request':{'kind':'sports','filters':{'account':'other'}}});self.assertTrue(denied.isError)
         anyio.run(verify)
+
+    def test_event_atomicity_with_missing_event_table_and_legacy_no_inference(self):
+        import sqlite3
+        self.store.save('legacy',request='legacy',expected_revision=0,payload={})
+        self.assertEqual(self.store.events_page()['items'],[])
+        writer=DraftStore(self.path,**SCOPE,existing_only=True,access_guard=DraftAccessGuard('client','grant','edit'))
+        with sqlite3.connect(self.path) as db: db.execute('DROP TABLE m1_draft_event_v1')
+        before=self.path.read_bytes()
+        with self.assertRaises(DraftError): writer.save('legacy',request='no-event',expected_revision=1,payload={})
+        self.assertEqual(self.store.get('legacy')['revision'],1);self.assertEqual(before,self.path.read_bytes())
+        self.assertEqual(self.store.events_page()['coverage'],'M1_GUARDED_EVENTS_NOT_INITIALIZED')
+        DraftAccessAdmin(self.store)
+        writer.save('legacy',request='new-event',expected_revision=1,payload={})
+        page=self.store.events_page();self.assertEqual([(x['seq'],x['revision'],x['kind']) for x in page['items']],[(1,2,'DRAFT_UPDATED')])

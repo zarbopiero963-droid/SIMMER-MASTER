@@ -294,6 +294,21 @@ class OfflineScheduler:
         owner,account=self._scope.split(":",1)
         return {"owner":owner,"account":account}
 
+    def fixture_status(self, *, strategy, revision):
+        """Scoped local evaluation metadata; a lease is not proof of running H24."""
+        key=(self._scope,_identifier(strategy),_time(revision))
+        with self._tx(read=True) as db:
+            configured=db.execute("SELECT 1 FROM schedules WHERE (scope,strategy,revision)=(?,?,?)",key).fetchone() is not None
+            control=db.execute("SELECT active_instance,high_ms FROM control WHERE scope=?",(self._scope,)).fetchone()
+            selection=db.execute("SELECT revision FROM selection WHERE (scope,strategy)=(?,?)",key[:2]).fetchone()
+            count,revoked=db.execute("SELECT COUNT(*),COALESCE(SUM(revoked),0) FROM grants WHERE (scope,strategy,revision)=(?,?,?)",key).fetchone()
+            last=db.execute("SELECT MAX(slot_ms) FROM evidence WHERE (scope,strategy,revision)=(?,?,?)",key).fetchone()[0]
+        return {"strategy":strategy,"revision":revision,"configured":configured,
+                "selection_matches":selection==(revision,),"fixture_lease_present":bool(control and control[0] is not None),
+                "historical_high_ms":None if control is None or control[1]<0 else control[1],
+                "recorded_grants":count,"recorded_revoked_grants":revoked,"grant_current_validity":"NOT_EVALUATED",
+                "last_committed_fixture_slot_ms":last,"runtime_liveness":"NOT_VERIFIED","executable":False}
+
     def receipt(self, *, strategy, revision, slot_ms):
         """Read committed evidence in this scope without enabling the scheduler."""
         key = (self._scope, _identifier(strategy), _time(revision), _time(slot_ms))

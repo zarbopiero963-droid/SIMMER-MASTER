@@ -89,6 +89,7 @@ class DraftAccessAdmin:
             raise DraftError('Owner-local unguarded draft store required for access administration')
         self.store=store;self.clock=clock
         with store._tx(write=True) as db:
+            db.execute('CREATE TABLE IF NOT EXISTS m1_draft_event_v1 (scope TEXT NOT NULL, seq INTEGER NOT NULL, draft TEXT NOT NULL, revision INTEGER NOT NULL, kind TEXT NOT NULL, recorded_at TEXT NOT NULL, PRIMARY KEY(scope,seq), UNIQUE(scope,draft,revision,kind))')
             db.execute('CREATE TABLE IF NOT EXISTS m1_draft_access_v1 (scope TEXT NOT NULL, grant_id TEXT NOT NULL, client TEXT NOT NULL, permissions TEXT NOT NULL, issued INTEGER NOT NULL, expires INTEGER NOT NULL, revoked INTEGER NOT NULL DEFAULT 0 CHECK(revoked IN (0,1)), revoked_at INTEGER, PRIMARY KEY(scope,grant_id))')
 
     def issue(self,*,client,grant,permissions,expires):
