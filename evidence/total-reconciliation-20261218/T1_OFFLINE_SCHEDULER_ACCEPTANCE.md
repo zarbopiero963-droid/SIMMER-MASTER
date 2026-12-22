@@ -17,3 +17,9 @@ Stato: DELIMITATO, IMPLEMENTAZIONE NON AVVIATA IN QUESTO COMMIT. Nessun rilascio
 ## Prima tranche software
 
 SQLite privato con ammissione di soli campioni sintetici e ricevute terminali non eseguibili. Scope owner/account locale, grant per istanza/strategia/revisione, lease esplicito, revoca, cutoff e watermark; una scrittura per slot. **5/5 mirati**. Nessuna valutazione R1, scelta revisione attiva, crash subprocess, integrazione collector, outbox operativo, quote finanziarie o ledger, H24 o prova esterna ancora dimostrata.
+
+## Seconda tranche software
+
+Selezione esplicita di una sola revisione per strategia e lease. Configurare una revisione non la seleziona. Cambio di revisione o ritiro revocano i grant preesistenti; tornare alla revisione precedente non li riabilita. Il riavvio non eredita la selezione. Le ricevute storiche sono consultabili nello stesso scope anche a scheduler spento e non costituiscono nuove ammissioni. La migrazione da schema sperimentale v1 conserva le evidenze ma revoca i grant e lascia il lease spento.
+
+Prova subprocess: arresto immediatamente prima del commit, nessuna ricevuta; arresto dopo commit ma prima della risposta, una sola ricevuta recuperabile senza riattivare lo scheduler. Test concorrente: ammissione e revoca si serializzano, nessuna nuova ammissione dopo la revoca. **8/8 mirati**. Valutazione delle regole R1, ciclo scheduler, contabilità e H24 ancora non dimostrati.

@@ -86,12 +86,16 @@ class OfflineScheduler:
         with self._tx(initialize=True) as db:
             app_id = db.execute("PRAGMA application_id").fetchone()[0]
             version = db.execute("PRAGMA user_version").fetchone()[0]
+            if (app_id, version) == (_APPLICATION_ID, 2):
+                return
             if (app_id, version) == (_APPLICATION_ID, 1):
+                db.execute("UPDATE control SET active_instance=NULL")
+                db.execute("UPDATE grants SET revoked=1")
+                self._install_selection(db)
                 return
             if (app_id, version) != (0, 0) or db.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone():
                 raise ScheduleError("Not a scheduler database")
             db.execute(f"PRAGMA application_id={_APPLICATION_ID}")
-            db.execute("PRAGMA user_version=1")
             db.execute("""CREATE TABLE control (
                 scope TEXT PRIMARY KEY, active_instance TEXT, high_ms INTEGER NOT NULL)""")
             db.execute("""CREATE TABLE schedules (
@@ -110,6 +114,16 @@ class OfflineScheduler:
                 grant_id TEXT NOT NULL, PRIMARY KEY(scope,strategy,revision,slot_ms),
                 FOREIGN KEY(scope,strategy,revision) REFERENCES schedules(scope,strategy,revision))""")
 
+            self._install_selection(db)
+
+    @staticmethod
+    def _install_selection(db):
+        db.execute("""CREATE TABLE selection (
+            scope TEXT NOT NULL, strategy TEXT NOT NULL, revision INTEGER NOT NULL,
+            PRIMARY KEY(scope,strategy),
+            FOREIGN KEY(scope,strategy,revision) REFERENCES schedules(scope,strategy,revision))""")
+        db.execute("PRAGMA user_version=2")
+
     @contextmanager
     def _tx(self, *, initialize=False):
         if self._pid != os.getpid():
@@ -125,7 +139,7 @@ class OfflineScheduler:
                 db.execute("PRAGMA synchronous=FULL")
                 db.execute("BEGIN IMMEDIATE")
                 if not initialize and (db.execute("PRAGMA application_id").fetchone()[0],
-                                       db.execute("PRAGMA user_version").fetchone()[0]) != (_APPLICATION_ID, 1):
+                                       db.execute("PRAGMA user_version").fetchone()[0]) != (_APPLICATION_ID, 2):
                     raise ScheduleError("Not a scheduler database")
                 yield db
                 db.commit()
@@ -141,6 +155,7 @@ class OfflineScheduler:
                                (self._scope,)).fetchone()
             active = self._instance if enabled else None
             if prior != (active,):
+                db.execute("DELETE FROM selection WHERE scope=?", (self._scope,))
                 db.execute("UPDATE grants SET revoked=1 WHERE scope=?", (self._scope,))
             db.execute("""INSERT INTO control VALUES(?,?,-1)
                 ON CONFLICT(scope) DO UPDATE SET active_instance=excluded.active_instance""",
@@ -160,6 +175,38 @@ class OfflineScheduler:
             elif row != values:
                 raise ScheduleError("Schedule revision conflict")
 
+    def select(self, strategy, revision):
+        """Select an immutable revision, or retire the selection with None."""
+        key = (self._scope, _identifier(strategy))
+        if revision is not None:
+            _time(revision)
+        with self._tx() as db:
+            if db.execute("SELECT active_instance FROM control WHERE scope=?",
+                          (self._scope,)).fetchone() != (self._instance,):
+                raise ScheduleError("Scheduler disabled")
+            prior = db.execute("SELECT revision FROM selection WHERE (scope,strategy)=(?,?)",
+                               key).fetchone()
+            if revision is None:
+                db.execute("DELETE FROM selection WHERE (scope,strategy)=(?,?)", key)
+            elif prior != (revision,):
+                db.execute("""INSERT INTO selection VALUES(?,?,?)
+                    ON CONFLICT(scope,strategy) DO UPDATE SET revision=excluded.revision""",
+                    (*key, revision))
+            if prior is not None and prior != (revision,):
+                db.execute("UPDATE grants SET revoked=1 WHERE (scope,strategy)=(?,?)", key)
+
+    def receipt(self, *, strategy, revision, slot_ms):
+        """Read committed evidence in this scope without enabling the scheduler."""
+        key = (self._scope, _identifier(strategy), _time(revision), _time(slot_ms))
+        with self._tx() as db:
+            row = db.execute("""SELECT observed_ms,sample FROM evidence
+                WHERE (scope,strategy,revision,slot_ms)=(?,?,?,?)""", key).fetchone()
+            if row is None:
+                return None
+            return {"status": "HISTORICAL_SYNTHETIC", "strategy": strategy,
+                    "revision": revision, "slot_ms": slot_ms, "observed_ms": row[0],
+                    "sample": row[1], "executable": False}
+
     def grant(self, grant_id, *, strategy, revision, expires_ms):
         grant_id, strategy = _identifier(grant_id), _identifier(strategy)
         revision, expires_ms = _time(revision), _time(expires_ms)
@@ -170,6 +217,9 @@ class OfflineScheduler:
             if db.execute("""SELECT 1 FROM grants WHERE scope=? AND id=?""",
                           (self._scope, grant_id)).fetchone():
                 raise ScheduleError("Grant ID already used")
+            if db.execute("SELECT revision FROM selection WHERE (scope,strategy)=(?,?)",
+                          (self._scope, strategy)).fetchone() != (revision,):
+                raise ScheduleError("Schedule revision not selected")
             db.execute("""INSERT INTO grants(scope,id,strategy,revision,instance,expires_ms)
                        VALUES(?,?,?,?,?,?)""",
                        (self._scope, grant_id, strategy, revision, self._instance, expires_ms))
@@ -202,6 +252,9 @@ class OfflineScheduler:
             market, first, cutoff, interval, max_age = row
             if not first <= at_ms < cutoff:
                 return {"status": "OUTSIDE_WINDOW"}
+            if db.execute("SELECT revision FROM selection WHERE (scope,strategy)=(?,?)",
+                          (self._scope, strategy)).fetchone() != (revision,):
+                return {"status": "REVISION_NOT_SELECTED"}
             grant = db.execute("""SELECT instance,expires_ms,revoked FROM grants
                 WHERE (scope,id,strategy,revision)=(?,?,?,?)""",
                 (self._scope, grant_id, strategy, revision)).fetchone()

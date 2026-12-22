@@ -1,5 +1,8 @@
 import concurrent.futures
 import sqlite3
+import subprocess
+import sys
+import textwrap
 import tempfile
 import threading
 import unittest
@@ -24,6 +27,7 @@ class OfflineSchedulerTest(unittest.TestCase):
     def grant(self, store=None, *, grant="g", expires=1250):
         s = store or self.store
         s.set_enabled(True)
+        s.select("a", 1)
         s.grant(grant, strategy="a", revision=1, expires_ms=expires)
 
     def tick(self, at, observed=None, *, sample="sample", market="market", grant="g", store=None):
@@ -80,6 +84,7 @@ class OfflineSchedulerTest(unittest.TestCase):
         self.grant(second, grant="second")
         self.assertEqual(self.tick(1000)["status"], "DISABLED")
         self.store.set_enabled(True)
+        self.store.select("a", 1)
         self.assertEqual(self.tick(1000)["status"], "GRANT_DENIED")
         self.assertEqual(self.tick(1000, store=second, grant="second")["status"], "DISABLED")
         with self.assertRaisesRegex(ScheduleError, "already used"):
@@ -88,6 +93,7 @@ class OfflineSchedulerTest(unittest.TestCase):
         self.assertEqual(self.tick(1000, grant="fresh")["status"], "ADMITTED_SYNTHETIC")
         self.store.set_enabled(False)
         self.store.set_enabled(True)
+        self.store.select("a", 1)
         self.assertEqual(self.tick(1100, grant="fresh")["status"], "GRANT_DENIED")
 
     def test_namespace_and_immutable_config(self):
@@ -96,8 +102,83 @@ class OfflineSchedulerTest(unittest.TestCase):
         other.set_enabled(True)
         self.assertEqual(self.tick(1000, store=other)["status"], "UNKNOWN_SCHEDULE")
         other.configure(self.job)
+        other.select("a", 1)
         self.assertEqual(self.tick(1000, store=other)["status"], "GRANT_DENIED")
         self.assertFalse(other.revoke("g"))
         self.assertEqual(self.tick(1000)["status"], "ADMITTED_SYNTHETIC")
         with self.assertRaisesRegex(ScheduleError, "revision conflict"):
             self.store.configure(Schedule("a", 1, "wrong", "b" * 64, 1000, 1300, 100, 25))
+
+    def test_revision_changes_revoke_old_grants_without_hiding_history(self):
+        self.grant()
+        self.assertEqual(self.tick(1001)["status"], "ADMITTED_SYNTHETIC")
+        self.store.configure(Schedule("a", 2, "market", "b" * 64, 1000, 1300, 100, 25))
+        with self.assertRaisesRegex(ScheduleError, "not selected"):
+            self.store.grant("v2", strategy="a", revision=2, expires_ms=1300)
+        self.store.select("a", 2)
+        self.assertEqual(self.tick(1100)["status"], "REVISION_NOT_SELECTED")
+        self.store.select("a", 1)
+        self.assertEqual(self.tick(1101)["status"], "GRANT_DENIED")
+        self.grant(grant="fresh")
+        self.store.select("a", None)
+        self.assertEqual(self.tick(1102, grant="fresh")["status"], "REVISION_NOT_SELECTED")
+        self.assertEqual(self.open().receipt(strategy="a", revision=1, slot_ms=1000),
+                         {"status": "HISTORICAL_SYNTHETIC", "strategy": "a", "revision": 1,
+                          "slot_ms": 1000, "observed_ms": 1001, "sample": "sample", "executable": False})
+        self.assertIsNone(self.open(account="other").receipt(strategy="a", revision=1, slot_ms=1000))
+
+    def test_process_exit_on_both_sides_of_commit(self):
+        child = textwrap.dedent("""
+            import os, sys
+            from contextlib import contextmanager
+            from simmer_master.strategy_scheduler import OfflineScheduler, SyntheticFrame
+
+            class Interrupted(OfflineScheduler):
+                armed = False
+                @contextmanager
+                def _tx(self, **kw):
+                    with super()._tx(**kw) as db:
+                        yield db
+                        if self.armed and sys.argv[2] == "before":
+                            os._exit(41)
+                    if self.armed:
+                        os._exit(42)
+
+            s = Interrupted(sys.argv[1], owner="owner", account="test")
+            s.set_enabled(True)
+            s.select("a", 1)
+            s.grant(sys.argv[2], strategy="a", revision=1, expires_ms=1300)
+            s.armed = True
+            s.admit(strategy="a", revision=1, grant_id=sys.argv[2], at_ms=1001,
+                    frame=SyntheticFrame("market", 1001, "sample"))
+        """)
+        for stage, code in (("before", 41), ("after", 42)):
+            with self.subTest(stage=stage):
+                proc = subprocess.run([sys.executable, "-c", child, str(self.path), stage],
+                                      capture_output=True, timeout=10)
+                self.assertEqual(proc.returncode, code, proc.stderr)
+                store = self.open()
+                receipt = store.receipt(strategy="a", revision=1, slot_ms=1000)
+                self.assertEqual(receipt is not None, stage == "after")
+                self.assertEqual(self.tick(1001, store=store, grant=stage)["status"], "DISABLED")
+        self.grant(grant="fresh")
+        self.assertEqual(self.tick(1001, grant="fresh")["status"], "SLOT_ALREADY_RECORDED")
+        self.assertEqual(self.evidence_count(), 1)
+
+    def test_admit_and_revoke_serialize(self):
+        self.grant()
+        revoker = self.open()
+        barrier = threading.Barrier(2)
+
+        def revoke():
+            barrier.wait(timeout=3)
+            return revoker.revoke("g")
+
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            result = pool.submit(revoke)
+            barrier.wait(timeout=3)
+            status = self.tick(1001)["status"]
+            self.assertTrue(result.result(timeout=5))
+        self.assertIn(status, {"ADMITTED_SYNTHETIC", "GRANT_DENIED"})
+        self.assertEqual(self.evidence_count(), int(status == "ADMITTED_SYNTHETIC"))
+        self.assertEqual(self.tick(1101)["status"], "GRANT_DENIED")
