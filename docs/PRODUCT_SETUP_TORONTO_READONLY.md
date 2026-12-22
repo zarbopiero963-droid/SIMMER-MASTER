@@ -151,3 +151,49 @@ non si deducono dai test del wizard. Non espone creazione, invio o
 esecuzione automatica di ordini/scommesse o firme. LIVE OFF, mainnet
 trading OFF, costo reale €0, senza servizi o dipendenze a pagamento
 obbligatori.
+
+## 6. Inventario degli otto profili e preflight di produzione in lettura
+
+`--plan` ora include `profile_plans`; `--profile-plan <ID>` mostra un
+singolo percorso senza interrogare provider, leggere file di credenziali,
+installare o avviare servizi. I profili sono distinti; non si sceglie un
+ambiente alternativo in caso di errore.
+
+| ID | Configurazione attualmente coperta |
+|---|---|
+| `SX_TORONTO` | Riuso dei due percorsi privati catalogo/account descritti sopra |
+| `SX_MAINNET_PUBLIC` | 12 descrittori P2, GET pubblici |
+| `SIMMER_SIM` | Componenti esistenti, wizard non assemblato |
+| `SIMMER_PRODUCTION_PUBLIC` | 1 descrittore health P2; non verifica venue |
+| `KALSHI_DEMO` | Componenti esistenti, wizard non assemblato |
+| `KALSHI_PRODUCTION_PUBLIC` | 8 descrittori P2, GET pubblici |
+| `POLYMARKET_PAPER` | Componenti esistenti, wizard non assemblato |
+| `POLYMARKET_DIRECT_PUBLIC` | 6 descrittori P2, GET pubblici |
+
+Dalla release privata già installata e verificata secondo U98:
+
+```text
+simmer-master-setup --profile-plan SX_MAINNET_PUBLIC
+simmer-master-setup --check-public-profile SX_MAINNET_PUBLIC --release-dir RELEASE --artifact-sha256 TRUSTED_MANIFEST_SHA256
+```
+
+Sostituire `RELEASE` con il percorso assoluto della release e
+`TRUSTED_MANIFEST_SHA256` con il digest già verificato indipendentemente.
+Il secondo comando verifica ricevuta, Python e modulo della release,
+quindi richiama il vero handler SDK `tools/list` P2 con trasporto iniettato
+che rifiuta qualsiasi I/O. Confronta esattamente i nomi del registro P2,
+annotazioni di sola lettura, schema JSON e assenza di continuazione;
+se trova elementi non ammessi, restituisce un errore. Restituisce numero,
+nomi e digest del set di descrittori, non parametri personali. Non
+richiede `read.env`, non legge chiavi o account e non esegue `tools/call`.
+La stessa procedura vale per ciascuno dei quattro ID pubblici. Non si
+configurano URL, wallet, credenziali o account di produzione: il profilo
+è esplicito, non c'è fallback, LIVE esecutivo resta spento.
+
+`OFFLINE_DESCRIPTOR_CHECK` / `descriptor_check=PASS` significano solo
+preflight locale: non attestano autenticità provider, handshake via
+STDIO/client, copertura integrale o qualifica H24. Come per il check
+Toronto, il receipt non attesta la provenienza del sorgente. Nessun
+lancio automatico o pubblicazione; `local_launch_ready=false` in questa
+tranche. Per i tre ambienti virtuali non assemblati il piano segnala la
+lacuna senza inventare procedure operative o leggere segreti.

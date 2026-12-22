@@ -36,3 +36,30 @@ Wheel locale costruito senza risoluzione dipendenze: entrypoint e file
 modulo identici, esecuzione --plan dal wheel PASS. Non è attestazione
 filiera/installer su VPS. CI e nuova revisione autonoma obbligatorie. Nessun operatore automatico, ordine, transazione, firma,
 provider mutativo, account nuovo o servizio pubblico.
+
+## Tranche inventario degli otto profili e preflight P2
+
+Base main `2ec5cb125a0a70cd496c031a86e80c262f420004` (#170), tree
+`f606fefe8621cdd9af995e834cb1682e84a3882e`; CI post 2/2 verde.
+`--profile-plan` e la sezione aggiuntiva di `--plan` identificano otto
+profili separati; conserva il percorso Toronto già esistente e dichiara
+esplicitamente i tre wizard virtuali non assemblati. Il nuovo
+`--check-public-profile` richiede receipt U98/manifest pin e interprete
+release; verifica effettivo handler SDK `tools/list` su P2 usando un
+trasporto che nega I/O, 12+1+8+6 nominativi espliciti, annotazioni e schemi
+JSON, digest riproducibile, zero `tools/call`, zero provider I/O.
+Privi di credenziali, rete, pubblicazione, operazioni finanziarie o avvio.
+Non certifica client, account, provider, produzione, provenienza fonte o
+H24; la composizione remota resta separata e i profili non assemblati
+restano residui. PRODUCT-SETUP resta RESIDUA, contatore 42/78; 36 residue
+incl #152, 19 condizionali. LIVE OFF, budget reale 0 €.
+
+Collaudo autore: 62/62 mirati (5 nuovi, Product-Setup/Ops e P2), incluso
+rifiuto deriva nomi/annotazioni/schema input-output/continuazione,
+profilo/receipt errato e configurazione finanziaria. Wheel costruito
+localmente senza indice o risoluzione dipendenze; entrambi i moduli e
+entrypoint corrispondono. Installazione wheel in nuova venv privata con
+copia delle dipendenze già qualificate localmente, `pip check` PASS;
+quattro comandi console `--check-public-profile` con receipt sintetico
+PASS 12/1/8/6. È un collaudo di packaging e percorso CLI, non una nuova
+qualifica della filiera U98, di un host remoto o del provider.
