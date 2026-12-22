@@ -108,9 +108,9 @@ def _server(reader, include_orders):
         return result
 
     delegate=sdk_compat.call_tool_delegate(server)
-    async def dispatch(request):
-        if request.params.name not in registry.dispatch: return types.ServerResult(denied())
-        return await delegate(request)
+    async def dispatch(ctx, params):
+        if params.name not in registry.dispatch: return denied()
+        return await delegate(ctx, params)
     sdk_compat.set_call_tool_delegate(server, dispatch)
     return server
 

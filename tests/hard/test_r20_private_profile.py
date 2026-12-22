@@ -6,7 +6,7 @@ import unittest
 import anyio
 import httpx
 from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
+from mcp_wire_clients import streamable_http_client
 
 from simmer_master.mcp.http import application
 from simmer_master.mcp.oauth import LocalGrant, OAuthGrant
@@ -57,17 +57,17 @@ class PrivateProfileTests(unittest.TestCase):
                             await m.initialize()
                             tool, = (await m.list_tools()).tools
                             self.assertEqual(tool.name, "sm_get_health")
-                            self.assertTrue(tool.annotations.readOnlyHint)
-                            self.assertEqual(tool.inputSchema["type"], "object")
-                            self.assertEqual(tool.outputSchema["type"], "object")
+                            self.assertTrue(tool.annotations.read_only_hint)
+                            self.assertEqual(tool.input_schema["type"], "object")
+                            self.assertEqual(tool.output_schema["type"], "object")
                             invalid = await m.call_tool(tool.name, {"venue":"live"})
-                            self.assertEqual(invalid.structuredContent["error"]["code"], "VALIDATION_ERROR")
+                            self.assertEqual(invalid.structured_content["error"]["code"], "VALIDATION_ERROR")
                             denied = await m.call_tool("sm_sim_order")
-                            self.assertEqual(denied.structuredContent["error"]["code"], "POLICY_DENIED")
+                            self.assertEqual(denied.structured_content["error"]["code"], "POLICY_DENIED")
                             ok = await m.call_tool(tool.name)
-                            self.assertFalse(ok.isError)
-                            self.assertEqual(ok.structuredContent, json.loads(ok.content[0].text))
-                            evidence.append((label, ok.structuredContent["request_id"]))
+                            self.assertFalse(ok.is_error)
+                            self.assertEqual(ok.structured_content, json.loads(ok.content[0].text))
+                            evidence.append((label, ok.structured_content["request_id"]))
 
                 async with httpx.AsyncClient(headers=HEADERS, trust_env=False) as a, httpx.AsyncClient(
                     headers={**HEADERS, "Authorization":"Bearer " + "x" * 40}, trust_env=False

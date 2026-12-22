@@ -81,9 +81,9 @@ def orders_read_server(reader):
     async def run(name,args): return call(name,args)
 
     delegate=sdk_compat.call_tool_delegate(server)
-    async def dispatch(request):
-        if request.params.name not in _NAMES: return types.ServerResult(denied())
-        return await delegate(request)
+    async def dispatch(ctx, params):
+        if params.name not in _NAMES: return denied()
+        return await delegate(ctx, params)
     sdk_compat.set_call_tool_delegate(server, dispatch)
     return server
 

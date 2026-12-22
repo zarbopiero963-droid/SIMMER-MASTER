@@ -63,12 +63,12 @@ def observation_server(feed, *, transport_label="INJECTED_NOT_QUALIFIED"):
                 "explicit_terminal_rest_seen": feed.rest_terminal_seen}
     delegate = sdk_compat.call_tool_delegate(s)
 
-    async def dispatch(request):
+    async def dispatch(ctx, params):
         # The stock SDK logs unknown tool names. Do not send untrusted names
         # through that branch; no other capability exists in this server.
-        if request.params.name != _TOOL:
-            return types.ServerResult(_error("PAPER_OBSERVATION_DENIED"))
-        return await delegate(request)
+        if params.name != _TOOL:
+            return _error("PAPER_OBSERVATION_DENIED")
+        return await delegate(ctx, params)
 
     sdk_compat.set_call_tool_delegate(s, dispatch)
     return s

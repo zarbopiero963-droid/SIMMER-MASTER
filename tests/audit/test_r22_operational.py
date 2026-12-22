@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from audit.r22_operational import COLS, build, route_observation
 
@@ -21,8 +22,14 @@ class OperationalMatrixTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as work:
             sdk = Path(work)/"fake.tar.gz"
             sdk.write_bytes(b"not provider software")
-            with self.assertRaisesRegex(ValueError,"SHA-256"):
-                build(sdk,{})
+            # R22 is immutable historical evidence; its original SDK pin is
+            # still mandatory. Test both independent refusals.
+            with patch("audit.r22_operational.version", return_value="2.4.0"):
+                with self.assertRaisesRegex(ValueError,"pinned MCP client"):
+                    build(sdk,{})
+            with patch("audit.r22_operational.version", return_value="1.29.0"):
+                with self.assertRaisesRegex(ValueError,"SHA-256"):
+                    build(sdk,{})
 
     @unittest.skipUnless(os.environ.get("SIMMER_R22_OUTPUT"),"requires the dedicated offline R22 campaign")
     def test_exact_key_overlay_never_promotes_local_evidence(self):

@@ -121,7 +121,7 @@ class StrategyConfigTest(unittest.TestCase):
 class StrategyMCPTest(unittest.IsolatedAsyncioTestCase):
     async def test_sdk_scope_and_opt_in(self):
         import json
-        from mcp.shared.memory import create_connected_server_and_client_session
+        from mcp_wire_clients import create_connected_server_and_client_session
         from simmer_master.strategy_config_stdio import configuration_server, READ, CHANGE
         with tempfile.TemporaryDirectory() as tmp:
             store = ConfigStore(Path(tmp)/"config.db", provider="local", environment="paper",
@@ -129,28 +129,28 @@ class StrategyMCPTest(unittest.IsolatedAsyncioTestCase):
             create = {"verb":"create","id":"one","mode":"manual","spec":config()}
             async with create_connected_server_and_client_session(configuration_server(store)) as sdk:
                 self.assertEqual([x.name for x in (await sdk.list_tools()).tools],[READ])
-                self.assertTrue((await sdk.call_tool(CHANGE,create)).isError)
+                self.assertTrue((await sdk.call_tool(CHANGE,create)).is_error)
             async with create_connected_server_and_client_session(
                     configuration_server(store,allow_changes=True,clock=lambda:1)) as sdk:
                 self.assertEqual([x.name for x in (await sdk.list_tools()).tools],[READ,CHANGE])
-                self.assertTrue((await sdk.call_tool(CHANGE,dict(create,account="other"))).isError)
+                self.assertTrue((await sdk.call_tool(CHANGE,dict(create,account="other"))).is_error)
                 accepted = await sdk.call_tool(CHANGE,create)
-                self.assertFalse(accepted.isError, accepted.content)
+                self.assertFalse(accepted.is_error, accepted.content)
                 started = await sdk.call_tool(CHANGE,dict(verb="start",id="one",expected_version=1,
                                                          expected_state="draft",revision=1,spec=None))
-                self.assertFalse(started.isError)
+                self.assertFalse(started.is_error)
                 self.assertEqual(json.loads(started.content[0].text)["execution"],"not_connected")
                 self.assertEqual(store.get("one")["state"],"selected")
 
     async def test_discovered_condition_bounds_match_validate(self):
         from jsonschema import Draft202012Validator
-        from mcp.shared.memory import create_connected_server_and_client_session
+        from mcp_wire_clients import create_connected_server_and_client_session
         from simmer_master.strategy_config_stdio import configuration_server, READ
         with tempfile.TemporaryDirectory() as tmp:
             store = ConfigStore(Path(tmp)/"bounds.db", provider="local", environment="paper",
                                 account="fixture", capabilities=["entry"])
             async with create_connected_server_and_client_session(configuration_server(store)) as sdk:
-                schema = (await sdk.list_tools()).tools[0].inputSchema
+                schema = (await sdk.list_tools()).tools[0].input_schema
                 validator = Draft202012Validator(schema)
                 for field, maximum in {"price_bps":10000,"indicator_bps":10000,
                                        "score":10000000,"elapsed_seconds":10000000}.items():
@@ -159,7 +159,7 @@ class StrategyMCPTest(unittest.IsolatedAsyncioTestCase):
                             spec = dict(config(),entry=[dict(field=field,op="eq",value=value)])
                             query = dict(verb="validate",spec=spec)
                             self.assertEqual(validator.is_valid(query),valid)
-                            self.assertEqual(not (await sdk.call_tool(READ,query)).isError,valid)
+                            self.assertEqual(not (await sdk.call_tool(READ,query)).is_error,valid)
                             if valid:
                                 self.assertEqual(store.validate(spec), spec)
                             else:
@@ -185,17 +185,17 @@ class StrategyMCPTest(unittest.IsolatedAsyncioTestCase):
                     env={"PYTHONPATH":path,"PATH":os.environ["PATH"]})
                 async with stdio_client(parameters) as (read,write), ClientSession(read,write) as session:
                     await session.initialize()
-                    discover = {t.name:t.inputSchema for t in (await session.list_tools()).tools}
+                    discover = {t.name:t.input_schema for t in (await session.list_tools()).tools}
                     self.assertIn("oneOf",discover[READ])
                     self.assertEqual(CHANGE in discover,admin)
                     async def request(tool, **kw):
                         response = await session.call_tool(tool,kw)
-                        self.assertFalse(response.isError,response.content)
+                        self.assertFalse(response.is_error,response.content)
                         return json.loads(response.content[0].text)["data"]
                     await request(READ,verb="validate",spec=config())
-                    self.assertTrue((await session.call_tool(READ,dict(verb="get",id="sample",version=None))).isError)
+                    self.assertTrue((await session.call_tool(READ,dict(verb="get",id="sample",version=None))).is_error)
                     if not admin:
-                        self.assertTrue((await session.call_tool(CHANGE,dict(verb="create",id="sample",mode="manual",spec=config()))).isError)
+                        self.assertTrue((await session.call_tool(CHANGE,dict(verb="create",id="sample",mode="manual",spec=config()))).is_error)
                         continue
                     await request(CHANGE,verb="create",id="sample",mode="assisted",spec=config())
                     await request(CHANGE,verb="duplicate",id="copy",source="sample",version=1)

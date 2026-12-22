@@ -1,0 +1,193 @@
+"""Actual SDK2 modern/legacy wire proof, no provider or account egress."""
+import asyncio
+import json
+import unittest
+
+import httpx
+import httpx2
+from mcp import Client, ClientSession, types
+from mcp.client.streamable_http import streamable_http_client
+
+from simmer_master.mcp import sdk_compat
+from test_toronto_http import Boundary, CREDENTIAL, HASH, claims, listening
+from simmer_master.mcp import toronto_http as remote
+
+VERSION = "2026-07-28"
+META = {"io.modelcontextprotocol/protocolVersion": VERSION,
+        "io.modelcontextprotocol/clientCapabilities": {},
+        "io.modelcontextprotocol/clientInfo": {"name": "fixture", "version": "1"}}
+
+
+def envelope(method, params=None):
+    return {"jsonrpc": "2.0", "id": 7, "method": method,
+            "params": {**(params or {}), "_meta": META}}
+
+
+class SDKWireTests(unittest.TestCase):
+    def test_native_modern_http_and_scope_rechecked(self):
+        async def run():
+            provider = Boundary()
+            sessions = []
+            async def seen(response):
+                sessions.append(response.headers.get("mcp-session-id"))
+                self.assertEqual(response.headers.get("cache-control"), "no-store")
+            async with listening(provider) as origin:
+                async with httpx2.AsyncClient(trust_env=False,
+                        headers={"Authorization": "Bearer " + CREDENTIAL},
+                        event_hooks={"response":[seen]}) as http:
+                    async with streamable_http_client(origin + remote.PATH,
+                            http_client=http) as (read, write):
+                        async with ClientSession(read, write) as m:
+                            await m.discover()
+                            self.assertEqual(m.protocol_version, VERSION)
+                            full = await m.list_tools()
+                            self.assertEqual({x.name for x in full.tools},
+                                set(map(remote._tool_name, (*remote.CATALOG_OPS,*remote.MARKET_OPS))))
+                            self.assertEqual(provider.requests, [])
+                            result = await m.call_tool("sm_sx_get_sports", {})
+                            self.assertFalse(result.is_error)
+                            self.assertEqual(result.structured_content["data"], [])
+                            market = "sm_sx_get_market_orderbook_snapshot_v3"
+                            result = await m.call_tool(market, {"marketHash": HASH})
+                            self.assertEqual(result.structured_content["data"]["marketHash"], HASH)
+                            provider.claims = claims(scope=remote.CATALOG)
+                            self.assertEqual(len((await m.list_tools()).tools),12)
+                            denied = await m.call_tool(market, {"marketHash": HASH})
+                            self.assertTrue(denied.is_error)
+                            self.assertEqual(len(provider.requests),2)
+                self.assertTrue(sessions)
+                self.assertTrue(all(x is None for x in sessions))
+                provider.claims = claims(active=False)
+                async with httpx.AsyncClient(trust_env=False) as http:
+                    denied = await http.post(origin+remote.PATH,
+                        headers={"Authorization":"Bearer "+CREDENTIAL,
+                            "Accept":"application/json, text/event-stream",
+                            "MCP-Protocol-Version":VERSION,"Mcp-Method":"tools/list"},
+                        json=envelope("tools/list"))
+                    self.assertEqual(denied.status_code,401)
+                    self.assertEqual(len(provider.requests),2)
+        asyncio.run(run())
+
+    def test_modern_headers_and_auth_denials_before_provider(self):
+        async def run():
+            provider=Boundary()
+            async with listening(provider) as origin, httpx.AsyncClient(trust_env=False) as c:
+                base=[("Authorization","Bearer "+CREDENTIAL),
+                      ("Accept","application/json, text/event-stream")]
+                valid=[("MCP-Protocol-Version",VERSION),("Mcp-Method","tools/call"),
+                       ("Mcp-Name","sm_sx_get_sports")]
+                body=envelope("tools/call",{"name":"sm_sx_get_sports","arguments":{}})
+                cases=[
+                    (valid[:1]+valid[2:],body),
+                    (valid,{k:v for k,v in body.items() if k != "id"}),
+                    (valid,{**body,"id":True}),
+                    (valid[:2],body),
+                    (valid+[("Mcp-Method","tools/list")],body),
+                    (valid+[("Mcp-Name","sm_sx_get_sports")],body),
+                    (valid+[("MCP-Protocol-Version",VERSION)],body),
+                    (valid+[("Mcp-Param-x","q")],body),
+                    ([valid[0],("Mcp-Method","tools/list"),valid[2]],body),
+                    ([*valid[:2],("Mcp-Name","other")],body),
+                    (valid[1:],body),
+                    (valid,{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"sm_sx_get_sports"}}),
+                    (valid, {**body,"params":{**body["params"],"_meta":{**META,"io.modelcontextprotocol/protocolVersion":"2025-11-25"}}}),
+                ]
+                for headers,payload in cases:
+                    r=await c.post(origin+remote.PATH,headers=base+headers,json=payload)
+                    self.assertEqual(r.status_code,400,headers)
+                    self.assertEqual(provider.requests,[])
+                for payload in (
+                        json.dumps(body).replace('"arguments": {}','"arguments": {"x": 1e999}'),
+                        json.dumps(body).replace('"arguments": {}','"arguments": {}, "arguments": {}')):
+                    r=await c.post(origin+remote.PATH,headers=base+valid+[("Content-Type","application/json")],content=payload)
+                    self.assertEqual(r.status_code,400)
+                    self.assertEqual(provider.requests,[])
+                # A duplicated params envelope must not fall through to the
+                # legacy dispatcher merely because the modern header is absent.
+                malformed=json.dumps(body).replace('"params": {','"params": {}, "params": {')
+                r=await c.post(origin+remote.PATH,headers=base+[("Content-Type","application/json")],content=malformed)
+                self.assertEqual(r.status_code,400)
+                self.assertEqual(provider.requests,[])
+                r=await c.post(origin+remote.PATH,headers=base+[("MCP-Protocol-Version",VERSION),("Mcp-Method","server/discover")],json=envelope("server/discover"))
+                self.assertEqual(r.status_code,200)
+                self.assertEqual(r.headers.get("cache-control"),"no-store")
+                discover=r.json()["result"]
+                self.assertEqual(discover["resultType"],"complete")
+                self.assertEqual(discover["ttlMs"],0)
+                self.assertEqual(discover["cacheScope"],"private")
+                listed=await c.post(origin+remote.PATH,headers=base+[("MCP-Protocol-Version",VERSION),("Mcp-Method","tools/list")],json=envelope("tools/list"))
+                self.assertEqual(listed.status_code,200)
+                self.assertEqual(listed.json()["result"]["ttlMs"],0)
+                self.assertEqual(listed.json()["result"]["cacheScope"],"private")
+                self.assertEqual(provider.requests,[])
+                r=await c.post(origin+remote.PATH,headers=base+valid,json=body)
+                self.assertEqual(r.status_code,200)
+                result=r.json()["result"]
+                self.assertEqual(result["resultType"],"complete")
+                self.assertEqual(result["structuredContent"]["data"],[])
+                self.assertNotIn("ttlMs",result)  # tools/call is not cacheable in the spec
+                self.assertNotIn("cacheScope",result)
+                self.assertEqual(len(provider.requests),1)
+                legacy=await c.post(origin+remote.PATH,headers=base+[("MCP-Protocol-Version","2025-11-25")],
+                    json={"jsonrpc":"2.0","id":8,"method":"tools/call","params":{"name":"sm_sx_get_sports","arguments":{}}})
+                self.assertEqual(legacy.status_code,200)
+                old=legacy.json()["result"]
+                self.assertNotIn("resultType",old)
+                self.assertNotIn("ttlMs",old)
+                self.assertNotIn("cacheScope",old)
+                self.assertEqual(old["structuredContent"],result["structuredContent"])
+                self.assertEqual(old["content"],result["content"])
+                self.assertEqual(len(provider.requests),2)
+        asyncio.run(run())
+
+    def test_admin_native_semantic_result_and_error_redaction(self):
+        from types import SimpleNamespace
+        from simmer_master.mcp import admin_stdio
+        from simmer_master.mcp.admin import Principal, AdminDenied
+        class Store:
+            def propose(self,*args,**kwargs): return "fixture-id"
+            def audit(self,*args,**kwargs): return [{"kind":"fixture"}]
+        def dispatch(scope,tool):
+            if scope.get("deny"):
+                raise AdminDenied("Scope not granted")
+            return {"status":"fixture"}
+        async def run():
+            for mode in ("legacy",VERSION):
+                s=admin_stdio.make_server(SimpleNamespace(store=Store(),
+                    principal=Principal("fixture","owner"),dispatch=dispatch))
+                async with Client(s,mode=mode) as c:
+                    m=c.session
+                    got=await m.call_tool("sm_admin_dashboard",{"scope":{"ok":"yes"}})
+                    self.assertFalse(got.is_error)
+                    self.assertEqual(json.loads(got.content[0].text),{"status":"fixture"})
+                    deny=await m.call_tool("sm_admin_dashboard",{"scope":{"deny":"yes"}})
+                    self.assertTrue(deny.is_error)
+                    self.assertNotIn("Scope not granted",deny.content[0].text)
+                    malformed=await m.call_tool("sm_admin_dashboard",{"scope":17})
+                    self.assertTrue(malformed.is_error)
+                    self.assertNotIn("input_value=17",malformed.content[0].text)
+                    proposal=await m.call_tool("sm_admin_propose_grant",{"scope":{},"expires":123})
+                    self.assertFalse(proposal.is_error)
+                    self.assertEqual(proposal.structured_content,{"result":"fixture-id"})
+                    audited=await m.call_tool("sm_admin_audit",{})
+                    self.assertEqual(json.loads(audited.content[0].text),{"kind":"fixture"})
+                    self.assertTrue((await m.call_tool("unknown",{})).is_error)
+        asyncio.run(run())
+
+    def test_auto_and_forced_modern_in_process(self):
+        async def run():
+            for mode in ("auto",VERSION,"legacy"):
+                s=sdk_compat.new_server("fixture")
+                @sdk_compat.register_list_tools(s)
+                async def listed():
+                    return [types.Tool(name="fixture",inputSchema={"type":"object","properties":{}})]
+                @sdk_compat.register_call_tool(s)
+                async def call(name,args):
+                    return {"source":"fixture"}
+                async with Client(s,mode=mode) as c:
+                    if mode != "legacy":
+                        self.assertEqual(c.session.protocol_version,VERSION)
+                    self.assertEqual([x.name for x in (await c.session.list_tools()).tools],["fixture"])
+                    result=await c.session.call_tool("fixture",{})
+                    self.assertEqual(result.structured_content,{"source":"fixture"})
+        asyncio.run(run())

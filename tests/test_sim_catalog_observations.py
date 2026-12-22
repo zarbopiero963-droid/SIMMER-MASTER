@@ -43,39 +43,39 @@ class ObservationTest(unittest.TestCase):
                             await client.initialize()
                             names = {t.name:t for t in (await client.list_tools()).tools}
                             t = names[OBSERVATION_TOOL_NAME]
-                            self.assertTrue(t.annotations.readOnlyHint)
+                            self.assertTrue(t.annotations.read_only_hint)
                             self.assertNotIn("sm_sim_order",names)
                             self.assertNotIn("sm_get_markets_market_id_executable_price",names)
-                            validator=Draft202012Validator(t.outputSchema)
+                            validator=Draft202012Validator(t.output_schema)
                             q={"venue":"sim","market_id":"good","view":"detail"}
                             for args in ({**q,"venue":"live"}, {**q,"market_id":"../good"}, {**q,"hours":6}):
                                 result=await client.call_tool(t.name,args)
-                                self.assertTrue(result.isError)
+                                self.assertTrue(result.is_error)
                             self.assertFalse(trace.exists())
                             missing=await client.call_tool(t.name,{**q,"market_id":"missing"})
-                            self.assertEqual(missing.structuredContent["error"]["code"],"SCOPE_DENIED")
+                            self.assertEqual(missing.structured_content["error"]["code"],"SCOPE_DENIED")
                             self.assertEqual(len(json.loads(trace.read_text())),2)
                             detail=await client.call_tool(t.name,q)
-                            self.assertFalse(detail.isError, detail.structuredContent)
-                            validator.validate(detail.structuredContent)
-                            m=detail.structuredContent["data"]["market"]
+                            self.assertFalse(detail.is_error, detail.structured_content)
+                            validator.validate(detail.structured_content)
+                            m=detail.structured_content["data"]["market"]
                             self.assertEqual((m["id"],m["external_price_yes"]),("good",0.55))
                             self.assertNotIn("_private",m)
-                            meta=detail.structuredContent["data"]["acquisition"]
+                            meta=detail.structured_content["data"]["acquisition"]
                             self.assertFalse(meta["gateway_time_is_provider_time"])
                             self.assertEqual(meta["market_clock_basis"],"unavailable")
                             self.assertEqual(meta["market_id"],"good")
                             self.assertIn({"field":"external_price_yes","unit":"unit_claim_price_fraction",
                                            "kind":"provider_reported","outcome":"YES"},meta["fields"])
                             history=await client.call_tool(t.name,{**q,"view":"external_price_history","hours":6})
-                            self.assertFalse(history.isError, history.structuredContent)
-                            validator.validate(history.structuredContent)
-                            data=history.structuredContent["data"]
+                            self.assertFalse(history.is_error, history.structured_content)
+                            validator.validate(history.structured_content)
+                            data=history.structured_content["data"]
                             self.assertEqual((data["price_origin"],data["observation_status"]),
                                              ("provider_external_price_history","observed"))
                             self.assertEqual((data["points"][0]["price_yes"],data["points"][0]["price_no"]),(.4,.57))
                             self.assertEqual(data["timestamp_basis"], "provider_offset_not_attested")
-                            self.assertFalse(history.structuredContent["complete"])
+                            self.assertFalse(history.structured_content["complete"])
                             meta=data["acquisition"]
                             self.assertEqual(meta["market_clock_basis"],"provider_offset_not_attested")
                             self.assertEqual([x["outcome"] for x in meta["fields"]],["YES","NO"])

@@ -90,19 +90,19 @@ class LocalBookNative(unittest.TestCase):
                        "start_ms":STAMP-1,"end_ms":STAMP+10}
                 async with connected("fixture") as client:
                     result=await client.call_tool(LIVE,{"market_id":"known","venue":"sim"})
-                    self.assertFalse(result.isError,result.structuredContent)
-                    self.assertNotIn("evidence_ref",result.structuredContent)
+                    self.assertFalse(result.is_error,result.structured_content)
+                    self.assertNotIn("evidence_ref",result.structured_content)
                     none=await client.call_tool(LOCAL,query)
-                    self.assertEqual(none.structuredContent["data"]["observations"],[])
+                    self.assertEqual(none.structured_content["data"]["observations"],[])
                 async with connected("capture") as client:
                     refs=set()
                     calls=[{}, {}, {"change": True}]
                     for mode in calls:
                         if mode: (root/"change").touch()
                         result=await client.call_tool(LIVE,{"market_id":"known","venue":"sim"})
-                        self.assertFalse(result.isError,result.structuredContent)
-                        self.assertFalse(any("not archived" in x for x in result.structuredContent["warnings"]))
-                        refs.add(result.structuredContent["evidence_ref"][7:])
+                        self.assertFalse(result.is_error,result.structured_content)
+                        self.assertFalse(any("not archived" in x for x in result.structured_content["warnings"]))
+                        refs.add(result.structured_content["evidence_ref"][7:])
                     self.assertEqual(len(refs),3)
                 trace=(root/"wire").read_bytes()
                 archive=root/"archive"/"sim-catalog-book.sqlite3"
@@ -110,8 +110,8 @@ class LocalBookNative(unittest.TestCase):
                         sorted(p.name for p in archive.parent.iterdir()))
                 async with connected("local") as client:
                     tools={t.name:t for t in (await client.list_tools()).tools}
-                    self.assertTrue(tools[LOCAL].annotations.readOnlyHint)
-                    variants = tools[LOCAL].outputSchema["oneOf"]
+                    self.assertTrue(tools[LOCAL].annotations.read_only_hint)
+                    variants = tools[LOCAL].output_schema["oneOf"]
                     self.assertEqual(len(variants), 2)
                     local, = (v for v in variants if v["properties"]["status"] == {"const": "partial"})
                     self.assertEqual(local["properties"]["data"]["properties"]["schema_id"],
@@ -119,12 +119,12 @@ class LocalBookNative(unittest.TestCase):
                     self.assertEqual(sum(v["properties"]["status"] == {"const": "error"} for v in variants), 1)
                     self.assertNotIn(LIVE,tools)
                     self.assertNotIn("sm_sim_order",tools)
-                    self.assertTrue((await client.call_tool(LOCAL,{**query,"limit":11})).isError)
+                    self.assertTrue((await client.call_tool(LOCAL,{**query,"limit":11})).is_error)
                     r=await client.call_tool(LOCAL,{**query,"limit":1})
-                    self.assertFalse(r.isError,r.structuredContent)
-                    Draft202012Validator(tools[LOCAL].outputSchema).validate(r.structuredContent)
-                    first=r.structuredContent["data"]
-                    next_page=(await client.call_tool(LOCAL,{**query,"local_after":first["local_after"]})).structuredContent["data"]
+                    self.assertFalse(r.is_error,r.structured_content)
+                    Draft202012Validator(tools[LOCAL].output_schema).validate(r.structured_content)
+                    first=r.structured_content["data"]
+                    next_page=(await client.call_tool(LOCAL,{**query,"local_after":first["local_after"]})).structured_content["data"]
                     rows=first["observations"]+next_page["observations"]
                     self.assertEqual({row["book"]["bids"][0]["price"] for row in rows},{"0.40","0.41"})
                     self.assertEqual(sorted(row["receipt_count"] for row in rows),[1,2])

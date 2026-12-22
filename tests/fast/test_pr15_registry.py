@@ -18,8 +18,8 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(names, sorted(self.dispatch))
         self.assertEqual(registry.metadata(), Registry(self.raw[::-1], self.dispatch).metadata())
         self.raw[0]["inputSchema"]["properties"].clear()
-        registry.tools()[0].inputSchema.clear()
-        self.assertIn("include", registry.tools()[0].inputSchema["properties"])
+        registry.tools()[0].input_schema.clear()
+        self.assertIn("include", registry.tools()[0].input_schema["properties"])
         self.assertEqual(registry.metadata()["tool_count"], 4)
 
     def test_duplicate_invalid_extra_routes_and_schema_never_advertised(self):

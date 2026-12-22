@@ -93,10 +93,10 @@ def run_mcp(command, credentials, *, timeout=180):
             async with ClientSession(read, write) as client:
                 init = await client.initialize()
                 tools = (await client.list_tools()).tools
-                out = {"server": {"name": init.serverInfo.name, "version": init.serverInfo.version},
+                out = {"server": {"name": init.server_info.name, "version": init.server_info.version},
                        "tools": [{"name": t.name,
-                                  "readOnly": getattr(t.annotations, "readOnlyHint", None) if t.annotations else None,
-                                  "destructive": getattr(t.annotations, "destructiveHint", None) if t.annotations else None}
+                                  "readOnly": getattr(t.annotations, "read_only_hint", None) if t.annotations else None,
+                                  "destructive": getattr(t.annotations, "destructive_hint", None) if t.annotations else None}
                                  for t in tools]}
                 listed = {t.name for t in tools}
                 for key, tool, args in calls:
@@ -107,7 +107,7 @@ def run_mcp(command, credentials, *, timeout=180):
                         continue
                     result = await client.call_tool(tool, args)
                     text = [c.text for c in result.content if getattr(c, "type", None) == "text"]
-                    if result.isError or len(text) != 1:
+                    if result.is_error or len(text) != 1:
                         out[key] = {"_error": "TOOL_ERROR"}
                         continue
                     try:

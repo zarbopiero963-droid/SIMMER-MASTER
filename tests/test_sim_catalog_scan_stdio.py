@@ -32,19 +32,19 @@ class SimCatalogScanMcpTests(unittest.TestCase):
                             self.assertIn(SCAN_TOOL_NAME, tools)
                             self.assertNotIn(TOOL_NAME, tools)
                             self.assertNotIn("sm_sim_order", tools)
-                            self.assertTrue(tools[SCAN_TOOL_NAME].annotations.readOnlyHint)
-                            validator = Draft202012Validator(tools[SCAN_TOOL_NAME].outputSchema)
+                            self.assertTrue(tools[SCAN_TOOL_NAME].annotations.read_only_hint)
+                            validator = Draft202012Validator(tools[SCAN_TOOL_NAME].output_schema)
                             for bad in ({"venue": "sim"}, {"venue": "live", "max_pages": 2},
                                         {"venue": "sim", "max_pages": 21},
                                         {"venue": "sim", "max_pages": 2, "category": "sports"}):
                                 response = await client.call_tool(SCAN_TOOL_NAME, bad)
-                                self.assertTrue(response.isError)
-                                validator.validate(response.structuredContent)
+                                self.assertTrue(response.is_error)
+                                validator.validate(response.structured_content)
                             self.assertFalse(trace.exists())
                             response = await client.call_tool(SCAN_TOOL_NAME, {
                                 "venue": "sim", "max_pages": 2, "limit": 1, "tags": "sports,new-taxonomy"})
-                            self.assertFalse(response.isError, response.structuredContent)
-                            body = response.structuredContent
+                            self.assertFalse(response.is_error, response.structured_content)
+                            body = response.structured_content
                             validator.validate(body)
                             self.assertEqual(json.loads(response.content[0].text), body)
                             self.assertIs(body["complete"], False)
@@ -82,7 +82,7 @@ class SimCatalogScanMcpTests(unittest.TestCase):
                         tools = {x.name for x in (await client.list_tools()).tools}
                         if scan:
                             result = await client.call_tool(SCAN_TOOL_NAME, {"venue": "sim", "max_pages": 1})
-                            self.assertEqual(result.structuredContent["error"]["code"], "BLOCKED_AUTHORIZATION")
+                            self.assertEqual(result.structured_content["error"]["code"], "BLOCKED_AUTHORIZATION")
                         return tools
         with tempfile.TemporaryDirectory() as work:
             self.assertEqual(anyio.run(verify, work, True) - anyio.run(verify, work, False), {SCAN_TOOL_NAME})

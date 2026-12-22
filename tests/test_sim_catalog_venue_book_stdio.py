@@ -41,15 +41,15 @@ class TestVenueStdio(unittest.TestCase):
                             self.assertNotIn("sm_sim_order",names)
                             self.assertNotIn("sm_venue_order_book",names)
                             t=names[TOOL_NAME]
-                            self.assertTrue(t.annotations.readOnlyHint)
+                            self.assertTrue(t.annotations.read_only_hint)
                             q={"venue":"sim","market_id":"known"}
                             for args in ({**q,"venue":"polymarket"},{**q,"token_id":"override"}):
-                                self.assertTrue((await client.call_tool(t.name,args)).isError)
+                                self.assertTrue((await client.call_tool(t.name,args)).is_error)
                             self.assertFalse(marker.exists())
                             response=await client.call_tool(t.name,q)
-                            self.assertFalse(response.isError,response.structuredContent)
-                            out=response.structuredContent
-                            Draft202012Validator(t.outputSchema).validate(out)
+                            self.assertFalse(response.is_error,response.structured_content)
+                            out=response.structured_content
+                            Draft202012Validator(t.output_schema).validate(out)
                             self.assertEqual(marker.read_text(),"3")
                             self.assertFalse(out["complete"])
                             self.assertEqual(out["data"]["source"],"polymarket_clob_public_book")
@@ -57,16 +57,16 @@ class TestVenueStdio(unittest.TestCase):
                             self.assertNotIn("666101",str(out))
                             model=await client.call_tool(t.name,{**q,"hypothetical":{
                                 "outcome":"YES","book_side":"asks","stake_unit":"shares","stake":"2"}})
-                            self.assertFalse(model.isError,model.structuredContent)
-                            Draft202012Validator(t.outputSchema).validate(model.structuredContent)
-                            self.assertEqual(model.structuredContent["data"]["hypothetical"]["status"],"MODELLED_PARTIAL")
-                            self.assertEqual(model.structuredContent["data"]["schema_id"],PROJECTION)
+                            self.assertFalse(model.is_error,model.structured_content)
+                            Draft202012Validator(t.output_schema).validate(model.structured_content)
+                            self.assertEqual(model.structured_content["data"]["hypothetical"]["status"],"MODELLED_PARTIAL")
+                            self.assertEqual(model.structured_content["data"]["schema_id"],PROJECTION)
                             money=await client.call_tool(t.name,{**q,"hypothetical":{
                                 "outcome":"YES","book_side":"asks","stake_unit":"shares","stake":"2",
                                 "include_monetary":True}})
-                            self.assertFalse(money.isError,money.structuredContent)
-                            out=money.structuredContent
-                            Draft202012Validator(t.outputSchema).validate(out)
+                            self.assertFalse(money.is_error,money.structured_content)
+                            out=money.structured_content
+                            Draft202012Validator(t.output_schema).validate(out)
                             self.assertEqual(out["data"]["schema_id"],MONETARY_PROJECTION)
                             self.assertIsNone(out["data"]["hypothetical"]["monetary"]["fee"])
                     base=StdioServerParameters(command=sys.executable,args=["-m","simmer_master.mcp_stdio",

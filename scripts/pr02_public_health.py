@@ -32,8 +32,8 @@ async def run(sha):
                     tools = {t.name for t in (await session.list_tools()).tools}
                     assert tools == {"sm_get_health", "sm_agent_status", "sm_briefing", "sm_get_version_check"}
                     response = await session.call_tool("sm_get_health", {})
-        result = response.structuredContent
-        if response.isError:
+        result = response.structured_content
+        if response.is_error:
             print(json.dumps({"class": "AUTHENTIC_PUBLIC_REST", "status": "NOT_PASS",
                               "tool_error": result["error"]["code"], "sha": sha}))
             return 1

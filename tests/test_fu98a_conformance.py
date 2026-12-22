@@ -13,7 +13,7 @@ import httpx
 from jsonschema import Draft202012Validator
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
-from mcp.client.streamable_http import streamable_http_client
+from mcp_wire_clients import streamable_http_client
 from pydantic import AnyUrl
 
 from hard.test_pr16_http import HEADERS, TOKEN, running
@@ -45,7 +45,7 @@ CASES = (
 class Fu98aConformance(unittest.TestCase):
     async def observe(self, session, expected, transport):
         hello = await session.initialize()
-        self.assertEqual(hello.protocolVersion, "2025-11-25")
+        self.assertEqual(hello.protocol_version, "2025-11-25")
         tools = (await session.list_tools()).tools
         self.assertEqual([x.name for x in tools], sorted(expected))
         schemas = {}
@@ -53,11 +53,11 @@ class Fu98aConformance(unittest.TestCase):
         declared = {tool["name"]: tool for tool in pack("pr02")}
         for tool in tools:
             wire.append(tool.model_dump(mode="json", by_alias=True, exclude_none=True))
-            self.assertEqual(tool.inputSchema, declared[tool.name]["inputSchema"])
-            self.assertEqual(tool.outputSchema, declared[tool.name]["outputSchema"])
-            self.assertTrue(tool.annotations.readOnlyHint)
-            schemas[tool.name] = tool.outputSchema
-        read = await session.read_resource(AnyUrl(URI))
+            self.assertEqual(tool.input_schema, declared[tool.name]["inputSchema"])
+            self.assertEqual(tool.output_schema, declared[tool.name]["outputSchema"])
+            self.assertTrue(tool.annotations.read_only_hint)
+            schemas[tool.name] = tool.output_schema
+        read = await session.read_resource(URI)
         manifest = json.loads(read.contents[0].text)
         self.assertEqual(manifest["transport"], transport)
         self.assertEqual(manifest["tool_count"], len(expected))
@@ -69,9 +69,9 @@ class Fu98aConformance(unittest.TestCase):
                 if name not in expected:
                     expected_error = "POLICY_DENIED"
                 call = await session.call_tool(name, arguments=args)
-                payload = call.structuredContent
+                payload = call.structured_content
                 self.assertEqual(json.loads(call.content[0].text), payload)
-                self.assertEqual(bool(call.isError), expected_error is not None)
+                self.assertEqual(bool(call.is_error), expected_error is not None)
                 if name in schemas:
                     Draft202012Validator(schemas[name]).validate(payload)
                 if expected_error is not None:
@@ -82,7 +82,7 @@ class Fu98aConformance(unittest.TestCase):
                 self.assertNotIn(TOKEN, call.model_dump_json())
                 self.assertNotIn("evidence_ref", payload)
                 results[(name, bool(args))] = (
-                    bool(call.isError), payload.get("data"), payload.get("provenance"),
+                    bool(call.is_error), payload.get("data"), payload.get("provenance"),
                     payload.get("error", {}).get("code"),
                 )
         return results, manifest["discovery_sha256"]

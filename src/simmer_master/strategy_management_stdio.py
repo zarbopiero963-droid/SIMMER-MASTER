@@ -439,10 +439,10 @@ def management_server(store, *, allow_edits=False, allow_confirmations=False, ed
             return _denied()
 
     delegate=sdk_compat.call_tool_delegate(server)
-    async def dispatch(request):
-        if request.params.name not in names:
-            return types.ServerResult(_denied())
-        return await delegate(request)
+    async def dispatch(ctx, params):
+        if params.name not in names:
+            return _denied()
+        return await delegate(ctx, params)
     sdk_compat.set_call_tool_delegate(server, dispatch)
     return server
 

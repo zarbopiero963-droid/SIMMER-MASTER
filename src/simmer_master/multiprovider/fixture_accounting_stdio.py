@@ -77,10 +77,10 @@ def report_server(path, account):
 
     delegate = sdk_compat.call_tool_delegate(server)
 
-    async def dispatch(request):
-        if request.params.name not in (_AGGREGATE,_STRATEGY):
-            return types.ServerResult(_denied())
-        return await delegate(request)
+    async def dispatch(ctx, params):
+        if params.name not in (_AGGREGATE,_STRATEGY):
+            return _denied()
+        return await delegate(ctx, params)
 
     sdk_compat.set_call_tool_delegate(server, dispatch)
     return server

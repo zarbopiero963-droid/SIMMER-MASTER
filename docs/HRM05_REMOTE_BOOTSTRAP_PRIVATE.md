@@ -31,12 +31,18 @@ Fonti per l'operatore:
 - [Authelia: client OpenID Connect](https://www.authelia.com/configuration/identity-providers/openid-connect/clients/)
   (scope e audience per client).
 
-Il trasporto presente sul progetto usa il pin `mcp==1.29.0`.
-Le prove isolate con SDK 2.4.0 in modalità auto o legacy hanno
-negoziato 2025-11-25; forzare 2026-07-28 contro il server esistente
-è stato rifiutato con 400. La compatibilità completa con il protocollo
-moderno è distinta da questa preparazione. Non sostituire né riscrivere
-l'header della versione, né ampliare l'allowlist del gateway.
+Nel checkpoint storico #166/#167 il trasporto utilizzava `mcp==1.29.0`.
+Le prove isolate SDK 2.4.0 auto/legacy negoziavano 2025-11-25;
+forzare 2026-07-28 contro quel server restituiva 400.
+MCP26-WIRE migra separatamente a `mcp==2.4.0` e `mcp-types==2.4.0`,
+con `httpx2==2.18.1` per il client MCP e `httpx==0.28.1` invariato per REST/OAuth.
+Il nuovo server usa il percorso nativo moderno, con `server/discover` e
+routing esplicito, non una traduzione artificiale della versione.
+La procedura per il nuovo pilot resta subordinata alle prove specifiche
+e al consenso del proprietario: la versione effettivamente richiesta
+da ChatGPT e Claude e la causa del primo fallimento restano non verificate.
+Non sostituire né riscrivere gli header della versione o di routing,
+né ampliare l'allowlist del gateway.
 
 ## Proiezione scope-only, in locale
 

@@ -377,7 +377,7 @@ def main():
                             await client.initialize()
                             tools={tool.name:tool for tool in (await client.list_tools()).tools}
                             _check(TOOL in tools and tools[TOOL].annotations is not None
-                                   and tools[TOOL].annotations.readOnlyHint is True
+                                   and tools[TOOL].annotations.read_only_hint is True
                                    and "sm_sim_order" not in tools,"UNEXPECTED_NATIVE_TOOL_PROFILE")
                             schema=Draft202012Validator(sdk_compat.tool_output_schema(tools[TOOL]))
                             async def call(values):

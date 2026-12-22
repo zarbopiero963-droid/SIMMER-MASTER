@@ -197,12 +197,12 @@ class CatalogRuntimeTests(unittest.TestCase):
                             ("sm_leaderboards", {}),
                         ]:
                             result = await client.call_tool(name,args)
-                            self.assertFalse(result.isError, (name,result.structuredContent))
-                            self.assertEqual(result.structuredContent["provenance"], "fixture")
-                            self.assertEqual(result.structuredContent["status"], "partial")
+                            self.assertFalse(result.is_error, (name,result.structured_content))
+                            self.assertEqual(result.structured_content["provenance"], "fixture")
+                            self.assertEqual(result.structured_content["status"], "partial")
                             if name == "sm_get_fast_markets":
                                 fields = {f["field_id"]: (f["kind"], f["value"])
-                                          for f in result.structuredContent["data"]["records"][0]["fields"]}
+                                          for f in result.structured_content["data"]["records"][0]["fields"]}
                                 self.assertEqual(fields["current_probability"], ("integer", 0))
                                 self.assertEqual(fields["has_fresh_venue_price"], ("boolean", False))
                                 self.assertEqual(fields["sim_tradeable"], ("null", None))
@@ -210,8 +210,8 @@ class CatalogRuntimeTests(unittest.TestCase):
                         for name,expected in [("sm_get_context_market_id", "BLOCKED_PROVIDER_CONTRACT"),
                             ("sm_post_markets_import", "POLICY_DENIED")]:
                             result = await client.call_tool(name, {"market_id": "m1"})
-                            self.assertTrue(result.isError)
-                            self.assertEqual(result.structuredContent["error"]["code"], expected)
+                            self.assertTrue(result.is_error)
+                            self.assertEqual(result.structured_content["error"]["code"], expected)
         anyio.run(verify)
 
     def test_explicit_individual_public_leaderboards(self):

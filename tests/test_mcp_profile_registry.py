@@ -66,8 +66,12 @@ class ProfileRegistryTests(unittest.TestCase):
             with patch.object(gateway, "register_resources", wraps=gateway.register_resources) as registration:
                 server = gateway.build_server(reads, **options)
             registry = registration.call_args.args[1]
-            response = asyncio.run(server.request_handlers[types.ListToolsRequest](types.ListToolsRequest()))
-            names = {tool.name for tool in response.root.tools}
+            async def listed():
+                from mcp import Client
+                async with Client(server, mode="legacy") as c:
+                    return await c.session.list_tools()
+            response = asyncio.run(listed())
+            names = {tool.name for tool in response.tools}
             self.assertEqual(names, set(registry.dispatch))
             return {name: registry.profile_scopes()[name] for name in names}
 

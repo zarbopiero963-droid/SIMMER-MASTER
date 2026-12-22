@@ -4,7 +4,7 @@ from hashlib import sha256
 
 import httpx
 from mcp import ClientSession
-from mcp.client.streamable_http import streamable_http_client
+from mcp_wire_clients import streamable_http_client
 
 from hard.test_pr16_http import running, init
 from simmer_master.mcp.http import STRATEGY_FIXTURE_TOOL, application
@@ -105,13 +105,13 @@ class StrategyGrantSmoke(unittest.IsolatedAsyncioTestCase):
                 async with streamable_http_client(base + "/mcp", http_client=http) as (read, write, get_id):
                     async with ClientSession(read, write) as mcp:
                         protocol = await mcp.initialize()
-                        self.assertEqual(protocol.protocolVersion, "2025-11-25")
+                        self.assertEqual(protocol.protocol_version, "2025-11-25")
                         self.assertIsNone(get_id())
                         tools = (await mcp.list_tools()).tools
                         self.assertEqual([tool.name for tool in tools], [STRATEGY_FIXTURE_TOOL])
                         result = await mcp.call_tool(STRATEGY_FIXTURE_TOOL, {})
-                        self.assertFalse(result.isError)
-                        return result.structuredContent
+                        self.assertFalse(result.is_error)
+                        return result.structured_content
 
         async with running(factory) as base:
             results = await asyncio.gather(*(read_scope(base, token) for token in (A1, A2, B1)))

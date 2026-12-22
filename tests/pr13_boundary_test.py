@@ -66,6 +66,6 @@ class FinanceRuntime(unittest.TestCase):
                             for name in ("sm_wallet_link","sm_redemption_request","sm_kalshi_order_receipt",
                                          "sm_confirmed_write_receipt"):
                                 denied=await c.call_tool(name,{"review_ref":"fixture"})
-                                self.assertTrue(denied.isError)
-                                self.assertEqual(denied.structuredContent["error"]["code"],"POLICY_DENIED")
+                                self.assertTrue(denied.is_error)
+                                self.assertEqual(denied.structured_content["error"]["code"],"POLICY_DENIED")
             anyio.run(go)

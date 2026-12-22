@@ -185,9 +185,9 @@ with patch.object(socket.socket, "connect", side_effect=AssertionError("network 
                     async with ClientSession(read, write) as session:
                         await session.initialize()
                         result = await session.call_tool("sm_get_markets_market_id", {"market_id":"m1"})
-                        self.assertFalse(result.isError, result.structuredContent)
-                        self.assertEqual(result.structuredContent["provenance"], "fixture")
-                        self.assertEqual(result.structuredContent["data"]["market"]["id"], "m1")
+                        self.assertFalse(result.is_error, result.structured_content)
+                        self.assertEqual(result.structured_content["provenance"], "fixture")
+                        self.assertEqual(result.structured_content["data"]["market"]["id"], "m1")
         with tempfile.TemporaryDirectory() as work:
             anyio.run(go, work)
 

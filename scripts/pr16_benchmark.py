@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 import anyio
-import httpx
+import httpx2
 from mcp import ClientSession
 from mcp.client.streamable_http import streamable_http_client
 
@@ -23,8 +23,8 @@ async def run():
     result, starts = [], []
     with anyio.fail_after(360):
         for _ in range(3):
-            async with running(lambda port: local_app(port, ttl=180), budget=110) as base, httpx.AsyncClient(headers=HEADERS,trust_env=False) as hc:
-                async with streamable_http_client(base + "/mcp", http_client=hc) as (read, write, _):
+            async with running(lambda port: local_app(port, ttl=180), budget=110) as base, httpx2.AsyncClient(headers=HEADERS,trust_env=False) as hc:
+                async with streamable_http_client(base + "/mcp", http_client=hc) as (read, write):
                     async with ClientSession(read, write) as m:
                         start = time.monotonic_ns()
                         await m.initialize()
@@ -35,7 +35,7 @@ async def run():
                             start = time.monotonic_ns()
                             readout = await m.call_tool("sm_get_health")
                             elapsed = (time.monotonic_ns()-start)/1e6
-                            assert not readout.isError and readout.structuredContent["provenance"]=="fixture"
+                            assert not readout.is_error and readout.structured_content["provenance"]=="fixture"
                             if i >= 50:
                                 samples.append(elapsed)
                         result.append(summary(samples))

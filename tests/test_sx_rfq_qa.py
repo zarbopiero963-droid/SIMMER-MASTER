@@ -113,10 +113,10 @@ class SXRFQTests(unittest.TestCase):
                 await client.initialize()
                 tools = (await client.list_tools()).tools
                 self.assertEqual([x.name for x in tools], ["sm_sx_rfq_qa_" + role])
-                self.assertTrue(tools[0].annotations.readOnlyHint)
+                self.assertTrue(tools[0].annotations.read_only_hint)
                 ok = await client.call_tool(tools[0].name, {"market_hash": PARENT})
-                self.assertFalse(ok.isError)
-                self.assertEqual(ok.structuredContent, inspect(fixture(role)))
+                self.assertFalse(ok.is_error)
+                self.assertEqual(ok.structured_content, inspect(fixture(role)))
                 for tool, args in (
                     (tools[0].name, {"market_hash": PARENT, "allow_live": True}),
                     ("sm_sx_rfq_qa_" + ("taker" if role == "maker" else "maker"), {"market_hash": PARENT}),
@@ -124,7 +124,7 @@ class SXRFQTests(unittest.TestCase):
                     (tools[0].name, {"market_hash": OTHER}),
                 ):
                     denied = await client.call_tool(tool, args)
-                    self.assertTrue(denied.isError)
+                    self.assertTrue(denied.is_error)
         for role in ("maker", "taker"):
             with self.subTest(role=role):
                 asyncio.run(asyncio.wait_for(run(role), timeout=20))

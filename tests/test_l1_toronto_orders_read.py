@@ -150,11 +150,11 @@ asyncio.run(_serve(build_owner_read_runtime(tor.ReadConfig('synthetic-key',PROXY
                         await client.initialize()
                         for n,params_,status,expiry in ((ACTIVE,{'filters':{}},'ACTIVE','NULL'),(BY_ID,{'order_id':A},'PENDING','NULL'),(BATCH,{'order_ids':[A,B]},'PENDING','NULL'),(BY_CLIENT,{'client_id':'example'},'PENDING','NOT_RETURNED')):
                             read=await client.call_tool(n,params_)
-                            self.assertFalse(read.isError,read.content)
-                            row=read.structuredContent['orders'][0]
+                            self.assertFalse(read.is_error,read.content)
+                            row=read.structured_content['orders'][0]
                             self.assertEqual((row['status'],row['expiry'],row['expiryState']),(status,None,expiry))
                             self.assertFalse(row['executable'])
-                            self.assertEqual(read.structuredContent['source'],'ISOLATED_FIXTURE')
+                            self.assertEqual(read.structured_content['source'],'ISOLATED_FIXTURE')
         anyio.run(verify)
         r=self.reader([(200,body({'orders':[order(status='PENDING',expiry=None)]}))])
         with self.assertRaises(ValueError): r.list_active_page({})
@@ -185,9 +185,9 @@ asyncio.run(_serve(orders_read_server(r)))
                 async with stdio_client(params) as channels:
                     async with ClientSession(*channels) as client:
                         await client.initialize();tools={t.name:t for t in (await client.list_tools()).tools}
-                        self.assertEqual(set(tools),{ACTIVE,BY_ID,BATCH,BY_CLIENT});self.assertTrue(all(t.annotations.readOnlyHint for t in tools.values()))
-                        read=await client.call_tool(ACTIVE,{'filters':{}});self.assertFalse(read.isError,read.content);self.assertEqual(read.structuredContent['source'],'ISOLATED_FIXTURE');self.assertFalse(read.structuredContent['executable'])
-                        one=await client.call_tool(BY_ID,{'order_id':A});self.assertFalse(one.isError,one.content)
-                        self.assertTrue((await client.call_tool(BY_ID,{'order_id':A,'account':'other'})).isError)
-                        self.assertTrue((await client.call_tool('sm_sx_create_orders_v3',{})).isError)
+                        self.assertEqual(set(tools),{ACTIVE,BY_ID,BATCH,BY_CLIENT});self.assertTrue(all(t.annotations.read_only_hint for t in tools.values()))
+                        read=await client.call_tool(ACTIVE,{'filters':{}});self.assertFalse(read.is_error,read.content);self.assertEqual(read.structured_content['source'],'ISOLATED_FIXTURE');self.assertFalse(read.structured_content['executable'])
+                        one=await client.call_tool(BY_ID,{'order_id':A});self.assertFalse(one.is_error,one.content)
+                        self.assertTrue((await client.call_tool(BY_ID,{'order_id':A,'account':'other'})).is_error)
+                        self.assertTrue((await client.call_tool('sm_sx_create_orders_v3',{})).is_error)
         anyio.run(verify)

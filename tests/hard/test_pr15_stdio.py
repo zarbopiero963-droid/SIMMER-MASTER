@@ -11,7 +11,7 @@ import anyio
 from jsonschema import Draft202012Validator
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
-from mcp.shared.exceptions import McpError
+from mcp.shared.exceptions import MCPError
 from pydantic import AnyUrl
 
 from simmer_master.mcp.registry import canonical, pack
@@ -25,7 +25,7 @@ ARGS = ["-m", "simmer_master.mcp_stdio", "--build-sha", "1"*40]
 
 class StdioGatewayTests(unittest.TestCase):
     def test_sdk_client_profiles_all_listed_schemas_invalid_input_and_isolation(self):
-        async def interact(directory, profile):
+        async def interact(directory, profile, modern):
             full = profile == "full"
             flags = {"SIMMER_MASTER_ENABLE_" + flag: "1" for flag in FLAGS} if full else {}
             args = [*ARGS, "--evidence-dir", directory + "/receipts"]
@@ -48,57 +48,63 @@ class StdioGatewayTests(unittest.TestCase):
             with anyio.fail_after(35):
                 async with stdio_client(params) as (read, write):
                     async with ClientSession(read, write) as m:
-                        self.assertEqual((await m.initialize()).serverInfo.name, "simmer-master")
+                        if modern:
+                            await m.discover()
+                            self.assertEqual(m.protocol_version, "2026-07-28")
+                            self.assertEqual(m.server_info.name, "simmer-master")
+                        else:
+                            self.assertEqual((await m.initialize()).server_info.name, "simmer-master")
                         actual = (await m.list_tools()).tools
                         self.assertEqual([x.name for x in actual], sorted(expected))
                         for tool in actual:
                             declared = expected[tool.name]
-                            self.assertEqual(tool.inputSchema, declared["inputSchema"])
-                            self.assertEqual(tool.outputSchema, declared["outputSchema"])
-                            for schema in (tool.inputSchema, tool.outputSchema):
+                            self.assertEqual(tool.input_schema, declared["inputSchema"])
+                            self.assertEqual(tool.output_schema, declared["outputSchema"])
+                            for schema in (tool.input_schema, tool.output_schema):
                                 Draft202012Validator.check_schema(schema)
                             bad = {"pr15_fixture_unknown": None}
                             # All deployed input contracts must refuse an extra property.
-                            self.assertFalse(Draft202012Validator(tool.inputSchema).is_valid(bad), tool.name)
+                            self.assertFalse(Draft202012Validator(tool.input_schema).is_valid(bad), tool.name)
                             got = await m.call_tool(tool.name, bad)
-                            self.assertTrue(got.isError, tool.name)
-                            self.assertEqual(got.structuredContent["error"]["code"], "VALIDATION_ERROR")
-                            self.assertEqual(json.loads(got.content[0].text), got.structuredContent)
-                            Draft202012Validator(tool.outputSchema).validate(got.structuredContent)
+                            self.assertTrue(got.is_error, tool.name)
+                            self.assertEqual(got.structured_content["error"]["code"], "VALIDATION_ERROR")
+                            self.assertEqual(json.loads(got.content[0].text), got.structured_content)
+                            Draft202012Validator(tool.output_schema).validate(got.structured_content)
                         if full:
                             lookup = {t.name: t for t in actual}
-                            self.assertFalse(lookup["sm_sim_batch"].annotations.readOnlyHint)
-                            self.assertFalse(lookup["sm_sim_batch"].annotations.openWorldHint)
-                            self.assertTrue(lookup["sm_sim_order"].annotations.readOnlyHint)
+                            self.assertFalse(lookup["sm_sim_batch"].annotations.read_only_hint)
+                            self.assertFalse(lookup["sm_sim_batch"].annotations.open_world_hint)
+                            self.assertTrue(lookup["sm_sim_order"].annotations.read_only_hint)
                             result = await m.call_tool("sm_backtest_report", {"fixture_ref":"pr14-synthetic-v1"})
-                            self.assertFalse(result.isError)
-                            self.assertEqual(result.structuredContent["provenance"], "derived")
+                            self.assertFalse(result.is_error)
+                            self.assertEqual(result.structured_content["provenance"], "derived")
                         if profile == "score":
                             lookup = {t.name: t for t in actual}
-                            self.assertFalse(lookup["sm_sim_dutch_order"].annotations.readOnlyHint)
+                            self.assertFalse(lookup["sm_sim_dutch_order"].annotations.read_only_hint)
                             self.assertNotIn("sm_sim_batch", lookup)
                         forbidden = await m.call_tool("sm_wallet_link", {})
-                        self.assertTrue(forbidden.isError)
-                        self.assertEqual(forbidden.structuredContent["error"]["code"], "POLICY_DENIED")
-                        self.assertNotIn("data", forbidden.structuredContent)
+                        self.assertTrue(forbidden.is_error)
+                        self.assertEqual(forbidden.structured_content["error"]["code"], "POLICY_DENIED")
+                        self.assertNotIn("data", forbidden.structured_content)
                         self.assertEqual([str(r.uri) for r in (await m.list_resources()).resources], [URI])
-                        response = await m.read_resource(AnyUrl(URI))
+                        response = await m.read_resource(URI)
                         manifest = json.loads(response.contents[0].text)
-                        self.assertEqual(response.contents[0].mimeType, "application/json")
+                        self.assertEqual(response.contents[0].mime_type, "application/json")
                         self.assertEqual(set(manifest), {"schema_revision", "transport", "tool_count", "discovery_sha256"})
                         self.assertEqual(manifest["tool_count"], len(actual))
                         self.assertEqual(manifest["discovery_sha256"], hashlib.sha256(canonical([
                             t.model_dump(mode="json", by_alias=True, exclude_none=True) for t in actual]).encode()).hexdigest())
-                        self.assertEqual((await m.list_resource_templates()).resourceTemplates, [])
-                        with self.assertRaises(McpError) as ctx:
-                            await m.read_resource(AnyUrl("simmer-result:pr15-fixture"))
+                        self.assertEqual((await m.list_resource_templates()).resource_templates, [])
+                        with self.assertRaises(MCPError) as ctx:
+                            await m.read_resource("simmer-result:pr15-fixture")
                         self.assertEqual(ctx.exception.error.code, -32002)
                         return manifest["discovery_sha256"]
-        with tempfile.TemporaryDirectory() as d:
-            base = anyio.run(interact, d, "base")
-            self.assertNotEqual(base, anyio.run(interact, d, "full"))
-            self.assertNotEqual(base, anyio.run(interact, d, "score"))
-            self.assertEqual(base, anyio.run(interact, d, "base"))
+        for modern in (False,True):
+            with self.subTest(modern=modern), tempfile.TemporaryDirectory() as d:
+                base = anyio.run(interact, d, "base", modern)
+                self.assertNotEqual(base, anyio.run(interact, d, "full", modern))
+                self.assertNotEqual(base, anyio.run(interact, d, "score", modern))
+                self.assertEqual(base, anyio.run(interact, d, "base", modern))
 
     def test_raw_stdout_json_only_and_eof(self):
         with tempfile.TemporaryDirectory() as d:

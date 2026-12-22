@@ -224,18 +224,18 @@ class AlertReadTests(unittest.TestCase):
                             names={t.name for t in (await client.list_tools()).tools}
                             self.assertLessEqual(set(EVENT_DISPATCH),names)
                             fixture=await client.call_tool("sm_webhook_lifecycle",{"fixture_ref":"pr11-signed-v1"})
-                            self.assertFalse(fixture.isError)
-                            self.assertEqual(fixture.structuredContent["provenance"],"fixture")
+                            self.assertFalse(fixture.is_error)
+                            self.assertEqual(fixture.structured_content["provenance"],"fixture")
                             f0=await client.call_tool("sm_events_replay",{})
-                            self.assertFalse(f0.isError)
-                            self.assertEqual(f0.structuredContent["provenance"],"derived")
-                            self.assertEqual(len(f0.structuredContent["data"]["records"]),1)
+                            self.assertFalse(f0.is_error)
+                            self.assertEqual(f0.structured_content["provenance"],"derived")
+                            self.assertEqual(len(f0.structured_content["data"]["records"]),1)
                             for n,lane in EVENT_DISPATCH.items():
                                 if lane in {"lifecycle","replay"}: continue
                                 a={"review_ref":"fixture"} if lane=="review" else {"feed_id":"unverified"} if lane=="no_ws" else {}
                                 o=await client.call_tool(n,a)
-                                self.assertTrue(o.isError)
-                                self.assertEqual(o.structuredContent["error"]["code"],
+                                self.assertTrue(o.is_error)
+                                self.assertEqual(o.structured_content["error"]["code"],
                                    "POLICY_DENIED" if lane=="review" else "BLOCKED_PROVIDER_CONTRACT" if lane=="no_ws"
                                    else "BLOCKED_AUTHORIZATION")
             anyio.run(go)

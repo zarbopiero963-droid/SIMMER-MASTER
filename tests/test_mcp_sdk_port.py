@@ -19,7 +19,7 @@ from unittest.mock import patch
 from mcp import types, ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.server import Server
-from mcp.shared.memory import create_connected_server_and_client_session
+from mcp_wire_clients import create_connected_server_and_client_session
 
 from simmer_master import mcp_stdio as gateway
 from simmer_master.mcp import sdk_compat, toronto_http, toronto_account_http, http, admin_stdio
@@ -60,11 +60,12 @@ def digest(tools):
                    sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()]
 
 
-async def snapshot():
+async def snapshot(mode='legacy'):
     result = {}
     async def observe(name, server):
-        async with create_connected_server_and_client_session(server) as client:
-            result[name] = digest((await client.list_tools()).tools)
+        from mcp import Client
+        async with Client(server, mode=mode) as client:
+            result[name] = digest((await client.session.list_tools()).tools)
     reads = gateway.SimmerRestReads(transport=deny_io, catalog_enabled=True,
                                    portfolio_enabled=True, risk_enabled=True, events_enabled=True,
                                    authorised_sim_agent_id='fixture-agent')
@@ -141,10 +142,12 @@ async def snapshot():
         await observe('fixture_accounting',report_server(fp,fa))
         for role in ('owner','admin','operator','auditor'):
             profile=SimpleNamespace(store=object(),principal=Principal('fixture-client',role),dispatch=deny_io)
-            result['admin_'+role]=digest(await admin_stdio.make_server(profile).list_tools())
+            await observe('admin_'+role, admin_stdio.make_server(profile))
     async with stdio_client(StdioServerParameters(command=sys.executable,args=['-m','simmer_master.multiprovider.stdio','--without-simmer'],env={'PYTHONPATH':os.pathsep.join(map(str,sys.path))})) as streams:
         async with ClientSession(*streams) as client:
-            await client.initialize(); result['providerless_core']=digest((await client.list_tools()).tools)
+            if mode == 'legacy': await client.initialize()
+            else: await client.discover()
+            result['providerless_core']=digest((await client.list_tools()).tools)
     return result
 
 
@@ -192,6 +195,9 @@ class SDKPortTests(unittest.TestCase):
     def test_exact_legacy_descriptor_goldens(self):
         self.assertEqual(asyncio.run(snapshot()), GOLDEN)
 
+    def test_exact_modern_descriptor_goldens(self):
+        self.assertEqual(asyncio.run(snapshot("2026-07-28")), GOLDEN)
+
     def test_adapter_delegation_and_error_contract(self):
         async def exercise(factory, list_deco, call_deco, get_delegate, set_delegate, *, validate):
             s=factory('fixture');seen=[]
@@ -202,21 +208,31 @@ class SDKPortTests(unittest.TestCase):
             async def call(name,args):
                 seen.append((name,args));return {'n':args['n'] if type(args['n']) is int else 0}
             prev=get_delegate(s)
-            async def fenced(request):
-                if request.params.name!='fixture':return types.ServerResult(types.CallToolResult(isError=True,content=[types.TextContent(type='text',text='DENIED')]))
-                return await prev(request)
+            async def fenced(ctx, params):
+                if params.name!='fixture':return types.CallToolResult(isError=True,content=[types.TextContent(type='text',text='DENIED')])
+                return await prev(ctx, params)
             set_delegate(s,fenced)
             async with create_connected_server_and_client_session(s) as c:
                 rows=[]
                 for name,args in [('fixture',{'n':2}),('fixture',{'n':'bad'}),('unknown',{}),('fixture',{'n':2,'x':1})]:
-                    rows.append((await c.call_tool(name,args)).model_dump(mode='json',by_alias=True,exclude_none=True))
+                    row=(await c.call_tool(name,args)).model_dump(mode='json',by_alias=True,exclude_none=True)
+                    # SDK2 unified client model supplies this default even on legacy.
+                    self.assertEqual(row.pop('resultType'), 'complete')
+                    rows.append(row)
             return rows,seen
-        def direct_get(s):return s.request_handlers[types.CallToolRequest]
-        def direct_set(s,h):s.request_handlers[types.CallToolRequest]=h
+        # Exact SDK1 native results captured on immutable PORT baseline.
+        def ok(n):
+            return {'content':[{'type':'text','text':json.dumps({'n':n},indent=2)}],
+                    'structuredContent':{'n':n},'isError':False}
+        def denied(message):
+            return {'content':[{'type':'text','text':message}],'isError':True}
         for validate in (True,False):
-            direct=asyncio.run(exercise(Server,lambda s:s.list_tools(),lambda s,**kw:s.call_tool(**kw),direct_get,direct_set,validate=validate))
             compat=asyncio.run(exercise(sdk_compat.new_server,sdk_compat.register_list_tools,sdk_compat.register_call_tool,sdk_compat.call_tool_delegate,sdk_compat.set_call_tool_delegate,validate=validate))
-            self.assertEqual(direct,compat)
+            expected_rows=[ok(2),
+                denied("Input validation error: 'bad' is not of type 'integer'") if validate else ok(0),
+                denied('DENIED'),
+                denied("Input validation error: Additional properties are not allowed ('x' was unexpected)") if validate else ok(2)]
+            self.assertEqual(compat[0],expected_rows)
             expected=[('fixture',{'n':2})] if validate else [('fixture',{'n':2}),('fixture',{'n':'bad'}),('fixture',{'n':2,'x':1})]
             self.assertEqual(compat[1],expected)
         self.assertEqual(sdk_compat.tool_input_schema(types.Tool(name='x',inputSchema={'type':'object'})),{'type':'object'})

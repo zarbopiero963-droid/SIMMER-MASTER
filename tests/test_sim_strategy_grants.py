@@ -205,7 +205,7 @@ class StrategyAuthorizationTests(unittest.TestCase):
     def test_operational_mcp_denies_after_revocation_on_open_clients(self):
         import json
         import anyio
-        from mcp.shared.memory import create_connected_server_and_client_session
+        from mcp_wire_clients import create_connected_server_and_client_session
         from simmer_master.mcp.admin import AdminStore, OperationalGate, Principal
         from simmer_master.mcp_stdio import build_server, EvidenceStore
         from simmer_master.rest_reads import SimmerRestReads
@@ -232,29 +232,29 @@ class StrategyAuthorizationTests(unittest.TestCase):
                 async with create_connected_server_and_client_session(server_b) as b:
                     self.assertEqual([x.name for x in (await a.list_tools()).tools], [name])
                     self.assertEqual((await b.list_tools()).tools, [])
-                    self.assertTrue((await b.call_tool(name, BASE)).isError)
-                    self.assertFalse((await a.call_tool(name, BASE)).isError)
+                    self.assertTrue((await b.call_tool(name, BASE)).is_error)
+                    self.assertFalse((await a.call_tool(name, BASE)).is_error)
                     store.confirm(owner, store.propose(owner, "issue", expires=self.now + 90,
                                                      scope=dict(gate_b.scope, tool=name)))
                     confirm_displayed(store, owner, store.propose(owner, "revoke", grant_id=grant))
                     self.assertEqual((await a.list_tools()).tools, [])
-                    self.assertTrue((await a.call_tool(name, BASE)).isError)
+                    self.assertTrue((await a.call_tool(name, BASE)).is_error)
                     fresh_intent = BASE | {"idempotency_key": "fixture-strategy-revoked-fresh-01"}
                     for session in (a,):
                         reply = await session.call_tool(name, fresh_intent)
-                        self.assertTrue(reply.isError)
-                        denial = reply.structuredContent or json.loads(reply.content[0].text)
+                        self.assertTrue(reply.is_error)
+                        denial = reply.structured_content or json.loads(reply.content[0].text)
                         self.assertEqual(denial["error"]["code"], "SCOPE_DENIED")
                     op = next(x["operation"] for x in store.audit(owner) if x["action"] == "admit")
                     status_tool = "sm_operation_status"
                     recovery = dict(gate_a.scope, mode="READ_ONLY", tool=status_tool)
-                    self.assertTrue((await a.call_tool(status_tool, {"operation_id": op})).isError)
+                    self.assertTrue((await a.call_tool(status_tool, {"operation_id": op})).is_error)
                     confirm_displayed(store, owner, store.propose(owner, "issue", scope=recovery, expires=self.now + 90))
                     self.assertEqual([x.name for x in (await a.list_tools()).tools], [status_tool])
-                    self.assertFalse((await a.call_tool(status_tool, {"operation_id": op})).isError)
-                    self.assertTrue((await b.call_tool(status_tool, {"operation_id": op})).isError)
+                    self.assertFalse((await a.call_tool(status_tool, {"operation_id": op})).is_error)
+                    self.assertTrue((await b.call_tool(status_tool, {"operation_id": op})).is_error)
                     self.assertEqual([x.name for x in (await b.list_tools()).tools], [name])
-                    self.assertFalse((await b.call_tool(name, fresh_intent)).isError)
+                    self.assertFalse((await b.call_tool(name, fresh_intent)).is_error)
             self.assertEqual(len(self.calls), 2)
             self.assertEqual([x["client"] for x in reversed(store.audit(owner))
                               if x["action"] == "admit"], [client_a.client, client_b.client])
@@ -263,7 +263,7 @@ class StrategyAuthorizationTests(unittest.TestCase):
     def test_two_authorized_mcp_clients_share_real_journal_claim(self):
         import anyio
         from contextlib import AsyncExitStack
-        from mcp.shared.memory import create_connected_server_and_client_session
+        from mcp_wire_clients import create_connected_server_and_client_session
         from simmer_master.mcp.admin import AdminStore, OperationalGate, Principal
         from simmer_master.mcp_stdio import build_server, EvidenceStore
         from simmer_master.rest_reads import SimmerRestReads
@@ -305,15 +305,15 @@ class StrategyAuthorizationTests(unittest.TestCase):
                     async with anyio.create_task_group() as group:
                         for index in range(2):
                             group.start_soon(submit, index)
-                self.assertEqual(sum(not reply.isError for reply in results), 1)
+                self.assertEqual(sum(not reply.is_error for reply in results), 1)
                 audit = [row for row in store.audit(owner) if row.get("operation")]
                 self.assertEqual(len(audit), 2)
                 self.assertEqual(len({row["operation"] for row in audit}), 1)
                 for index, (session, result) in enumerate(zip(sessions, results)):
                     status = await session.call_tool("sm_operation_status", {"operation_id": audit[0]["operation"]})
-                    self.assertEqual(status.isError, result.isError)
+                    self.assertEqual(status.is_error, result.is_error)
                     self.assertEqual(next(row["claim_recorded"] for row in audit
-                                          if row["client"] == ("first", "second")[index]), not result.isError)
+                                          if row["client"] == ("first", "second")[index]), not result.is_error)
                 self.assertEqual(len(self.calls), 1)
         anyio.run(run)
 

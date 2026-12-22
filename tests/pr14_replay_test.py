@@ -136,14 +136,14 @@ class RuntimeTest(unittest.TestCase):
                                          ("sm_post_troubleshoot",{"error_class":"unknown"}),
                                          ("sm_capabilities",{})):
                                 observed=await m.call_tool(n,p)
-                                self.assertFalse(observed.isError,observed)
-                                self.assertEqual(observed.structuredContent["provenance"],"fixture" if n=="sm_capabilities" else "derived")
-                                self.assertEqual(observed.structuredContent["source"],"local_fixture" if n=="sm_capabilities" else "project")
+                                self.assertFalse(observed.is_error,observed)
+                                self.assertEqual(observed.structured_content["provenance"],"fixture" if n=="sm_capabilities" else "derived")
+                                self.assertEqual(observed.structured_content["source"],"local_fixture" if n=="sm_capabilities" else "project")
                             for n,p,error in (("sm_skill_catalog",{},"POLICY_DENIED"),
                                 ("sm_post_troubleshoot",{"message":"private"},"VALIDATION_ERROR"),
                                 ("sm_experiment_run",{"review_ref":"fixture"},"POLICY_DENIED"),
                                 ("sm_get_skills_mine",{},"BLOCKED_AUTHORIZATION")):
                                 o=await m.call_tool(n,p)
-                                self.assertTrue(o.isError)
-                                self.assertEqual(o.structuredContent["error"]["code"],error)
+                                self.assertTrue(o.is_error)
+                                self.assertEqual(o.structured_content["error"]["code"],error)
             anyio.run(go)

@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import unittest
 
-from mcp.shared.memory import create_connected_server_and_client_session
+from mcp_wire_clients import create_connected_server_and_client_session
 
 from simmer_master.events.collector import Collector, Frame, Stream, Transport
 from simmer_master.events.collector_stdio import TOOL, market_data_server
@@ -23,14 +23,14 @@ class CollectorStdioTest(unittest.IsolatedAsyncioTestCase):
         async with create_connected_server_and_client_session(server) as client:
             self.assertEqual([x.name for x in (await client.list_tools()).tools], [TOOL])
             ok = await client.call_tool(TOOL, args)
-            self.assertFalse(ok.isError)
+            self.assertFalse(ok.is_error)
             good = json.loads(ok.content[0].text)
             self.assertEqual(good["scope"], args)
             self.assertEqual(good["source_at"], now.isoformat())
             self.assertEqual(good["received_at"], now.isoformat())
             self.assertEqual(good["values"], {"bid:0.23000000001": "18"})
             wrong = await client.call_tool(TOOL, {**args, "environment": "LIVE"})
-            self.assertTrue(wrong.isError)
+            self.assertTrue(wrong.is_error)
             wall[0] += timedelta(seconds=1)
             stale = json.loads((await client.call_tool(TOOL, args)).content[0].text)
             self.assertEqual(stale["status"], "stale")
@@ -86,5 +86,5 @@ class CollectorStdioTest(unittest.IsolatedAsyncioTestCase):
                     reopened._db.execute("CREATE TRIGGER broken_mcp BEFORE UPDATE ON fences "
                                          "BEGIN SELECT RAISE(ABORT, 'fixture failure'); END")
                     failed = await client.call_tool(TOOL, args)
-                    self.assertTrue(failed.isError)
+                    self.assertTrue(failed.is_error)
                     self.assertNotIn('"bid": "new"', failed.content[0].text)
