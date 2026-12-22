@@ -44,3 +44,33 @@ Ops. Wheel R2 costruito/installato offline, modulo e entrypoint verificati;
 plan/diagnose/backup/restore dalla console installata PASS con identità
 sintetiche e nessuno staging residuo nel percorso normale. Revisione
 indipendente e CI sullo SHA finale ancora necessarie.
+
+## Tranche di osservazione risorse (base #164)
+
+Main di partenza `f056dba76a17aef7b73cc36afa034cf115553cbc`,
+CI post-merge #164 2/2 verde. `observe-resources` aggiunge esclusivamente
+un osservatore foreground locale dei contatori Linux visibili, con prove
+di durata da primo campione completo, gap BOOTTIME, soglie RAM e
+filesystem, campioni JSON Lines e uscita non-zero al primo problema.
+La soglia scelta per il futuro collaudo congiunto Agent37 è 1536 MiB RAM:
+non si avvia tale collaudo da questo helper. Nessuna attestazione di
+workload, per-process CPU/RSS, cgroup, H24 o disponibilità pubblica.
+STOP_REQUIRED informa il supervisore, non arresta processi.
+22/22 test Product Ops mirati (13 preesistenti +9), con falsi PASS
+negati su gap, bassa risorsa, dato assente, clock, permessi, sintassi e
+latenza della prima lettura. Smoke CLI effettivo cloud privato
+1 secondo e 2 campioni, nessuna rete. I test sintetici non dimostrano
+la continuità H24 né il carico della VPS Basic. Nessun incremento DAG:
+40/76 software, 36 residue +19 condizionali; PRODUCT-OPS resta parziale.
+
+R2 #165: revisione R1 NON APPROVABILE (B1 gap sequenziale, B2 durata
+sovrastimata; M1 contatori impossibili; M2 supervisore/timeout).
+Correzione: finestre conservative [inizio,fine] di ciascuna acquisizione,
+gap superiore fine corrente − inizio precedente, durata inferiore inizio
+corrente − fine prima acquisizione. Riproduzione B1 disco t0→t149
+(gap90) ora STOP_REQUIRED; B2 ultimo campione disco t1/RAM t81 non
+conclude al secondo campione, occorre una nuova osservazione reale.
+Contatori fstatvfs/MemTotal incoerenti non verificabili. Guida specifica
+supervisore esterno per syscall/pipe bloccata; nessun processo controllato.
+Suite mirata R2 25/25 Product Ops; revisione indipendente sullo SHA
+aggiornato e CI complete richieste. H24 NOT_RUN.
