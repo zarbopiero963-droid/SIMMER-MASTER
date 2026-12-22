@@ -22,6 +22,12 @@ async def _serve_core():
 
 def main(argv=None):
     args = list(sys.argv[1:] if argv is None else argv)
+    if "--strategy-management" in args:
+        if args[:2] != ["--without-simmer", "--strategy-management"]:
+            parser = argparse.ArgumentParser(description=__doc__)
+            parser.error("Strategy management requires explicit providerless bootstrap")
+        from ..strategy_management_stdio import main as strategy_main
+        return strategy_main(args[2:])
     if "--without-simmer" not in args:
         from .simmer_plugin import SIMMER
         return SIMMER.serve_stdio(args)

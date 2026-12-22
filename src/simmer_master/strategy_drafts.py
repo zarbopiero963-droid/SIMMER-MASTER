@@ -72,11 +72,22 @@ class DraftStore:
     """Append-only scoped snapshots; not a ConfigStore or activation source."""
 
     def __init__(self, path, *, subject, provider, environment, account,
-                 validate_for_review=None):
+                 validate_for_review=None, read_only=False, existing_only=False, access_guard=None, require_current_review_validation=False):
         # Trusted local callback. Never take this from an untrusted client.
         self._validate_for_review = validate_for_review
+        if type(require_current_review_validation) is not bool:
+            raise DraftError("Explicit review validation setting required")
+        self._require_current_review_validation=require_current_review_validation
+        self._access_guard = access_guard
+        if type(read_only) is not bool or type(existing_only) is not bool:
+            raise DraftError("Explicit draft access mode required")
+        self._read_only = read_only
         self._scope = json.dumps(tuple(map(_id, (subject, provider, environment, account))))
         self._path = Path(path).absolute()
+        if self._read_only or existing_only or access_guard is not None:
+            with self._tx():
+                pass
+            return
         try:
             fd = os.open(self._path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError:
@@ -135,6 +146,8 @@ class DraftStore:
 
     @contextmanager
     def _tx(self, *, write=False, initialize=False):
+        if write and self._read_only:
+            raise DraftError("Draft storage is read-only")
         mode = "rw" if write else "ro"
         try:
             flags = self._path.lstat().st_mode
@@ -152,6 +165,8 @@ class DraftStore:
                     version, = db.execute("PRAGMA user_version").fetchone()
                     if (application_id, version) != (_APPLICATION_ID, 5):
                         raise DraftError("Not a draft database")
+                    if self._access_guard is not None:
+                        self._access_guard.check(db, self._scope, write=write)
                 yield db
                 db.commit()
         except (sqlite3.Error, OSError) as exc:
@@ -259,7 +274,35 @@ class DraftStore:
             db.execute("""INSERT INTO b1_draft_requests
                 (scope,request,draft,revision,operation) VALUES(?,?,?,?,?)""",
                 (self._scope, request, draft, revision, operation))
+            kind={"ARCHIVED":"ARCHIVED","REMOVED":"LOGICALLY_REMOVED"}.get(state)
+            if kind is None:
+                kind="RESTORED" if operation.startswith("RESTORE:") else "DUPLICATED" if source_id is not None else "DRAFT_CREATED" if current==0 else "DRAFT_UPDATED"
+            self._record_local_event(db,draft,revision,kind)
             return self._result(draft, revision, encoded, state)
+
+    def _record_local_event(self,db,draft,revision,kind):
+        # Only M1 guarded mutations contribute to this local journal. Do not
+        # infer notifications from old unguarded B1 revisions.
+        if self._access_guard is None:
+            return
+        seq=db.execute('SELECT COALESCE(MAX(seq),0)+1 FROM m1_draft_event_v1 WHERE scope=?',(self._scope,)).fetchone()[0]
+        _revision(seq)
+        db.execute("""INSERT INTO m1_draft_event_v1 VALUES(?,?,?,?,?,strftime('%Y-%m-%dT%H:%M:%fZ','now'))""",
+                   (self._scope,seq,draft,revision,kind))
+
+    def events_page(self,*,after=0,limit=25):
+        """Append-only local configuration events, not delivered notifications."""
+        after=_revision(after);limit=self._limit(limit)
+        with self._tx() as db:
+            present=db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='m1_draft_event_v1'").fetchone()
+            if not present:
+                return {"items":[],"next_after":None,"next_poll_after":after,"coverage":"M1_GUARDED_EVENTS_NOT_INITIALIZED","delivery":"LOCAL_POLL_ONLY","executable":False}
+            rows=db.execute("""SELECT seq,draft,revision,kind,recorded_at FROM m1_draft_event_v1
+                WHERE scope=? AND seq>? ORDER BY seq LIMIT ?""",(self._scope,after,limit+1)).fetchall()
+        return {"items":[{"seq":seq,"id":d,"revision":r,"kind":k,"recorded_at":t,"executable":False} for seq,d,r,k,t in rows[:limit]],
+                "next_after":rows[limit-1][0] if len(rows)>limit else None,
+                "next_poll_after":rows[min(len(rows),limit)-1][0] if rows else after,
+                "coverage":"M1_GUARDED_EVENTS_ONLY","delivery":"LOCAL_POLL_ONLY","executable":False}
 
     def metadata(self, draft):
         """Current revision time (None for historical rows predating timestamps)."""
@@ -269,6 +312,58 @@ class DraftStore:
         if head is None or head[2] == "REMOVED":
             raise DraftError("Unknown draft")
         return {"id": draft, "revision": head[0], "state": head[2], "recorded_at": head[3]}
+
+    @property
+    def scope(self):
+        return dict(zip(("subject", "provider", "environment", "account"), json.loads(self._scope)))
+
+    @property
+    def read_only(self):
+        return self._read_only
+
+    @property
+    def access_guard(self):
+        return self._access_guard
+
+    @contextmanager
+    def read_authority(self):
+        """Hold a scoped read admission snapshot through a local report."""
+        with self._tx():
+            yield
+
+    def _review_snapshot(self, db, draft):
+        head = self._head(db, draft)
+        if head is None or head[2] == "REMOVED":
+            raise DraftError("Unknown draft")
+        revision, payload, state, recorded_at = head
+        result = {"id":draft,"revision":revision,"draft_state":state,
+                  "recorded_at":recorded_at,"configuration_state":state,
+                  "review":None,"execution_status":"NOT_CONNECTED","executable":False,
+                  "payload":json.loads(payload)}
+        if state == "DRAFT":
+            row = db.execute("""SELECT r.review,r.summary,c.review FROM b1_draft_reviews r
+                LEFT JOIN b1_draft_confirmations c ON (c.scope,c.review)=(r.scope,r.review)
+                WHERE r.scope=? AND r.draft=? AND r.revision=?""",(self._scope,draft,revision)).fetchone()
+            if row:
+                result["configuration_state"] = "SAVED" if row[2] is not None else "VALIDATED"
+                result["review"] = self._review_result(draft,revision,row[0],row[1],result["configuration_state"])
+        return result
+
+    def review_snapshots(self, drafts):
+        """Return exact payload/revision/summary/receipt from one scoped read txn."""
+        if type(drafts) is not tuple or not 1<=len(drafts)<=8:
+            raise DraftError("Expected bounded draft snapshots")
+        identifiers=tuple(_id(d) for d in drafts)
+        if len(set(identifiers))!=len(identifiers):
+            raise DraftError("Repeated draft snapshot identifier")
+        with self._tx() as db:
+            return tuple(self._review_snapshot(db,d) for d in identifiers)
+
+    def review_status(self, draft):
+        """Distinguish draft revision from frozen review/receipt without payload."""
+        snapshot,=self.review_snapshots((draft,))
+        snapshot.pop("payload")
+        return snapshot
 
     @staticmethod
     def _limit(limit):
@@ -310,6 +405,26 @@ class DraftStore:
         return {"revisions": [r for (r,) in rows[:limit]],
                 "next_after": rows[limit - 1][0] if len(rows) > limit else None}
 
+    def audit_history(self,draft,*,after=0,limit=25):
+        """Immutable revision metadata and any review receipt; no activation audit."""
+        draft,after=_id(draft),_revision(after)
+        limit=self._limit(limit)
+        with self._tx() as db:
+            if self._head(db,draft) is None:
+                raise DraftError("Unknown draft")
+            rows=db.execute("""SELECT v.revision,v.state,v.recorded_at,r.review,c.review
+                FROM b1_draft_revisions v LEFT JOIN b1_draft_reviews r
+                ON (v.scope,v.draft,v.revision)=(r.scope,r.draft,r.revision)
+                LEFT JOIN b1_draft_confirmations c ON (r.scope,r.review)=(c.scope,c.review)
+                WHERE v.scope=? AND v.draft=? AND v.revision>? ORDER BY v.revision LIMIT ?""",
+                (self._scope,draft,after,limit+1)).fetchall()
+        return {"items":[{"revision":r,"draft_state":s,"recorded_at":t,
+                          "review_state":"SAVED" if c else "VALIDATED" if v else None,
+                          "review_receipt_timestamp":None,"executable":False}
+                         for r,s,t,v,c in rows[:limit]],
+                "next_after":rows[limit-1][0] if len(rows)>limit else None,
+                "delivery":"LOCAL_POLL_ONLY","execution_status":"NOT_CONNECTED"}
+
     def compare(self, draft, *, left_revision, right_revision):
         """Return two immutable scoped snapshots and changed top-level keys."""
         left = self.get(draft, revision=_revision(left_revision))
@@ -349,11 +464,13 @@ class DraftStore:
                 review = secrets.token_hex(24)
                 db.execute("INSERT INTO b1_draft_reviews VALUES(?,?,?,?,?)",
                            (self._scope, draft, expected, review, summary))
+                self._record_local_event(db,draft,expected,"REVIEW_VALIDATED")
             else:
                 review, frozen = existing
                 if summary != frozen:
                     raise DraftError("Review summary changed; save a new revision")
-            return self._review_result(draft, expected, review, summary, "VALIDATED")
+            confirmed = db.execute("SELECT 1 FROM b1_draft_confirmations WHERE scope=? AND review=?",(self._scope,review)).fetchone()
+            return self._review_result(draft, expected, review, summary, "SAVED" if confirmed else "VALIDATED")
 
     def _current_revision(self, db, draft):
         return db.execute("""SELECT COALESCE(MAX(revision),0)
@@ -375,10 +492,18 @@ class DraftStore:
             if row is None:
                 raise DraftError("Unknown draft review")
             summary, confirmed = row
+            if self._require_current_review_validation:
+                # Validate the immutable exact revision and frozen summary before
+                # inserting a confirmation. Older unqualified callback outputs
+                # are never silently confirmed by a newer management client.
+                payload=db.execute("SELECT payload FROM b1_draft_revisions WHERE scope=? AND draft=? AND revision=?",(self._scope,draft,revision)).fetchone()
+                if payload is None or not callable(self._validate_for_review) or _encode(self._validate_for_review(json.loads(payload[0]))) != summary:
+                    raise DraftError("Frozen review must be revalidated")
             if confirmed is None:
                 if self._current_revision(db, draft) != revision:
                     raise DraftError("Draft revision conflict")
                 db.execute("INSERT INTO b1_draft_confirmations VALUES(?,?)", (self._scope, review))
+                self._record_local_event(db,draft,revision,"CONFIGURATION_SAVED")
             return self._review_result(draft, revision, review, summary, "SAVED")
 
     def get(self, draft, *, revision=None):
