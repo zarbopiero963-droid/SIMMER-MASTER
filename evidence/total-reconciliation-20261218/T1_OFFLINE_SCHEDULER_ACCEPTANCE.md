@@ -23,3 +23,11 @@ SQLite privato con ammissione di soli campioni sintetici e ricevute terminali no
 Selezione esplicita di una sola revisione per strategia e lease. Configurare una revisione non la seleziona. Cambio di revisione o ritiro revocano i grant preesistenti; tornare alla revisione precedente non li riabilita. Il riavvio non eredita la selezione. Le ricevute storiche sono consultabili nello stesso scope anche a scheduler spento e non costituiscono nuove ammissioni. La migrazione da schema sperimentale v1 conserva le evidenze ma revoca i grant e lascia il lease spento.
 
 Prova subprocess: arresto immediatamente prima del commit, nessuna ricevuta; arresto dopo commit ma prima della risposta, una sola ricevuta recuperabile senza riattivare lo scheduler. Test concorrente: ammissione e revoca si serializzano, nessuna nuova ammissione dopo la revoca. **8/8 mirati**. Valutazione delle regole R1, ciclo scheduler, contabilità e H24 ancora non dimostrati.
+
+## Verifica riproducibile schema e inventario
+
+Test specifico sulla transizione v1 → v2: ricevuta preesistente conservata, lease spento, selezione da rifare e grant precedente negato anche dopo nuova selezione. **9/9 test mirati**. Il censimento dei moduli è rigenerato dal codice, non aggiornato manualmente.
+
+### Confine da rispettare nell'integrazione R1
+
+L'orientamento della regola non è un ordine e non deve diventare consumabile dal dispatch. Prima di ammettere operatori temporali, salvare in un'unica transazione gli input accettati oppure uno stato versionato equivalente, la traccia e l'eventuale consumo ONCE. Lo stato deve essere legato a scope, mercato e revisione esatta. Dimostrare parità con R1 su sequenze di input ordinate, aggiornamenti mancanti, UNKNOWN, riavvio e retry dopo risposta persa. Non inizializzare FOR/CROSS/ONCE a stato vuoto dopo un crash; non accettare gli snapshot scartati come storia della regola. Qualsiasi storia non verificabile blocca la decisione. Contabilità sintetica e integrazione del ciclo rimangono non implementate in questa tranche.

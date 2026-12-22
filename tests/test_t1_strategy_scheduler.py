@@ -182,3 +182,22 @@ class OfflineSchedulerTest(unittest.TestCase):
         self.assertIn(status, {"ADMITTED_SYNTHETIC", "GRANT_DENIED"})
         self.assertEqual(self.evidence_count(), int(status == "ADMITTED_SYNTHETIC"))
         self.assertEqual(self.tick(1101)["status"], "GRANT_DENIED")
+
+    def test_v1_migration_preserves_receipt_without_restoring_grants(self):
+        self.grant()
+        self.assertEqual(self.tick(1001)["status"], "ADMITTED_SYNTHETIC")
+        # v1 and v2 have identical control, grants, schedules and evidence tables.
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("DROP TABLE selection")
+            db.execute("PRAGMA user_version=1")
+        migrated = self.open()
+        self.assertEqual(self.tick(1100, store=migrated)["status"], "DISABLED")
+        self.assertEqual(migrated.receipt(strategy="a", revision=1, slot_ms=1000)["sample"],
+                         "sample")
+        migrated.set_enabled(True)
+        self.assertEqual(self.tick(1100, store=migrated)["status"], "REVISION_NOT_SELECTED")
+        migrated.select("a", 1)
+        self.assertEqual(self.tick(1100, store=migrated)["status"], "GRANT_DENIED")
+        with self.assertRaisesRegex(ScheduleError, "already used"):
+            migrated.grant("g", strategy="a", revision=1, expires_ms=1250)
+        self.assertEqual(self.evidence_count(), 1)
