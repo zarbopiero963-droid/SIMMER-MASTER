@@ -144,6 +144,55 @@ class ProjectionTests(unittest.TestCase):
                 rb.decode_public_metadata(value)
 
 
+    def test_strict_json_rejects_nonfinite_overflow_and_excess_depth(self):
+        for value in (b'{"a":1e9999}', b'{"a":-1e9999}',
+                      b'{"a":NaN}', b'{"a":Infinity}', b'{"a":-Infinity}',
+                      b'{"a":' + b"[" * 700 + b"0" + b"]" * 700 + b"}",
+                      b'{"a":' + b"1" * 1400 + b"}",
+                      b'{"a":[' + b"0," * 17000 + b"0]}",
+                      b'{"a":"\\ud800"}'):
+            with self.subTest(length=len(value)):
+                with self.assertRaises(rb.BootstrapError):
+                    rb.decode_public_metadata(value)
+        # Ordinary nested and exponent-valued public extension data remains
+        # byte-decodable and serializable without nonstandard numeric values.
+        value = rb.decode_public_metadata(b'{"a":{"b":[-1e2,1.5e-2,true,null,"ok"]}}')
+        self.assertEqual(value, {"a": {"b": [-100.0, .015, True, None, "ok"]}})
+        json.dumps(value, allow_nan=False)
+
+    def test_already_decoded_json_validation_before_copy(self):
+        cycle = []
+        cycle.append(cycle)
+        dict_cycle = {}
+        dict_cycle["loop"] = dict_cycle
+        depth = 0
+        for _ in range(700):
+            depth = [depth]
+        class Hook:
+            def __deepcopy__(self, _memo):
+                raise AssertionError("unapproved copy hook ran")
+            def __repr__(self):
+                raise AssertionError("unapproved repr ran")
+        from decimal import Decimal
+        cases = [
+            float("nan"), float("inf"), float("-inf"), depth,
+            cycle, dict_cycle, Hook(), Decimal("1.0"), b"bytes",
+            (1, 2), {1: "not a JSON key"}, {"x": "\ud800"},
+            10 ** 1400, [0] * 17000, "a" * 65537,
+        ]
+        for i, bad in enumerate(cases):
+            for side in ("oauth", "oidc"):
+                with self.subTest(i=i, side=side):
+                    with self.assertRaisesRegex(rb.BootstrapError, "^METADATA_JSON_"):
+                        self.project(**{side: native() | {"fixture-extension": bad}})
+        shared = {"a": [1.5, True, None, "valid"]}
+        doc = native() | {"extension": [shared, shared]}
+        for projected in self.project(doc, doc):
+            self.assertEqual(projected["extension"], doc["extension"])
+            self.assertEqual(json.loads(json.dumps(projected, allow_nan=False)), projected)
+        self.assertEqual(doc["extension"], [shared, shared])
+
+
 class CounterTests(unittest.TestCase):
     def test_forward_exact_asgi_messages_and_no_request_content(self):
         async def verify():
@@ -204,6 +253,33 @@ class CounterTests(unittest.TestCase):
             self.assertEqual(len(snapshot), 2)
             self.assertEqual({row["phase"] for row in snapshot}, {"START", "4XX_OTHER"})
             self.assertTrue(all(row["count"] == 7 and row["protocol"] == "MULTIPLE" and row["mcp_method_hint"] == "MULTIPLE" for row in snapshot))
+        asyncio.run(verify())
+
+    def test_protocol_versions_exact_allowlisted_categories(self):
+        async def verify():
+            async def app(scope, receive, send):
+                await send({"type": "http.response.start", "status": 200})
+            async def unused():
+                self.fail("unexpected read")
+            async def send(_):
+                return None
+            observer = rb.BootstrapCounters(app)
+            expected = {
+                b"2024-11-05": "LEGACY_2024_11_05",
+                b"2025-03-26": "LEGACY_2025_03_26",
+                b"2025-06-18": "LEGACY_2025_06_18",
+                b"2025-11-25": "LEGACY_2025_11_25",
+                b"2026-07-28": "MODERN_2026_07_28",
+                b"fixture-unrecognized-version": "OTHER",
+            }
+            for value in expected:
+                await observer({"type": "http", "method": "POST", "path": "/mcp",
+                                "headers": [(b"mcp-protocol-version", value)]}, unused, send)
+            rows = observer.snapshot()
+            self.assertEqual({row["protocol"] for row in rows}, set(expected.values()))
+            self.assertEqual(len(rows), len(expected) * 2)
+            self.assertNotIn("fixture-unrecognized-version", str(rows))
+            self.assertTrue(all(row["count"] == 1 for row in rows))
         asyncio.run(verify())
 
     def test_bucket_cap_reports_overflow_without_eviction(self):
@@ -279,8 +355,8 @@ class CounterTests(unittest.TestCase):
                 self.assertNotIn("evil.example", str(snapshot))
                 self.assertTrue(any(r["phase"] == "401" and not r["authorization_present"] for r in snapshot))
                 self.assertTrue(any(r["phase"] == "403" and r["origin_present"] for r in snapshot))
-                self.assertTrue(any(r["phase"] == "400" and r["protocol"] == "MODERN" and r["mcp_method_hint"] == "SERVER_DISCOVER" for r in snapshot))
+                self.assertTrue(any(r["phase"] == "400" and r["protocol"] == "MODERN_2026_07_28" and r["mcp_method_hint"] == "SERVER_DISCOVER" for r in snapshot))
                 self.assertTrue(any(r["phase"] == "200" and r["route"] == "RESOURCE_METADATA_CATALOG" for r in snapshot))
-                self.assertTrue(any(r["phase"] == "400" and r["protocol"] == "LEGACY_2024" for r in snapshot))
+                self.assertTrue(any(r["phase"] == "400" and r["protocol"] == "LEGACY_2024_11_05" for r in snapshot))
                 self.assertTrue(any(r["phase"] == "200" and r["authorization_present"] and r["route"] == "CATALOG_MCP" and r["mcp_method_hint"] == "ABSENT" for r in snapshot))
         asyncio.run(verify())

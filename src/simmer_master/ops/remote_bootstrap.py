@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 import json
+import math
 from http import HTTPStatus
 from threading import Lock
 from urllib.parse import urlsplit
@@ -44,6 +45,63 @@ def _invalid_constant(_):
     raise BootstrapError("METADATA_PARSE")
 
 
+def _validate_json_document(document):
+    """Bound and validate the JSON tree even for already-decoded callers.
+
+    Only builtin JSON values are accepted, without executing arbitrary
+    copy/serialization hooks. Traversal counts repeated aliases as separate
+    JSON occurrences and rejects recursive containers.
+    """
+    if type(document) is not dict:
+        raise BootstrapError("METADATA_DOCUMENT")
+    nodes = characters = 0
+    active = set()
+
+    def visit(value, depth):
+        nonlocal nodes, characters
+        nodes += 1
+        if nodes > 16384 or depth > 64:
+            raise BootstrapError("METADATA_JSON_LIMIT")
+        kind = type(value)
+        if kind is str:
+            characters += len(value)
+            if characters > 65536:
+                raise BootstrapError("METADATA_JSON_LIMIT")
+            if any(0xD800 <= ord(char) <= 0xDFFF for char in value):
+                raise BootstrapError("METADATA_JSON_VALUE")
+        elif kind is float:
+            if not math.isfinite(value):
+                raise BootstrapError("METADATA_JSON_VALUE")
+        elif kind is int:
+            if value.bit_length() > 4096:
+                raise BootstrapError("METADATA_JSON_LIMIT")
+        elif kind is bool or value is None:
+            return
+        elif kind in (dict, list):
+            identity = id(value)
+            if identity in active:
+                raise BootstrapError("METADATA_JSON_CYCLE")
+            if len(value) > 16384 - nodes:
+                raise BootstrapError("METADATA_JSON_LIMIT")
+            active.add(identity)
+            try:
+                if kind is dict:
+                    for key, child in value.items():
+                        if type(key) is not str:
+                            raise BootstrapError("METADATA_JSON_VALUE")
+                        visit(key, depth + 1)
+                        visit(child, depth + 1)
+                else:
+                    for child in value:
+                        visit(child, depth + 1)
+            finally:
+                active.remove(identity)
+        else:
+            raise BootstrapError("METADATA_JSON_VALUE")
+
+    visit(document, 0)
+
+
 def decode_public_metadata(data):
     """Strictly decode a bounded native JSON document, not a signed JWT."""
     if type(data) is not bytes or not 1 <= len(data) <= 65536:
@@ -55,8 +113,7 @@ def decode_public_metadata(data):
         raise
     except (ValueError, RecursionError):
         raise BootstrapError("METADATA_PARSE") from None
-    if type(document) is not dict:
-        raise BootstrapError("METADATA_DOCUMENT")
+    _validate_json_document(document)
     return document
 
 
@@ -170,6 +227,7 @@ def project_discovery_scopes(oauth_document, oidc_document, *, issuer, registere
         raise BootstrapError("METADATA_ISSUER_ENDPOINTS")
     scopes = _registered_scopes(registered_scopes)
     for document in (oauth_document, oidc_document):
+        _validate_json_document(document)
         _check_document(document, issuer, scopes)
     # Both discovery surfaces must agree on any common security endpoint,
     # including explicit issuer and stable callback issuer identification.
@@ -196,8 +254,13 @@ _ROUTES = {
     "/api/oidc/token": "TOKEN",
 }
 _METHODS = frozenset({"GET", "POST", "HEAD", "OPTIONS", "DELETE"})
-_LEGACY = frozenset({b"2025-03-26", b"2025-06-18", b"2025-11-25"})
-_MODERN = b"2026-07-28"
+_PROTOCOL_VERSIONS = {
+    b"2024-11-05": "LEGACY_2024_11_05",
+    b"2025-03-26": "LEGACY_2025_03_26",
+    b"2025-06-18": "LEGACY_2025_06_18",
+    b"2025-11-25": "LEGACY_2025_11_25",
+    b"2026-07-28": "MODERN_2026_07_28",
+}
 _MCP_METHODS = {
     b"server/discover": "SERVER_DISCOVER",
     b"initialize": "INITIALIZE",
@@ -231,12 +294,8 @@ def _request_categories(scope):
         elif name == b"mcp-protocol-version":
             if version != "ABSENT":
                 version = "MULTIPLE"
-            elif type(value) is bytes and value in _LEGACY:
-                version = "LEGACY"
-            elif type(value) is bytes and value == _MODERN:
-                version = "MODERN"
-            elif type(value) is bytes and value == b"2024-11-05":
-                version = "LEGACY_2024"
+            elif type(value) is bytes:
+                version = _PROTOCOL_VERSIONS.get(value, "OTHER")
             else:
                 version = "OTHER"
         elif name == b"mcp-method":

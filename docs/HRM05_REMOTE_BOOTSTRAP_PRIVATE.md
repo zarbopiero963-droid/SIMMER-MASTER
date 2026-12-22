@@ -100,7 +100,11 @@ documento comune per ampliare gli scope di una risorsa.
 
 Controlli obbligatori dell'helper:
 - JSON decodificato strettamente (UTF-8, max 64 KiB, senza chiavi
-  duplicate o costanti JSON non valide), documenti unsigned;
+  duplicate), documenti unsigned; sia decode sia proiezione diretta
+  accettano solo tipi JSON nativi, numeri finiti, caratteri Unicode
+  senza surrogate isolate e rifiutano cicli, oltre 64 livelli,
+  16.384 nodi (chiavi incluse), 65.536 caratteri complessivi o interi
+  di più di 4.096 bit. Errori fissi, nessun valore di input negli errori;
 - stesso issuer HTTPS con marker di issuer identification, endpoint
   nativi HTTPS same-origin, endpoints comuni identici, PKCE S256,
   metodo public `none`, response type code, grant authorization_code,
@@ -154,8 +158,10 @@ propria memoria e la perde al riavvio.
 
 Dati: classi fisse metodo HTTP, route nota (catalogo/account, resource
 metadata, OAuth/OIDC metadata, authorization, token; altri in OTHER),
-versione protocollo (assente, legacy supportata, legacy 2024,
-moderna, altra o multipla), presenza booleana di Authorization/Origin,
+versione protocollo (enum distinti LEGACY_2024_11_05,
+LEGACY_2025_03_26, LEGACY_2025_06_18, LEGACY_2025_11_25,
+MODERN_2026_07_28, ABSENT, OTHER o MULTIPLE, senza valori raw
+per versioni ignote; osservare un enum non implica supporto), presenza booleana di Authorization/Origin,
 hint del metodo MCP da header `Mcp-Method` (initialize/server-discover,
 tools-list/call, initialized, ping, assente, altro o multiplo),
 fase START o status HTTP categorizzato. L'hint è un dato dichiarato
@@ -214,6 +220,29 @@ verificato, il cap non è operativo o emerge un dato inatteso,
 non conservare l'output, non abbassare le protezioni e fermare
 il pilot. I contatori ASGI non sostituiscono questo controllo edge;
 nessuna nuova telemetria di rete è attivata da questa tranche.
+
+### Criterio di lettura per un eventuale nuovo pilot
+
+Solo dopo autorizzazione, separare le finestre di prova ChatGPT e
+Claude e rilevare gli snapshot aggregati prima/dopo ciascuna senza
+log raw. L'account resta non esposto finché il catalogo non supera
+la prova effettiva. I contatori non provano l'identità di un client,
+il possesso del token o la causa esatta: indicano possibili fasi di
+interruzione da incrociare con il risultato osservato.
+
+| Differenza osservata | Fase da approfondire (non verdetto) |
+| --- | --- |
+| Edge senza richieste, con osservazione verificata completa | Pre-edge, client o raggiungibilità. |
+| POST con header versione moderna e 400 | Coerente con il protocollo moderno non supportato dall'attuale pin; verificare altre condizioni di rifiuto. |
+| MCP 401 e metadata 200 all'edge, nessun authorize | Bootstrap, registrazione statica o configurazione client cached. |
+| Authorize 303 senza prova di first factor/consenso | Navigazione o callback pre-login; il 303 non prova la validità della richiesta. |
+| Token 4xx | Fase exchange; la causa precisa rimane da diagnosticare. |
+| Token 200, seguito da MCP 401 nella finestra | Verifica di enforcement, senza presumere che si tratti dello stesso token. |
+
+In mancanza di copertura verificata per una fase, o con overflow,
+saturazione, richieste simultanee o risultati ambigui, dichiarare
+quella parte non verificabile. Nessun fallback o indebolimento di
+auth/isolamento; fermare il pilot entro il limite autorizzato.
 
 ## Esito dello sviluppo
 
