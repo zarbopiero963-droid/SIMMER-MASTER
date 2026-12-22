@@ -73,6 +73,22 @@ class Tests(TestCase):
             with self.assertRaises(p2.ReadError): api.read(op,**params)
         self.assertFalse(t.calls)
 
+    def test_sx_market_page_wrong_scope_duplicates_oversize_empty_cursor(self):
+        row={"marketHash":"0x"+"ab"*32,"sportXEventId":"EVENT","leagueId":1,"sportId":2}
+        filters=dict(eventId="EVENT",leagueId=1,sportIds=[2],pageSize=1)
+        for data,err in (
+            ({"markets":[dict(row,sportXEventId="WRONG")]}, "MARKET_OUTSIDE_PARENT"),
+            ({"markets":[dict(row,leagueId=True)]}, "MARKET_OUTSIDE_PARENT"),
+            ({"markets":[dict(row,sportId=3)]}, "MARKET_OUTSIDE_PARENT"),
+            ({"markets":[row,dict(row,marketHash="0x"+"AB"*32)]}, "DUPLICATE_MARKET_ID"),
+            ({"markets":[row,dict(row,marketHash="0x"+"cd"*32)]}, "INVALID_PAGE"),
+            ({"markets":[row],"nextKey":""}, "INVALID_RESPONSE")):
+            t=Scripted(meta(),(200,sx_envelope(data)))
+            with self.assertRaisesRegex(p2.ReadError,err):
+                p2.SXMainnetPublicRead(t,lambda:NOW).read("getActiveMarkets",**filters)
+        t=Scripted(meta(),(200,sx_envelope({"markets":[row]})))
+        self.assertEqual(p2.SXMainnetPublicRead(t,lambda:NOW).read("getActiveMarkets",**filters).data["markets"],[row])
+
     def test_sx_continuation_does_not_repeat(self):
         t=Scripted(meta(),(200,sx_envelope({"markets":[],"nextKey":"same"})),
                    meta(),(200,sx_envelope({"markets":[],"nextKey":"same"})))
@@ -218,3 +234,130 @@ class MCPTests(IsolatedAsyncioTestCase):
             self.assertFalse(good.is_error,good.content)
             self.assertEqual(good.structured_content["data"]["asset_id"],"56")
             self.assertEqual(len(t.calls),2)
+
+class RateLimitTests(TestCase):
+    def test_upstream_retry_after_all_three_transports_and_poly_production(self):
+        from simmer_master.multiprovider.public_read_limits import RateLimitedGET, retry_delay
+        self.assertEqual(retry_delay("180"),180)
+        self.assertEqual(retry_delay("1"),60)
+        self.assertEqual(retry_delay("bogus"),60)
+        self.assertEqual(retry_delay("9"*40),float("inf"))
+        clients=[
+            (p2._sx_get,p2.SX_ORIGIN+"/sports",()),
+            (p2._kalshi_get,kalshi.ROOTS[kalshi.PRODUCTION_PUBLIC]+"/markets",()),
+            (p2._simmer_get,p2.SIMMER_HEALTH,()),
+            (poly._production_get,poly.ROUTES["events"],(("limit","1"),))]
+        with patch.object(p2.httpx,"Client") as http, patch("simmer_master.multiprovider.public_read_limits.monotonic") as clock:
+            http_response=http.return_value.__enter__.return_value.stream.return_value.__enter__.return_value
+            http_response.status_code=429
+            http_response.headers={"Retry-After":"180"}
+            for fn,url,query in clients:
+                clock.return_value=100
+                getter=RateLimitedGET(fn)
+                before=http.call_count
+                with self.assertRaises((p2.ReadError,kalshi.ReadError,poly.ReadError)) as caught:
+                    getter("GET",url,query)
+                self.assertEqual(caught.exception.http_status,429)
+                self.assertEqual(caught.exception.retry_after,180)
+                clock.return_value=279
+                self.assertEqual(getter("GET",url,query),(429,b""))
+                self.assertEqual(http.call_count,before+1)
+                clock.return_value=280
+                with self.assertRaises((p2.ReadError,kalshi.ReadError,poly.ReadError)):
+                    getter("GET",url,query)
+                self.assertEqual(http.call_count,before+2)
+
+class SXAdditionalContextTests(TestCase):
+    def test_scoped_context_rejects_bad_rows(self):
+        h="0x"+"ab"*32
+        for op,params,data in (
+            ("getSports",{},[{"sportId":1},{"sportId":1}]),
+            ("getLeagues",{"sportId":1},[{"leagueId":2,"sportId":3}]),
+            ("getActiveLeagues",{"sportId":1},[{"leagueId":2,"sportId":True}]),
+            ("getActiveFixtures",{"leagueId":2},[{"eventId":"e","leagueId":3}]),
+            ("getFixtureStatus",{"sportXEventIds":["e"]},{"other":{"status":1}}),
+            ("getLiveScores",{"sportXEventIds":["e"]},[{"sportXeventId":"other"}]),
+            ("getPublicTradesV3",{"eventId":"e1"},{"trades":[{"tradeId":"1","marketHash":h,"eventId":"e2"}]}),
+            ("getPublicTradesV3",{"marketHash":h},{"trades":[{"tradeId":"1","marketHash":"0x"+"cd"*32}]}),
+            ("getPublicTradesV3",{},{"trades":[{"tradeId":"1","marketHash":h},{"tradeId":"1","marketHash":h}]}),
+            ("getPublicTradesV3",{},{}),
+            ("findMarkets",{"marketHashes":[h]},[{"marketHash":"0x"+"cd"*32}]),
+            ("getActiveMarkets",{"eventId":"event"},{"markets":[{"marketHash":h,"sportXeventId":"event","sportXEventId":"other"}]})):
+            with self.subTest(op=op),self.assertRaises(p2.ReadError):
+                p2.SXMainnetPublicRead(Scripted(meta(),(200,sx_envelope(data))),lambda:NOW).read(op,**params)
+
+    def test_all_twelve_sx_routes_under_mainnet_pin(self):
+        h="0x"+"ab"*32
+        for op,params,data,path in (
+            ("getSports",{},[{"sportId":1}],"sports"),
+            ("getLeagues",{"sportId":1},[{"leagueId":2,"sportId":1}],"leagues"),
+            ("getActiveLeagues",{"sportId":1},[{"leagueId":2,"sportId":1}],"leagues/active"),
+            ("getActiveFixtures",{"leagueId":2},[{"eventId":"e","leagueId":2}],"fixture/active"),
+            ("getFixtureStatus",{"sportXEventIds":["e"]},{"e":{"status":1}},"fixture/status"),
+            ("getLiveScores",{"sportXEventIds":["e"]},[{"sportXeventId":"e"}],"live-scores"),
+            ("searchEvents",{"query":"term"},[],"search"),
+            ("getActiveMarkets",{"eventId":"event"},{"markets":[{"sportXeventId":"event","marketHash":h}]},"markets/active"),
+            ("findMarkets",{"marketHashes":[h]},[{"marketHash":h}],"markets/find"),
+            ("getPopularMarkets",{},[{"marketHash":h}],"markets/popular"),
+            ("getPublicTradesV3",{"eventId":"xx"},{"trades":[{"marketHash":h,"tradeId":"1","eventId":"xx"}]},"trades-v3/public"),
+            ("getMetadataObv3",{},None,"metadata/obv3")):
+            t=Scripted(meta(),*([(200,sx_envelope(data))] if data is not None else []))
+            result=p2.SXMainnetPublicRead(t,lambda:NOW).read(op,**params)
+            self.assertEqual(t.calls[-1][1],p2.SX_ORIGIN+"/"+path)
+            self.assertEqual(result.profile,p2.SX_MAINNET)
+
+class CompleteMCPReadTests(IsolatedAsyncioTestCase):
+    async def test_each_of_27_descriptors_dispatches_to_expected_fixture(self):
+        from test_kalshi_public_r104 import SERIES, EVENT, BOOK, TRADE, S, E, M
+        from test_polymarket_public import page, trade, resolution
+        h="0x"+"ab"*32
+        sx_cases=[
+            ("get_sports",{},[{"sportId":1}]),
+            ("get_leagues",{"sportId":1},[{"leagueId":2,"sportId":1}]),
+            ("get_active_leagues",{"sportId":1},[{"leagueId":2,"sportId":1}]),
+            ("get_active_fixtures",{"leagueId":2},[{"eventId":"e","leagueId":2}]),
+            ("get_fixture_status",{"sportXEventIds":["e"]},{"e":{"status":1}}),
+            ("get_live_scores",{"sportXEventIds":["e"]},[{"sportXeventId":"e"}]),
+            ("search_events",{"query":"term"},[]),
+            ("get_active_markets",{},{"markets":[{"marketHash":h}]}),
+            ("find_markets",{"marketHashes":[h]},[{"marketHash":h}]),
+            ("get_popular_markets",{},[{"marketHash":h}]),
+            ("get_public_trades_v3",{"eventId":"xx"},{"trades":[{"marketHash":h,"tradeId":"1","eventId":"xx"}]}),
+            ("get_metadata_obv3",{},None)]
+        kal_cases=[
+            ("get_series_list",{},{"series":[SERIES]}),
+            ("get_series",{"series_ticker":S},{"series":SERIES}),
+            ("get_events",{},{"events":[EVENT],"cursor":""}),
+            ("get_event",{"event_ticker":E},{"event":EVENT,"markets":[MARKET]}),
+            ("get_markets",{},{"markets":[MARKET],"cursor":""}),
+            ("get_market",{"ticker":M},{"market":MARKET}),
+            ("get_market_orderbook",{"ticker":M},BOOK),
+            ("get_trades",{},{"trades":[TRADE],"cursor":""})]
+        poly_cases=[
+            ("events",{},[{"events":[]}]),
+            ("markets",{"version":"v2"},[{"markets":[market_row()]}]),
+            ("book",{"version":"v2","condition":CONDITION,"asset_id":"56"},[{"markets":[market_row()]},book()]),
+            ("price",{"version":"v2","condition":CONDITION,"asset_id":"56","side":"BUY"},[{"markets":[market_row()]},{"price":"0.4"}]),
+            ("trades",{"condition":CONDITION},[page([trade()])]),
+            ("resolution",{"condition":CONDITION},[{"data":[resolution()]}])]
+        sx_t=Scripted(*(item for _,_,d in sx_cases for item in ([meta(),(200,sx_envelope(d))] if d is not None else [meta()])))
+        kal_t=Scripted(*[(200,d) for _,_,d in kal_cases])
+        poly_t=Scripted(*[(200,d) for _,_,ds in poly_cases for d in ds])
+        sim_t=Scripted((200,{}))
+        for reader,cases,t in (
+            (p2.SXMainnetPublicRead(sx_t,lambda:NOW),sx_cases,sx_t),
+            (p2.KalshiProductionPublicRead(kalshi.PRODUCTION_PUBLIC,kal_t,lambda:NOW),kal_cases,kal_t),
+            (poly.PolymarketProductionPublicRead(poly_t,lambda:NOW),poly_cases,poly_t),
+            (p2.SimmerProductionPublicRead(sim_t,lambda:NOW),[("health",{}, {})],sim_t)):
+            async with create_connected_server_and_client_session(build_server(reader)) as client:
+                listed={tool.name for tool in (await client.list_tools()).tools}
+                checked=set()
+                for suffix,args,_ in cases:
+                    name="sm_prod_public_"+reader.profile.provider+"_"+suffix
+                    out=await client.call_tool(name,args)
+                    self.assertFalse(out.is_error,(name,out.content))
+                    self.assertEqual(out.structured_content["execution"],"DISABLED")
+                    self.assertEqual(out.structured_content["certification"],"NOT_RUN")
+                    checked.add(name)
+                self.assertEqual(checked,listed)
+            self.assertFalse(t.responses)

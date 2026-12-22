@@ -31,8 +31,11 @@ Il processo espone esclusivamente i tool del profilo scelto; nessuna selezione
 provider da parametri, redirect, credenziale o profilo di fallback. TLS verificato,
 client HTTP fresco senza proxy ambientali, cookie persistenti o Authorization;
 timeout e dimensione risposta limitati. Risposta oversize: errore esplicito,
-ridurre la pagina; nessuna troncatura. 429: nessun retry automatico e pausa
-locale di 60 s nel server MCP. Il clock di ricezione non prova freschezza del
+ridurre la pagina; nessuna troncatura. 429: nessun retry automatico; pausa
+locale non inferiore a 60 s e rispetto di Retry-After (secondi o data HTTP)
+nelle quattro istanze direct; nessun tentativo mentre il gate è attivo.
+Il limite è locale al processo, non distribuito. Non aggirare il rate limit
+con riavvio o istanze parallele. Il clock di ricezione non prova freschezza del
 dato provider. I cursori MCP sono opachi, isolati per processo, profilo, operazione
 e filtri; TTL 15 minuti e cache LRU di 128 handle (non 128 pagine totali).
 Un input cursor è conservato per retry in caso di risposta persa; scadenza,
@@ -46,7 +49,12 @@ integrazione con D1, P1 e MCP remoto non dichiarata. Nessun aumento del conteggi
 delle unità completate. API REST/SDK precedenti conservate. La costruzione
 di un profilo non significa che sia abilitato all'esecuzione.
 
-Test mirati: 14 casi P2, regressioni dei tre reader preesistenti, listing e tool
-call mediante SDK MCP reale in memoria, 130 pagine consecutive fixture,
-cursori, cross-profile, guard negative, source e separazione.
+Test mirati R2: 19 casi P2, 27/27 descrittori effettivamente chiamati via
+SDK MCP in memoria, regressioni dei tre reader preesistenti, 130 pagine
+consecutive fixture, cursori, cross-profile, guard negative, source e
+separazione. SX: pageSize esplicito 25 di default; parent/event/league/sport,
+duplicati normalizzati e page bounds con rifiuto fail-closed; stato fixture,
+score, trades pubblici e filtri verificati. Le due grafie osservate/documentate
+di sportXeventId sono accettate soltanto se non in conflitto. Un cursore
+vuoto non è una prova di fine scansione.
 La revisione indipendente e CI devono verificare lo SHA esatto prima del merge.

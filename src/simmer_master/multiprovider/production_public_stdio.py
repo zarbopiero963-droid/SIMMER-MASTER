@@ -188,7 +188,7 @@ def build_server(reader):
                 return result
             except (p2.ReadError,poly.ReadError,kalshi.ReadError) as e:
                 if e.http_status==429:
-                    retry_until=monotonic()+60
+                    retry_until=monotonic()+max(60.0,e.retry_after)
                 return _err(e.code)
             except (ValueError,TypeError,KeyError,RecursionError,OverflowError):
                 return _err("INVALID_RESPONSE")

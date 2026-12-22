@@ -10,6 +10,7 @@ from types import MappingProxyType
 import httpx
 
 from .core import Environment, Market, MarketKey, Outcome, Profile
+from .public_read_limits import RateLimitedGET, is_direct, retry_delay
 
 PAPER_PUBLIC = Profile("polymarket", Environment.PAPER)
 PRODUCTION_PUBLIC = Profile("polymarket", Environment.LIVE)
@@ -43,8 +44,8 @@ _DIRECT_QUERIES = MappingProxyType({
 class ReadError(ValueError):
     """Fixed reason only, without provider body, identifiers or pagination token."""
 
-    def __init__(self, code, http_status=None):
-        self.code, self.http_status = code, http_status
+    def __init__(self, code, http_status=None, retry_after=60.0):
+        self.code, self.http_status, self.retry_after = code, http_status, retry_after
         super().__init__(code)
 
 
@@ -377,7 +378,7 @@ def _project(op, raw, context, profile=PAPER_PUBLIC):
     return {op: data}, raw.get("next_cursor")
 
 
-def _direct_get(method, endpoint, query):
+def _direct_get(method, endpoint, query, *, honor_retry_after=False):
     """One bounded public HTTPS request; never forward client credentials."""
     if method != "GET" or endpoint not in _DIRECT_QUERIES:
         raise ReadError("TRANSPORT_DENIED")
@@ -396,6 +397,8 @@ def _direct_get(method, endpoint, query):
             with client.stream("GET", endpoint, params=query) as response:
                 if monotonic() > end:
                     raise ReadError("TRANSPORT_TIMEOUT")
+                if honor_retry_after and response.status_code == 429:
+                    raise ReadError("PROVIDER_RATE_LIMIT",429,retry_delay(response.headers.get("Retry-After")))
                 if response.status_code != 200:
                     return response.status_code, b""
                 if response.headers.get("content-encoding", "identity").lower() != "identity":
@@ -412,6 +415,10 @@ def _direct_get(method, endpoint, query):
         raise ReadError("TRANSPORT_TIMEOUT") from None
     except httpx.HTTPError:
         raise ReadError("TRANSPORT_FAILED") from None
+
+
+def _production_get(method, endpoint, query):
+    return _direct_get(method, endpoint, query, honor_retry_after=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -476,7 +483,8 @@ class PolymarketPublicRead:
             when = self.clock()
             if type(when) is not datetime or when.utcoffset() is None:
                 raise ValueError
-            source = "POLYMARKET_PUBLIC_REST_HTTPS" if self.transport is _direct_get else "POLYMARKET_PUBLIC_REST_INJECTED"
+            source = ("POLYMARKET_PUBLIC_REST_HTTPS" if self.transport is _direct_get or
+                      is_direct(self.transport, _production_get) else "POLYMARKET_PUBLIC_REST_INJECTED")
             return Snapshot(self.profile, operation, endpoint, when.astimezone(timezone.utc), source, data, cursor)
         except ReadError:
             raise
@@ -488,6 +496,10 @@ class PolymarketProductionPublicRead(PolymarketPublicRead):
     """Explicit LIVE-labelled public observation only; never an execution adapter."""
 
     __slots__ = ()
+
+    @classmethod
+    def direct(cls):
+        return cls(RateLimitedGET(_production_get), lambda: datetime.now(timezone.utc))
 
     @property
     def profile(self):

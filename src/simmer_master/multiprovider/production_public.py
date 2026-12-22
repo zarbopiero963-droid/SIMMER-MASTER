@@ -15,6 +15,7 @@ from urllib.parse import urlencode
 import httpx
 
 from .core import Environment, Profile
+from .public_read_limits import RateLimitedGET, is_direct, retry_delay
 from . import kalshi_public as kalshi
 from . import polymarket_public as poly
 from . import sx_v3_read as sx
@@ -31,8 +32,8 @@ DEADLINE = 10.0
 
 
 class ReadError(ValueError):
-    def __init__(self, code, http_status=None):
-        self.code, self.http_status = code, http_status
+    def __init__(self, code, http_status=None, retry_after=60.0):
+        self.code, self.http_status, self.retry_after = code, http_status, retry_after
         super().__init__(code)
 
 
@@ -78,6 +79,8 @@ def _bounded_get(url, pairs, max_bytes):
             with client.stream("GET", url, params=pairs) as response:
                 if monotonic() > deadline:
                     raise ReadError("TRANSPORT_TIMEOUT")
+                if response.status_code == 429:
+                    raise ReadError("PROVIDER_RATE_LIMIT",429,retry_delay(response.headers.get("Retry-After")))
                 if response.status_code != 200:
                     return response.status_code, b""
                 if response.headers.get("content-encoding", "identity").lower() != "identity":
@@ -118,7 +121,7 @@ def _kalshi_get(method, url, pairs):
     try:
         return _bounded_get(url, pairs, kalshi.MAX_RESPONSE)
     except ReadError as e:
-        raise kalshi.ReadError(e.code, e.http_status) from None
+        raise kalshi.ReadError(e.code, e.http_status, e.retry_after) from None
 
 
 def _simmer_get(method, url, pairs):
@@ -137,10 +140,73 @@ def _invoke(transport, url, query):
     if type(status) is not int:
         raise ReadError("INVALID_RESPONSE")
     if status != 200:
-        raise ReadError({401: "PROVIDER_UNAUTHENTICATED", 403: "PROVIDER_DENIED",
-                         429: "PROVIDER_RATE_LIMIT", 503: "PROVIDER_UNAVAILABLE"}.get(
+        raise ReadError({400: "PROVIDER_BAD_REQUEST", 401: "PROVIDER_UNAUTHENTICATED",
+                         403: "PROVIDER_DENIED", 404: "PROVIDER_NOT_FOUND", 405: "PROVIDER_METHOD_DENIED",
+                         422: "PROVIDER_BAD_REQUEST", 429: "PROVIDER_RATE_LIMIT", 503: "PROVIDER_UNAVAILABLE"}.get(
                              status, "PROVIDER_HTTP_ERROR"), status)
     return status, body
+
+
+def _sx_event_id(row, names):
+    # Official pin uses sportXeventId; some recorded provider fixtures use
+    # sportXEventId. Never silently choose between conflicting aliases.
+    values = [row[name] for name in names if name in row]
+    if not values or any(type(v) is not str or not v for v in values) or len(set(values)) != 1:
+        raise ReadError("INVALID_EVENT_ID")
+    return values[0]
+
+
+def _sx_unique_rows(rows, identity):
+    if type(rows) is not list:
+        raise ReadError("INVALID_RESPONSE")
+    seen=set()
+    for row in rows:
+        if type(row) is not dict:
+            raise ReadError("INVALID_RESPONSE")
+        key=identity(row)
+        if key in seen:
+            raise ReadError("DUPLICATE_ID")
+        seen.add(key)
+
+
+def _sx_id(row, name, kind):
+    value=row.get(name)
+    if type(value) is not kind or (kind is str and not value) or (kind is int and value<0):
+        raise ReadError("INVALID_RESPONSE")
+    return value
+
+
+def _sx_validate_context(operation, data, params):
+    if operation == "getSports":
+        _sx_unique_rows(data,lambda row:_sx_id(row,"sportId",int))
+    elif operation in {"getLeagues","getActiveLeagues"}:
+        _sx_unique_rows(data,lambda row:_sx_id(row,"leagueId",int))
+        if "sportId" in params and any(_sx_id(row,"sportId",int)!=params["sportId"] for row in data):
+            raise ReadError("RESPONSE_OUTSIDE_PARENT")
+    elif operation == "getActiveFixtures":
+        _sx_unique_rows(data,lambda row:_sx_event_id(row,("sportXEventId","sportXeventId","eventId")))
+        if any(_sx_id(row,"leagueId",int)!=params["leagueId"] for row in data):
+            raise ReadError("RESPONSE_OUTSIDE_PARENT")
+    elif operation == "getFixtureStatus":
+        if not data.keys() <= set(params["sportXEventIds"]) or any(type(row) is not dict for row in data.values()):
+            raise ReadError("RESPONSE_OUTSIDE_PARENT")
+    elif operation == "getLiveScores":
+        def ident(row):return _sx_event_id(row,("sportXEventId","sportXeventId"))
+        _sx_unique_rows(data,ident)
+        if any(ident(row) not in params["sportXEventIds"] for row in data):
+            raise ReadError("RESPONSE_OUTSIDE_PARENT")
+    elif operation == "getPublicTradesV3":
+        rows=data.get("trades")
+        _sx_unique_rows(rows,lambda row:_sx_id(row,"tradeId",str))
+        if len(rows)>params["perPage"]:
+            raise ReadError("INVALID_PAGE")
+        for row in rows:
+            h=_sx_id(row,"marketHash",str)
+            if not sx._HASH.fullmatch(h):
+                raise ReadError("INVALID_RESPONSE")
+            if ("marketHash" in params and h.lower()!=params["marketHash"].lower()
+                    or "eventId" in params and row.get("eventId")!=params["eventId"]):
+                raise ReadError("RESPONSE_OUTSIDE_PARENT")
 
 
 @dataclass(frozen=True, slots=True)
@@ -150,7 +216,7 @@ class SXMainnetPublicRead:
 
     @classmethod
     def direct(cls):
-        return cls(_sx_get, _now)
+        return cls(RateLimitedGET(_sx_get), _now)
 
     def __post_init__(self):
         if not callable(self.transport) or not callable(self.clock):
@@ -172,6 +238,10 @@ class SXMainnetPublicRead:
         if type(operation) is not str or operation not in SX_PUBLIC:
             raise ReadError("OPERATION_NOT_AVAILABLE")
         _, _, spec, _, _ = SX_PUBLIC[operation]
+        if operation == "getActiveMarkets":
+            params.setdefault("pageSize",25)
+        elif operation == "getPublicTradesV3":
+            params.setdefault("perPage",50)
         cursor_field = {"getActiveMarkets": "paginationKey", "getPublicTradesV3": "nextKey"}.get(operation)
         if cursor_field is not None and cursor_field in params:
             raise ReadError("CURSOR_SCOPE_DENIED")
@@ -200,18 +270,35 @@ class SXMainnetPublicRead:
             raise ReadError("PRODUCTION_CHAIN_MISMATCH")
         data = metadata if operation == "getMetadataObv3" else self._read_wire(operation, query)
         next_cursor = None
+        _sx_validate_context(operation,data,params)
+        if operation in {"getActiveMarkets", "findMarkets", "getPopularMarkets"}:
+            rows = data["markets"] if operation == "getActiveMarkets" else data
+            hashes = [row["marketHash"].lower() for row in rows]
+            if len(set(hashes)) != len(hashes):
+                raise ReadError("DUPLICATE_MARKET_ID")
+            if operation == "getActiveMarkets":
+                if len(rows) > params["pageSize"]:
+                    raise ReadError("INVALID_PAGE")
+                for row in rows:
+                    if (("eventId" in params and _sx_event_id(row,("sportXEventId","sportXeventId")) != params["eventId"])
+                        or ("leagueId" in params and (type(row.get("leagueId")) is not int
+                            or row["leagueId"] != params["leagueId"]))
+                        or ("sportIds" in params and (type(row.get("sportId")) is not int
+                            or row["sportId"] not in params["sportIds"]))):
+                        raise ReadError("MARKET_OUTSIDE_PARENT")
+            elif operation == "findMarkets" and not set(hashes) <= {h.lower() for h in params["marketHashes"]}:
+                raise ReadError("MARKET_OUTSIDE_PARENT")
         if type(data) is dict and data.get("nextKey") is not None:
             token = data["nextKey"]
-            if token:
-                try:
-                    token = sx._scalar(token, "string", {})
-                except sx.ReadError:
-                    raise ReadError("INVALID_RESPONSE") from None
-                if cursor_field is None or (has_cursor and token == cursor.token):
-                    raise ReadError("INVALID_RESPONSE")
-                next_cursor = Cursor(self.profile, operation, filters, token)
+            try:
+                token = sx._scalar(token, "string", {"maxLength":4096})
+            except sx.ReadError:
+                raise ReadError("INVALID_RESPONSE") from None
+            if cursor_field is None or (has_cursor and token == cursor.token):
+                raise ReadError("INVALID_RESPONSE")
+            next_cursor = Cursor(self.profile, operation, filters, token)
         return Snapshot(self.profile, operation, _instant(self.clock),
-                        "SX_MAINNET_PUBLIC_HTTPS" if self.transport is _sx_get else "SX_MAINNET_PUBLIC_INJECTED",
+                        "SX_MAINNET_PUBLIC_HTTPS" if is_direct(self.transport, _sx_get) else "SX_MAINNET_PUBLIC_INJECTED",
                         data, next_cursor)
 
 
@@ -222,7 +309,7 @@ class KalshiProductionPublicRead(kalshi.KalshiPublicRead):
 
     @classmethod
     def direct(cls):
-        return cls(kalshi.PRODUCTION_PUBLIC, _kalshi_get, _now)
+        return cls(kalshi.PRODUCTION_PUBLIC, RateLimitedGET(_kalshi_get), _now)
 
     def __post_init__(self):
         super().__post_init__()
@@ -231,7 +318,7 @@ class KalshiProductionPublicRead(kalshi.KalshiPublicRead):
 
     def read(self, operation, **params):
         snap = super().read(operation, **params)
-        return replace(snap, source="KALSHI_PUBLIC_REST_HTTPS" if self.transport is _kalshi_get
+        return replace(snap, source="KALSHI_PUBLIC_REST_HTTPS" if is_direct(self.transport, _kalshi_get)
                        else snap.source)
 
 
@@ -242,7 +329,7 @@ class SimmerProductionPublicRead:
 
     @classmethod
     def direct(cls):
-        return cls(_simmer_get, _now)
+        return cls(RateLimitedGET(_simmer_get), _now)
 
     def __post_init__(self):
         if not callable(self.transport) or not callable(self.clock):
@@ -265,7 +352,7 @@ class SimmerProductionPublicRead:
         # Official health schema is untyped; never interpret it as venue or
         # account availability, nor echo arbitrary provider content.
         return Snapshot(self.profile, "health", _instant(self.clock),
-                        "SIMMER_PUBLIC_HTTPS" if self.transport is _simmer_get else "SIMMER_PUBLIC_INJECTED",
+                        "SIMMER_PUBLIC_HTTPS" if is_direct(self.transport, _simmer_get) else "SIMMER_PUBLIC_INJECTED",
                         {"http_status": 200, "venue_availability": "UNKNOWN",
                          "authenticated_market_data": "NOT_RUN"})
 
