@@ -220,11 +220,87 @@ class TemporalEvaluator:
         self._watermarks = watermarks
         return decision
 
+    def checkpoint(self):
+        """Return JSON-shaped state after arbitration, without pending eligibility."""
+        if self._last_at is None:
+            raise ValueError("No completed observation")
+        return {
+            "version": 1, "rule": rule_sha256(self.rule), "at": self._last_at.isoformat(),
+            "once_used": self._used,
+            "starts": [[list(p), start.isoformat(), last.isoformat()]
+                       for p, (start, last) in sorted(self._starts.items())],
+            "cross": [[list(p), instant.isoformat(), None if p not in self._previous else
+                       format(self._previous[p][0], "f")]
+                      for p, instant in sorted(self._watermarks.items())],
+        }
+
+    @classmethod
+    def from_checkpoint(cls, rule, state):
+        """Restore a bounded state for this exact rule, without implicitly consuming ONCE."""
+        evaluator = cls(rule)
+        if (type(state) is not dict or set(state) !=
+                {"version", "rule", "at", "once_used", "starts", "cross"}
+                or type(state["version"]) is not int or state["version"] != 1
+                or state["rule"] != rule_sha256(rule)
+                or type(state["once_used"]) is not bool
+                or (state["once_used"] and rule.root.op != "ONCE")):
+            raise ValueError("Incompatible rule checkpoint")
+        last = _checkpoint_time(state["at"])
+        paths = {}
+
+        def visit(node, path=()):
+            if node.op == "FOR" or node.op in _CROSS:
+                paths[path] = node.op
+            for i, child in enumerate(node.children):
+                visit(child, path + (i,))
+
+        visit(rule.root)
+        for group in ("starts", "cross"):
+            rows = state[group]
+            if type(rows) is not list or len(rows) > len(paths):
+                raise ValueError("Invalid checkpoint rows")
+            seen = set()
+            for row in rows:
+                if type(row) is not list or len(row) != 3 or type(row[0]) is not list:
+                    raise ValueError("Invalid checkpoint row")
+                if len(row[0]) > 12 or any(type(i) is not int for i in row[0]):
+                    raise ValueError("Invalid checkpoint path")
+                path = tuple(row[0])
+                valid_ops = {"FOR"} if group == "starts" else _CROSS
+                if path in seen or paths.get(path) not in valid_ops:
+                    raise ValueError("Invalid checkpoint path")
+                seen.add(path)
+                instant = _checkpoint_time(row[1])
+                if instant > last:
+                    raise ValueError("Future checkpoint observation")
+                if group == "starts":
+                    if _checkpoint_time(row[2]) != last:
+                        raise ValueError("Noncontiguous FOR checkpoint")
+                    evaluator._starts[path] = (instant, last)
+                else:
+                    evaluator._watermarks[path] = instant
+                    if row[2] is not None:
+                        if type(row[2]) is not str:
+                            raise ValueError("Invalid CROSS checkpoint value")
+                        evaluator._previous[path] = (_value(row[2], "decimal"), instant)
+        evaluator._last_at = last
+        evaluator._used = state["once_used"]
+        return evaluator
+
     def consume(self) -> None:
         """Latch ONCE only after the caller selected this row's action."""
         if not self._eligible:
             raise ValueError("No current ONCE decision to consume")
         self._used, self._eligible = True, False
+
+
+def _checkpoint_time(raw):
+    if type(raw) is not str or len(raw) > 32:
+        raise ValueError("Invalid checkpoint time")
+    value = _utc(datetime.fromisoformat(raw))
+    if value.isoformat() != raw:
+        raise ValueError("Checkpoint time must be canonical UTC")
+    return value
 
 
 def _decide(root, snapshot, now, starts, previous, watermarks, used):

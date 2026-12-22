@@ -68,8 +68,14 @@ class TestRuleReplay(unittest.TestCase):
         restored = OfflineRuleStream(branches)
         step(restored, 1, missing=True)
         step(restored, 2)
+        state = json.loads(json.dumps(stream.checkpoint()))
+        checkpointed = OfflineRuleStream.from_checkpoint(branches, state)
         original, rebuilt = step(stream, 3), step(restored, 3)
         self.assertEqual(rebuilt, original)
+        self.assertEqual(step(checkpointed, 3), original)
+        state[1]["version"] = True
+        with self.assertRaises(ValueError):
+            OfflineRuleStream.from_checkpoint(branches, state)
         self.assertIsNone(rebuilt[0])
         self.assertEqual(rebuilt[2][1]["decision"]["reason"], "LATCHED")
 

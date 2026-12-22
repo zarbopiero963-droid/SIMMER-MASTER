@@ -84,6 +84,21 @@ class OfflineRuleStream:
         self._branches = branches
         self._evaluators = tuple(TemporalEvaluator(b.condition) for b in branches)
 
+    def checkpoint(self):
+        """Snapshot state after a completed selection."""
+        return [engine.checkpoint() for engine in self._evaluators]
+
+    @classmethod
+    def from_checkpoint(cls, branches, state):
+        if type(state) is not list or len(state) != len(branches):
+            raise ValueError("Incompatible stream checkpoint")
+        stream = cls(branches)
+        stream._evaluators = tuple(TemporalEvaluator.from_checkpoint(branch.condition, blob)
+                                   for branch, blob in zip(branches, state, strict=True))
+        if any(blob["at"] != state[0]["at"] for blob in state):
+            raise ValueError("Inconsistent branch times")
+        return stream
+
     def advance(self, snapshot, *, at):
         # Even deferred branches update observation histories. Only the branch
         # that won arbitration may consume ONCE.
