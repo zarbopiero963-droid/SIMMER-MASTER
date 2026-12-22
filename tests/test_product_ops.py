@@ -289,9 +289,9 @@ class PrivateOpsTests(unittest.TestCase):
         report, samples, calls = self.observe_fixture()
         self.assertEqual(calls, 3)
         self.assertEqual(report["observation"], "OBSERVATION_COMPLETE")
-        self.assertEqual(report["elapsed_ns"], 120 * 10**9)
-        self.assertEqual(report["max_gap_ns"], 60 * 10**9)
-        self.assertEqual([x["elapsed_ns"] for x in samples], [0, 60 * 10**9, 120 * 10**9])
+        self.assertEqual(report["guaranteed_span_ns"], 120 * 10**9)
+        self.assertEqual(report["max_gap_upper_bound_ns"], 60 * 10**9)
+        self.assertEqual([x["guaranteed_span_ns"] for x in samples], [0, 60 * 10**9, 120 * 10**9])
         self.assertEqual(report["workload"], "NOT_ATTESTED")
         self.assertEqual(report["h24"], "NOT_RUN")
         self.assertFalse(report["automatic_workload_stop"])
@@ -313,14 +313,14 @@ class PrivateOpsTests(unittest.TestCase):
         report, samples, calls = self.observe_fixture(advance_on_emit=31 * 10**9)
         self.assertEqual((report["observation"], report["reason"], calls),
                          ("STOP_REQUIRED", "OBSERVATION_GAP", 2))
-        self.assertEqual(report["max_gap_ns"], 91 * 10**9)
+        self.assertEqual(report["max_gap_upper_bound_ns"], 91 * 10**9)
 
     def test_resource_observation_threshold_equality_and_short_final_interval(self):
         report, samples, calls = self.observe_fixture(
             duration_seconds=61, values=[(1536*1024**2, 1024**3)] * 3)
         self.assertEqual(calls, 3)
         self.assertEqual(report["observation"], "OBSERVATION_COMPLETE")
-        self.assertEqual(samples[-1]["elapsed_ns"], 61 * 10**9)
+        self.assertEqual(samples[-1]["guaranteed_span_ns"], 61 * 10**9)
         self.assertEqual(report["minimum_ram_bytes"], 1536*1024**2)
 
     def test_resource_observation_invalid_inputs_and_unsafe_dir(self):
@@ -349,11 +349,56 @@ class PrivateOpsTests(unittest.TestCase):
                 patch.object(ops, "_sample_resources", side_effect=sample), \
                 patch.object(ops.time, "sleep", side_effect=sleep):
             report = ops.observe_resources(self.config, duration_seconds=1,
-                interval_seconds=1, max_gap_seconds=10, min_ram_mib=1, min_disk_mib=1,
+                interval_seconds=1, max_gap_seconds=12, min_ram_mib=1, min_disk_mib=1,
                 emit=events.append)
         self.assertEqual(len(events), 2)
-        self.assertEqual(events[0]["elapsed_ns"], 0)
-        self.assertEqual(report["elapsed_ns"], 6 * 10**9)
+        self.assertEqual(events[0]["guaranteed_span_ns"], 0)
+        self.assertEqual(report["guaranteed_span_ns"], 1 * 10**9)
+        self.assertEqual(report["max_gap_upper_bound_ns"], 11 * 10**9)
+
+    def delayed_samples_fixture(self, delays, *, duration, interval, gap):
+        now = [0]
+        events = []
+        def read(fd):
+            now[0] += next(delays) * 10**9
+            return 2*1024**3, 3*1024**3
+        def sleep(seconds):
+            now[0] += int(seconds * 10**9)
+        with patch.object(ops, "_boottime_ns", side_effect=lambda: now[0]), \
+                patch.object(ops, "_sample_resources", side_effect=read), \
+                patch.object(ops.time, "sleep", side_effect=sleep):
+            result = ops.observe_resources(self.config, duration_seconds=duration,
+                interval_seconds=interval, max_gap_seconds=gap, min_ram_mib=1,
+                min_disk_mib=1, emit=events.append)
+        return result, events
+
+    def test_b1_sequential_counter_gap_includes_previous_acquisition_latency(self):
+        result, events = self.delayed_samples_fixture(iter([89, 0]),
+            duration=60, interval=60, gap=90)
+        self.assertEqual(len(events), 2)
+        self.assertEqual(events[0]["acquisition_window_ns"], 89 * 10**9)
+        self.assertEqual(events[1]["gap_upper_bound_ns"], 149 * 10**9)
+        self.assertEqual((result["observation"], result["reason"]),
+                         ("STOP_REQUIRED", "OBSERVATION_GAP"))
+
+    def test_b2_last_slow_sample_cannot_complete_duration_early(self):
+        result, events = self.delayed_samples_fixture(iter([0, 80, 0]),
+            duration=60, interval=1, gap=90)
+        self.assertEqual(len(events), 3)
+        self.assertEqual(events[1]["guaranteed_span_ns"], 1 * 10**9)
+        self.assertEqual(events[2]["guaranteed_span_ns"], 81 * 10**9)
+        self.assertEqual(result["observation"], "OBSERVATION_COMPLETE")
+
+    def test_m1_impossible_disk_counters_are_unverifiable(self):
+        from types import SimpleNamespace
+        for data in (dict(f_bavail=4, f_bfree=3, f_blocks=5, f_frsize=1),
+                     dict(f_bavail=3, f_bfree=5, f_blocks=4, f_frsize=1),
+                     dict(f_bavail=-1, f_bfree=3, f_blocks=5, f_frsize=1),
+                     dict(f_bavail=1, f_bfree=3, f_blocks=5, f_frsize=0)):
+            with self.subTest(data=data), patch.object(ops.os, "fstatvfs",
+                    return_value=SimpleNamespace(**data)), \
+                    patch.object(ops, "_host_available_ram", return_value=123):
+                self.assertEqual(ops._sample_resources(42), (123, None))
 
     def test_resource_observation_clock_regression(self):
         with patch.object(ops, "_boottime_ns", side_effect=[10, 11, 9]), \
@@ -365,10 +410,12 @@ class PrivateOpsTests(unittest.TestCase):
         self.assertEqual(report["observation"], "STOP_REQUIRED")
 
     def test_host_available_ram_strict_parse_and_disk_fd_scope(self):
-        for raw, expected in ((b"MemAvailable: 100 kB\n", 102400),
-                              (b"MemAvailable: 100 MB\n", None),
-                              (b"MemAvailable: -1 kB\n", None),
-                              (b"MemAvailable: 1 kB\nMemAvailable: 2 kB\n", None)):
+        for raw, expected in ((b"MemTotal: 200 kB\nMemAvailable: 100 kB\n", 102400),
+                              (b"MemTotal: 100 kB\nMemAvailable: 100 MB\n", None),
+                              (b"MemTotal: 100 kB\nMemAvailable: -1 kB\n", None),
+                              (b"MemTotal: 100 kB\nMemAvailable: 1 kB\nMemAvailable: 2 kB\n", None),
+                              (b"MemTotal: 100 kB\nMemAvailable: 101 kB\n", None),
+                              (b"MemAvailable: 100 kB\n", None)):
             with self.subTest(raw=raw):
                 with patch("builtins.open", return_value=io.BytesIO(raw)):
                     self.assertEqual(ops._host_available_ram(), expected)

@@ -133,13 +133,23 @@ un filesystem monitorato adeguatamente; il comando non gestisce i file dei
 log. Nessun percorso, hostname, subject, token o dato finanziario compare
 nei campioni. Controllo dell'intervallo in nanosecondi con Linux
 `CLOCK_BOOTTIME`, che include una sospensione; il timestamp UNIX è
-informativo, non decide la durata. Il primo campione non conta come
-tempo trascorso: tutta la durata è misurata dalla prima lettura completa.
-Campioni mancanti/contatori non verificabili, gap sopra soglia, clock
+informativo, non decide la durata. RAM e disco sono letti in sequenza:
+la finestra `acquisition_window_ns` racchiude entrambi. Il limite
+conservativo del gap (`gap_upper_bound_ns`) è fine acquisizione corrente
+meno inizio acquisizione precedente (primo campione: inizio osservatore).
+La durata garantita (`guaranteed_span_ns`) è inizio acquisizione corrente
+meno fine prima acquisizione; il primo campione vale zero. Non si
+presuppone che i due contatori vengano letti nello stesso istante.
+Campioni mancanti/contatori non verificabili o incoerenti (MemAvailable
+oltre MemTotal, o blocchi liberi impossibili), gap sopra soglia, clock
 incoerente o risorse sotto soglia restituiscono `STOP_REQUIRED` (exit 2).
-Il titolare o un supervisore separatamente autorizzato deve arrestare
-soltanto il proprio carico di prova. Il comando non invia segnali e non
-ha capacità di arresto; senza il riepilogo finale non c'è successo.
+Il titolare o un supervisore separatamente autorizzato deve monitorare
+il flusso con timeout indipendente entro la soglia del gap: una syscall
+o una pipe bloccata può impedire all'osservatore di comunicare il ritardo
+o di uscire. In assenza di campioni/riepilogo non attribuire successo;
+il supervisore deve fermare soltanto il proprio carico di prova, non
+i servizi esistenti. Il comando non invia segnali e non ha capacità di
+arresto, né fornisce da solo quel supervisore.
 `OBSERVATION_COMPLETE` (exit 0) significa soltanto durata e campioni
 osservati entro i limiti impostati. Non certifica che un singolo servizio
 sia attivo o che il carico richiesto sia stato effettivamente esercitato.

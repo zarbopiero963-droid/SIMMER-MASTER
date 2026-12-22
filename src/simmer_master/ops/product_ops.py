@@ -101,14 +101,15 @@ def _host_available_ram():
             raw = stream.read(65537)
         if not raw or len(raw) > 65536:
             return None
-        values = [line.split() for line in raw.splitlines()
-                  if line.startswith(b"MemAvailable:")]
-        if len(values) != 1 or len(values[0]) != 3 or values[0][2] != b"kB":
-            return None
-        number = values[0][1]
-        if not number.isdigit():
-            return None
-        return int(number) * 1024
+        counters = []
+        for field in (b"MemTotal:", b"MemAvailable:"):
+            values = [line.split() for line in raw.splitlines() if line.startswith(field)]
+            if (len(values) != 1 or len(values[0]) != 3 or values[0][2] != b"kB"
+                    or not values[0][1].isdigit()):
+                return None
+            counters.append(int(values[0][1]))
+        total, available = counters
+        return available * 1024 if total > 0 and 0 <= available <= total else None
     except (OSError, ValueError):
         return None
 
@@ -118,7 +119,9 @@ def _sample_resources(fd):
     # Only metadata is read; the contents of the private directory are unused.
     try:
         usage = os.fstatvfs(fd)
-        disk = usage.f_bavail * usage.f_frsize if usage.f_frsize > 0 else None
+        valid = (usage.f_frsize > 0 and
+                 0 <= usage.f_bavail <= usage.f_bfree <= usage.f_blocks)
+        disk = usage.f_bavail * usage.f_frsize if valid else None
     except OSError:
         disk = None
     return _host_available_ram(), disk
@@ -145,23 +148,30 @@ def observe_resources(directory, *, duration_seconds, interval_seconds,
     minima = [None, None]
     largest_gap = 0
     try:
-        previous = _boottime_ns()
-        start = None
+        previous_start = previous_end = _boottime_ns()
+        first_end = None
         while True:
             sample_start = _boottime_ns()
             values = _sample_resources(fd)
             now = _boottime_ns()
-            actual_gap = now - previous
-            clock_ok = previous <= sample_start <= now and (start is None or start <= previous)
-            if start is None:
-                start = now
-            elapsed = now - start
-            largest_gap = max(largest_gap, actual_gap)
+            # RAM and disk are sampled sequentially, at unknown individual
+            # instants within each window. Bound *all* inter-counter gaps by
+            # current end minus previous start; do not compare only completions.
+            clock_ok = (previous_start <= previous_end <= sample_start <= now
+                        and (first_end is None or first_end <= previous_end))
+            gap_bound = now - previous_start if clock_ok else None
+            # Likewise the guaranteed span from the first to latest reading
+            # of either counter is current start minus first completion.
+            span = (0 if first_end is None else sample_start - first_end) if clock_ok else None
+            if first_end is None:
+                first_end = now
+            if gap_bound is not None:
+                largest_gap = max(largest_gap, gap_bound)
             checks = [_assessment(value, threshold)
                       for value, threshold in zip(values, (ram, disk))]
             if not clock_ok:
                 reason = "CLOCK_INVALID"
-            elif actual_gap > gap:
+            elif gap_bound > gap:
                 reason = "OBSERVATION_GAP"
             elif "NOT_VERIFIABLE" in checks:
                 reason = "COUNTER_UNAVAILABLE"
@@ -174,16 +184,17 @@ def observe_resources(directory, *, duration_seconds, interval_seconds,
                 if value is not None and value >= 0:
                     minima[index] = value if minima[index] is None else min(minima[index], value)
             emit(_status(mode="PRIVATE_RESOURCE_OBSERVATION_SAMPLE",
-                         sample_index=count, elapsed_ns=elapsed,
-                         unix_time_ns=time.time_ns(), gap_ns=actual_gap,
+                         sample_index=count, guaranteed_span_ns=span,
+                         unix_time_ns=time.time_ns(), gap_upper_bound_ns=gap_bound,
+                         acquisition_window_ns=now-sample_start if clock_ok else None,
                          ram_available_bytes=values[0], disk_free_bytes=values[1],
                          thresholds={"ram_available": checks[0], "disk_free": checks[1]},
                          reason=reason))
-            if reason or elapsed >= duration:
+            if reason or span >= duration:
                 return _status(mode="PRIVATE_RESOURCE_OBSERVATION_SUMMARY",
                                observation="STOP_REQUIRED" if reason else "OBSERVATION_COMPLETE",
-                               reason=reason, samples=count, elapsed_ns=elapsed,
-                               max_gap_ns=largest_gap, minimum_ram_bytes=minima[0],
+                               reason=reason, samples=count, guaranteed_span_ns=span,
+                               max_gap_upper_bound_ns=largest_gap, minimum_ram_bytes=minima[0],
                                minimum_disk_bytes=minima[1],
                                thresholds_mib={"ram": min_ram_mib, "disk": min_disk_mib},
                                policy={"duration_seconds": duration_seconds,
@@ -192,10 +203,10 @@ def observe_resources(directory, *, duration_seconds, interval_seconds,
                                counters_scope="LINUX_VISIBLE_MEMAVAILABLE_PINNED_FILESYSTEM",
                                workload="NOT_ATTESTED", h24="NOT_RUN",
                                automatic_workload_stop=False)
-            previous = now
+            previous_start, previous_end = sample_start, now
             # Include report/output delays and suspend in the next gap check.
             # Sleep cannot cause a missed deadline to be silently accepted.
-            remaining = start + duration - _boottime_ns()
+            remaining = first_end + duration - _boottime_ns()
             wait = min(interval, max(0, remaining))
             if wait:
                 time.sleep(wait / 1_000_000_000)

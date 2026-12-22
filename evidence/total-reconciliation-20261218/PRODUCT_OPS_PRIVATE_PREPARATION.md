@@ -62,3 +62,15 @@ latenza della prima lettura. Smoke CLI effettivo cloud privato
 1 secondo e 2 campioni, nessuna rete. I test sintetici non dimostrano
 la continuità H24 né il carico della VPS Basic. Nessun incremento DAG:
 40/76 software, 36 residue +19 condizionali; PRODUCT-OPS resta parziale.
+
+R2 #165: revisione R1 NON APPROVABILE (B1 gap sequenziale, B2 durata
+sovrastimata; M1 contatori impossibili; M2 supervisore/timeout).
+Correzione: finestre conservative [inizio,fine] di ciascuna acquisizione,
+gap superiore fine corrente − inizio precedente, durata inferiore inizio
+corrente − fine prima acquisizione. Riproduzione B1 disco t0→t149
+(gap90) ora STOP_REQUIRED; B2 ultimo campione disco t1/RAM t81 non
+conclude al secondo campione, occorre una nuova osservazione reale.
+Contatori fstatvfs/MemTotal incoerenti non verificabili. Guida specifica
+supervisore esterno per syscall/pipe bloccata; nessun processo controllato.
+Suite mirata R2 25/25 Product Ops; revisione indipendente sullo SHA
+aggiornato e CI complete richieste. H24 NOT_RUN.
