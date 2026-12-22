@@ -159,6 +159,17 @@ asyncio.run(_serve(build_owner_read_runtime(tor.ReadConfig('synthetic-key',PROXY
         r=self.reader([(200,body({'orders':[order(status='PENDING',expiry=None)]}))])
         with self.assertRaises(ValueError): r.list_active_page({})
 
+    def test_pager_cap_retains_valid_parent_and_returned_child(self):
+        r=self.reader([(200,body({'orders':[order()],'nextKey':'child-key'}))])
+        pager=ActiveOrderPager(r,clock=lambda:1)
+        tokens=[('%024d'%i) for i in range(128)]
+        pager.pages={c:(0,{},'old-'+c,set(),{'old-'+c},None) for c in tokens}
+        result=pager.resume(tokens[0])
+        self.assertEqual(len(pager.pages),128)
+        self.assertIn(result['nextCursor'],pager.pages)
+        self.assertIn(tokens[0],pager.pages)
+        self.assertEqual(pager.resume(tokens[0])['freshness'],'HISTORICAL_PAGE_REPLAY')
+
     def test_native_mcp_four_read_tools_only(self):
         script='''
 import asyncio

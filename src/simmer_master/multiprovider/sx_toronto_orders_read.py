@@ -198,7 +198,7 @@ class ActiveOrderPager:
         self.pages={k:v for k,v in self.pages.items() if now-v[0]<120}
         return now
 
-    def _load(self,filters,key,ids,cursors):
+    def _load(self,filters,key,ids,cursors,protect=None):
         r=self.reader.list_active_page(filters,next_key=key);newids={o['id'].lower() for o in r['orders']}
         nxt=r.pop('next_key_internal')
         if ids&newids or nxt is not None and nxt in cursors:
@@ -209,7 +209,7 @@ class ActiveOrderPager:
             token=secrets.token_urlsafe(18)
             if token in self.pages: raise ValueError("SX_ORDER_CURSOR_UNAVAILABLE")
             if len(self.pages)>=128:
-                self.pages.pop(next(iter(self.pages)))
+                self.pages.pop(next(k for k in self.pages if k!=protect))
             self.pages[token]=(now,dict(filters),nxt,ids|newids,cursors|{nxt},None)
         return r|{'nextCursor':token,'complete_active_traversal':nxt is None,'atomic_snapshot':False,'freshness':'WITHIN_READ_WINDOW'}
 
@@ -221,8 +221,8 @@ class ActiveOrderPager:
         if not _match(cursor,_CURSOR) or cursor not in self.pages: raise ValueError('SX_ORDER_CURSOR_UNAVAILABLE')
         start,filters,key,ids,cursors,cached=self.pages[cursor]
         if cached is None:
-            cached=self._load(filters,key,ids,cursors)
-            self.pages[cursor]=(start,filters,key,ids,cursors,deepcopy(cached))
+            cached=self._load(filters,key,ids,cursors,protect=cursor)
+            if cursor in self.pages: self.pages[cursor]=(start,filters,key,ids,cursors,deepcopy(cached))
             return cached
         # A retry returns the observed page; it is not fresh provider data.
         out=deepcopy(cached)

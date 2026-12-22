@@ -73,6 +73,9 @@ class TorontoOAuth:
             raise ValueError("An exact Toronto OAuth binding is required")
 
     async def verify(self, token):
+        return await self._verify(token, CATALOG, MARKET)
+
+    async def _verify(self, token, required, extra):
         if token is None:
             return 401, False
         try:
@@ -91,9 +94,9 @@ class TorontoOAuth:
                 or not (_numeric(now) and _numeric(exp) and _numeric(nbf) and nbf <= now < exp)):
             return 401, False
         scopes = info.get("scope")
-        if type(scopes) is not str or CATALOG not in scopes.split(" "):
+        if type(scopes) is not str or required not in scopes.split(" "):
             return 403, False
-        return 200, MARKET in scopes.split(" ")
+        return 200, extra in scopes.split(" ")
 
 
 def _server(public, market, *, source):
@@ -162,21 +165,33 @@ def _server(public, market, *, source):
 def _app(*, port, oauth, public, market, source):
     if type(oauth) is not TorontoOAuth or type(port) is not int or not 1 <= port <= 65535:
         raise ValueError("Explicit loopback listener and Toronto OAuth required")
+    return _protected_app(port=port, oauth=oauth, path=PATH, well_known=WELL_KNOWN,
+                          required_scope=CATALOG, extra_scope=MARKET,
+                          basic=_server(public, None, source=source),
+                          extended=None if market is None else _server(public, market, source=source))
+
+
+def _protected_app(*, port, oauth, path, well_known, required_scope, extra_scope, basic, extended, private_serial=False):
+    """Shared stateless boundary; route, scopes and servers come from trusted assembly."""
+    if type(port) is not int or not 1 <= port <= 65535 or urlsplit(oauth.resource).path != path:
+        raise ValueError("Explicit loopback listener and resource required")
     host = f"{HOST}:{port}"
     origin = "https://" + urlsplit(oauth.resource).netloc
-    metadata = origin + WELL_KNOWN
+    metadata = origin + well_known
     limiter = anyio.CapacityLimiter(8)
+    # Private account requests serialize before token verification, not after.
+    serial = anyio.Lock() if private_serial else None
     preauth, authorized = RateBucket(48, 120), RateBucket(24, 60)
 
-    def manager(transport):
+    def manager(server):
         return StreamableHTTPSessionManager(
-            _server(public, transport, source=source), json_response=True, stateless=True,
+            server, json_response=True, stateless=True,
             max_request_body_size=MAX_BODY, security_settings=TransportSecuritySettings(
                 allowed_hosts=[host], allowed_origins=[origin]),
         )
 
-    catalog_manager = manager(None)
-    market_manager = manager(market) if market is not None else catalog_manager
+    catalog_manager = manager(basic)
+    market_manager = manager(extended) if extended is not None else catalog_manager
 
     @asynccontextmanager
     async def lifespan(app):
@@ -214,21 +229,21 @@ def _app(*, port, oauth, public, market, source):
                 or get(b"origin") not in ([], [origin.encode()])):
             await respond(403)
             return
-        method, path = scope["method"], scope["path"]
+        method, request_path = scope["method"], scope["path"]
         if scope.get("query_string") or get(b"cookie"):
             await respond(400)
             return
-        if scope.get("raw_path") != path.encode():
+        if scope.get("raw_path") != request_path.encode():
             await respond(404)
             return
-        if path == WELL_KNOWN and method == "GET":
+        if request_path == well_known and method == "GET":
             await JSONResponse({
                 "resource": oauth.resource, "authorization_servers": [oauth.issuer],
-                "scopes_supported": [CATALOG] + ([MARKET] if market is not None else []),
+                "scopes_supported": [required_scope] + ([extra_scope] if extended is not None else []),
                 "bearer_methods_supported": ["header"],
             })(scope, receive, no_store)
             return
-        if path != PATH:
+        if request_path != path:
             await respond(404)
             return
         if (retry := preauth.retry_after()) is not None:
@@ -239,6 +254,7 @@ def _app(*, port, oauth, public, market, source):
         except anyio.WouldBlock:
             await respond(429, {"Retry-After": "1"})
             return
+        locked = False
         try:
             auth = get(b"authorization")
             token = bearer(auth[0]) if len(auth) == 1 else None
@@ -264,13 +280,24 @@ def _app(*, port, oauth, public, market, source):
                 if deadline.cancel_called:
                     await respond(408)
                     return
+            if serial is not None:
+                await serial.acquire()
+                locked = True
             status, market_scope = await oauth.verify(token)
             if status != 200:
-                challenge = f'Bearer resource_metadata="{metadata}", scope="{CATALOG}"'
+                challenge = f'Bearer resource_metadata="{metadata}", scope="{required_scope}"'
                 if status == 403:
                     challenge += ', error="insufficient_scope"'
                 await respond(status, {"WWW-Authenticate": challenge})
                 return
+            if private_serial and token is not None and method == "POST":
+                # Header stripping alone does not stop a caller accidentally
+                # copying its bearer into an accepted query/cursor string.
+                try:
+                    _reject_secret_echo(bytes(body), token.decode("ascii"))
+                except (ValueError, UnicodeError, RecursionError):
+                    await respond(400)
+                    return
             if method != "POST":
                 await respond(405, {"Allow": "POST"})
                 return
@@ -293,6 +320,8 @@ def _app(*, port, oauth, public, market, source):
             selected = market_manager if market_scope else catalog_manager
             await selected.handle_request(clean, replay, no_store)
         finally:
+            if locked:
+                serial.release()
             limiter.release()
 
     return app

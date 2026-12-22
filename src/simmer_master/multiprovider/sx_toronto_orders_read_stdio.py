@@ -25,7 +25,7 @@ def _object(props,required=None):
     return {'type':'object','properties':props,'required':list(props) if required is None else required,'additionalProperties':False}
 
 
-def orders_read_server(reader):
+def orders_read_registry(reader):
     if type(reader) is not TorontoOrdersRead: raise ValueError('SX_ORDER_INVALID_READ_BINDING')
     pager=ActiveOrderPager(reader)
     order_id={'type':'string','pattern':'^'+_HEX+'$'}
@@ -47,16 +47,10 @@ def orders_read_server(reader):
     contracts=[{'name':n,'description':'Read existing own Toronto order observations; not an order transmission or settlement history.',
                 'inputSchema':schemas[n],'outputSchema':_object(active_out if n==ACTIVE else props)} for n in _NAMES]
     registry=Registry(contracts,{n:n for n in _NAMES},scopes={n:'toronto_owner_orders_read' for n in _NAMES})
-    server=Server('simmer-master-toronto-owner-orders-read')
-
-    @server.list_tools()
-    async def tools(): return registry.tools()
-
     def denied():
         return types.CallToolResult(isError=True,content=[types.TextContent(type='text',text='SX_ORDER_READ_DENIED_OR_UNAVAILABLE')])
 
-    @server.call_tool(validate_input=False)
-    async def call(name,args):
+    def call(name,args):
         if name not in _NAMES or not registry.accepts(name,'inputSchema',args): return denied()
         try:
             if name==ACTIVE: out=pager.resume(args['cursor']) if 'cursor' in args else pager.open(args['filters'])
@@ -72,6 +66,19 @@ def orders_read_server(reader):
             if code in ('SX_ORDER_UNAUTHENTICATED','SX_ORDER_DENIED','SX_ORDER_RATE_LIMIT','SX_ORDER_UNAVAILABLE','SX_ORDER_CURSOR_UNAVAILABLE','SX_ORDER_TRANSPORT_FAILED'):
                 return types.CallToolResult(isError=True,content=[types.TextContent(type='text',text=code)])
             return denied()
+    return contracts,registry,call,denied
+
+
+def orders_read_server(reader):
+    _,registry,call,denied=orders_read_registry(reader)
+    server=Server('simmer-master-toronto-owner-orders-read')
+
+    @server.list_tools()
+    async def tools(): return registry.tools()
+
+    @server.call_tool(validate_input=False)
+    async def run(name,args): return call(name,args)
+
     delegate=server.request_handlers[types.CallToolRequest]
     async def dispatch(request):
         if request.params.name not in _NAMES: return types.ServerResult(denied())
