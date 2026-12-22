@@ -96,7 +96,14 @@ class FixtureAccounting:
             if existing:
                 if existing != budgets:
                     raise ValueError('Opening history is immutable')
+                prior, fills = self._history(db,scope)
+                self._check_binding(db,scope,prior,fills)
                 return
+            # A missing opening row is not a new account if any evidence of
+            # its existence remains. Never overwrite an orphaned binding.
+            for table in ('fixture_integrity_v1','fixture_mark_v1','fixture_receipt_v1'):
+                if db.execute(f'SELECT 1 FROM {table} WHERE scope=? LIMIT 1', (scope,)).fetchone():
+                    raise ValueError('Orphaned fixture history requires independent recovery')
             db.executemany('INSERT INTO fixture_budget_v1 VALUES (?,?,?)', ((scope, s, v) for s,v in sorted(budgets.items())))
             self._write_binding(db, scope, budgets, [])
 
@@ -206,6 +213,7 @@ class FixtureAccounting:
                 return
             if (latest is not None and observed <= latest) or (fills and observed <= fills[-1].observed):
                 raise ValueError('Out-of-order synthetic valuation')
+            self._summarize(budgets,fills,observed,{(m,o):v for m,o,v in json.loads(raw)})
             db.execute('INSERT INTO fixture_mark_v1 VALUES (?,?,?)',(scope,observed,raw))
             self._write_binding(db,scope,budgets,fills)
 
@@ -300,17 +308,33 @@ class FixtureAccounting:
                              'unrealized_net':None if gross_unrealized is None else gross_unrealized-deferred,
                              'pnl_gross':None if net is None else net+fee[s],
                              'mark_to_market_pnl':net, 'positions':positions}
+        for row in strategies.values():
+            for k,v in row.items():
+                if k not in ('positions','marks_complete') and v is not None:
+                    _integer(v,-MAX_UNITS,MAX_UNITS)
+            for position in row['positions']:
+                for k,v in position.items():
+                    if k not in ('market','outcome') and v is not None:
+                        _integer(v,0,MAX_UNITS)
         def total(field):
             values = [s[field] for s in strategies.values()]
-            return sum(values) if all(v is not None for v in values) else None
+            if not all(v is not None for v in values):
+                return None
+            result=sum(values)
+            _integer(result,-MAX_UNITS,MAX_UNITS)
+            return result
+        # Keep the entire report and the independent compare domain aligned.
+        # Atomic import/mark rejects rather than publishing an out-of-range total.
+        for value in (sum(cash.values()),sum(budgets.values()),*aggregate.values()):
+            _integer(value,0,MAX_UNITS)
         return {'environment':'FIXTURE', 'source':'EXPLICIT_SYNTHETIC_HISTORY', 'executable':False,
                 'receipt_count':len(fills), 'mark_observed':mark_stamp,
                 'mark_status':'SNAPSHOT_AFTER_LAST_RECEIPT' if mark_stamp is not None and mark_stamp > last else 'UNKNOWN_OR_STALE',
                 'strategies':strategies,
                 'aggregate':{'opening':sum(budgets.values()), 'cash':sum(cash.values()),
-                             'cost_exposure':sum(s['cost_exposure'] for s in strategies.values()),
-                             'fees':sum(fee.values()), 'realized_gross':sum(realized.values()),
-                             'realized_gross_less_all_fees':sum(realized.values())-sum(fee.values()),
+                             'cost_exposure':total('cost_exposure'),
+                             'fees':total('fees'), 'realized_gross':total('realized_gross'),
+                             'realized_gross_less_all_fees':total('realized_gross_less_all_fees'),
                              'realized_fee':total('realized_fee'), 'realized_net':total('realized_net'),
                              'unrealized_fee_basis':total('unrealized_fee_basis'), 'marked_value':total('marked_value'),
                              'marks_complete':all(s['marks_complete'] for s in strategies.values()),

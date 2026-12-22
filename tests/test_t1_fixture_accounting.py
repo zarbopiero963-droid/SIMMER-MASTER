@@ -276,3 +276,37 @@ s.record_history(Account.from_key(sys.argv[2]),(HistoricalFill('b','b','beta','m
                         changed=await client.call_tool('fixture_accounting_aggregate',{'cursor':cursor})
                         self.assertTrue(changed.isError)
         anyio.run(verify)
+
+    def test_orphaned_scope_cannot_be_reinitialized_or_reattested(self):
+        import sqlite3
+        self.store.record_history(self.account,(self.fill(),))
+        with sqlite3.connect(self.path) as db:
+            db.execute('DELETE FROM fixture_receipt_v1 WHERE scope=?',(self.account.key(),))
+        with self.assertRaises(ValueError):
+            self.store.initialize_history(self.account,{'alpha':1000,'beta':1000})
+        with sqlite3.connect(self.path) as db:
+            db.execute('DELETE FROM fixture_budget_v1 WHERE scope=?',(self.account.key(),))
+            before=db.execute('SELECT digest FROM fixture_integrity_v1 WHERE scope=?',(self.account.key(),)).fetchone()
+        with self.assertRaises(ValueError):
+            self.store.initialize_history(self.account,{'alpha':900})
+        with sqlite3.connect(self.path) as db:
+            self.assertEqual(db.execute('SELECT digest FROM fixture_integrity_v1 WHERE scope=?',(self.account.key(),)).fetchone(),before)
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM fixture_budget_v1 WHERE scope=?',(self.account.key(),)).fetchone()[0],0)
+
+    def test_aggregate_numeric_bound_rejects_batch_atomically(self):
+        from simmer_master.multiprovider.ledger import MAX_UNITS
+        account=replace(self.account,account='large')
+        self.store.initialize_history(account,{'alpha':MAX_UNITS//2,'beta':MAX_UNITS//2})
+        buys=(self.fill('a','alpha',1,price=1,fee=0),self.fill('b','beta',1,price=1,fee=0))
+        self.store.record_history(account,buys)
+        sales=(self.fill('a2','alpha',1,price=2,fee=0,side='SELL',observed=2,snapshot='s2'),
+               self.fill('b2','beta',1,price=2,fee=0,side='SELL',observed=2,snapshot='s2'))
+        before=self.store.report(account)
+        with self.assertRaises(ValueError): self.store.record_marks(account,observed=2,marks=(('m','o',MAX_UNITS),))
+        self.assertEqual(self.store.report(account),before)
+        with self.assertRaises(ValueError): self.store.record_history(account,sales)
+        self.assertEqual(self.store.report(account),before)
+        self.store.record_history(account,(sales[0],))
+        r=self.store.report(account)['aggregate']
+        self.assertEqual(FixtureAccounting.compare_aggregate(self.path,account,cash=r['cash'],positions=(('m','o',1),),complete=True)['status'],'MATCH')
+        with self.assertRaises(ValueError): self.store.record_history(account,(sales[1],))
