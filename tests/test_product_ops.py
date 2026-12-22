@@ -162,20 +162,90 @@ class PrivateOpsTests(unittest.TestCase):
         self.assertFalse(list(outside.iterdir()))
         self.assertFalse(self.backup.exists())
 
-    def test_destination_swap_after_mkdir_fails_closed(self):
+    def test_b1_final_directory_is_never_created_then_reopened_for_write(self):
         outside = self.root / "outside"
         outside.mkdir(mode=0o700)
+        sentinel = outside / "sentinel"
+        sentinel.write_bytes(b"PREEXISTING")
         real_mkdir = os.mkdir
-        def swap(name, mode=0o777, *, dir_fd=None):
-            real_mkdir(name, mode, dir_fd=dir_fd)
-            if name == "backup":
-                self.backup.rename(self.root / "moved")
-                self.backup.symlink_to(outside, target_is_directory=True)
-        with patch.object(os, "mkdir", side_effect=swap):
-            with self.assertRaises(OSError):
+        with patch.object(os, "mkdir", wraps=real_mkdir) as m:
+            receipt = ops.backup(self.config, self.backup)
+        self.assertNotIn("backup", [c.args[0] for c in m.call_args_list])
+        self.assertEqual(hashlib.sha256((self.backup / ops.BACKUP).read_bytes()).hexdigest(), receipt["backup_sha256"])
+        self.assertEqual(sentinel.read_bytes(), b"PREEXISTING")
+
+    def test_b1_competing_existing_directory_at_publication_is_not_overwritten(self):
+        outside = self.root / "outside"
+        outside.mkdir(mode=0o700)
+        (outside / "sentinel").write_bytes(b"PREEXISTING")
+        publish = ops._rename_noreplace
+        def swap(parent, stage, target):
+            outside.rename(self.backup)  # real pre-existing same-UID private dir, not a symlink
+            publish(parent, stage, target)
+        with patch.object(ops, "_rename_noreplace", side_effect=swap):
+            with self.assertRaises((OSError, setup.SetupError)):
                 ops.backup(self.config, self.backup)
-        self.assertFalse(list(outside.iterdir()))
+        self.assertEqual(set(x.name for x in self.backup.iterdir()), {"sentinel"})
+        self.assertEqual((self.backup / "sentinel").read_bytes(), b"PREEXISTING")
+
+    def test_stage_name_swap_after_open_denied_without_foreign_writes(self):
+        outside = self.root / "outside"
+        outside.mkdir(mode=0o700)
+        (outside / "sentinel").write_bytes(b"PREEXISTING")
+        real_open = os.open
+        def swap(name, flags, *args, **kwargs):
+            fd = real_open(name, flags, *args, **kwargs)
+            if isinstance(name, str) and name.startswith(".product-ops-"):
+                (self.root / name).rename(self.root / "moved")
+                outside.rename(self.root / name)
+            return fd
+        with patch.object(os, "open", side_effect=swap):
+            with self.assertRaises((OSError, setup.SetupError)):
+                ops.backup(self.config, self.backup)
+        self.assertFalse(self.backup.exists())
+        other = next(self.root.glob(".product-ops-*"))
+        self.assertEqual(set(x.name for x in other.iterdir()), {"sentinel"})
+        self.assertEqual((other / "sentinel").read_bytes(), b"PREEXISTING")
         self.assertFalse(list((self.root / "moved").iterdir()))
+
+    def test_b2_named_temp_link_not_used_and_digest_remains_bound(self):
+        with patch.object(os, "link", side_effect=AssertionError("UNSAFE_PATH_LINK")) as link:
+            receipt = ops.backup(self.config, self.backup)
+        link.assert_not_called()
+        self.assertEqual(hashlib.sha256((self.backup / ops.BACKUP).read_bytes()).hexdigest(), receipt["backup_sha256"])
+
+    def test_b2_hardlink_replacement_between_verification_and_publish_is_denied(self):
+        external = self.root / "external"
+        external.write_bytes(b"PREEXISTING")
+        external.chmod(0o600)
+        publish = ops._rename_noreplace
+        def swap(parent, stage, target):
+            payload = self.root / stage / ops.BACKUP
+            payload.unlink()
+            os.link(external, payload)
+            publish(parent, stage, target)
+        with patch.object(ops, "_rename_noreplace", side_effect=swap):
+            with self.assertRaisesRegex(setup.SetupError, "PUBLICATION_IDENTITY_CHANGED"):
+                ops.backup(self.config, self.backup)
+        self.assertEqual(external.read_bytes(), b"PREEXISTING")
+        # Failure may leave an untrusted, inert destination for owner inspection;
+        # no digest receipt is returned, and the original external inode is untouched.
+        self.assertEqual((self.backup / ops.BACKUP).read_bytes(), b"PREEXISTING")
+
+    def test_same_inode_content_change_before_publish_rejected(self):
+        publish = ops._rename_noreplace
+        def swap(parent, stage, target):
+            (self.root / stage / ops.BACKUP).write_bytes(b"PREEXISTING")
+            publish(parent, stage, target)
+        with patch.object(ops, "_rename_noreplace", side_effect=swap):
+            with self.assertRaisesRegex(setup.SetupError, "PUBLICATION_CONTENT_CHANGED"):
+                ops.backup(self.config, self.backup)
+
+    def test_atomic_publication_unavailable_has_no_non_atomic_fallback(self):
+        with patch.object(ops, "_rename_noreplace", side_effect=setup.SetupError("ATOMIC_PUBLICATION_UNAVAILABLE")):
+            with self.assertRaisesRegex(setup.SetupError, "ATOMIC_PUBLICATION_UNAVAILABLE"):
+                ops.backup(self.config, self.backup)
+        self.assertFalse(self.backup.exists())
 
     def test_cli_no_print_private_errors_and_fail_closed_financial_flag(self):
         with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as error:

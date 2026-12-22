@@ -27,3 +27,20 @@ plan/diagnose/backup/restore con identità sintetiche e bozza non operativa
 PASS. Il censimento usa l'inventario dei file del tree base verificato
 più il nuovo modulo; rigenerare dopo staging e verificare in CI. Non è
 qualifica della filiera, del titolare, di un host remoto o del provider.
+
+R2 — revisione iniziale NON APPROVABILE: B1 e B2. Rimosso mkdir/open
+sulla destinazione richiesta e link per nome di un temp chiuso: staging
+privato casuale, payload fd tenuto aperto, verifica identità/layout/byte
+prima e dopo rename atomico no-replace e verifica del parent. Test gara
+con directory realmente preesistente, sostituzione dello staging dopo open,
+hardlink estraneo e sostituzione byte sullo stesso inode: nessun successo
+falso, nessun overwrite del file preesistente, nessun fallback se rename
+atomico non disponibile. Una gara tardiva può lasciare artefatti privati
+incerti senza ricevuta di successo: non riutilizzare; l'UID del proprietario
+è confine di fiducia e può modificare i file anche dopo la verifica.
+Nessuna nuova certificazione operativa.
+R2 suite mirata: 74 totali, 73 PASS / 1 SKIP storico; 13/13 test Product
+Ops. Wheel R2 costruito/installato offline, modulo e entrypoint verificati;
+plan/diagnose/backup/restore dalla console installata PASS con identità
+sintetiche e nessuno staging residuo nel percorso normale. Revisione
+indipendente e CI sullo SHA finale ancora necessarie.

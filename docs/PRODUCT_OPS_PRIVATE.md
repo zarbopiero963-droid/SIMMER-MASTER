@@ -46,9 +46,19 @@ simmer-master-product-ops backup --config-dir CONFIG --destination PRIVATE_PAREN
 Fermare prima eventuali modifiche concorrenti al file di configurazione. Il tool legge soltanto lo schema del file `setup.json` esistente. Crea
 `setup-backup.json` (0600) in un nuovo contenitore privato 0700, senza
 archivi arbitrari, senza overwrite, senza seguire symlink o file non
-regolari; usa descrittori di directory, scrittura temporanea controllata,
-fsync e pubblicazione atomica senza sovrascrittura. In caso di interruzione
-una directory incompleta non deve essere riutilizzata. Il file contiene
+regolari. Prepara una directory sorella privata con nome casuale, tenendo
+aperto il descrittore del payload; controlla inode, permessi, link count,
+contenuto e layout prima e dopo `renameat2(RENAME_NOREPLACE)` atomico.
+Non crea/riprende la destinazione per scrivere e non collega un nome
+file temporaneo al nome finale. Se il kernel/filesystem non supporta
+la pubblicazione atomica, rifiuta senza fallback. Usare un parent sotto
+controllo esclusivo del proprietario, senza processi concorrenti dello
+stesso UID: un altro processo con quell'identità può comunque modificare
+o scambiare i file posseduti, anche dopo l'ultima verifica. Se una gara,
+interruzione o errore rende incerta la pubblicazione, il tool non restituisce
+un successo o un digest; una directory privata di staging o una destinazione
+incerta potrebbe restare per ispezione, non riutilizzarla né attivarla.
+Non si tenta di cancellare automaticamente una directory forse sostituita. Il file contiene
 campi strutturati di configurazione non segreti (profilo, porta, discovery,
 resource, issuer, URL introspection, client ID e subject). Questi campi
 sono metadati **privati** e non devono essere pubblicati, sincronizzati

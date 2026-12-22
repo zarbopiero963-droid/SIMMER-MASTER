@@ -2,12 +2,14 @@
 from __future__ import annotations
 
 import argparse
+import ctypes
 import hashlib
 from hmac import compare_digest
 import json
 import os
 from pathlib import Path
 import secrets
+import stat
 import sys
 
 from . import product_setup as setup
@@ -113,39 +115,106 @@ def _validate_bundle(raw):
     return obj
 
 
-def _new_private_file(directory, name, raw):
-    """Create exactly one fresh private directory and publish without overwrite.
+def _rename_noreplace(parent, source, target):
+    """Atomic Linux publication. Unsupported kernels/filesystems fail closed."""
+    try:
+        rename = ctypes.CDLL(None, use_errno=True).renameat2
+    except AttributeError:
+        raise setup.SetupError("ATOMIC_PUBLICATION_UNAVAILABLE") from None
+    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    rename.restype = ctypes.c_int
+    if rename(parent, os.fsencode(source), parent, os.fsencode(target), 1) != 0:  # RENAME_NOREPLACE
+        raise OSError(ctypes.get_errno(), "ATOMIC_PUBLICATION_FAILED")
 
-    Holding parent/child directory descriptors avoids redirecting operations
-    through mutable path strings. Incomplete directories are never reused.
+
+def _inode(info):
+    return info.st_dev, info.st_ino
+
+
+def _private_entry(parent, name, fd, *, directory):
+    """Compare a name with the original open inode; never follow links."""
+    info = os.fstat(fd)
+    named = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    def private(value):
+        mode = stat.S_IMODE(value.st_mode)
+        if directory:
+            return value.st_uid == os.geteuid() and stat.S_ISDIR(value.st_mode) and mode == 0o700
+        return (value.st_uid == os.geteuid() and stat.S_ISREG(value.st_mode)
+                and mode == 0o600 and value.st_nlink == 1)
+    if _inode(info) != _inode(named) or not private(info) or not private(named):
+        raise setup.SetupError("PUBLICATION_IDENTITY_CHANGED")
+    return info
+
+
+def _verify_staged(parent, dirname, child, filename, fd, raw):
+    _private_entry(parent, dirname, child, directory=True)
+    if set(os.listdir(child)) != {filename}:
+        raise setup.SetupError("PUBLICATION_DIRECTORY_CHANGED")
+    before = _private_entry(child, filename, fd, directory=False)
+    observed = os.pread(fd, _LIMIT + 1, 0)
+    after = _private_entry(child, filename, fd, directory=False)
+    if (observed != raw or after.st_size != len(raw)
+            or (before.st_size, before.st_mtime_ns, before.st_ctime_ns) !=
+               (after.st_size, after.st_mtime_ns, after.st_ctime_ns)):
+        raise setup.SetupError("PUBLICATION_CONTENT_CHANGED")
+
+
+def _new_private_file(directory, name, raw):
+    """Build a private random sibling, then atomically publish the whole directory.
+
+    Never create/open the requested destination for writing. The newly created
+    payload stays open through verification and publication. Hold descriptors,
+    verify identity and contents both before and after the atomic no-replace
+    rename. An uncertain stage is left untouched for private inspection.
+    A process with the same UID can still alter owned files after verification;
+    exclusive control of the private parent during this operation is required.
     """
     target = Path(directory)
     if not target.is_absolute() or target.root != "/" or ".." in target.parts or len(target.parts) < 3:
         raise setup.SetupError("DESTINATION_PATH")
     parent = setup._directory(target.parent)
     try:
-        os.mkdir(target.name, mode=0o700, dir_fd=parent)
-        child = os.open(target.name, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent)
+        # Avoid creating any stage on a deterministic pre-existing destination.
         try:
-            info = os.fstat(child)
-            if info.st_uid != os.geteuid() or info.st_mode & 0o7777 != 0o700:
-                raise setup.SetupError("DESTINATION_NOT_PRIVATE")
-            tmp = "." + secrets.token_hex(16) + ".tmp"
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+            os.stat(target.name, dir_fd=parent, follow_symlinks=False)
+        except FileNotFoundError:
+            pass
+        else:
+            raise setup.SetupError("DESTINATION_EXISTS")
+        stage = ".product-ops-" + secrets.token_hex(16)
+        os.mkdir(stage, mode=0o700, dir_fd=parent)
+        created = os.stat(stage, dir_fd=parent, follow_symlinks=False)
+        child = os.open(stage, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent)
+        try:
+            if _inode(created) != _inode(_private_entry(parent, stage, child, directory=True)) or os.listdir(child):
+                raise setup.SetupError("PUBLICATION_DIRECTORY_CHANGED")
+            # This name is private staging, not a published file. No named
+            # temporary file is reopened or linked to the published location.
+            fd = os.open(name, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
                          0o600, dir_fd=child)
             try:
-                with os.fdopen(fd, "wb") as handle:
-                    os.fchmod(handle.fileno(), 0o600)
+                os.fchmod(fd, 0o600)
+                with os.fdopen(os.dup(fd), "wb") as handle:
                     handle.write(raw)
                     handle.flush()
                     os.fsync(handle.fileno())
-                os.link(tmp, name, src_dir_fd=child, dst_dir_fd=child, follow_symlinks=False)
+                os.fsync(child)
+                _verify_staged(parent, stage, child, name, fd, raw)
+                _rename_noreplace(parent, stage, target.name)
+                os.fsync(parent)
+                # Verify the published directory still denotes the held
+                # inode and the exact fd bytes, not a substituted name.
+                _verify_staged(parent, target.name, child, name, fd, raw)
+                check_parent = setup._directory(target.parent)
+                try:
+                    if _inode(os.fstat(check_parent)) != _inode(os.fstat(parent)):
+                        raise setup.SetupError("PUBLICATION_PARENT_CHANGED")
+                finally:
+                    os.close(check_parent)
             finally:
-                os.unlink(tmp, dir_fd=child)
-            os.fsync(child)
+                os.close(fd)
         finally:
             os.close(child)
-        os.fsync(parent)
     finally:
         os.close(parent)
 
