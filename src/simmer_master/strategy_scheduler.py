@@ -1,5 +1,6 @@
 """Private offline scheduling gate for synthetic observations; no dispatcher."""
 
+import json
 import os
 import re
 import secrets
@@ -7,7 +8,11 @@ import sqlite3
 import stat
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from .replay.strategy_rules import OfflineRuleStream, compile_replay_strategy
+from .strategy_rules import Observation, content_sha256
 
 
 class ScheduleError(ValueError):
@@ -15,6 +20,10 @@ class ScheduleError(ValueError):
 
 
 _APPLICATION_ID = 0x54314F46
+_SCHEMA_VERSION = 3
+_JOURNAL_ROWS = 512
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+_FIELDS = ("bid_micros", "ask_micros", "bid_qty", "ask_qty")
 
 
 def _identifier(value):
@@ -86,12 +95,16 @@ class OfflineScheduler:
         with self._tx(initialize=True) as db:
             app_id = db.execute("PRAGMA application_id").fetchone()[0]
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if (app_id, version) == (_APPLICATION_ID, 2):
+            if (app_id, version) == (_APPLICATION_ID, _SCHEMA_VERSION):
                 return
-            if (app_id, version) == (_APPLICATION_ID, 1):
+            if app_id == _APPLICATION_ID and version in (1, 2):
                 db.execute("UPDATE control SET active_instance=NULL")
                 db.execute("UPDATE grants SET revoked=1")
-                self._install_selection(db)
+                if version == 1:
+                    self._install_selection(db)
+                else:
+                    db.execute("DELETE FROM selection")
+                self._install_journal(db)
                 return
             if (app_id, version) != (0, 0) or db.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone():
                 raise ScheduleError("Not a scheduler database")
@@ -115,6 +128,7 @@ class OfflineScheduler:
                 FOREIGN KEY(scope,strategy,revision) REFERENCES schedules(scope,strategy,revision))""")
 
             self._install_selection(db)
+            self._install_journal(db)
 
     @staticmethod
     def _install_selection(db):
@@ -122,7 +136,15 @@ class OfflineScheduler:
             scope TEXT NOT NULL, strategy TEXT NOT NULL, revision INTEGER NOT NULL,
             PRIMARY KEY(scope,strategy),
             FOREIGN KEY(scope,strategy,revision) REFERENCES schedules(scope,strategy,revision))""")
-        db.execute("PRAGMA user_version=2")
+
+    @staticmethod
+    def _install_journal(db):
+        db.execute("""CREATE TABLE rule_journal (
+            scope TEXT NOT NULL, strategy TEXT NOT NULL, revision INTEGER NOT NULL,
+            slot_ms INTEGER NOT NULL, inputs TEXT NOT NULL, trace TEXT NOT NULL,
+            PRIMARY KEY(scope,strategy,revision,slot_ms),
+            FOREIGN KEY(scope,strategy,revision,slot_ms) REFERENCES evidence(scope,strategy,revision,slot_ms))""")
+        db.execute(f"PRAGMA user_version={_SCHEMA_VERSION}")
 
     @contextmanager
     def _tx(self, *, initialize=False):
@@ -139,7 +161,7 @@ class OfflineScheduler:
                 db.execute("PRAGMA synchronous=FULL")
                 db.execute("BEGIN IMMEDIATE")
                 if not initialize and (db.execute("PRAGMA application_id").fetchone()[0],
-                                       db.execute("PRAGMA user_version").fetchone()[0]) != (_APPLICATION_ID, 2):
+                                       db.execute("PRAGMA user_version").fetchone()[0]) != (_APPLICATION_ID, _SCHEMA_VERSION):
                     raise ScheduleError("Not a scheduler database")
                 yield db
                 db.commit()
@@ -203,9 +225,14 @@ class OfflineScheduler:
                 WHERE (scope,strategy,revision,slot_ms)=(?,?,?,?)""", key).fetchone()
             if row is None:
                 return None
-            return {"status": "HISTORICAL_SYNTHETIC", "strategy": strategy,
+            trace = db.execute("""SELECT trace FROM rule_journal
+                WHERE (scope,strategy,revision,slot_ms)=(?,?,?,?)""", key).fetchone()
+            result = {"status": "HISTORICAL_SYNTHETIC", "strategy": strategy,
                     "revision": revision, "slot_ms": slot_ms, "observed_ms": row[0],
                     "sample": row[1], "executable": False}
+            if trace is not None:
+                result["rule_trace"] = json.loads(trace[0])
+            return result
 
     def grant(self, grant_id, *, strategy, revision, expires_ms):
         grant_id, strategy = _identifier(grant_id), _identifier(strategy)
@@ -229,7 +256,7 @@ class OfflineScheduler:
             return db.execute("UPDATE grants SET revoked=1 WHERE scope=? AND id=?",
                               (self._scope, _identifier(grant_id))).rowcount == 1
 
-    def admit(self, *, strategy, revision, grant_id, at_ms, frame):
+    def admit(self, *, strategy, revision, grant_id, at_ms, frame, recipe=None, quotes=None):
         """Check eligibility and persist at most one non-executable receipt."""
         strategy, grant_id = _identifier(strategy), _identifier(grant_id)
         revision, at_ms = _time(revision), _time(at_ms)
@@ -245,11 +272,11 @@ class OfflineScheduler:
                 return {"status": "CLOCK_REGRESSION"}
             db.execute("UPDATE control SET high_ms=? WHERE scope=?", (at_ms, self._scope))
             key = (self._scope, strategy, revision)
-            row = db.execute("""SELECT market,first_ms,cutoff_ms,interval_ms,max_age_ms
+            row = db.execute("""SELECT market,first_ms,cutoff_ms,interval_ms,max_age_ms,spec_digest
                 FROM schedules WHERE (scope,strategy,revision)=(?,?,?)""", key).fetchone()
             if row is None:
                 return {"status": "UNKNOWN_SCHEDULE"}
-            market, first, cutoff, interval, max_age = row
+            market, first, cutoff, interval, max_age, spec_digest = row
             if not first <= at_ms < cutoff:
                 return {"status": "OUTSIDE_WINDOW"}
             if db.execute("SELECT revision FROM selection WHERE (scope,strategy)=(?,?)",
@@ -263,12 +290,87 @@ class OfflineScheduler:
             slot = first + ((at_ms - first) // interval) * interval
             if frame.market != market or not slot <= frame.observed_ms <= at_ms or at_ms - frame.observed_ms > max_age:
                 return {"status": "FRAME_DENIED"}
-            prior = db.execute("""SELECT observed_ms,sample,grant_id FROM evidence
-                WHERE (scope,strategy,revision,slot_ms)=(?,?,?,?)""", (*key, slot)).fetchone()
+            inputs = None
+            if (recipe is None) != (quotes is None):
+                return {"status": "RULE_INPUT_DENIED"}
+            if recipe is not None:
+                if frame.observed_ms >= 4_102_444_800_000:
+                    return {"status": "RULE_INPUT_DENIED"}
+                try:
+                    market_id, branches = compile_replay_strategy(recipe)
+                    if market_id != market or spec_digest != content_sha256(recipe):
+                        return {"status": "RECIPE_MISMATCH"}
+                    inputs = _quote_inputs(quotes)
+                except (ValueError, TypeError, OverflowError):
+                    return {"status": "RULE_INPUT_DENIED"}
+            prior = db.execute("""SELECT e.observed_ms,e.sample,e.grant_id,j.inputs,j.trace
+                FROM evidence e LEFT JOIN rule_journal j USING(scope,strategy,revision,slot_ms)
+                WHERE (e.scope,e.strategy,e.revision,e.slot_ms)=(?,?,?,?)""", (*key, slot)).fetchone()
             identity = (frame.observed_ms, frame.sample_id, grant_id)
-            if prior is not None and prior != identity:
-                return {"status": "SLOT_ALREADY_RECORDED"}
-            if prior is None:
+            trace = None
+            if prior is not None:
+                if prior[:4] != (*identity, inputs):
+                    return {"status": "SLOT_ALREADY_RECORDED"}
+                trace = prior[4]
+            else:
+                history = db.execute("""SELECT e.slot_ms,e.observed_ms,j.inputs,j.trace
+                    FROM evidence e LEFT JOIN rule_journal j USING(scope,strategy,revision,slot_ms)
+                    WHERE (e.scope,e.strategy,e.revision)=(?,?,?)
+                    ORDER BY e.slot_ms LIMIT ?""", (*key, _JOURNAL_ROWS)).fetchall() if inputs is not None else []
+                if inputs is None:
+                    if db.execute("""SELECT 1 FROM rule_journal
+                        WHERE (scope,strategy,revision)=(?,?,?) LIMIT 1""", key).fetchone():
+                        return {"status": "RULE_INPUT_REQUIRED"}
+                else:
+                    if len(history) >= _JOURNAL_ROWS:
+                        return {"status": "RULE_JOURNAL_FULL"}
+                    try:
+                        stream = OfflineRuleStream(branches)
+                        prev_slot = prev_observed = None
+                        for seq_slot, observed, saved_inputs, saved_trace in [
+                                *history, (slot, frame.observed_ms, inputs, None)]:
+                            if saved_inputs is None or (
+                                    prev_slot is not None and
+                                    (seq_slot <= prev_slot or observed <= prev_observed)):
+                                raise ScheduleError("Incomplete or unordered rule history")
+                            if prev_slot is not None and seq_slot > prev_slot + interval:
+                                # Break FOR and CROSS continuity but preserve ONCE and the watermark.
+                                stream.advance({}, at=_EPOCH + timedelta(milliseconds=prev_observed + 1))
+                            trace = _trace(stream, observed, saved_inputs)
+                            if seq_slot != slot and trace != saved_trace:
+                                raise ScheduleError("Historical rule trace differs")
+                            prev_slot, prev_observed = seq_slot, observed
+                    except (ValueError, TypeError, ArithmeticError):
+                        return {"status": "RULE_HISTORY_DENIED"}
                 db.execute("INSERT INTO evidence VALUES(?,?,?,?,?,?,?)", (*key, slot, *identity))
-            return {"status": "ADMITTED_SYNTHETIC", "strategy": strategy, "revision": revision,
-                    "slot_ms": slot, "sample": frame.sample_id, "executable": False}
+                if trace is not None:
+                    db.execute("INSERT INTO rule_journal VALUES(?,?,?,?,?,?)",
+                               (*key, slot, inputs, trace))
+            result = {"status": "ADMITTED_SYNTHETIC", "strategy": strategy, "revision": revision,
+                      "slot_ms": slot, "sample": frame.sample_id, "executable": False}
+            if trace is not None:
+                result["rule_trace"] = json.loads(trace)
+            return result
+
+
+def _quote_inputs(quotes):
+    if type(quotes) is not dict or set(quotes) - set(_FIELDS):
+        raise ScheduleError("Unexpected synthetic quote fields")
+    if any(type(n) is not int or not 0 <= n <= 10**12 for n in quotes.values()):
+        raise ScheduleError("Invalid synthetic quote value")
+    if {"bid_micros", "ask_micros"} <= quotes.keys() and quotes["bid_micros"] > quotes["ask_micros"]:
+        raise ScheduleError("Crossed synthetic quote")
+    return json.dumps(quotes, sort_keys=True, separators=(",", ":"))
+
+
+def _trace(stream, observed, inputs):
+    at = _EPOCH + timedelta(milliseconds=observed)
+    quotes = json.loads(inputs)
+    if {"bid_micros", "ask_micros"} <= quotes.keys():
+        quotes["spread_micros"] = quotes["ask_micros"] - quotes["bid_micros"]
+    # Do not export the action descriptor. Only the simulated branch trace
+    # crosses the scheduler boundary, and it has no execution consumer.
+    _, selected_side, examined, deferred = stream.advance(
+        {name: Observation(v, at) for name, v in quotes.items()}, at=at)
+    return json.dumps({"selected_side": selected_side, "examined": examined, "deferred": deferred},
+                      sort_keys=True, separators=(",", ":"))

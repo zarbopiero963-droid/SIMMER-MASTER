@@ -26,7 +26,7 @@ Prova subprocess: arresto immediatamente prima del commit, nessuna ricevuta; arr
 
 ## Verifica riproducibile schema e inventario
 
-Test specifico sulla transizione v1 → v2: ricevuta preesistente conservata, lease spento, selezione da rifare e grant precedente negato anche dopo nuova selezione. **9/9 test mirati**. Il censimento dei moduli è rigenerato dal codice, non aggiornato manualmente.
+Test specifico sulla transizione v1 → v3: ricevuta preesistente conservata, lease spento, selezione da rifare e grant precedente negato anche dopo nuova selezione. **9/9 test mirati**. Il censimento dei moduli è rigenerato dal codice, non aggiornato manualmente.
 
 ### Confine da rispettare nell'integrazione R1
 
@@ -35,3 +35,7 @@ L'orientamento della regola non è un ordine e non deve diventare consumabile da
 ## Componente di valutazione comune al backtest
 
 L'arbitraggio del backtest R1 usa ora lo stesso componente offline predisposto per il futuro journal T1: storia aggiornata anche nelle regole non selezionate, UNKNOWN blocca le priorità inferiori e non è un ELSE, ONCE si consuma soltanto se selezionato. Il test ricostruisce uno stream tramite gli stessi input iniziali e dimostra che ONCE resta consumato. **37 test mirati verdi:** 21 R1, 9 scheduler, 7 backtest R101; invariate le prove contabili del replay. Il test non è un riavvio del runtime: il journal transazionale degli input, il binding al digest della revisione e l'uso dallo scheduler restano da realizzare.
+
+## Journal transazionale delle decisioni sintetiche
+
+Il journal v3 tiene input e traccia nello stesso commit della ricevuta. La ricetta esplicita deve corrispondere al digest configurato per mercato e revisione. A ogni nuova ammissione il valutatore ricostruisce un prefisso ordinato, confronta le tracce già salvate e rifiuta storia incompleta. Uno slot saltato interrompe FOR/CROSS senza ripristinare ONCE. Limite della prova di replay: 512 righe per revisione, arresto esplicito senza troncamento né reset allo scadere; non è il modello definitivo per un servizio H24. Nessun ordine, quantità eseguibile o dispatch viene esportato dalla traccia. Provati riapertura, recupero di ONCE, scope, replay identico, quotazione modificata, ricetta incompatibile e slot mancante. Resta da provare un arresto di processo a cavallo del commit che include il journal (il test preesistente riguarda le ricevute semplici), oltre al ciclo temporizzato e alla separazione contabile.

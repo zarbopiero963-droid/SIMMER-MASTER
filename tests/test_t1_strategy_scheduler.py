@@ -7,6 +7,7 @@ import tempfile
 import threading
 import unittest
 from contextlib import closing
+from simmer_master.strategy_rules import content_sha256
 from pathlib import Path
 
 from simmer_master.strategy_scheduler import OfflineScheduler, Schedule, ScheduleError, SyntheticFrame
@@ -186,9 +187,10 @@ class OfflineSchedulerTest(unittest.TestCase):
     def test_v1_migration_preserves_receipt_without_restoring_grants(self):
         self.grant()
         self.assertEqual(self.tick(1001)["status"], "ADMITTED_SYNTHETIC")
-        # v1 and v2 have identical control, grants, schedules and evidence tables.
+        # v1 and v3 have identical control, grants, schedules and evidence tables.
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("DROP TABLE selection")
+            db.execute("DROP TABLE rule_journal")
             db.execute("PRAGMA user_version=1")
         migrated = self.open()
         self.assertEqual(self.tick(1100, store=migrated)["status"], "DISABLED")
@@ -200,4 +202,68 @@ class OfflineSchedulerTest(unittest.TestCase):
         self.assertEqual(self.tick(1100, store=migrated)["status"], "GRANT_DENIED")
         with self.assertRaisesRegex(ScheduleError, "already used"):
             migrated.grant("g", strategy="a", revision=1, expires_ms=1250)
+        self.assertEqual(self.evidence_count(), 1)
+
+    def configure_rules(self, node):
+        recipe = {"version": 1, "market": "market", "branches": [{
+            "id": "p", "condition": {"version": 1, "condition": node},
+            "action": "buy", "quantity": 1, "expires_after_s": 1,
+        }]}
+        self.store.configure(Schedule("rule", 1, "market", content_sha256(recipe), 1000, 1300, 100, 25))
+        self.start_rules(self.store, "rule-grant")
+        return recipe
+
+    def start_rules(self, store, grant):
+        store.set_enabled(True)
+        store.select("rule", 1)
+        store.grant(grant, strategy="rule", revision=1, expires_ms=1300)
+
+    def rule_tick(self, at, recipe, quotes, *, store=None, grant="rule-grant"):
+        return (store or self.store).admit(
+            strategy="rule", revision=1, grant_id=grant, at_ms=at,
+            frame=SyntheticFrame("market", at, "sample"), recipe=recipe, quotes=quotes)
+
+    def test_journal_rebuild_after_reopen_keeps_once_and_commits_trace(self):
+        recipe = self.configure_rules({"op": "ONCE", "condition": {
+            "op": "GTE", "field": "ask_micros", "value": 40,
+        }})
+        first = self.rule_tick(1001, recipe, {"ask_micros": 40})
+        self.assertEqual(first["rule_trace"]["selected_side"], "THEN")
+        self.assertEqual(self.rule_tick(1001, recipe, {"ask_micros": 40}), first)
+        self.assertEqual(self.rule_tick(1001, recipe, {"ask_micros": 41})["status"],
+                         "SLOT_ALREADY_RECORDED")
+        self.assertEqual(self.rule_tick(1001, recipe | {"branches": [
+            recipe["branches"][0] | {"quantity": 2}]}, {"ask_micros": 40})["status"], "RECIPE_MISMATCH")
+        restarted = self.open()
+        self.assertEqual(restarted.receipt(strategy="rule", revision=1, slot_ms=1000)["rule_trace"],
+                         first["rule_trace"])
+        self.assertIsNone(self.open(account="other").receipt(strategy="rule", revision=1, slot_ms=1000))
+        self.assertEqual(self.rule_tick(1101, recipe, {"ask_micros": 42}, store=restarted)["status"],
+                         "DISABLED")
+        self.start_rules(restarted, "fresh")
+        denial = self.rule_tick(1101, None, None, store=restarted, grant="fresh")
+        self.assertEqual(denial["status"], "RULE_INPUT_REQUIRED")
+        second = self.rule_tick(1101, recipe, {"ask_micros": 42}, store=restarted, grant="fresh")
+        self.assertFalse(second["executable"])
+        self.assertIsNone(second["rule_trace"]["selected_side"])
+        self.assertEqual(second["rule_trace"]["examined"][0]["decision"]["reason"], "LATCHED")
+        self.assertEqual(self.evidence_count(), 2)
+
+    def test_missing_slot_breaks_cross_continuity(self):
+        recipe = self.configure_rules({
+            "op": "CROSS_ABOVE", "field": "ask_micros", "value": 40, "max_gap_s": 10,
+        })
+        result = self.rule_tick(1001, recipe, {"ask_micros": 30})
+        self.assertEqual(result["status"], "ADMITTED_SYNTHETIC")
+        result = self.rule_tick(1201, recipe, {"ask_micros": 50})
+        self.assertEqual(result["status"], "ADMITTED_SYNTHETIC")
+        self.assertEqual(result["rule_trace"]["examined"][0]["decision"]["reason"],
+                         "NO_CONTIGUOUS_PREDECESSOR")
+        self.assertIsNone(result["rule_trace"]["selected_side"])
+
+    def test_plain_history_cannot_be_reinterpreted_as_rule_history(self):
+        recipe = self.configure_rules({"op": "GTE", "field": "ask_micros", "value": 40})
+        self.assertEqual(self.rule_tick(1001, None, None)["status"], "ADMITTED_SYNTHETIC")
+        self.assertEqual(self.rule_tick(1101, recipe, {"ask_micros": 50})["status"],
+                         "RULE_HISTORY_DENIED")
         self.assertEqual(self.evidence_count(), 1)
