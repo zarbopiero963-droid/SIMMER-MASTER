@@ -20,7 +20,7 @@ class ScheduleError(ValueError):
 
 
 _APPLICATION_ID = 0x54314F46
-_SCHEMA_VERSION = 8
+_SCHEMA_VERSION = 9
 _LEGACY_JOURNAL_ROWS = 512
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _FIELDS = ("bid_micros", "ask_micros", "bid_qty", "ask_qty")
@@ -101,7 +101,7 @@ class OfflineScheduler:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if (app_id, version) == (_APPLICATION_ID, _SCHEMA_VERSION):
                 return
-            if app_id == _APPLICATION_ID and version in (1, 2, 3, 4, 5, 6, 7):
+            if app_id == _APPLICATION_ID and version in (1, 2, 3, 4, 5, 6, 7, 8):
                 db.execute("UPDATE control SET active_instance=NULL")
                 db.execute("UPDATE grants SET revoked=1")
                 if version == 1:
@@ -191,13 +191,17 @@ class OfflineScheduler:
     def _install_source_validity(db):
         db.execute("""CREATE TABLE IF NOT EXISTS source_validity (
             scope TEXT NOT NULL, strategy TEXT NOT NULL, revision INTEGER NOT NULL,
-            slot_ms INTEGER NOT NULL, valid_before_ms INTEGER, binding TEXT,
+            slot_ms INTEGER NOT NULL, valid_before_ms INTEGER, binding TEXT, proof_binding TEXT,
             PRIMARY KEY(scope,strategy,revision,slot_ms),
             FOREIGN KEY(scope,strategy,revision,slot_ms)
                 REFERENCES evidence(scope,strategy,revision,slot_ms))""")
         if "binding" not in {row[1] for row in db.execute("PRAGMA table_info(source_validity)")}:
             # Do not invent a verified binding for v7 historical records.
             db.execute("ALTER TABLE source_validity ADD COLUMN binding TEXT")
+        if "proof_binding" not in {row[1] for row in db.execute("PRAGMA table_info(source_validity)")}:
+            # Historical v8 source bindings did not cover inputs or trace.
+            # Preserve them, but never retroactively attest the old proof.
+            db.execute("ALTER TABLE source_validity ADD COLUMN proof_binding TEXT")
         db.execute(f"PRAGMA user_version={_SCHEMA_VERSION}")
 
     @contextmanager
@@ -275,19 +279,21 @@ class OfflineScheduler:
         """Read committed evidence in this scope without enabling the scheduler."""
         key = (self._scope, _identifier(strategy), _time(revision), _time(slot_ms))
         with self._tx() as db:
-            row = db.execute("""SELECT e.observed_ms,e.sample,e.grant_id,v.valid_before_ms,v.binding
+            row = db.execute("""SELECT e.observed_ms,e.sample,e.grant_id,v.valid_before_ms,v.binding,
+                    j.inputs,j.trace,v.proof_binding
                 FROM evidence e LEFT JOIN source_validity v USING(scope,strategy,revision,slot_ms)
+                LEFT JOIN rule_journal j USING(scope,strategy,revision,slot_ms)
                 WHERE (e.scope,e.strategy,e.revision,e.slot_ms)=(?,?,?,?)""", key).fetchone()
             if row is None:
                 return None
-            trace = db.execute("""SELECT trace FROM rule_journal
-                WHERE (scope,strategy,revision,slot_ms)=(?,?,?,?)""", key).fetchone()
+            integrity = _proof_status(key, *row[:3], row[4], *row[5:])
             result = {"status": "HISTORICAL_SYNTHETIC", "strategy": strategy,
                     "revision": revision, "slot_ms": slot_ms, "observed_ms": row[0],
                     "sample": row[1], "executable": False,
-                    "source_validity": _source_status(key, *row)}
-            if trace is not None:
-                result["rule_trace"] = json.loads(trace[0])
+                    "source_validity": _source_status(key, *row[:5]),
+                    "evidence_integrity": integrity}
+            if row[6] is not None and integrity != "INCONSISTENT":
+                result["rule_trace"] = json.loads(row[6])
             return result
 
     def report_page(self, *, strategy, revision, after_ms=None, through_ms=None, limit=100):
@@ -315,19 +321,24 @@ class OfflineScheduler:
                     (*key, through_ms)).fetchone() is None:
                 raise ScheduleError("Unknown report boundary")
             rows = [] if through_ms is None else db.execute("""SELECT e.slot_ms,
-                e.observed_ms,e.sample,j.inputs,j.trace,e.grant_id,v.valid_before_ms,v.binding FROM evidence e
+                e.observed_ms,e.sample,j.inputs,j.trace,e.grant_id,v.valid_before_ms,v.binding,v.proof_binding FROM evidence e
                 LEFT JOIN rule_journal j USING(scope,strategy,revision,slot_ms)
                 LEFT JOIN source_validity v USING(scope,strategy,revision,slot_ms)
                 WHERE (e.scope,e.strategy,e.revision)=(?,?,?)
                 AND e.slot_ms>? AND e.slot_ms<=? ORDER BY e.slot_ms LIMIT ?""",
                 (*key, after, through_ms, limit + 1)).fetchall()
             items = []
-            for slot, observed, sample, inputs, trace, grant, expiry, binding in rows[:limit]:
+            for slot, observed, sample, inputs, trace, grant, expiry, binding, proof in rows[:limit]:
+                integrity = _proof_status((*key,slot), observed, sample, grant, binding, inputs, trace, proof)
                 record = {"status": "HISTORICAL_SYNTHETIC", "strategy": strategy,
                           "revision": revision, "slot_ms": slot, "observed_ms": observed,
                           "sample": sample, "executable": False,
                           "source_validity": _source_status((*key,slot), observed, sample,
-                                                            grant, expiry, binding)}
+                                                            grant, expiry, binding),
+                          "evidence_integrity": integrity}
+                if integrity == "INCONSISTENT":
+                    items.append(record)
+                    continue
                 if (inputs is None) != (trace is None):
                     raise ScheduleError("Incomplete report evidence")
                 if inputs is not None:
@@ -374,16 +385,18 @@ class OfflineScheduler:
             if grant is None or grant[0] != self._instance or at_ms >= grant[1] or grant[2]:
                 return {"status": "GRANT_DENIED", "executable": False}
             row = db.execute("""SELECT s.market,s.cutoff_ms,s.interval_ms,s.max_age_ms,
-                    e.observed_ms,e.sample,e.grant_id,j.inputs,v.valid_before_ms,v.binding
+                    e.observed_ms,e.sample,e.grant_id,j.inputs,v.valid_before_ms,v.binding,
+                    j.trace,v.proof_binding
                 FROM evidence e JOIN schedules s USING(scope,strategy,revision)
                 JOIN rule_journal j USING(scope,strategy,revision,slot_ms)
                 JOIN source_validity v USING(scope,strategy,revision,slot_ms)
                 WHERE (scope,strategy,revision,slot_ms)=(?,?,?,?)""", key).fetchone()
             if row is None or row[6] != grant_id:
                 return {"status": "FIXTURE_EVIDENCE_DENIED", "executable": False}
-            market, cutoff, interval, max_age, observed, sample, _, inputs, expiry, binding = row
-            if _source_status(key, observed, sample, grant_id, expiry, binding)["status"] not in (
-                    "BOUND", "EXPLICIT_NO_SOURCE_BOUND"):
+            market, cutoff, interval, max_age, observed, sample, _, inputs, expiry, binding, trace, proof = row
+            if (_source_status(key, observed, sample, grant_id, expiry, binding)["status"] not in (
+                    "BOUND", "EXPLICIT_NO_SOURCE_BOUND") or
+                    _proof_status(key, observed, sample, grant_id, binding, inputs, trace, proof) != "BOUND"):
                 return {"status": "FIXTURE_EVIDENCE_DENIED", "executable": False}
             if (not observed <= at_ms < min(cutoff, slot_ms + interval)
                     or at_ms - observed > max_age or expiry is not None and at_ms >= expiry):
@@ -515,7 +528,7 @@ class OfflineScheduler:
                 except (ValueError, TypeError, OverflowError):
                     return {"status": "RULE_INPUT_DENIED"}
             prior = db.execute("""SELECT e.observed_ms,e.sample,e.grant_id,j.inputs,j.trace,
-                    v.slot_ms,v.valid_before_ms,v.binding
+                    v.slot_ms,v.valid_before_ms,v.binding,v.proof_binding
                 FROM evidence e LEFT JOIN rule_journal j USING(scope,strategy,revision,slot_ms)
                 LEFT JOIN source_validity v USING(scope,strategy,revision,slot_ms)
                 WHERE (e.scope,e.strategy,e.revision,e.slot_ms)=(?,?,?,?)""", (*key, slot)).fetchone()
@@ -524,7 +537,9 @@ class OfflineScheduler:
             if prior is not None:
                 if (prior[:4] != (*identity, inputs) or prior[5:7] != (slot, frame.valid_before_ms)
                         or _source_status((*key,slot), *identity, prior[6], prior[7])["status"]
-                            not in ("BOUND", "EXPLICIT_NO_SOURCE_BOUND")):
+                            not in ("BOUND", "EXPLICIT_NO_SOURCE_BOUND")
+                        or _proof_status((*key,slot), *identity, prior[7], prior[3], prior[4], prior[8])
+                            != "BOUND"):
                     return {"status": "SLOT_ALREADY_RECORDED"}
                 trace = prior[4]
             else:
@@ -558,9 +573,10 @@ class OfflineScheduler:
                     except (ValueError, TypeError, ArithmeticError):
                         return {"status": "RULE_HISTORY_DENIED"}
                 db.execute("INSERT INTO evidence VALUES(?,?,?,?,?,?,?)", (*key, slot, *identity))
-                db.execute("INSERT INTO source_validity VALUES(?,?,?,?,?,?)",
-                           (*key, slot, frame.valid_before_ms,
-                            _source_binding((*key,slot), *identity, frame.valid_before_ms)))
+                source_binding = _source_binding((*key,slot), *identity, frame.valid_before_ms)
+                db.execute("INSERT INTO source_validity VALUES(?,?,?,?,?,?,?)",
+                           (*key, slot, frame.valid_before_ms, source_binding,
+                            _proof_binding((*key,slot), *identity, source_binding, inputs, trace)))
                 if trace is not None:
                     db.execute("INSERT INTO rule_journal VALUES(?,?,?,?,?,?)",
                                (*key, slot, inputs, trace))
@@ -593,14 +609,36 @@ def _source_status(key, observed, sample, grant, expiry, binding):
             {"status": "BOUND", "valid_before_ms": expiry})
 
 
+def _proof_binding(key, observed, sample, grant, source_binding, inputs, trace):
+    return content_sha256(["scheduler-evidence-v1", key, observed, sample, grant,
+                           source_binding, inputs, trace])
+
+
+def _proof_status(key, observed, sample, grant, source_binding, inputs, trace, proof):
+    if proof is None:
+        return "UNKNOWN_LEGACY_OR_MISSING"
+    try:
+        if ((inputs is None) != (trace is None) or
+                proof != _proof_binding(key, observed, sample, grant, source_binding, inputs, trace)):
+            return "INCONSISTENT"
+    except (ValueError, TypeError):
+        return "INCONSISTENT"
+    return "BOUND"
+
+
 def _shared_observation_agrees(db, scope, observed, market, sample, inputs, expiry):
     rows = db.execute("""SELECT e.strategy,e.revision,e.slot_ms,e.sample,e.grant_id,j.inputs,
-                v.valid_before_ms,v.binding
+                v.valid_before_ms,v.binding,j.trace,v.proof_binding
         FROM evidence e JOIN schedules s USING(scope,strategy,revision)
-        JOIN rule_journal j USING(scope,strategy,revision,slot_ms)
+        LEFT JOIN rule_journal j USING(scope,strategy,revision,slot_ms)
         LEFT JOIN source_validity v USING(scope,strategy,revision,slot_ms)
         WHERE e.scope=? AND e.observed_ms=? AND s.market=?""", (scope, observed, market))
-    for strategy, revision, slot, prior_sample, grant, prior_inputs, prior_expiry, binding in rows:
+    for strategy, revision, slot, prior_sample, grant, prior_inputs, prior_expiry, binding, trace, proof in rows:
+        identity = (scope, strategy, revision, slot)
+        if _proof_status(identity, observed, prior_sample, grant, binding, prior_inputs, trace, proof) != "BOUND":
+            return False
+        if prior_inputs is None:
+            continue  # verified plain receipt does not assert fixture quote capacity
         if ((prior_sample, prior_inputs, prior_expiry) != (sample, inputs, expiry)
                 or _source_status((scope,strategy,revision,slot), observed, prior_sample,
                                   grant, prior_expiry, binding)["status"]

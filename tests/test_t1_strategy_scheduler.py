@@ -129,7 +129,8 @@ class OfflineSchedulerTest(unittest.TestCase):
         self.assertEqual(self.open().receipt(strategy="a", revision=1, slot_ms=1000),
                          {"status": "HISTORICAL_SYNTHETIC", "strategy": "a", "revision": 1,
                           "slot_ms": 1000, "observed_ms": 1001, "sample": "sample", "executable": False,
-                          "source_validity": {"status": "EXPLICIT_NO_SOURCE_BOUND"}})
+                          "source_validity": {"status": "EXPLICIT_NO_SOURCE_BOUND"},
+                          "evidence_integrity": "BOUND"})
         self.assertIsNone(self.open(account="other").receipt(strategy="a", revision=1, slot_ms=1000))
 
     @staticmethod
@@ -457,6 +458,72 @@ class OfflineSchedulerTest(unittest.TestCase):
         self.assertEqual(ledger.balance(account).total, 100)
         self.assertEqual(ledger.balance(account).held, 0)
 
+    def test_canonical_journal_tamper_cannot_inflate_fixture_capacity_or_report(self):
+        recipe = self.configure_rules({"op": "GTE", "field": "ask_micros", "value": 40})
+        quotes = {"ask_micros": 40, "ask_qty": 10}
+        self.rule_tick(1001, recipe, quotes)
+        key = dict(strategy="rule", revision=1, slot_ms=1000)
+        def record(units):
+            return self.store.record_fixture_allocation(
+                **key, grant_id="rule-grant", at_ms=1001, field="ask_qty", units=units)
+        self.assertEqual(record(11)["status"], "FIXTURE_CAPACITY_EXHAUSTED")
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("UPDATE rule_journal SET inputs=?",
+                       (json.dumps(quotes | {"ask_qty":11}, sort_keys=True, separators=(",",":")),))
+        self.assertEqual(record(11)["status"], "FIXTURE_EVIDENCE_DENIED")
+        self.assertEqual(self.store.fixture_allocations(**key)["items"], [])
+        receipt = self.store.receipt(**key)
+        report = self.store.report_page(strategy="rule", revision=1)["items"][0]
+        self.assertEqual(receipt["evidence_integrity"], "INCONSISTENT")
+        self.assertEqual(report["evidence_integrity"], "INCONSISTENT")
+        self.assertNotIn("rule_trace", receipt)
+        self.assertNotIn("synthetic_inputs", report)
+        self.assertNotIn("rule_trace", report)
+
+    def test_trace_tamper_blocks_replay_and_readback(self):
+        recipe = self.configure_rules({"op": "GTE", "field": "ask_micros", "value": 40})
+        quotes = {"ask_micros": 40, "ask_qty": 10}
+        first = self.rule_tick(1001, recipe, quotes)
+        self.assertEqual(first["rule_trace"]["selected_side"], "THEN")
+        with closing(sqlite3.connect(self.path)) as db, db:
+            trace = json.loads(db.execute("SELECT trace FROM rule_journal").fetchone()[0])
+            trace["selected_side"] = "ELSE"
+            db.execute("UPDATE rule_journal SET trace=?", (json.dumps(trace, sort_keys=True,
+                                                                     separators=(",",":")),))
+        self.assertEqual(self.rule_tick(1001, recipe, quotes)["status"], "SLOT_ALREADY_RECORDED")
+        receipt = self.store.receipt(strategy="rule", revision=1, slot_ms=1000)
+        self.assertEqual(receipt["evidence_integrity"], "INCONSISTENT")
+        self.assertNotIn("rule_trace", receipt)
+        self.assertNotIn("rule_trace", self.store.report_page(
+            strategy="rule", revision=1)["items"][0])
+
+    def test_migration_v8_does_not_invent_full_proof_binding(self):
+        recipe = self.configure_rules({"op": "ONCE", "condition": {
+            "op": "GTE", "field": "ask_micros", "value": 40}})
+        quotes = {"ask_micros": 40, "ask_qty": 10}
+        self.rule_tick(1001, recipe, quotes)
+        key = dict(strategy="rule", revision=1, slot_ms=1000)
+        self.assertEqual(self.store.record_fixture_allocation(
+            **key, grant_id="rule-grant", at_ms=1001, field="ask_qty", units=3)["status"],
+            "RECORDED_FIXTURE_ALLOCATION")
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("ALTER TABLE source_validity DROP COLUMN proof_binding")
+            db.execute("PRAGMA user_version=8")
+        restored = self.open()
+        self.assertEqual(restored.receipt(**key)["evidence_integrity"],
+                         "UNKNOWN_LEGACY_OR_MISSING")
+        self.assertEqual(restored.receipt(**key)["source_validity"]["status"],
+                         "EXPLICIT_NO_SOURCE_BOUND")
+        self.assertEqual(restored.fixture_allocations(**key)["items"], [{"field":"ask_qty","units":3}])
+        self.assertEqual(restored.record_fixture_allocation(
+            **key, grant_id="rule-grant", at_ms=1001, field="ask_qty", units=3)["status"],
+            "DISABLED")
+        self.start_rules(restored, "new")
+        after = self.rule_tick(1101, recipe, quotes, store=restored, grant="new")
+        self.assertEqual(after["rule_trace"]["examined"][0]["decision"]["reason"], "LATCHED")
+        self.assertEqual(restored.receipt(strategy="rule", revision=1,
+                                           slot_ms=1100)["evidence_integrity"], "BOUND")
+
     def test_expiry_evidence_corruption_is_detected_and_reported(self):
         recipe = self.configure_rules({"op": "GTE", "field": "ask_micros", "value": 40})
         quotes = {"ask_micros": 40, "ask_qty": 10}
@@ -489,6 +556,7 @@ class OfflineSchedulerTest(unittest.TestCase):
             **key, grant_id="rule-grant", at_ms=1001, field="ask_qty", units=3)["status"],
             "RECORDED_FIXTURE_ALLOCATION")
         with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("ALTER TABLE source_validity DROP COLUMN proof_binding")
             db.execute("ALTER TABLE source_validity DROP COLUMN binding")
             db.execute("PRAGMA user_version=7")
         restored = self.open()
