@@ -21,6 +21,8 @@ from .multiprovider.core import Environment, Profile
 from .multiprovider.ledger import Account
 from .multiprovider.fixture_accounting import FixtureAccounting
 from .multiprovider.fixture_accounting_stdio import _page, _PAGE_FIELDS
+from .multiprovider.d1_fixture_reference import D1FixtureReference
+from .multiprovider.sx_mcp import CATALOG as D1_MARKETS, CONTEXT as D1_CONTEXT
 
 CATALOG = 'sm_strategy_management_catalog'
 READ = 'sm_strategy_draft_read'
@@ -28,6 +30,7 @@ EDIT = 'sm_strategy_draft_edit'
 CONFIRM = 'sm_strategy_draft_confirm'
 REPORT = 'sm_strategy_history_report'
 BACKTEST = 'sm_strategy_fixture_backtest'
+DISCOVERY = 'sm_strategy_fixture_discovery'
 _ID={'type':'string','pattern':'^[A-Za-z0-9._:@-]{1,128}$'}
 _REV={'type':'integer','minimum':0,'maximum':2**53-1}
 _POS_REV=_REV|{'minimum':1}
@@ -58,10 +61,13 @@ def _report_schema(scheduler, accounting):
 
 _BACKTEST_SCHEMA=_shape('replay',id=_ID,revision=_POS_REV,end_epoch_s={'type':'integer','minimum':2,'maximum':4102444800},slippage_bps={'type':'integer','minimum':0,'maximum':10000})
 _BACKTEST_SCHEMA['properties'] |= _PAGE_FIELDS
+_COMPARE_SCHEMA=_shape('compare',left_id=_ID,left_revision=_POS_REV,right_id=_ID,right_revision=_POS_REV,
+                      end_epoch_s={'type':'integer','minimum':2,'maximum':4102444800},
+                      slippage_bps={'type':'integer','minimum':0,'maximum':10000})
 
-_SCHEMAS={BACKTEST:_BACKTEST_SCHEMA,CATALOG:{'type':'object','properties':{},'additionalProperties':False},
+_SCHEMAS={BACKTEST:{'type':'object','oneOf':[_BACKTEST_SCHEMA,_COMPARE_SCHEMA]},CATALOG:{'type':'object','properties':{},'additionalProperties':False},
     READ:{'type':'object','oneOf':[_shape('list',id_contains={'anyOf':[_ID,{'const':''}]},after=_NULLABLE_ID,limit=_LIMIT),
-                   _shape('get',id=_ID,revision=_NULLABLE_REV),_shape('status',id=_ID),_shape('guide',id=_ID),
+                   _shape('get',id=_ID,revision=_NULLABLE_REV),_shape('status',id=_ID),_shape('guide',id=_ID),_shape('notices',id=_ID),
                    _shape('audit',id=_ID,after=_REV,limit=_LIMIT),
                    _shape('history',id=_ID,after=_REV,limit=_LIMIT),
                    _shape('compare',id=_ID,left_revision=_POS_REV,right_revision=_POS_REV)]},
@@ -126,12 +132,19 @@ def _catalog(names):
             'limit':'LOCAL_OFFLINE_CONFIGURATION_ONLY; NO_PROVIDER_VALIDATION; NO_EXECUTION_AUTHORIZATION'}
 
 
+def _qualified(snapshot):
+    """Re-qualify the frozen review against its own immutable local payload."""
+    if snapshot['review'] is None:
+        return False
+    try:
+        return _encode(_m1_validator(snapshot['payload'])) == _encode(snapshot['review']['summary'])
+    except (DraftError,ValueError,TypeError,KeyError):
+        return False
+
+
 def _guide(store,draft,tools):
-    snapshot=store.get(draft)
-    status=store.review_status(draft)
-    if snapshot['revision']!=status['revision']:
-        raise DraftError('Draft changed during guidance')
-    payload=snapshot['payload']
+    status,=store.review_snapshots((draft,))
+    payload=status['payload']
     _deny_credentials(payload)
     required={'schema_version','configuration_kind','name','spec','wizard'}
     missing=sorted(required-payload.keys())
@@ -139,22 +152,25 @@ def _guide(store,draft,tools):
     missing_wizard=sorted({'step','selections','decisions','pending'}-wizard.keys()) if type(wizard) is dict else ['step','selections','decisions','pending']
     pending=wizard.get('pending') if type(wizard) is dict else None
     try:
-        validate_r1_wizard(payload)
+        _m1_validator(payload)
         validation='VALID_LOCAL_REPLAY_RECIPE'
     except DraftError:
         validation='INCOMPLETE_OR_UNSUPPORTED'
+    qualification=('NONE' if status['review'] is None else 'QUALIFIED_LOCAL' if _qualified(status) else 'REVIEW_MISMATCH')
     allowed=['inspect','audit']
     if EDIT in tools and status['draft_state']=='DRAFT':
         allowed+=['edit','duplicate','archive']
-        if snapshot['revision']>1: allowed+=['restore_older_revision']
+        if status['revision']>1: allowed+=['restore_older_revision']
         if validation=='VALID_LOCAL_REPLAY_RECIPE' and status['configuration_state']=='DRAFT': allowed+=['prepare_review']
+        if qualification=='REVIEW_MISMATCH': allowed+=['save_new_revision_to_revalidate']
         if CONFIRM in tools: allowed+=['prepare_logical_removal']
-    if CONFIRM in tools and status['configuration_state']=='VALIDATED':
+    if CONFIRM in tools and status['configuration_state']=='VALIDATED' and qualification=='QUALIFIED_LOCAL':
         allowed+=['confirm_exact_configuration']
-    return {'id':draft,'revision':snapshot['revision'],'configuration_state':status['configuration_state'],
+    return {'id':draft,'revision':status['revision'],'configuration_state':status['configuration_state'],
             'missing_top_level_fields':missing,'missing_wizard_fields':missing_wizard,
             'pending_count':len(pending) if type(pending) is list else None,'validation':validation,
-            'available_local_steps':allowed,'rule_catalog_tool':CATALOG,'provider_discovery':'SEPARATE_D1_REQUIRED',
+            'review_qualification':qualification,
+            'available_local_steps':allowed,'rule_catalog_tool':CATALOG,'provider_discovery':'SEPARATE_D1_REQUIRED','synthetic_reference_discovery_tool':DISCOVERY if DISCOVERY in tools else None,
             'readiness':'NOT_OPERATIONALLY_QUALIFIED','activation_allowed':False,'executable':False,
             'blockers':['NO_PROVIDER_VALIDATION','NO_EXECUTION_AUTHORIZATION','NO_RUNTIME_CONNECTION']}
 
@@ -185,17 +201,25 @@ def _load_tape(path):
     return raw
 
 
+def _exact_recipe(snapshot,revision):
+    if snapshot['revision']!=revision or snapshot['configuration_state']!='SAVED' or not _qualified(snapshot):
+        raise DraftError('Exact current qualified saved local configuration required')
+    return snapshot['review']['summary']['configuration']
+
+
+def _replay_summary(r):
+    result=r['replay']
+    return {'net_pnl_micros':r['net_pnl_micros'],'gross_pnl_micros':r['gross_pnl_micros'],
+            'fee_micros':result['fee_micros'],'starting_cash_micros':result['starting_cash_micros'],
+            'ending_cash_micros':result['ending_cash_micros'],'virtual_fills':result['virtual_fills']}
+
+
 def _backtest(store,raw,args):
     a=dict(args)
     draft=a['id'];revision=a['revision']
-    status=store.review_status(draft)
-    if status['revision']!=revision or status['configuration_state']!='SAVED' or status['review'] is None:
-        raise DraftError('Exact current saved local configuration required')
-    frozen=status['review']['summary']
-    if frozen.get('configuration_kind')!='R1_REPLAY_V1':
-        raise DraftError('Unsupported local replay configuration')
-    _deny_credentials(frozen)
-    r=replay_rules(raw,frozen['configuration'],end_epoch_s=a['end_epoch_s'],slippage_bps=a['slippage_bps'])
+    status,=store.review_snapshots((draft,))
+    recipe=_exact_recipe(status,revision)
+    r=replay_rules(raw,recipe,end_epoch_s=a['end_epoch_s'],slippage_bps=a['slippage_bps'])
     result=r['replay']
     view={'scope':store.scope,'draft':draft,'revision':revision,'report_sha256':r['report_sha256'],
           'dataset_sha256':result['dataset_sha256'],'cutoff_exclusive_epoch_s':a['end_epoch_s'],
@@ -204,14 +228,39 @@ def _backtest(store,raw,args):
     # or instructions suitable for operational dispatch.
     trace=[{k:v for k,v in row.items() if k!='signal_index'} for row in r['trace']]
     page=_page(view,{'positions':trace},a)
-    return view | {'mode':'HISTORICAL_SYNTHETIC_REPLAY','net_pnl_micros':r['net_pnl_micros'],
-                   'gross_pnl_micros':r['gross_pnl_micros'],'fee_micros':result['fee_micros'],
-                   'starting_cash_micros':result['starting_cash_micros'],'ending_cash_micros':result['ending_cash_micros'],
-                   'virtual_fills':result['virtual_fills'],'trace':page['positions'],
+    return view | _replay_summary(r) | {'mode':'HISTORICAL_SYNTHETIC_REPLAY','trace':page['positions'],
                    'trace_total':page['positions_total'],'trace_offset':page['positions_offset'],'next_cursor':page['next_cursor']}
 
 
-def management_server(store, *, allow_edits=False, allow_confirmations=False, edit_store=None, confirmation_store=None, scheduler=None, accounting=None, synthetic_tape=None):
+def _compare_backtests(store,raw,args):
+    left,right=store.review_snapshots((args['left_id'],args['right_id']))
+    lrecipe=_exact_recipe(left,args['left_revision']);rrecipe=_exact_recipe(right,args['right_revision'])
+    if lrecipe['market']!=rrecipe['market']:
+        return {'status':'NOT_COMPARABLE','reason':'DIFFERENT_SYNTHETIC_MARKETS','executable':False}
+    common={'end_epoch_s':args['end_epoch_s'],'slippage_bps':args['slippage_bps']}
+    lr=replay_rules(raw,lrecipe,**common);rr=replay_rules(raw,rrecipe,**common)
+    lm=_replay_summary(lr);rm=_replay_summary(rr)
+    return {'status':'COMPARABLE_INDEPENDENT_SYNTHETIC_REPLAYS','source':'SAME_CLOSED_FIXTURE_TAPE',
+            'dataset_sha256':lr['replay']['dataset_sha256'],'cutoff_exclusive_epoch_s':args['end_epoch_s'],
+            'slippage_bps':args['slippage_bps'],'market':lrecipe['market'],'executable':False,
+            'left':lm|{'id':left['id'],'revision':left['revision'],'digest':lr['report_sha256']},
+            'right':rm|{'id':right['id'],'revision':right['revision'],'digest':rr['report_sha256']},
+            'right_minus_left':{key:rm[key]-lm[key] for key in ('net_pnl_micros','gross_pnl_micros','fee_micros','virtual_fills')},
+            'limitations':['INDEPENDENT_COUNTERFACTUALS_NOT_ADDITIVE','NO_SHARED_EXECUTION_LIQUIDITY_CLAIM','NO_FUTURE_PERFORMANCE_CLAIM']}
+
+
+def _notices(store,draft,tools):
+    guidance=_guide(store,draft,tools)
+    codes=['NO_OPERATIONAL_READINESS']
+    if guidance['validation']!='VALID_LOCAL_REPLAY_RECIPE': codes.append('INCOMPLETE_OR_UNSUPPORTED_DRAFT')
+    if guidance['review_qualification']=='REVIEW_MISMATCH': codes.append('NEW_REVISION_REQUIRED')
+    elif guidance['configuration_state']=='VALIDATED': codes.append('CONFIGURATION_CONFIRMATION_PENDING')
+    elif guidance['configuration_state']=='SAVED': codes.append('SAVED_CONFIGURATION_NOT_ACTIVE')
+    return {'id':draft,'revision':guidance['revision'],'delivery':'LOCAL_POLL_ONLY','codes':codes,
+            'activation_allowed':False,'executable':False}
+
+
+def management_server(store, *, allow_edits=False, allow_confirmations=False, edit_store=None, confirmation_store=None, scheduler=None, accounting=None, synthetic_tape=None, d1_reference=None):
     """Bind privileges at server creation, never from tool parameters."""
     if type(store) is not DraftStore or type(allow_edits) is not bool or type(allow_confirmations) is not bool:
         raise ValueError('Trusted scoped draft store and explicit permissions required')
@@ -229,7 +278,7 @@ def management_server(store, *, allow_edits=False, allow_confirmations=False, ed
                     (purpose=='confirm' and not writer._require_current_review_validation)):
                     raise ValueError('Invalid grant-bound draft writer')
     scope=store.scope
-    if scheduler is not None or accounting is not None or synthetic_tape is not None:
+    if scheduler is not None or accounting is not None or synthetic_tape is not None or d1_reference is not None:
         if scope['environment'] != 'FIXTURE':
             raise ValueError('Historical reports require an explicit fixture profile')
     if scheduler is not None and (scope['provider'] != 'local' or type(scheduler) is not OfflineScheduler or not scheduler.read_only or
@@ -250,11 +299,17 @@ def management_server(store, *, allow_edits=False, allow_confirmations=False, ed
     if synthetic_tape is not None:
         _check_tape(synthetic_tape)
         names+=(BACKTEST,)
+    if d1_reference is not None:
+        if type(d1_reference) is not D1FixtureReference or scope['provider']!='local':
+            raise ValueError('Explicit local D1 synthetic reference required')
+        names+=(DISCOVERY,)
+        schemas[DISCOVERY]={'type':'object','oneOf':[_shape('context',request=d1_reference.schemas()[D1_CONTEXT]),
+                                                     _shape('markets',request=d1_reference.schemas()[D1_MARKETS])]}
     output={'type':'object','properties':{'scope':{'type':'object','properties':{k:{'type':'string'} for k in ('subject','provider','environment','account')},'required':['subject','provider','environment','account'],'additionalProperties':False},
-             'source':{'enum':['LOCAL_DRAFT_STORE','T1_HISTORICAL_SYNTHETIC','T1_HISTORICAL_FIXTURE_ALLOCATIONS','T1_FIXTURE_ACCOUNTING','HISTORICAL_SYNTHETIC_REPLAY']},
+             'source':{'enum':['LOCAL_DRAFT_STORE','T1_HISTORICAL_SYNTHETIC','T1_HISTORICAL_FIXTURE_ALLOCATIONS','T1_FIXTURE_ACCOUNTING','HISTORICAL_SYNTHETIC_REPLAY','D1_SYNTHETIC_REFERENCE']},
              'execution':{'const':'NOT_CONNECTED'},'executable':{'const':False},'data':{'type':'object'}},
              'required':['scope','source','execution','executable','data'],'additionalProperties':False}
-    read_names=(READ,CATALOG,REPORT,BACKTEST)
+    read_names=(READ,CATALOG,REPORT,BACKTEST,DISCOVERY)
     registry=Registry([{'name':n,'description':'Local non-executable strategy draft '+('lookup' if n in read_names else 'configuration change'),
                         'inputSchema':schemas[n],'outputSchema':output} for n in names],
                       {n:n for n in names},effects={n:(n in read_names,n==CONFIRM,False) for n in names},
@@ -299,12 +354,13 @@ def management_server(store, *, allow_edits=False, allow_confirmations=False, ed
             if name==CATALOG:
                 with store.read_authority():
                     out=_catalog(visible_names()) | {"synthetic_history_sources":[s for s,enabled in (("T1_SCHEDULER",scheduler is not None),("T1_FIXTURE_ACCOUNTING",accounting is not None)) if enabled],
-                                                   'synthetic_backtest_available':synthetic_tape is not None}
+                                                   'synthetic_backtest_available':synthetic_tape is not None,'synthetic_reference_discovery_available':d1_reference is not None}
             elif name==READ:
                 if verb=='list': out=store.list_drafts(**a)
                 elif verb=='get': out=store.get(a.pop('id'),**a)
                 elif verb=='status': out=store.review_status(a['id'])
                 elif verb=='guide': out=_guide(store,a['id'],visible_names())
+                elif verb=='notices': out=_notices(store,a['id'],visible_names())
                 elif verb=='audit': out=store.audit_history(a.pop('id'),**a)
                 elif verb=='history': out=store.history(a.pop('id'),**a)
                 elif verb=='compare': out=store.compare(a.pop('id'),**a)
@@ -333,9 +389,12 @@ def management_server(store, *, allow_edits=False, allow_confirmations=False, ed
                 if verb=='confirm_review': out=confirmation_store.confirm_review(draft,**a)
                 elif verb=='delete': out=confirmation_store.delete(draft,**a)
                 else: return _denied()
+            elif name==DISCOVERY:
+                with store.read_authority():
+                    return envelope(name,'D1_SYNTHETIC_REFERENCE',d1_reference.read(verb,a['request']))
             elif name==BACKTEST:
                 with store.read_authority():
-                    out=_backtest(store,synthetic_tape,a)
+                    out=_backtest(store,synthetic_tape,a) if verb=='replay' else _compare_backtests(store,synthetic_tape,a)
                     return envelope(name,'HISTORICAL_SYNTHETIC_REPLAY',out)
             elif name==REPORT:
                 with store.read_authority():
@@ -373,8 +432,8 @@ def management_server(store, *, allow_edits=False, allow_confirmations=False, ed
     return server
 
 
-async def _serve(store, edits, confirmations, edit_store, confirmation_store, scheduler, accounting, synthetic_tape):
-    server=management_server(store,allow_edits=edits,allow_confirmations=confirmations,edit_store=edit_store,confirmation_store=confirmation_store,scheduler=scheduler,accounting=accounting,synthetic_tape=synthetic_tape)
+async def _serve(store, edits, confirmations, edit_store, confirmation_store, scheduler, accounting, synthetic_tape, d1_reference):
+    server=management_server(store,allow_edits=edits,allow_confirmations=confirmations,edit_store=edit_store,confirmation_store=confirmation_store,scheduler=scheduler,accounting=accounting,synthetic_tape=synthetic_tape,d1_reference=d1_reference)
     async with stdio_server() as (reader,writer):
         await server.run(reader,writer,server.create_initialization_options())
 
@@ -392,6 +451,7 @@ def main(argv=None):
     cli.add_argument('--fixture-portfolio')
     cli.add_argument('--fixture-currency')
     cli.add_argument('--synthetic-tape')
+    cli.add_argument('--d1-fixture-reference')
     a=cli.parse_args(argv)
     if a.allow_draft_confirmations and not a.allow_draft_edits:
         cli.error('Draft confirmations require explicit local edit permission')
@@ -399,7 +459,7 @@ def main(argv=None):
         cli.error('Explicit owner-issued local client grant required for draft changes')
     if any((a.fixture_accounting_db,a.fixture_portfolio,a.fixture_currency)) and not all((a.fixture_accounting_db,a.fixture_portfolio,a.fixture_currency)):
         cli.error('Explicit fixture accounting database, portfolio and currency required')
-    if (a.scheduler_db or a.fixture_accounting_db or a.synthetic_tape) and a.environment!='FIXTURE':
+    if (a.scheduler_db or a.fixture_accounting_db or a.synthetic_tape or a.d1_fixture_reference) and a.environment!='FIXTURE':
         cli.error('Historical reports require explicit FIXTURE environment')
     try:
         access_clock=DraftAccessClock()
@@ -414,7 +474,8 @@ def main(argv=None):
         scheduler=OfflineScheduler(a.scheduler_db,owner=a.subject,account=a.account,read_only=True) if a.scheduler_db else None
         accounting=(a.fixture_accounting_db,Account(Profile(a.provider,Environment.FIXTURE),a.account,a.fixture_portfolio,a.fixture_currency)) if a.fixture_accounting_db else None
         tape=_load_tape(a.synthetic_tape) if a.synthetic_tape else None
-        asyncio.run(_serve(store,a.allow_draft_edits,a.allow_draft_confirmations,edit_store,confirmation_store,scheduler,accounting,tape))
+        reference=D1FixtureReference.from_file(a.d1_fixture_reference) if a.d1_fixture_reference else None
+        asyncio.run(_serve(store,a.allow_draft_edits,a.allow_draft_confirmations,edit_store,confirmation_store,scheduler,accounting,tape,reference))
     except (DraftError,ScheduleError,ValueError,OSError,sqlite3.Error):
         cli.error('Local draft store unavailable or permission denied')
 

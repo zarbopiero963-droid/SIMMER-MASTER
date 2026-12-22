@@ -301,3 +301,106 @@ class M1DraftTest(unittest.TestCase):
         denied=subprocess.run([sys.executable,'-m','simmer_master.multiprovider.stdio','--strategy-management'],env=dict(os.environ,PYTHONPATH=os.pathsep.join(map(str,sys.path))),capture_output=True,timeout=10)
         self.assertNotEqual(denied.returncode,0)
         self.assertIn(b'explicit providerless bootstrap',denied.stderr)
+
+    def test_legacy_frozen_recipe_mismatch_denies_backtest_and_guide_confirmation(self):
+        import json
+        from simmer_master.strategy_drafts import validate_r1_wizard
+        from simmer_master.strategy_management_stdio import BACKTEST
+        scope=SCOPE|{'provider':'local','environment':'FIXTURE'}
+        def alter(payload):
+            summary=validate_r1_wizard(payload)
+            summary['configuration']['branches'][0]['quantity']=3
+            return summary
+        draft=DraftStore(self.path,**scope,validate_for_review=alter)
+        for name in ('saved','pending'):
+            draft.save(name,request=name,expected_revision=0,payload=PAYLOAD)
+            review=draft.prepare_review(name,expected_revision=1)
+            if name=='saved': draft.confirm_review(name,revision=1,review_id=review['review_id'])
+        # Independent scope needs its own explicitly issued local client grant.
+        DraftAccessAdmin(draft).issue(client='client',grant='grant',permissions=('read','edit','confirm'),expires=int(time())+3600)
+        raw={'version':1,'source':'synthetic','quotes':[[1,'m',39,40,10,10],[2,'m',40,42,10,10],[3,'m',50,51,10,10]],'signals':[],'starting_cash_micros':1000,'fee_bps':100}
+        tape=self.path.with_name('bad-tape.json');tape.write_text(json.dumps(raw));tape.chmod(0o600)
+        params=self.params(edits=True,confirm=True);params.args[params.args.index('--provider')+1]='local';params.args[params.args.index('--environment')+1]='FIXTURE';params.args+=['--synthetic-tape',str(tape)]
+        before=self.path.read_bytes()
+        async def verify():
+            with anyio.fail_after(15):
+                async with stdio_client(params) as channels:
+                    async with ClientSession(*channels) as client:
+                        await client.initialize()
+                        res=await client.call_tool(BACKTEST,{'verb':'replay','id':'saved','revision':1,'end_epoch_s':4,'slippage_bps':0})
+                        self.assertTrue(res.isError)
+                        guide=await client.call_tool(READ,{'verb':'guide','id':'pending'})
+                        self.assertFalse(guide.isError);g=guide.structuredContent['data']
+                        self.assertEqual(g['review_qualification'],'REVIEW_MISMATCH');self.assertIn('save_new_revision_to_revalidate',g['available_local_steps']);self.assertNotIn('confirm_exact_configuration',g['available_local_steps'])
+        anyio.run(verify)
+        self.assertEqual(self.path.read_bytes(),before)
+        self.assertEqual(draft.review_status('saved')['configuration_state'],'SAVED')
+        self.assertEqual(draft.review_status('pending')['configuration_state'],'VALIDATED')
+
+    def test_native_synthetic_comparison_exact_two_drafts_without_action(self):
+        import json
+        from copy import deepcopy
+        from simmer_master.strategy_drafts import validate_r1_wizard
+        from simmer_master.strategy_management_stdio import BACKTEST
+        scope=SCOPE|{'provider':'local','environment':'FIXTURE'}
+        draft=DraftStore(self.path,**scope,validate_for_review=validate_r1_wizard)
+        changed=deepcopy(PAYLOAD);changed['spec']['branches'][0]['quantity']=2
+        for name,p in [('a',PAYLOAD),('b',changed)]:
+            draft.save(name,request=name,expected_revision=0,payload=p)
+            review=draft.prepare_review(name,expected_revision=1);draft.confirm_review(name,revision=1,review_id=review['review_id'])
+        raw={'version':1,'source':'synthetic','quotes':[[1,'m',39,40,10,10],[2,'m',40,42,10,10],[3,'m',50,51,10,10]],'signals':[],'starting_cash_micros':1000,'fee_bps':100}
+        tape=self.path.with_name('compare.json');tape.write_text(json.dumps(raw));tape.chmod(0o600)
+        params=self.params();params.args[params.args.index('--provider')+1]='local';params.args[params.args.index('--environment')+1]='FIXTURE';params.args+=['--synthetic-tape',str(tape)]
+        async def verify():
+            with anyio.fail_after(15):
+                async with stdio_client(params) as channels:
+                    async with ClientSession(*channels) as client:
+                        await client.initialize()
+                        args={'verb':'compare','left_id':'a','left_revision':1,'right_id':'b','right_revision':1,'end_epoch_s':4,'slippage_bps':0}
+                        before=self.path.read_bytes()
+                        res=await client.call_tool(BACKTEST,args);self.assertFalse(res.isError,res.content);r=res.structuredContent['data']
+                        self.assertEqual(r['left']['gross_pnl_micros'],8);self.assertEqual(r['right']['gross_pnl_micros'],16)
+                        self.assertEqual(r['right_minus_left']['gross_pnl_micros'],8);self.assertFalse(r['executable']);self.assertIn('INDEPENDENT_COUNTERFACTUALS_NOT_ADDITIVE',r['limitations'])
+                        self.assertEqual(before,self.path.read_bytes())
+                        notices=await client.call_tool(READ,{'verb':'notices','id':'a'});self.assertFalse(notices.isError);self.assertIn('SAVED_CONFIGURATION_NOT_ACTIVE',notices.structuredContent['data']['codes']);self.assertEqual(notices.structuredContent['data']['delivery'],'LOCAL_POLL_ONLY')
+                        self.assertTrue((await client.call_tool(BACKTEST,args|{'right_id':'a'})).isError)
+                        draft.save('b',request='b2',expected_revision=1,payload=changed)
+                        self.assertTrue((await client.call_tool(BACKTEST,args)).isError)
+        anyio.run(verify)
+
+    def test_native_m1_d1_reference_discovery_pagination_and_provenance(self):
+        import json
+        from simmer_master.strategy_management_stdio import DISCOVERY
+        scope=SCOPE|{'provider':'local','environment':'FIXTURE'}
+        DraftStore(self.path,**scope)
+        a='0x'+'a'*64;b='0x'+'b'*64
+        def response(path,query,data): return {'path':path,'query':query,'status':200,'data':data}
+        raw={'source':'synthetic','reference_environment':'TORONTO','responses':[
+            response('/sports',[],[{'sportId':5,'label':'Soccer'},{'sportId':6,'label':'Basketball'}]),
+            response('/leagues/active',[['sportId','5']],[{'leagueId':8,'sportId':5,'label':'League'}]),
+            response('/fixture/active',[['leagueId','8']],[{'eventId':'L8','leagueId':8,'participantOneName':'Home','status':1}]),
+            response('/markets/active',[['leagueId','8'],['pageSize','1']],{'markets':[{'marketHash':a,'leagueId':8}], 'nextKey':'next'}),
+            response('/markets/active',[['leagueId','8'],['paginationKey','next'],['pageSize','1']],{'markets':[{'marketHash':b,'leagueId':8}]})]}
+        path=self.path.with_name('d1-reference.json');path.write_text(json.dumps(raw));path.chmod(0o600)
+        params=self.params();params.args[params.args.index('--provider')+1]='local';params.args[params.args.index('--environment')+1]='FIXTURE';params.args+=['--d1-fixture-reference',str(path)]
+        async def verify():
+            with anyio.fail_after(15):
+                async with stdio_client(params) as channels:
+                    async with ClientSession(*channels) as client:
+                        await client.initialize()
+                        self.assertIn(DISCOVERY,{t.name for t in (await client.list_tools()).tools})
+                        cat=await client.call_tool(CATALOG,{});self.assertTrue(cat.structuredContent['data']['synthetic_reference_discovery_available']);self.assertEqual(cat.structuredContent['data']['provider_capabilities'],'NOT_QUERIED')
+                        async def get(verb,request):
+                            result=await client.call_tool(DISCOVERY,{'verb':verb,'request':request});self.assertFalse(result.isError,result.content)
+                            self.assertEqual(result.structuredContent['source'],'D1_SYNTHETIC_REFERENCE');out=result.structuredContent['data'];self.assertEqual(out['provider_availability'],'NOT_PROBED');self.assertEqual(out['live_freshness'],'NOT_VERIFIED');self.assertFalse(out['executable']);return out['catalog']
+                        x=await get('context',{'kind':'sports','filters':{},'maxRows':1})
+                        self.assertEqual(x['rows'][0]['sportId'],5);self.assertIsNotNone(x['nextCursor'])
+                        y=await get('context',{'cursor':x['nextCursor']});self.assertEqual(y['rows'][0]['sportId'],6);self.assertTrue(y['complete'])
+                        self.assertEqual((await get('context',{'kind':'leagues','filters':{'sportId':5}}))['rows'][0]['leagueId'],8)
+                        self.assertEqual((await get('context',{'kind':'events','filters':{'leagueId':8}}))['rows'][0]['eventId'],'L8')
+                        first=await get('markets',{'filters':{'leagueId':8,'pageSize':1},'maxPages':1})
+                        self.assertEqual(first['markets'][0]['marketHash'],a);self.assertIsNotNone(first['nextCursor'])
+                        second=await get('markets',{'cursor':first['nextCursor']});self.assertEqual(second['markets'][0]['marketHash'],b)
+                        unknown=await get('context',{'kind':'leagues','filters':{'sportId':99}});self.assertFalse(unknown['complete']);self.assertEqual(unknown['dataMode'],'NO_DATA')
+                        denied=await client.call_tool(DISCOVERY,{'verb':'context','request':{'kind':'sports','filters':{'account':'other'}}});self.assertTrue(denied.isError)
+        anyio.run(verify)

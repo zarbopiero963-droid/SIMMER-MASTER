@@ -303,25 +303,39 @@ class DraftStore:
         with self._tx():
             yield
 
-    def review_status(self, draft):
-        """One read snapshot: distinguish draft revision from frozen review/receipt."""
-        draft = _id(draft)
+    def _review_snapshot(self, db, draft):
+        head = self._head(db, draft)
+        if head is None or head[2] == "REMOVED":
+            raise DraftError("Unknown draft")
+        revision, payload, state, recorded_at = head
+        result = {"id":draft,"revision":revision,"draft_state":state,
+                  "recorded_at":recorded_at,"configuration_state":state,
+                  "review":None,"execution_status":"NOT_CONNECTED","executable":False,
+                  "payload":json.loads(payload)}
+        if state == "DRAFT":
+            row = db.execute("""SELECT r.review,r.summary,c.review FROM b1_draft_reviews r
+                LEFT JOIN b1_draft_confirmations c ON (c.scope,c.review)=(r.scope,r.review)
+                WHERE r.scope=? AND r.draft=? AND r.revision=?""",(self._scope,draft,revision)).fetchone()
+            if row:
+                result["configuration_state"] = "SAVED" if row[2] is not None else "VALIDATED"
+                result["review"] = self._review_result(draft,revision,row[0],row[1],result["configuration_state"])
+        return result
+
+    def review_snapshots(self, drafts):
+        """Return exact payload/revision/summary/receipt from one scoped read txn."""
+        if type(drafts) is not tuple or not 1<=len(drafts)<=8:
+            raise DraftError("Expected bounded draft snapshots")
+        identifiers=tuple(_id(d) for d in drafts)
+        if len(set(identifiers))!=len(identifiers):
+            raise DraftError("Repeated draft snapshot identifier")
         with self._tx() as db:
-            head = self._head(db, draft)
-            if head is None or head[2] == "REMOVED":
-                raise DraftError("Unknown draft")
-            revision, _, state, recorded_at = head
-            result = {"id":draft,"revision":revision,"draft_state":state,
-                      "recorded_at":recorded_at,"configuration_state":state,
-                      "review":None,"execution_status":"NOT_CONNECTED","executable":False}
-            if state == "DRAFT":
-                row = db.execute("""SELECT r.review,r.summary,c.review FROM b1_draft_reviews r
-                    LEFT JOIN b1_draft_confirmations c ON (c.scope,c.review)=(r.scope,r.review)
-                    WHERE r.scope=? AND r.draft=? AND r.revision=?""",(self._scope,draft,revision)).fetchone()
-                if row:
-                    result["configuration_state"] = "SAVED" if row[2] is not None else "VALIDATED"
-                    result["review"] = self._review_result(draft,revision,row[0],row[1],result["configuration_state"])
-            return result
+            return tuple(self._review_snapshot(db,d) for d in identifiers)
+
+    def review_status(self, draft):
+        """Distinguish draft revision from frozen review/receipt without payload."""
+        snapshot,=self.review_snapshots((draft,))
+        snapshot.pop("payload")
+        return snapshot
 
     @staticmethod
     def _limit(limit):
