@@ -143,6 +143,13 @@ class RestartableCollector(Collector):
             self._state(stream)
             return self._epochs[stream]
 
+    def _mark_uncertain(self, stream, state):
+        # A fresh snapshot may clear the immediate condition but cannot
+        # reconstruct continuity through a conflict, clock fault or overflow.
+        if (state.status in {"conflict", "clock_error", "overflow"} and
+                self._continuity[stream] != _GAP):
+            self._continuity[stream] = _UNKNOWN
+
     def rotate(self, stream, *, generation, now):
         """Explicit adapter-authorized sequence reset; start a fresh snapshot fence."""
         now = _utc(now)
@@ -153,6 +160,8 @@ class RestartableCollector(Collector):
             if active is None:
                 return None
             if not self._observe_time(active, now):
+                self._mark_uncertain(stream, active)
+                self._save(stream, self._epochs[stream], active.watermark, active.local_time_high)
                 raise RecoveryError("Cannot rotate during clock regression")
             epoch = self._epochs[stream] + 1
             if epoch > _MAX:
@@ -212,6 +221,7 @@ class RestartableCollector(Collector):
             if (result == "gap" or state.status == "gap"
                     or previous_watermark >= 0 and frame.sequence > previous_watermark + 1):
                 self._continuity[frame.stream] = _GAP
+            self._mark_uncertain(frame.stream, state)
             self._save(frame.stream, self._epochs[frame.stream], state.watermark, state.local_time_high)
             return result
 
@@ -221,6 +231,7 @@ class RestartableCollector(Collector):
             self._healthy()
             view = super().read(stream, now=now)
             state = self._state(stream)
+            self._mark_uncertain(stream, state)
             self._save(stream, self._epochs[stream], state.watermark, state.local_time_high)
             return replace(view, continuity=self._continuity[stream])
 

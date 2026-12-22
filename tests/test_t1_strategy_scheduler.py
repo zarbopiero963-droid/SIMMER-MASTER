@@ -228,6 +228,7 @@ class OfflineSchedulerTest(unittest.TestCase):
         # v1 and v3 have identical control, grants, schedules and evidence tables.
         with closing(sqlite3.connect(self.path)) as db, db:
             db.execute("DROP TABLE selection")
+            db.execute("DROP TABLE rule_checkpoint")
             db.execute("DROP TABLE rule_journal")
             db.execute("PRAGMA user_version=1")
         migrated = self.open()
@@ -260,6 +261,42 @@ class OfflineSchedulerTest(unittest.TestCase):
         return (store or self.store).admit(
             strategy="rule", revision=1, grant_id=grant, at_ms=at,
             frame=SyntheticFrame("market", at, "sample"), recipe=recipe, quotes=quotes)
+
+    def test_terminal_report_stable_pages_scope_restart_and_no_mutation(self):
+        recipe = self.configure_rules({"op": "GTE", "field": "ask_micros", "value": 40})
+        first = self.rule_tick(1001, recipe, {"ask_micros": 40})
+        self.assertEqual(self.rule_tick(1001, recipe, {"ask_micros": 40}), first)
+        self.rule_tick(1101, recipe, {"ask_micros": 41})
+        page = self.store.report_page(strategy="rule", revision=1, limit=1)
+        self.assertEqual(page["through_ms"], 1100)
+        self.assertEqual(page["next_after_ms"], 1000)
+        self.assertEqual(page["items"][0]["synthetic_inputs"], {"ask_micros": 40})
+        self.assertEqual(page["items"][0]["rule_trace"], first["rule_trace"])
+        self.assertFalse(page["executable"])
+        self.rule_tick(1201, recipe, {"ask_micros": 42})
+        self.store.set_enabled(False)
+        reopened = self.open()
+        tail = reopened.report_page(strategy="rule", revision=1, limit=1,
+                                    after_ms=page["next_after_ms"], through_ms=page["through_ms"])
+        self.assertEqual([x["slot_ms"] for x in tail["items"]], [1100])
+        self.assertIsNone(tail["next_after_ms"])
+        self.assertEqual(reopened.report_page(strategy="rule", revision=1, limit=1,
+                                              after_ms=1000, through_ms=1100), tail)
+        self.assertEqual([x["slot_ms"] for x in reopened.report_page(
+            strategy="rule", revision=1)["items"]], [1000, 1100, 1200])
+        self.assertEqual(self.open(account="other").report_page(
+            strategy="rule", revision=1)["items"], [])
+        self.assertEqual(reopened.report_page(strategy="a", revision=1)["items"], [])
+        self.assertEqual(reopened.report_page(strategy="rule", revision=2)["items"], [])
+        self.assertEqual(self.evidence_count(), 3)
+        self.assertEqual(self.rule_tick(1202, recipe, {"ask_micros": 42},
+                                       store=reopened)["status"], "DISABLED")
+        with self.assertRaises(ScheduleError):
+            reopened.report_page(strategy="rule", revision=1, after_ms=1000)
+        with self.assertRaises(ScheduleError):
+            reopened.report_page(strategy="rule", revision=1, limit=True)
+        with self.assertRaises(ScheduleError):
+            reopened.report_page(strategy="rule", revision=1, through_ms=2000)
 
     def test_journal_rebuild_after_reopen_keeps_once_and_commits_trace(self):
         recipe = self.configure_rules({"op": "ONCE", "condition": {
@@ -306,21 +343,88 @@ class OfflineSchedulerTest(unittest.TestCase):
                          "RULE_HISTORY_DENIED")
         self.assertEqual(self.evidence_count(), 1)
 
-    def test_journal_limit_preserves_old_receipts_and_denies_new_slots(self):
+    def _v3_database(self):
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("DROP TABLE rule_checkpoint")
+            db.execute("PRAGMA user_version=3")
+
+    def test_legacy_journal_bound_is_fail_closed(self):
         recipe = self.configure_rules({"op": "GTE", "field": "ask_micros", "value": 40})
-        with patch("simmer_master.strategy_scheduler._JOURNAL_ROWS", 2):
-            for at in (1001, 1101):
-                self.assertEqual(self.rule_tick(at, recipe, {"ask_micros": 40})["status"],
-                                 "ADMITTED_SYNTHETIC")
-            self.assertEqual(self.rule_tick(1201, recipe, {"ask_micros": 40})["status"],
-                             "RULE_JOURNAL_FULL")
+        for at in (1001, 1101):
+            self.assertEqual(self.rule_tick(at, recipe, {"ask_micros": 40})["status"],
+                             "ADMITTED_SYNTHETIC")
+        self._v3_database()
+        restored = self.open()
+        self.start_rules(restored, "fresh")
+        with patch("simmer_master.strategy_scheduler._LEGACY_JOURNAL_ROWS", 1):
+            result = self.rule_tick(1201, recipe, {"ask_micros": 40}, store=restored, grant="fresh")
+        self.assertEqual(result["status"], "RULE_HISTORY_DENIED")
         self.assertEqual(self.evidence_count(), 2)
         self.assertIsNone(self.store.receipt(strategy="rule", revision=1, slot_ms=1200))
+
+    def test_v3_migration_replays_once_and_preserves_once_consumption(self):
+        recipe = self.configure_rules({"op": "ONCE", "condition": {
+            "op": "GTE", "field": "ask_micros", "value": 40}})
+        original = self.rule_tick(1001, recipe, {"ask_micros": 40})
+        self.assertEqual(original["rule_trace"]["selected_side"], "THEN")
+        self._v3_database()
+        restored = self.open()
+        self.assertEqual(self.rule_tick(1101, recipe, {"ask_micros": 40})["status"], "DISABLED")
+        self.start_rules(restored, "fresh")
+        after = self.rule_tick(1101, recipe, {"ask_micros": 40}, store=restored, grant="fresh")
+        self.assertEqual(after["rule_trace"]["examined"][0]["decision"]["reason"], "LATCHED")
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertIsNotNone(db.execute("SELECT state FROM rule_checkpoint").fetchone()[0])
+        self.assertEqual(self.evidence_count(), 2)
+
+    def test_incremental_journal_more_than_512_entries_without_replay(self):
+        node = {"op": "ONCE", "condition": {"op": "GTE", "field": "ask_micros", "value": 40}}
+        recipe = {"version": 1, "market": "market", "branches": [{
+            "id": "p", "condition": {"version": 1, "condition": node},
+            "action": "buy", "quantity": 1, "expires_after_s": 1}]}
+        self.store.configure(Schedule("rule", 1, "market", content_sha256(recipe), 1000, 1700, 1, 0))
+        self.store.set_enabled(True)
+        self.store.select("rule", 1)
+        self.store.grant("rule-grant", strategy="rule", revision=1, expires_ms=1700)
+        from simmer_master.replay.strategy_rules import OfflineRuleStream
+        original = OfflineRuleStream.advance
+        calls = []
+
+        def advance(stream, *args, **kwargs):
+            calls.append(1)
+            return original(stream, *args, **kwargs)
+
+        with patch.object(OfflineRuleStream, "advance", new=advance):
+            for at in range(1000, 1520):
+                result = self.rule_tick(at, recipe, {"ask_micros": 40})
+                self.assertEqual(result["status"], "ADMITTED_SYNTHETIC")
+                self.assertEqual(result["rule_trace"]["selected_side"], "THEN" if at == 1000 else None)
+            restarted = self.open()
+            restarted.set_enabled(True)
+            restarted.select("rule", 1)
+            restarted.grant("fresh", strategy="rule", revision=1, expires_ms=1700)
+            result = self.rule_tick(1520, recipe, {"ask_micros": 40}, store=restarted, grant="fresh")
+            self.assertEqual(result["rule_trace"]["examined"][0]["decision"]["reason"], "LATCHED")
+        self.assertEqual(len(calls), 521)
+        self.assertEqual(self.evidence_count(), 521)
+        self.assertIsNotNone(self.store.receipt(strategy="rule", revision=1, slot_ms=1000))
+
+    def test_missing_checkpoint_cannot_reset_once(self):
+        recipe = self.configure_rules({"op": "ONCE", "condition": {
+            "op": "GTE", "field": "ask_micros", "value": 40}})
+        self.assertEqual(self.rule_tick(1001, recipe, {"ask_micros": 40})["status"],
+                         "ADMITTED_SYNTHETIC")
+        with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("DELETE FROM rule_checkpoint")
+        self.assertEqual(self.rule_tick(1101, recipe, {"ask_micros": 40})["status"],
+                         "RULE_HISTORY_DENIED")
+        self.assertEqual(self.evidence_count(), 1)
 
     def test_v2_migration_preserves_receipt_and_fences_old_instance(self):
         self.grant()
         self.assertEqual(self.tick(1001)["status"], "ADMITTED_SYNTHETIC")
         with closing(sqlite3.connect(self.path)) as db, db:
+            db.execute("DROP TABLE rule_checkpoint")
             db.execute("DROP TABLE rule_journal")
             db.execute("PRAGMA user_version=2")
         migrated = self.open()

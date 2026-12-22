@@ -20,8 +20,8 @@ class ScheduleError(ValueError):
 
 
 _APPLICATION_ID = 0x54314F46
-_SCHEMA_VERSION = 3
-_JOURNAL_ROWS = 512
+_SCHEMA_VERSION = 4
+_LEGACY_JOURNAL_ROWS = 512
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _FIELDS = ("bid_micros", "ask_micros", "bid_qty", "ask_qty")
 
@@ -75,8 +75,9 @@ class SyntheticFrame:
 class OfflineScheduler:
     """One local synthetic namespace, obtained from a trusted caller.
 
-    This gate records admission evidence, not a strategy evaluation, order,
-    ledger entry, fill, or partially built dispatch operation.
+    This gate records synthetic evaluation evidence, not an order, ledger
+    entry, fill, or partially built dispatch operation. Its database and parent
+    directory must be protected by the trusted local owner.
     """
 
     def __init__(self, path, *, owner, account):
@@ -97,14 +98,21 @@ class OfflineScheduler:
             version = db.execute("PRAGMA user_version").fetchone()[0]
             if (app_id, version) == (_APPLICATION_ID, _SCHEMA_VERSION):
                 return
-            if app_id == _APPLICATION_ID and version in (1, 2):
+            if app_id == _APPLICATION_ID and version in (1, 2, 3):
                 db.execute("UPDATE control SET active_instance=NULL")
                 db.execute("UPDATE grants SET revoked=1")
                 if version == 1:
                     self._install_selection(db)
                 else:
                     db.execute("DELETE FROM selection")
-                self._install_journal(db)
+                if version < 3:
+                    self._install_journal(db)
+                self._install_checkpoint(db)
+                if version == 3:
+                    # Only schema migration may mark an existing stream for replay.
+                    db.execute("""INSERT INTO rule_checkpoint
+                        SELECT scope,strategy,revision,MAX(slot_ms),NULL,NULL
+                        FROM rule_journal GROUP BY scope,strategy,revision""")
                 return
             if (app_id, version) != (0, 0) or db.execute("SELECT 1 FROM sqlite_schema LIMIT 1").fetchone():
                 raise ScheduleError("Not a scheduler database")
@@ -129,6 +137,7 @@ class OfflineScheduler:
 
             self._install_selection(db)
             self._install_journal(db)
+            self._install_checkpoint(db)
 
     @staticmethod
     def _install_selection(db):
@@ -144,6 +153,16 @@ class OfflineScheduler:
             slot_ms INTEGER NOT NULL, inputs TEXT NOT NULL, trace TEXT NOT NULL,
             PRIMARY KEY(scope,strategy,revision,slot_ms),
             FOREIGN KEY(scope,strategy,revision,slot_ms) REFERENCES evidence(scope,strategy,revision,slot_ms))""")
+
+    @staticmethod
+    def _install_checkpoint(db):
+        db.execute("""CREATE TABLE rule_checkpoint (
+            scope TEXT NOT NULL, strategy TEXT NOT NULL, revision INTEGER NOT NULL,
+            slot_ms INTEGER NOT NULL, state TEXT, binding TEXT,
+            PRIMARY KEY(scope,strategy,revision),
+            FOREIGN KEY(scope,strategy,revision,slot_ms)
+                REFERENCES rule_journal(scope,strategy,revision,slot_ms),
+            CHECK ((state IS NULL) = (binding IS NULL)))""")
         db.execute(f"PRAGMA user_version={_SCHEMA_VERSION}")
 
     @contextmanager
@@ -234,6 +253,60 @@ class OfflineScheduler:
                 result["rule_trace"] = json.loads(trace[0])
             return result
 
+    def report_page(self, *, strategy, revision, after_ms=None, through_ms=None, limit=100):
+        """Read the immutable terminal evidence log, never a dispatch queue.
+
+        Pass the returned through_ms and next_after_ms for continuation.
+        Each page is scoped to one strategy and immutable revision. The
+        upper bound excludes subsequently admitted slots. No ack, delivery
+        flag, grant or order descriptor is returned or mutated.
+        """
+        key = (self._scope, _identifier(strategy), _time(revision))
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ScheduleError("Invalid report page size")
+        after = -1 if after_ms is None else _time(after_ms)
+        if through_ms is not None:
+            _time(through_ms)
+        if after_ms is not None and (through_ms is None or after >= through_ms):
+            raise ScheduleError("Invalid report continuation")
+        with self._tx() as db:
+            if through_ms is None:
+                through_ms = db.execute("""SELECT MAX(slot_ms) FROM evidence
+                    WHERE (scope,strategy,revision)=(?,?,?)""", key).fetchone()[0]
+            elif db.execute("""SELECT 1 FROM evidence
+                    WHERE (scope,strategy,revision,slot_ms)=(?,?,?,?)""",
+                    (*key, through_ms)).fetchone() is None:
+                raise ScheduleError("Unknown report boundary")
+            rows = [] if through_ms is None else db.execute("""SELECT e.slot_ms,
+                e.observed_ms,e.sample,j.inputs,j.trace FROM evidence e
+                LEFT JOIN rule_journal j USING(scope,strategy,revision,slot_ms)
+                WHERE (e.scope,e.strategy,e.revision)=(?,?,?)
+                AND e.slot_ms>? AND e.slot_ms<=? ORDER BY e.slot_ms LIMIT ?""",
+                (*key, after, through_ms, limit + 1)).fetchall()
+            items = []
+            for slot, observed, sample, inputs, trace in rows[:limit]:
+                record = {"status": "HISTORICAL_SYNTHETIC", "strategy": strategy,
+                          "revision": revision, "slot_ms": slot, "observed_ms": observed,
+                          "sample": sample, "executable": False}
+                if (inputs is None) != (trace is None):
+                    raise ScheduleError("Incomplete report evidence")
+                if inputs is not None:
+                    try:
+                        decoded = json.loads(inputs)
+                        if _quote_inputs(decoded) != inputs:
+                            raise ScheduleError("Invalid historical input")
+                        history = json.loads(trace)
+                        if (type(history) is not dict or set(history) !=
+                                {"selected_side", "examined", "deferred"}):
+                            raise ScheduleError("Invalid historical trace")
+                    except (ValueError, TypeError) as exc:
+                        raise ScheduleError("Report evidence unavailable") from exc
+                    record.update(synthetic_inputs=decoded, rule_trace=history)
+                items.append(record)
+            return {"through_ms": through_ms, "items": items,
+                    "next_after_ms": items[-1]["slot_ms"] if len(rows) > limit else None,
+                    "executable": False}
+
     def grant(self, grant_id, *, strategy, revision, expires_ms):
         grant_id, strategy = _identifier(grant_id), _identifier(strategy)
         revision, expires_ms = _time(revision), _time(expires_ms)
@@ -256,6 +329,22 @@ class OfflineScheduler:
             return db.execute("UPDATE grants SET revoked=1 WHERE scope=? AND id=?",
                               (self._scope, _identifier(grant_id))).rowcount == 1
 
+    def _observe_clock(self, db, at_ms):
+        db.execute("INSERT OR IGNORE INTO control VALUES(?,NULL,-1)", (self._scope,))
+        instance, high = db.execute("SELECT active_instance,high_ms FROM control WHERE scope=?",
+                                    (self._scope,)).fetchone()
+        if instance != self._instance:
+            return "DISABLED"
+        if at_ms < high:
+            return "CLOCK_REGRESSION"
+        db.execute("UPDATE control SET high_ms=? WHERE scope=?", (at_ms, self._scope))
+        return "READY"
+
+    def observe_clock(self, at_ms):
+        """Fence a local cycle even when no synthetic observation is available."""
+        with self._tx() as db:
+            return self._observe_clock(db, _time(at_ms))
+
     def admit(self, *, strategy, revision, grant_id, at_ms, frame, recipe=None, quotes=None):
         """Check eligibility and persist at most one non-executable receipt."""
         strategy, grant_id = _identifier(strategy), _identifier(grant_id)
@@ -263,14 +352,9 @@ class OfflineScheduler:
         if type(frame) is not SyntheticFrame:
             raise ScheduleError("Expected a synthetic frame")
         with self._tx() as db:
-            db.execute("INSERT OR IGNORE INTO control VALUES(?,NULL,-1)", (self._scope,))
-            instance, high = db.execute("SELECT active_instance,high_ms FROM control WHERE scope=?",
-                                        (self._scope,)).fetchone()
-            if instance != self._instance:
-                return {"status": "DISABLED"}
-            if at_ms < high:
-                return {"status": "CLOCK_REGRESSION"}
-            db.execute("UPDATE control SET high_ms=? WHERE scope=?", (at_ms, self._scope))
+            clock_status = self._observe_clock(db, at_ms)
+            if clock_status != "READY":
+                return {"status": clock_status}
             key = (self._scope, strategy, revision)
             row = db.execute("""SELECT market,first_ms,cutoff_ms,interval_ms,max_age_ms,spec_digest
                 FROM schedules WHERE (scope,strategy,revision)=(?,?,?)""", key).fetchone()
@@ -313,44 +397,91 @@ class OfflineScheduler:
                     return {"status": "SLOT_ALREADY_RECORDED"}
                 trace = prior[4]
             else:
-                history = db.execute("""SELECT e.slot_ms,e.observed_ms,j.inputs,j.trace
+                tail = db.execute("""SELECT e.slot_ms,e.observed_ms,e.sample,e.grant_id,j.inputs,j.trace
                     FROM evidence e LEFT JOIN rule_journal j USING(scope,strategy,revision,slot_ms)
                     WHERE (e.scope,e.strategy,e.revision)=(?,?,?)
-                    ORDER BY e.slot_ms LIMIT ?""", (*key, _JOURNAL_ROWS)).fetchall() if inputs is not None else []
+                    ORDER BY e.slot_ms DESC LIMIT 1""", key).fetchone()
+                checkpoint = db.execute("""SELECT slot_ms,state,binding FROM rule_checkpoint
+                    WHERE (scope,strategy,revision)=(?,?,?)""", key).fetchone()
                 if inputs is None:
-                    if db.execute("""SELECT 1 FROM rule_journal
+                    if checkpoint is not None or db.execute("""SELECT 1 FROM rule_journal
                         WHERE (scope,strategy,revision)=(?,?,?) LIMIT 1""", key).fetchone():
                         return {"status": "RULE_INPUT_REQUIRED"}
                 else:
-                    if len(history) >= _JOURNAL_ROWS:
-                        return {"status": "RULE_JOURNAL_FULL"}
                     try:
-                        stream = OfflineRuleStream(branches)
-                        prev_slot = prev_observed = None
-                        for seq_slot, observed, saved_inputs, saved_trace in [
-                                *history, (slot, frame.observed_ms, inputs, None)]:
-                            if saved_inputs is None or (
-                                    prev_slot is not None and
-                                    (seq_slot <= prev_slot or observed <= prev_observed)):
-                                raise ScheduleError("Incomplete or unordered rule history")
-                            if prev_slot is not None and seq_slot > prev_slot + interval:
-                                # Break FOR and CROSS continuity but preserve ONCE and the watermark.
-                                stream.advance({}, at=_EPOCH + timedelta(milliseconds=prev_observed + 1))
-                            trace = _trace(stream, observed, saved_inputs)
-                            if seq_slot != slot and trace != saved_trace:
-                                raise ScheduleError("Historical rule trace differs")
-                            prev_slot, prev_observed = seq_slot, observed
+                        stream = _restore_stream(db, key, spec_digest, branches, interval,
+                                                 tail, checkpoint)
+                        if tail is not None:
+                            _break_gap(stream, tail[0], tail[1], slot, frame.observed_ms, interval)
+                        trace = _trace(stream, frame.observed_ms, inputs)
+                        state = json.dumps(stream.checkpoint(), sort_keys=True, separators=(",", ":"))
+                        binding = _state_binding(key, spec_digest, (slot, *identity, inputs, trace), state)
                     except (ValueError, TypeError, ArithmeticError):
                         return {"status": "RULE_HISTORY_DENIED"}
                 db.execute("INSERT INTO evidence VALUES(?,?,?,?,?,?,?)", (*key, slot, *identity))
                 if trace is not None:
                     db.execute("INSERT INTO rule_journal VALUES(?,?,?,?,?,?)",
                                (*key, slot, inputs, trace))
+                    db.execute("""INSERT INTO rule_checkpoint VALUES(?,?,?,?,?,?)
+                        ON CONFLICT(scope,strategy,revision) DO UPDATE SET
+                        slot_ms=excluded.slot_ms,state=excluded.state,binding=excluded.binding""",
+                        (*key, slot, state, binding))
             result = {"status": "ADMITTED_SYNTHETIC", "strategy": strategy, "revision": revision,
                       "slot_ms": slot, "sample": frame.sample_id, "executable": False}
             if trace is not None:
                 result["rule_trace"] = json.loads(trace)
             return result
+
+
+def _state_binding(key, digest, tail, state):
+    # Detect accidental inconsistency of the local state and journal tail.
+    # This digest is not a signature or protection against a malicious DB editor.
+    return content_sha256(["scheduler-checkpoint-v1", key, digest, tail, state])
+
+
+def _break_gap(stream, prev_slot, prev_observed, slot, observed, interval):
+    if slot <= prev_slot or observed <= prev_observed:
+        raise ScheduleError("Unordered rule history")
+    if slot > prev_slot + interval:
+        stream.advance({}, at=_EPOCH + timedelta(milliseconds=prev_observed + 1))
+
+
+def _restore_stream(db, key, digest, branches, interval, tail, checkpoint):
+    if tail is None:
+        if checkpoint is not None:
+            raise ScheduleError("Checkpoint without history")
+        return OfflineRuleStream(branches)
+    if (tail[4] is None or tail[5] is None or checkpoint is None or
+            tail[0] != checkpoint[0]):
+        raise ScheduleError("Incomplete checkpoint history")
+    _, state, binding = checkpoint
+    if state is not None:
+        if binding != _state_binding(key, digest, tail, state):
+            raise ScheduleError("Checkpoint tail mismatch")
+        restored = json.loads(state)
+        stream = OfflineRuleStream.from_checkpoint(branches, restored)
+        if restored[0]["at"] != (_EPOCH + timedelta(milliseconds=tail[1])).isoformat():
+            raise ScheduleError("Checkpoint observation mismatch")
+        return stream
+
+    # v3 migration only. Verify the complete bounded legacy prefix once.
+    history = db.execute("""SELECT e.slot_ms,e.observed_ms,j.inputs,j.trace
+        FROM evidence e LEFT JOIN rule_journal j USING(scope,strategy,revision,slot_ms)
+        WHERE (e.scope,e.strategy,e.revision)=(?,?,?)
+        ORDER BY e.slot_ms LIMIT ?""", (*key, _LEGACY_JOURNAL_ROWS + 1)).fetchall()
+    if not history or len(history) > _LEGACY_JOURNAL_ROWS or history[-1][0] != tail[0]:
+        raise ScheduleError("Legacy history is incomplete")
+    stream = OfflineRuleStream(branches)
+    previous = None
+    for slot, observed, inputs, trace in history:
+        if inputs is None:
+            raise ScheduleError("Incomplete legacy rule history")
+        if previous is not None:
+            _break_gap(stream, *previous, slot, observed, interval)
+        if _trace(stream, observed, inputs) != trace:
+            raise ScheduleError("Historical rule trace differs")
+        previous = (slot, observed)
+    return stream
 
 
 def _quote_inputs(quotes):
