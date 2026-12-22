@@ -72,6 +72,37 @@ def compile_replay_strategy(strategy: dict) -> tuple[str, tuple[Branch, ...]]:
     return market, tuple(branches)
 
 
+class OfflineRuleStream:
+    """Shared R1 arbitration for backtest and synthetic streams.
+
+    State is in memory. A durable caller must reconstruct it from trusted
+    chronological inputs in its own transaction before admitting a new row.
+    The returned action is a simulation descriptor, never a dispatch request.
+    """
+
+    def __init__(self, branches: tuple[Branch, ...]):
+        self._branches = branches
+        self._evaluators = tuple(TemporalEvaluator(b.condition) for b in branches)
+
+    def advance(self, snapshot, *, at):
+        # Even deferred branches update observation histories. Only the branch
+        # that won arbitration may consume ONCE.
+        decisions = tuple(engine.step(snapshot, at=at) for engine in self._evaluators)
+        trace = tuple({"rule_id": b.name, "decision": asdict(d)}
+                      for b, d in zip(self._branches, decisions, strict=True))
+        for i, (branch, engine, found) in enumerate(
+                zip(self._branches, self._evaluators, decisions, strict=True)):
+            if found.truth == Truth.UNKNOWN:
+                return None, None, trace[:i + 1], trace[i + 1:]
+            action = branch.then if found.truth == Truth.TRUE else branch.otherwise
+            if action is None:
+                continue
+            if branch.condition.root.op == "ONCE":
+                engine.consume()
+            side = "THEN" if found.truth == Truth.TRUE else "ELSE"
+            return action, side, trace[:i + 1], trace[i + 1:]
+        return None, None, trace, ()
+
 def replay_rules(
     raw_tape: bytes, strategy: dict, *, end_epoch_s: int, slippage_bps: int = 0,
 ) -> dict:
@@ -86,7 +117,7 @@ def replay_rules(
     if dataset.signals:
         raise TapeError("Rule replay rejects precomputed tape signals")
     market, branches = compile_replay_strategy(strategy)
-    evaluators = [TemporalEvaluator(branch.condition) for branch in branches]
+    stream = OfflineRuleStream(branches)
     rows = tuple(q for q in dataset.quote_rows if q.market == market and q.ts < end_epoch_s)
     if not rows:
         raise TapeError("No quotes observed for selected market within window")
@@ -100,29 +131,15 @@ def replay_rules(
             "bid_micros": q.bid, "ask_micros": q.ask, "bid_qty": q.bid_qty,
             "ask_qty": q.ask_qty, "spread_micros": q.ask - q.bid,
         }.items()}
-        # Always update histories, including branches that won't win arbitration.
-        all_decisions = [engine.step(snapshot, at=at) for engine in evaluators]
-        examined = []
-        selected = selected_side = None
-        for branch, engine, found in zip(branches, evaluators, all_decisions, strict=True):
-            examined.append({"rule_id": branch.name, "decision": asdict(found)})
-            if found.truth == Truth.UNKNOWN:
-                break
-            action = branch.then if found.truth == Truth.TRUE else branch.otherwise
-            if action is None:
-                continue
+        action, selected_side, examined, deferred = stream.advance(snapshot, at=at)
+        selected = None
+        if action is not None:
             if len(signals) >= 2000:
                 raise TapeError("Generated signal count exceeds tape limit")
-            if branch.condition.root.op == "ONCE":
-                engine.consume()
-            selected, selected_side = len(signals), "THEN" if found.truth == Truth.TRUE else "ELSE"
+            selected = len(signals)
             signals.append(Signal(q.ts, market, action.action, action.quantity,
                                   min(q.ts + action.expires_after_s, 4_102_444_800)))
-            break
-        deferred = [{"rule_id": branch.name, "decision": asdict(found)}
-                    for branch, found in zip(branches[len(examined):],
-                                             all_decisions[len(examined):], strict=True)]
-        trace.append({"epoch_s": q.ts, "examined": examined, "deferred": deferred,
+        trace.append({"epoch_s": q.ts, "examined": list(examined), "deferred": list(deferred),
                       "selected_side": selected_side, "signal_index": selected})
     result = replay(replace(dataset, quote_rows=rows, signals=tuple(signals)),
                     slippage_bps=slippage_bps, end_epoch_s=end_epoch_s)

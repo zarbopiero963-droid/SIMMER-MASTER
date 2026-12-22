@@ -1,7 +1,9 @@
 import json
 import unittest
+from datetime import datetime, timezone
 
-from simmer_master.replay.strategy_rules import replay_rules
+from simmer_master.replay.strategy_rules import OfflineRuleStream, compile_replay_strategy, replay_rules
+from simmer_master.strategy_rules import Observation
 from simmer_master.replay.tapes import TapeError
 
 
@@ -43,6 +45,33 @@ class TestRuleReplay(unittest.TestCase):
         self.assertEqual([x["signal_index"] for x in report["trace"]], [0, 1, 2])
         self.assertEqual([x["rule_id"] for x in report["trace"][1]["examined"]],
                          ["entry", "exit"])
+
+    def test_stream_rebuild_keeps_priority_unknown_and_consumed_once(self):
+        stop = branch("unknown_first", "EQ", "bid_qty", 0, "sell")
+        once = branch("entry", "GTE", "ask_micros", 40, "buy")
+        once["condition"]["condition"] = {
+            "op": "ONCE", "condition": once["condition"]["condition"],
+        }
+        self.strategy["branches"] = [stop, once]
+        _, branches = compile_replay_strategy(self.strategy)
+        stream = OfflineRuleStream(branches)
+
+        def step(engine, second, *, missing=False):
+            at = datetime.fromtimestamp(second, timezone.utc)
+            sample = {"ask_micros": Observation(41, at)}
+            if not missing:
+                sample["bid_qty"] = Observation(4, at)
+            return engine.advance(sample, at=at)
+
+        self.assertIsNone(step(stream, 1, missing=True)[0])
+        self.assertEqual(step(stream, 2)[1], "THEN")
+        restored = OfflineRuleStream(branches)
+        step(restored, 1, missing=True)
+        step(restored, 2)
+        original, rebuilt = step(stream, 3), step(restored, 3)
+        self.assertEqual(rebuilt, original)
+        self.assertIsNone(rebuilt[0])
+        self.assertEqual(rebuilt[2][1]["decision"]["reason"], "LATCHED")
 
     def test_future_quotes_cannot_change_prior_decisions_or_cutoff_mark(self):
         before = self.evaluate(cutoff=4)

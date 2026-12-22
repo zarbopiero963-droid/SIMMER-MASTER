@@ -31,3 +31,7 @@ Test specifico sulla transizione v1 → v2: ricevuta preesistente conservata, le
 ### Confine da rispettare nell'integrazione R1
 
 L'orientamento della regola non è un ordine e non deve diventare consumabile dal dispatch. Prima di ammettere operatori temporali, salvare in un'unica transazione gli input accettati oppure uno stato versionato equivalente, la traccia e l'eventuale consumo ONCE. Lo stato deve essere legato a scope, mercato e revisione esatta. Dimostrare parità con R1 su sequenze di input ordinate, aggiornamenti mancanti, UNKNOWN, riavvio e retry dopo risposta persa. Non inizializzare FOR/CROSS/ONCE a stato vuoto dopo un crash; non accettare gli snapshot scartati come storia della regola. Qualsiasi storia non verificabile blocca la decisione. Contabilità sintetica e integrazione del ciclo rimangono non implementate in questa tranche.
+
+## Componente di valutazione comune al backtest
+
+L'arbitraggio del backtest R1 usa ora lo stesso componente offline predisposto per il futuro journal T1: storia aggiornata anche nelle regole non selezionate, UNKNOWN blocca le priorità inferiori e non è un ELSE, ONCE si consuma soltanto se selezionato. Il test ricostruisce uno stream tramite gli stessi input iniziali e dimostra che ONCE resta consumato. **37 test mirati verdi:** 21 R1, 9 scheduler, 7 backtest R101; invariate le prove contabili del replay. Il test non è un riavvio del runtime: il journal transazionale degli input, il binding al digest della revisione e l'uso dallo scheduler restano da realizzare.
