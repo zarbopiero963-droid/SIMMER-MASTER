@@ -28,6 +28,8 @@ sospende la sua VPS Basic; nessun blocco billing accertato. Nessuna
 ricarica o modifica del piano; pin proxy A1 e consenso all'esposizione
 rimangono distinti. LIVE OFF, MAINNET OFF, budget reale €0.
 
+R2 chiarisce/perfeziona contatore disco (filesystem della release verificata
+oppure CWD esplicitato) e pin manifest identico per coppia.
 Test mirati 61 totali (60 PASS, 1 SKIP preesistente): 8 Product Setup,
 49 HRM-05/A1/D1/L1/#144 e 4 U98 install; censimento cmp/diff check PASS.
 Wheel locale costruito senza risoluzione dipendenze: entrypoint e file

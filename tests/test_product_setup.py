@@ -87,6 +87,7 @@ class SetupTests(unittest.TestCase):
                     cfg,app,report=setup.build(str(self.directory),str(self.release))
                 self.assertTrue(callable(app));self.assertTrue(report['local_launch_ready'])
                 self.assertEqual(report['artifact'],'MATCHED_LOCAL_INSTALL_RECEIPT')
+                self.assertEqual(report['resources']['disk_free_scope'],'RELEASE_FILESYSTEM')
                 self.assertEqual((report['base_tools_expected'],report['extended_tools_expected']),expected)
                 self.assertEqual(report['source_provenance'],'NOT_ATTESTED_BY_RECEIPT')
                 self.assertFalse(report['public_ingress']);self.assertFalse(report['service_started'])
@@ -141,6 +142,7 @@ class SetupTests(unittest.TestCase):
                                                 'network':'NO_INDEX','service_started':False}))
             _,_,report=setup.build(str(self.directory),str(self.release))
             self.assertFalse(report['local_launch_ready']);self.assertEqual(report['artifact'],'RECEIPT_MISMATCH')
+            self.assertEqual(report['resources']['disk_free_scope'],'CWD_FILESYSTEM')
         with socket.socket() as occupied:
             occupied.bind(('127.0.0.1',0));p=occupied.getsockname()[1]
             self.config(port=p)

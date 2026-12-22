@@ -92,7 +92,7 @@ impostati a false. Esegue solo una prova di bind e rilascio su loopback
 (porta non riservata), senza listen. Il report JSON non mostra secret,
 subject, credenziali, indirizzi, directory, URL o parametri personali.
 Il check coppia confronta issuer/subject, client e secret distinti,
-porte, resource e artifact separati; informa se l'origin pubblico
+porte e resource distinti, pin artifact identico per la stessa release; informa se l'origin pubblico
 coincide. Non avvia processi.
 
 - `MATCHED_LOCAL_INSTALL_RECEIPT`: il receipt dell'installer corrisponde
@@ -104,6 +104,9 @@ coincide. Non avvia processi.
 - `LOOPBACK_BIND_AVAILABLE_AT_CHECK`: fotografia locale, non proprietà
   permanente della porta. In caso di conflitto, nessun bind alternativo
   implicito e nessuna interruzione di altri servizi.
+- Il contatore disco indica esplicitamente il filesystem della release
+  quando il receipt corrisponde; altrimenti il filesystem della directory
+  corrente. Non è una misura H24.
 - `local_launch_ready=true`: forma della configurazione, receipt
   e disponibilità locale verificati. Non significa autenticità
   del provider, HTTPS/OAuth esterno, H24 o pubblicazione autorizzata.

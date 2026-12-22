@@ -210,7 +210,7 @@ def _port_status(port):
     return "LOOPBACK_BIND_AVAILABLE_AT_CHECK"
 
 
-def _resources():
+def _resources(release_dir=None):
     try: total=os.sysconf("SC_PHYS_PAGES")*os.sysconf("SC_PAGE_SIZE")
     except (OSError,ValueError): total=None
     available=None
@@ -220,12 +220,13 @@ def _resources():
                 available=int(line.split()[1])*1024
                 break
     except (OSError,ValueError,IndexError): pass
-    try: disk=shutil.disk_usage(".").free
-    except OSError: disk=None
+    disk_scope="RELEASE_FILESYSTEM" if release_dir is not None else "CWD_FILESYSTEM"
+    try: disk=shutil.disk_usage(release_dir if release_dir is not None else ".").free
+    except (OSError,ValueError,TypeError): disk=None
     return {"os":platform.system(),"architecture":platform.machine(),
             "python_at_least_311":sys.version_info>=(3,11),
             "ram_total_bytes":total,"ram_available_bytes":available,"disk_free_bytes":disk,
-            "resource_h24":"NOT_RUN"}
+            "disk_free_scope":disk_scope,"resource_h24":"NOT_RUN"}
 
 
 def plan():
@@ -288,7 +289,7 @@ def _assemble(config,secret,release_dir):
         "listener":"127.0.0.1","port":config.port,"port_check":port,
         "oauth_config":"ASSEMBLED_NOT_AUTHENTICATED",
         "base_tools_expected":expected,"extended_tools_expected":extended,
-        "resources":_resources(),
+        "resources":_resources(release_dir if artifact=="MATCHED_LOCAL_INSTALL_RECEIPT" else None),
         "local_launch_ready":artifact=="MATCHED_LOCAL_INSTALL_RECEIPT" and port=="LOOPBACK_BIND_AVAILABLE_AT_CHECK",
         "external_tls_oauth":"NOT_RUN","provider_authentic":"NOT_RUN","client_qualification":"NOT_RUN",
         "public_ingress_approval":"REQUIRED_SEPARATELY",
