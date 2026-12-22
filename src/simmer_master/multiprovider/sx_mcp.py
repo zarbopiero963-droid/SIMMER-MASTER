@@ -1,12 +1,12 @@
 """Explicit, isolated local SX V3 MCP binding. No runtime registration or network."""
+
+from simmer_master.mcp import sdk_compat
 from copy import deepcopy
 from dataclasses import dataclass
 from decimal import Decimal
 from functools import partial
 import hashlib
 import re
-
-from mcp.server import Server
 
 from ..mcp.registry import Registry
 from .core import Profile
@@ -190,7 +190,7 @@ def build_isolated_registry(*, profile, public_transport, account=None, scoped_t
             exposed = registry.profile_scopes()
             operations = [
                 {"operation": discovery_operations[t.name], "tool": t.name,
-                 "scope": exposed[t.name], "arguments": t.inputSchema}
+                 "scope": exposed[t.name], "arguments": sdk_compat.tool_input_schema(t)}
                 for t in registry.tools() if t.name in discovery_operations
             ]
             return {"provider": profile.provider, "reference_environment": profile.environment.value,
@@ -364,14 +364,14 @@ def build_isolated_registry(*, profile, public_transport, account=None, scoped_t
 def build_isolated_server(**binding):
     """Low-level STDIO-compatible server, not installed or enabled by a normal entrypoint."""
     registry = build_isolated_registry(**binding)
-    server = Server("simmer-master-sx-toronto-read" if binding.get("read_source") == "TORONTO_HTTPS_GET"
+    server = sdk_compat.new_server("simmer-master-sx-toronto-read" if binding.get("read_source") == "TORONTO_HTTPS_GET"
                     else "simmer-master-sx-isolated")
 
-    @server.list_tools()
+    @sdk_compat.register_list_tools(server)
     async def list_tools():
         return registry.tools()
 
-    @server.call_tool()
+    @sdk_compat.register_call_tool(server)
     async def call_tool(name, arguments):
         if not registry.accepts(name, "inputSchema", arguments):
             raise ValueError("SX_UNAVAILABLE_OR_INVALID_INPUT")

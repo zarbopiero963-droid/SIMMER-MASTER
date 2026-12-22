@@ -1,4 +1,6 @@
 """Explicit local administration profile; not a public HTTP/OAuth service."""
+
+from simmer_master.mcp import sdk_compat
 import argparse
 import json
 import sqlite3
@@ -90,33 +92,32 @@ class LocalProfile:
 
 
 def make_server(profile):
-    from mcp.server.fastmcp import FastMCP
-    mcp = FastMCP("simmer-master-local-admin")
+    mcp = sdk_compat.new_admin_server("simmer-master-local-admin")
     store, principal = profile.store, profile.principal
 
     if principal.role in {"admin", "owner"}:
-        @mcp.tool()
+        @sdk_compat.register_admin_tool(mcp)
         def sm_admin_propose_grant(scope: dict[str, str], expires: int) -> str:
             """Propose an exact local grant for owner confirmation, not an upstream action."""
             return store.propose(principal, "issue", scope=scope, expires=expires)
 
-        @mcp.tool()
+        @sdk_compat.register_admin_tool(mcp)
         def sm_admin_propose_revoke(grant_id: str) -> str:
             """Propose revocation of a local grant; owner confirms outside MCP."""
             return store.propose(principal, "revoke", grant_id=grant_id)
 
     if principal.role in {"owner", "auditor"}:
-        @mcp.tool()
+        @sdk_compat.register_admin_tool(mcp)
         def sm_admin_audit() -> list:
             """Read up to 100 recent local administrative audit entries."""
             return store.audit(principal)
 
-    @mcp.tool()
+    @sdk_compat.register_admin_tool(mcp)
     def sm_admin_dashboard(scope: dict[str, str]) -> dict:
         """Fetch current locally observed dashboard data for an exact grant."""
         return profile.dispatch(scope, "sm_admin_dashboard")
 
-    @mcp.tool()
+    @sdk_compat.register_admin_tool(mcp)
     def sm_admin_ledger_export(scope: dict[str, str]) -> dict:
         """Export reconciled integer balances from the operator-bound ledger account."""
         return profile.dispatch(scope, "sm_admin_ledger_export")

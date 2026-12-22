@@ -1,16 +1,17 @@
 """Explicit providerless MCP bootstrap; the legacy gateway remains available."""
+
+from simmer_master.mcp import sdk_compat
 import argparse
 import asyncio
 import sys
 
 
 async def _serve_core():
-    from mcp.server import Server
     from mcp.server.stdio import stdio_server
 
-    server = Server("simmer-master-core")
+    server = sdk_compat.new_server("simmer-master-core")
 
-    @server.list_tools()
+    @sdk_compat.register_list_tools(server)
     async def list_tools():
         # No adapter is registered. Never expose a fixture or choose a
         # different provider to stand in for the missing capabilities.

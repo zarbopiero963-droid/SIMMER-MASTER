@@ -1,11 +1,12 @@
 """Private local MCP: owner Toronto existing-order reads; no execution."""
+
+from simmer_master.mcp import sdk_compat
 import argparse
 import asyncio
 import re
 import threading
 
 from mcp import types
-from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
 from ..mcp.registry import Registry
@@ -71,19 +72,19 @@ def orders_read_registry(reader):
 
 def orders_read_server(reader):
     _,registry,call,denied=orders_read_registry(reader)
-    server=Server('simmer-master-toronto-owner-orders-read')
+    server=sdk_compat.new_server('simmer-master-toronto-owner-orders-read')
 
-    @server.list_tools()
+    @sdk_compat.register_list_tools(server)
     async def tools(): return registry.tools()
 
-    @server.call_tool(validate_input=False)
+    @sdk_compat.register_call_tool(server, validate_input=False)
     async def run(name,args): return call(name,args)
 
-    delegate=server.request_handlers[types.CallToolRequest]
+    delegate=sdk_compat.call_tool_delegate(server)
     async def dispatch(request):
         if request.params.name not in _NAMES: return types.ServerResult(denied())
         return await delegate(request)
-    server.request_handlers[types.CallToolRequest]=dispatch
+    sdk_compat.set_call_tool_delegate(server, dispatch)
     return server
 
 

@@ -1,10 +1,11 @@
 """Private PAPER-only MCP inspection over STDIO. No provider or orders."""
+
+from simmer_master.mcp import sdk_compat
 import argparse
 import asyncio
 import sqlite3
 
 from mcp import types
-from mcp.server import Server
 from mcp.server.stdio import stdio_server
 
 from .execution.paper import PaperLedger
@@ -25,9 +26,9 @@ def _schema(receipt):
 
 
 def inspection_server(ledger):
-    server = Server("simmer-master-paper-inspection")
+    server = sdk_compat.new_server("simmer-master-paper-inspection")
 
-    @server.list_tools()
+    @sdk_compat.register_list_tools(server)
     async def list_tools():
         return [
             types.Tool(name=name, description=description, inputSchema=_schema(receipt),
@@ -36,7 +37,7 @@ def inspection_server(ledger):
             for name, (description, receipt) in _OPERATIONS.items()
         ]
 
-    @server.call_tool(validate_input=False)
+    @sdk_compat.register_call_tool(server, validate_input=False)
     async def call_tool(name, arguments):
         if name not in _OPERATIONS:
             return _error("PAPER_TOOL_UNAVAILABLE")

@@ -1,8 +1,9 @@
 """Private, separately authorized owner-account MCP resource, no deployment."""
+
+from simmer_master.mcp import sdk_compat
 from dataclasses import dataclass
 import anyio
 from mcp import types
-from mcp.server import Server
 
 from .toronto_http import TorontoOAuth, _https, _protected_app
 from .oauth import HTTPSIntrospection
@@ -77,15 +78,15 @@ def _server(reader, include_orders):
     registry=Registry(contracts,{n:n for n in set(handlers)|order_names},
                       scopes={n:('toronto_owner_orders_read' if n in order_names else 'toronto_owner_account_read')
                               for n in set(handlers)|order_names})
-    server=Server('simmer-master-toronto-private-account-read')
+    server=sdk_compat.new_server('simmer-master-toronto-private-account-read')
     # The per-server order pager is serialized along with the owner reader.
     def denied(code='TOR_ACCOUNT_READ_DENIED_OR_UNAVAILABLE'):
         return types.CallToolResult(isError=True,content=[types.TextContent(type='text',text=code)])
 
-    @server.list_tools()
+    @sdk_compat.register_list_tools(server)
     async def list_tools(): return registry.tools()
 
-    @server.call_tool(validate_input=False)
+    @sdk_compat.register_call_tool(server, validate_input=False)
     async def call(name,args):
         if not registry.accepts(name,'inputSchema',args): return denied()
         def execute():
@@ -106,11 +107,11 @@ def _server(reader, include_orders):
         if not registry.accepts(name,'outputSchema',result): return denied()
         return result
 
-    delegate=server.request_handlers[types.CallToolRequest]
+    delegate=sdk_compat.call_tool_delegate(server)
     async def dispatch(request):
         if request.params.name not in registry.dispatch: return types.ServerResult(denied())
         return await delegate(request)
-    server.request_handlers[types.CallToolRequest]=dispatch
+    sdk_compat.set_call_tool_delegate(server, dispatch)
     return server
 
 

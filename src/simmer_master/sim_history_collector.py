@@ -4,6 +4,8 @@ Run only after enabling the existing native read and owner-private local archive
 The 3-GET attempted-market accounting is a conservative budget estimate for
 identity, exact SIM admission and external history; not a provider quota claim.
 """
+
+from simmer_master.mcp import sdk_compat
 import argparse
 from contextlib import contextmanager
 import fcntl
@@ -377,12 +379,12 @@ def main():
                             _check(TOOL in tools and tools[TOOL].annotations is not None
                                    and tools[TOOL].annotations.readOnlyHint is True
                                    and "sm_sim_order" not in tools,"UNEXPECTED_NATIVE_TOOL_PROFILE")
-                            schema=Draft202012Validator(tools[TOOL].outputSchema)
+                            schema=Draft202012Validator(sdk_compat.tool_output_schema(tools[TOOL]))
                             async def call(values):
                                 with anyio.fail_after(20):
                                     result=await client.call_tool(TOOL,values)
-                                _check(schema.is_valid(result.structuredContent),"NATIVE_RESPONSE_SCHEMA_MISMATCH")
-                                return result.structuredContent
+                                _check(schema.is_valid(sdk_compat.result_structured_content(result)),"NATIVE_RESPONSE_SCHEMA_MISMATCH")
+                                return sdk_compat.result_structured_content(result)
                             def verify(value,*,args):
                                 return verify_capture(value,args=args,native_build_sha=build_pin,
                                                       evidence_dir=evidence_dir,history_dir=history_dir)

@@ -2,11 +2,11 @@
 
 [Mandato del proprietario, 21 dicembre 2026 17:13 CET](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88#issuecomment-7918600426) · [Matrice prodotto](MASTER_PRODUCT_READINESS_MATRIX.md) · [DAG CSV](E_EXECUTION_DAG_APPROVED.csv) · [MASTER CONTROL](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88) · [MASTER EXECUTION STATE](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/97).
 
-**76 PR principali (52 BASE + 24 ESTERNA), fino a 19 condizionali separate.** 95 è il massimo modellato, non un impegno né una percentuale di operatività. Decisione diretta del proprietario, 22/12/2026 12:05 CET: 36 integrate software e 40 residue al momento dell'approvazione; la #157 è integrata e verificata (37 integrate software, 39 residue). La #158 è integrata e verificata (38 integrate software, 38 residue). La #159 M1 è integrata e verificata (39 integrate software, 37 residue). #160 ha integrato la sola tranche GET di L1 senza promuovere L1 complessivo. Questa tabella è la fotografia **proposta dopo merge della #161 A1**, 40 integrate software e 36 residue soltanto se merge/revisione/CI effettivamente verificati sullo SHA finale; nessuna promozione di certificazione autentica. M1 indica gestione configurazione/replay/report/journal locale non operativa, non un runtime attivo o un client remoto. T1 indica la fondazione offline e T1-PAPER-ATTR indica contabilità retrospettiva fixture/report MCP locale in sola lettura, non T1 operativa né certificazione PAPER/provider. Una riga commerciale storica esclusa dal totale; #89/#149 non autorizzano sviluppo. ID 01–95 invariati, nuova unità 96 T1-PAPER-ATTR; `ordine_residuo` identifica la priorità e non cambia gli ID. D1, R1 e B1 integrate; prove remote e per client restano distinte.
+**78 PR principali (54 BASE + 24 ESTERNA), fino a 19 condizionali separate.** 97 è il massimo modellato, non un impegno né una percentuale di operatività. Decisione diretta del proprietario, 22/12/2026 12:05 CET: 36 integrate software e 40 residue al momento dell'approvazione; la #157 è integrata e verificata (37 integrate software, 39 residue). La #158 è integrata e verificata (38 integrate software, 38 residue). La #159 M1 è integrata e verificata (39 integrate software, 37 residue). #160 ha integrato la sola tranche GET di L1 senza promuovere L1 complessivo. La #161 A1 porta a 40 integrate software; #166 è preparatoria HRM-05 e non incrementa il conteggio. Decisione diretta [22/12/2026 18:26:45 CET](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88#issuecomment-7960774214): approvati MCP26-PORT e MCP26-WIRE, 40 integrate e 38 residue prima della prima unità. Questa tabella è la fotografia **proposta dopo merge di MCP26-PORT**, 41 integrate software e 37 residue soltanto se merge/revisione/CI effettivamente verificati sullo SHA finale; nessuna promozione di certificazione autentica. M1 indica gestione configurazione/replay/report/journal locale non operativa, non un runtime attivo o un client remoto. T1 indica la fondazione offline e T1-PAPER-ATTR indica contabilità retrospettiva fixture/report MCP locale in sola lettura, non T1 operativa né certificazione PAPER/provider. Una riga commerciale storica esclusa dal totale; #89/#149 non autorizzano sviluppo. ID 01–96 invariati, 96 T1-PAPER-ATTR, nuovi ID 97 MCP26-PORT e 98 MCP26-WIRE; `ordine_residuo` identifica la priorità e non cambia gli ID. D1, R1 e B1 integrate; prove remote e per client restano distinte.
 
 ## Ordine preferenziale tra unità senza impedimenti
 
-Le posizioni 1–5 (D1, R1, B1, T1, T1-PAPER-ATTR) sono integrate e verificate. M1 (posizione 6) è integrata. L1 (posizione 7) rimane PARZIALE; A1 (posizione 8) candidata #161 per i soli GET privati. La priorità Toronto è invariata.
+Le posizioni 1–5 (D1, R1, B1, T1, T1-PAPER-ATTR) sono integrate e verificate. M1 (posizione 6) è integrata. L1 (posizione 7) rimane PARZIALE; A1 (posizione 8) integrata per i soli GET privati. La priorità Toronto è invariata; il proprietario approva la compatibilità MCP prima di nuovo pilot e P1.
 
 1. `D1`
 2. `R1`
@@ -16,45 +16,48 @@ Le posizioni 1–5 (D1, R1, B1, T1, T1-PAPER-ATTR) sono integrate e verificate. 
 6. `M1`
 7. `L1`
 8. `A1`
-9. `HRM-05`
-10. `SX-TORONTO-CERT`
-11. `Q1`
-12. `Q5`
-13. `102-C`
-14. `FU-98-B1`
-15. `FU-98-B3`
-16. `FU-98-B4`
-17. `FU-98-B5+B6`
-18. `C111-RESTORE`
-19. `DEMO-SIM-RELEASE`
-20. `Q2`
-21. `R104-DEMO`
-22. `R104-EXACT-DUTCH`
-23. `Q3`
-24. `Q4`
-25. `P1`
-26. `P2`
-27. `PRODUCT-SETUP`
-28. `PRODUCT-OPS`
-29. `LIVE-GUARD`
-30. `EX-SX`
-31. `RC-SX`
-32. `WIRE-SX`
-33. `EX-SM`
-34. `RC-SM`
-35. `WIRE-SM`
-36. `EX-KA`
-37. `RC-KA`
-38. `WIRE-KA`
-39. `EX-PO`
-40. `RC-PO`
-41. `WIRE-PO`
-42. `HARD-FINAL`
-43. `MC88-MANUAL`
+9. `MCP26-PORT`
+10. `MCP26-WIRE`
+11. `HRM-05`
+12. `SX-TORONTO-CERT`
+13. `Q1`
+14. `Q5`
+15. `102-C`
+16. `FU-98-B1`
+17. `FU-98-B3`
+18. `FU-98-B4`
+19. `FU-98-B5+B6`
+20. `C111-RESTORE`
+21. `DEMO-SIM-RELEASE`
+22. `Q2`
+23. `R104-DEMO`
+24. `R104-EXACT-DUTCH`
+25. `Q3`
+26. `Q4`
+27. `P1`
+28. `P2`
+29. `PRODUCT-SETUP`
+30. `PRODUCT-OPS`
+31. `LIVE-GUARD`
+32. `EX-SX`
+33. `RC-SX`
+34. `WIRE-SX`
+35. `EX-SM`
+36. `RC-SM`
+37. `WIRE-SM`
+38. `EX-KA`
+39. `RC-KA`
+40. `WIRE-KA`
+41. `EX-PO`
+42. `RC-PO`
+43. `WIRE-PO`
+44. `HARD-FINAL`
+45. `MC88-MANUAL`
 
 ### Milestone, dipendenze e blocchi
 
-- **Toronto prima:** D1/R1/B1/T1/T1-PAPER-ATTR/M1 → L1/A1 → HRM-05 e SX-TORONTO-CERT → Q1/Q5. HRM-05 richiede configurazione privata protetta e approvazione separata prima di una pubblicazione, non PRODUCT-SETUP. Q1 resta un collaudo con mandato specifico, prove autentiche virtuali e soglie H24 con i client scollegati; Q5 verifica separatamente ChatGPT e Claude. L2 resta condizionale e non blocca le singole.
+- **Toronto prima:** D1/R1/B1/T1/T1-PAPER-ATTR/M1 → L1/A1 → MCP26-PORT → MCP26-WIRE → HRM-05 e SX-TORONTO-CERT → Q1/Q5. HRM-05 richiede configurazione privata protetta e approvazione separata prima di una pubblicazione, non PRODUCT-SETUP. Q1 resta un collaudo con mandato specifico, prove autentiche virtuali e soglie H24 con i client scollegati; Q5 verifica separatamente ChatGPT e Claude. L2 resta condizionale e non blocca le singole.
+- **Compatibilità protocollo:** PORT mantiene SDK 1.29.0 e contratti legacy; WIRE migra separatamente e verifica discovery moderna, legacy/auto e tutti i profili, senza indebolire le protezioni. HRM-05 e Q5 restano prove autentiche per singolo client; nessuna pubblicazione automatica.
 - **Account privato e client:** #160 e #161 distinguono osservazione ordini già esistenti, 8 GET account + 4 GET ordini sotto OAuth dedicato e prova software su loopback. A1 richiede il pin proxy indipendente del titolare (assente su Agent37); chiave presente non equivale a prova autentica né pubblicazione. [Acceptance A1](A1_TORONTO_PRIVATE_ACCOUNT_READ_ACCEPTANCE.md). La composizione remota D1/M1 è ancora da integrare/verificare; non ereditare la qualifica dal profilo account. L1 resta residua; Q1 non certificata.
 - **Attribuzione:** T1-PAPER-ATTR conserva la contabilità retrospettiva simulata multi-strategia separata da T1, con report MCP fixture locali in sola lettura. Integrazione nel lifecycle e gestione report in M1 non conferiscono autorizzazione operativa; Q1–Q5 e HARD-FINAL conservano tutte le qualifiche autentiche applicabili. Un saldo o una posizione aggregati dal provider non provano l'appartenenza a una strategia: riconciliare prove autorevoli, marcare l'incertezza e non inventare attribuzioni.
 - **Raccordi M1 ancora aperti:** [M1_STRATEGY_MANAGEMENT_ACCEPTANCE.md](M1_STRATEGY_MANAGEMENT_ACCEPTANCE.md) traccia implementazione mancante per composizione D1/M1 e client remoti HRM-05/A1/Q5, raccordi runtime/provider/ledger L1 e Q1–Q4, consegna notifiche e H24 PRODUCT-OPS/HARD-FINAL. Prima delle rispettive certificazioni verificare il software mancante: una fixture/report o un test locale non attestano un raccordo operativo. Nessuna operazione finanziaria automatica da M1.
