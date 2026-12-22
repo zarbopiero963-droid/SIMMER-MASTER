@@ -13,3 +13,7 @@ Base `19ab6dc9335ba50d7600f595adfd81376d4dddb4`; #101, #88, #97 e DAG approvato.
 | Verdetto | Test offline positivi/negativi, ripetizioni, controlli delle registrazioni, CI e revisione indipendente sullo SHA esatto. Autenticità e H24 restano non certificate. |
 
 Stato: DELIMITATO, IMPLEMENTAZIONE NON AVVIATA IN QUESTO COMMIT. Nessun rilascio o abilitazione. U40, M1, HRM-05 e certificazioni esterne distinte.
+
+## Prima tranche software
+
+SQLite privato con ammissione di soli campioni sintetici e ricevute terminali non eseguibili. Scope owner/account locale, grant per istanza/strategia/revisione, lease esplicito, revoca, cutoff e watermark; una scrittura per slot. **5/5 mirati**. Nessuna valutazione R1, scelta revisione attiva, crash subprocess, integrazione collector, outbox operativo, quote finanziarie o ledger, H24 o prova esterna ancora dimostrata.
