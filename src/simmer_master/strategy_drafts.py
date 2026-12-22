@@ -72,9 +72,12 @@ class DraftStore:
     """Append-only scoped snapshots; not a ConfigStore or activation source."""
 
     def __init__(self, path, *, subject, provider, environment, account,
-                 validate_for_review=None, read_only=False, existing_only=False, access_guard=None):
+                 validate_for_review=None, read_only=False, existing_only=False, access_guard=None, require_current_review_validation=False):
         # Trusted local callback. Never take this from an untrusted client.
         self._validate_for_review = validate_for_review
+        if type(require_current_review_validation) is not bool:
+            raise DraftError("Explicit review validation setting required")
+        self._require_current_review_validation=require_current_review_validation
         self._access_guard = access_guard
         if type(read_only) is not bool or type(existing_only) is not bool:
             raise DraftError("Explicit draft access mode required")
@@ -423,7 +426,8 @@ class DraftStore:
                 review, frozen = existing
                 if summary != frozen:
                     raise DraftError("Review summary changed; save a new revision")
-            return self._review_result(draft, expected, review, summary, "VALIDATED")
+            confirmed = db.execute("SELECT 1 FROM b1_draft_confirmations WHERE scope=? AND review=?",(self._scope,review)).fetchone()
+            return self._review_result(draft, expected, review, summary, "SAVED" if confirmed else "VALIDATED")
 
     def _current_revision(self, db, draft):
         return db.execute("""SELECT COALESCE(MAX(revision),0)
@@ -445,6 +449,13 @@ class DraftStore:
             if row is None:
                 raise DraftError("Unknown draft review")
             summary, confirmed = row
+            if self._require_current_review_validation:
+                # Validate the immutable exact revision and frozen summary before
+                # inserting a confirmation. Older unqualified callback outputs
+                # are never silently confirmed by a newer management client.
+                payload=db.execute("SELECT payload FROM b1_draft_revisions WHERE scope=? AND draft=? AND revision=?",(self._scope,draft,revision)).fetchone()
+                if payload is None or not callable(self._validate_for_review) or _encode(self._validate_for_review(json.loads(payload[0]))) != summary:
+                    raise DraftError("Frozen review must be revalidated")
             if confirmed is None:
                 if self._current_revision(db, draft) != revision:
                     raise DraftError("Draft revision conflict")

@@ -32,7 +32,7 @@ class M1DraftTest(unittest.TestCase):
         self.admin.issue(client="client",grant="grant",permissions=("read","edit","confirm"),expires=int(time())+3600)
 
     def params(self,*,edits=False,confirm=False,account='acct'):
-        args=['-m','simmer_master.strategy_management_stdio','--database',str(self.path),
+        args=['-m','simmer_master.multiprovider.stdio','--without-simmer','--strategy-management','--database',str(self.path),
               '--subject','owner','--provider','fixture','--environment','fixture','--account',account]
         if edits: args+=['--allow-draft-edits','--client-id','client','--grant-id','grant']
         if confirm: args.append('--allow-draft-confirmations')
@@ -49,6 +49,7 @@ class M1DraftTest(unittest.TestCase):
                         tools={t.name:t for t in (await client.list_tools()).tools}
                         self.assertEqual(set(tools),{CATALOG,READ})
                         self.assertTrue(all(t.annotations.readOnlyHint for t in tools.values()))
+                        self.assertTrue(all(t.name.startswith('sm_') and t.outputSchema for t in tools.values()))
                         cat=await client.call_tool(CATALOG,{})
                         c=cat.structuredContent['data']; self.assertEqual({f['name'] for f in c['fields']},set(REPLAY_FIELD_NAMES))
                         self.assertEqual(c['provider_capabilities'],'NOT_QUERIED');self.assertFalse(c['executable'])
@@ -98,6 +99,7 @@ class M1DraftTest(unittest.TestCase):
                         confirm={'verb':'confirm_review','id':'d','revision':3,'review_id':review3['review_id']}
                         saved=await call(client,CONFIRM,confirm)
                         self.assertEqual(saved,await call(client,CONFIRM,confirm));self.assertEqual(saved['state'],'SAVED')
+                        repeated=await call(client,EDIT,{'verb':'prepare_review','id':'d','expected_revision':3});self.assertEqual(repeated['state'],'SAVED');self.assertEqual(repeated['review_id'],saved['review_id'])
                         status=await call(client,READ,{'verb':'status','id':'d'})
                         self.assertEqual(status['configuration_state'],'SAVED');self.assertEqual(status['execution_status'],'NOT_CONNECTED')
                         guide=await call(client,READ,{'verb':'guide','id':'d'})
@@ -272,3 +274,30 @@ class M1DraftTest(unittest.TestCase):
         ro=DraftStore(self.path,**scope,read_only=True)
         with self.assertRaises(ValueError): management_server(ro,synthetic_tape=invalid)
         with self.assertRaises(ValueError): management_server(ro,synthetic_tape=json.dumps(raw|{'signals':[[1,'m','buy',1,2]]}).encode())
+
+    def test_legacy_unqualified_review_denied_before_confirmation_write(self):
+        legacy=DraftStore(self.path,**SCOPE,validate_for_review=lambda _: {'api_key':'SYNTHETIC-NOT-A-SECRET'})
+        legacy.save('bad',request='bad',expected_revision=0,payload=PAYLOAD)
+        review=legacy.prepare_review('bad',expected_revision=1)
+        async def verify():
+            with anyio.fail_after(15):
+                async with stdio_client(self.params(edits=True,confirm=True)) as channels:
+                    async with ClientSession(*channels) as client:
+                        await client.initialize()
+                        res=await client.call_tool(CONFIRM,{'verb':'confirm_review','id':'bad','revision':1,'review_id':review['review_id']})
+                        self.assertTrue(res.isError);self.assertNotIn('SYNTHETIC-NOT-A-SECRET',str(res))
+        anyio.run(verify)
+        self.assertEqual(self.store.review_status('bad')['configuration_state'],'VALIDATED')
+
+    def test_universal_bootstrap_default_providerless_stays_empty(self):
+        import subprocess
+        async def verify():
+            with anyio.fail_after(10):
+                default=StdioServerParameters(command=sys.executable,args=['-m','simmer_master.multiprovider.stdio','--without-simmer'],env={'PYTHONPATH':os.pathsep.join(map(str,sys.path))})
+                async with stdio_client(default) as channels:
+                    async with ClientSession(*channels) as client:
+                        await client.initialize();self.assertEqual((await client.list_tools()).tools,[])
+        anyio.run(verify)
+        denied=subprocess.run([sys.executable,'-m','simmer_master.multiprovider.stdio','--strategy-management'],env=dict(os.environ,PYTHONPATH=os.pathsep.join(map(str,sys.path))),capture_output=True,timeout=10)
+        self.assertNotEqual(denied.returncode,0)
+        self.assertIn(b'explicit providerless bootstrap',denied.stderr)

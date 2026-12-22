@@ -14,6 +14,7 @@ from .replay.strategy_rules import REPLAY_FIELD_NAMES, replay_rules
 from .replay.tapes import parse
 from .strategy_drafts import DraftError, DraftStore, validate_r1_wizard, _encode
 from .strategy_rules import _COMPARATORS, _CROSS
+from .mcp.registry import Registry
 from .strategy_scheduler import OfflineScheduler, ScheduleError
 from .draft_access import DraftAccessGuard, DraftAccessClock
 from .multiprovider.core import Environment, Profile
@@ -21,12 +22,12 @@ from .multiprovider.ledger import Account
 from .multiprovider.fixture_accounting import FixtureAccounting
 from .multiprovider.fixture_accounting_stdio import _page, _PAGE_FIELDS
 
-CATALOG = 'strategy_management_catalog'
-READ = 'strategy_draft_read'
-EDIT = 'strategy_draft_edit'
-CONFIRM = 'strategy_draft_confirm'
-REPORT = 'strategy_history_report'
-BACKTEST = 'strategy_fixture_backtest'
+CATALOG = 'sm_strategy_management_catalog'
+READ = 'sm_strategy_draft_read'
+EDIT = 'sm_strategy_draft_edit'
+CONFIRM = 'sm_strategy_draft_confirm'
+REPORT = 'sm_strategy_history_report'
+BACKTEST = 'sm_strategy_fixture_backtest'
 _ID={'type':'string','pattern':'^[A-Za-z0-9._:@-]{1,128}$'}
 _REV={'type':'integer','minimum':0,'maximum':2**53-1}
 _POS_REV=_REV|{'minimum':1}
@@ -96,6 +97,11 @@ def _deny_credentials(value):
     elif type(value) is list:
         for item in value:
             _deny_credentials(item)
+
+
+def _m1_validator(payload):
+    _deny_credentials(payload)
+    return validate_r1_wizard(payload)
 
 
 def _catalog(names):
@@ -219,7 +225,8 @@ def management_server(store, *, allow_edits=False, allow_confirmations=False, ed
             if enabled:
                 if (type(writer) is not DraftStore or writer.read_only or writer.scope!=store.scope or
                     type(writer.access_guard) is not DraftAccessGuard or writer.access_guard.write_permission!=purpose or
-                    (writer.access_guard.client,writer.access_guard.grant)!=(read_guard.client,read_guard.grant) or writer._path!=store._path):
+                    (writer.access_guard.client,writer.access_guard.grant)!=(read_guard.client,read_guard.grant) or writer._path!=store._path or writer._validate_for_review is not _m1_validator or
+                    (purpose=='confirm' and not writer._require_current_review_validation)):
                     raise ValueError('Invalid grant-bound draft writer')
     scope=store.scope
     if scheduler is not None or accounting is not None or synthetic_tape is not None:
@@ -243,7 +250,20 @@ def management_server(store, *, allow_edits=False, allow_confirmations=False, ed
     if synthetic_tape is not None:
         _check_tape(synthetic_tape)
         names+=(BACKTEST,)
+    output={'type':'object','properties':{'scope':{'type':'object','properties':{k:{'type':'string'} for k in ('subject','provider','environment','account')},'required':['subject','provider','environment','account'],'additionalProperties':False},
+             'source':{'enum':['LOCAL_DRAFT_STORE','T1_HISTORICAL_SYNTHETIC','T1_HISTORICAL_FIXTURE_ALLOCATIONS','T1_FIXTURE_ACCOUNTING','HISTORICAL_SYNTHETIC_REPLAY']},
+             'execution':{'const':'NOT_CONNECTED'},'executable':{'const':False},'data':{'type':'object'}},
+             'required':['scope','source','execution','executable','data'],'additionalProperties':False}
+    read_names=(READ,CATALOG,REPORT,BACKTEST)
+    registry=Registry([{'name':n,'description':'Local non-executable strategy draft '+('lookup' if n in read_names else 'configuration change'),
+                        'inputSchema':schemas[n],'outputSchema':output} for n in names],
+                      {n:n for n in names},effects={n:(n in read_names,n==CONFIRM,False) for n in names},
+                      scopes={n:'local_strategy_management' for n in names})
     server=Server('simmer-master-strategy-management-local')
+
+    def envelope(name,source,data):
+        value={'scope':scope,'source':source,'execution':'NOT_CONNECTED','executable':False,'data':data}
+        return value if registry.accepts(name,'outputSchema',value) else _denied()
 
     def visible_names():
         try:
@@ -265,16 +285,13 @@ def management_server(store, *, allow_edits=False, allow_confirmations=False, ed
 
     @server.list_tools()
     async def list_tools():
-        return [types.Tool(name=n,description='Local non-executable strategy draft '+('lookup' if n in (READ,CATALOG,REPORT,BACKTEST) else 'configuration change'),
-                           inputSchema=schemas[n],annotations=types.ToolAnnotations(readOnlyHint=n in (READ,CATALOG,REPORT,BACKTEST),
-                            destructiveHint=n==CONFIRM,idempotentHint=n in (READ,CATALOG,REPORT,BACKTEST),openWorldHint=False)) for n in visible_names()]
+        return [t for t in registry.tools() if t.name in visible_names()]
 
     @server.call_tool(validate_input=False)
     async def call(name,args):
         if name not in names or type(args) is not dict:
             return _denied()
-        from jsonschema import Draft202012Validator
-        if not Draft202012Validator(schemas[name]).is_valid(args):
+        if not registry.accepts(name,'inputSchema',args):
             return _denied()
         a=dict(args)
         verb=a.pop('verb',None)
@@ -319,7 +336,7 @@ def management_server(store, *, allow_edits=False, allow_confirmations=False, ed
             elif name==BACKTEST:
                 with store.read_authority():
                     out=_backtest(store,synthetic_tape,a)
-                    return {'scope':scope,'source':'HISTORICAL_SYNTHETIC_REPLAY','execution':'NOT_CONNECTED','executable':False,'data':out}
+                    return envelope(name,'HISTORICAL_SYNTHETIC_REPLAY',out)
             elif name==REPORT:
                 with store.read_authority():
                     if scheduler is not None and verb=='scheduler_report':
@@ -340,10 +357,10 @@ def management_server(store, *, allow_edits=False, allow_confirmations=False, ed
                             out=common | {'strategy':strategy,'report':_page(common | {'view':'strategy','strategy':strategy},r['strategies'][strategy],a)}
                         source='T1_FIXTURE_ACCOUNTING'
                     else: return _denied()
-                    return {'scope':scope,'source':source,'execution':'NOT_CONNECTED','executable':False,'data':out}
+                    return envelope(name,source,out)
             else: return _denied()
             _deny_credentials(out)
-            return {'scope':store.scope,'source':'LOCAL_DRAFT_STORE','execution':'NOT_CONNECTED','executable':False,'data':out}
+            return envelope(name,'LOCAL_DRAFT_STORE',out)
         except (DraftError,ScheduleError,ValueError,TypeError,KeyError,sqlite3.Error,OSError):
             return _denied()
 
@@ -389,8 +406,8 @@ def main(argv=None):
         def scoped_store(permission=None):
             guard=DraftAccessGuard(a.client_id,a.grant_id,permission,clock=access_clock) if a.client_id else None
             return DraftStore(a.database,subject=a.subject,provider=a.provider,environment=a.environment,account=a.account,
-                              validate_for_review=validate_r1_wizard,read_only=permission is None,
-                              existing_only=True,access_guard=guard)
+                              validate_for_review=_m1_validator,read_only=permission is None,
+                              existing_only=True,access_guard=guard,require_current_review_validation=permission=='confirm')
         store=scoped_store()
         edit_store=scoped_store('edit') if a.allow_draft_edits else None
         confirmation_store=scoped_store('confirm') if a.allow_draft_confirmations else None
