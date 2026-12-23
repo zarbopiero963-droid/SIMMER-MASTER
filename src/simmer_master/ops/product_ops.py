@@ -1,4 +1,4 @@
-"""Private offline diagnostics and inert setup transfer; not a service controller."""
+"""Private diagnostics, inert setup transfer and bounded own read-only test children; not a general service controller."""
 from __future__ import annotations
 
 import argparse
@@ -41,9 +41,11 @@ def plan():
     return _status(mode="PLAN_ONLY", capabilities=["PRIVATE_STATIC_DIAGNOSTICS",
                    "NON_SECRET_SETUP_BACKUP", "INERT_SETUP_DRAFT_RESTORE",
                    "PRIVATE_RESOURCE_OBSERVATION", "PINNED_UPDATE_MANIFEST_COMPARISON",
-                   "PINNED_RESOURCE_TRANSCRIPT_VERIFICATION", "PRIVATE_OBSERVER_SUPERVISION"],
+                   "PINNED_RESOURCE_TRANSCRIPT_VERIFICATION", "PRIVATE_OBSERVER_SUPERVISION",
+                   "BOUNDED_PRIVATE_READONLY_WORKLOAD_SUPERVISION"],
                    excluded=["SECRETS", "DATABASES", "TOKEN_OR_GRANT_TRANSFER", "SERVICE_CONTROL",
-                             "H24", "REMOTE_INGRESS", "PROVIDER_QUALIFICATION"])
+                             "H24", "REMOTE_INGRESS", "PROVIDER_QUALIFICATION"],
+                   service_control_scope="NO_EXTERNAL_OR_PERSISTENT_CONTROL; OWN_READONLY_CHILD_ONLY")
 
 
 def _setup_config(directory):
@@ -657,6 +659,11 @@ def main(argv=None):
     for name in ("duration-seconds", "interval-seconds", "max-gap-seconds",
                  "min-ram-mib", "min-disk-mib"):
         supervised.add_argument("--" + name, type=int, required=True)
+    workload = subs.add_parser("supervise-readonly-workload")
+    for name in ("config-dir", "release-dir", "filesystem-dir", "destination"):
+        workload.add_argument("--" + name, required=True)
+    for name in ("duration-seconds", "interval-seconds", "max-gap-seconds", "min-ram-mib", "min-disk-mib"):
+        workload.add_argument("--" + name, type=int, required=True)
     update = subs.add_parser("compare-update-manifests")
     for name in ("current-dir", "candidate-dir", "current-sha256", "candidate-sha256"):
         update.add_argument("--" + name, required=True)
@@ -667,6 +674,7 @@ def main(argv=None):
     r.add_argument("--backup-dir", required=True)
     r.add_argument("--expected-sha256", required=True)
     r.add_argument("--destination", required=True)
+    args = None
     try:
         args = parser.parse_args(argv)
         if args.action in (None, "plan"):
@@ -692,6 +700,12 @@ def main(argv=None):
                 args.filesystem_dir, args.destination, duration_seconds=args.duration_seconds,
                 interval_seconds=args.interval_seconds, max_gap_seconds=args.max_gap_seconds,
                 min_ram_mib=args.min_ram_mib, min_disk_mib=args.min_disk_mib)
+        elif args.action == "supervise-readonly-workload":
+            from .readonly_supervisor import supervise_readonly
+            report = supervise_readonly(args.config_dir, args.release_dir, args.filesystem_dir,
+                args.destination, duration_seconds=args.duration_seconds,
+                interval_seconds=args.interval_seconds, max_gap_seconds=args.max_gap_seconds,
+                min_ram_mib=args.min_ram_mib, min_disk_mib=args.min_disk_mib)
         elif args.action == "compare-update-manifests":
             report = compare_update_manifests(
                 args.current_dir, args.candidate_dir, current_sha256=args.current_sha256,
@@ -706,10 +720,22 @@ def main(argv=None):
         return 2 if report.get("thresholds") and any(v in ("BELOW_THRESHOLD", "NOT_VERIFIABLE")
                         for v in report["thresholds"].values()) else 0
     except setup.SetupError as exc:
-        print(json.dumps(_status(mode="BLOCKED", code=str(exc)), sort_keys=True), file=sys.stderr)
+        report = _status(mode="BLOCKED", code=str(exc))
+        if args is not None and args.action == "supervise-readonly-workload":
+            # The failure may have happened after a child was launched; the
+            # error itself is not a readiness or teardown attestation.
+            report.update(service_started=None, service_process_launched="NOT_VERIFIED",
+                          owned_children_stopped="NOT_VERIFIED", h24="NOT_RUN",
+                          network="NOT_VERIFIED_FOR_WORKLOAD", provider_calls=None, public_ingress_verified="NOT_RUN")
+        print(json.dumps(report, sort_keys=True), file=sys.stderr)
         return 2
     except (OSError, ValueError, TypeError, RecursionError, OverflowError):
-        print(json.dumps(_status(mode="BLOCKED", code="PRIVATE_OPERATION_FAILED"), sort_keys=True), file=sys.stderr)
+        report = _status(mode="BLOCKED", code="PRIVATE_OPERATION_FAILED")
+        if args is not None and args.action == "supervise-readonly-workload":
+            report.update(service_started=None, service_process_launched="NOT_VERIFIED",
+                          owned_children_stopped="NOT_VERIFIED", h24="NOT_RUN",
+                          network="NOT_VERIFIED_FOR_WORKLOAD", provider_calls=None, public_ingress_verified="NOT_RUN")
+        print(json.dumps(report, sort_keys=True), file=sys.stderr)
         return 2
 
 
