@@ -732,6 +732,73 @@ class MCPViewTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(self.feed,"run",side_effect=late_terminal):
             self.assertEqual(await rt._mcp_service(self.feed,server,serve=serve),2)
 
+    async def test_real_feed_terminal_command_survives_client_close_during_socket_close(self):
+        server=rt._book_server(self.feed,{M:"L123",N:"L456"})
+        finish=asyncio.Event()
+        self.socket.allow_close.clear()
+        async def serve(_): await finish.wait()
+        task=asyncio.create_task(rt._mcp_service(self.feed,server,serve=serve))
+        self.tasks.append(task)
+        await self.socket.sent_next()
+        await self.socket.reply({"id":1,"error":{"code":101,"message":SECRET}})
+        await asyncio.wait_for(self.socket.closing.wait(),1)
+        finish.set()
+        self.assertEqual(await asyncio.wait_for(task,1),2)
+        self.assertEqual(self.feed.view(M),("UNAVAILABLE",None))
+        self.assertTrue(self.socket.sent.empty())
+
+    async def test_all_terminal_command_paths_survive_close_error_no_retry(self):
+        for path in ("connect", "subscribe", "disconnect", "unsubscribe", "token_ttl", "server_subs"):
+            with self.subTest(path=path):
+                socket=Socket()
+                # Force a close exception even when the body raises.
+                @asynccontextmanager
+                async def failing_close():
+                    try:
+                        async with socket.open() as ws: yield ws
+                    finally:
+                        raise OSError("private close detail")
+                feed=rt.Feed({M:"L123"}, token=lambda:SECRET, seed=lambda _:book(), socket=failing_close)
+                reports=[]
+                task=asyncio.create_task(feed.run(lambda state, metrics:reports.append(state)))
+                self.tasks.append(task)
+                await socket.sent_next()
+                if path=="connect": await socket.reply({"id":1,"error":{"code":101}})
+                elif path=="server_subs": await socket.reply({"id":1,"connect":{"client":"fixture","subs":{"other":{}}}})
+                elif path=="token_ttl":
+                    await socket.reply({"id":1,"connect":{"client":"fixture","expires":True,"ttl":1}})
+                    await socket.sent_next()
+                else:
+                    await socket.reply({"id":1,"connect":{"client":"fixture"}})
+                    await socket.sent_next()
+                    if path=="subscribe": await socket.reply({"id":2,"error":{"code":101}})
+                    elif path=="disconnect": await socket.reply({"push":{"disconnect":{"code":3500}}})
+                    else: await socket.reply(ack(),{"push":{"channel":"orderbook_v3:"+M,"unsubscribe":{"code":3500}}})
+                self.assertEqual(await asyncio.wait_for(task,1),2)
+                self.assertEqual(reports,["DENIED"])
+                self.assertEqual(feed.view(M),("UNAVAILABLE",None))
+                self.assertTrue(socket.sent.empty())
+
+    async def test_terminal_wire_close_reason_survives_secondary_close_failure(self):
+        from websockets.exceptions import ConnectionClosedError
+        from websockets.frames import Close
+        socket=Socket()
+        @asynccontextmanager
+        async def failing_close():
+            try:
+                async with socket.open() as ws: yield ws
+            finally:
+                raise OSError("private close detail")
+        feed=rt.Feed({M:"L123"},token=lambda:SECRET,seed=lambda _:book(),socket=failing_close)
+        reports=[]
+        task=asyncio.create_task(feed.run(lambda state, metrics:reports.append(state)))
+        self.tasks.append(task)
+        await socket.sent_next()
+        await socket.incoming.put(ConnectionClosedError(Close(3500,"private reason"),None))
+        self.assertEqual(await asyncio.wait_for(task,1),2)
+        self.assertEqual(reports,["DENIED"])
+        self.assertEqual(feed.view(M),("UNAVAILABLE",None))
+
     async def test_service_both_stopped_on_outer_cancellation(self):
         server=rt._book_server(self.feed,{M:"L123",N:"L456"})
         stopped=asyncio.Event()
@@ -814,3 +881,123 @@ with patch.object(rt,'load_read_env',return_value=SimpleNamespace(proxy_address=
             self.assertEqual(r.structured_content['data']['outcomeOne'],[])
             self.assertEqual(r.structured_content['data']['outcomeTwo'],[])
             self.assertTrue((await client.call_tool(BOOK,{'market_hash':N})).is_error)
+
+
+class MCPViewProcessStopTests(unittest.TestCase):
+    # Real subprocess fixtures reproduce the SDK pipe stall, not a mock of serve().
+    _CHILD='''
+import asyncio,json,sys
+from contextlib import asynccontextmanager
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+from sx_toronto_realtime_runtime_test import M,book,ack,SECRET
+from simmer_master.multiprovider import sx_toronto_realtime_runtime as rt
+trigger=Path(sys.argv[1])
+class Wire:
+    def __init__(self):self.queue=asyncio.Queue()
+    async def send(self, raw):
+        cmd=json.loads(raw)
+        if 'connect' in cmd:
+            await self.queue.put(json.dumps({'id':1,'connect':{'client':'fixture'}}))
+        elif 'subscribe' in cmd:
+            await self.queue.put(json.dumps(ack()))
+        else: raise AssertionError('unexpected command')
+    async def recv(self):
+        while True:
+            if trigger.exists():return json.dumps({'push':{'disconnect':{'code':3500}}})
+            try:return self.queue.get_nowait()
+            except asyncio.QueueEmpty:await asyncio.sleep(.005)
+@asynccontextmanager
+async def socket():yield Wire()
+def seed(market):
+    b=book(market,level=None)
+    b['outcomeOne']=[{'percentageOdds':str(i),'size':'1','newestOrderCreatedAtMs':1} for i in range(1024,0,-1)]
+    return b
+with patch.object(rt,'load_read_env',return_value=SimpleNamespace(proxy_address='synthetic-pin')), \\
+     patch.object(rt,'_startup',return_value=(lambda:SECRET,seed)),patch.object(rt,'_production_socket',socket):
+    raise SystemExit(rt.main(['--read-env','/fixture/read.env','--book',M+'=L123','--mcp-stdio']))
+'''
+
+    def _open(self, directory):
+        import os,subprocess,sys
+        from pathlib import Path
+        root=Path(__file__).resolve().parents[1]
+        self.trigger=Path(directory)/'deny'
+        self.buffer=bytearray()
+        p=subprocess.Popen([sys.executable,'-c',self._CHILD,str(self.trigger)],stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE,bufsize=0,
+            env={'PATH':os.defpath,'PYTHONPATH':str(root/'src')+os.pathsep+str(root/'tests')})
+        def cleanup():
+            if p.poll() is None:p.kill();p.wait(timeout=3)
+            for fd in (p.stdin,p.stdout,p.stderr):fd.close()
+        self.addCleanup(cleanup)
+        return p
+
+    def _send(self,p,method,ident=None,params=None):
+        row={'jsonrpc':'2.0','method':method}
+        if ident is not None:row['id']=ident
+        if params is not None:row['params']=params
+        p.stdin.write(json.dumps(row).encode()+b'\n')
+
+    def _reply(self,p,ident):
+        import os,select,time
+        deadline=time.monotonic()+4
+        while time.monotonic()<deadline:
+            while b'\n' in self.buffer:
+                line,_,remaining=self.buffer.partition(b'\n');self.buffer=bytearray(remaining)
+                data=json.loads(line)
+                if data.get('id')==ident:return data
+            if not select.select([p.stdout],[],[],max(0,deadline-time.monotonic()))[0]:break
+            block=os.read(p.stdout.fileno(),65536)
+            if not block:break
+            self.buffer.extend(block)
+        self.fail('expected complete JSON-RPC response')
+
+    def _initialize(self,p):
+        self._send(p,'initialize',1,{'protocolVersion':'2025-11-25','capabilities':{},'clientInfo':{'name':'fixture','version':'1'}})
+        self.assertIn('result',self._reply(p,1))
+        self._send(p,'notifications/initialized')
+        self._send(p,'tools/list',2,{})
+        self.assertEqual([x['name'] for x in self._reply(p,2)['result']['tools']],['sm_sx_toronto_book_view'])
+
+    def test_terminal_exit_with_stdin_still_open_after_initialize(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            p=self._open(d);self._initialize(p)
+            self.trigger.touch()
+            self.assertEqual(p.wait(timeout=4),2)
+            self.assertFalse(p.stdin.closed)
+
+    def test_terminal_exit_with_stdout_backpressure_and_stdin_still_open(self):
+        import array,fcntl,os,termios,tempfile,time
+        with tempfile.TemporaryDirectory() as d:
+            p=self._open(d);self._initialize(p)
+            # Prove a valid large response exists before exhausting the pipe.
+            args={'name':'sm_sx_toronto_book_view','arguments':{'market_hash':M}}
+            for ident in range(10,30):
+                self._send(p,'tools/call',ident,args)
+                reply=self._reply(p,ident)['result']
+                if reply.get('structuredContent',{}).get('state')=='REST_SEED':break
+                time.sleep(.025)
+            else:self.fail('seed never became available')
+            self.assertEqual(len(reply['structuredContent']['data']['outcomeOne']),1024)
+            self.assertFalse(self.buffer)
+            capacity=fcntl.fcntl(p.stdout.fileno(),fcntl.F_GETPIPE_SZ)
+            self._send(p,'tools/call',100,args)
+            deadline=time.monotonic()+3
+            while time.monotonic()<deadline:
+                size=array.array('i',[0]);fcntl.ioctl(p.stdout.fileno(),termios.FIONREAD,size,True)
+                if size[0]>=capacity:break
+                time.sleep(.01)
+            else:self.fail('stdout pipe did not reach backpressure')
+            self.trigger.touch()  # do not drain stdout or close stdin
+            self.assertEqual(p.wait(timeout=4),2)
+            self.assertFalse(p.stdin.closed)
+
+    def test_clean_eof_exit_zero(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as d:
+            p=self._open(d);self._initialize(p)
+            p.stdin.close()
+            self.assertEqual(p.wait(timeout=4),0)

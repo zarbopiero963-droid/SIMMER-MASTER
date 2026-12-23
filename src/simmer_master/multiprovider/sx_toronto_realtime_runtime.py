@@ -2,12 +2,14 @@
 import argparse
 import asyncio
 from collections import Counter
-from contextlib import asynccontextmanager
+from contextlib import ExitStack, asynccontextmanager, contextmanager
 from dataclasses import dataclass
 import json
 import logging
+import os
 import re
 import ssl
+import stat
 import sys
 import threading
 import time
@@ -22,6 +24,7 @@ HASH = re.compile(r"0x[0-9a-f]{64}")
 TOKEN = re.compile(r"[A-Za-z0-9_.-]{1,8192}")
 MAX_BOOKS = 32  # Local initial seed work/concurrency bound, not a provider quota.
 MAX_WS = 1024 * 1024
+MAX_STDIO_LINE = 4 * MAX_WS  # accommodates the structured and text copies of a bounded read
 MAX_SKEW_MS = 5_000
 
 
@@ -369,10 +372,25 @@ class Feed:
             slot.live_book = slot.stream_baseline_needed = False
 
     @asynccontextmanager
-    async def _owned_socket(self, disconnect):
+    async def _owned_socket(self, disconnect, latch):
         async with self.socket() as ws:
             try:
                 yield ws
+            except FeedDenied as exc:
+                latch(exc)
+                raise
+            except Exception as exc:
+                # The production context manager translates ConnectionClosed
+                # only after unwinding the underlying socket. Latch a terminal
+                # close received by recv/send before that cleanup can mask it.
+                try:
+                    from websockets.exceptions import ConnectionClosed
+                except ImportError:
+                    ConnectionClosed = ()
+                if (isinstance(exc, ConnectionClosed) and exc.rcvd is not None
+                        and _terminal_disconnect(exc.rcvd.code)):
+                    latch(FeedDenied("FEED_CLOSE_DENIED"))
+                raise
             finally:
                 # The close handshake may wait; also fence in-flight REST results.
                 disconnect.set()
@@ -384,8 +402,15 @@ class Feed:
         generation = self.generation = object()
         disconnect = asyncio.Event()
         terminal = asyncio.Event()
+        terminal_reason = None
         seeds = []
         pending_receive = pending_stop = None
+
+        def latch(reason):
+            nonlocal terminal_reason
+            if not terminal.is_set():
+                terminal_reason = reason
+                terminal.set()
 
         def check_stop():
             if terminal.is_set():
@@ -394,7 +419,7 @@ class Feed:
                 raise FeedError("REST_SEED_FAILED")
         try:
             # Defensive order: obtain ephemeral token only after exact WSS handshake.
-            async with self._owned_socket(disconnect) as ws:
+            async with self._owned_socket(disconnect, latch) as ws:
                 token = await asyncio.to_thread(self.token)
                 self.metrics["socket_connected"] += 1
                 await asyncio.wait_for(ws.send(json.dumps(
@@ -513,6 +538,10 @@ class Feed:
                 # A stop during an awaited pong or send must not look like
                 # normal session completion if the while condition has exited.
                 check_stop()
+        except FeedDenied as exc:
+            # Includes denials from socket entry/exit outside the owned yield.
+            latch(exc)
+            raise
         finally:
             self.generation = None
             disconnect.set()
@@ -520,11 +549,14 @@ class Feed:
             tasks = [t for t in (pending_receive, pending_stop, *seeds) if t is not None]
             for t in tasks:
                 t.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
-            # Generation-local latch prevails over a concurrent receive/send
-            # or close-handshake failure and over a normal loop exit.
-            if terminal.is_set():
-                raise FeedDenied("REST_SEED_DENIED")
+            try:
+                await asyncio.gather(*tasks, return_exceptions=True)
+            finally:
+                # All terminal denials, including a seed denial and one
+                # observed before closing the socket, prevail over any
+                # concurrent cancellation or exception during cleanup.
+                if terminal.is_set():
+                    raise (terminal_reason or FeedDenied("REST_SEED_DENIED")) from None
 
     @staticmethod
     def _connect_result(reply):
@@ -595,12 +627,122 @@ def _book_server(feed, selection):
     return server
 
 
+class _WireInput:
+    """The SDK owns parsing; this adapter only reads bounded UTF-8 lines."""
+    def __init__(self, fd):
+        self.fd = fd
+        self.pending = bytearray()
+
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        import anyio
+        while True:
+            end = self.pending.find(b"\n")
+            if end >= 0:
+                if end > MAX_STDIO_LINE:
+                    raise FeedError("STDIO_FRAME_LIMIT")
+                line = bytes(self.pending[:end + 1])
+                del self.pending[:end + 1]
+                return line.decode("utf-8", errors="replace")
+            if len(self.pending) > MAX_STDIO_LINE:
+                raise FeedError("STDIO_FRAME_LIMIT")
+            try:
+                block = os.read(self.fd, 65536)
+            except BlockingIOError:
+                await anyio.wait_readable(self.fd)
+                continue
+            if not block:
+                if self.pending:
+                    raise FeedError("STDIO_INCOMPLETE_FRAME")
+                raise StopAsyncIteration
+            self.pending.extend(block)
+            # Even a perpetually readable pipe must yield to cancellation.
+            await anyio.lowlevel.checkpoint()
+
+
+class _WireOutput:
+    def __init__(self, fd):
+        self.fd = fd
+
+    async def write(self, text):
+        import anyio
+        raw = text.encode("utf-8")
+        if len(raw) > MAX_STDIO_LINE:
+            raise FeedError("STDIO_FRAME_LIMIT")
+        remaining = memoryview(raw)
+        while remaining:
+            try:
+                written = os.write(self.fd, remaining)
+            except BlockingIOError:
+                await anyio.wait_writable(self.fd)
+                continue
+            if not written:
+                raise FeedError("STDIO_WRITE_FAILED")
+            remaining = remaining[written:]
+            await anyio.lowlevel.checkpoint()
+        return len(text)
+
+    async def flush(self):
+        pass  # os.write has no buffered file object to flush
+
+
+def _stdio_pipe_check():
+    rd, wr, err = (os.fstat(fd) for fd in (0, 1, 2))
+    if (not stat.S_ISFIFO(rd.st_mode) or not stat.S_ISFIFO(wr.st_mode)
+            or (rd.st_dev, rd.st_ino) == (wr.st_dev, wr.st_ino)
+            or (wr.st_dev, wr.st_ino) == (err.st_dev, err.st_ino)):
+        raise FeedDenied("STDIO_PIPES_REQUIRED")
+
+
+def _restore_wire(fd, saved, blocking):
+    try:
+        os.set_blocking(saved, blocking)
+    finally:
+        os.dup2(saved, fd)
+
+
+@contextmanager
+def _wire_pipes():
+    # The explicit CLI owns these two standard pipes. Keep the SDK's
+    # separation of protocol bytes from accidental handler/child stdio,
+    # but never fall back to a blocking file or leave an abandoned thread.
+    _stdio_pipe_check()
+    with ExitStack() as cleanup:
+        saved = []
+        for fd in (0, 1):
+            copy = os.dup(fd)
+            cleanup.callback(os.close, copy)
+            blocking = os.get_blocking(copy)
+            cleanup.callback(_restore_wire, fd, copy, blocking)
+            os.set_blocking(copy, False)
+            saved.append(copy)
+        null = os.open(os.devnull, os.O_RDWR)
+        cleanup.callback(os.close, null)
+        os.dup2(null, 0)
+        os.dup2(null, 1)
+        logger = logging.getLogger("mcp.server.stdio")
+        cleanup.callback(setattr, logger, "disabled", logger.disabled)
+        logger.disabled = True  # do not log untrusted malformed request IDs
+        yield _WireInput(saved[0]), _WireOutput(saved[1])
+
+
+async def _serve_mcp(server):
+    from mcp.server.stdio import stdio_server
+
+    with _wire_pipes() as (stdin, stdout):
+        # Explicit asynchronous pipe adapters: the pinned SDK still owns JSON
+        # RPC validation, framing semantics, context streams, and negotiation.
+        async with stdio_server(stdin=stdin, stdout=stdout) as (reader, writer):
+            await server.run(reader, writer, server.create_initialization_options())
+
+
 async def _mcp_service(feed, server, *, serve=None):
     # Both Feed.view and socket lifecycle run on this one event loop. The
     # sole MCP handler is a bounded in-memory read; it never waits on I/O.
-    from .sx_toronto_runtime import _serve
     if serve is None:
-        serve = _serve
+        serve = _serve_mcp
     collector = asyncio.create_task(feed.run(lambda *_: None))
     client = asyncio.create_task(serve(server))
     result = 2
@@ -641,8 +783,10 @@ def main(argv=None):
         if websockets.__version__ != "16.0":
             raise FeedDenied("INCOMPATIBLE_WEBSOCKET")
         config = load_read_env(args.read_env)
-        if args.mcp_stdio and config.proxy_address is None:
-            raise FeedDenied("OWNER_PIN_REQUIRED")
+        if args.mcp_stdio:
+            if config.proxy_address is None:
+                raise FeedDenied("OWNER_PIN_REQUIRED")
+            _stdio_pipe_check()
         token, seed = _startup(config, _curl_get, selection)
         feed = Feed(selection, seed=seed, token=token, socket=_production_socket)
         server = _book_server(feed, selection) if args.mcp_stdio else None

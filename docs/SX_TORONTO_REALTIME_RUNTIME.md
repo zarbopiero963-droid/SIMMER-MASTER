@@ -205,3 +205,43 @@ espone questo tool nella risorsa unificata remota. L'integrazione nel
 server unico e il funzionamento indipendente da qualsiasi client su una
 VPS continuativa sono prove/collegamenti residui di U52/U17/Q1/Q5;
 nessuna certificazione H24 o invio di operazioni è implicita.
+
+### Arresto terminale e pipe STDIO (R2)
+
+La prima revisione indipendente #180 ha riprodotto due difetti: un diniego
+WS non transitorio poteva essere sostituito da cancellazione/errore durante
+il close, e il reader STDIO predefinito dell'SDK poteva rimanere in attesa
+bloccante della pipe del client dopo il diniego. Nessuna certificazione
+sullo SHA R1.
+
+Il latch della generazione ora conserva anche i dinieghi di connessione,
+comando, sottoscrizione, revoca/disconnect e codice WS terminale già
+osservato prima della chiusura. L'esito terminale prevale su errore o
+cancellazione durante close e cleanup; i book sono invalidati prima del
+close. Nessuna nuova sessione a seguito di diniego. Gli errori transitori
+continuano a usare la politica retry precedente.
+
+Il nuovo modo STDIO è destinato alle pipe di un client locale Linux, non
+al terminale interattivo, a file regolari o a stderr unito al canale MCP.
+Usa le pipe distinte del proprio processo con fd privati non bloccanti;
+stdin originale è temporaneamente deviato a EOF e stdout a `/dev/null`
+mentre il canale protocollare appartiene al solo SDK. Il parser JSON-RPC,
+la negoziazione e le sessioni restano SDK MCP 2.4.0, con input/output
+asincroni espliciti. Niente thread di lettura/scrittura delle pipe,
+fallback bloccante o kill di processi esterni. Lettura per frame delimitati
+da newline, limite locale 4 MiB (superiore al book WS massimo e alle copie
+strutturata/testuale del risultato), nessuna troncatura; frame incompleto
+o sovradimensionato fallisce chiuso. L'attesa di leggibilità/scrivibilità
+è cancellabile anche se il client non produce altri dati o non consuma le
+risposte. Al termine vengono ripristinati i descriptor e i flag originari.
+Il controllo di pipe richiesto avviene prima del bootstrap remoto.
+
+Le regressioni R2 riproducono il diniego durante close e durante errore
+socket, inclusi i percorsi terminali di comando, sottoscrizione,
+disconnessione, token e close WS. I subprocess eseguono il vero modo CLI
+con SDK effettivo e provider fixture: EOF normale → exit 0; diniego con
+stdin tenuta aperta dopo initialize/tools/list → exit 2; diniego mentre
+stdout è piena e non viene drenata, stdin ancora aperta → exit 2. Il
+limite osservato nel test non equivale a una garanzia generale sul kernel
+o sul tempo di teardown di un GET già in corso (trasporto con timeout
+separato). No deploy, H24 o prova remota implicita.
