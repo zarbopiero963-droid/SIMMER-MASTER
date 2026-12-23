@@ -42,7 +42,7 @@ def plan():
                    "NON_SECRET_SETUP_BACKUP", "INERT_SETUP_DRAFT_RESTORE",
                    "PRIVATE_RESOURCE_OBSERVATION", "PINNED_UPDATE_MANIFEST_COMPARISON",
                    "PINNED_RESOURCE_TRANSCRIPT_VERIFICATION", "PRIVATE_OBSERVER_SUPERVISION",
-                   "BOUNDED_PRIVATE_READONLY_WORKLOAD_SUPERVISION"],
+                   "BOUNDED_PRIVATE_READONLY_WORKLOAD_SUPERVISION", "PRIVATE_CPU_INTERVAL_DIAGNOSTICS"],
                    excluded=["SECRETS", "DATABASES", "TOKEN_OR_GRANT_TRANSFER", "SERVICE_CONTROL",
                              "H24", "REMOTE_INGRESS", "PROVIDER_QUALIFICATION"],
                    service_control_scope="NO_EXTERNAL_OR_PERSISTENT_CONTROL; OWN_READONLY_CHILD_ONLY")
@@ -647,6 +647,9 @@ def main(argv=None):
     for name in ("duration-seconds", "interval-seconds", "max-gap-seconds",
                  "min-ram-mib", "min-disk-mib"):
         observe.add_argument("--" + name, type=int, required=True)
+    cpu = subs.add_parser("observe-cpu")
+    for name in ("interval-seconds", "max-gap-seconds"):
+        cpu.add_argument("--" + name, type=int, required=True)
     verify = subs.add_parser("verify-resource-transcript")
     verify.add_argument("--transcript-dir", required=True)
     verify.add_argument("--expected-sha256", required=True)
@@ -688,6 +691,10 @@ def main(argv=None):
                 interval_seconds=args.interval_seconds, max_gap_seconds=args.max_gap_seconds,
                 min_ram_mib=args.min_ram_mib, min_disk_mib=args.min_disk_mib,
                 emit=lambda sample: print(json.dumps(sample, sort_keys=True), flush=True))
+        elif args.action == "observe-cpu":
+            from .cpu_observation import observe_cpu
+            report = _status(mode="PRIVATE_CPU_INTERVAL_DIAGNOSTICS", **observe_cpu(
+                interval_seconds=args.interval_seconds, max_gap_seconds=args.max_gap_seconds))
         elif args.action == "verify-resource-transcript":
             report = verify_resource_transcript(
                 args.transcript_dir, expected_sha256=args.expected_sha256,

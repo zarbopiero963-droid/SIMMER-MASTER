@@ -314,10 +314,12 @@ incerta è un errore, non un successo. Il figlio imposta Linux
 `PR_SET_PDEATHSIG` e verifica il PID del padre prima di proseguire.
 Nessun riavvio automatico; nessun controllo di processi preesistenti.
 
-Un registro pubblicato dopo la chiusura riuscita attesta solo la
-convalida del transcript e l'osservazione della vita del figlio, non
-la disponibilità del listener, la salute del servizio o la provenienza
-host, né il carico richiesto. `service_readiness=NOT_VERIFIED`,
+Il transcript persistito contiene esclusivamente i campioni e il riepilogo
+dell'osservatore risorse validati; non contiene la prova della vita del
+figlio MCP. Il JSON restituito separatamente dal supervisore documenta
+l'osservazione del figlio e la chiusura osservata. Nessuno dei due attesta
+da solo la disponibilità del listener, la salute del servizio, la
+provenienza host o il carico richiesto. `service_readiness=NOT_VERIFIED`,
 `provider_authentic=NOT_RUN`, `h24=NOT_RUN` rimangono espliciti.
 `service_started=null` non attesta il bind; un errore non attesta la
 chiusura riuscita. Il supervisore non effettua richieste ma non conta eventuali letture
@@ -327,3 +329,35 @@ perché inizia dopo il primo campione. Non sostituisce la prova congiunta
 Authelia/HTTPS/MCP/collector e carico di prova, misure CPU e disco,
 continuità degli accessi protetti, restart controllato e anti-flapping.
 Nessuna esposizione, operazione finanziaria o spesa. LIVE OFF.
+
+
+## Diagnostica CPU aggregata locale e indipendente
+
+```text
+simmer-master-product-ops observe-cpu --interval-seconds 2 --max-gap-seconds 5
+```
+
+Comando esplicito, Linux soltanto, nessun servizio, file di configurazione,
+rete, credenziale o scrittura. Legge due volte il solo `/proc/stat` (max
+1 MiB per lettura), attende l'intervallo richiesto e usa CLOCK_BOOTTIME
+per delimitare l'intervallo intercorso. Richiede 1 <= intervallo < gap <= 90
+secondi; un intervallo troppo breve, gap eccessivo, dati incoerenti,
+contatori decrescenti (incluso iowait), cambio schema o nessun avanzamento
+bloccano la misura con errore. Non effettua correzioni o fallback.
+
+Lo schema separato `PRIVATE_CPU_INTERVAL_V1` non cambia i registri pregressi:
+usa la sola riga aggregata cpu, somma gli otto contatori di base in
+USER_HZ, escludendo guest e guest_nice dal totale perché già inclusi.
+`nonidle_including_steal_bps` = (totale - idle - iowait) / totale;
+`steal_bps` è parte del non-idle, non un addendo separato. Tutti i rapporti
+sono in punti base interi arrotondati per difetto; iowait è riportato
+separatamente e non è una misura affidabile del lavoro CPU. Fonte:
+[Linux kernel, /proc/stat](https://docs.kernel.org/6.1/filesystems/proc.html#miscellaneous-kernel-statistics-in-proc-stat)
+e [CPU load](https://docs.kernel.org/5.17/admin-guide/cpu-load.html).
+
+Il risultato riguarda soltanto l'aggregato visibile nel kernel. CPU quota,
+cpuset e attribuzione cgroup rimangono NOT_VERIFIABLE; non rappresenta
+il consumo esclusivo di SIMMER-MASTER o l'effettiva capacità della VPS.
+Nessuna deduzione di headroom, soglia CPU superata o H24: restituisce
+resource_headroom=NOT_VERIFIED e h24=NOT_RUN. Non controlla il supervisore
+né influenza le soglie RAM/disco, non avvia o arresta processi.
