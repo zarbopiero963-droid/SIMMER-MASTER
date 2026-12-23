@@ -226,6 +226,14 @@ Regole:
 
 Prima della revisione verificare criteri e percorsi positivi/negativi, concorrenza, asincronia, stati, timeout, retry, idempotenza, persistenza, crash recovery e riconciliazione; inoltre compatibilità multiprovider, REST/SDK/MCP, isolamento, credenziali, protezioni LIVE, kill switch, regressioni e mutation test pertinenti. Correggere i difetti prima della review. Chiedere tutti i finding in un unico rapporto, senza fermarsi al primo. Raggruppare le correzioni; nelle verifiche successive concentrarsi su finding, delta e regressioni, confermando comunque l’intero SHA finale. Riutilizzare la precedente sessione indipendente solo dove le regole lo consentono; la prima revisione della PR resta in una nuova sessione. Nessun limite artificiale alle verifiche.
 
+### 7.1 Trasmissione e pubblicazione del rapporto indipendente
+
+Il revisore opera nella sessione indipendente prevista dal §7 e restituisce alla sessione principale il **rapporto integrale originale**, con identificazione funzionale del revisore, SHA finale esaminato, verdetto originale, prove, finding, gravità, limiti e criteri non verificati. La sessione principale, se consentito dalla piattaforma, pubblica il rapporto su GitHub integralmente, con attribuzione esplicita, senza modificare il testo, il verdetto o le evidenze del revisore; verifica la corrispondenza del rapporto pubblicato con quello ricevuto. La pubblicazione a cura della sessione principale non costituisce revisione né autocertificazione.
+
+Tutti i controlli obbligatori della piattaforma e del progetto restano invariati. Se sono richieste approvazioni o la pubblicazione diretta del revisore, rispettarle; non ripetere una richiesta pendente o negata attraverso una sessione o uno strumento differente. Nessun merge senza rapporto indipendente verificabile pubblicato su GitHub, verdetto positivo sullo SHA finale e CI verde come da §18.
+
+Convalida del flusso (23/12/2026, disposizione esplicita del proprietario, #88/#97): nella PR #176 sono stati pubblicati integralmente il [rapporto R1 NON APPROVABILE](https://github.com/zarbopiero963-droid/SIMMER-MASTER/pull/176#issuecomment-7987492495) e il [rapporto R2 APPROVABILE](https://github.com/zarbopiero963-droid/SIMMER-MASTER/pull/176#issuecomment-7987729141), con verifica di corrispondenza dei testi. In entrambe le pubblicazioni non è stata richiesta una conferma aggiuntiva; ciò non garantisce che una futura operazione non richieda approvazione. I blocker R1 sono stati corretti e riesaminati prima del merge. Nessun altro requisito di governance è modificato.
+
 ## 8. Integrità dei test
 
 È vietato:
