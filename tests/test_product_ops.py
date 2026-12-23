@@ -482,6 +482,145 @@ class PrivateOpsTests(unittest.TestCase):
             self.redact(sample)
         return summary, samples, reader.call_count
 
+
+    def verify_transcript_fixture(self, rows, **changes):
+        path = self.config / ops._OBSERVATION_FILE
+        raw = (b"".join(json.dumps(row).encode("ascii") + b"\n" for row in rows)
+               if isinstance(rows, list) else rows)
+        path.write_bytes(raw)
+        path.chmod(0o600)
+        kwargs = dict(expected_sha256=hashlib.sha256(raw).hexdigest(),
+                      duration_seconds=120, interval_seconds=60, max_gap_seconds=90,
+                      min_ram_mib=1536, min_disk_mib=1024)
+        kwargs.update(changes)
+        result = ops.verify_resource_transcript(self.config, **kwargs)
+        self.assertEqual(path.read_bytes(), raw)
+        self.redact(result)
+        return result
+
+    def test_resource_transcript_from_observer_with_acquisition_windows(self):
+        now = [0]
+        rows = []
+        def sample(_fd):
+            now[0] += 2 * 10**9
+            return 2 * 1024**3, 3 * 1024**3
+        def sleep(delay):
+            now[0] += int(delay * 10**9)
+        with patch.object(ops, "_boottime_ns", side_effect=lambda: now[0]), \
+                patch.object(ops, "_sample_resources", side_effect=sample), \
+                patch.object(ops.time, "sleep", side_effect=sleep):
+            result = ops.observe_resources(self.config, duration_seconds=120,
+                interval_seconds=60, max_gap_seconds=90, min_ram_mib=1536,
+                min_disk_mib=1024, emit=rows.append)
+        rows.append(result)
+        report = self.verify_transcript_fixture(rows)
+        self.assertEqual(report["transcript"], "PIN_MATCHED_INTERNAL_CONSISTENCY")
+        for field in ("samples", "guaranteed_span_ns", "max_gap_upper_bound_ns",
+                      "minimum_ram_bytes", "minimum_disk_bytes"):
+            self.assertEqual(report[field], result[field])
+        self.assertEqual(report["h24"], "NOT_RUN")
+        self.assertEqual(report["workload"], "NOT_ATTESTED")
+        self.assertEqual(report["host_identity"], "NOT_VERIFIED")
+        self.assertFalse(report["automatic_workload_stop"])
+
+    def test_resource_transcript_full_day_synthetic_not_h24_certified(self):
+        duration = 86400
+        summary, samples, calls = self.observe_fixture(duration_seconds=duration)
+        self.assertEqual(calls, 1441)
+        result = self.verify_transcript_fixture(samples + [summary], duration_seconds=duration)
+        self.assertEqual(result["guaranteed_span_ns"], duration*10**9)
+        self.assertEqual(result["h24"], "NOT_RUN")
+        with self.assertRaises(setup.SetupError):
+            self.verify_transcript_fixture(samples[:700] + samples[701:] + [summary],
+                                           duration_seconds=duration)
+
+    def test_resource_transcript_recomputes_summary_and_rejects_tampering(self):
+        import copy
+        summary, samples, _ = self.observe_fixture()
+        original = samples + [summary]
+        self.verify_transcript_fixture(original)
+        changes = [
+            (0, "sample_index", True), (1, "sample_index", 3),
+            (1, "guaranteed_span_ns", 1), (1, "gap_upper_bound_ns", 91*10**9),
+            (1, "acquisition_window_ns", 61*10**9),
+            (1, "ram_available_bytes", 0), (1, "disk_free_bytes", -1),
+            (1, "reason", "STOP_REQUIRED"), (1, "thresholds", {}),
+            (1, "unexpected", "private-value"), (-1, "samples", 4),
+            (-1, "minimum_ram_bytes", 1), (-1, "minimum_disk_bytes", 1),
+            (-1, "max_gap_upper_bound_ns", 1), (-1, "guaranteed_span_ns", 1),
+            (-1, "policy", {}), (-1, "h24", "PASS"), (-1, "workload", "ATTESTED"),
+            (-1, "automatic_workload_stop", True),
+        ]
+        for index, key, value in changes:
+            with self.subTest(key=key):
+                altered = copy.deepcopy(original)
+                altered[index][key] = value
+                with self.assertRaises(setup.SetupError):
+                    self.verify_transcript_fixture(altered)
+        for incomplete in (original[:-1], original[1:], [samples[0], samples[-1], summary],
+                           samples + [samples[-1], summary], original + [summary]):
+            with self.assertRaises(setup.SetupError):
+                self.verify_transcript_fixture(incomplete)
+
+    def test_resource_transcript_rejects_wrong_pin_policy_and_truncation(self):
+        summary, samples, _ = self.observe_fixture()
+        original = samples + [summary]
+        for changes in ({"expected_sha256": "0"*64}, {"duration_seconds": 121},
+                        {"duration_seconds": 119}, {"interval_seconds": 59},
+                        {"max_gap_seconds": 89}, {"min_ram_mib": 1600},
+                        {"min_disk_mib": 1025}):
+            with self.subTest(changes=changes):
+                with self.assertRaises(setup.SetupError):
+                    self.verify_transcript_fixture(original, **changes)
+        raw = b"".join(json.dumps(row).encode("ascii") + b"\n" for row in original)
+        for corrupted in (raw[:-1], raw + b"\n", raw.replace(b'"sample_index": 1',
+                        b'"sample_index": 1,"sample_index": 1', 1),
+                        b" " * 4097 + raw):
+            with self.assertRaises(setup.SetupError):
+                self.verify_transcript_fixture(corrupted)
+
+    def test_resource_transcript_rejects_observer_stop_and_overlapping_windows(self):
+        summary, samples, _ = self.observe_fixture(values=[(0, 0)])
+        with self.assertRaises(setup.SetupError):
+            self.verify_transcript_fixture(samples + [summary])
+        summary, samples, _ = self.observe_fixture()
+        samples[0]["acquisition_window_ns"] = 1
+        samples[0]["gap_upper_bound_ns"] = 1
+        samples[1]["gap_upper_bound_ns"] = 0
+        with self.assertRaisesRegex(setup.SetupError, "OBSERVATION_TRANSCRIPT_CLOCK"):
+            self.verify_transcript_fixture(samples + [summary])
+
+    def test_resource_transcript_rejects_impossibly_fast_samples(self):
+        summary, samples, _ = self.observe_fixture()
+        # Forge an internally matching summary and gap/span arithmetic while
+        # bypassing the actual requested 60 s observation cadence.
+        samples[1]["gap_upper_bound_ns"] = 30*10**9
+        samples[1]["guaranteed_span_ns"] = 30*10**9
+        samples[2]["gap_upper_bound_ns"] = 90*10**9
+        summary["max_gap_upper_bound_ns"] = 90*10**9
+        with self.assertRaisesRegex(setup.SetupError, "OBSERVATION_TRANSCRIPT_CADENCE"):
+            self.verify_transcript_fixture(samples + [summary])
+
+    def test_resource_transcript_cli_privacy_and_fail_closed(self):
+        summary, samples, _ = self.observe_fixture()
+        self.verify_transcript_fixture(samples + [summary])
+        path = self.config / ops._OBSERVATION_FILE
+        pin = hashlib.sha256(path.read_bytes()).hexdigest()
+        args = ["verify-resource-transcript", "--transcript-dir", str(self.config),
+                "--expected-sha256", pin, "--duration-seconds", "120",
+                "--interval-seconds", "60", "--max-gap-seconds", "90",
+                "--min-ram-mib", "1536", "--min-disk-mib", "1024"]
+        out = io.StringIO(); err = io.StringIO()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            self.assertEqual(ops.main(args), 0)
+            path.chmod(0o644)
+            self.assertEqual(ops.main(args), 2)
+            path.unlink()
+            path.symlink_to(self.root / "private-target")
+            self.assertEqual(ops.main(args), 2)
+        self.assertNotIn(str(self.root), out.getvalue() + err.getvalue())
+        self.assertNotIn(pin, out.getvalue() + err.getvalue())
+
     def test_resource_observation_completes_only_after_continuous_span(self):
         report, samples, calls = self.observe_fixture()
         self.assertEqual(calls, 3)
