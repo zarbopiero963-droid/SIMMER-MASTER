@@ -1,6 +1,6 @@
 {
   "_doc": "Registro delle regole permanenti di AGENTS.md verificate da tests/test_governance_drift.py (FU-AGENTS-03, #88). Si aggiorna solo nella stessa PR che modifica AGENTS.md, nei casi del par. 20.",
-  "agents_md_sha256": "a8938fd2446b8133117368969420310c0484369f7c345e2f5166f86470146996",
+  "agents_md_sha256": "09cc59808eeae5f4bfbbaf4f4eebdb1a09961b3486ff8fe70919c7f9766cade7",
   "sections": [
     {
       "number": 0,
@@ -115,7 +115,11 @@
       "**merge sequenziali**",
       "Attendere CI post-merge verde prima della successiva integrazione.",
       "I commenti documentano lo stato, non concedono nuovi permessi.",
-      "se lo stato è ambiguo, non modificare in parallelo."
+      "se lo stato è ambiguo, non modificare in parallelo.",
+      "Escludere dalla concorrenza attività che condividono qualsiasi file",
+      "Nessuna modifica concorrente dello stesso artefatto, anche se generato.",
+      "Dichiarare in #181 l’ordine di integrazione e il responsabile unico del singolo passaggio",
+      "Registrare e verificare in #181 ogni cambio di ordine o subentro prima del merge."
     ],
     "6": [
       "**BLOCKER IN SCOPE**",
