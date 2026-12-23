@@ -44,7 +44,7 @@ class ReadonlySupervisorTests(unittest.TestCase):
             parts.append(end)
         return ";".join(parts)
 
-    def run_fixture(self, observe_code, *, service_code="import time;time.sleep(30)", error=None):
+    def run_fixture(self, observe_code, *, service_code="import time;time.sleep(30)", error=None, capture=False):
         real = subprocess.Popen
         started = []
         def argv(kind, *args, **kwargs):
@@ -60,11 +60,13 @@ class ReadonlySupervisorTests(unittest.TestCase):
              patch.object(sup.subprocess,"Popen",side_effect=popen):
             if error:
                 with self.assertRaisesRegex(setup.SetupError,error):
-                    sup.supervise_readonly(self.root,self.root,self.root,self.destination,**self.policy)
+                    sup.supervise_readonly(self.root,self.root,self.root,self.destination,
+                                           capture_verified_resource_stop=capture,**self.policy)
                 self.assertFalse(self.destination.exists())
                 result = None
             else:
-                result = sup.supervise_readonly(self.root,self.root,self.root,self.destination,**self.policy)
+                result = sup.supervise_readonly(self.root,self.root,self.root,self.destination,
+                                                capture_verified_resource_stop=capture,**self.policy)
         self.assertTrue(all(c.poll() is not None for c in started))
         return result, len(started)
 
@@ -95,6 +97,98 @@ class ReadonlySupervisorTests(unittest.TestCase):
         rows=self.rows(); rows[1]=rows[1] | {"ram_available_bytes":0}
         _, count = self.run_fixture(self.fixture(rows[:2],end="time.sleep(20)",delay=True),
                                     error="OBSERVER_SUPERVISOR_STOP_REQUIRED")
+        self.assertEqual(count,2)
+
+    def low_row(self, row, *, disk=False):
+        result = dict(row)
+        key = "disk_free_bytes" if disk else "ram_available_bytes"
+        threshold = "disk_free" if disk else "ram_available"
+        result[key] = 0
+        result["thresholds"] = dict(row["thresholds"]) | {threshold:"BELOW_THRESHOLD"}
+        result["reason"] = "RESOURCE_BELOW_THRESHOLD"
+        return result
+
+    def test_verified_low_after_launch_reaps_and_receipt_not_restart(self):
+        rows = self.rows()
+        rows[1] = self.low_row(rows[1])
+        result,count=self.run_fixture(self.fixture(rows[:2],end="time.sleep(20)",delay=True),capture=True)
+        self.assertEqual(count,2)
+        self.assertEqual(result["protective_stop"],"VERIFIED_OWN_CHILDREN_STOPPED")
+        self.assertTrue(result["owned_children_stopped"])
+        self.assertFalse(result["automatic_restart"])
+        self.assertFalse(result["launch_authorized"])
+        self.assertEqual(result["h24"],"NOT_RUN")
+        self.assertEqual(result["transcript"],"NOT_PUBLISHED_INCOMPLETE")
+        self.assertFalse(self.destination.exists())
+
+    def test_low_first_is_not_owned_child_stop(self):
+        _,count=self.run_fixture(self.fixture([self.low_row(self.rows()[0])],end="time.sleep(20)"),
+            capture=True,error="READONLY_RESOURCE_STOP_NOT_CONFIRMED")
+        self.assertEqual(count,1)
+
+    def test_capture_invalid_low_frame_no_confirmed_stop(self):
+        rows=self.rows()
+        base=self.low_row(rows[1],disk=True)
+        for change, code in [
+            ({"detail":"unverified"},"OBSERVATION_TRANSCRIPT_SAMPLE"),
+            ({"disk_free_bytes":2*1024**3},"OBSERVATION_TRANSCRIPT_STOP_REQUIRED"),
+            ({"thresholds":rows[1]["thresholds"]},"OBSERVATION_TRANSCRIPT_SAMPLE"),
+            ({"gap_upper_bound_ns":4*10**9},"OBSERVATION_TRANSCRIPT_GAP"),
+            ({"reason":"COUNTER_UNAVAILABLE"},"OBSERVER_SUPERVISOR_STOP_REQUIRED"),
+        ]:
+            with self.subTest(change=change):
+                _,count=self.run_fixture(self.fixture([rows[0],base|change],end="time.sleep(20)",delay=True),
+                    capture=True,error=code)
+                self.assertEqual(count,2)
+
+    def test_low_premature_or_child_exit_not_recovery(self):
+        rows=self.rows()
+        low=self.low_row(rows[1])
+        _,count=self.run_fixture(self.fixture([rows[0],low],end="time.sleep(20)"),
+            capture=True,error="OBSERVER_SUPERVISOR_PREMATURE")
+        self.assertEqual(count,2)
+        _,count=self.run_fixture(self.fixture([rows[0],low],end="time.sleep(20)",delay=True),
+            service_code="pass",capture=True,error="READONLY_CHILD_EXIT")
+        self.assertEqual(count,2)
+
+    def test_capture_cleanup_error_preempts_receipt(self):
+        rows=self.rows()
+        cleanup=sup._stop_owned
+        visited=[]
+        def stop_then_fail(proc):
+            cleanup(proc)
+            visited.append(proc)
+            if len(visited)==1:
+                raise setup.SetupError("READONLY_CLEANUP_UNVERIFIED")
+        with patch.object(sup,"_stop_owned",side_effect=stop_then_fail):
+            self.run_fixture(self.fixture([rows[0],self.low_row(rows[1])],end="time.sleep(20)",delay=True),
+                             capture=True,error="READONLY_CLEANUP_UNVERIFIED")
+        self.assertEqual(len(visited),2)
+        self.assertTrue(all(child.poll() is not None for child in visited))
+
+    def test_capture_scope_change_preempts_receipt(self):
+        rows=self.rows()
+        identity=sup._directory_identity(self.root)
+        values=[identity]*8+[(identity[0],identity[1]+1)]+[identity]*3
+        with patch.object(sup,"_directory_identity",side_effect=values):
+            self.run_fixture(self.fixture([rows[0],self.low_row(rows[1])],end="time.sleep(20)",delay=True),
+                             capture=True,error="READONLY_FILESYSTEM_CHANGED")
+
+    def test_cli_capture_uses_explicit_flag_and_nonzero_stop(self):
+        args=["supervise-readonly-workload","--config-dir",str(self.root),"--release-dir",str(self.root),
+              "--filesystem-dir",str(self.root),"--destination",str(self.destination)]
+        for k,v in self.policy.items(): args.extend(("--"+k.replace("_","-"),str(v)))
+        from contextlib import redirect_stdout
+        with patch.object(sup,"supervise_readonly",return_value={
+                "protective_stop":"VERIFIED_OWN_CHILDREN_STOPPED","automatic_restart":False,
+                "launch_authorized":False}) as called,redirect_stdout(io.StringIO()):
+            self.assertEqual(ops.main(args+["--capture-verified-resource-stop"]),2)
+            self.assertTrue(called.call_args.kwargs["capture_verified_resource_stop"])
+
+    def test_default_low_capture_unchanged(self):
+        rows=self.rows()
+        _,count=self.run_fixture(self.fixture([rows[0],self.low_row(rows[1])],end="time.sleep(20)",delay=True),
+            error="OBSERVER_SUPERVISOR_STOP_REQUIRED")
         self.assertEqual(count,2)
 
     def test_child_exit_fails_closed(self):

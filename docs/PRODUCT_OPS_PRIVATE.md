@@ -466,3 +466,38 @@ identità del carico, riconciliazione post-crash, prova 24h con carico
 congiunto, soglie operative e successiva integrazione nel solo stack
 read-only restano requisiti distinti da verificare. Nessuna autorizzazione
 di ripristino o certificazione può essere dedotta da un file auto-prodotto.
+
+## Ricevuta di arresto protettivo dei soli figli read-only
+
+L'opzione esplicita `--capture-verified-resource-stop` del comando
+`supervise-readonly-workload` mantiene identiche le protezioni, gli
+argomenti fissi e la cattura di successo già descritti. Senza l'opzione
+il contratto precedente resta invariato. Un frame terminale segnalante
+`RESOURCE_BELOW_THRESHOLD` deve essere validato integralmente: schema
+esatto, indice, cadenza, contatori numerici, soglia effettivamente
+violata, gap, finestre e limite indipendente di tempo nel padre.
+Un semplice motivo generico, dato non verificabile o uscita del
+processo non vale come evidenza di soglia bassa.
+
+Soltanto se il figlio MCP read-only era stato lanciato e osservato
+ancora in vita, il padre ha verificato la cessazione e il reaping di
+**entrambi** i suoi figli diretti tramite cleanup delimitato, ha
+confermato il tempo monotono dello stop e ricontrollato
+identità filesystem, configurazione non segreta e receipt, può
+restituire `PRIVATE_READONLY_WORKLOAD_PROTECTIVE_STOP` con
+`protective_stop=VERIFIED_OWN_CHILDREN_STOPPED` (exit 2).
+Il risultato include il digest del frame terminale osservato e il tempo
+di stop CLOCK_BOOTTIME del controller; non è una firma o un'attestazione
+host né prova che il segnale sia stato la causa esclusiva dell'uscita.
+Un primo campione basso prima dell'avvio, un frame non valido,
+un cleanup incerto, un processo già terminato o un cambio di identità
+lasciano il risultato bloccato senza ricevuta verificata.
+
+Non viene pubblicato il transcript incompleto nella destinazione di
+successo. La ricevuta distingue l'avvio osservato dal bind/health
+non verificati; non prova che nessun altro servizio esista, non
+rappresenta certificazione H24 e non autorizza alcun riavvio
+(`automatic_restart=false`, `launch_authorized=false`).
+È un prerequisito per un futuro recupero nello stesso controller
+con osservazioni fresche indipendenti e storia dei tentativi verificata,
+non un'istruzione per riavviare da JSON o da errore generico.
