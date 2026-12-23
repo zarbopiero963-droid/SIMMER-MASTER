@@ -1,6 +1,6 @@
 # Prima configurazione portabile · Toronto in sola lettura
 
-Questa guida prepara **le due risorse HTTPS del nostro SIMMER-MASTER**;
+Questa guida prepara **le due risorse HTTPS legacy o, in alternativa esplicita, la risorsa unificata del nostro SIMMER-MASTER**;
 non pubblica né avvia un servizio, non configura account di trading,
 non crea credenziali, non sostituisce la connettività del provider o
 la verifica di ChatGPT e Claude. È il primo percorso del prodotto,
@@ -161,7 +161,7 @@ ambiente alternativo in caso di errore.
 
 | ID | Configurazione attualmente coperta |
 |---|---|
-| `SX_TORONTO` | Riuso dei due percorsi privati catalogo/account descritti sopra |
+| `SX_TORONTO` | Due percorsi privati legacy catalogo/account oppure risorsa unica opt-in (sezione 7) |
 | `SX_MAINNET_PUBLIC` | 12 descrittori P2, GET pubblici |
 | `SIMMER_SIM` | Componenti esistenti, wizard non assemblato |
 | `SIMMER_PRODUCTION_PUBLIC` | 1 descrittore health P2; non verifica venue |
@@ -197,3 +197,22 @@ Toronto, il receipt non attesta la provenienza del sorgente. Nessun
 lancio automatico o pubblicazione; `local_launch_ready=false` in questa
 tranche. Per i tre ambienti virtuali non assemblati il piano segnala la
 lacuna senza inventare procedure operative o leggere segreti.
+
+## 7. Un solo connettore Toronto (opt-in)
+
+L'opzione `TORONTO_UNIFIED_READ` usa il dispatcher protetto di [#173](TORONTO_UNIFIED_READ_RESOURCE.md) sull'esatto resource HTTPS `/mcp`, senza un nuovo endpoint account. È alternativa al catalogo legacy sulla stessa risorsa pubblica, non una seconda istanza in parallelo e non una migrazione automatica. Conservare URL e identità del client esistenti quando compatibili; nessun nuovo grant automatico. I due profili legacy e `--check-pair` restano invariati.
+
+```text
+simmer-master-setup --template TORONTO_UNIFIED_READ
+simmer-master-setup --check --config-dir UNIFIED_CONFIG --release-dir RELEASE
+```
+
+Usare una sola nuova directory privata (0700), due file 0600 come sopra, issuer/subject/audience esatti, introspezione HTTPS nello stesso origin/namespazio dell'issuer. Il modello richiede il file Toronto `read.env` locale e il proxy pin già confermato dal proprietario, anche se il client inizialmente possiede soltanto lo scope catalogo. Non copiare segreti, non cambiare password, MFA o registrazione OAuth. Nessun fallback verso account o ambiente reale.
+
+Il risultato check mostra gli otto **insiemi di scope attesi** e il numero di strumenti corrispondenti: catalogo 12/16 con discovery D1, mercato +4, conto 8, ordini +4. Accesso massimo 28/32 strumenti solo con tutti e quattro gli scope concessi; nessun grant è emesso o verificato dal check. Un token catalogo non ottiene accesso al conto aggiornando gli strumenti. La configurazione dell'issuer, un eventuale nuovo consenso dell'utente per dati privati, la negoziazione e il refresh dei client reali rimangono separati e NOT_RUN.
+
+Solo per collaudo locale esplicitamente autorizzato e dopo verifica di receipt e release:
+```text
+simmer-master-setup --serve --config-dir UNIFIED_CONFIG --release-dir RELEASE
+```
+Stessi vincoli del punto 4: solo loopback foreground, nessuna porta pubblica, niente operazioni esecutive. Il backup della configurazione non trasferisce il pin artifact, il percorso locale di lettura né credenziali; il ripristino produce solo una bozza inattiva che richiede rebind. Il backup persistente delle credenziali/MFA è un procedimento separato, non sostituito da questo helper. Nessuna attestazione di configurazione OAuth reale, refresh degli strumenti, disponibilità H24, connessione Claude o lettura account da ChatGPT.

@@ -318,8 +318,8 @@ def _validate_bundle(raw):
             or config["artifact_sha256"] is not None):
         raise setup.SetupError("BACKUP_SCHEMA")
     # Validate the original static schema, using only an inert placeholder for
-    # the path needed by ACCOUNT's schema. Never read or transfer any path.
-    if config["profile"] == setup.ACCOUNT and not obj["read_profile_rebind_required"]:
+    # the path needed by account/unified schemas. Never read or transfer any path.
+    if config["profile"] in (setup.ACCOUNT, setup.UNIFIED) and not obj["read_profile_rebind_required"]:
         raise setup.SetupError("BACKUP_SCHEMA")
     setup._config(_json_bytes(config | {"read_env_path": "/private/rebind/read.env"
                                         if obj["read_profile_rebind_required"] else None}))

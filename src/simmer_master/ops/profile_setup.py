@@ -60,6 +60,9 @@ def profile_plan(profile):
         result.update({'next_step': 'EXISTING_TORONTO_TEMPLATE_CHECK_PAIR',
                        'catalog_profile': 'TORONTO_CATALOG_READ',
                        'account_profile': 'TORONTO_ACCOUNT_READ',
+                       'unified_profile': 'TORONTO_UNIFIED_READ',
+                       'unified_opt_in': True,
+                       'owner_proxy_pin_required_for_unified': True,
                        'owner_proxy_pin_required_for_account': True,
                        'remote_client_qualification': 'SEPARATE_NOT_RUN'})
     else:

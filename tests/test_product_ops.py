@@ -29,6 +29,7 @@ class PrivateOpsTests(unittest.TestCase):
         (self.config / setup.SECRET_FILE).symlink_to(self.root / "missing")
         for module, name in [(setup, 'load_read_env'), (setup, '_assemble'), (setup, '_port_status'),
                              (setup.toronto_http, 'application'), (setup.toronto_account_http, 'application'),
+                             (setup.toronto_unified_http, 'application'),
                              (socket, 'socket'), (subprocess, 'Popen')]:
             capture = patch.object(module, name, side_effect=AssertionError("PROHIBITED_OPERATION"))
             mock = capture.start()
@@ -41,8 +42,8 @@ class PrivateOpsTests(unittest.TestCase):
                   "issuer": "https://auth.example.test/realms/private",
                   "introspection_url": "https://auth.example.test/realms/private/introspect",
                   "introspection_client_id": "fixture-private-client", "subject": "fixture-private-owner",
-                  "discovery": profile == setup.CATALOG,
-                  "read_env_path": str(self.root / "not-read" / "read.env") if profile == setup.ACCOUNT else None,
+                  "discovery": profile in (setup.CATALOG, setup.UNIFIED),
+                  "read_env_path": str(self.root / "not-read" / "read.env") if profile in (setup.ACCOUNT, setup.UNIFIED) else None,
                   "artifact_sha256": "a" * 64} | changes
         self.source = self.config / setup.CONFIG_FILE
         self.source.write_text(json.dumps(values))
@@ -245,7 +246,7 @@ class PrivateOpsTests(unittest.TestCase):
             self.assertNotIn(str(new), err.getvalue())
 
     def test_roundtrip_catalog_and_account_inert(self):
-        for profile in (setup.CATALOG, setup.ACCOUNT):
+        for profile in (setup.CATALOG, setup.ACCOUNT, setup.UNIFIED):
             with self.subTest(profile=profile):
                 values = self.write_config(profile)
                 b = self.root / ("backup-" + profile)
@@ -265,7 +266,7 @@ class PrivateOpsTests(unittest.TestCase):
                 restored = ops.restore(b, receipt["backup_sha256"], r)
                 self.redact(restored)
                 self.assertEqual(restored["activation"], "BLOCKED_DRAFT")
-                self.assertEqual(restored["read_profile_rebind_required"], profile == setup.ACCOUNT)
+                self.assertEqual(restored["read_profile_rebind_required"], profile in (setup.ACCOUNT, setup.UNIFIED))
                 self.assertEqual(json.loads((r / ops.DRAFT).read_bytes()), bundle["configuration"])
                 self.assertEqual(set(x.name for x in r.iterdir()), {ops.DRAFT})
                 self.assertEqual(self.source.read_bytes(), original)
@@ -275,6 +276,16 @@ class PrivateOpsTests(unittest.TestCase):
                 with self.assertRaises((OSError, setup.SetupError)):
                     ops.restore(b, receipt["backup_sha256"], r)
                 self.assertEqual(f.read_bytes(), raw)
+
+    def test_unified_restore_requires_rebinding(self):
+        self.write_config(setup.UNIFIED)
+        receipt=ops.backup(self.config,self.backup)
+        f=self.backup/ops.BACKUP
+        obj=json.loads(f.read_bytes());obj['read_profile_rebind_required']=False
+        raw=ops._json_bytes(obj);f.write_bytes(raw)
+        with self.assertRaisesRegex(setup.SetupError,'BACKUP_SCHEMA'):
+            ops.restore(self.backup,hashlib.sha256(raw).hexdigest(),self.restored)
+        self.assertFalse(self.restored.exists())
 
     def test_diagnostics_no_secret_no_listener_and_thresholds(self):
         self.write_config(setup.ACCOUNT)

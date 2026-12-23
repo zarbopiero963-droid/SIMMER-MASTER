@@ -98,6 +98,9 @@ helper. L'originale e il backup non vengono modificati. Nessun
 trasferimento automatico di autorizzazioni, token, grant, istanze o
 writer, nessuna riattivazione. I profili catalogo/account mantengono le
 identità isolate e `--check-pair` di #163 verifica la coppia dopo il rebind.
+Il profilo alternativo `TORONTO_UNIFIED_READ` richiede rebind esplicito del
+file di lettura e pin del proxy del proprietario, senza trasferire il pin,
+credenziali o grant. Il restore non modifica i profili legacy.
 
 ## Residui PRODUCT-OPS
 
