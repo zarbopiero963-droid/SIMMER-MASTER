@@ -872,6 +872,127 @@ class MCPViewTests(unittest.IsolatedAsyncioTestCase):
                     task.cancel();await asyncio.gather(task,return_exceptions=True)
                 self.assertEqual(feed.view(M),('UNAVAILABLE',None))
 
+    async def test_terminal_recv_child_observed_before_client_close(self):
+        entered,release,observed=asyncio.Event(),asyncio.Event(),asyncio.Event()
+        class RaceSocket(Socket):
+            async def recv(self):
+                entered.set();await release.wait()
+                observed.set();raise ssl.SSLError('fixture denial')
+        socket=RaceSocket()
+        @asynccontextmanager
+        async def underlying():
+            async with socket.open() as ws:yield ws
+        feed=rt.Feed({M:'L123'},seed=lambda _:book(),token=lambda:SECRET,socket=rt._production_socket)
+        server=rt._book_server(feed,{M:'L123'})
+        async def serve(_):
+            await entered.wait();release.set();return
+        with patch.object(rt,'_open_socket',side_effect=underlying):
+            self.assertEqual(await asyncio.wait_for(rt._mcp_service(feed,server,serve=serve),1),2)
+        self.assertTrue(observed.is_set())
+        self.assertEqual(feed.view(M),('UNAVAILABLE',None))
+
+    async def test_terminal_pending_recv_during_refresh_close_never_reconnects(self):
+        release,observed=asyncio.Event(),asyncio.Event()
+        class RefreshSocket(Socket):
+            def __init__(self):super().__init__();self.reads=0
+            async def recv(self):
+                self.reads+=1
+                if self.reads<=2:return await super().recv()
+                await release.wait();observed.set();raise ssl.SSLError('fixture denial')
+        socket=RefreshSocket()
+        @asynccontextmanager
+        async def close():
+            try:
+                async with socket.open() as ws:yield ws
+            finally:
+                release.set();await observed.wait()
+        feed=rt.Feed({M:'L123'},seed=lambda _:book(),token=lambda:SECRET,socket=close)
+        reports=[]
+        task=asyncio.create_task(feed.run(lambda state, metrics:reports.append(state)));self.tasks.append(task)
+        await socket.sent_next()
+        await socket.reply({'id':1,'connect':{'client':'fixture','expires':True,'ttl':6}})
+        await socket.sent_next();await socket.reply(ack())
+        self.assertEqual(await asyncio.wait_for(task,3),2)
+        self.assertTrue(observed.is_set())
+        self.assertEqual(reports,['DENIED'])
+        self.assertEqual(feed.view(M),('UNAVAILABLE',None))
+
+    async def test_seed_callback_denial_during_refresh_is_drained_before_retry(self):
+        loop=asyncio.get_running_loop();started,observed=asyncio.Event(),asyncio.Event();release=threading.Event()
+        socket=Socket()
+        def seed(_):
+            loop.call_soon_threadsafe(started.set)
+            if not release.wait(3):raise AssertionError('fixture seed never released')
+            loop.call_soon_threadsafe(observed.set)
+            raise rt.FeedDenied('REST_BOOK_SCOPE_UNVERIFIED')
+        @asynccontextmanager
+        async def close():
+            try:
+                async with socket.open() as ws:yield ws
+            finally:
+                release.set();await observed.wait()
+        feed=rt.Feed({M:'L123'},seed=seed,token=lambda:SECRET,socket=close)
+        reports=[]
+        task=asyncio.create_task(feed.run(lambda state, metrics:reports.append(state)));self.tasks.append(task)
+        try:
+            await socket.sent_next()
+            await socket.reply({'id':1,'connect':{'client':'fixture','expires':True,'ttl':6}})
+            await socket.sent_next();await socket.reply(ack())
+            await asyncio.wait_for(started.wait(),1)
+            self.assertEqual(await asyncio.wait_for(task,3),2)
+            self.assertTrue(observed.is_set())
+            self.assertEqual(reports,['DENIED'])
+            self.assertEqual(feed.metrics['seed_denied'],1)
+            self.assertEqual(feed.view(M),('UNAVAILABLE',None))
+        finally:release.set()
+
+    async def test_token_callback_denial_during_client_close_is_drained(self):
+        loop=asyncio.get_running_loop();started,observed=asyncio.Event(),asyncio.Event();release=threading.Event()
+        socket=Socket()
+        def token():
+            loop.call_soon_threadsafe(started.set)
+            if not release.wait(3):raise AssertionError('fixture token never released')
+            loop.call_soon_threadsafe(observed.set)
+            raise rt.FeedDenied('TOKEN_ENDPOINT_DENIED')
+        @asynccontextmanager
+        async def close():
+            try:
+                async with socket.open() as ws:yield ws
+            finally:
+                release.set();await observed.wait()
+        feed=rt.Feed({M:'L123'},seed=lambda _:book(),token=token,socket=close)
+        server=rt._book_server(feed,{M:'L123'})
+        async def serve(_):await started.wait()
+        try:
+            self.assertEqual(await asyncio.wait_for(rt._mcp_service(feed,server,serve=serve),2),2)
+            self.assertTrue(observed.is_set())
+            self.assertTrue(socket.sent.empty())
+            self.assertEqual(feed.view(M),('UNAVAILABLE',None))
+        finally:release.set()
+
+    async def test_inflight_callback_timeout_fences_reuse_without_retry(self):
+        loop=asyncio.get_running_loop();started=asyncio.Event();release=threading.Event()
+        socket=Socket()
+        def seed(_):
+            loop.call_soon_threadsafe(started.set)
+            release.wait(3)
+            return book()
+        feed=rt.Feed({M:'L123'},seed=seed,token=lambda:SECRET,socket=socket.open)
+        reports=[]
+        with patch.object(rt,'BLOCKING_DRAIN_SECONDS',.01):
+            task=asyncio.create_task(feed.run(lambda state, metrics:reports.append(state)));self.tasks.append(task)
+            try:
+                await socket.sent_next();await socket.reply({'id':1,'connect':{'client':'fixture'}})
+                await socket.sent_next();await socket.reply(ack());await started.wait()
+                await socket.incoming.put(OSError('fixture disconnect'))
+                self.assertEqual(await asyncio.wait_for(task,1),2)
+                self.assertEqual(reports,['DENIED'])
+                self.assertEqual(feed.view(M),('UNAVAILABLE',None))
+                with self.assertRaisesRegex(rt.FeedDenied,'BLOCKING_CALLBACK_OUTCOME_UNCERTAIN'):
+                    await feed.session()
+                self.assertTrue(socket.sent.empty())
+            finally:release.set()
+
     async def test_service_both_stopped_on_outer_cancellation(self):
         server=rt._book_server(self.feed,{M:"L123",N:"L456"})
         stopped=asyncio.Event()

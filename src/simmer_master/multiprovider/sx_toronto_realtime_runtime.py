@@ -26,6 +26,7 @@ MAX_BOOKS = 32  # Local initial seed work/concurrency bound, not a provider quot
 MAX_WS = 1024 * 1024
 MAX_STDIO_LINE = 4 * MAX_WS  # accommodates the structured and text copies of a bounded read
 MAX_SKEW_MS = 5_000
+BLOCKING_DRAIN_SECONDS = 40  # two bounded GETs per seed plus rate gate/cleanup
 
 
 class FeedError(ValueError):
@@ -219,6 +220,7 @@ class Feed:
         self.metrics = Counter()
         self.seed_serial = asyncio.Lock()
         self.generation = None
+        self.callback_uncertain = False
 
     def observations(self):
         names = ("socket_connected", "authenticated", "subscriptions_ack", "rest_seed",
@@ -261,23 +263,30 @@ class Feed:
         else:
             s.stream_baseline_needed = True
 
-    def _seed_failed(self, generation, disconnect, terminal, metric):
+    def _seed_failed(self, generation, disconnect, latch, metric):
         if generation is not self.generation:
             return
         self.metrics[metric] += 1
         if metric == "seed_denied":
-            terminal.set()
+            latch(FeedDenied("REST_SEED_DENIED"))
         disconnect.set()
         # Do not keep another book visible while the socket close is pending.
         self._hide()
 
-    async def _seed(self, market, generation, disconnect, terminal):
+    async def _seed(self, market, generation, disconnect, latch, call_blocking):
+        callback_denied = False
+
+        def seed_denied():
+            nonlocal callback_denied
+            callback_denied = True
+            self._seed_failed(generation, disconnect, latch, "seed_denied")
+
         try:
             async with self.seed_serial:
                 if disconnect.is_set() or generation is not self.generation:
                     return
                 requested = self.now()
-                payload = await asyncio.to_thread(self.seed, market)
+                payload = await call_blocking(self.seed, market, seed_denied=seed_denied)
             if disconnect.is_set() or generation is not self.generation:
                 return
             s = self.slots[market]
@@ -304,13 +313,15 @@ class Feed:
             s.generation, s.live_book = generation, False
             self.metrics["rest_seed"] += 1
         except FeedDenied:
-            self._seed_failed(generation, disconnect, terminal, "seed_denied")
+            if not callback_denied:
+                self._seed_failed(generation, disconnect, latch, "seed_denied")
         except ReadError as err:
             metric = ("seed_denied" if err.http_status in (401, 403) else
                       "seed_not_found" if err.http_status == 404 else "seed_failure")
-            self._seed_failed(generation, disconnect, terminal, metric)
+            if not callback_denied:
+                self._seed_failed(generation, disconnect, latch, metric)
         except (ValueError, OSError, TypeError):
-            self._seed_failed(generation, disconnect, terminal, "seed_failure")
+            self._seed_failed(generation, disconnect, latch, "seed_failure")
 
     def _publication(self, market, pub, *, epoch, replay):
         s = self.slots[market]
@@ -358,7 +369,7 @@ class Feed:
                 s.fence, s.book, s.live_book = b, None, False  # never leave older data visible
         s.cursor = epoch, offset
 
-    def _subscribed(self, market, result, resume, generation, disconnect, terminal):
+    def _subscribed(self, market, result, resume, generation, disconnect, latch, call_blocking):
         if type(result) is not dict or result.get("recoverable") is not True:
             raise FeedError("RECOVERY_NOT_AVAILABLE")
         epoch, offset = _text(result.get("epoch")), _integer(result.get("offset", 0))
@@ -382,7 +393,7 @@ class Feed:
                 self.metrics["transport_recovery_missed"] += 1
             s.cursor = epoch, offset
         self.metrics["subscriptions_ack"] += 1
-        return asyncio.create_task(self._seed(market, generation, disconnect, terminal))
+        return asyncio.create_task(self._seed(market, generation, disconnect, latch, call_blocking))
 
     def _hide(self):
         for slot in self.slots.values():
@@ -408,6 +419,8 @@ class Feed:
                 self._hide()
 
     async def session(self):
+        if self.callback_uncertain:
+            raise FeedDenied("BLOCKING_CALLBACK_OUTCOME_UNCERTAIN")
         if self.generation is not None:
             raise FeedError("SOCKET_ALREADY_OWNED")
         generation = self.generation = object()
@@ -415,25 +428,68 @@ class Feed:
         terminal = asyncio.Event()
         terminal_reason = None
         seeds = []
+        blocking_tasks = set()
         pending_receive = pending_stop = None
 
         def latch(reason):
             nonlocal terminal_reason
+            if generation is not self.generation:
+                return
             if not terminal.is_set():
                 terminal_reason = reason
                 terminal.set()
+            disconnect.set()
+            self._hide()
+
+        async def observed_io(function, *args):
+            # Capture observed transport exceptions in the child task itself,
+            # before a parent await/cancellation or close can discard them.
+            # Do not interpret an unprocessed successful recv frame here.
+            try:
+                return await function(*args)
+            except Exception as exc:
+                reason = _terminal_socket_error(exc)
+                if reason is not None:
+                    latch(reason)
+                raise
+
+        async def call_blocking(function, *args, seed_denied=None):
+            async def worker():
+                try:
+                    return await asyncio.to_thread(function, *args)
+                except Exception as exc:
+                    if seed_denied is not None:
+                        if isinstance(exc, FeedDenied) or (isinstance(exc, ReadError) and exc.http_status in (401, 403)):
+                            seed_denied()
+                    else:
+                        reason = _terminal_socket_error(exc)
+                        if reason is not None:
+                            latch(reason)
+                    raise
+            # A cancelled waiter must not discard a callback result. Each
+            # generation owns these bounded, shielded workers until drained.
+            task = asyncio.create_task(worker())
+            blocking_tasks.add(task)
+            try:
+                return await asyncio.shield(task)
+            finally:
+                if task.done():
+                    # No retained completed token/payload in the task set.
+                    if not task.cancelled():
+                        task.exception()
+                    blocking_tasks.discard(task)
 
         def check_stop():
             if terminal.is_set():
-                raise FeedDenied("REST_SEED_DENIED")
+                raise terminal_reason
             if disconnect.is_set():
                 raise FeedError("REST_SEED_FAILED")
         try:
             # Defensive order: obtain ephemeral token only after exact WSS handshake.
             async with self._owned_socket(disconnect, latch) as ws:
-                token = await asyncio.to_thread(self.token)
+                token = await call_blocking(self.token)
                 self.metrics["socket_connected"] += 1
-                await asyncio.wait_for(ws.send(json.dumps(
+                await asyncio.wait_for(observed_io(ws.send, json.dumps(
                     {"id": 1, "connect": {"token": token}})), timeout=10)
                 del token
                 deadline = asyncio.get_running_loop().time() + 15
@@ -445,7 +501,7 @@ class Feed:
                 while not disconnect.is_set():
                     check_stop()
                     if pending_receive is None:
-                        pending_receive = asyncio.create_task(ws.recv())
+                        pending_receive = asyncio.create_task(observed_io(ws.recv))
                     left = deadline - asyncio.get_running_loop().time()
                     done, _ = await asyncio.wait(
                         (pending_receive, pending_stop), timeout=max(0, min(left, idle)),
@@ -466,7 +522,7 @@ class Feed:
                         reply = _json(line)
                         if not reply:
                             if pong:
-                                await asyncio.wait_for(ws.send("{}"), timeout=10)
+                                await asyncio.wait_for(observed_io(ws.send, "{}"), timeout=10)
                             # Centrifugo JSON server ping is not a book observation.
                             continue
                         ident = reply.get("id", 0)
@@ -500,7 +556,7 @@ class Feed:
                                     if s.cursor is not None:
                                         sub.update(recover=True, epoch=s.cursor[0], offset=s.cursor[1])
                                     await_ack[idx] = (channel, market, s.cursor)
-                                    await asyncio.wait_for(ws.send(json.dumps(
+                                    await asyncio.wait_for(observed_io(ws.send, json.dumps(
                                         {"id": idx, "subscribe": sub})), timeout=10)
                                     check_stop()
                                 deadline = asyncio.get_running_loop().time() + 15
@@ -515,7 +571,7 @@ class Feed:
                             else:
                                 channel, market, resume = item
                                 seeds.append(self._subscribed(
-                                    market, reply.get("subscribe"), resume, generation, disconnect, terminal))
+                                    market, reply.get("subscribe"), resume, generation, disconnect, latch, call_blocking))
                                 channels[channel] = market
                                 if not await_ack:
                                     deadline = refresh
@@ -554,7 +610,6 @@ class Feed:
             latch(exc)
             raise
         finally:
-            self.generation = None
             disconnect.set()
             self._hide()
             tasks = [t for t in (pending_receive, pending_stop, *seeds) if t is not None]
@@ -562,12 +617,27 @@ class Feed:
                 t.cancel()
             try:
                 await asyncio.gather(*tasks, return_exceptions=True)
+                if blocking_tasks:
+                    _, pending = await asyncio.wait(blocking_tasks, timeout=BLOCKING_DRAIN_SECONDS)
+                    if pending:
+                        self.callback_uncertain = True
+                        latch(FeedDenied("BLOCKING_CALLBACK_OUTCOME_UNCERTAIN"))
+                        for task in pending:
+                            task.cancel()
+                    await asyncio.gather(*blocking_tasks, return_exceptions=True)
             finally:
-                # All terminal denials, including a seed denial and one
-                # observed before closing the socket, prevail over any
-                # concurrent cancellation or exception during cleanup.
+                # If cleanup itself is interrupted, an outstanding blocking
+                # callback cannot be treated as known or permit a reconnect.
+                if any(not task.done() for task in blocking_tasks):
+                    self.callback_uncertain = True
+                    latch(FeedDenied("BLOCKING_CALLBACK_OUTCOME_UNCERTAIN"))
+                    for task in blocking_tasks:
+                        if not task.done():
+                            task.cancel()
+                self.generation = None
+                self._hide()
                 if terminal.is_set():
-                    raise (terminal_reason or FeedDenied("REST_SEED_DENIED")) from None
+                    raise terminal_reason from None
 
     @staticmethod
     def _connect_result(reply):

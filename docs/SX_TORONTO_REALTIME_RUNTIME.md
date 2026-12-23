@@ -260,3 +260,36 @@ invio, con close normale, errore di close o fine concorrente del client.
 HTTP 503 resta transitorio anche in caso di errore di close. Il preflight
 Linux verifica inoltre `O_ACCMODE` (stdin `O_RDONLY`, stdout `O_WRONLY`):
 pipe invertite sono negate prima del bootstrap remoto.
+
+### Diniego osservato dal task figlio e drain dei callback (R4)
+
+La revisione R3 ha riprodotto il caso in cui `recv()` aveva già sollevato
+un errore terminale, ma il task chiamante non aveva ancora letto il suo
+risultato quando iniziava cancellazione/close. Lo stesso vale per un
+callback bloccante token/seed che osserva un diniego mentre è in corso il
+teardown. La vista era nascosta ma l'esito poteva essere falso `0` o
+`RECONNECTING`.
+
+Il wrapper dell'I/O asincrono usa il classificatore condiviso **nel task
+che osserva l'eccezione**, chiude subito la vista della generazione e
+memorizza il diniego prima del ritorno al chiamante. Un frame ricevuto ma
+non ancora analizzato non è reinterpretato come diniego. I callback
+bloccanti hanno task di risultato separati e shielded, appartenenti alla
+singola generazione: un waiter cancellato non scarta l'esito già
+osservato. Token e payload completati non sono conservati nel registro
+dei task. Le richieste seed 401/403 o `FeedDenied` vengono registrate
+senza duplicare il contatore; gli altri errori conservano la politica
+preesistente. Il close nasconde immediatamente le viste e annulla i
+consumer; prima di una nuova generazione i risultati in corso vengono
+drenati fino a 40 secondi (due GET con timeout per lo snapshot/catalogo
+più margine). Un esito ancora ignoto a quella scadenza, o drain
+interrotto, termina in diniego e impedisce il riuso della stessa istanza
+Feed; nessun retry su callback incerto. Un thread già entrato in I/O non
+può essere forzatamente cancellato: il trasporto effettivo mantiene i
+propri timeout e il dato non può essere pubblicato dopo la chiusura.
+
+Le regressioni comprendono `recv` terminale prima del client EOF,
+`recv` durante refresh/close, callback seed negato durante refresh,
+callback token negato durante client close e timeout deterministico con
+istanza non riutilizzabile. Restano prove offline, non H24, nuove
+sottoscrizioni o qualifica di provider/client reale.
