@@ -21,6 +21,9 @@ class TestSetupProfileInventory(TestCase):
             self.assertFalse(r['execution_enabled']);self.assertFalse(r['service_started'])
             self.assertFalse(r['account_access']);self.assertFalse(r['public_ingress'])
             self.assertEqual(r['network'],'NOT_RUN');self.assertEqual(r['operational_certification'],'NOT_RUN')
+        sx=profiles.profile_plan('SX_TORONTO')
+        self.assertEqual(sx['unified_profile'],setup.UNIFIED)
+        self.assertTrue(sx['unified_opt_in']);self.assertTrue(sx['owner_proxy_pin_required_for_unified'])
         for name in ('SIMMER_SIM','KALSHI_DEMO','POLYMARKET_PAPER'):
             self.assertEqual(profiles.profile_plan(name)['missing'],'GUIDED_PRIVATE_ASSEMBLY_NOT_IMPLEMENTED')
         with self.assertRaises(profiles.ProfileSetupError):profiles.profile_plan('LIVE')

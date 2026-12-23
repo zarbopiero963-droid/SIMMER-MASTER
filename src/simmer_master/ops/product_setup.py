@@ -26,12 +26,13 @@ from types import SimpleNamespace
 import uvicorn
 
 from ..financial_policy import FinancialBoundaryError, require_sim_process
-from ..mcp import toronto_http, toronto_account_http
+from ..mcp import toronto_http, toronto_account_http, toronto_unified_http
 from ..multiprovider.sx_toronto_runtime import load_read_env
 from . import profile_setup
 
 CATALOG = "TORONTO_CATALOG_READ"
 ACCOUNT = "TORONTO_ACCOUNT_READ"
+UNIFIED = "TORONTO_UNIFIED_READ"
 CONFIG_FILE = "setup.json"
 SECRET_FILE = "introspection-secret"
 RECEIPT_FILE = "offline-install.json"
@@ -122,7 +123,7 @@ def _config(raw):
     if set(d)!=_FIELDS or type(d["schema"]) is not int or d["schema"]!=1:
         raise SetupError("CONFIG_SCHEMA")
     profile=d["profile"];port=d["port"];discovery=d["discovery"]
-    if (profile not in (CATALOG,ACCOUNT) or type(port) is not int or not 1024<=port<=65535
+    if (profile not in (CATALOG,ACCOUNT,UNIFIED) or type(port) is not int or not 1024<=port<=65535
         or type(discovery) is not bool or profile==ACCOUNT and discovery):
         raise SetupError("PROFILE_OR_PORT")
     issuer=_text(d["issuer"],1024);resource=_text(d["resource"],1024)
@@ -133,7 +134,7 @@ def _config(raw):
         raise SetupError("HTTPS_IDENTITY") from None
     if any(v.hostname.endswith(".invalid") for v in (i,a,e)) or client.startswith("replace-with-") or subject.startswith("replace-with-"):
         raise SetupError("CONFIG_PLACEHOLDER")
-    expected=toronto_http.PATH if profile==CATALOG else toronto_account_http.PATH
+    expected=toronto_account_http.PATH if profile==ACCOUNT else toronto_http.PATH
     # First self-hosted profile intentionally requires issuer-local introspection.
     # No redirect, fallback, alternate endpoint selected by RPC data, or cross-host secret relay.
     if (a.path!=expected or issuer==resource or e.netloc!=i.netloc or endpoint==issuer or endpoint==resource
@@ -147,6 +148,7 @@ def _config(raw):
         if not p.is_absolute() or ".." in p.parts or p.name!="read.env":
             raise SetupError("READ_PROFILE_PATH")
     if profile==ACCOUNT and read is None: raise SetupError("ACCOUNT_READ_PROFILE_REQUIRED")
+    if profile==UNIFIED and read is None: raise SetupError("UNIFIED_READ_PROFILE_REQUIRED")
     artifact=d["artifact_sha256"]
     if artifact is not None and (type(artifact) is not str or not _SHA.fullmatch(artifact)):
         raise SetupError("ARTIFACT_PIN_FORMAT")
@@ -171,7 +173,7 @@ def load_config(directory):
         try: env=load_read_env(config.read_env_path)
         except (OSError,ValueError,TypeError):
             raise SetupError("TORONTO_READ_PROFILE_UNAVAILABLE") from None
-        if config.profile==ACCOUNT and env.proxy_address is None:
+        if config.profile in (ACCOUNT,UNIFIED) and env.proxy_address is None:
             raise SetupError("TORONTO_EXPECTED_PROXY_REQUIRED")
     return config,secret
 
@@ -239,6 +241,7 @@ def plan():
         "profiles":{
             CATALOG:"LOCAL_READ_ONLY_SETUP_AVAILABLE",
             ACCOUNT:"LOCAL_READ_ONLY_SETUP_AVAILABLE_REQUIRES_OWNER_PIN",
+            UNIFIED:"LOCAL_OPT_IN_READ_ONLY_SETUP_AVAILABLE_REQUIRES_OWNER_PIN",
             "SIMMER_SIM":"EXISTING_LOCAL_COMPONENTS_NOT_ASSEMBLED_BY_THIS_WIZARD",
             "KALSHI_DEMO":"EXISTING_LOCAL_COMPONENTS_NOT_ASSEMBLED_BY_THIS_WIZARD",
             "POLYMARKET_PAPER":"EXISTING_LOCAL_COMPONENTS_NOT_ASSEMBLED_BY_THIS_WIZARD",
@@ -256,15 +259,15 @@ def plan():
 
 
 def template(profile):
-    if profile not in (CATALOG,ACCOUNT): raise SetupError("PROFILE_OR_PORT")
-    route=toronto_http.PATH if profile==CATALOG else toronto_account_http.PATH
-    return {"schema":1,"profile":profile,"port":18761 if profile==CATALOG else 18762,
+    if profile not in (CATALOG,ACCOUNT,UNIFIED): raise SetupError("PROFILE_OR_PORT")
+    route=toronto_account_http.PATH if profile==ACCOUNT else toronto_http.PATH
+    return {"schema":1,"profile":profile,"port":{CATALOG:18761,ACCOUNT:18762,UNIFIED:18763}[profile],
             "resource":"https://mcp.example.invalid"+route,
             "issuer":"https://auth.example.invalid/realms/simmer-mcp",
             "introspection_url":"https://auth.example.invalid/realms/simmer-mcp/protocol/openid-connect/token/introspect",
             "introspection_client_id":"replace-with-owner-introspection-client",
             "subject":"replace-with-exact-owner-subject",
-            "discovery":profile==CATALOG,
+            "discovery":profile in (CATALOG,UNIFIED),
             "read_env_path":None if profile==CATALOG else "/private/toronto/read.env",
             "artifact_sha256":None}
 
@@ -275,24 +278,37 @@ def _financial_guard():
 
 
 def _assemble(config,secret,release_dir):
-    factory=toronto_http.application if config.profile==CATALOG else toronto_account_http.application
+    factory={CATALOG:toronto_http.application, ACCOUNT:toronto_account_http.application,
+             UNIFIED:toronto_unified_http.application}[config.profile]
     args={"port":config.port,"issuer":config.issuer,"resource":config.resource,"subject":config.subject,
           "introspection_url":config.introspection_url,"introspection_client_id":config.introspection_client_id,
           "introspection_client_secret":secret,"read_env":config.read_env_path}
-    if config.profile==CATALOG: args["discovery"]=config.discovery
+    if config.profile in (CATALOG,UNIFIED): args["discovery"]=config.discovery
     try: app=factory(**args)
     except (OSError,ValueError,TypeError,FinancialBoundaryError):
         raise SetupError("READ_ONLY_ASSEMBLY_REJECTED") from None
     artifact=_artifact(config,release_dir)
     port=_port_status(config.port)
-    expected=(8 if config.profile==ACCOUNT else 12+(4 if config.discovery else 0))
-    extended=(12 if config.profile==ACCOUNT else expected+(4 if config.read_env_path is not None else 0))
+    if config.profile==UNIFIED:
+        c=12+(4 if config.discovery else 0)
+        public=(((),0),((toronto_http.CATALOG,),c),
+                ((toronto_http.CATALOG,toronto_http.MARKET),c+4))
+        private=(((),0),((toronto_account_http.ACCOUNT,),8),
+                 ((toronto_account_http.ACCOUNT,toronto_account_http.ORDERS),12))
+        tool_expectations={"scope_combinations_expected":[
+            {"required_scopes":list(a+b),"tools_expected":x+y}
+            for a,x in public for b,y in private if a or b],
+            "scope_grants_issued":False,"scope_grants_verified":"NOT_RUN"}
+    else:
+        expected=(8 if config.profile==ACCOUNT else 12+(4 if config.discovery else 0))
+        extended=(12 if config.profile==ACCOUNT else expected+(4 if config.read_env_path is not None else 0))
+        tool_expectations={"base_tools_expected":expected,"extended_tools_expected":extended}
     report=plan()|{
         "mode":"LOCAL_CONFIGURATION_CHECK","profile":config.profile,"config":"VALID_PRIVATE",
         "artifact":artifact,"source_provenance":"NOT_ATTESTED_BY_RECEIPT",
         "listener":"127.0.0.1","port":config.port,"port_check":port,
         "oauth_config":"ASSEMBLED_NOT_AUTHENTICATED",
-        "base_tools_expected":expected,"extended_tools_expected":extended,
+        **tool_expectations,
         "resources":_resources(release_dir if artifact=="MATCHED_LOCAL_INSTALL_RECEIPT" else None),
         "local_launch_ready":artifact=="MATCHED_LOCAL_INSTALL_RECEIPT" and port=="LOOPBACK_BIND_AVAILABLE_AT_CHECK",
         "external_tls_oauth":"NOT_RUN","provider_authentic":"NOT_RUN","client_qualification":"NOT_RUN",
@@ -332,7 +348,7 @@ def main(argv=None):
     parser=argparse.ArgumentParser(description=__doc__)
     group=parser.add_mutually_exclusive_group()
     group.add_argument("--plan",action="store_true")
-    group.add_argument("--template",choices=(CATALOG,ACCOUNT))
+    group.add_argument("--template",choices=(CATALOG,ACCOUNT,UNIFIED))
     group.add_argument("--check",action="store_true")
     group.add_argument("--check-pair",action="store_true")
     group.add_argument("--serve",action="store_true")
