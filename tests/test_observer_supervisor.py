@@ -58,29 +58,73 @@ class ObserverSupervisorTests(unittest.TestCase):
             with self.subTest(code=code):
                 self.child_fixture(code, "OBSERVER_SUPERVISOR_TIMEOUT", max_gap_seconds=2)
 
+    def synthetic_rows(self):
+        now = [0]
+        rows = []
+        def sleep(seconds):
+            now[0] += int(seconds*10**9)
+        with patch.object(ops, "_boottime_ns", side_effect=lambda: now[0]), \
+                patch.object(ops.time, "sleep", side_effect=sleep), \
+                patch.object(ops, "_sample_resources", return_value=(1024**3, 1024**3)):
+            summary = ops.observe_resources(self.root, emit=rows.append, **self.policy)
+        return rows + [summary]
+
+    def child_lines(self, rows, *, delay=False, ending=""):
+        parts = ["import os,time"]
+        for index, row in enumerate(rows):
+            if delay and index in (1, 2):
+                parts.append("time.sleep(1.05)")
+            parts.append("print(" + repr(json.dumps(row)) + ",flush=True)")
+        if ending:
+            parts.append(ending)
+        return ";".join(parts)
+
     def test_failures_are_not_published(self):
+        valid = self.synthetic_rows()
+        wrong_index = valid[0] | {"sample_index": 2}
         for code, expected in (
             ("pass", "OBSERVER_SUPERVISOR_INCOMPLETE"),
             ("print('not JSON',flush=True)", "CONFIG_PARSE"),
             ("print('x'*4097,flush=True)", "OBSERVER_SUPERVISOR_FRAME"),
-            ("print('{\"mode\":\"PRIVATE_RESOURCE_OBSERVATION_SAMPLE\",\"sample_index\":2}',flush=True)",
-             "OBSERVER_SUPERVISOR_SAMPLE"),
+            (self.child_lines([wrong_index]), "OBSERVATION_TRANSCRIPT_SAMPLE"),
             ("print('{\"mode\":\"PRIVATE_RESOURCE_OBSERVATION_SUMMARY\",\"observation\":\"STOP_REQUIRED\"}',flush=True)",
              "OBSERVER_SUPERVISOR_STOP_REQUIRED"),
             ("print('{\"mode\":\"PRIVATE_RESOURCE_OBSERVATION_SUMMARY\",\"observation\":\"OBSERVATION_COMPLETE\"}',flush=True)",
-             "OBSERVATION_TRANSCRIPT_SIZE"),
-            ("import os,time; os.write(1,b'{\"mode\":\"PRIVATE_RESOURCE_OBSERVATION_SUMMARY\",\"observation\":\"OBSERVATION_COMPLETE\"}\\n'); os.close(1); time.sleep(20)",
+             "OBSERVATION_TRANSCRIPT_INCOMPLETE"),
+            (self.child_lines(valid, delay=True, ending="os.close(1); time.sleep(20)"),
              "OBSERVER_SUPERVISOR_EXIT"),
         ):
             with self.subTest(expected=expected):
                 self.child_fixture(code, expected)
 
     def test_low_counter_terminates_own_observer_before_completion(self):
-        row = dict(mode="PRIVATE_RESOURCE_OBSERVATION_SAMPLE", sample_index=1,
-                   reason=None, ram_available_bytes=0, disk_free_bytes=1024**3,
-                   gap_upper_bound_ns=0, acquisition_window_ns=0)
-        code = "import time; print(" + repr(json.dumps(row)) + ",flush=True); time.sleep(20)"
-        self.child_fixture(code, "OBSERVER_SUPERVISOR_STOP_REQUIRED")
+        row = self.synthetic_rows()[0] | {"ram_available_bytes": 0}
+        self.child_fixture(self.child_lines([row], ending="time.sleep(20)"),
+                           "OBSERVER_SUPERVISOR_STOP_REQUIRED")
+
+    def test_premature_valid_transcript_never_published(self):
+        rows = self.synthetic_rows()
+        # The offline transcript is valid but it was emitted without waiting the
+        # required real duration. A complete internally consistent transcript
+        # can never substitute for the independent parent's clock.
+        raw = b"".join(json.dumps(row).encode()+b"\n" for row in rows)
+        self.assertEqual(ops._verify_observation_bytes(raw, **self.policy)["samples"], 3)
+        self.child_fixture(self.child_lines(rows), "OBSERVER_SUPERVISOR_PREMATURE")
+        self.child_fixture(self.child_lines(rows, ending="time.sleep(3)"),
+                           "OBSERVER_SUPERVISOR_PREMATURE")
+
+    def test_semantically_invalid_frames_never_renew_receipt_deadline(self):
+        valid = self.synthetic_rows()[0]
+        for row, expected in (
+            ({k:v for k,v in valid.items() if k != "unix_time_ns"},
+             "OBSERVATION_TRANSCRIPT_INTEGER"),
+            (valid | {"extra": "not permitted"}, "OBSERVATION_TRANSCRIPT_SAMPLE"),
+            (valid | {"guaranteed_span_ns": 1}, "OBSERVATION_TRANSCRIPT_SAMPLE"),
+            (valid | {"thresholds": {}}, "OBSERVATION_TRANSCRIPT_SAMPLE"),
+            (valid | {"operational_certification":"PASS"}, "OBSERVATION_TRANSCRIPT_SAMPLE"),
+        ):
+            with self.subTest(expected=expected):
+                self.child_fixture(self.child_lines([row], ending="time.sleep(20)"), expected)
 
     def test_validation_precedes_child_creation(self):
         self.destination.mkdir(mode=0o700)

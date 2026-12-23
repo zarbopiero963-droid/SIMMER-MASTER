@@ -26,14 +26,14 @@ def _argv(directory, policy):
     return args
 
 
-def _collect(proc, duration, gap, *, ram, disk):
+def _collect(proc, beginning, validator):
     """Bound receipt silence independently of the observer's own clock checks.
 
     Do not reset the silence deadline for partial bytes or a summary before
     success: valid whole frames are needed, then terminal EOF and exit zero.
     """
-    beginning = last_frame = ops._boottime_ns()
-    previous = beginning
+    last_frame = previous = beginning
+    gap, duration = validator.max_gap, validator.duration
     absolute = beginning + duration + 3*gap
     buf = bytearray()
     lines = []
@@ -79,6 +79,7 @@ def _collect(proc, duration, gap, *, ram, disk):
                 if code != 0:
                     raise setup.SetupError("OBSERVER_SUPERVISOR_EXIT")
                 return b"".join(lines)
+            received_at, _ = remaining()
             total_bytes += len(chunk)
             if total_bytes > ops._OBSERVATION_LIMIT:
                 raise setup.SetupError("OBSERVER_SUPERVISOR_SIZE")
@@ -95,28 +96,30 @@ def _collect(proc, duration, gap, *, ram, disk):
                     raise setup.SetupError("OBSERVER_SUPERVISOR_SIZE")
                 mode = row.get("mode")
                 if mode == "PRIVATE_RESOURCE_OBSERVATION_SAMPLE":
-                    if (type(row.get("sample_index")) is not int
-                            or row["sample_index"] != line_count
-                            or row.get("reason") is not None):
-                        raise setup.SetupError("OBSERVER_SUPERVISOR_SAMPLE")
-                    # An unexpected low counter or malformed timing frame stops
-                    # the observer immediately, even before final transcript verification.
-                    available = ops._observation_integer(row.get("ram_available_bytes"))
-                    free = ops._observation_integer(row.get("disk_free_bytes"))
-                    reported_gap = ops._observation_integer(row.get("gap_upper_bound_ns"))
-                    window = ops._observation_integer(row.get("acquisition_window_ns"))
-                    if available < ram or free < disk or reported_gap > gap or window > reported_gap:
-                        raise setup.SetupError("OBSERVER_SUPERVISOR_STOP_REQUIRED")
+                    # The exact same incremental validation as the pinned verifier.
+                    # No malformed frame can renew the receipt deadline.
+                    try:
+                        validator.sample(row)
+                    except setup.SetupError as exc:
+                        if str(exc) == "OBSERVATION_TRANSCRIPT_STOP_REQUIRED":
+                            raise setup.SetupError("OBSERVER_SUPERVISOR_STOP_REQUIRED") from None
+                        raise
                 elif mode == "PRIVATE_RESOURCE_OBSERVATION_SUMMARY":
                     if row.get("observation") != "OBSERVATION_COMPLETE" or row.get("reason") is not None:
                         raise setup.SetupError("OBSERVER_SUPERVISOR_STOP_REQUIRED")
+                    validator.finish(row)
                     summary = True
                 else:
                     raise setup.SetupError("OBSERVER_SUPERVISOR_FRAME")
+                # Independent elapsed bound taken on receipt, never after
+                # waiting for a premature child to exit. Span is not a
+                # substitute for a real elapsed interval.
+                if validator.span > received_at - beginning or (summary and received_at - beginning < duration):
+                    raise setup.SetupError("OBSERVER_SUPERVISOR_PREMATURE")
                 lines.append(line+b"\n")
-                now, _ = remaining()
+                remaining()
                 if not summary:
-                    last_frame = now
+                    last_frame = received_at
             if len(buf) > 4096:
                 raise setup.SetupError("OBSERVER_SUPERVISOR_FRAME")
 
@@ -126,11 +129,7 @@ def supervise_observer(directory, destination, **policy):
     ops._guard()
     if sys.platform != "linux" or not hasattr(time, "CLOCK_BOOTTIME"):
         raise setup.SetupError("OBSERVER_SUPERVISOR_UNAVAILABLE")
-    duration, _, gap = ops._observation_bounds(policy["duration_seconds"],
-        policy["interval_seconds"], policy["max_gap_seconds"])
-    ram, disk = (ops._threshold(policy[key]) for key in ("min_ram_mib", "min_disk_mib"))
-    if ram is None or disk is None:
-        raise setup.SetupError("OBSERVATION_THRESHOLDS_REQUIRED")
+    validator = ops._ObservationTranscriptValidator(**policy)
     # Fail before launch if the filesystem or destination parent is invalid.
     fd = setup._directory(directory)
     os.close(fd)
@@ -148,10 +147,11 @@ def supervise_observer(directory, destination, **policy):
     finally:
         os.close(parent)
     # No inherited environment secrets or arbitrary executable/arguments.
+    beginning = ops._boottime_ns()
     proc = subprocess.Popen(_argv(directory, policy), stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env={}, close_fds=True)
     try:
-        raw = _collect(proc, duration, gap, ram=ram, disk=disk)
+        raw = _collect(proc, beginning, validator)
     finally:
         try:
             if proc.poll() is None:

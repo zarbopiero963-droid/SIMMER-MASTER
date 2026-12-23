@@ -255,7 +255,11 @@ dall'utente, ambiente vuoto e stdout su pipe. Il supervisore legge la pipe
 senza bloccarsi su una riga incompleta, controlla il tempo indipendente
 `CLOCK_BOOTTIME`, massimo gap tra ricezioni intere e termine complessivo,
 rifiuta stop, dati incoerenti, summary mancante, extra, uscita non zero o
-ritardata. Solo il proprio figlio diretto viene arrestato e atteso in caso
+ritardata. Ogni frame campione deve superare la convalida incrementale
+integrale del registro prima di rinnovare il termine. Lo span dichiarato
+non può superare il tempo indipendente trascorso nel padre dalla partenza
+alla ricezione del frame; il riepilogo prematuro è rifiutato, non attende
+artificialmente la durata mancante. Solo il proprio figlio diretto viene arrestato e atteso in caso
 di errore; nessun PID esterno, gruppo processi o servizio è controllato.
 Il risultato di successo richiede uscita zero ed esame integrale del
 registro con i controlli del capitolo precedente.
