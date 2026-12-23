@@ -14,7 +14,7 @@ Il registro conserva a posteriori gli intenti di ordine singolo e ciò che viene
 
 | Stato | Quando |
 |---|---|
-| ESITO_INCERTO | Nessuna evidenza, ACK `FAILED` (anche se seguito o preceduto da un'accettazione), viste in conflitto |
+| ESITO_INCERTO | Nessuna evidenza, ACK `FAILED` (anche se seguito o preceduto da un'accettazione), viste in conflitto, evidenze non spiegate da un ordine chiuso |
 | INVIATO | ACK di accettazione, oppure ordine osservato aperto o in attesa di lock |
 | CONFERMATO | Ordine terminale con esecuzione totale o parziale osservata |
 | CHIUSO_SENZA_ESECUZIONE | Ordine terminale osservato senza fill validi |
@@ -26,7 +26,8 @@ RIFIUTATO (AGENTS.md §11) riguarda i blocchi prima dell'invio, che questo regis
 - **Crash.** Ogni metodo è una sola transazione: un'interruzione lascia lo stato precedente. Il recupero avviene con il `clientOrderId`, obbligatorio: `observe` associa l'ordine solo se coincidono identificativo client, mercato, lato, wallet, stake e quota.
 - **Deduplicazione.** Identificativo client e identificativo dell'ordine sono unici per account provider, anche fra portafogli diversi.
 - **Contabilità.** Impegnato, P&L e commissioni sono valori assoluti ricalcolati dal checkpoint, quindi un replay non li conta due volte. `accounting_complete` è vero solo con ordine terminale, viste coerenti e tutti gli importi pubblicati; fino ad allora l'intento resta in `unresolved`.
-- **Conflitti.** Se due viste si contraddicono, lo stato torna ESITO_INCERTO e l'intero stake è di nuovo impegnato. Il conflitto termina solo con una vista reale dell'ordine, successiva alla contraddizione, con revisione non precedente e con tutti i fill già visti. Un ordine assente, un replay o una vista in ritardo non lo chiudono.
+- **Evidenze.** Ogni ordine e fill valido fornito viene ricordato con la sua revisione più recente, anche se la vista è parziale, vecchia o contraddittoria. Un esito è accettato solo se la vista contiene tutto ciò che è già stato visto, con lo stesso contenuto o con una revisione successiva. A parità di revisione, contenuti diversi richiedono una revisione successiva.
+- **Conflitti.** Se due viste si contraddicono, o se un ordine chiuso non spiega più un'evidenza ricevuta, lo stato torna ESITO_INCERTO: l'intero stake è di nuovo impegnato e P&L e commissioni sono sospesi. Dopo una contraddizione serve inoltre una vista reale dell'ordine, successiva: un ordine assente, un replay o una vista in ritardo non la chiudono.
 - **Fill tardivi.** Un fill dopo la chiusura viene registrato.
 - **Regolamento.** Il provider conserva gli ordini inattivi per circa 10–20 minuti. Con uno stato terminale già registrato, `observe(order=None, …)` riusa quello stato e aggiorna solo i fill. Senza stato terminale, un ordine assente non prova nulla.
 
@@ -36,7 +37,8 @@ Sono garanzie del registro locale, non un'idempotenza del provider. Il file deve
 
 - Provenienza, completezza e freschezza delle viste sono dichiarate dal chiamante: `evidence` vale `CALLER_SUPPLIED`. Le prove sono **OFFLINE** con dati sintetici; quelle autentiche sono `NOT_RUN`.
 - Un ACK `FAILED`, o un ordine mai ritrovato, resta incerto e mantiene l'impegno. La regola per chiuderlo richiede evidenze autentiche del comportamento del provider e non è inventata qui.
-- Un conflitto resta aperto se il provider non conserva più l'ordine o non ripubblica i fill già visti: serve un esame manuale, non previsto da questa tranche.
+- Uno stato incerto resta tale se il provider non conserva più l'ordine, non ripubblica i fill già visti, oppure conferma una versione incompatibile con l'ultimo stato terminale accettato. Serve un esame manuale, non previsto da questa tranche.
+- Una data di revisione errata e futura fa rifiutare le viste successive. Un file danneggiato dopo l'apertura può produrre un errore SQLite.
 - L'ACK di creazione associa l'`orderId` con il solo identificativo client. Un `orderId` errato, o con maiuscole diverse dalla vista successiva, fa rifiutare le viste e non è correggibile.
 - Un ordine terminale senza fill chiude a zero anche se un ACK dichiarava un'esecuzione o se `remainingSize` è inferiore allo stake: vale la vista che il chiamante dichiara completa. Un fill tardivo viene comunque registrato.
 - `min_resting` e la griglia delle quote dipendono dai metadati dinamici: la validazione spetta alla tranche che costruisce l'ordine.

@@ -7,7 +7,7 @@ order, and provenance of the evidence is the caller's responsibility.
 """
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -18,8 +18,8 @@ import stat
 from .ledger import Account, MAX_UNITS, _identifier, _integer
 from .sx_safe import TORONTO_CHAIN_ID
 from .sx_v3_order_fixture import (
-    AcceptedObservation, FillObservation, SingleBinding, _revision, observe_cancel_ack,
-    observe_create_ack, reconcile_fixture,
+    AcceptedObservation, FillObservation, SingleBinding, _fill, _identities, _revision, _units,
+    observe_cancel_ack, observe_create_ack, reconcile_fixture,
 )
 from .sx_v3_read import TORONTO
 
@@ -28,6 +28,7 @@ _APPLICATION_ID = 0x53584A31
 _SCHEMA_VERSION = 1
 _ORDER_ID = re.compile(r"0x[0-9a-fA-F]{64}")
 _UNBOUND = "unbound"
+_NO_REVISION = datetime.min.replace(tzinfo=timezone.utc)
 
 _SCHEMA = (
     "CREATE TABLE budget (scope TEXT NOT NULL, strategy TEXT NOT NULL, "
@@ -35,7 +36,8 @@ _SCHEMA = (
     "CREATE TABLE intent (scope TEXT NOT NULL, id TEXT NOT NULL, namespace TEXT NOT NULL, "
     "strategy TEXT NOT NULL, client_id TEXT NOT NULL, payload TEXT NOT NULL, stake INTEGER NOT NULL, "
     "sent_ms INTEGER NOT NULL, order_id TEXT, order_key TEXT, ack TEXT, cancel_ack TEXT, "
-    "result TEXT, checkpoint TEXT, conflict TEXT, "
+    "result TEXT, checkpoint TEXT, seen TEXT, conflict_ms INTEGER, "
+    "uncovered INTEGER NOT NULL DEFAULT 0 CHECK(uncovered IN (0,1)), "
     "held INTEGER NOT NULL, realized INTEGER NOT NULL DEFAULT 0, fees INTEGER NOT NULL DEFAULT 0, "
     "incomplete INTEGER NOT NULL DEFAULT 1 CHECK(incomplete IN (0,1)), "
     "PRIMARY KEY(scope,id), FOREIGN KEY(scope,strategy) REFERENCES budget(scope,strategy), "
@@ -143,29 +145,66 @@ def _accounting(stake, checkpoint):
                        or item.received_refund != 0 and item.refund_fee is None)
     if checkpoint.status != "INACTIVE":
         held += stake - consumed
+    if max(held, abs(realized), fees) > MAX_UNITS:
+        raise JournalError("ACCOUNTING_OUT_OF_RANGE")
     return held, realized, fees, int(incomplete)
 
 
-def _merge_conflict(raw, observed_ms, order, fills):
-    """Remember the strongest contradicting evidence seen so far."""
-    old = json.loads(raw) if raw else {"observed": 0, "revision": None, "fills": []}
-    revision = _revision(order)
-    if old["revision"] is not None:
-        revision = max(revision, datetime.fromisoformat(old["revision"]))
-    return _dump({"observed": max(old["observed"], observed_ms), "revision": revision.isoformat(),
-                  "fills": sorted({f["id"] for f in fills} | set(old["fills"]))})
+def _order_entry(revision, status, reason, remaining):
+    return [revision.isoformat(), _dump([status, reason, remaining])]
 
 
-def _supersedes(raw, observed_ms, order, fills):
-    """Only a provider order view newer than the contradiction, keeping its fills, can end it."""
-    seen = json.loads(raw)
-    return (order is not None and observed_ms > seen["observed"]
-            and _revision(order) >= datetime.fromisoformat(seen["revision"])
-            and set(seen["fills"]) <= {f["id"] for f in fills})
+def _fill_entry(item):
+    return [item.revision.isoformat(), _dump({k: v for k, v in asdict(item).items() if k != "revision"})]
+
+
+def _view_evidence(binding, order, fills):
+    """Identity-checked content of one view, usable even when the view proves no outcome."""
+    entries = {}
+    if order is not None:
+        if (not _identities(binding, order) or order.get("id") != binding.order_id
+                or _units(order.get("totalBetSize")) != binding.stake
+                or order.get("status") not in ("PENDING", "ACTIVE", "INACTIVE")
+                or type(order.get("inactiveReason")) not in (str, type(None))):
+            raise ValueError("Malformed order evidence")
+        entries["order"] = _order_entry(_revision(order) or _NO_REVISION, order["status"],
+                                        order.get("inactiveReason"), _units(order.get("remainingSize")))
+    if type(fills) not in (list, tuple, type(None)):
+        raise ValueError("Malformed fill evidence")
+    for row in fills or ():
+        if type(row) is not dict:
+            raise ValueError("Malformed fill evidence")
+        item = _fill(binding, row, _revision(row) or _NO_REVISION)
+        entries["fill:" + item.id] = _fill_entry(item)
+    return entries
+
+
+def _checkpoint_evidence(checkpoint):
+    order = _order_entry(checkpoint.order_revision, checkpoint.status, checkpoint.reason, checkpoint.remaining)
+    return {"order": order} | {"fill:" + item.id: _fill_entry(item) for item in checkpoint.fills}
+
+
+def _merge_evidence(seen, view):
+    """Keep the newest content per order and fill; same revision, other content is ambiguous."""
+    merged = dict(seen)
+    for key, (revision, content) in view.items():
+        old = merged.get(key)
+        if old is None or datetime.fromisoformat(revision) > datetime.fromisoformat(old[0]):
+            merged[key] = [revision, content]
+        elif datetime.fromisoformat(revision) == datetime.fromisoformat(old[0]) and content != old[1]:
+            merged[key] = [old[0], None]
+    return merged
+
+
+def _covers(view, seen):
+    """True when nothing already seen is missing from ``view`` or contradicted by older content."""
+    return all(key in view and (view[key][1] == content
+                                or datetime.fromisoformat(view[key][0]) > datetime.fromisoformat(revision))
+               for key, (revision, content) in seen.items())
 
 
 def _status(row):
-    if row["conflict"] is not None:
+    if row["conflict_ms"] is not None or row["uncovered"]:
         return "ESITO_INCERTO"
     if row["result"] is not None:
         return {"OPEN": "INVIATO", "AWAITING_LOCK": "INVIATO",
@@ -189,7 +228,7 @@ class SXSingleJournal:
         try:
             self._open()
         except sqlite3.DatabaseError as error:
-            if error.sqlite_errorcode != sqlite3.SQLITE_NOTADB:
+            if error.sqlite_errorcode & 0xFF not in (sqlite3.SQLITE_NOTADB, sqlite3.SQLITE_CORRUPT):
                 raise
             raise JournalError("JOURNAL_FILE_NOT_RECOGNIZED") from None
 
@@ -350,6 +389,8 @@ class SXSingleJournal:
 
         ``order=None`` is accepted only once a terminal order state is on record;
         otherwise a missing order proves nothing. It can never end a conflict.
+        Every valid order and fill supplied is remembered, even from a view that
+        proves no outcome, and a later view must account for all of them.
         """
         scope = self._scope(account)
         _integer(now_ms, 0, MAX_UNITS)
@@ -359,11 +400,14 @@ class SXSingleJournal:
             intent = _load_intent(scope, row["payload"])
             order_id = row["order_id"]
             if order_id is None:
+                source, key = order, "id"
                 if order is None:
-                    return _status(row)
-                if type(order) is not dict or order.get("clientOrderId") != intent.client_order_id:
+                    if type(fills) not in (list, tuple) or not fills:
+                        return _status(row)
+                    source, key = fills[0], "orderId"
+                if type(source) is not dict or source.get("clientOrderId") != intent.client_order_id:
                     raise JournalError("ORDER_IDENTITY_NOT_PROVEN")
-                order_id = order.get("id")
+                order_id = source.get(key)
                 self._bind_order(db, row, order_id)
             binding = intent.binding(order_id, row["sent_ms"])
             previous = _load_checkpoint(binding, row["checkpoint"])
@@ -372,24 +416,39 @@ class SXSingleJournal:
                 order = _recorded_order(intent, order_id, previous)
             if type(order) is dict and order.get("percentageOdds") != str(intent.percentage_odds):
                 raise JournalError("ORDER_ODDS_MISMATCH")
+            view = _view_evidence(binding, order, fills)
             result = reconcile_fixture(
                 binding, account=intent.account, intent_id=intent.intent_id, chain_id=TORONTO_CHAIN_ID,
                 observed=observed_ms, fresh_since=fresh_since_ms, complete=complete, order=order, fills=fills,
                 previous=previous)
+            seen = json.loads(row["seen"]) if row["seen"] else {}
+            conflict_ms = row["conflict_ms"]
+            accepted = (result.state not in ("UNKNOWN", "CONFLICT") and _covers(view, seen)
+                        and (conflict_ms is None or observed_order is not None and observed_ms > conflict_ms))
+            seen = _merge_evidence(seen, view)
+            if accepted:
+                db.execute("UPDATE intent SET seen=?,conflict_ms=NULL,uncovered=0,result=?,checkpoint=?,"
+                           "held=?,realized=?,fees=?,incomplete=? WHERE scope=? AND id=?",
+                           (_dump(seen), result.state, _dump_checkpoint(result.checkpoint),
+                            *_accounting(intent.stake, result.checkpoint), scope, intent_id))
+                return _status(self._row(db, scope, intent_id))
             if result.state == "CONFLICT":
-                # The outcome is unknown again, so the whole stake is held until it is settled.
-                db.execute("UPDATE intent SET conflict=?,held=stake,incomplete=1 WHERE scope=? AND id=?",
-                           (_merge_conflict(row["conflict"], observed_ms, order, fills), scope, intent_id))
-            elif result.state == "UNKNOWN" or row["conflict"] is not None and not _supersedes(
-                    row["conflict"], observed_ms, observed_order, fills):
-                # Not evidence: undo the tentative order id as well.
+                conflict_ms = max(conflict_ms or 0, observed_ms)
+            elif result.state == "UNKNOWN":
+                # Not proof of the order: undo the tentative id. Its evidence stays.
                 db.execute("UPDATE intent SET order_id=?,order_key=? WHERE scope=? AND id=?",
                            (row["order_id"], row["order_key"], scope, intent_id))
+            # A closed order no longer explains everything seen: its outcome is open again.
+            uncovered = int(previous is not None and previous.status == "INACTIVE"
+                            and not _covers(_checkpoint_evidence(previous), seen))
+            if conflict_ms is not None or uncovered or previous is None:
+                # Worst case until settled: whole stake held, no result counted.
+                amounts = intent.stake, 0, 0, 1
             else:
-                db.execute("UPDATE intent SET conflict=NULL,result=?,checkpoint=?,held=?,realized=?,fees=?,incomplete=? "
-                           "WHERE scope=? AND id=?",
-                           (result.state, _dump_checkpoint(result.checkpoint),
-                            *_accounting(intent.stake, result.checkpoint), scope, intent_id))
+                amounts = _accounting(intent.stake, previous)
+            db.execute("UPDATE intent SET seen=?,conflict_ms=?,uncovered=?,held=?,realized=?,fees=?,incomplete=? "
+                       "WHERE scope=? AND id=?",
+                       (_dump(seen), conflict_ms, uncovered, *amounts, scope, intent_id))
             return _status(self._row(db, scope, intent_id))
 
     # Reports, without wallet or user address

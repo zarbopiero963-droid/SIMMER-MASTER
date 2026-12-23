@@ -23,7 +23,7 @@ ODDS = 5 * 10**19
 ACCOUNT = Account(TORONTO, "test-account", "portfolio", "USDC")
 INTENT = SingleIntent(ACCOUNT, "i1", "alpha", "c1", MARKET, True, 100, ODDS, "GTC", False, 10,
                       USER, WALLET)
-V1, V2, V3 = ("2026-12-20T09:00:0%dZ" % n for n in (0, 1, 2))
+V1, V2, V3, V4 = ("2026-12-20T09:00:0%dZ" % n for n in range(4))
 
 
 def order(status="ACTIVE", remaining=100, reason=None, client="c1", oid=ORDER, **changes):
@@ -128,6 +128,16 @@ class SingleJournalTest(unittest.TestCase):
         os.close(os.open(text, os.O_CREAT | os.O_WRONLY, 0o600))
         text.write_text("not a database, but long enough to look at " * 20)
         self.denied("JOURNAL_FILE_NOT_RECOGNIZED", SXSingleJournal, text)
+        cut = self.path.with_name("cut")
+        SXSingleJournal(cut)
+        os.truncate(cut, 5000)
+        self.denied("JOURNAL_FILE_NOT_RECOGNIZED", SXSingleJournal, cut)
+        empty = self.path.with_name("tagged")
+        os.close(os.open(empty, os.O_CREAT | os.O_WRONLY, 0o600))
+        db = sqlite3.connect(empty)
+        db.execute("PRAGMA application_id=7")
+        db.close()
+        self.denied("JOURNAL_FILE_NOT_RECOGNIZED", SXSingleJournal, empty)
         for pragma in ("user_version=2", "application_id=7"):
             other = self.path.with_name(pragma)
             SXSingleJournal(other)
@@ -385,9 +395,10 @@ class SingleJournalTest(unittest.TestCase):
         self.observe(ended)
         self.observe(order("INACTIVE", 0, "FILLED", updatedAt=V3), at=60)
         self.observe(order("INACTIVE", 0, "FILLED", updatedAt=V2), at=40, now_ms=99)
-        for view, at in ((dict(ended, updatedAt=V3), 50), (dict(ended, updatedAt=V3), 60), (dict(ended, updatedAt=V2), 70)):
+        for view, at in ((dict(ended, updatedAt=V2), 70), (dict(ended, updatedAt=V3), 70),
+                         (dict(ended, updatedAt=V4), 50), (dict(ended, updatedAt=V4), 60)):
             self.assertEqual(self.observe(view, at=at, now_ms=99), "ESITO_INCERTO")
-        self.assertEqual(self.observe(dict(ended, updatedAt=V3), at=70), "CHIUSO_SENZA_ESECUZIONE")
+        self.assertEqual(self.observe(dict(ended, updatedAt=V4), at=70), "CHIUSO_SENZA_ESECUZIONE")
         self.assertEqual(self.money(), (0, 0, 250))
 
     def test_later_contradiction_keeps_the_fills_already_seen(self):
@@ -398,6 +409,141 @@ class SingleJournalTest(unittest.TestCase):
         self.observe(order("INACTIVE", 0, "FILLED", updatedAt=V2), at=50)
         self.assertEqual(self.observe(dict(ended, updatedAt=V2), at=60), "ESITO_INCERTO")
         self.assert_uncertain()
+
+    def fresh(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / "single.sqlite"
+        self.journal = SXSingleJournal(self.path)
+        self.journal.open_budget(ACCOUNT, "alpha", 250)
+        self.record()
+
+    def test_older_fill_content_never_closes(self):
+        done = order("INACTIVE", 0, "USER_REQUESTED")
+        win = settled(100, 180)
+        two = [fill(60, updatedAt=V2), fill(60, suffix="2", updatedAt=V2)]
+        failed = [fill(60, "FAILED"), fill(60, "FAILED", "2")]
+        for number, (first, second, third, newer) in enumerate((
+                ([fill(100, "FAILED")], [fill(100, updatedAt=V2)], [fill(100, "FAILED")],
+                 [fill(100, "FAILED", updatedAt=V3)]),
+                ([dict(win, updatedAt=V2)], [fill(100, "FAILED", updatedAt=V3)], [dict(win, updatedAt=V2)],
+                 [dict(win, updatedAt=V4)]),
+                (None, two, failed, [dict(row, updatedAt=V3) for row in failed])), 1):
+            with self.subTest(number):
+                self.fresh()
+                if first is not None:
+                    self.observe(done, first)
+                self.assertEqual(self.observe(done, second, at=50), "ESITO_INCERTO")
+                self.journal = SXSingleJournal(self.path)
+                self.assertEqual(self.observe(done, third, at=60), "ESITO_INCERTO")
+                self.assert_uncertain()
+                self.assertEqual(self.money(), (100, 0, 150))
+                self.assertNotEqual(self.observe(done, newer, at=70), "ESITO_INCERTO")
+
+    def test_evidence_from_an_unaccepted_view_is_never_lost(self):
+        ended = order("INACTIVE", 100, "USER_REQUESTED", updatedAt=V2)
+        later = dict(ended, updatedAt=V3)
+        found = [fill(100)]
+        views = {"missing order": dict(order_row=None, at=60), "older order": dict(order_row=ended, at=60),
+                 "late": dict(order_row=dict(ended, updatedAt=V4), at=45),
+                 "partial": dict(order_row=later, at=60, complete=False),
+                 "stale": dict(order_row=later, at=60, fresh_since_ms=61)}
+        for conflict in (True, False):
+            for name, view in views.items():
+                with self.subTest(name, conflict=conflict):
+                    self.fresh()
+                    self.observe(ended)
+                    if conflict:
+                        self.observe(order(updatedAt=V3), at=50)
+                    self.observe(fills=found, now_ms=99, **view)
+                    self.journal = SXSingleJournal(self.path)
+                    self.assertEqual(self.observe(dict(ended, updatedAt=V4), at=70), "ESITO_INCERTO")
+                    self.assert_uncertain()
+                    self.assertEqual(self.observe(dict(ended, updatedAt=V4), found, at=80), "CONFERMATO")
+                    self.assertEqual(self.money(), (100, 0, 150))
+
+    def test_fill_seen_before_any_accepted_order_is_remembered(self):
+        ended = order("INACTIVE", 100, "USER_REQUESTED", updatedAt=V2)
+        for view in (dict(order_row=None), dict(order_row=order(), complete=False),
+                     dict(order_row=order(updatedAt=None))):
+            with self.subTest(view):
+                self.fresh()
+                self.assertEqual(self.observe(fills=[fill(100)], **view), "ESITO_INCERTO")
+                self.assertIsNone(self.journal.intent(ACCOUNT, "i1")["order_id"])
+                self.assertEqual(self.observe(ended, at=40), "ESITO_INCERTO")
+                self.assertEqual(self.observe(ended, [fill(100, updatedAt=None)], at=50), "ESITO_INCERTO")
+                self.assertEqual(self.observe(ended, [fill(100)], at=60), "CONFERMATO")
+        self.fresh()
+        self.denied("ORDER_IDENTITY_NOT_PROVEN", self.observe, None, [fill(100, client="c9")])
+        self.observe(order(), [fill(100, updatedAt=None)])
+        self.assertEqual(self.observe(ended, at=40), "ESITO_INCERTO")
+        # Undated evidence is superseded by any dated content of the same fill.
+        self.assertEqual(self.observe(ended, [fill(100, "FAILED")], at=50), "CHIUSO_SENZA_ESECUZIONE")
+
+    def test_partial_settlement_page_reopens_a_closed_order_until_covered(self):
+        self.record()
+        self.observe(order("INACTIVE", 0, "FILLED"), [fill(100)])
+        self.assertEqual(self.observe(None, [settled(100, 180)], at=40, complete=False), "ESITO_INCERTO")
+        self.assert_uncertain()
+        # The provider no longer returns the order; a complete fills view is enough here.
+        self.assertEqual(self.observe(None, [settled(100, 180)], at=50), "CONFERMATO")
+        self.assertEqual(self.money(), (0, 80, 330))
+        self.assertEqual(self.journal.unresolved(ACCOUNT), ())
+
+    def test_newer_evidence_confirming_the_checkpoint_restores_it(self):
+        self.record()
+        done = order("INACTIVE", 0, "USER_REQUESTED")
+        self.observe(done, [settled(100, 180)])
+        self.observe(done, [fill(100, "FAILED", updatedAt=V4)], at=40, complete=False)
+        self.assert_uncertain()
+        again = [dict(settled(100, 180), updatedAt="2026-12-20T09:00:09Z")]
+        self.assertEqual(self.observe(done, again, at=50, complete=False), "CONFERMATO")
+        self.assertEqual(self.money(), (0, 80, 330))
+        self.assertEqual(self.journal.unresolved(ACCOUNT), ())
+
+    def test_ambiguous_same_revision_needs_a_newer_one(self):
+        self.record()
+        for row in (order(), order(remaining=90)):
+            self.observe(row, complete=False)
+        self.assertEqual(self.observe(order(), at=40), "ESITO_INCERTO")
+        self.assertEqual(self.observe(order(updatedAt=V2), at=50), "INVIATO")
+
+    def test_conflict_suspends_profit_and_needs_a_real_order(self):
+        self.record()
+        done = order("INACTIVE", 0, "FILLED")
+        self.observe(done, [settled(100, 180)])
+        self.assertEqual(self.money(), (0, 80, 330))
+        self.observe(done, [fill(100, "FAILED", updatedAt=V4)], at=40)
+        self.assertEqual(self.money(), (100, 0, 150))
+        self.assertEqual(self.journal.strategy(ACCOUNT, "alpha")["reported_fees"], 0)
+        again = [dict(settled(100, 180), updatedAt="2026-12-20T09:00:09Z")]
+        self.assertEqual(self.observe(None, again, at=50), "ESITO_INCERTO")
+        self.assertEqual(self.observe(done, again, at=60), "CONFERMATO")
+        self.assertEqual(self.money(), (0, 80, 330))
+
+    def test_malformed_evidence_is_rejected_even_in_a_partial_view(self):
+        self.record()
+        for row, fills in ((order(status="GONE"), []), (order(inactiveReason=1), []), (order(totalBetSize="99"), []),
+                           (order(wallet=USER), []), (order(), [fill(wallet=USER)]), (order(), ["x"]), (order(), "x"),
+                           (order(), [fill(oid=OTHER_ORDER)])):
+            with self.subTest(row=row, fills=fills), self.assertRaises(ValueError):
+                self.journal.observe(ACCOUNT, "i1", order=row, fills=fills, observed_ms=30, fresh_since_ms=0,
+                                     complete=False, now_ms=30)
+        self.assertEqual(self.observe(order()), "INVIATO")
+
+    def test_out_of_range_result_is_refused(self):
+        self.record()
+        huge = str(2**63 - 1)
+        self.denied("ACCOUNTING_OUT_OF_RANGE", self.observe, order("INACTIVE", 0, "FILLED"),
+                    [settled(100, huge) | {"ceRefundAmount": huge}])
+        self.assertEqual(self.money(), (100, 0, 150))
+
+    def test_second_ack_cannot_rebind_the_order(self):
+        self.record()
+        self.journal.record_create_ack(ACCOUNT, "i1", [ack()])
+        with self.assertRaises(ValueError):
+            self.journal.record_create_ack(ACCOUNT, "i1", [ack(oid=OTHER_ORDER)])
+        self.assertEqual(self.journal.intent(ACCOUNT, "i1")["order_id"], ORDER)
 
     def test_open_order_conflict_survives_a_replay(self):
         self.record()
