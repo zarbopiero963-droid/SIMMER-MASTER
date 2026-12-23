@@ -1,6 +1,6 @@
 {
   "_doc": "Registro delle regole permanenti di AGENTS.md verificate da tests/test_governance_drift.py (FU-AGENTS-03, #88). Si aggiorna solo nella stessa PR che modifica AGENTS.md, nei casi del par. 20.",
-  "agents_md_sha256": "db687cc58ed7c713aadccf352e6894ea224f5092f3f17f072ed1f04fa3249bc9",
+  "agents_md_sha256": "884b4a6b38fdca0e1b571ed3f54f6a5082c1b7bc83eae8cf22ec5a3e734fe568",
   "sections": [
     {
       "number": 0,
@@ -121,7 +121,10 @@
     "7": [
       "**nuova sessione**",
       "**commit finale esatto**",
-      "L'agente implementatore non può autocertificare la propria PR."
+      "L'agente implementatore non può autocertificare la propria PR.",
+      "**rapporto integrale originale**",
+      "Tutti i controlli obbligatori della piattaforma e del progetto restano invariati.",
+      "Nessun merge senza rapporto indipendente verificabile pubblicato su GitHub"
     ],
     "8": [
       "eliminare test per ottenere una CI verde;",
