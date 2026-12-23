@@ -154,3 +154,54 @@ associazione e lo snapshot rientrano nella stessa finestra di freschezza;
 il ritardo non viene occultato né azzera l'età. Questa correzione è
 inclusa nel requisito TOR-REALTIME-RUNTIME già approvato. La prova
 autentica di WebSocket, recupero pubblicazioni e H24 resta separata.
+
+## Tranche di raccordo MCP locale (lettura del book già vincolato)
+
+Il tool esistente `sm_sx_toronto_book_view` ha ora un percorso opt-in dal
+`Feed` realtime al protocollo MCP STDIO locale, oltre al binding isolato
+storico. Non è un nuovo tool né una nuova funzionalità della roadmap:
+contratto e scope `sx_market_data` rimangono identici. Il modo precedente
+(di sola osservazione) è invariato. Esempio di comando del client MCP
+locale, con una selezione già verificata dal proprietario:
+
+```text
+simmer-master-sx-toronto-realtime --read-env /percorso/privato/read.env \
+  --book 'MARKETHASH=EVENTID' --mcp-stdio
+```
+
+Il profilo STDIO richiede il pin del proxy in `read.env` e la stessa
+verifica chain/account di `_startup`; se non è presente non effettua
+richieste. La selezione è fissata all'avvio dal processo fidato, non dal
+client: fino a 32 coppie esplicite; `tools/list` espone soltanto il book
+view, `tools/call` accetta un solo `market_hash` già incluso. Non espone
+strumenti account, ordini, token, sottoscrizioni o operazioni di scrittura;
+nessun parametro per modificare l'ambiente o la selezione. Non espone
+credenziali, account, eventId, eccezioni o identificativi di canale.
+
+La vista e il loop WS coesistono nello stesso event loop; una richiesta
+MCP legge soltanto lo snapshot in memoria, non avvia I/O o un refresh.
+`REST_SEED` e `STREAM` riportano rispettivamente lo snapshot REST ammesso
+ed il book WS ammesso. `STALE` e `UNAVAILABLE` hanno `data=null`; un book
+valido senza livelli ha invece due array vuoti. Il source storico
+`ISOLATED_BOOK` indica la vista del binding locale, non una certificazione
+autentica: i test iniettano fixture; il percorso produzione continua a
+richiedere i controlli documentati sopra. Un hash non autorizzato,
+parametri extra o un binding evento cambiato sono rifiutati senza
+fallback, anche se il client conosce un hash valido del catalogo.
+
+STDOUT è riservato ai messaggi MCP, nessuna telemetria di console vi viene
+mescolata. La fine della connessione STDIO ferma il proprio feed e una
+negazione terminale del feed arresta il server companion; nessun processo
+permanente o servizio HTTP viene avviato. Le disconnessioni transitorie
+seguono la politica di retry preesistente del feed, con vista nascosta
+finché non è nuovamente validata. Non si può combinare `--mcp-stdio` con
+`--observe-seconds`.
+
+La prova di accettazione locale usa il client SDK2 su memoria e sul vero
+entrypoint STDIO con callbacks provider sintetiche; scope, stato prima
+seed, book vuoto, pubblicazione, scadenza, disconnessione e lifecycle
+sono distinti. Non è una prova HTTPS/OAuth, non aggiorna il plugin né
+espone questo tool nella risorsa unificata remota. L'integrazione nel
+server unico e il funzionamento indipendente da qualsiasi client su una
+VPS continuativa sono prove/collegamenti residui di U52/U17/Q1/Q5;
+nessuna certificazione H24 o invio di operazioni è implicita.

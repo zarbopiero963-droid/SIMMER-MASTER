@@ -630,3 +630,187 @@ class RevocationTransportTests(unittest.IsolatedAsyncioTestCase):
                     await asyncio.wait_for(feed.session(), .5)
                 self.assertIs(type(outcome.exception), rt.FeedError)
                 self.assertIsNone(feed.view(M)[1])
+
+
+class MCPViewTests(unittest.IsolatedAsyncioTestCase):
+    # Reuse setup and wire fixture helpers, not inherited test methods.
+    asyncSetUp = WireTests.asyncSetUp
+    asyncTearDown = WireTests.asyncTearDown
+    open = WireTests.open
+    wait_count = WireTests.wait_count
+    connect = WireTests.connect
+    async def test_real_mcp_view_lifecycle_and_exact_scope(self):
+        from mcp import Client
+        from simmer_master.multiprovider.sx_mcp import BOOK, _book_contract
+        from simmer_master.mcp.registry import Registry
+        selection = {M: "L123", N: "L456"}
+        server = rt._book_server(self.feed, selection)
+        selection[M] = "changed-after-registration"
+        contract = Registry([_book_contract()], {BOOK: lambda: None}).tools()[0]
+        for mode in ("legacy", "auto"):
+            async with Client(server, mode=mode) as client:
+                self.assertEqual((await client.session.list_tools()).tools, [contract])
+                out = await client.session.call_tool(BOOK, {"market_hash": M})
+                self.assertFalse(out.is_error)
+                self.assertEqual(out.structured_content, {"source":"ISOLATED_BOOK", "state":"UNAVAILABLE", "data":None})
+                for name, args in ((BOOK, {"market_hash":"0x"+"c"*64}), (BOOK,{"market_hash":M,"eventId":"L123"}),
+                                   (BOOK,{"market_hash":"do-not-echo-this"}), ("sm_sx_get_user_balance_v3",{})):
+                    denied = await client.session.call_tool(name,args)
+                    self.assertTrue(denied.is_error)
+                    self.assertNotIn("do-not-echo-this", str(denied))
+                self.assertTrue(self.socket.sent.empty())
+        async with Client(server, mode="legacy") as client:
+            task,_=await self.connect()
+            await self.wait_count("rest_seed",2)
+            result=(await client.session.call_tool(BOOK,{"market_hash":M})).structured_content
+            self.assertEqual(result["state"],"REST_SEED")
+            self.assertEqual(result["data"]["outcomeOne"][0]["size"],"5")
+            await self.socket.reply(push(pub(11)))
+            await self.wait_count("stream_updates",1)
+            result=(await client.session.call_tool(BOOK,{"market_hash":M})).structured_content
+            self.assertEqual(result["state"],"STREAM")
+            self.assertEqual(result["data"]["outcomeOne"][0]["size"],"7")
+            self.mono += 1000
+            result=(await client.session.call_tool(BOOK,{"market_hash":M})).structured_content
+            self.assertEqual(result,{"source":"ISOLATED_BOOK","state":"STALE","data":None})
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            result=(await client.session.call_tool(BOOK,{"market_hash":M})).structured_content
+            self.assertEqual(result["state"],"UNAVAILABLE")
+            self.assertIsNone(result["data"])
+            self.assertTrue(self.socket.sent.empty())
+
+    async def test_mcp_scope_frozen_and_mismatch_denied(self):
+        from mcp import Client
+        from simmer_master.multiprovider.sx_mcp import BOOK
+        for selected in ({M:"L123"},{M:"wrong",N:"L456"},{M:"L123",N:"L456","0x"+"c"*64:"L3"}):
+            with self.assertRaises(rt.FeedDenied):
+                rt._book_server(self.feed,selected)
+        server=rt._book_server(self.feed,{M:"L123",N:"L456"})
+        self.feed.slots[M].event="different"
+        async with Client(server,mode="legacy") as client:
+            denied=await client.session.call_tool(BOOK,{"market_hash":M})
+            self.assertTrue(denied.is_error)
+            self.assertTrue(self.socket.sent.empty())
+
+    async def test_service_terminal_failure_stops_client_no_stdout_or_secrets(self):
+        server=rt._book_server(self.feed,{M:"L123",N:"L456"})
+        started,stopped=asyncio.Event(),asyncio.Event()
+        async def serve(_):
+            started.set()
+            try: await asyncio.Future()
+            finally: stopped.set()
+        task=asyncio.create_task(rt._mcp_service(self.feed,server,serve=serve))
+        self.tasks.append(task)
+        await started.wait()
+        await self.socket.sent_next()
+        await self.socket.reply({"id":1,"error":{"code":101,"message":SECRET}})
+        self.assertEqual(await asyncio.wait_for(task,1),2)
+        self.assertTrue(stopped.is_set())
+        self.assertEqual(self.feed.view(M),("UNAVAILABLE",None))
+
+    async def test_service_client_close_stops_collector(self):
+        server=rt._book_server(self.feed,{M:"L123",N:"L456"})
+        finish=asyncio.Event()
+        async def serve(_): await finish.wait()
+        task=asyncio.create_task(rt._mcp_service(self.feed,server,serve=serve))
+        self.tasks.append(task)
+        await self.socket.sent_next()
+        finish.set()
+        self.assertEqual(await asyncio.wait_for(task,1),0)
+        self.assertTrue(self.socket.closing.is_set())
+        self.assertEqual(self.feed.view(M),("UNAVAILABLE",None))
+
+    async def test_service_does_not_mask_terminal_result_during_client_close(self):
+        server=rt._book_server(self.feed,{M:"L123",N:"L456"})
+        running=asyncio.Event()
+        async def late_terminal(_):
+            running.set()
+            try: await asyncio.Future()
+            except asyncio.CancelledError: return 2  # latched denial wins in Feed.run
+        async def serve(_): await running.wait()
+        with patch.object(self.feed,"run",side_effect=late_terminal):
+            self.assertEqual(await rt._mcp_service(self.feed,server,serve=serve),2)
+
+    async def test_service_both_stopped_on_outer_cancellation(self):
+        server=rt._book_server(self.feed,{M:"L123",N:"L456"})
+        stopped=asyncio.Event()
+        async def serve(_):
+            try: await asyncio.Future()
+            finally: stopped.set()
+        task=asyncio.create_task(rt._mcp_service(self.feed,server,serve=serve))
+        self.tasks.append(task)
+        await self.socket.sent_next()
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await asyncio.wait_for(task,1)
+        self.assertTrue(stopped.is_set())
+        self.assertTrue(self.socket.closing.is_set())
+
+
+class MCPViewCLITests(unittest.TestCase):
+    def test_requires_pinned_proxy_before_network_for_mcp_mode(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        with patch.object(rt, "load_read_env", return_value=SimpleNamespace(proxy_address=None)), \
+             patch.object(rt,"_startup") as startup, patch("builtins.print") as output:
+            self.assertEqual(rt.main(["--read-env","/private/read.env","--book",M+"=L123","--mcp-stdio"]),2)
+        startup.assert_not_called()
+        self.assertEqual(output.call_args.args,("SX_TORONTO_REALTIME_STARTUP_BLOCKED",))
+
+
+class MCPViewStdioTests(unittest.IsolatedAsyncioTestCase):
+    async def test_real_stdio_entrypoint_with_synthetic_wire(self):
+        import os
+        import sys
+        from pathlib import Path
+        from mcp import ClientSession, StdioServerParameters
+        from mcp.client.stdio import stdio_client
+        from simmer_master.multiprovider.sx_mcp import BOOK
+        # Execute the real CLI entrypoint, but inject only synthetic provider
+        # callbacks in the child. No real credentials or provider sockets.
+        fixture = '''
+import asyncio,json
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import patch
+from sx_toronto_realtime_runtime_test import M,book,ack,SECRET
+from simmer_master.multiprovider import sx_toronto_realtime_runtime as rt
+class Wire:
+    def __init__(self):self.incoming=asyncio.Queue()
+    async def send(self, raw):
+        cmd=json.loads(raw)
+        if 'connect' in cmd:
+            assert cmd=={'id':1,'connect':{'token':SECRET}}
+            await self.incoming.put(json.dumps({'id':1,'connect':{'client':'fixture'}}))
+        elif 'subscribe' in cmd:
+            assert cmd['subscribe']['channel']=='orderbook_v3:'+M
+            await self.incoming.put(json.dumps(ack()))
+        else: raise AssertionError('unexpected command')
+    async def recv(self):return await self.incoming.get()
+@asynccontextmanager
+async def socket():yield Wire()
+def boot(config, request, selected):
+    assert selected=={M:'L123'} and config.proxy_address=='synthetic-pin'
+    return lambda:SECRET, lambda market:book(market,level=None)
+with patch.object(rt,'load_read_env',return_value=SimpleNamespace(proxy_address='synthetic-pin')), \\
+     patch.object(rt,'_startup',side_effect=boot),patch.object(rt,'_production_socket',socket):
+    raise SystemExit(rt.main(['--read-env','/fixture/read.env','--book',M+'=L123','--mcp-stdio']))
+'''
+        root=Path(__file__).resolve().parents[1]
+        opts=StdioServerParameters(command=sys.executable,args=['-c',fixture],
+            env={'PATH':os.defpath,'PYTHONPATH':str(root/'src')+os.pathsep+str(root/'tests')})
+        async with stdio_client(opts) as (rd,wr), ClientSession(rd,wr) as client:
+            await client.initialize()
+            tools=(await client.list_tools()).tools
+            self.assertEqual([x.name for x in tools],[BOOK])
+            self.assertTrue(tools[0].annotations.read_only_hint)
+            async with asyncio.timeout(3):
+                while True:
+                    r=await client.call_tool(BOOK,{'market_hash':M})
+                    self.assertFalse(r.is_error)
+                    if r.structured_content['state']=='REST_SEED':break
+                    await asyncio.sleep(.01)
+            self.assertEqual(r.structured_content['data']['outcomeOne'],[])
+            self.assertEqual(r.structured_content['data']['outcomeTwo'],[])
+            self.assertTrue((await client.call_tool(BOOK,{'market_hash':N})).is_error)

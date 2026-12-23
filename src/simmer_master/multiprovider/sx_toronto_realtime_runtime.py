@@ -551,23 +551,110 @@ class Feed:
                 delay = 5 if self.metrics["rest_seed"] > prior else min(delay * 2, 60)
 
 
+def _book_server(feed, selection):
+    """Local STDIO book view: same loop and schema, no client-side subscription."""
+    from ..mcp import sdk_compat
+    from ..mcp.registry import Registry
+    from .sx_mcp import BOOK, _book_contract, _book_response
+
+    if type(feed) is not Feed or type(selection) is not dict:
+        raise FeedDenied("INVALID_BOOK_BINDING")
+    selected = routes(f"{market}={event}" for market, event in selection.items())
+    if {market: slot.event for market, slot in feed.slots.items()} != selected:
+        raise FeedDenied("INVALID_BOOK_BINDING")
+
+    def view(market_hash):
+        if (market_hash not in selected or market_hash not in feed.slots
+                or feed.slots[market_hash].event != selected[market_hash]):
+            raise ValueError("SX_BOOK_OUT_OF_SCOPE")
+        status, data = feed.view(market_hash)
+        if status not in {"REST_SEED", "STREAM", "STALE", "UNAVAILABLE"} or (
+                (status in {"REST_SEED", "STREAM"}) != (data is not None)):
+            raise ValueError("SX_BOOK_UNAVAILABLE")
+        return _book_response(status, data)
+
+    registry = Registry([_book_contract()], {BOOK: view}, scopes={BOOK: "sx_market_data"})
+    server = sdk_compat.new_server("simmer-master-sx-toronto-realtime-view")
+
+    @sdk_compat.register_list_tools(server)
+    async def list_tools():
+        return registry.tools()
+
+    @sdk_compat.register_call_tool(server, validate_input=False)
+    async def call_tool(name, arguments):
+        if not registry.accepts(name, "inputSchema", arguments):
+            raise ValueError("SX_BOOK_UNAVAILABLE_OR_INVALID_INPUT")
+        try:
+            result = registry.dispatch[name](**arguments)
+        except Exception:
+            raise ValueError("SX_BOOK_UNAVAILABLE_OR_INVALID_INPUT") from None
+        if not registry.accepts(name, "outputSchema", result):
+            raise ValueError("SX_BOOK_UNAVAILABLE_OR_INVALID_INPUT")
+        return result
+
+    return server
+
+
+async def _mcp_service(feed, server, *, serve=None):
+    # Both Feed.view and socket lifecycle run on this one event loop. The
+    # sole MCP handler is a bounded in-memory read; it never waits on I/O.
+    from .sx_toronto_runtime import _serve
+    if serve is None:
+        serve = _serve
+    collector = asyncio.create_task(feed.run(lambda *_: None))
+    client = asyncio.create_task(serve(server))
+    result = 2
+    try:
+        done, _ = await asyncio.wait((collector, client), return_when=asyncio.FIRST_COMPLETED)
+        if collector not in done:
+            client.result()
+            result = 0
+        # Any collector return (even normal) stops the companion server.
+    except Exception:
+        result = 2  # no raw exception or stdout diagnostics on the MCP transport
+    finally:
+        for task in (collector, client):
+            if not task.done():
+                task.cancel()
+        outcomes = await asyncio.gather(collector, client, return_exceptions=True)
+        # A latched terminal feed failure may surface only during cancellation
+        # of an in-progress close. Do not mask it as a clean client shutdown.
+        if not isinstance(outcomes[0], asyncio.CancelledError):
+            result = 2
+        if isinstance(outcomes[1], BaseException) and not isinstance(outcomes[1], asyncio.CancelledError):
+            result = 2
+    return result
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--read-env", required=True)
     parser.add_argument("--book", action="append", required=True, metavar="MARKETHASH=EVENTID")
-    parser.add_argument("--observe-seconds", type=int, choices=range(5, 3601),
-                        metavar="5..3600", help="Stop a bounded local observation")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--observe-seconds", type=int, choices=range(5, 3601),
+                      metavar="5..3600", help="Stop a bounded local observation")
+    mode.add_argument("--mcp-stdio", action="store_true", help="Local read-only MCP view of the selected books")
     args = parser.parse_args(argv)
     try:
         selection = routes(args.book)
         import websockets
         if websockets.__version__ != "16.0":
             raise FeedDenied("INCOMPATIBLE_WEBSOCKET")
-        token, seed = _startup(load_read_env(args.read_env), _curl_get, selection)
+        config = load_read_env(args.read_env)
+        if args.mcp_stdio and config.proxy_address is None:
+            raise FeedDenied("OWNER_PIN_REQUIRED")
+        token, seed = _startup(config, _curl_get, selection)
         feed = Feed(selection, seed=seed, token=token, socket=_production_socket)
+        server = _book_server(feed, selection) if args.mcp_stdio else None
     except (ImportError, ValueError, OSError):
         print("SX_TORONTO_REALTIME_STARTUP_BLOCKED", file=sys.stderr)
         return 2
+
+    if server is not None:
+        try:
+            return asyncio.run(_mcp_service(feed, server))
+        except KeyboardInterrupt:
+            return 0
 
     def report(status, metrics):
         print(json.dumps({"status": status, **metrics}, sort_keys=True), flush=True)

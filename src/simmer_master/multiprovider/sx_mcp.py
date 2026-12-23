@@ -135,6 +135,24 @@ class SingleScenario:
                 "discarded_dust": None if result.discarded_dust is None else str(result.discarded_dust)}
 
 
+def _book_contract():
+    # Keep one descriptor for both the legacy isolated binding and the local
+    # runtime view. No new tool name or expansion of the public contract.
+    return _contract(BOOK, "Read the already-bound Toronto book; never subscribe, refresh or fall back.",
+                     _object({"market_hash": {"type": "string", "pattern": _HASH}}),
+                     _object({"source": {"const": "ISOLATED_BOOK"}, "state": {"type": "string"},
+                              "data": {"type": ["object", "null"]}}))
+
+
+def _book_response(status, state):
+    data = None
+    if state is not None:
+        sides = [[{"percentageOdds": price, "size": size, "newestOrderCreatedAtMs": stamp}
+                  for price, size, stamp in side] for side in state.sides]
+        data = {"version": state.version, "outcomeOne": sides[0], "outcomeTwo": sides[1]}
+    return {"source": "ISOLATED_BOOK", "state": status, "data": data}
+
+
 def build_isolated_registry(*, profile, public_transport, account=None, scoped_transport=None,
                             scopes=frozenset(), book=None, singles=None, wallet=None,
                             read_source="ISOLATED_BACKEND", discovery=False, allowed_reads=None):
@@ -331,17 +349,9 @@ def build_isolated_registry(*, profile, public_transport, account=None, scoped_t
                 status, state = book.book.view(now=book.clock_ms())
             except Exception:
                 raise ValueError("SX_BOOK_UNAVAILABLE") from None
-            data = None
-            if state is not None:
-                sides = [[{"percentageOdds": price, "size": size, "newestOrderCreatedAtMs": stamp}
-                          for price, size, stamp in side] for side in state.sides]
-                data = {"version": state.version, "outcomeOne": sides[0], "outcomeTwo": sides[1]}
-            return {"source": "ISOLATED_BOOK", "state": status, "data": data}
+            return _book_response(status, state)
 
-        add(_contract(BOOK, "Read the already-bound Toronto book; never subscribe, refresh or fall back.",
-                      _object({"market_hash": {"type": "string", "pattern": _HASH}}),
-                      _object({"source": {"const": "ISOLATED_BOOK"}, "state": {"type": "string"},
-                               "data": {"type": ["object", "null"]}})), view, "sx_market_data")
+        add(_book_contract(), view, "sx_market_data")
 
     if singles is not None:
         if type(singles) is not SingleScenario or type(singles.binding) is not SingleBinding or (
