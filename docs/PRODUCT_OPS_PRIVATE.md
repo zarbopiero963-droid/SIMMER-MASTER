@@ -277,3 +277,227 @@ La misura riguarda esclusivamente l'osservatore e i contatori del kernel
 visibile; non certifica l'identità dell'host, il carico richiesto, stop
 sicuro dei servizi reali o H24. Nessuna pubblicazione remota o operazione
 finanziaria.
+
+## Tranche: supervisione delimitata di un MCP Toronto locale in sola lettura
+
+Il comando opt-in `supervise-readonly-workload` si limita a un processo
+figlio `TORONTO_UNIFIED_READ` e all'osservatore risorse di cui sopra.
+Richiede una release U98 verificata, configurazione privata già predisposta
+con pin del conto, directory risorse e nuova destinazione privata, politica
+esplicita. Le directory config, release, osservazione e parent destinazione
+devono essere sullo stesso filesystem al preflight; altrimenti questa
+procedura rifiuta il collaudo. Il padre ricontrolla device/inode prima
+dell’avvio del figlio e prima della pubblicazione del registro; ogni
+cambiamento rilevato blocca la prova. Il titolare deve mantenere mount e
+directory private stabili ed esclusivamente controllati per l’intera prova:
+questi controlli puntuali non attestano una continuità in presenza di
+mutazioni concorrenti dello stesso UID o amministratore, né misurano altri mount o dati. Il figlio confronta
+anche una impronta della configurazione non segreta già verificata dal padre.
+
+```text
+simmer-master-product-ops supervise-readonly-workload --config-dir PRIVATE_CONFIG --release-dir VERIFIED_RELEASE --filesystem-dir PRIVATE_DIR --destination PRIVATE_PARENT/CAPTURE_NEW --duration-seconds 86400 --interval-seconds 60 --max-gap-seconds 90 --min-ram-mib 1536 --min-disk-mib 1024
+```
+Il figlio verifica di nuovo profilo, receipt e disponibilità del
+bind prima di avviare l'app con la stessa configurazione loopback del setup.
+Non accetta programmi, PID o argomenti arbitrari; non pubblica servizi.
+Il vecchio codice di esclusione `SERVICE_CONTROL` resta nel piano per
+compatibilità: `service_control_scope` esplicita che è escluso il
+controllo esterno o persistente, non il solo figlio read-only della prova.
+
+Il supervisore richiede almeno 1536 MiB RAM e 1024 MiB disco come soglie
+minime della prova, avvia il proprio figlio solo dopo un primo campione
+validato e lo sorveglia durante l'acquisizione. Una perdita di campioni,
+ritardo, dato non verificabile, violazione delle soglie o uscita del
+processo interrompono la prova. Interviene soltanto sui figli diretti
+non ancora reaped, con termine ed escalation delimitata; una chiusura
+incerta è un errore, non un successo. Il figlio imposta Linux
+`PR_SET_PDEATHSIG` e verifica il PID del padre prima di proseguire.
+Nessun riavvio automatico; nessun controllo di processi preesistenti.
+
+Il transcript persistito contiene esclusivamente i campioni e il riepilogo
+dell'osservatore risorse validati; non contiene la prova della vita del
+figlio MCP. Il JSON restituito separatamente dal supervisore documenta
+l'osservazione del figlio e la chiusura osservata. Nessuno dei due attesta
+da solo la disponibilità del listener, la salute del servizio, la
+provenienza host o il carico richiesto. `service_readiness=NOT_VERIFIED`,
+`provider_authentic=NOT_RUN`, `h24=NOT_RUN` rimangono espliciti.
+`service_started=null` non attesta il bind; un errore non attesta la
+chiusura riuscita. Il supervisore non effettua richieste ma non conta eventuali letture
+provenienti da client loopback: `provider_calls=null`, rete workload
+non verificata, esposizione non verificata. L'osservazione del figlio può essere più breve del periodo osservato
+perché inizia dopo il primo campione. Non sostituisce la prova congiunta
+Authelia/HTTPS/MCP/collector e carico di prova, misure CPU e disco,
+continuità degli accessi protetti, restart controllato e anti-flapping.
+Nessuna esposizione, operazione finanziaria o spesa. LIVE OFF.
+
+
+## Diagnostica CPU aggregata locale e indipendente
+
+```text
+simmer-master-product-ops observe-cpu --interval-seconds 2 --max-gap-seconds 5
+```
+
+Comando esplicito, Linux soltanto, nessun servizio, file di configurazione,
+rete, credenziale o scrittura. Legge due volte il solo `/proc/stat` (max
+1 MiB per lettura), attende l'intervallo richiesto e usa CLOCK_BOOTTIME
+per delimitare l'intervallo intercorso. Richiede 1 <= intervallo < gap <= 90
+secondi; un intervallo troppo breve, gap eccessivo, dati incoerenti,
+contatori decrescenti (incluso iowait), cambio schema o nessun avanzamento
+bloccano la misura con errore. Non effettua correzioni o fallback.
+
+Lo schema separato `PRIVATE_CPU_INTERVAL_V1` non cambia i registri pregressi:
+usa la sola riga aggregata cpu, somma gli otto contatori di base in
+USER_HZ, escludendo guest e guest_nice dal totale perché già inclusi.
+`nonidle_including_steal_bps` = (totale - idle - iowait) / totale;
+`steal_bps` è parte del non-idle, non un addendo separato. Tutti i rapporti
+sono in punti base interi arrotondati per difetto; iowait è riportato
+separatamente e non è una misura affidabile del lavoro CPU. Fonte:
+[Linux kernel, /proc/stat](https://docs.kernel.org/6.1/filesystems/proc.html#miscellaneous-kernel-statistics-in-proc-stat)
+e [CPU load](https://docs.kernel.org/5.17/admin-guide/cpu-load.html).
+
+Il risultato riguarda soltanto l'aggregato visibile nel kernel. CPU quota,
+cpuset e attribuzione cgroup rimangono NOT_VERIFIABLE; non rappresenta
+il consumo esclusivo di SIMMER-MASTER o l'effettiva capacità della VPS.
+Nessuna deduzione di headroom, soglia CPU superata o H24: restituisce
+resource_headroom=NOT_VERIFIED e h24=NOT_RUN. Non controlla il supervisore
+né influenza le soglie RAM/disco, non avvia o arresta processi.
+
+## Diagnostica portabile dei contatori locali cgroup v2
+
+```text
+simmer-master-product-ops observe-cgroup
+```
+
+Solo lettura esplicita, senza parametri di percorso o PID. Legge la
+membership del processo corrente e i mount visibili (max 256 KiB a
+file), accetta soltanto un mount cgroup2 univoco nella posizione standard
+`/sys/fs/cgroup`, con root visibile "/" e membership compatibile.
+Gerarchie v1/ibride, mount alternativi, percorsi ambigui e componenti
+non supportati restano NOT_VERIFIABLE: nessun fallback, elevazione o mount.
+La grammatica dei record mountinfo viene verificata su tutte le righe
+(ID, parent ID, major:minor, percorsi assoluti ed escape kernel, opzioni,
+campi opzionali, campi a destra); i tag futuri ben formati sono ignorati.
+Si accettano record ASCII delimitati da LF, senza normalizzare caratteri
+di controllo anomali. Fonte: [proc_pid_mountinfo(5)](https://man7.org/linux/man-pages/man5/proc_pid_mountinfo.5.html).
+I descrittori delle directory sono aperti senza seguire link; i file
+ammessi sono fissati a inode e mount con O_PATH prima della lettura
+(max 16 KiB ciascuno). Controllati membership e identità root/gruppo
+anche alla fine: un cambio rilevato scarta tutti i valori. Come per
+l'osservatore, si assume un kernel/procfs e una gerarchia di mount
+controllati dal titolare; non rileva ogni cambiamento transitorio fra
+le verifiche né manipolazioni di un amministratore ostile.
+
+Lo schema distinto `PRIVATE_CGROUP_LOCAL_V1` restituisce le
+dichiarazioni locali cpu.max e memory.max (un "max" locale non significa
+assenza di vincoli superiori), contatori selezionati cpu.stat,
+cardinalità di cpuset.cpus.effective e memory.current, se leggibili.
+Ogni valore mancante, malformato o non verificabile è esplicitamente
+NOT_VERIFIABLE. Anche una gerarchia identificata può avere rilevazioni
+parziali. L'exit code 2 segnala limite o indisponibilità; non è un
+comando di arresto. Valori sequenziali, non snapshot atomico; nessun
+percorso, ID di mount, PID o nome cgroup riportato.
+
+Fonte: [Linux kernel, Control Group v2](https://docs.kernel.org/6.6/admin-guide/cgroup-v2.html).
+Ambito esclusivamente gruppo locale visibile, non necessariamente il
+solo workload SIMMER-MASTER. I vincoli dei parent, incluse gerarchie
+nascoste, competizione e affinità dei singoli processi, non sono inferiti.
+Anche un valore memory.current superiore a memory.max non è normalizzato
+a zero o convertito in headroom. ancestor_limits/effective_capacity
+NOT_VERIFIABLE, resource_headroom NOT_VERIFIED, h24 NOT_RUN.
+Non altera il monitor delle soglie, non avvia o arresta componenti.
+
+Probe autentico del 23/12/2026 su Agent37 Basic, in sola lettura:
+nessun mount cgroup2 visibile, nessuna membership v2 osservata, i cinque
+file attesi non risultavano disponibili nella posizione standard.
+Per quell'ambiente i limiti cgroup non sono verificabili con questa
+procedura; non si deduce capacità illimitata né indisponibilità del
+servizio. Nessuna certificazione operativa del carico congiunto.
+
+## Valutazione offline della finestra di recupero read-only (anti-flapping)
+
+```text
+simmer-master-product-ops assess-readonly-recovery --evidence-dir PRIVATE_DIR --expected-sha256 DIGEST
+```
+
+Legge esclusivamente `readonly-recovery-evidence.json` in directory
+privata 0700, file 0600, max 1 MiB, digest esatto fornito dall'esterno.
+Le evidenze in ingresso sono dichiarazioni, non prove di un processo
+in esecuzione. Schema versione 1: i campi obbligatori sono
+`schema`, `policy`, `samples`, `stop_confirmed_ns`, `now_ns`,
+`same_clock_generation`, `attempts_used`. Chiavi ignote o duplicate
+sono rifiutate. I tempi interi sono nanosecondi di un'unica generazione
+di CLOCK_BOOTTIME dichiarata; non sono timestamp UTC. Il chiamante
+dichiara istante di chiusura propria verificata e tentativi già usati
+(o null se non noti), ma il digest non attesta la loro origine.
+
+Politica esplicita, senza valori impliciti:
+
+- `min_ram_mib` almeno 1536 e `min_disk_mib` almeno 1024;
+  `recovery_ram_mib` e `recovery_disk_mib` strettamente maggiori delle
+  rispettive minime (non alterano le soglie operative esistenti).
+- `stable_seconds` e `cooldown_seconds` ciascuno 60–86400;
+  `max_gap_seconds` 1–90, `minimum_samples` 3–4096,
+  `max_attempts` 1–5. Sono limiti tecnici della valutazione, non
+  parametri di una configurazione H24 già autorizzata/certificata.
+- Ogni campione (max 4096) ha `start_ns`, `end_ns`,
+  `ram_available_bytes`, `disk_free_bytes`. Null significa
+  indisponibile; valori, tipi, duplicati/ordine temporale invalidi,
+  campioni precedenti allo stop o futuri bloccano la valutazione.
+
+La finestra utile è il solo suffisso consecutivo di misure sopra le
+soglie di recupero. Un buco, campione troppo lungo, basso o non
+disponibile azzera la finestra; il gap massimo è limitato dall'inizio
+del precedente alla fine del corrente, la durata garantita dalla fine
+del primo all'inizio dell'ultimo. La freschezza è misurata dall'inizio
+dell'ultimo campione, non da quando è stato prodotto il rapporto.
+Separatamente si verifica il cooldown dallo stop e il limite tentativi:
+il solo trascorrere del tempo non vale come evidenza di recupero.
+Dati di stop/clock/storia mancanti lasciano il blocco, senza inventare
+uno stato dopo un crash.
+
+Esito `RECOVERY_WINDOW_SATISFIED` (exit 0) descrive solo i dati forniti;
+altrimenti exit 2 con motivo. Restano sempre
+`automatic_restart=false`, `launch_authorized=false`,
+`source_provenance=NOT_ATTESTED`, `readiness=NOT_VERIFIED`, `h24=NOT_RUN`.
+Il comando non è un controller, non avvia o arresta il MCP, non apre
+porte, non accede ad account o provider, non legge credenziali e non
+consuma un tentativo. La supervisione indipendente con stato persistente,
+identità del carico, riconciliazione post-crash, prova 24h con carico
+congiunto, soglie operative e successiva integrazione nel solo stack
+read-only restano requisiti distinti da verificare. Nessuna autorizzazione
+di ripristino o certificazione può essere dedotta da un file auto-prodotto.
+
+## Ricevuta di arresto protettivo dei soli figli read-only
+
+L'opzione esplicita `--capture-verified-resource-stop` del comando
+`supervise-readonly-workload` mantiene identiche le protezioni, gli
+argomenti fissi e la cattura di successo già descritti. Senza l'opzione
+il contratto precedente resta invariato. Un frame terminale segnalante
+`RESOURCE_BELOW_THRESHOLD` deve essere validato integralmente: schema
+esatto, indice, cadenza, contatori numerici, soglia effettivamente
+violata, gap, finestre e limite indipendente di tempo nel padre.
+Un semplice motivo generico, dato non verificabile o uscita del
+processo non vale come evidenza di soglia bassa.
+
+Soltanto se il figlio MCP read-only era stato lanciato e osservato
+ancora in vita, il padre ha verificato la cessazione e il reaping di
+**entrambi** i suoi figli diretti tramite cleanup delimitato, ha
+confermato il tempo monotono dello stop e ricontrollato
+identità filesystem, configurazione non segreta e receipt, può
+restituire `PRIVATE_READONLY_WORKLOAD_PROTECTIVE_STOP` con
+`protective_stop=VERIFIED_OWN_CHILDREN_STOPPED` (exit 2).
+Il risultato include il digest del frame terminale osservato e il tempo
+di stop CLOCK_BOOTTIME del controller; non è una firma o un'attestazione
+host né prova che il segnale sia stato la causa esclusiva dell'uscita.
+Un primo campione basso prima dell'avvio, un frame non valido,
+un cleanup incerto, un processo già terminato o un cambio di identità
+lasciano il risultato bloccato senza ricevuta verificata.
+
+Non viene pubblicato il transcript incompleto nella destinazione di
+successo. La ricevuta distingue l'avvio osservato dal bind/health
+non verificati; non prova che nessun altro servizio esista, non
+rappresenta certificazione H24 e non autorizza alcun riavvio
+(`automatic_restart=false`, `launch_authorized=false`).
+È un prerequisito per un futuro recupero nello stesso controller
+con osservazioni fresche indipendenti e storia dei tentativi verificata,
+non un'istruzione per riavviare da JSON o da errore generico.

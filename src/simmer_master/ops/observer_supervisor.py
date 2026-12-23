@@ -26,7 +26,16 @@ def _argv(directory, policy):
     return args
 
 
-def _collect(proc, beginning, validator):
+class _VerifiedResourceStop(setup.SetupError):
+    """Internal signal from the fixed observer, not a cleanup receipt."""
+
+    def __init__(self, received_at, frame_sha256):
+        super().__init__("OBSERVER_VERIFIED_RESOURCE_STOP")
+        self.received_at = received_at
+        self.frame_sha256 = frame_sha256
+
+
+def _collect(proc, beginning, validator, *, on_sample=None, guard=None, capture_verified_resource_stop=False):
     """Bound receipt silence independently of the observer's own clock checks.
 
     Do not reset the silence deadline for partial bytes or a summary before
@@ -45,6 +54,8 @@ def _collect(proc, beginning, validator):
 
     def remaining():
         nonlocal previous
+        if guard is not None:
+            guard()
         now = ops._boottime_ns()
         if now < previous:
             raise setup.SetupError("OBSERVER_SUPERVISOR_CLOCK")
@@ -96,6 +107,17 @@ def _collect(proc, beginning, validator):
                     raise setup.SetupError("OBSERVER_SUPERVISOR_SIZE")
                 mode = row.get("mode")
                 if mode == "PRIVATE_RESOURCE_OBSERVATION_SAMPLE":
+                    if capture_verified_resource_stop and row.get("reason") == "RESOURCE_BELOW_THRESHOLD":
+                        span = validator.verified_resource_stop(row)
+                        # The claimed acquisition and gap windows must also fit
+                        # independent parent elapsed time, not only the span.
+                        window = row["acquisition_window_ns"]
+                        full_span = (span + validator.first_window + window
+                                     if validator.count else window)
+                        if max(full_span, row["gap_upper_bound_ns"]) > received_at - beginning:
+                            raise setup.SetupError("OBSERVER_SUPERVISOR_PREMATURE")
+                        remaining()  # independent receipt deadline and live child guard
+                        raise _VerifiedResourceStop(received_at, hashlib.sha256(line+b"\n").hexdigest())
                     # The exact same incremental validation as the pinned verifier.
                     # No malformed frame can renew the receipt deadline.
                     try:
@@ -119,6 +141,8 @@ def _collect(proc, beginning, validator):
                 lines.append(line+b"\n")
                 remaining()
                 if not summary:
+                    if on_sample is not None:
+                        on_sample()
                     last_frame = received_at
             if len(buf) > 4096:
                 raise setup.SetupError("OBSERVER_SUPERVISOR_FRAME")

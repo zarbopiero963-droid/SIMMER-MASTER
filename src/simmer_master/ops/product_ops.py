@@ -1,4 +1,4 @@
-"""Private offline diagnostics and inert setup transfer; not a service controller."""
+"""Private diagnostics, inert setup transfer and bounded own read-only test children; not a general service controller."""
 from __future__ import annotations
 
 import argparse
@@ -41,9 +41,11 @@ def plan():
     return _status(mode="PLAN_ONLY", capabilities=["PRIVATE_STATIC_DIAGNOSTICS",
                    "NON_SECRET_SETUP_BACKUP", "INERT_SETUP_DRAFT_RESTORE",
                    "PRIVATE_RESOURCE_OBSERVATION", "PINNED_UPDATE_MANIFEST_COMPARISON",
-                   "PINNED_RESOURCE_TRANSCRIPT_VERIFICATION", "PRIVATE_OBSERVER_SUPERVISION"],
+                   "PINNED_RESOURCE_TRANSCRIPT_VERIFICATION", "PRIVATE_OBSERVER_SUPERVISION",
+                   "BOUNDED_PRIVATE_READONLY_WORKLOAD_SUPERVISION", "PRIVATE_CPU_INTERVAL_DIAGNOSTICS", "PRIVATE_CGROUP_LOCAL_DIAGNOSTICS", "PRIVATE_READONLY_RECOVERY_ASSESSMENT"],
                    excluded=["SECRETS", "DATABASES", "TOKEN_OR_GRANT_TRANSFER", "SERVICE_CONTROL",
-                             "H24", "REMOTE_INGRESS", "PROVIDER_QUALIFICATION"])
+                             "H24", "REMOTE_INGRESS", "PROVIDER_QUALIFICATION"],
+                   service_control_scope="NO_EXTERNAL_OR_PERSISTENT_CONTROL; OWN_READONLY_CHILD_ONLY")
 
 
 def _setup_config(directory):
@@ -357,12 +359,20 @@ class _ObservationTranscriptValidator:
         self.count = 0
 
     def sample(self, sample):
+        self._sample(sample, resource_stop=False)
+
+    def verified_resource_stop(self, sample):
+        """Validate a low-resource terminal frame without advancing success state."""
+        return self._sample(sample, resource_stop=True)
+
+    def _sample(self, sample, *, resource_stop):
         index = self.count + 1
         if index > _OBSERVATION_MAX_SAMPLES:
             raise setup.SetupError("OBSERVATION_TRANSCRIPT_SIZE")
         if self.span >= self.duration:
             raise setup.SetupError("OBSERVATION_TRANSCRIPT_AFTER_COMPLETION")
-        if sample.get("reason") is not None:
+        reason = "RESOURCE_BELOW_THRESHOLD" if resource_stop else None
+        if sample.get("reason") != reason:
             raise setup.SetupError("OBSERVATION_TRANSCRIPT_STOP_REQUIRED")
         window = _observation_integer(sample.get("acquisition_window_ns"))
         gap = _observation_integer(sample.get("gap_upper_bound_ns"))
@@ -388,7 +398,10 @@ class _ObservationTranscriptValidator:
                   ("ram_available_bytes", "disk_free_bytes")]
         checks = [_assessment(value, threshold)
                   for value, threshold in zip(values, (self.ram, self.disk))]
-        if checks != ["ABOVE_OR_EQUAL_THRESHOLD"] * 2:
+        if resource_stop:
+            if "BELOW_THRESHOLD" not in checks or "NOT_VERIFIABLE" in checks:
+                raise setup.SetupError("OBSERVATION_TRANSCRIPT_STOP_REQUIRED")
+        elif checks != ["ABOVE_OR_EQUAL_THRESHOLD"] * 2:
             raise setup.SetupError("OBSERVATION_TRANSCRIPT_STOP_REQUIRED")
         expected = _status(mode="PRIVATE_RESOURCE_OBSERVATION_SAMPLE",
                            sample_index=index, guaranteed_span_ns=span,
@@ -396,9 +409,11 @@ class _ObservationTranscriptValidator:
                            acquisition_window_ns=window,
                            ram_available_bytes=values[0], disk_free_bytes=values[1],
                            thresholds={"ram_available": checks[0], "disk_free": checks[1]},
-                           reason=None)
+                           reason=reason)
         if not _exact_json(sample, expected):
             raise setup.SetupError("OBSERVATION_TRANSCRIPT_SAMPLE")
+        if resource_stop:
+            return span
         self.count, self.span = index, span
         self.first_window, self.previous_window = first_window, window
         self.largest_gap = max(self.largest_gap, gap)
@@ -645,6 +660,13 @@ def main(argv=None):
     for name in ("duration-seconds", "interval-seconds", "max-gap-seconds",
                  "min-ram-mib", "min-disk-mib"):
         observe.add_argument("--" + name, type=int, required=True)
+    subs.add_parser("observe-cgroup")
+    recovery = subs.add_parser("assess-readonly-recovery")
+    recovery.add_argument("--evidence-dir", required=True)
+    recovery.add_argument("--expected-sha256", required=True)
+    cpu = subs.add_parser("observe-cpu")
+    for name in ("interval-seconds", "max-gap-seconds"):
+        cpu.add_argument("--" + name, type=int, required=True)
     verify = subs.add_parser("verify-resource-transcript")
     verify.add_argument("--transcript-dir", required=True)
     verify.add_argument("--expected-sha256", required=True)
@@ -657,6 +679,12 @@ def main(argv=None):
     for name in ("duration-seconds", "interval-seconds", "max-gap-seconds",
                  "min-ram-mib", "min-disk-mib"):
         supervised.add_argument("--" + name, type=int, required=True)
+    workload = subs.add_parser("supervise-readonly-workload")
+    workload.add_argument("--capture-verified-resource-stop", action="store_true")
+    for name in ("config-dir", "release-dir", "filesystem-dir", "destination"):
+        workload.add_argument("--" + name, required=True)
+    for name in ("duration-seconds", "interval-seconds", "max-gap-seconds", "min-ram-mib", "min-disk-mib"):
+        workload.add_argument("--" + name, type=int, required=True)
     update = subs.add_parser("compare-update-manifests")
     for name in ("current-dir", "candidate-dir", "current-sha256", "candidate-sha256"):
         update.add_argument("--" + name, required=True)
@@ -667,6 +695,7 @@ def main(argv=None):
     r.add_argument("--backup-dir", required=True)
     r.add_argument("--expected-sha256", required=True)
     r.add_argument("--destination", required=True)
+    args = None
     try:
         args = parser.parse_args(argv)
         if args.action in (None, "plan"):
@@ -680,6 +709,17 @@ def main(argv=None):
                 interval_seconds=args.interval_seconds, max_gap_seconds=args.max_gap_seconds,
                 min_ram_mib=args.min_ram_mib, min_disk_mib=args.min_disk_mib,
                 emit=lambda sample: print(json.dumps(sample, sort_keys=True), flush=True))
+        elif args.action == "assess-readonly-recovery":
+            from .readonly_recovery import assess_pinned_evidence
+            report = _status(mode="PRIVATE_READONLY_RECOVERY_ASSESSMENT",
+                             **assess_pinned_evidence(args.evidence_dir, args.expected_sha256))
+        elif args.action == "observe-cgroup":
+            from .cgroup_observation import observe_local_cgroup
+            report = _status(mode="PRIVATE_CGROUP_LOCAL_DIAGNOSTICS", **observe_local_cgroup())
+        elif args.action == "observe-cpu":
+            from .cpu_observation import observe_cpu
+            report = _status(mode="PRIVATE_CPU_INTERVAL_DIAGNOSTICS", **observe_cpu(
+                interval_seconds=args.interval_seconds, max_gap_seconds=args.max_gap_seconds))
         elif args.action == "verify-resource-transcript":
             report = verify_resource_transcript(
                 args.transcript_dir, expected_sha256=args.expected_sha256,
@@ -692,6 +732,13 @@ def main(argv=None):
                 args.filesystem_dir, args.destination, duration_seconds=args.duration_seconds,
                 interval_seconds=args.interval_seconds, max_gap_seconds=args.max_gap_seconds,
                 min_ram_mib=args.min_ram_mib, min_disk_mib=args.min_disk_mib)
+        elif args.action == "supervise-readonly-workload":
+            from .readonly_supervisor import supervise_readonly
+            stop_options = {"capture_verified_resource_stop": True} if args.capture_verified_resource_stop else {}
+            report = supervise_readonly(args.config_dir, args.release_dir, args.filesystem_dir,
+                args.destination, **stop_options, duration_seconds=args.duration_seconds,
+                interval_seconds=args.interval_seconds, max_gap_seconds=args.max_gap_seconds,
+                min_ram_mib=args.min_ram_mib, min_disk_mib=args.min_disk_mib)
         elif args.action == "compare-update-manifests":
             report = compare_update_manifests(
                 args.current_dir, args.candidate_dir, current_sha256=args.current_sha256,
@@ -701,15 +748,32 @@ def main(argv=None):
         else:
             report = restore(args.backup_dir, args.expected_sha256, args.destination)
         print(json.dumps(report, sort_keys=True))
-        if report.get("observation") == "STOP_REQUIRED":
+        if args.action == "assess-readonly-recovery" and report.get("assessment") != "RECOVERY_WINDOW_SATISFIED":
+            return 2
+        if args.action == "observe-cgroup" and (report.get("hierarchy") == "NOT_VERIFIABLE"
+                or "NOT_VERIFIABLE" in report.get("metrics", {}).values()):
+            return 2
+        if report.get("observation") == "STOP_REQUIRED" or report.get("protective_stop") == "VERIFIED_OWN_CHILDREN_STOPPED":
             return 2
         return 2 if report.get("thresholds") and any(v in ("BELOW_THRESHOLD", "NOT_VERIFIABLE")
                         for v in report["thresholds"].values()) else 0
     except setup.SetupError as exc:
-        print(json.dumps(_status(mode="BLOCKED", code=str(exc)), sort_keys=True), file=sys.stderr)
+        report = _status(mode="BLOCKED", code=str(exc))
+        if args is not None and args.action == "supervise-readonly-workload":
+            # The failure may have happened after a child was launched; the
+            # error itself is not a readiness or teardown attestation.
+            report.update(service_started=None, service_process_launched="NOT_VERIFIED",
+                          owned_children_stopped="NOT_VERIFIED", h24="NOT_RUN",
+                          network="NOT_VERIFIED_FOR_WORKLOAD", provider_calls=None, public_ingress_verified="NOT_RUN")
+        print(json.dumps(report, sort_keys=True), file=sys.stderr)
         return 2
     except (OSError, ValueError, TypeError, RecursionError, OverflowError):
-        print(json.dumps(_status(mode="BLOCKED", code="PRIVATE_OPERATION_FAILED"), sort_keys=True), file=sys.stderr)
+        report = _status(mode="BLOCKED", code="PRIVATE_OPERATION_FAILED")
+        if args is not None and args.action == "supervise-readonly-workload":
+            report.update(service_started=None, service_process_launched="NOT_VERIFIED",
+                          owned_children_stopped="NOT_VERIFIED", h24="NOT_RUN",
+                          network="NOT_VERIFIED_FOR_WORKLOAD", provider_calls=None, public_ingress_verified="NOT_RUN")
+        print(json.dumps(report, sort_keys=True), file=sys.stderr)
         return 2
 
 
