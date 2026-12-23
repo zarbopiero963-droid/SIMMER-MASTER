@@ -412,3 +412,57 @@ file attesi non risultavano disponibili nella posizione standard.
 Per quell'ambiente i limiti cgroup non sono verificabili con questa
 procedura; non si deduce capacità illimitata né indisponibilità del
 servizio. Nessuna certificazione operativa del carico congiunto.
+
+## Valutazione offline della finestra di recupero read-only (anti-flapping)
+
+```text
+simmer-master-product-ops assess-readonly-recovery --evidence-dir PRIVATE_DIR --expected-sha256 DIGEST
+```
+
+Legge esclusivamente `readonly-recovery-evidence.json` in directory
+privata 0700, file 0600, max 1 MiB, digest esatto fornito dall'esterno.
+Le evidenze in ingresso sono dichiarazioni, non prove di un processo
+in esecuzione. Schema versione 1: i campi obbligatori sono
+`schema`, `policy`, `samples`, `stop_confirmed_ns`, `now_ns`,
+`same_clock_generation`, `attempts_used`. Chiavi ignote o duplicate
+sono rifiutate. I tempi interi sono nanosecondi di un'unica generazione
+di CLOCK_BOOTTIME dichiarata; non sono timestamp UTC. Il chiamante
+dichiara istante di chiusura propria verificata e tentativi già usati
+(o null se non noti), ma il digest non attesta la loro origine.
+
+Politica esplicita, senza valori impliciti:
+
+- `min_ram_mib` almeno 1536 e `min_disk_mib` almeno 1024;
+  `recovery_ram_mib` e `recovery_disk_mib` strettamente maggiori delle
+  rispettive minime (non alterano le soglie operative esistenti).
+- `stable_seconds` e `cooldown_seconds` ciascuno 60–86400;
+  `max_gap_seconds` 1–90, `minimum_samples` 3–4096,
+  `max_attempts` 1–5. Sono limiti tecnici della valutazione, non
+  parametri di una configurazione H24 già autorizzata/certificata.
+- Ogni campione (max 4096) ha `start_ns`, `end_ns`,
+  `ram_available_bytes`, `disk_free_bytes`. Null significa
+  indisponibile; valori, tipi, duplicati/ordine temporale invalidi,
+  campioni precedenti allo stop o futuri bloccano la valutazione.
+
+La finestra utile è il solo suffisso consecutivo di misure sopra le
+soglie di recupero. Un buco, campione troppo lungo, basso o non
+disponibile azzera la finestra; il gap massimo è limitato dall'inizio
+del precedente alla fine del corrente, la durata garantita dalla fine
+del primo all'inizio dell'ultimo. La freschezza è misurata dall'inizio
+dell'ultimo campione, non da quando è stato prodotto il rapporto.
+Separatamente si verifica il cooldown dallo stop e il limite tentativi:
+il solo trascorrere del tempo non vale come evidenza di recupero.
+Dati di stop/clock/storia mancanti lasciano il blocco, senza inventare
+uno stato dopo un crash.
+
+Esito `RECOVERY_WINDOW_SATISFIED` (exit 0) descrive solo i dati forniti;
+altrimenti exit 2 con motivo. Restano sempre
+`automatic_restart=false`, `launch_authorized=false`,
+`source_provenance=NOT_ATTESTED`, `readiness=NOT_VERIFIED`, `h24=NOT_RUN`.
+Il comando non è un controller, non avvia o arresta il MCP, non apre
+porte, non accede ad account o provider, non legge credenziali e non
+consuma un tentativo. La supervisione indipendente con stato persistente,
+identità del carico, riconciliazione post-crash, prova 24h con carico
+congiunto, soglie operative e successiva integrazione nel solo stack
+read-only restano requisiti distinti da verificare. Nessuna autorizzazione
+di ripristino o certificazione può essere dedotta da un file auto-prodotto.
