@@ -1,7 +1,7 @@
 """Dedicated Toronto read-only MCP resource for explicitly configured private ingress."""
 
 from simmer_master.mcp import sdk_compat
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass, field
 import re
 import threading
@@ -78,23 +78,29 @@ class TorontoOAuth:
     async def verify(self, token):
         return await self._verify(token, CATALOG, MARKET)
 
-    async def _verify(self, token, required, extra):
+    async def _claims(self, token):
         if token is None:
-            return 401, False
+            return None
         try:
             with anyio.fail_after(2):
                 info = await self.introspect(token)
             now = self.clock()
         except Exception:
-            return 401, False
+            return None
         if type(info) is not dict:
-            return 401, False
+            return None
         audience = info.get("aud")
         exp, nbf = info.get("exp"), info.get("nbf", now)
         if (info.get("active") is not True or info.get("iss") != self.issuer
                 or not (audience == self.resource or type(audience) is list and audience == [self.resource])
                 or info.get("sub") != self.subject
                 or not (_numeric(now) and _numeric(exp) and _numeric(nbf) and nbf <= now < exp)):
+            return None
+        return info
+
+    async def _verify(self, token, required, extra):
+        info = await self._claims(token)
+        if info is None:
             return 401, False
         scopes = info.get("scope")
         if type(scopes) is not str or required not in scopes.split(" "):
@@ -228,7 +234,8 @@ def _app(*, port, oauth, public, market, source, discovery=False):
                           private_serial=True)
 
 
-def _protected_app(*, port, oauth, path, well_known, required_scope, extra_scope, basic, extended, private_serial=False):
+def _protected_app(*, port, oauth, path, well_known, required_scope, extra_scope, basic, extended, private_serial=False,
+                   scope_servers=None, supported_scopes=None):
     """Shared stateless boundary; route, scopes and servers come from trusted assembly."""
     if type(port) is not int or not 1 <= port <= 65535 or urlsplit(oauth.resource).path != path:
         raise ValueError("Explicit loopback listener and resource required")
@@ -247,17 +254,23 @@ def _protected_app(*, port, oauth, path, well_known, required_scope, extra_scope
                 allowed_hosts=[host], allowed_origins=[origin]),
         )
 
-    catalog_manager = manager(basic)
-    market_manager = manager(extended) if extended is not None else catalog_manager
+    if scope_servers is None:
+        catalog_manager = manager(basic)
+        market_manager = manager(extended) if extended is not None else catalog_manager
+        managers = {False: catalog_manager, True: market_manager}
+        scopes = [required_scope] + ([extra_scope] if extended is not None else [])
+    else:
+        if basic is not None or extended is not None or not scope_servers or not supported_scopes:
+            raise ValueError("Invalid unified assembly")
+        managers = {key: manager(server) for key, server in scope_servers.items()}
+        scopes = list(supported_scopes)
 
     @asynccontextmanager
     async def lifespan(app):
-        async with catalog_manager.run():
-            if market_manager is catalog_manager:
-                yield
-            else:
-                async with market_manager.run():
-                    yield
+        async with AsyncExitStack() as stack:
+            for m in dict.fromkeys(managers.values()):
+                await stack.enter_async_context(m.run())
+            yield
 
     lifecycle = Starlette(lifespan=lifespan)
 
@@ -296,7 +309,7 @@ def _protected_app(*, port, oauth, path, well_known, required_scope, extra_scope
         if request_path == well_known and method == "GET":
             await JSONResponse({
                 "resource": oauth.resource, "authorization_servers": [oauth.issuer],
-                "scopes_supported": [required_scope] + ([extra_scope] if extended is not None else []),
+                "scopes_supported": scopes,
                 "bearer_methods_supported": ["header"],
             })(scope, receive, no_store)
             return
@@ -379,7 +392,10 @@ def _protected_app(*, port, oauth, path, well_known, required_scope, extra_scope
             # headers are never passed to a tool or to the provider.
             allowed = {b"accept", b"content-type", b"host", b"origin", b"mcp-protocol-version", b"mcp-method", b"mcp-name"}
             clean = dict(scope, headers=[(k, v) for k, v in pairs if k in allowed])
-            selected = market_manager if market_scope else catalog_manager
+            selected = managers.get(market_scope)
+            if selected is None:
+                await respond(403)
+                return
             await selected.handle_request(clean, replay, no_store)
         finally:
             if locked:
