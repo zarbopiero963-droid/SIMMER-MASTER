@@ -41,7 +41,7 @@ def plan():
     return _status(mode="PLAN_ONLY", capabilities=["PRIVATE_STATIC_DIAGNOSTICS",
                    "NON_SECRET_SETUP_BACKUP", "INERT_SETUP_DRAFT_RESTORE",
                    "PRIVATE_RESOURCE_OBSERVATION", "PINNED_UPDATE_MANIFEST_COMPARISON",
-                   "PINNED_RESOURCE_TRANSCRIPT_VERIFICATION"],
+                   "PINNED_RESOURCE_TRANSCRIPT_VERIFICATION", "PRIVATE_OBSERVER_SUPERVISION"],
                    excluded=["SECRETS", "DATABASES", "TOKEN_OR_GRANT_TRANSFER", "SERVICE_CONTROL",
                              "H24", "REMOTE_INGRESS", "PROVIDER_QUALIFICATION"])
 
@@ -330,6 +330,20 @@ def verify_resource_transcript(directory, *, expected_sha256, duration_seconds,
         os.close(fd)
     if not compare_digest(hashlib.sha256(raw).hexdigest(), expected_sha256):
         raise setup.SetupError("OBSERVATION_TRANSCRIPT_PIN_MISMATCH")
+    return _verify_observation_bytes(raw, duration_seconds=duration_seconds,
+        interval_seconds=interval_seconds, max_gap_seconds=max_gap_seconds,
+        min_ram_mib=min_ram_mib, min_disk_mib=min_disk_mib)
+
+
+def _verify_observation_bytes(raw, *, duration_seconds, interval_seconds,
+                              max_gap_seconds, min_ram_mib, min_disk_mib):
+    duration, interval, max_gap = _observation_bounds(duration_seconds, interval_seconds,
+                                                      max_gap_seconds)
+    ram, disk = _threshold(min_ram_mib), _threshold(min_disk_mib)
+    if ram is None or disk is None:
+        raise setup.SetupError("OBSERVATION_THRESHOLDS_REQUIRED")
+    if len(raw) > _OBSERVATION_LIMIT:
+        raise setup.SetupError("OBSERVATION_TRANSCRIPT_SIZE")
     if not raw.endswith(b"\n"):
         raise setup.SetupError("OBSERVATION_TRANSCRIPT_INCOMPLETE")
     lines = raw[:-1].split(b"\n")
@@ -487,7 +501,7 @@ def _verify_staged(parent, dirname, child, filename, fd, raw):
     if set(os.listdir(child)) != {filename}:
         raise setup.SetupError("PUBLICATION_DIRECTORY_CHANGED")
     before = _private_entry(child, filename, fd, directory=False)
-    observed = os.pread(fd, _LIMIT + 1, 0)
+    observed = os.pread(fd, len(raw) + 1, 0)
     after = _private_entry(child, filename, fd, directory=False)
     if (observed != raw or after.st_size != len(raw)
             or (before.st_size, before.st_mtime_ns, before.st_ctime_ns) !=
@@ -495,7 +509,7 @@ def _verify_staged(parent, dirname, child, filename, fd, raw):
         raise setup.SetupError("PUBLICATION_CONTENT_CHANGED")
 
 
-def _new_private_file(directory, name, raw):
+def _new_private_file(directory, name, raw, *, limit=_LIMIT):
     """Build a private random sibling, then atomically publish the whole directory.
 
     Never create/open the requested destination for writing. The newly created
@@ -505,6 +519,8 @@ def _new_private_file(directory, name, raw):
     A process with the same UID can still alter owned files after verification;
     exclusive control of the private parent during this operation is required.
     """
+    if type(raw) is not bytes or not raw or len(raw) > limit:
+        raise setup.SetupError("PUBLICATION_SIZE")
     target = Path(directory)
     if not target.is_absolute() or target.root != "/" or ".." in target.parts or len(target.parts) < 3:
         raise setup.SetupError("DESTINATION_PATH")
@@ -617,6 +633,12 @@ def main(argv=None):
     for name in ("duration-seconds", "interval-seconds", "max-gap-seconds",
                  "min-ram-mib", "min-disk-mib"):
         verify.add_argument("--" + name, type=int, required=True)
+    supervised = subs.add_parser("supervise-resource-observer")
+    supervised.add_argument("--filesystem-dir", required=True)
+    supervised.add_argument("--destination", required=True)
+    for name in ("duration-seconds", "interval-seconds", "max-gap-seconds",
+                 "min-ram-mib", "min-disk-mib"):
+        supervised.add_argument("--" + name, type=int, required=True)
     update = subs.add_parser("compare-update-manifests")
     for name in ("current-dir", "candidate-dir", "current-sha256", "candidate-sha256"):
         update.add_argument("--" + name, required=True)
@@ -646,6 +668,12 @@ def main(argv=None):
                 duration_seconds=args.duration_seconds, interval_seconds=args.interval_seconds,
                 max_gap_seconds=args.max_gap_seconds, min_ram_mib=args.min_ram_mib,
                 min_disk_mib=args.min_disk_mib)
+        elif args.action == "supervise-resource-observer":
+            from .observer_supervisor import supervise_observer
+            report = supervise_observer(
+                args.filesystem_dir, args.destination, duration_seconds=args.duration_seconds,
+                interval_seconds=args.interval_seconds, max_gap_seconds=args.max_gap_seconds,
+                min_ram_mib=args.min_ram_mib, min_disk_mib=args.min_disk_mib)
         elif args.action == "compare-update-manifests":
             report = compare_update_manifests(
                 args.current_dir, args.candidate_dir, current_sha256=args.current_sha256,

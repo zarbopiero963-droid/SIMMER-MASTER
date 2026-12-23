@@ -238,3 +238,38 @@ Un supervisore indipendente è ancora necessario per rilevare in tempo reale
 una perdita del processo o dei campioni e fermare il solo carico autorizzato.
 Non utilizzare questo controllo per promuovere il monitoraggio passivo a
 collaudo H24. Nessuna installazione, autorizzazione, spesa o esecuzione LIVE.
+
+## Supervisione indipendente del solo osservatore locale
+
+Il comando seguente avvia il solo osservatore read-only già descritto,
+come processo figlio esplicito, non i servizi del carico congiunto:
+
+```text
+simmer-master-product-ops supervise-resource-observer --filesystem-dir PRIVATE_DIR --destination PRIVATE_PARENT/CAPTURE_NEW --duration-seconds 86400 --interval-seconds 60 --max-gap-seconds 90 --min-ram-mib 1536 --min-disk-mib 1024
+```
+
+Usare la release fidata verificata U98. Il parent e la directory osservata
+devono essere privati (0700) e la destinazione inesistente. Il processo
+figlio ha argomenti fissi per l'osservatore, non un comando scelto
+dall'utente, ambiente vuoto e stdout su pipe. Il supervisore legge la pipe
+senza bloccarsi su una riga incompleta, controlla il tempo indipendente
+`CLOCK_BOOTTIME`, massimo gap tra ricezioni intere e termine complessivo,
+rifiuta stop, dati incoerenti, summary mancante, extra, uscita non zero o
+ritardata. Solo il proprio figlio diretto viene arrestato e atteso in caso
+di errore; nessun PID esterno, gruppo processi o servizio è controllato.
+Il risultato di successo richiede uscita zero ed esame integrale del
+registro con i controlli del capitolo precedente.
+
+I byte raccolti (al massimo 8 MiB) restano in memoria durante
+l'osservazione; dopo la verifica vengono pubblicati con no-overwrite
+atomico come `resource-observation.jsonl` (0600) nel contenitore privato
+nuovo. Il risultato include il digest per una successiva verifica offline.
+In caso di errore o interruzione non si pubblica un registro completo;
+il comando non è un raccoglitore di log forense in streaming. Un crash del
+supervisore, impossibilità di avvio o processo figlio bloccato nel kernel
+richiedono verifica separata, non attestazione automatica di arresto.
+Nessun servizio HTTPS, OAuth, motore o collector viene avviato o arrestato.
+La misura riguarda esclusivamente l'osservatore e i contatori del kernel
+visibile; non certifica l'identità dell'host, il carico richiesto, stop
+sicuro dei servizi reali o H24. Nessuna pubblicazione remota o operazione
+finanziaria.
