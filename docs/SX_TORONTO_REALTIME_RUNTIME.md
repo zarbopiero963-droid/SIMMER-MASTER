@@ -112,3 +112,45 @@ Fonti: [SX Bet Initialisation](https://docs.sx.bet/developers/realtime-initializ
 [Centrifugo client protocol](https://centrifugal.dev/docs/transports/client_protocol),
 [Centrifugo protocol codes](https://centrifugal.dev/docs/server/codes),
 [Agent37 #115](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/115#issuecomment-7908658700).
+
+## Correzione del binding evento per lo snapshot REST (23/12/2026)
+
+La [documentazione del singolo snapshot](https://docs.sx.bet/api-reference/get-market-orderbook-snapshot)
+non richiede `eventId` nel payload del book, mentre il
+[channel WebSocket](https://docs.sx.bet/api-reference/channel-orderbook-v3)
+lo include esplicitamente. Il [collaudo Toronto #115](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/115#issuecomment-7993402072)
+su main `70d6d38` ha confermato il payload REST senza eventId, hash
+corretto e book vuoto 0/0. Lo snapshot per evento ha restituito il parent
+esatto ma nessuna riga nel campione; non viene usato come fallback. In
+precedenza il parser tollerava l'assenza del campo appoggiandosi alla
+selezione dell'operatore, senza una distinta prova provider della coppia.
+
+Per ogni seed REST, incluso il ripristino successivo alla riconnessione,
+l'adattatore verifica ora la coppia mercato/evento con la GET pubblica
+ufficiale [findMarkets](https://docs.sx.bet/api-reference/get-markets-find), sullo stesso ambiente Toronto, con un solo hash
+esplicito. È richiesta una singola riga con l'hash esatto e identificativo
+evento univoco corrispondente; si riusa la stessa convalida D1 degli alias
+`sportXeventId` / `sportXEventId`. Nessun seed da riga assente,
+estranea, duplicata o conflittuale. Se la verifica fallisce in modo
+determinante, l'istanza nega il seed e si ferma senza riconnessione
+automatica; errori transitori del trasporto mantengono la politica già
+prevista; response catalogo malformata o rifiuto non transitorio non
+costituiscono un binding. Il diniego terminale è mantenuto per la
+generazione anche se coincide con un pong sospeso, ricezione o errore di
+chiusura; prevale sul normale ritorno e non avvia una nuova sessione.
+Le viste della generazione sono nascoste immediatamente. Lo scope
+dell'eventuale token effimero e i GET autenticati restano invariati.
+
+Il payload REST originale resta immutato. Il risultato interno del seed
+trasporta separatamente la coppia verificata, senza inventare un campo
+provider. Anche il confine locale TorontoBook verifica il catalogo quando
+il payload REST non contiene l'evento e invalida la generazione interessata
+se il binding risulta incerto. Un callback senza binding separato deve contenere il campo
+evento esatto. Un eventId esplicito ma nullo o discordante è sempre
+rifiutato. Le pubblicazioni WebSocket devono continuare a contenere
+l'eventId esatto; nessuna modifica alle verifiche di epoch/versione,
+continuità, scadenza, source timestamp e book completo. La GET di
+associazione e lo snapshot rientrano nella stessa finestra di freschezza;
+il ritardo non viene occultato né azzera l'età. Questa correzione è
+inclusa nel requisito TOR-REALTIME-RUNTIME già approvato. La prova
+autentica di WebSocket, recupero pubblicazioni e H24 resta separata.

@@ -7,6 +7,7 @@ import re
 from threading import RLock
 
 from .sx_v3_read import SXV3Read, TORONTO
+from .sx_discovery import _market_event_identity
 
 _TEXT = re.compile(r"[A-Za-z0-9._:-]{1,256}")
 _DEC = re.compile(r"[0-9]{1,96}(?:\.[0-9]{1,96})?")
@@ -78,6 +79,15 @@ def _book(payload, market, event):
                   for p,q,_ in side] for side in sides]
     digest = hashlib.sha256(json.dumps(canonical, separators=(",", ":")).encode()).hexdigest()
     return Book(version, tuple(sides), digest)
+
+
+def _verify_market_event(reader, market, event):
+    """Match one exact official catalog row, never infer an absent event."""
+    rows = reader.read("findMarkets", marketHashes=[market])["data"]
+    if (type(rows) is not list or len(rows) != 1
+            or type(rows[0]) is not dict or rows[0].get("marketHash") != market
+            or _market_event_identity(rows[0]) != event):
+        raise ValueError("Invalid SX market event binding")
 
 
 class TorontoBook:
@@ -183,9 +193,17 @@ class TorontoBook:
             self._time(requested_ms)
             if generation is not self._gen:
                 return "INACTIVE"
-        data = reader.read("getMarketOrderbookSnapshotV3", account=self.account,
-                           marketHash=self.market, showTakerPerspective=False)["data"]
-        book = _book(data, self.market, self.event)
+        try:
+            data = reader.read("getMarketOrderbookSnapshotV3", account=self.account,
+                               marketHash=self.market, showTakerPerspective=False)["data"]
+            if type(data) is dict and "eventId" not in data:
+                _verify_market_event(reader, self.market, self.event)
+            book = _book(data, self.market, self.event)
+        except (ValueError, OSError, TypeError):
+            with self._lock:
+                if generation is self._gen:
+                    self._book, self._gen, self._status = None, None, "INVALID_FRAME"
+            raise
         with self._lock:
             if generation is not self._gen:
                 return "INACTIVE"

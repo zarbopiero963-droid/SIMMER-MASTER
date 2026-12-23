@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from .sx_realtime import _book, _integer, _text
+from .sx_realtime import _book, _integer, _text, _verify_market_event
 from .sx_toronto_runtime import _binding, _curl_get, _transport, load_read_env
 from .sx_v3_read import ORIGIN, ReadError, SXV3Read, _finite, _unique
 
@@ -70,7 +70,22 @@ def _json(raw):
     raise FeedError("INVALID_FEED_JSON") from None
 
 
-def _startup(config, request):
+@dataclass(frozen=True)
+class VerifiedRestSeed:
+    """Raw REST book plus a separately verified catalog binding.
+
+    REST market snapshots need not carry eventId. The original payload is
+    never amended; a caller-supplied event alone is not evidence.
+    """
+    market: str
+    event: str
+    payload: dict
+
+
+def _startup(config, request, selection):
+    if type(selection) is not dict:
+        raise FeedError("INVALID_BOOK_SELECTION")
+    selection = routes(f"{market}={event}" for market, event in selection.items())
     options = _binding(config, request)  # checks the Toronto chain and exact owner
     account = options["account"].account
     reader = SXV3Read(options["profile"], public_transport=options["public_transport"],
@@ -91,8 +106,31 @@ def _startup(config, request):
         return token
 
     def snapshot(market):
-        return reader.read("getMarketOrderbookSnapshotV3", account=account,
-                           marketHash=market, showTakerPerspective=False)["data"]
+        if market not in selection:
+            raise FeedDenied("UNAPPROVED_BOOK_SEED")
+        event = selection[market]
+        # The market snapshot is scoped by hash, not event. Establish the
+        # hash-to-event relationship independently from official catalog on
+        # every REST seed, including after reconnect. No invented eventId.
+        try:
+            _verify_market_event(reader, market, event)
+        except ReadError as exc:
+            # Only transport loss, throttling or server failure are retryable.
+            # A structurally invalid catalog response cannot attest identity.
+            if (exc.code == "TRANSPORT_FAILED" or exc.http_status == 429
+                    or type(exc.http_status) is int and 500 <= exc.http_status <= 599):
+                raise
+            raise FeedDenied("MARKET_EVENT_BINDING_UNVERIFIED") from None
+        except ValueError:
+            raise FeedDenied("MARKET_EVENT_BINDING_UNVERIFIED") from None
+        payload = reader.read("getMarketOrderbookSnapshotV3", account=account,
+                              marketHash=market, showTakerPerspective=False)["data"]
+        # Explicit mismatches still fail, including an explicit null eventId.
+        # Full book/level/version validation remains in Feed._seed.
+        if (type(payload) is not dict or payload.get("marketHash") != market
+                or ("eventId" in payload and payload["eventId"] != event)):
+            raise FeedDenied("REST_BOOK_SCOPE_UNVERIFIED")
+        return VerifiedRestSeed(market, event, payload)
 
     return get_token, snapshot
 
@@ -202,7 +240,17 @@ class Feed:
         else:
             s.stream_baseline_needed = True
 
-    async def _seed(self, market, generation, disconnect):
+    def _seed_failed(self, generation, disconnect, terminal, metric):
+        if generation is not self.generation:
+            return
+        self.metrics[metric] += 1
+        if metric == "seed_denied":
+            terminal.set()
+        disconnect.set()
+        # Do not keep another book visible while the socket close is pending.
+        self._hide()
+
+    async def _seed(self, market, generation, disconnect, terminal):
         try:
             async with self.seed_serial:
                 if disconnect.is_set() or generation is not self.generation:
@@ -212,6 +260,14 @@ class Feed:
             if disconnect.is_set() or generation is not self.generation:
                 return
             s = self.slots[market]
+            if type(payload) is VerifiedRestSeed:
+                if (payload.market, payload.event) != (market, s.event):
+                    raise FeedDenied("REST_BOOK_SCOPE_UNVERIFIED")
+                payload = payload.payload
+            elif type(payload) is not dict or payload.get("eventId") != s.event:
+                # A fixture or custom callback without independent binding
+                # cannot silently borrow the local operator's event id.
+                raise FeedDenied("REST_BOOK_SCOPE_UNVERIFIED")
             b = _book(payload, market, s.event)
             f = s.fence
             if f is not None and f.version == b.version and f.digest != b.digest:
@@ -226,17 +282,14 @@ class Feed:
                 return
             s.generation, s.live_book = generation, False
             self.metrics["rest_seed"] += 1
+        except FeedDenied:
+            self._seed_failed(generation, disconnect, terminal, "seed_denied")
         except ReadError as err:
-            if err.http_status in (401, 403):
-                self.metrics["seed_denied"] += 1
-            elif err.http_status == 404:
-                self.metrics["seed_not_found"] += 1
-            else:
-                self.metrics["seed_failure"] += 1
-            disconnect.set()
+            metric = ("seed_denied" if err.http_status in (401, 403) else
+                      "seed_not_found" if err.http_status == 404 else "seed_failure")
+            self._seed_failed(generation, disconnect, terminal, metric)
         except (ValueError, OSError, TypeError):
-            self.metrics["seed_failure"] += 1
-            disconnect.set()
+            self._seed_failed(generation, disconnect, terminal, "seed_failure")
 
     def _publication(self, market, pub, *, epoch, replay):
         s = self.slots[market]
@@ -284,7 +337,7 @@ class Feed:
                 s.fence, s.book, s.live_book = b, None, False  # never leave older data visible
         s.cursor = epoch, offset
 
-    def _subscribed(self, market, result, resume, generation, disconnect):
+    def _subscribed(self, market, result, resume, generation, disconnect, terminal):
         if type(result) is not dict or result.get("recoverable") is not True:
             raise FeedError("RECOVERY_NOT_AVAILABLE")
         epoch, offset = _text(result.get("epoch")), _integer(result.get("offset", 0))
@@ -308,7 +361,7 @@ class Feed:
                 self.metrics["transport_recovery_missed"] += 1
             s.cursor = epoch, offset
         self.metrics["subscriptions_ack"] += 1
-        return asyncio.create_task(self._seed(market, generation, disconnect))
+        return asyncio.create_task(self._seed(market, generation, disconnect, terminal))
 
     def _hide(self):
         for slot in self.slots.values():
@@ -330,9 +383,15 @@ class Feed:
             raise FeedError("SOCKET_ALREADY_OWNED")
         generation = self.generation = object()
         disconnect = asyncio.Event()
+        terminal = asyncio.Event()
         seeds = []
         pending_receive = pending_stop = None
-        denied_seeds = self.metrics["seed_denied"]
+
+        def check_stop():
+            if terminal.is_set():
+                raise FeedDenied("REST_SEED_DENIED")
+            if disconnect.is_set():
+                raise FeedError("REST_SEED_FAILED")
         try:
             # Defensive order: obtain ephemeral token only after exact WSS handshake.
             async with self._owned_socket(disconnect) as ws:
@@ -348,15 +407,15 @@ class Feed:
                 channels = {}
                 pending_stop = asyncio.create_task(disconnect.wait())
                 while not disconnect.is_set():
+                    check_stop()
                     if pending_receive is None:
                         pending_receive = asyncio.create_task(ws.recv())
                     left = deadline - asyncio.get_running_loop().time()
                     done, _ = await asyncio.wait(
                         (pending_receive, pending_stop), timeout=max(0, min(left, idle)),
                         return_when=asyncio.FIRST_COMPLETED)
+                    check_stop()
                     if pending_stop in done:
-                        if self.metrics["seed_denied"] > denied_seeds:
-                            raise FeedDenied("REST_SEED_DENIED")
                         raise FeedError("REST_SEED_FAILED")
                     if pending_receive not in done:
                         raise FeedError("FEED_TIMEOUT_OR_REFRESH")
@@ -365,6 +424,7 @@ class Feed:
                     if type(raw) is not str or raw.count("\n") > 512:
                         raise FeedError("INVALID_FEED_FRAME")
                     for line in raw.split("\n"):
+                        check_stop()
                         if not line:
                             continue
                         reply = _json(line)
@@ -398,6 +458,7 @@ class Feed:
                                     idle = float("inf")  # native WebSocket keepalive remains on
                                 self.metrics["authenticated"] += 1
                                 for idx, (market, s) in enumerate(self.slots.items(), 2):
+                                    check_stop()
                                     channel = f"orderbook_v3:{market}"
                                     sub = {"channel": channel, "recoverable": True}
                                     if s.cursor is not None:
@@ -405,6 +466,7 @@ class Feed:
                                     await_ack[idx] = (channel, market, s.cursor)
                                     await asyncio.wait_for(ws.send(json.dumps(
                                         {"id": idx, "subscribe": sub})), timeout=10)
+                                    check_stop()
                                 deadline = asyncio.get_running_loop().time() + 15
                                 # Rotate instead of introducing additional token-bearing commands.
                                 if connected.get("expires") is True:
@@ -417,7 +479,7 @@ class Feed:
                             else:
                                 channel, market, resume = item
                                 seeds.append(self._subscribed(
-                                    market, reply.get("subscribe"), resume, generation, disconnect))
+                                    market, reply.get("subscribe"), resume, generation, disconnect, terminal))
                                 channels[channel] = market
                                 if not await_ack:
                                     deadline = refresh
@@ -448,6 +510,9 @@ class Feed:
                             market = channels[channel]
                             self._publication(market, push["pub"],
                                               epoch=self.slots[market].cursor[0], replay=False)
+                # A stop during an awaited pong or send must not look like
+                # normal session completion if the while condition has exited.
+                check_stop()
         finally:
             self.generation = None
             disconnect.set()
@@ -456,6 +521,10 @@ class Feed:
             for t in tasks:
                 t.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)
+            # Generation-local latch prevails over a concurrent receive/send
+            # or close-handshake failure and over a normal loop exit.
+            if terminal.is_set():
+                raise FeedDenied("REST_SEED_DENIED")
 
     @staticmethod
     def _connect_result(reply):
@@ -471,6 +540,7 @@ class Feed:
             prior = self.metrics["rest_seed"]
             try:
                 await self.session()
+                raise FeedError("UNEXPECTED_SESSION_RETURN")
             except FeedDenied:
                 report("DENIED", self.observations())
                 return 2
@@ -493,7 +563,7 @@ def main(argv=None):
         import websockets
         if websockets.__version__ != "16.0":
             raise FeedDenied("INCOMPATIBLE_WEBSOCKET")
-        token, seed = _startup(load_read_env(args.read_env), _curl_get)
+        token, seed = _startup(load_read_env(args.read_env), _curl_get, selection)
         feed = Feed(selection, seed=seed, token=token, socket=_production_socket)
     except (ImportError, ValueError, OSError):
         print("SX_TORONTO_REALTIME_STARTUP_BLOCKED", file=sys.stderr)
