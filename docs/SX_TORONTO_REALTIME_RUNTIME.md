@@ -245,3 +245,18 @@ stdout è piena e non viene drenata, stdin ancora aperta → exit 2. Il
 limite osservato nel test non equivale a una garanzia generale sul kernel
 o sul tempo di teardown di un GET già in corso (trasporto con timeout
 separato). No deploy, H24 o prova remota implicita.
+
+### Classificazione terminale unica (R3)
+
+La revisione R2 ha confermato la correzione di entrambe le pipe, ma ha
+mostrato che le eccezioni raw TLS e `InvalidStatus` HTTP 3xx/401/403
+classificate terminali dal trasporto di produzione potevano ancora essere
+mascherate durante il close. `_terminal_socket_error` è ora il solo
+classificatore per la traduzione produttiva e il latch anticipato, incluse
+le eccezioni `FeedDenied` e i codici WS terminali già documentati.
+La matrice di regressione usa il vero wrapper produttivo con socket
+sintetico: TLS, HTTP 302/399/401/403 e WS 3500 sia in ricezione sia in
+invio, con close normale, errore di close o fine concorrente del client.
+HTTP 503 resta transitorio anche in caso di errore di close. Il preflight
+Linux verifica inoltre `O_ACCMODE` (stdin `O_RDONLY`, stdout `O_WRONLY`):
+pipe invertite sono negate prima del bootstrap remoto.

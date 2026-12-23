@@ -799,6 +799,79 @@ class MCPViewTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(reports,["DENIED"])
         self.assertEqual(feed.view(M),("UNAVAILABLE",None))
 
+    async def test_shared_terminal_classifier_precedes_close_for_raw_recv_and_send_errors(self):
+        from websockets.datastructures import Headers
+        from websockets.exceptions import ConnectionClosedError, InvalidStatus
+        from websockets.frames import Close
+        from websockets.http11 import Response
+        errors=(('tls',lambda:ssl.SSLError('private tls detail')),
+                ('302',lambda:InvalidStatus(Response(302,'Redirect',Headers()))),
+                ('399',lambda:InvalidStatus(Response(399,'Redirect class',Headers()))),
+                ('401',lambda:InvalidStatus(Response(401,'Denied',Headers()))),
+                ('403',lambda:InvalidStatus(Response(403,'Denied',Headers()))),
+                ('ws3500',lambda:ConnectionClosedError(Close(3500,'private reason'),None)))
+        for label,factory in errors:
+            for direction in ('recv','send'):
+                for close in ('normal','error','client'):
+                    with self.subTest(kind=label,direction=direction,close=close):
+                        error=factory()
+                        class ErrorSocket(Socket):
+                            async def send(self,raw):
+                                if direction=='send':raise error
+                                await super().send(raw)
+                            async def recv(self):raise error
+                        socket=ErrorSocket()
+                        if close=='client':socket.allow_close.clear()
+                        @asynccontextmanager
+                        async def underlying():
+                            try:
+                                async with socket.open() as ws:yield ws
+                            finally:
+                                if close=='error':raise OSError('private close detail')
+                        feed=rt.Feed({M:'L123'},seed=lambda _:book(),token=lambda:SECRET,socket=rt._production_socket)
+                        reports=[]
+                        with patch.object(rt,'_open_socket',side_effect=underlying):
+                            if close=='client':
+                                finish=asyncio.Event()
+                                async def serve(_):await finish.wait()
+                                server=rt._book_server(feed,{M:'L123'})
+                                task=asyncio.create_task(rt._mcp_service(feed,server,serve=serve))
+                                self.tasks.append(task)
+                                await asyncio.wait_for(socket.closing.wait(),1)
+                                finish.set()
+                                self.assertEqual(await asyncio.wait_for(task,1),2)
+                            else:
+                                task=asyncio.create_task(feed.run(lambda state, metrics:reports.append(state)))
+                                self.tasks.append(task)
+                                self.assertEqual(await asyncio.wait_for(task,1),2)
+                                self.assertEqual(reports,['DENIED'])
+                        self.assertEqual(feed.view(M),('UNAVAILABLE',None))
+
+    async def test_shared_classifier_does_not_promote_http_503_to_terminal(self):
+        from websockets.datastructures import Headers
+        from websockets.exceptions import InvalidStatus
+        from websockets.http11 import Response
+        for close_error in (False,True):
+            with self.subTest(close_error=close_error):
+                class ErrorSocket(Socket):
+                    async def recv(self):raise InvalidStatus(Response(503,'Unavailable',Headers()))
+                socket=ErrorSocket()
+                @asynccontextmanager
+                async def underlying():
+                    try:
+                        async with socket.open() as ws:yield ws
+                    finally:
+                        if close_error:raise OSError('private detail')
+                feed=rt.Feed({M:'L123'},seed=lambda _:book(),token=lambda:SECRET,socket=rt._production_socket)
+                report=asyncio.Queue()
+                with patch.object(rt,'_open_socket',side_effect=underlying):
+                    task=asyncio.create_task(feed.run(lambda state, metrics:report.put_nowait(state)))
+                    self.tasks.append(task)
+                    self.assertEqual(await asyncio.wait_for(report.get(),1),'RECONNECTING')
+                    self.assertFalse(task.done())
+                    task.cancel();await asyncio.gather(task,return_exceptions=True)
+                self.assertEqual(feed.view(M),('UNAVAILABLE',None))
+
     async def test_service_both_stopped_on_outer_cancellation(self):
         server=rt._book_server(self.feed,{M:"L123",N:"L456"})
         stopped=asyncio.Event()
@@ -1001,3 +1074,31 @@ with patch.object(rt,'load_read_env',return_value=SimpleNamespace(proxy_address=
             p=self._open(d);self._initialize(p)
             p.stdin.close()
             self.assertEqual(p.wait(timeout=4),0)
+
+
+class MCPViewDirectionTests(unittest.TestCase):
+    def test_inverted_pipe_ends_denied_before_bootstrap(self):
+        import os,subprocess,sys
+        from pathlib import Path
+        root=Path(__file__).resolve().parents[1]
+        code='''
+from types import SimpleNamespace
+from unittest.mock import patch
+from simmer_master.multiprovider import sx_toronto_realtime_runtime as rt
+from sx_toronto_realtime_runtime_test import M
+with patch.object(rt,'load_read_env',return_value=SimpleNamespace(proxy_address='synthetic-pin')), \\
+     patch.object(rt,'_startup',side_effect=AssertionError('BOOTSTRAP_MUST_NOT_RUN')):
+    raise SystemExit(rt.main(['--read-env','/fixture/read.env','--book',M+'=L123','--mcp-stdio']))
+'''
+        for bad_read,bad_write in ((True,False),(False,True),(True,True)):
+            with self.subTest(bad_read=bad_read,bad_write=bad_write):
+                in_r,in_w=os.pipe();out_r,out_w=os.pipe()
+                try:
+                    result=subprocess.run([sys.executable,'-c',code],
+                        stdin=in_w if bad_read else in_r,
+                        stdout=out_r if bad_write else out_w,stderr=subprocess.PIPE,timeout=4,
+                        env={'PATH':os.defpath,'PYTHONPATH':str(root/'src')+os.pathsep+str(root/'tests')})
+                    self.assertEqual(result.returncode,2)
+                    self.assertEqual(result.stderr,b'SX_TORONTO_REALTIME_STARTUP_BLOCKED\n')
+                finally:
+                    for fd in (in_r,in_w,out_r,out_w):os.close(fd)

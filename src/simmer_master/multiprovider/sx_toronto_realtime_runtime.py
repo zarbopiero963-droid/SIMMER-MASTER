@@ -164,6 +164,27 @@ def _terminal_disconnect(code):
                                   or 4500 <= code < 5000)
 
 
+def _terminal_socket_error(error):
+    # One classification at the earliest observable boundary AND at the
+    # production adapter boundary. Never reinterpret a definitive denial
+    # as a retry merely because a later close raised or was cancelled.
+    if isinstance(error, FeedDenied):
+        return error
+    if isinstance(error, ssl.SSLError):
+        return FeedDenied("HANDSHAKE_TLS_ERROR")
+    try:
+        from websockets.exceptions import ConnectionClosed, InvalidStatus
+    except ImportError:
+        return None  # optional transport is not installed for offline fixtures
+    if isinstance(error, InvalidStatus):
+        status = error.response.status_code
+        if 300 <= status < 400 or status in (401, 403):
+            return FeedDenied("HANDSHAKE_REFUSED")
+    if isinstance(error, ConnectionClosed) and error.rcvd is not None and _terminal_disconnect(error.rcvd.code):
+        return FeedDenied("FEED_CLOSE_DENIED")
+    return None
+
+
 @asynccontextmanager
 async def _production_socket():
     from websockets.exceptions import ConnectionClosed, InvalidStatus
@@ -171,15 +192,12 @@ async def _production_socket():
     try:
         async with _open_socket() as ws:
             yield ws
-    except InvalidStatus as err:
-        if 300 <= err.response.status_code < 400 or err.response.status_code in (401, 403):
-            raise FeedDenied("HANDSHAKE_REFUSED") from None
-        raise FeedError("HANDSHAKE_UNAVAILABLE") from None
-    except ssl.SSLError:
-        raise FeedDenied("HANDSHAKE_TLS_ERROR") from None
-    except ConnectionClosed as err:
-        if err.rcvd is not None and _terminal_disconnect(err.rcvd.code):
-            raise FeedDenied("FEED_CLOSE_DENIED") from None
+    except (InvalidStatus, ssl.SSLError, ConnectionClosed) as err:
+        terminal = _terminal_socket_error(err)
+        if terminal is not None:
+            raise terminal from None
+        if isinstance(err, InvalidStatus):
+            raise FeedError("HANDSHAKE_UNAVAILABLE") from None
         raise FeedError("FEED_CONNECTION_CLOSED") from None
 
 
@@ -376,20 +394,13 @@ class Feed:
         async with self.socket() as ws:
             try:
                 yield ws
-            except FeedDenied as exc:
-                latch(exc)
-                raise
             except Exception as exc:
-                # The production context manager translates ConnectionClosed
-                # only after unwinding the underlying socket. Latch a terminal
-                # close received by recv/send before that cleanup can mask it.
-                try:
-                    from websockets.exceptions import ConnectionClosed
-                except ImportError:
-                    ConnectionClosed = ()
-                if (isinstance(exc, ConnectionClosed) and exc.rcvd is not None
-                        and _terminal_disconnect(exc.rcvd.code)):
-                    latch(FeedDenied("FEED_CLOSE_DENIED"))
+                # The production context manager translates transport errors
+                # after unwind; classify using the same function before any
+                # awaited close can mask the original exception.
+                terminal = _terminal_socket_error(exc)
+                if terminal is not None:
+                    latch(terminal)
                 raise
             finally:
                 # The close handshake may wait; also fence in-flight REST results.
@@ -689,8 +700,13 @@ class _WireOutput:
 
 
 def _stdio_pipe_check():
+    import fcntl  # this explicit STDIO mode supports Linux directional pipes
+
     rd, wr, err = (os.fstat(fd) for fd in (0, 1, 2))
+    read_mode = fcntl.fcntl(0, fcntl.F_GETFL) & os.O_ACCMODE
+    write_mode = fcntl.fcntl(1, fcntl.F_GETFL) & os.O_ACCMODE
     if (not stat.S_ISFIFO(rd.st_mode) or not stat.S_ISFIFO(wr.st_mode)
+            or read_mode != os.O_RDONLY or write_mode != os.O_WRONLY
             or (rd.st_dev, rd.st_ino) == (wr.st_dev, wr.st_ino)
             or (wr.st_dev, wr.st_ino) == (err.st_dev, err.st_ino)):
         raise FeedDenied("STDIO_PIPES_REQUIRED")
