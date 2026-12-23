@@ -154,3 +154,142 @@ associazione e lo snapshot rientrano nella stessa finestra di freschezza;
 il ritardo non viene occultato né azzera l'età. Questa correzione è
 inclusa nel requisito TOR-REALTIME-RUNTIME già approvato. La prova
 autentica di WebSocket, recupero pubblicazioni e H24 resta separata.
+
+## Tranche di raccordo MCP locale (lettura del book già vincolato)
+
+Il tool esistente `sm_sx_toronto_book_view` ha ora un percorso opt-in dal
+`Feed` realtime al protocollo MCP STDIO locale, oltre al binding isolato
+storico. Non è un nuovo tool né una nuova funzionalità della roadmap:
+contratto e scope `sx_market_data` rimangono identici. Il modo precedente
+(di sola osservazione) è invariato. Esempio di comando del client MCP
+locale, con una selezione già verificata dal proprietario:
+
+```text
+simmer-master-sx-toronto-realtime --read-env /percorso/privato/read.env \
+  --book 'MARKETHASH=EVENTID' --mcp-stdio
+```
+
+Il profilo STDIO richiede il pin del proxy in `read.env` e la stessa
+verifica chain/account di `_startup`; se non è presente non effettua
+richieste. La selezione è fissata all'avvio dal processo fidato, non dal
+client: fino a 32 coppie esplicite; `tools/list` espone soltanto il book
+view, `tools/call` accetta un solo `market_hash` già incluso. Non espone
+strumenti account, ordini, token, sottoscrizioni o operazioni di scrittura;
+nessun parametro per modificare l'ambiente o la selezione. Non espone
+credenziali, account, eventId, eccezioni o identificativi di canale.
+
+La vista e il loop WS coesistono nello stesso event loop; una richiesta
+MCP legge soltanto lo snapshot in memoria, non avvia I/O o un refresh.
+`REST_SEED` e `STREAM` riportano rispettivamente lo snapshot REST ammesso
+ed il book WS ammesso. `STALE` e `UNAVAILABLE` hanno `data=null`; un book
+valido senza livelli ha invece due array vuoti. Il source storico
+`ISOLATED_BOOK` indica la vista del binding locale, non una certificazione
+autentica: i test iniettano fixture; il percorso produzione continua a
+richiedere i controlli documentati sopra. Un hash non autorizzato,
+parametri extra o un binding evento cambiato sono rifiutati senza
+fallback, anche se il client conosce un hash valido del catalogo.
+
+STDOUT è riservato ai messaggi MCP, nessuna telemetria di console vi viene
+mescolata. La fine della connessione STDIO ferma il proprio feed e una
+negazione terminale del feed arresta il server companion; nessun processo
+permanente o servizio HTTP viene avviato. Le disconnessioni transitorie
+seguono la politica di retry preesistente del feed, con vista nascosta
+finché non è nuovamente validata. Non si può combinare `--mcp-stdio` con
+`--observe-seconds`.
+
+La prova di accettazione locale usa il client SDK2 su memoria e sul vero
+entrypoint STDIO con callbacks provider sintetiche; scope, stato prima
+seed, book vuoto, pubblicazione, scadenza, disconnessione e lifecycle
+sono distinti. Non è una prova HTTPS/OAuth, non aggiorna il plugin né
+espone questo tool nella risorsa unificata remota. L'integrazione nel
+server unico e il funzionamento indipendente da qualsiasi client su una
+VPS continuativa sono prove/collegamenti residui di U52/U17/Q1/Q5;
+nessuna certificazione H24 o invio di operazioni è implicita.
+
+### Arresto terminale e pipe STDIO (R2)
+
+La prima revisione indipendente #180 ha riprodotto due difetti: un diniego
+WS non transitorio poteva essere sostituito da cancellazione/errore durante
+il close, e il reader STDIO predefinito dell'SDK poteva rimanere in attesa
+bloccante della pipe del client dopo il diniego. Nessuna certificazione
+sullo SHA R1.
+
+Il latch della generazione ora conserva anche i dinieghi di connessione,
+comando, sottoscrizione, revoca/disconnect e codice WS terminale già
+osservato prima della chiusura. L'esito terminale prevale su errore o
+cancellazione durante close e cleanup; i book sono invalidati prima del
+close. Nessuna nuova sessione a seguito di diniego. Gli errori transitori
+continuano a usare la politica retry precedente.
+
+Il nuovo modo STDIO è destinato alle pipe di un client locale Linux, non
+al terminale interattivo, a file regolari o a stderr unito al canale MCP.
+Usa le pipe distinte del proprio processo con fd privati non bloccanti;
+stdin originale è temporaneamente deviato a EOF e stdout a `/dev/null`
+mentre il canale protocollare appartiene al solo SDK. Il parser JSON-RPC,
+la negoziazione e le sessioni restano SDK MCP 2.4.0, con input/output
+asincroni espliciti. Niente thread di lettura/scrittura delle pipe,
+fallback bloccante o kill di processi esterni. Lettura per frame delimitati
+da newline, limite locale 4 MiB (superiore al book WS massimo e alle copie
+strutturata/testuale del risultato), nessuna troncatura; frame incompleto
+o sovradimensionato fallisce chiuso. L'attesa di leggibilità/scrivibilità
+è cancellabile anche se il client non produce altri dati o non consuma le
+risposte. Al termine vengono ripristinati i descriptor e i flag originari.
+Il controllo di pipe richiesto avviene prima del bootstrap remoto.
+
+Le regressioni R2 riproducono il diniego durante close e durante errore
+socket, inclusi i percorsi terminali di comando, sottoscrizione,
+disconnessione, token e close WS. I subprocess eseguono il vero modo CLI
+con SDK effettivo e provider fixture: EOF normale → exit 0; diniego con
+stdin tenuta aperta dopo initialize/tools/list → exit 2; diniego mentre
+stdout è piena e non viene drenata, stdin ancora aperta → exit 2. Il
+limite osservato nel test non equivale a una garanzia generale sul kernel
+o sul tempo di teardown di un GET già in corso (trasporto con timeout
+separato). No deploy, H24 o prova remota implicita.
+
+### Classificazione terminale unica (R3)
+
+La revisione R2 ha confermato la correzione di entrambe le pipe, ma ha
+mostrato che le eccezioni raw TLS e `InvalidStatus` HTTP 3xx/401/403
+classificate terminali dal trasporto di produzione potevano ancora essere
+mascherate durante il close. `_terminal_socket_error` è ora il solo
+classificatore per la traduzione produttiva e il latch anticipato, incluse
+le eccezioni `FeedDenied` e i codici WS terminali già documentati.
+La matrice di regressione usa il vero wrapper produttivo con socket
+sintetico: TLS, HTTP 302/399/401/403 e WS 3500 sia in ricezione sia in
+invio, con close normale, errore di close o fine concorrente del client.
+HTTP 503 resta transitorio anche in caso di errore di close. Il preflight
+Linux verifica inoltre `O_ACCMODE` (stdin `O_RDONLY`, stdout `O_WRONLY`):
+pipe invertite sono negate prima del bootstrap remoto.
+
+### Diniego osservato dal task figlio e drain dei callback (R4)
+
+La revisione R3 ha riprodotto il caso in cui `recv()` aveva già sollevato
+un errore terminale, ma il task chiamante non aveva ancora letto il suo
+risultato quando iniziava cancellazione/close. Lo stesso vale per un
+callback bloccante token/seed che osserva un diniego mentre è in corso il
+teardown. La vista era nascosta ma l'esito poteva essere falso `0` o
+`RECONNECTING`.
+
+Il wrapper dell'I/O asincrono usa il classificatore condiviso **nel task
+che osserva l'eccezione**, chiude subito la vista della generazione e
+memorizza il diniego prima del ritorno al chiamante. Un frame ricevuto ma
+non ancora analizzato non è reinterpretato come diniego. I callback
+bloccanti hanno task di risultato separati e shielded, appartenenti alla
+singola generazione: un waiter cancellato non scarta l'esito già
+osservato. Token e payload completati non sono conservati nel registro
+dei task. Le richieste seed 401/403 o `FeedDenied` vengono registrate
+senza duplicare il contatore; gli altri errori conservano la politica
+preesistente. Il close nasconde immediatamente le viste e annulla i
+consumer; prima di una nuova generazione i risultati in corso vengono
+drenati fino a 40 secondi (due GET con timeout per lo snapshot/catalogo
+più margine). Un esito ancora ignoto a quella scadenza, o drain
+interrotto, termina in diniego e impedisce il riuso della stessa istanza
+Feed; nessun retry su callback incerto. Un thread già entrato in I/O non
+può essere forzatamente cancellato: il trasporto effettivo mantiene i
+propri timeout e il dato non può essere pubblicato dopo la chiusura.
+
+Le regressioni comprendono `recv` terminale prima del client EOF,
+`recv` durante refresh/close, callback seed negato durante refresh,
+callback token negato durante client close e timeout deterministico con
+istanza non riutilizzabile. Restano prove offline, non H24, nuove
+sottoscrizioni o qualifica di provider/client reale.
