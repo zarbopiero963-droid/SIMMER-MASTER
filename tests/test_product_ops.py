@@ -58,6 +58,192 @@ class PrivateOpsTests(unittest.TestCase):
         self.assertFalse(report["service_started"])
         self.assertEqual(report["provider_calls"], 0)
 
+    def update_manifest_fixture(self):
+        old = self.root / "current-private-bundle"
+        new = self.root / "candidate-private-bundle"
+        old.mkdir(mode=0o700)
+        new.mkdir(mode=0o700)
+        return old, new
+
+    def write_manifest(self, directory, wheels=None, *, raw=None):
+        if raw is None:
+            raw = json.dumps({"schema": 1, "wheels": wheels}, sort_keys=True).encode()
+        target = directory / "manifest.json"
+        target.write_bytes(raw)
+        target.chmod(0o600)
+        return hashlib.sha256(raw).hexdigest()
+
+    def compare_manifest_fixture(self, old, new, old_sha, new_sha):
+        # Deny any read beyond the single bounded manifest in each directory,
+        # regardless of whether a wheels/ folder or secret exists beside it.
+        real_file = setup._file
+        def file(fd, name, limit, *, secret):
+            self.assertEqual((name, limit, secret), ("manifest.json", 1048576, False))
+            return real_file(fd, name, limit, secret=secret)
+        with patch.object(setup, "_file", side_effect=file) as access:
+            report = ops.compare_update_manifests(old, new,
+                current_sha256=old_sha, candidate_sha256=new_sha)
+        self.assertEqual(access.call_count, 2)
+        self.redact(report)
+        for private in (old_sha, new_sha, "simmer_master-",
+                        "fixture-package", "manifest.json"):
+            self.assertNotIn(private, str(report))
+        self.assertEqual(report["wheel_payload_verification"], "NOT_RUN")
+        self.assertEqual(report["source_provenance"], "NOT_ATTESTED_BY_PINS")
+        self.assertEqual(report["version_ordering"], "NOT_INFERRED")
+        self.assertEqual(report["installed_release_identity"], "NOT_VERIFIED")
+        self.assertEqual(report["compatibility"], "NOT_VERIFIED")
+        self.assertEqual(report["activation"], "BLOCKED_MANIFEST_ONLY")
+        self.assertEqual(report["update_action"], "NONE")
+        self.assertEqual(report["h24"], "NOT_RUN")
+        return report
+
+    def test_update_manifest_identical_and_declaration_equivalence(self):
+        old, new = self.update_manifest_fixture()
+        wheels = {"simmer_master-0.2.0-py3-none-any.whl": "a" * 64,
+                  "fixture-package-1-py3-none-any.whl": "b" * 64}
+        old_sha = self.write_manifest(old, wheels)
+        new_sha = self.write_manifest(new, wheels)
+        (old / "wheels").symlink_to(self.root / "never-open")
+        (new / setup.SECRET_FILE).symlink_to(self.root / "never-open")
+        report = self.compare_manifest_fixture(old, new, old_sha, new_sha)
+        self.assertEqual(report["comparison"], "IDENTICAL_PINNED_MANIFEST")
+        self.assertEqual(report["application"], "APPLICATION_WHEEL_DECLARATION_UNCHANGED")
+        self.assertEqual(report["wheel_declaration_delta"],
+                         {"unchanged": 2, "hash_changed": 0, "added": 0, "removed": 0})
+        new_sha = self.write_manifest(new, raw=json.dumps(
+            {"schema": 1, "wheels": wheels}, indent=2).encode())
+        report = self.compare_manifest_fixture(old, new, old_sha, new_sha)
+        self.assertEqual(report["comparison"], "DIFFERENT_BYTES_SAME_WHEEL_DECLARATIONS")
+
+    def test_update_manifest_difference_not_upgrade_or_activation(self):
+        old, new = self.update_manifest_fixture()
+        app = "simmer_master-0.2.0-py3-none-any.whl"
+        unchanged = "fixed-1-py3-none-any.whl"
+        changed = "fixture-package-1-py3-none-any.whl"
+        old_sha = self.write_manifest(old, {app: "a"*64, unchanged: "b"*64,
+            changed: "c"*64, "retired-1-py3-none-any.whl": "d"*64})
+        new_sha = self.write_manifest(new, {app: "b"*64, unchanged: "b"*64,
+            changed: "b"*64, "added-1-py3-none-any.whl": "e"*64})
+        before = {p: p.read_bytes() for p in (old / "manifest.json", new / "manifest.json")}
+        report = self.compare_manifest_fixture(old, new, old_sha, new_sha)
+        self.assertEqual(report["comparison"], "DIFFERENT_WHEEL_DECLARATIONS")
+        self.assertEqual(report["application"], "APPLICATION_WHEEL_HASH_CHANGED")
+        self.assertEqual(report["wheel_declaration_delta"],
+                         {"unchanged": 1, "hash_changed": 2, "removed": 1, "added": 1})
+        self.assertEqual(report["dependency_declaration_delta"],
+                         {"unchanged": 1, "hash_changed": 1, "removed": 1, "added": 1})
+        for path, raw in before.items():
+            self.assertEqual(path.read_bytes(), raw)
+        self.assertEqual(set(old.iterdir()), {old / "manifest.json"})
+        self.assertEqual(set(new.iterdir()), {new / "manifest.json"})
+        # Same digest but lower-looking version: only name difference, not newer.
+        new_sha = self.write_manifest(new, {"simmer_master-0.1.0-py3-none-any.whl": "a"*64,
+                                           unchanged: "b"*64})
+        report = self.compare_manifest_fixture(old, new, old_sha, new_sha)
+        self.assertEqual(report["application"], "APPLICATION_WHEEL_NAME_CHANGED")
+        self.assertEqual(report["version_ordering"], "NOT_INFERRED")
+
+    def test_update_manifest_requires_two_exact_pins(self):
+        old, new = self.update_manifest_fixture()
+        wheels = {"simmer_master-0.2.0-py3-none-any.whl": "a"*64}
+        old_sha = self.write_manifest(old, wheels)
+        new_sha = self.write_manifest(new, wheels | {"new-1.whl": "b"*64})
+        for pin in (None, True, "", "A"*64, "f"*63, "0"*64):
+            for pair in ((pin, new_sha), (old_sha, pin)):
+                with self.subTest(pin=pin, pair=pair), self.assertRaises(setup.SetupError):
+                    ops.compare_update_manifests(old, new,
+                        current_sha256=pair[0], candidate_sha256=pair[1])
+        (new / "manifest.json").write_bytes((new / "manifest.json").read_bytes() + b" ")
+        with self.assertRaisesRegex(setup.SetupError, "UPDATE_MANIFEST_PIN_MISMATCH"):
+            ops.compare_update_manifests(old, new, current_sha256=old_sha, candidate_sha256=new_sha)
+
+    def test_update_manifest_rejects_malformed_and_ambiguous_declarations(self):
+        old, new = self.update_manifest_fixture()
+        app = "simmer_master-0.2.0-py3-none-any.whl"
+        old_sha = self.write_manifest(old, {app: "a"*64})
+        malformed = [
+            {"schema": True, "wheels": {app: "a"*64}},
+            {"schema": 2, "wheels": {app: "a"*64}},
+            {"schema": 1, "wheels": {app: "a"*64}, "extra": 0},
+            {"schema": 1, "wheels": {}},
+            {"schema": 1, "wheels": [app]},
+            {"schema": 1, "wheels": {"only-dependency.whl": "a"*64}},
+            {"schema": 1, "wheels": {app: "a"*64, "simmer_master-second.whl": "b"*64}},
+            {"schema": 1, "wheels": {app: "a"*64, "fixture-package.whl": "b"*64,
+                                     "FIXTURE-PACKAGE.WHL.whl": "b"*64, "FIXTURE-PACKAGE.whl": "b"*64}},
+            {"schema": 1, "wheels": {app: "a"*64, "../escape.whl": "b"*64}},
+            {"schema": 1, "wheels": {app: "a"*64, "invalid.txt": "b"*64}},
+            {"schema": 1, "wheels": {app: None}},
+            {"schema": 1, "wheels": {app: "A"*64}},
+            {"schema": 1, "wheels": {app: "a"*64, **{f"dep-{i}.whl": "b"*64 for i in range(512)}}},
+        ]
+        for value in malformed:
+            sha = self.write_manifest(new, raw=json.dumps(value).encode())
+            with self.subTest(schema=type(value["schema"]), count=len(value["wheels"])), self.assertRaises(setup.SetupError):
+                ops.compare_update_manifests(old, new, current_sha256=old_sha, candidate_sha256=sha)
+        for raw in (b'{"schema":1,"schema":1,"wheels":{}}',
+                    ('{"schema":1,"wheels":{"'+app+'":"'+("a"*64)+'","'+app+'":"'+("b"*64)+'"}}').encode(),
+                    b'{"schema":1,"wheels":{"x":NaN}}', b"x"*(1048576+1)):
+            sha = self.write_manifest(new, raw=raw)
+            with self.assertRaises(setup.SetupError):
+                ops.compare_update_manifests(old, new, current_sha256=old_sha, candidate_sha256=sha)
+
+    def test_update_manifest_rejects_unsafe_file_and_directory(self):
+        old, new = self.update_manifest_fixture()
+        wheels = {"simmer_master-0.2.0-py3-none-any.whl": "a"*64}
+        sha = self.write_manifest(old, wheels)
+        self.write_manifest(new, wheels)
+        file = new / "manifest.json"
+        raw = file.read_bytes()
+        file.unlink()
+        for kind in ("symlink", "fifo", "hardlink", "writable"):
+            with self.subTest(kind=kind):
+                if kind == "symlink":
+                    file.symlink_to(old / "manifest.json")
+                elif kind == "fifo":
+                    os.mkfifo(file, 0o600)
+                elif kind == "hardlink":
+                    os.link(old / "manifest.json", file)
+                else:
+                    file.write_bytes(raw)
+                    file.chmod(0o666)
+                with self.assertRaises((OSError, setup.SetupError)):
+                    ops.compare_update_manifests(old, new, current_sha256=sha, candidate_sha256=sha)
+                file.unlink()
+        self.write_manifest(new, wheels)
+        alias = self.root / "private-alias"
+        alias.symlink_to(new, target_is_directory=True)
+        for path in (alias, Path("relative"), new / ".." / new.name):
+            with self.assertRaises((OSError, setup.SetupError)):
+                ops.compare_update_manifests(old, path, current_sha256=sha, candidate_sha256=sha)
+        new.chmod(0o755)
+        with self.assertRaisesRegex(setup.SetupError, "DIRECTORY_NOT_PRIVATE"):
+            ops.compare_update_manifests(old, new, current_sha256=sha, candidate_sha256=sha)
+
+    def test_update_manifest_cli_redacted_and_financial_guard(self):
+        old, new = self.update_manifest_fixture()
+        sha = self.write_manifest(old, {"simmer_master-0.2.0-py3-none-any.whl": "a"*64})
+        self.write_manifest(new, {"simmer_master-0.2.0-py3-none-any.whl": "a"*64})
+        args = ["compare-update-manifests", "--current-dir", str(old), "--candidate-dir", str(new),
+                "--current-sha256", sha, "--candidate-sha256", sha]
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(ops.main(args), 0)
+            report = json.loads(out.getvalue())
+            self.redact(report)
+            self.assertEqual(report["comparison"], "IDENTICAL_PINNED_MANIFEST")
+            self.assertEqual(err.getvalue(), "")
+        with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
+            with patch.dict(os.environ, {"SIMMER_MASTER_ENABLE_LIVE": "false"}):
+                self.assertEqual(ops.main(args), 2)
+            self.assertEqual(out.getvalue(), "")
+            self.assertIn("FINANCIAL_CONFIGURATION_DENIED", err.getvalue())
+            self.assertNotIn(str(old), err.getvalue())
+        with contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(ops.main(args[:-1] + ["invalid-private-pin"]), 2)
+            self.assertNotIn("invalid-private-pin", err.getvalue())
+            self.assertNotIn(str(new), err.getvalue())
+
     def test_roundtrip_catalog_and_account_inert(self):
         for profile in (setup.CATALOG, setup.ACCOUNT):
             with self.subTest(profile=profile):

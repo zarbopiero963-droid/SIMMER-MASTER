@@ -163,3 +163,44 @@ dovranno essere verificati separatamente. Una sessione completata non
 equivale a H24 certificato; nessun PASS H24 è emesso. Questa tranche è
 autonoma, non sostituisce le prove congiunte su Agent37 Basic e non
 autorizza alcuna pubblicazione.
+
+
+## Tranche: avviso offline di differenze tra manifest di aggiornamento
+
+Il titolare può confrontare le **dichiarazioni** dei manifest U98 corrente
+e candidato, senza scaricare, leggere o installare i wheel:
+
+```text
+simmer-master-product-ops compare-update-manifests --current-dir BUNDLE_CORRENTE --current-sha256 PIN_CORRENTE --candidate-dir BUNDLE_CANDIDATO --candidate-sha256 PIN_CANDIDATO
+```
+
+Entrambe sono directory assolute private (0700) e i due pin SHA-256
+devono provenire da evidenze esterne fidate, indipendenti dai file da
+confrontare. Il comando legge solo `manifest.json`, con limiti e schema
+di dichiarazione coerenti con il verificatore U98 (1 MiB, schema 1,
+massimo 512 nomi wheel univoci anche senza distinzione di maiuscole,
+digest SHA-256 e un solo wheel dell'applicazione). Rifiuta symlink,
+hardlink, file non regolari, pin errato, campi sconosciuti o duplicati.
+La lettura controlla il digest dei byte effettivamente acquisiti.
+Non legge i wheel, la ricevuta installata, configurazioni, log, token,
+credenziali o dati DB. Non effettua chiamate di rete né scrive file.
+
+Il report distingue manifest identici, byte diversi con dichiarazioni
+identiche, o dichiarazioni diverse. Segnala se il nome o l'hash dichiarato
+del wheel applicativo è cambiato; mostra solo conteggi aggregati di nomi
+aggiunti, rimossi, invariati e hash dichiarati cambiati, anche per le
+dipendenze. Non espone nomi, pin, percorsi o contenuti privati. Il codice
+d'uscita 0 indica esclusivamente il confronto riuscito dei manifest
+pinnati, non una release installabile né un aggiornamento autorizzato;
+input malformati o non verificabili restituiscono 2.
+
+**Nessun ordinamento di versioni o raccomandazione di upgrade/downgrade.**
+Anche un confronto identico non prova l'integrità dei wheel, la provenienza
+del sorgente o la corrispondenza a una release installata. Occorre la
+verifica completa U98 su un bundle effettivamente disponibile, la revisione
+delle evidenze, la compatibilità e l'autorizzazione del titolare prima di
+un'installazione separata; restano distinti restore single-writer, check
+della release, migrazione e rollback. Il comando non seleziona release,
+non avvia processi o servizi e non abilita attività finanziarie; `LIVE OFF`.
+Nessuna notifica automatica, sorveglianza di versioni pubbliche, verifica
+di compatibilità reale o H24 è dimostrata: PRODUCT-OPS resta residua.
