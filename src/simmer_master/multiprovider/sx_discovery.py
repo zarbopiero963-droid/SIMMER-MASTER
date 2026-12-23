@@ -14,7 +14,7 @@ _FILTERS = frozenset({
     "onlyMainLine", "eventId", "leagueId", "sportIds", "liveOnly",
     "betGroup", "type", "pageSize", "gameTime",
 })
-_TEXT = ("status", "sportXEventId", "outcomeOneName", "outcomeTwoName", "outcomeVoidName",
+_TEXT = ("status", "outcomeOneName", "outcomeTwoName", "outcomeVoidName",
          "group1", "leagueLabel", "sportLabel")
 _WHOLE = ("sportId", "leagueId", "type", "gameTime")
 _BOOL = ("liveEnabled", "mainLine", "hasVolume")
@@ -22,6 +22,17 @@ _BOOL = ("liveEnabled", "mainLine", "hasVolume")
 
 def _project(record):
     market = {"marketHash": record["marketHash"]}
+    # SX's documented V3 Market row uses sportXeventId (lowercase e).
+    # D1 has historically exposed the normalized sportXEventId field. Retain
+    # that existing output and accept its historical upstream spelling only
+    # when unambiguous. Never choose between conflicting or invalid aliases.
+    event_ids = [record[k] for k in ("sportXeventId", "sportXEventId") if k in record]
+    if event_ids:
+        if (any(type(v) is not str or not 1 <= len(v) <= 512
+                or not v.isprintable() or v != v.strip() for v in event_ids)
+                or len(set(event_ids)) != 1):
+            raise ValueError("Invalid Toronto market event identity")
+        market["sportXEventId"] = event_ids[0]
     for key in _TEXT:
         value = record.get(key)
         if type(value) is str and 0 < len(value) <= 512 and value.isprintable():

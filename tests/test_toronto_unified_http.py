@@ -73,6 +73,40 @@ class UnifiedTests(unittest.TestCase):
             for discovery in (False,True):
                 with self.subTest(modern=modern,discovery=discovery):asyncio.run(proof(modern,discovery))
 
+    def test_documented_market_event_identity_on_unified_discovery(self):
+        class MarketBoundary(Boundary):
+            def __init__(self):
+                super().__init__()
+                self.conflict=False
+            def public(self,url,pairs):
+                self.requests.append(("public",url,pairs))
+                data={"markets":[{"marketHash":HASH,"sportXeventId":"L8",
+                     **({"sportXEventId":"L9"} if self.conflict else {})}]}
+                return 200,json.dumps({"status":"success","data":data}).encode()
+        async def proof():
+            b,f=MarketBoundary(),Fixture()
+            async with listening(b,assembly=assembly(b,f,True)) as origin,httpx.AsyncClient(
+                    headers={"Authorization":"Bearer "+CREDENTIAL},trust_env=False) as http:
+                async with streamable_http_client(origin+catalog.PATH,http_client=http) as (r,w,_):
+                    async with ClientSession(r,w) as c:
+                        await c.discover()
+                        raw_result=await c.call_tool("sm_sx_get_active_markets",{"eventId":"L8"})
+                        self.assertFalse(raw_result.is_error,raw_result.content)
+                        self.assertEqual(raw_result.structured_content["data"]["markets"][0]["sportXeventId"],"L8")
+                        args={"filters":{"eventId":"L8"},"maxPages":1}
+                        projected=await c.call_tool(catalog.D1_CATALOG,args)
+                        self.assertFalse(projected.is_error,projected.content)
+                        self.assertTrue(projected.structured_content["complete"])
+                        self.assertEqual(projected.structured_content["markets"],
+                                         [{"marketHash":HASH,"sportXEventId":"L8"}])
+                        b.conflict=True
+                        denied=await c.call_tool(catalog.D1_CATALOG,args)
+                        self.assertFalse(denied.is_error,denied.content)
+                        self.assertFalse(denied.structured_content["complete"])
+                        self.assertEqual(denied.structured_content["reason"],"INVALID_PAGE")
+                        self.assertEqual(denied.structured_content["markets"],[])
+        asyncio.run(proof())
+
     def test_invalid_claims_and_legacy_path(self):
         async def proof():
             b,f=Boundary(),Fixture()

@@ -36,6 +36,39 @@ class TorontoDiscoveryTests(unittest.TestCase):
         self.assertEqual(self.requests[1][1]["paginationKey"], "p1")
         self.assertEqual(self.requests[0][1]["leagueId"], self.requests[1][1]["leagueId"])
 
+    def test_documented_market_event_identity_and_legacy_alias(self):
+        for identity in ({"sportXeventId":"L8"}, {"sportXEventId":"L8"},
+                         {"sportXeventId":"L8","sportXEventId":"L8"}):
+            with self.subTest(identity=identity):
+                result = read_toronto_catalog(self.reader([(200,{"markets":[
+                    {"marketHash":A, **identity}]})]), filters={"eventId":"L8"})
+                self.assertTrue(result.complete)
+                # Existing normalized D1 output stays stable.
+                self.assertEqual(result.rows, ({"marketHash":A,"sportXEventId":"L8"},))
+                self.assertEqual(self.requests[0][1]["eventId"],"L8")
+
+    def test_market_event_conflicting_invalid_and_missing_identity(self):
+        for identity in ({"sportXeventId":"L8","sportXEventId":"L9"},
+                         {"sportXeventId":"L8","sportXEventId":None},
+                         {"sportXeventId":12}, {"sportXEventId":"   "},
+                         {"sportXeventId":"L9"}, {}):
+            with self.subTest(identity=identity):
+                result=read_toronto_catalog(self.reader([(200,{"markets":[
+                    {"marketHash":A,**identity}]})]),filters={"eventId":"L8"})
+                self.assertFalse(result.complete)
+                self.assertEqual(result.rows, ())
+        # Missing identity is not invented for an unfiltered discovery page.
+        result=read_toronto_catalog(self.reader([(200,{"markets":[{"marketHash":A}]})]),
+                                    filters={})
+        self.assertTrue(result.complete)
+        self.assertEqual(result.rows, ({"marketHash":A},))
+
+    def test_unfiltered_conflicting_aliases_are_never_silently_selected(self):
+        result=read_toronto_catalog(self.reader([(200,{"markets":[
+            {"marketHash":A,"sportXeventId":"L8","sportXEventId":"L9"}]})]), filters={})
+        self.assertEqual(result.rows, ())
+        self.assertFalse(result.complete)
+
     def test_no_caller_cursor_identity_or_scope_override(self):
         reader = self.reader([])
         for filters in ({"paginationKey": "x"}, {"account": "other"},
