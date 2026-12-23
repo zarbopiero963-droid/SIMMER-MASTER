@@ -37,6 +37,43 @@ class CgroupDiagnosticsTests(unittest.TestCase):
             with self.subTest(member=member, length=len(mount)), self.assertRaises(ValueError):
                 cg._location(member,mount)
 
+    def test_strict_mountinfo_grammar(self):
+        for mount in [
+            MOUNT.replace(b" 26 ",b" bogus "),
+            MOUNT.replace(b" 26 ",b" 0 "),
+            MOUNT.replace(b"0:29",b"XYZ"),
+            MOUNT.replace(b"0:29",b"0:29:30"),
+            MOUNT.replace(b" ro - ",b" nonoptions - "),
+            MOUNT.replace(b" ro - ",b" ro,rw - "),
+            MOUNT.replace(b"cgroup rw",b"cgroup rw extra"),
+            MOUNT.replace(b" / /sys",b" relative /sys"),
+            MOUNT+b"29 26 0:30 relative /other ro - tmpfs tmpfs ro\n",
+            MOUNT+b"29 26 0:30 / /../other ro - tmpfs tmpfs ro\n",
+            MOUNT.replace(b" ro - ",b" ro shared:not-numeric - "),
+            MOUNT.replace(b" ro - ",b" ro bad: - "),
+            MOUNT.replace(b" 26 ",b"\v26 "),
+            MOUNT.replace(b" ro - ",b" ro -\t"),
+            MOUNT+b"\n",
+        ]:
+            with self.subTest(mount=mount),self.assertRaises(ValueError):
+                cg._location(b"0::/\n",mount)
+        optional=MOUNT.replace(b" ro - ",b" ro,nosuid shared:5 future:tag unbindable - ")
+        unrelated=b"29 26 0:30 / /other\\040dir ro - tmpfs tmpfs ro,size=1k\n"
+        self.assertEqual(cg._location(b"0::/\n",optional+unrelated),(28,()))
+
+    def test_invalid_ascii_separators_and_keys(self):
+        for name,raw in [
+            ("cpu.max",b"1\v2"), ("memory.max",b"\x0b1\x0c"),
+            ("cpu.stat",b"usage_usec\v1"),
+            ("cpu.stat",b"usage_usec 1\n\xff 2"),
+            ("cpu.stat",b"usage_usec 1\nfut!ure 2"),
+            ("cpu.stat",b"usage_usec 1\n\n"),
+            ("memory.current",b"1\r\n"),
+            ("cpu.max",b"1\t2"),
+        ]:
+            with self.subTest(name=name,raw=raw),self.assertRaises(ValueError):
+                cg._parse_metric(name,raw)
+
     def test_parse_metrics(self):
         self.assertEqual(cg._parse_metric("cpu.max",b"max 100000\n"),
                          {"quota_usec":"MAX_LOCAL_DECLARATION","period_usec":100000})
@@ -62,6 +99,14 @@ class CgroupDiagnosticsTests(unittest.TestCase):
         ]:
             with self.subTest(name=name,length=len(raw)),self.assertRaises(ValueError):
                 cg._parse_metric(name,raw)
+
+    def test_fdinfo_mount_id_grammar(self):
+        for raw in (b"mnt_id:\v28\n",b"mnt_id: 0\n",b"mnt_id: 28\r\n",
+                    b"mnt_id: 28\nmnt_id: 28\n",b"mnt_id: 28 extra\n"):
+            with patch.object(cg,"_read_bounded",return_value=raw),self.assertRaises(ValueError):
+                cg._mount_id(9)
+        with patch.object(cg,"_read_bounded",return_value=b"pos:\t0\nmnt_id:\t28\n"):
+            self.assertEqual(cg._mount_id(9),28)
 
     @unittest.skipUnless(hasattr(os, "O_NOFOLLOW"), "Linux descriptor-specific probe")
     def test_mount_id_mismatch_rejected(self):
@@ -125,6 +170,21 @@ class CgroupDiagnosticsTests(unittest.TestCase):
             r=self.run_observe(**kwargs)
             self.assertEqual(r["hierarchy"],"NOT_VERIFIABLE")
             self.assertEqual(set(r["metrics"].values()),{"NOT_VERIFIABLE"})
+
+    def test_bad_mount_blocks_before_open_and_invalid_metric_blocks_cli(self):
+        bad=MOUNT.replace(b" 26 ",b" bogus ")
+        with (patch.object(cg.sys,"platform","linux"),patch.object(cg.os,"O_PATH",0,create=True),
+              patch.object(cg.setup,"_financial_guard"),
+              patch.object(cg,"_read_bounded",side_effect=[b"0::/\n",bad]),
+              patch.object(cg,"_open_group") as opened):
+            r=cg.observe_local_cgroup()
+            self.assertEqual(r["hierarchy"],"NOT_VERIFIABLE")
+            opened.assert_not_called()
+        r=self.run_observe(reads=[b"1\v2",b"usage_usec 1\n\xff 2",b"1-2",b"max",b"0"])
+        self.assertEqual(r["metrics"]["cpu.max"],"NOT_VERIFIABLE")
+        self.assertEqual(r["metrics"]["cpu.stat"],"NOT_VERIFIABLE")
+        with patch.object(cg,"observe_local_cgroup",return_value=r),contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(product_ops.main(["observe-cgroup"]),2)
 
     def test_partial_metric(self):
         r=self.run_observe(reads=[OSError("private"),b"usage_usec 1",b"1-2",b"max",b"bad"])

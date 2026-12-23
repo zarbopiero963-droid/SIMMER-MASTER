@@ -374,6 +374,11 @@ file), accetta soltanto un mount cgroup2 univoco nella posizione standard
 `/sys/fs/cgroup`, con root visibile "/" e membership compatibile.
 Gerarchie v1/ibride, mount alternativi, percorsi ambigui e componenti
 non supportati restano NOT_VERIFIABLE: nessun fallback, elevazione o mount.
+La grammatica dei record mountinfo viene verificata su tutte le righe
+(ID, parent ID, major:minor, percorsi assoluti ed escape kernel, opzioni,
+campi opzionali, campi a destra); i tag futuri ben formati sono ignorati.
+Si accettano record ASCII delimitati da LF, senza normalizzare caratteri
+di controllo anomali. Fonte: [proc_pid_mountinfo(5)](https://man7.org/linux/man-pages/man5/proc_pid_mountinfo.5.html).
 I descrittori delle directory sono aperti senza seguire link; i file
 ammessi sono fissati a inode e mount con O_PATH prima della lettura
 (max 16 KiB ciascuno). Controllati membership e identità root/gruppo

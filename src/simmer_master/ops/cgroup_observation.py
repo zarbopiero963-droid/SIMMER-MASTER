@@ -25,11 +25,70 @@ def _uint(token):
     return int(token)
 
 
+def _ascii_rows(raw):
+    # procfs/cgroup records are LF-separated. Do not let bytes.split()/strip()
+    # silently normalize other ASCII controls or non-ASCII field names.
+    if not raw or any(c != 10 and not 32 <= c <= 126 for c in raw):
+        raise ValueError("invalid record encoding")
+    if raw.endswith(b"\n"):
+        raw = raw[:-1]
+    rows = raw.split(b"\n")
+    if any(not line or line.startswith(b" ") or line.endswith(b" ") for line in rows):
+        raise ValueError("invalid record boundaries")
+    return rows
+
+
+def _fields(line):
+    return [word for word in line.split(b" ") if word]
+
+
+def _absolute_mount_path(token):
+    # Kernel escaping for whitespace and backslash. Never decode these
+    # paths or use them for traversal; only exact standard mount accepted.
+    if (not token.startswith(b"/") or b"\\" in re.sub(rb"\\(?:040|011|012|134)", b"", token)
+            or token != b"/" and any(part in (b"", b".", b"..") for part in token[1:].split(b"/"))):
+        raise ValueError("invalid mount path")
+
+
+def _options(token):
+    parts = token.split(b",")
+    if (parts[0] not in (b"ro", b"rw") or any(not part for part in parts)
+            or any(part in (b"ro", b"rw") for part in parts[1:])):
+        raise ValueError("invalid mount options")
+
+
+def _mount_fields(left, right):
+    if len(left) < 6 or len(right) != 3:
+        raise ValueError("invalid mount metadata")
+    identity, parent = _uint(left[0]), _uint(left[1])
+    device = left[2].split(b":")
+    if not identity or not parent or len(device) != 2:
+        raise ValueError("invalid mount metadata")
+    _uint(device[0])
+    _uint(device[1])
+    _absolute_mount_path(left[3])
+    _absolute_mount_path(left[4])
+    _options(left[5])
+    _options(right[2])
+    if not re.fullmatch(rb"[A-Za-z0-9._-]+", right[0]):
+        raise ValueError("invalid filesystem type")
+    for option in left[6:]:
+        tag, sep, value = option.partition(b":")
+        if not re.fullmatch(rb"[A-Za-z0-9_-]+", tag) or (sep and not value):
+            raise ValueError("invalid optional mount field")
+        if tag in (b"shared", b"master", b"propagate_from") and (not sep or not _uint(value)):
+            raise ValueError("invalid optional mount identity")
+        if tag == b"unbindable" and sep:
+            raise ValueError("invalid unbindable field")
+        # Future well-formed optional tags are ignored (mountinfo grammar).
+    return identity
+
+
 def _location(membership, mounts):
     """Only unambiguous standard unified mount; no alternate paths."""
     if len(membership) > _MAX_META or len(mounts) > _MAX_META:
         raise ValueError("oversized metadata")
-    lines = membership.splitlines()
+    lines = _ascii_rows(membership)
     if len(lines) != 1 or not lines[0].startswith(b"0::/"):
         raise ValueError("unsupported hierarchy")
     path = lines[0][4:]
@@ -39,17 +98,15 @@ def _location(membership, mounts):
     found = []
     at_root = 0
     mount_ids = set()
-    for line in mounts.splitlines():
+    for line in _ascii_rows(mounts):
         # Kernel paths with whitespace/backslashes are escaped; do not decode
         # alternate roots or mountpoints into filesystem paths.
         groups = line.split(b" - ")
         if len(groups) != 2:
             raise ValueError("invalid mount metadata")
-        left, right = groups[0].split(), groups[1].split()
-        if len(left) < 6 or len(right) < 3:
-            raise ValueError("invalid mount metadata")
-        identity = _uint(left[0])
-        if identity == 0 or identity in mount_ids:
+        left, right = _fields(groups[0]), _fields(groups[1])
+        identity = _mount_fields(left, right)
+        if identity in mount_ids:
             raise ValueError("invalid or duplicate mount identity")
         mount_ids.add(identity)
         if left[4] == b"/sys/fs/cgroup":
@@ -81,10 +138,14 @@ def _current_location():
 
 def _mount_id(fd):
     raw = _read_bounded(f"/proc/self/fdinfo/{fd}", _MAX_VALUE)
-    rows = [line.split() for line in raw.splitlines() if line.startswith(b"mnt_id:")]
-    if len(rows) != 1 or len(rows[0]) != 2:
+    rows = [line for line in raw.split(b"\n") if line.startswith(b"mnt_id:")]
+    match = re.fullmatch(rb"mnt_id:[ \t]+([0-9]+)", rows[0]) if len(rows) == 1 else None
+    if match is None:
         raise ValueError("mount identity unavailable")
-    return _uint(rows[0][1])
+    identity = _uint(match[1])
+    if not identity:
+        raise ValueError("mount identity unavailable")
+    return identity
 
 
 def _opened_directory(stack, parent, name, mount_id=None):
@@ -145,9 +206,10 @@ def _parse_metric(name, raw):
     if name == "cpu.stat":
         result = {}
         seen = set()
-        for line in raw.splitlines():
-            tokens = line.split()
-            if len(tokens) != 2 or tokens[0] in seen:
+        for line in _ascii_rows(raw):
+            tokens = _fields(line)
+            if (len(tokens) != 2 or tokens[0] in seen
+                    or not re.fullmatch(rb"[A-Za-z0-9_.-]+", tokens[0])):
                 raise ValueError("invalid cpu.stat")
             seen.add(tokens[0])
             value = _uint(tokens[1])
@@ -156,9 +218,10 @@ def _parse_metric(name, raw):
         if "usage_usec" not in result:
             raise ValueError("missing cpu usage")
         return result
-    line = raw.strip()
-    if b"\n" in line or b"\r" in line:
+    rows = _ascii_rows(raw)
+    if len(rows) != 1:
         raise ValueError("invalid metric")
+    line = rows[0]
     if name == "cpuset.cpus.effective":
         ranges = line.split(b",")
         previous = -1
@@ -173,7 +236,7 @@ def _parse_metric(name, raw):
             count += hi - lo + 1
             previous = hi
         return count
-    tokens = line.split()
+    tokens = _fields(line)
     if name == "cpu.max":
         if len(tokens) != 2:
             raise ValueError("invalid cpu.max")
