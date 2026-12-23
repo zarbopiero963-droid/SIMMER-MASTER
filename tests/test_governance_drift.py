@@ -77,6 +77,33 @@ class TestGovernanceDrift(unittest.TestCase):
         dropped = re.sub(r"^## 21\. .+$", "### 21. rimossa", text, count=1, flags=re.M)
         self.assertEqual(violations(dropped, RULES)[0][0], "SECTIONS")
 
+    def test_collaborative_governance_guardrails_are_individually_detectable(self):
+        # The detection is textual, not a proof of compliance or owner approval.
+        text = agents_text()
+        required = {
+            "4": (
+                "Una sola PR in lavorazione alla volta.",
+                "**al massimo due PR attive indipendenti, una per autore**",
+                "**Una sola attività su VPS o provider alla volta**",
+                "**merge sequenziali**",
+                "Attendere CI post-merge verde prima della successiva integrazione.",
+                "I commenti documentano lo stato, non concedono nuovi permessi.",
+                "se lo stato è ambiguo, non modificare in parallelo.",
+            ),
+            "7": (
+                "chi ha implementato una modifica o scritto i test inclusi in quel candidato non ne è revisore indipendente.",
+            ),
+            "18": (
+                "Nessuna seconda integrazione prima della verifica CI post-merge verde",
+            ),
+        }
+        for number, phrases in required.items():
+            for phrase in phrases:
+                with self.subTest(section=number, phrase=phrase):
+                    self.assertIn(phrase, RULES["key_phrases"][number])
+                    self.assertIn(("KEY_PHRASE", f"par. {number}: {phrase!r}"),
+                                  violations(text.replace(phrase, "", 1), RULES))
+
     def test_certification_vocabulary_matches_par_9(self):
         sys.path.insert(0, str(ROOT / "tests"))
         try:

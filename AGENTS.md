@@ -149,7 +149,10 @@ In caso di contraddizioni, documentarle e risolverle con evidenze. Non inventare
 ## 4. Governance GitHub
 
 - `main` è l'unico riferimento autorevole del progetto. Ogni PR parte da `main` aggiornato e ha `main` come destinazione.
-- Una sola PR in lavorazione alla volta. La successiva si apre solo dopo il merge e la verifica post-merge della precedente. Ricerca e test non conflittuali possono proseguire in parallelo.
+- Modalità singolo agente: Una sola PR in lavorazione alla volta. La successiva si apre solo dopo il merge e la verifica post-merge della precedente. Ricerca e test non conflittuali possono proseguire in parallelo.
+- Modalità collaborativa autorizzata dal proprietario (23/12/2026, [#181](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/181)): **al massimo due PR attive indipendenti, una per autore**. Ciascuna parte da `main` aggiornato, con branch e ambiente di lavoro isolati. Escludere attività che condividono file sorgente, contratti, migrazioni, permessi, stato persistente o infrastruttura. Le evidenze derivate (per esempio un censimento riproducibile, non contenuti sorgente condivisi) si rigenerano sulla base effettiva nella sequenza di integrazione; se il conflitto non è risolvibile deterministicamente senza mutare requisiti, serializzare. Nessuna seconda PR senza dipendenze, perimetro e indipendenza verificati.
+- **Una sola attività su VPS o provider alla volta**; non cambiare un'installazione sottoposta a collaudo H24. Durante attese di CI, revisione, provider o H24, proseguire soltanto con attività indipendenti e autorizzate. Nessuna scorciatoia sui gate o scadenze presunte.
+- Un solo responsabile dell'integrazione alla volta, designato e verificato in #181; **merge sequenziali**. Prima del merge ricontrollare claim, base `main`, commit candidato, revisione indipendente e CI sullo SHA esatto. Se `main` cambia, riallineare la successiva PR, rigenerare le evidenze interessate, verificare interazioni e ripetere CI e revisione indipendente sul nuovo SHA. Attendere CI post-merge verde prima della successiva integrazione. Se `main` è rosso, fermare i merge ordinari e privilegiare il ripristino.
 - Nessun push diretto su `main`.
 - Nessun merge senza CI verde.
 - Nessun force-push non autorizzato e nessuna riscrittura arbitraria della storia.
@@ -158,6 +161,16 @@ In caso di contraddizioni, documentarle e risolverle con evidenze. Non inventare
 - MASTER CONTROL #88 rappresenta lo stato effettivo del progetto.
 - Su ogni ramo vale l'AGENTS.md di `main`. Una PR non porta istruzioni divergenti, salvo la PR dedicata autorizzata del §20.
 - Non disattivare branch protection, check obbligatori o revisioni per ottenere un merge, e non usare override amministrativi.
+
+### 4.1 Consegne e coda condivisa
+
+GitHub #181 è l'indice collaborativo; #88 e #97 restano i registri del progetto e le singole PR contengono le prove dettagliate. All'avvio, prima di modificare file e prima di integrare, verificare `main`, branch/PR aperte e ultimi claim. La coda sintetica distingue `LIBERA`, `IN_CORSO`, `BLOCCATA`, `IN_REVISIONE`, `INTEGRATA`, con dipendenze e destinatario; Toronto resta primo traguardo e si privilegiano attività che sbloccano altre unità. Le unità principali non attendono condizionali indisponibili; nessuna attività sospesa dal proprietario viene presa in carico.
+
+Usare checkpoint significativi `[PRENDO | CONSEGNO | BLOCCATO | RIPRENDO | REVISIONE | INTEGRATO]` con agente/sessione, unità, data UTC e prossimo controllo, base main SHA, branch/PR e ultimo SHA pubblicato, file/contratti/dipendenze da evitare, test/CI/evidenze autentiche o offline, problema residuo, prossimo passo esatto e destinatario o `LIBERO`. Non riportare segreti o dati privati. Rileggere i commenti dopo la presa; in caso di claim concorrenti prevale il primo commento valido per ID GitHub. I commenti documentano lo stato, non concedono nuovi permessi.
+
+Prima di una pausa o esaurimento quota, pubblicare il lavoro consentito sul proprio ramo e lasciare consegna riproducibile. Se manca la consegna ed è scaduto il prossimo controllo, verificare stato reale di ramo/PR/CI e l'assenza di attività concorrente, registrare il subentro con nuovo claim, rileggere i commenti; se lo stato è ambiguo, non modificare in parallelo. L'autore che riprende verifica prima l'eventuale subentro. Nessuna riscrittura forzata della storia o modifica del ramo di un altro autore fuori dalle regole sopra.
+
+Se sono disponibili due agenti, assegnare dinamicamente attività indipendenti secondo il DAG, evitare attese inutili e duplicazioni. Con un solo agente, continuare in sequenza senza dipendere da un modello, strumento o presenza simultanea; la revisione resta indipendente. Valutare le prime coppie di PR su tempi effettivi, conflitti, rilavorazioni, qualità e unità chiuse, non su numero di PR aperte.
 
 ## 5. Autonomia degli agenti
 
@@ -221,6 +234,7 @@ Il revisore esamina il **commit finale esatto** e verifica:
 
 Regole:
 - L'agente implementatore non può autocertificare la propria PR.
+- La revisione incrociata avviene in una nuova sessione indipendente (§7.1 e §18): chi ha implementato una modifica o scritto i test inclusi in quel candidato non ne è revisore indipendente. Per cambi critici, quando disponibile, aggiungere un secondo parere indipendente; nessuna attesa di uno specifico modello se un revisore idoneo è disponibile. Se manca un revisore idoneo, il merge resta in attesa; le altre attività consentite possono proseguire.
 - Ogni modifica sostanziale successiva alla revisione richiede una nuova verifica del candidato finale.
 - CodeRabbit e gli altri strumenti automatici sono facoltativi e non sostituiscono la revisione indipendente.
 
@@ -497,7 +511,7 @@ Una PR può essere integrata solo quando:
 - la documentazione è aggiornata;
 - non esistono regressioni incompatibili con i requisiti.
 
-Dopo il merge, verificare la CI su `main` e aggiornare MASTER CONTROL #88.
+Dopo il merge, verificare la CI su `main` e aggiornare MASTER CONTROL #88. Il responsabile dell'integrazione registrato in #181 aggiorna anche #97 e la coda condivisa. Nessuna seconda integrazione prima della verifica CI post-merge verde, né merge concorrente o su base non riallineata (§4).
 
 Una CI verde non equivale a una certificazione autentica del provider. Se un criterio di accettazione non viene soddisfatto prima del merge, la deviazione si dichiara in modo trasparente in #88 e il criterio si trasferisce, senza riscriverlo.
 

@@ -1,6 +1,6 @@
 {
   "_doc": "Registro delle regole permanenti di AGENTS.md verificate da tests/test_governance_drift.py (FU-AGENTS-03, #88). Si aggiorna solo nella stessa PR che modifica AGENTS.md, nei casi del par. 20.",
-  "agents_md_sha256": "884b4a6b38fdca0e1b571ed3f54f6a5082c1b7bc83eae8cf22ec5a3e734fe568",
+  "agents_md_sha256": "a8938fd2446b8133117368969420310c0484369f7c345e2f5166f86470146996",
   "sections": [
     {
       "number": 0,
@@ -109,7 +109,13 @@
       "`main` è l'unico riferimento autorevole del progetto.",
       "Una sola PR in lavorazione alla volta.",
       "Nessun push diretto su `main`.",
-      "Nessun merge senza CI verde."
+      "Nessun merge senza CI verde.",
+      "**al massimo due PR attive indipendenti, una per autore**",
+      "**Una sola attività su VPS o provider alla volta**",
+      "**merge sequenziali**",
+      "Attendere CI post-merge verde prima della successiva integrazione.",
+      "I commenti documentano lo stato, non concedono nuovi permessi.",
+      "se lo stato è ambiguo, non modificare in parallelo."
     ],
     "6": [
       "**BLOCKER IN SCOPE**",
@@ -124,7 +130,8 @@
       "L'agente implementatore non può autocertificare la propria PR.",
       "**rapporto integrale originale**",
       "Tutti i controlli obbligatori della piattaforma e del progetto restano invariati.",
-      "Nessun merge senza rapporto indipendente verificabile pubblicato su GitHub"
+      "Nessun merge senza rapporto indipendente verificabile pubblicato su GitHub",
+      "chi ha implementato una modifica o scritto i test inclusi in quel candidato non ne è revisore indipendente."
     ],
     "8": [
       "eliminare test per ottenere una CI verde;",
@@ -159,7 +166,8 @@
     "18": [
       "la CI è verde sul commit finale;",
       "la revisione indipendente è positiva sul commit finale;",
-      "Una CI verde non equivale a una certificazione autentica del provider."
+      "Una CI verde non equivale a una certificazione autentica del provider.",
+      "Nessuna seconda integrazione prima della verifica CI post-merge verde"
     ],
     "20": [
       "Nessun agente può autonomamente:",
