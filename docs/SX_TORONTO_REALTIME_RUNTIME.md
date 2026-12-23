@@ -134,8 +134,12 @@ evento univoco corrispondente; si riusa la stessa convalida D1 degli alias
 estranea, duplicata o conflittuale. Se la verifica fallisce in modo
 determinante, l'istanza nega il seed e si ferma senza riconnessione
 automatica; errori transitori del trasporto mantengono la politica già
-prevista. Lo scope dell'eventuale token effimero e i GET autenticati
-restano invariati.
+prevista; response catalogo malformata o rifiuto non transitorio non
+costituiscono un binding. Il diniego terminale è mantenuto per la
+generazione anche se coincide con un pong sospeso, ricezione o errore di
+chiusura; prevale sul normale ritorno e non avvia una nuova sessione.
+Le viste della generazione sono nascoste immediatamente. Lo scope
+dell'eventuale token effimero e i GET autenticati restano invariati.
 
 Il payload REST originale resta immutato. Il risultato interno del seed
 trasporta separatamente la coppia verificata, senza inventare un campo

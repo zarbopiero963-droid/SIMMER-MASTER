@@ -131,6 +131,58 @@ class WireTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(self.feed.view(M)[1])
         self.assertEqual(self.feed.metrics["rest_seed"],0)
 
+    async def test_terminal_seed_denial_latched_during_multiline_ack_and_pong(self):
+        for failure in ("none","pong","close"):
+            with self.subTest(failure=failure):
+                class SlowPongSocket(Socket):
+                    def __init__(self):
+                        super().__init__()
+                        self.pong_entered,self.pong_release=asyncio.Event(),asyncio.Event()
+                        self.opens=0
+                    @asynccontextmanager
+                    async def open(self):
+                        self.opens+=1
+                        try:
+                            async with super().open() as sock:
+                                yield sock
+                        finally:
+                            if failure=="close": raise OSError("fixture close failure")
+                    async def send(self, raw):
+                        if json.loads(raw)=={}:
+                            self.pong_entered.set()
+                            await self.pong_release.wait()
+                            if failure=="pong": raise OSError("fixture pong failure")
+                        await super().send(raw)
+                sock=SlowPongSocket()
+                def denied(_):
+                    raise rt.FeedDenied("MARKET_EVENT_BINDING_UNVERIFIED")
+                feed=rt.Feed({M:"L123"},seed=denied,token=lambda:SECRET,socket=sock.open)
+                reports=[]
+                task=asyncio.create_task(feed.run(lambda *x:reports.append(x)))
+                try:
+                    self.assertEqual((await sock.sent_next())["id"],1)
+                    await sock.reply({"id":1,"connect":{"client":"client","ping":25,"pong":True}})
+                    self.assertEqual((await sock.sent_next())["id"],2)
+                    # ACK and ping are read together. Seed fails while pong is
+                    # suspended; a following push must never be processed.
+                    await sock.reply(ack(),{},push(pub(11)))
+                    await asyncio.wait_for(sock.pong_entered.wait(),1)
+                    async with asyncio.timeout(1):
+                        while feed.metrics["seed_denied"]!=1:
+                            await asyncio.sleep(.001)
+                    self.assertIsNone(feed.view(M)[1])
+                    sock.pong_release.set()
+                    self.assertEqual(await asyncio.wait_for(task,1),2)
+                    self.assertEqual(sock.opens,1)
+                    self.assertEqual([x[0] for x in reports],["DENIED"])
+                    self.assertEqual(feed.metrics["stream_publications"],0)
+                    self.assertIsNone(feed.view(M)[1])
+                finally:
+                    sock.pong_release.set()
+                    if not task.done():
+                        task.cancel()
+                    await asyncio.gather(task,return_exceptions=True)
+
     async def test_multiplex_seed_full_replace_no_quote_in_ack_and_age(self):
         task, commands = await self.connect()
         self.assertNotIn("recover", commands[0]["subscribe"])
@@ -431,7 +483,8 @@ class BoundaryTests(unittest.TestCase):
         class Config: key="synthetic-key"
         account=Account(TORONTO,"account","account","USDC")
         valid={"marketHash":M,"sportXeventId":"L123"}
-        for rows in ([],[{"marketHash":M}],[valid|{"sportXEventId":"L456"}],
+        for rows in ([],[{"sportXeventId":"L123"}],[{"marketHash":"malformed","sportXeventId":"L123"}],
+                     [{"marketHash":M}],[valid|{"sportXEventId":"L456"}],
                      [valid|{"sportXeventId":"L456"}],[valid|{"marketHash":N}],
                      [valid,valid],[valid,valid|{"marketHash":N}]):
             with self.subTest(rows=rows):
@@ -447,6 +500,25 @@ class BoundaryTests(unittest.TestCase):
                 with self.assertRaisesRegex(rt.FeedDenied,"MARKET_EVENT_BINDING_UNVERIFIED"):
                     seed(M)
                 self.assertEqual(reads,[])
+
+    def test_catalog_binding_retries_only_transient_provider_responses(self):
+        class Config: key="synthetic-key"
+        account=Account(TORONTO,"account","account","USDC")
+        for status in (400,401,403,404,429,503,500):
+            def public(url,query):
+                return status,b""
+            with patch.object(rt,"_binding",return_value=dict(profile=TORONTO,account=account,
+                    public_transport=public,scoped_transport=lambda *_:self.fail("book must not be read"),
+                    scopes={"MARKET_DATA_READ"})):
+                _,seed=rt._startup(Config(),lambda *_:None,{M:"L123"})
+            with self.subTest(status=status):
+                if status in (429,503,500):
+                    with self.assertRaises(rt.ReadError) as err:
+                        seed(M)
+                    self.assertEqual(err.exception.http_status,status)
+                else:
+                    with self.assertRaises(rt.FeedDenied):
+                        seed(M)
 
     def test_verified_catalog_does_not_override_explicit_rest_event_mismatch(self):
         class Config: key="synthetic-key"
