@@ -158,6 +158,11 @@ def _fill_entry(item):
     return [item.revision.isoformat(), _dump({k: v for k, v in asdict(item).items() if k != "revision"})]
 
 
+def _key(binding, item=None):
+    # Another order, even under the same client id, can never account for this one.
+    return f"order:{binding.order_id.lower()}" + ("" if item is None else f":fill:{item.id}")
+
+
 def _view_evidence(binding, order, fills):
     """Identity-checked content of one view, usable even when the view proves no outcome."""
     entries = {}
@@ -167,21 +172,23 @@ def _view_evidence(binding, order, fills):
                 or order.get("status") not in ("PENDING", "ACTIVE", "INACTIVE")
                 or type(order.get("inactiveReason")) not in (str, type(None))):
             raise ValueError("Malformed order evidence")
-        entries["order"] = _order_entry(_revision(order) or _NO_REVISION, order["status"],
-                                        order.get("inactiveReason"), _units(order.get("remainingSize")))
+        entries[_key(binding)] = _order_entry(_revision(order) or _NO_REVISION, order["status"],
+                                              order.get("inactiveReason"), _units(order.get("remainingSize")))
     if type(fills) not in (list, tuple, type(None)):
         raise ValueError("Malformed fill evidence")
     for row in fills or ():
         if type(row) is not dict:
             raise ValueError("Malformed fill evidence")
         item = _fill(binding, row, _revision(row) or _NO_REVISION)
-        entries["fill:" + item.id] = _fill_entry(item)
+        # Overlapping pages may repeat a fill: row order must not decide which one counts.
+        entries = _merge_evidence(entries, {_key(binding, item): _fill_entry(item)})
     return entries
 
 
 def _checkpoint_evidence(checkpoint):
     order = _order_entry(checkpoint.order_revision, checkpoint.status, checkpoint.reason, checkpoint.remaining)
-    return {"order": order} | {"fill:" + item.id: _fill_entry(item) for item in checkpoint.fills}
+    return {_key(checkpoint.binding): order} | {
+        _key(checkpoint.binding, item): _fill_entry(item) for item in checkpoint.fills}
 
 
 def _merge_evidence(seen, view):
@@ -198,7 +205,7 @@ def _merge_evidence(seen, view):
 
 def _covers(view, seen):
     """True when nothing already seen is missing from ``view`` or contradicted by older content."""
-    return all(key in view and (view[key][1] == content
+    return all(key in view and (view[key][1] == content is not None
                                 or datetime.fromisoformat(view[key][0]) > datetime.fromisoformat(revision))
                for key, (revision, content) in seen.items())
 

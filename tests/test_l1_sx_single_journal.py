@@ -501,6 +501,68 @@ class SingleJournalTest(unittest.TestCase):
         self.assertEqual(self.money(), (0, 80, 330))
         self.assertEqual(self.journal.unresolved(ACCOUNT), ())
 
+    def test_another_order_with_the_same_client_id_never_closes_the_first(self):
+        for first in (dict(order_row=order("INACTIVE", 0, "FILLED")),
+                      dict(order_row=order("INACTIVE", 0, "FILLED"), complete=False),
+                      dict(order_row=order("INACTIVE", 100, "USER_REQUESTED"), complete=False),
+                      dict(order_row=None, fills=[fill(100)])):
+            for acknowledged in (False, True):
+                with self.subTest(first, acknowledged=acknowledged):
+                    self.fresh()
+                    self.assertEqual(self.observe(**first), "ESITO_INCERTO")
+                    self.journal = SXSingleJournal(self.path)
+                    if acknowledged:
+                        self.journal.record_create_ack(ACCOUNT, "i1", [ack(oid=OTHER_ORDER)])
+                    second = order("INACTIVE", 100, "USER_REQUESTED", oid=OTHER_ORDER, updatedAt=V2)
+                    self.observe(second, at=40)
+                    self.observe(second, [fill(100, "FAILED", oid=OTHER_ORDER, updatedAt=V3)], at=50)
+                    report = self.journal.intent(ACCOUNT, "i1")
+                    self.assertEqual((report["held"], report["accounting_complete"], report["detail"]),
+                                     (100, False, None))
+                    self.assertEqual(self.journal.unresolved(ACCOUNT), ("i1",))
+
+    def test_repeated_rows_in_one_view_keep_the_newest(self):
+        ended = order("INACTIVE", 100, "USER_REQUESTED")
+        failed, locked = fill(100, "FAILED"), fill(100)
+        newer = fill(100, updatedAt=V2)
+        for rows in ([newer, failed], [failed, newer], [locked, failed], [failed, locked],
+                     [locked, failed, failed], [failed, locked, failed]):
+            for view in (dict(order_row=ended, complete=False), dict(order_row=None)):
+                with self.subTest(rows=[(r["status"], r["updatedAt"]) for r in rows], view=view):
+                    self.fresh()
+                    self.observe(fills=rows, **view)
+                    self.journal = SXSingleJournal(self.path)
+                    self.assertEqual(self.observe(ended, [failed], at=40), "ESITO_INCERTO")
+                    self.assert_uncertain()
+                    self.assertEqual(self.observe(ended, [dict(failed, updatedAt=V3)], at=50),
+                                     "CHIUSO_SENZA_ESECUZIONE")
+        self.fresh()
+        self.observe(ended, [locked])
+        self.observe(None, [dict(settled(100, 0)), dict(settled(100, 180), updatedAt=V2)], at=40, complete=False)
+        self.assertEqual(self.observe(None, [dict(settled(100, 180), updatedAt=V2)], at=50), "ESITO_INCERTO")
+
+    def test_same_revision_order_views_must_agree(self):
+        filled, ended = order("INACTIVE", 0, "FILLED"), order("INACTIVE", 0, "USER_REQUESTED")
+        self.record()
+        self.observe(filled)
+        for at in (40, 50, 60):
+            self.assertEqual(self.observe(ended, at=at), "ESITO_INCERTO")
+        self.assert_uncertain()
+
+    def test_vanished_fill_suspends_a_settled_result(self):
+        self.record()
+        done = order("INACTIVE", 0, "FILLED")
+        self.observe(done, [settled(100, 180)])
+        self.assertEqual(self.observe(done, at=40), "ESITO_INCERTO")
+        self.assert_uncertain()
+        self.assertEqual(self.money(), (100, 0, 150))
+
+    def test_partial_view_of_another_order_is_rejected(self):
+        self.record()
+        self.observe(order())
+        with self.assertRaises(ValueError):
+            self.observe(order(oid=OTHER_ORDER), at=40, complete=False)
+
     def test_ambiguous_same_revision_needs_a_newer_one(self):
         self.record()
         for row in (order(), order(remaining=90)):
