@@ -10,3 +10,28 @@ Solo letture Toronto, STDIO opt-in. Non estende #144 remoto, A1 conto, HRM-05, R
 | Confini e disponibilità | Adapter sintetici Toronto/Demo con ID coincidente, registry neutrale e nessun fallback su errore o LIVE non associato. Clock regressivo blocca scan, cursor o campione obsoleto non diventano dati freschi. I dati restituiti dal provider non vengono eseguiti né usati come istruzioni. Le fixture sono prove offline e non OAuth/client remoto. |
 
 **Da chiudere:** evidenza di sola lettura sul candidato esatto conclusivo; CI su SHA; revisione indipendente integrale; controllo post-merge. Connettore remoto ChatGPT/Claude, quote private di conto, strategie, attivazione, liquidità continuativa e H24 restano prove separate. LIVE OFF, mainnet trading OFF, €0.
+
+## Correzione identità evento mercato Toronto (23/12/2026)
+
+Le fonti ufficiali aggiornate [Markets](https://docs.sx.bet/developers/markets-and-events)
+e [Active markets](https://docs.sx.bet/api-reference/get-markets-active)
+documentano `sportXeventId` nel Market V3 (lettera e minuscola), con filtro
+`eventId` contenente l'identificativo completo. La proiezione D1 preesistente
+selezionava soltanto la variante `sportXEventId`: usando il campo
+documentato, la risposta poteva perdere l'associazione o essere rifiutata
+dal filtro parent. I test RED su risposta conforme alla documentazione e
+MCP unificato loopback riproducono il difetto. Nel controllo autentico del
+23/12 ([#115](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/115#issuecomment-7992677367))
+non è stata convalidata una coppia mercato/evento nella selezione campione;
+il payload grezzo non è stato conservato, per cui non si attribuisce con
+certezza quell'esito a questo difetto.
+
+D1 conserva il campo normalizzato esistente `sportXEventId`, accetta il
+campo ufficiale `sportXeventId` e la variante storica soltanto se valida e
+univoca. Alias discordanti o invalidi bloccano la pagina; nessuna scelta
+silenziosa. Un campo mancante non viene ricostruito; con filtro evento non
+si ammette una riga senza l'identità esatta. La lettura nativa mantiene
+inalterati i campi del provider; nessuna modifica a REST/schema pubblico,
+altri ambienti, credenziali, scope o operazioni. Verifiche offline e
+successivo smoke di sola lettura restano distinti, nessuna attestazione
+WebSocket/H24 o nuovo requisito della roadmap.
