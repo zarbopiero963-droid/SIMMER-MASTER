@@ -40,7 +40,8 @@ def _guard():
 def plan():
     return _status(mode="PLAN_ONLY", capabilities=["PRIVATE_STATIC_DIAGNOSTICS",
                    "NON_SECRET_SETUP_BACKUP", "INERT_SETUP_DRAFT_RESTORE",
-                   "PRIVATE_RESOURCE_OBSERVATION", "PINNED_UPDATE_MANIFEST_COMPARISON"],
+                   "PRIVATE_RESOURCE_OBSERVATION", "PINNED_UPDATE_MANIFEST_COMPARISON",
+                   "PINNED_RESOURCE_TRANSCRIPT_VERIFICATION"],
                    excluded=["SECRETS", "DATABASES", "TOKEN_OR_GRANT_TRANSFER", "SERVICE_CONTROL",
                              "H24", "REMOTE_INGRESS", "PROVIDER_QUALIFICATION"])
 
@@ -289,6 +290,128 @@ def observe_resources(directory, *, duration_seconds, interval_seconds,
         os.close(fd)
 
 
+
+_OBSERVATION_FILE = "resource-observation.jsonl"
+_OBSERVATION_LIMIT = 8 * 1024 * 1024
+_OBSERVATION_MAX_SAMPLES = 10000
+
+
+def _exact_json(left, right):
+    # JSON integers and booleans are distinct (Python equality is not).
+    return json.dumps(left, sort_keys=True) == json.dumps(right, sort_keys=True)
+
+
+def _observation_integer(value):
+    if type(value) is not int or not 0 <= value <= (1 << 63) - 1:
+        raise setup.SetupError("OBSERVATION_TRANSCRIPT_INTEGER")
+    return value
+
+
+def verify_resource_transcript(directory, *, expected_sha256, duration_seconds,
+                               interval_seconds, max_gap_seconds, min_ram_mib,
+                               min_disk_mib):
+    """Check a completed observer transcript against independently pinned policy.
+
+    This verifies internal arithmetic and exact bytes, NOT host identity,
+    workload execution, acquisition authenticity or continuous health.
+    """
+    _guard()
+    if type(expected_sha256) is not str or not setup._SHA.fullmatch(expected_sha256):
+        raise setup.SetupError("OBSERVATION_TRANSCRIPT_PIN")
+    duration, interval, max_gap = _observation_bounds(duration_seconds, interval_seconds,
+                                              max_gap_seconds)
+    ram, disk = _threshold(min_ram_mib), _threshold(min_disk_mib)
+    if ram is None or disk is None:
+        raise setup.SetupError("OBSERVATION_THRESHOLDS_REQUIRED")
+    fd = setup._directory(directory)
+    try:
+        raw = setup._file(fd, _OBSERVATION_FILE, _OBSERVATION_LIMIT, secret=True)
+    finally:
+        os.close(fd)
+    if not compare_digest(hashlib.sha256(raw).hexdigest(), expected_sha256):
+        raise setup.SetupError("OBSERVATION_TRANSCRIPT_PIN_MISMATCH")
+    if not raw.endswith(b"\n"):
+        raise setup.SetupError("OBSERVATION_TRANSCRIPT_INCOMPLETE")
+    lines = raw[:-1].split(b"\n")
+    if not 3 <= len(lines) <= _OBSERVATION_MAX_SAMPLES + 1 or any(
+            not line or len(line) > 4096 for line in lines):
+        raise setup.SetupError("OBSERVATION_TRANSCRIPT_SIZE")
+    span = 0
+    previous_window = first_window = None
+    minima = [None, None]
+    largest_gap = 0
+    for index, line in enumerate(lines[:-1], 1):
+        sample = setup._json(line)
+        if span >= duration:
+            raise setup.SetupError("OBSERVATION_TRANSCRIPT_AFTER_COMPLETION")
+        if sample.get("reason") is not None:
+            raise setup.SetupError("OBSERVATION_TRANSCRIPT_STOP_REQUIRED")
+        window = _observation_integer(sample.get("acquisition_window_ns"))
+        gap = _observation_integer(sample.get("gap_upper_bound_ns"))
+        ts = _observation_integer(sample.get("unix_time_ns"))
+        if gap > max_gap or window > gap:
+            raise setup.SetupError("OBSERVATION_TRANSCRIPT_GAP")
+        if previous_window is None:
+            first_window = window
+        else:
+            delta = gap - window
+            if delta < previous_window or delta <= 0:
+                raise setup.SetupError("OBSERVATION_TRANSCRIPT_CLOCK")
+            # sample_start(i)-sample_start(i-1) = gap(i)-window(i).
+            # guaranteed_span subtracts the first sample's acquisition window.
+            earliest = min(duration, interval if index == 2 else
+                           span + previous_window + interval)
+            span += delta - (first_window if index == 2 else 0)
+            # The observer sleeps up to the next interval or final deadline.
+            # Allow one nanosecond for float conversion of time.sleep().
+            if span + 1 < earliest:
+                raise setup.SetupError("OBSERVATION_TRANSCRIPT_CADENCE")
+        previous_window = window
+        values = [_observation_integer(sample.get(key)) for key in
+                  ("ram_available_bytes", "disk_free_bytes")]
+        checks = [_assessment(value, threshold)
+                  for value, threshold in zip(values, (ram, disk))]
+        if checks != ["ABOVE_OR_EQUAL_THRESHOLD"] * 2:
+            raise setup.SetupError("OBSERVATION_TRANSCRIPT_STOP_REQUIRED")
+        expected = _status(mode="PRIVATE_RESOURCE_OBSERVATION_SAMPLE",
+                           sample_index=index, guaranteed_span_ns=span,
+                           unix_time_ns=ts, gap_upper_bound_ns=gap,
+                           acquisition_window_ns=window,
+                           ram_available_bytes=values[0], disk_free_bytes=values[1],
+                           thresholds={"ram_available": checks[0], "disk_free": checks[1]},
+                           reason=None)
+        if not _exact_json(sample, expected):
+            raise setup.SetupError("OBSERVATION_TRANSCRIPT_SAMPLE")
+        largest_gap = max(largest_gap, gap)
+        minima = [value if old is None else min(old, value)
+                  for old, value in zip(minima, values)]
+    if span < duration:
+        raise setup.SetupError("OBSERVATION_TRANSCRIPT_INCOMPLETE")
+    summary = setup._json(lines[-1])
+    expected = _status(mode="PRIVATE_RESOURCE_OBSERVATION_SUMMARY",
+                       observation="OBSERVATION_COMPLETE", reason=None,
+                       samples=len(lines)-1, guaranteed_span_ns=span,
+                       max_gap_upper_bound_ns=largest_gap, minimum_ram_bytes=minima[0],
+                       minimum_disk_bytes=minima[1],
+                       thresholds_mib={"ram": min_ram_mib, "disk": min_disk_mib},
+                       policy={"duration_seconds": duration_seconds,
+                               "interval_seconds": interval_seconds,
+                               "max_gap_seconds": max_gap_seconds},
+                       counters_scope="LINUX_VISIBLE_MEMAVAILABLE_PINNED_FILESYSTEM",
+                       workload="NOT_ATTESTED", h24="NOT_RUN",
+                       automatic_workload_stop=False)
+    if not _exact_json(summary, expected):
+        raise setup.SetupError("OBSERVATION_TRANSCRIPT_SUMMARY")
+    return _status(mode="PRIVATE_RESOURCE_TRANSCRIPT_VERIFICATION",
+                   transcript="PIN_MATCHED_INTERNAL_CONSISTENCY",
+                   samples=len(lines)-1, guaranteed_span_ns=span,
+                   max_gap_upper_bound_ns=largest_gap,
+                   minimum_ram_bytes=minima[0], minimum_disk_bytes=minima[1],
+                   source_provenance="NOT_ATTESTED_BY_PIN",
+                   host_identity="NOT_VERIFIED", workload="NOT_ATTESTED",
+                   automatic_workload_stop=False, h24="NOT_RUN")
+
+
 def _json_bytes(obj):
     raw = (json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=True) + "\n").encode("ascii")
     if not raw or len(raw) > _LIMIT:
@@ -488,6 +611,12 @@ def main(argv=None):
     for name in ("duration-seconds", "interval-seconds", "max-gap-seconds",
                  "min-ram-mib", "min-disk-mib"):
         observe.add_argument("--" + name, type=int, required=True)
+    verify = subs.add_parser("verify-resource-transcript")
+    verify.add_argument("--transcript-dir", required=True)
+    verify.add_argument("--expected-sha256", required=True)
+    for name in ("duration-seconds", "interval-seconds", "max-gap-seconds",
+                 "min-ram-mib", "min-disk-mib"):
+        verify.add_argument("--" + name, type=int, required=True)
     update = subs.add_parser("compare-update-manifests")
     for name in ("current-dir", "candidate-dir", "current-sha256", "candidate-sha256"):
         update.add_argument("--" + name, required=True)
@@ -511,6 +640,12 @@ def main(argv=None):
                 interval_seconds=args.interval_seconds, max_gap_seconds=args.max_gap_seconds,
                 min_ram_mib=args.min_ram_mib, min_disk_mib=args.min_disk_mib,
                 emit=lambda sample: print(json.dumps(sample, sort_keys=True), flush=True))
+        elif args.action == "verify-resource-transcript":
+            report = verify_resource_transcript(
+                args.transcript_dir, expected_sha256=args.expected_sha256,
+                duration_seconds=args.duration_seconds, interval_seconds=args.interval_seconds,
+                max_gap_seconds=args.max_gap_seconds, min_ram_mib=args.min_ram_mib,
+                min_disk_mib=args.min_disk_mib)
         elif args.action == "compare-update-manifests":
             report = compare_update_manifests(
                 args.current_dir, args.candidate_dir, current_sha256=args.current_sha256,

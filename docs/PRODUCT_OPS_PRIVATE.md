@@ -207,3 +207,34 @@ della release, migrazione e rollback. Il comando non seleziona release,
 non avvia processi o servizi e non abilita attività finanziarie; `LIVE OFF`.
 Nessuna notifica automatica, sorveglianza di versioni pubbliche, verifica
 di compatibilità reale o H24 è dimostrata: PRODUCT-OPS resta residua.
+
+## Verifica offline del registro risorse
+
+Dopo un'osservazione terminata, conservare il JSONL integrale (stdout) in
+`resource-observation.jsonl`, file 0600 in una directory privata 0700,
+senza altri contenuti nel file. Acquisire separatamente il digest SHA-256
+dei byte effettivamente raccolti e la politica di prova autorizzata.
+Il nuovo comando privato, senza connessioni o segnali, è:
+
+```text
+simmer-master-product-ops verify-resource-transcript --transcript-dir PRIVATE_DIR --expected-sha256 PIN --duration-seconds 86400 --interval-seconds 60 --max-gap-seconds 90 --min-ram-mib 1536 --min-disk-mib 1024
+```
+
+Verifica il pin, lo schema esatto, gli indici progressivi, limiti
+temporali, finestre di acquisizione non sovrapposte, span conservativo,
+soglie e minimi, riepilogo unico terminale e corrispondenza con la politica
+esplicita. Il timestamp UNIX resta informativo. Rifiuta osservazioni
+interrotte, lacunose, sotto soglia, mancanti del riepilogo, o con righe
+successive al completamento. Limiti di lettura: 8 MiB, 10.000 campioni,
+4096 byte per riga; una registrazione più grande richiede una procedura
+separata, non va troncata. Nessun dato del registro è riprodotto salvo
+contatori aggregati e durata. Nessuna riscrittura del file.
+
+Il risultato `PIN_MATCHED_INTERNAL_CONSISTENCY` è verifica aritmetica
+del registro pinnato, **non** attestazione di provenienza, host, workload,
+attività delle singole componenti, supervisione in tempo reale o H24.
+Chi produce dati e pin falsi può produrre un registro internamente coerente.
+Un supervisore indipendente è ancora necessario per rilevare in tempo reale
+una perdita del processo o dei campioni e fermare il solo carico autorizzato.
+Non utilizzare questo controllo per promuovere il monitoraggio passivo a
+collaudo H24. Nessuna installazione, autorizzazione, spesa o esecuzione LIVE.
