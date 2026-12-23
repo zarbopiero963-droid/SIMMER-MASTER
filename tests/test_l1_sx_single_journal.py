@@ -98,14 +98,22 @@ class SingleJournalTest(unittest.TestCase):
             self.observe(order())
         report = self.journal.intent(ACCOUNT, "i1")
         self.assertIs(report["executable"], False)
+        self.assertEqual(report["evidence"], "CALLER_SUPPLIED")
         self.assertNotIn(USER, str(report))
         self.assertNotIn(WALLET, str(report))
 
     def test_file_is_private_and_recognized(self):
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
-        self.path.chmod(0o644)
-        self.denied("JOURNAL_FILE_NOT_PRIVATE", self.journal.strategy, ACCOUNT, "alpha")
+        for mode in (0o644, 0o640, 0o604):
+            self.path.chmod(mode)
+            self.denied("JOURNAL_FILE_NOT_PRIVATE", self.journal.strategy, ACCOUNT, "alpha")
         self.path.chmod(0o600)
+        with patch("os.geteuid", return_value=os.geteuid() + 1):
+            self.denied("JOURNAL_FILE_NOT_PRIVATE", self.journal.strategy, ACCOUNT, "alpha")
+        hard = self.path.with_name("hard")
+        os.link(self.path, hard)
+        self.denied("JOURNAL_FILE_NOT_PRIVATE", self.journal.strategy, ACCOUNT, "alpha")
+        hard.unlink()
         link = self.path.with_name("link")
         link.symlink_to(self.path)
         self.denied("JOURNAL_FILE_NOT_PRIVATE", SXSingleJournal, link)
@@ -116,6 +124,17 @@ class SingleJournalTest(unittest.TestCase):
         db.commit()
         db.close()
         self.denied("JOURNAL_FILE_NOT_RECOGNIZED", SXSingleJournal, foreign)
+        text = self.path.with_name("text")
+        os.close(os.open(text, os.O_CREAT | os.O_WRONLY, 0o600))
+        text.write_text("not a database, but long enough to look at " * 20)
+        self.denied("JOURNAL_FILE_NOT_RECOGNIZED", SXSingleJournal, text)
+        for pragma in ("user_version=2", "application_id=7"):
+            other = self.path.with_name(pragma)
+            SXSingleJournal(other)
+            db = sqlite3.connect(other)
+            db.execute("PRAGMA " + pragma)
+            db.close()
+            self.denied("JOURNAL_FILE_NOT_RECOGNIZED", SXSingleJournal, other)
 
     # Registration
 
@@ -190,7 +209,8 @@ class SingleJournalTest(unittest.TestCase):
                          "INVIATO")
 
     def test_failed_or_contradictory_ack_stays_uncertain(self):
-        for number, statuses in enumerate((("FAILED",), ("SUBMITTED", "FAILED"), ("FAILED", "SUBMITTED")), 1):
+        for number, statuses in enumerate((("FAILED",), ("SUBMITTED", "FAILED"), ("FAILED", "SUBMITTED"),
+                                             ("FAILED", "SUBMITTED", "SUBMITTED")), 1):
             with self.subTest(statuses):
                 account = replace(ACCOUNT, account=f"account-{number}")
                 self.journal.open_budget(account, "alpha", 100)
@@ -226,6 +246,7 @@ class SingleJournalTest(unittest.TestCase):
                                    ({"cancelled": [{"orderId": ORDER}]}, "ACK_CANCELLED")):
             self.assertEqual(self.journal.record_cancel_ack(ACCOUNT, "i1", response), expected)
             self.assertEqual((self.status(), self.money()), ("INVIATO", (100, 0, 150)))
+        self.assertEqual(self.journal.record_cancel_ack(ACCOUNT, "i1", {}), "ACK_CANCELLED")
         closed = order("INACTIVE", 100, "USER_REQUESTED", updatedAt=V2)
         self.assertEqual(self.observe(closed, at=40), "CHIUSO_SENZA_ESECUZIONE")
         self.assertEqual(self.money(), (0, 0, 250))
@@ -330,6 +351,100 @@ class SingleJournalTest(unittest.TestCase):
         self.assertEqual(self.journal.unresolved(ACCOUNT), ("i1",))
         self.assertEqual(self.observe(order(remaining=20, updatedAt=V2), racing, at=50), "INVIATO")
         self.assertEqual(self.money(), (100, 0, 150))
+
+    def assert_uncertain(self):
+        report = self.journal.intent(ACCOUNT, "i1")
+        self.assertEqual((report["status"], report["held"], report["accounting_complete"]),
+                         ("ESITO_INCERTO", 100, False))
+        self.assertEqual(self.journal.unresolved(ACCOUNT), ("i1",))
+
+    def test_conflict_ends_only_with_a_newer_order_view_keeping_its_evidence(self):
+        ended = order("INACTIVE", 100, "USER_REQUESTED", updatedAt=V2)
+        two = [fill(60), fill(60, suffix="2")]
+        for number, (row, fills) in enumerate(((order("INACTIVE", 0, "FILLED", updatedAt=V3), []),
+                                               (order(updatedAt=V3), []), (ended, two)), 1):
+            with self.subTest(number), tempfile.TemporaryDirectory() as folder:
+                self.path = Path(folder) / "single.sqlite"
+                self.journal = SXSingleJournal(self.path)
+                self.journal.open_budget(ACCOUNT, "alpha", 250)
+                self.record()
+                self.assertEqual(self.observe(ended), "CHIUSO_SENZA_ESECUZIONE")
+                self.assertEqual(self.journal.unresolved(ACCOUNT), ())
+                self.observe(row, fills, at=50)
+                self.assert_uncertain()
+                self.journal = SXSingleJournal(self.path)
+                # Missing order, exact replay, late delivery, same instant, then a newer
+                # read that still lacks the contradicting revision or fills.
+                for view, at in ((None, 60), (None, 40), (ended, 30), (ended, 40), (ended, 50), (ended, 60)):
+                    self.assertEqual(self.observe(view, at=at, now_ms=99), "ESITO_INCERTO", (view, at))
+                    self.assert_uncertain()
+
+    def test_older_contradiction_does_not_weaken_a_newer_one(self):
+        ended = order("INACTIVE", 100, "USER_REQUESTED", updatedAt=V1)
+        self.record()
+        self.observe(ended)
+        self.observe(order("INACTIVE", 0, "FILLED", updatedAt=V3), at=60)
+        self.observe(order("INACTIVE", 0, "FILLED", updatedAt=V2), at=40, now_ms=99)
+        for view, at in ((dict(ended, updatedAt=V3), 50), (dict(ended, updatedAt=V3), 60), (dict(ended, updatedAt=V2), 70)):
+            self.assertEqual(self.observe(view, at=at, now_ms=99), "ESITO_INCERTO")
+        self.assertEqual(self.observe(dict(ended, updatedAt=V3), at=70), "CHIUSO_SENZA_ESECUZIONE")
+        self.assertEqual(self.money(), (0, 0, 250))
+
+    def test_later_contradiction_keeps_the_fills_already_seen(self):
+        ended = order("INACTIVE", 100, "USER_REQUESTED", updatedAt=V1)
+        self.record()
+        self.observe(ended)
+        self.observe(ended, [fill(60), fill(60, suffix="2")], at=40)
+        self.observe(order("INACTIVE", 0, "FILLED", updatedAt=V2), at=50)
+        self.assertEqual(self.observe(dict(ended, updatedAt=V2), at=60), "ESITO_INCERTO")
+        self.assert_uncertain()
+
+    def test_open_order_conflict_survives_a_replay(self):
+        self.record()
+        self.observe(order(remaining=50), [fill(50)])
+        self.observe(order(remaining=50), [fill(50), fill(30, suffix="2")], at=50)
+        self.assertEqual(self.observe(order(remaining=50), [fill(50)], at=30), "ESITO_INCERTO")
+        self.assertEqual(self.observe(order(remaining=50), [fill(50)], at=60), "ESITO_INCERTO")
+        self.assert_uncertain()
+
+    def test_accounting_is_final_only_after_a_coherent_terminal_view(self):
+        def final():
+            return self.journal.strategy(ACCOUNT, "alpha")["accounting_complete"]
+
+        self.assertTrue(final())
+        self.record()
+        self.assertFalse(final())
+        self.observe(order())
+        self.assertFalse(final())
+        closed = order("INACTIVE", 40, "USER_REQUESTED", updatedAt=V2)
+        self.observe(closed, [fill(60)], at=40)
+        self.assertFalse(final())
+        # Terminal order state is replayed exactly, including its remaining amount.
+        rows = [settled(60, 100, "3") | {"ceRefundAmount": "10", "ceRefundFeeAmount": "2"}]
+        self.assertEqual(self.observe(None, rows, at=50), "CONFERMATO")
+        self.assertEqual(self.observe(closed, rows, at=60), "CONFERMATO")
+        report = self.journal.strategy(ACCOUNT, "alpha")
+        self.assertEqual((report["reported_fees"], report["accounting_complete"]), (5, True))
+        self.assertEqual(self.journal.unresolved(ACCOUNT), ())
+
+    def test_settled_fill_without_payout_is_unresolved(self):
+        self.record()
+        self.observe(order("INACTIVE", 0, "FILLED"), [fill(100, "SETTLED", settlement={"settleFeeAmount": "1"},
+                                                        ceRefundAmount="0", updatedAt=V3)])
+        self.assertEqual(self.money(), (100, 0, 150))
+        self.assertEqual(self.journal.unresolved(ACCOUNT), ("i1",))
+
+    def test_missing_fee_stays_listed_and_order_is_oldest_first(self):
+        self.record(replace(INTENT, intent_id="a", client_order_id="c2"), sent=25)
+        self.record()
+        self.observe(order("INACTIVE", 0, "FILLED"), [settled(100, 150, None)])
+        self.assertEqual(self.journal.unresolved(ACCOUNT), ("i1", "a"))
+
+    def test_extreme_stakes_do_not_break_the_report(self):
+        self.record()
+        self.record(replace(INTENT, intent_id="i2", client_order_id="c2", stake=2**63 - 1))
+        self.assertEqual(self.money(), (2**63 + 99, 0, 250 - 2**63 - 99))
+        self.record(replace(INTENT, intent_id="i3", client_order_id="c3"))
 
     def test_strategies_on_the_same_market_are_isolated(self):
         self.journal.open_budget(ACCOUNT, "beta", 100)

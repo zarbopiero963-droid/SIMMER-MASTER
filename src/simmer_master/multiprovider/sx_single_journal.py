@@ -18,7 +18,7 @@ import stat
 from .ledger import Account, MAX_UNITS, _identifier, _integer
 from .sx_safe import TORONTO_CHAIN_ID
 from .sx_v3_order_fixture import (
-    AcceptedObservation, FillObservation, SingleBinding, observe_cancel_ack,
+    AcceptedObservation, FillObservation, SingleBinding, _revision, observe_cancel_ack,
     observe_create_ack, reconcile_fixture,
 )
 from .sx_v3_read import TORONTO
@@ -35,9 +35,9 @@ _SCHEMA = (
     "CREATE TABLE intent (scope TEXT NOT NULL, id TEXT NOT NULL, namespace TEXT NOT NULL, "
     "strategy TEXT NOT NULL, client_id TEXT NOT NULL, payload TEXT NOT NULL, stake INTEGER NOT NULL, "
     "sent_ms INTEGER NOT NULL, order_id TEXT, order_key TEXT, ack TEXT, cancel_ack TEXT, "
-    "result TEXT, checkpoint TEXT, conflict INTEGER NOT NULL DEFAULT 0 CHECK(conflict IN (0,1)), "
+    "result TEXT, checkpoint TEXT, conflict TEXT, "
     "held INTEGER NOT NULL, realized INTEGER NOT NULL DEFAULT 0, fees INTEGER NOT NULL DEFAULT 0, "
-    "incomplete INTEGER NOT NULL DEFAULT 0 CHECK(incomplete IN (0,1)), "
+    "incomplete INTEGER NOT NULL DEFAULT 1 CHECK(incomplete IN (0,1)), "
     "PRIMARY KEY(scope,id), FOREIGN KEY(scope,strategy) REFERENCES budget(scope,strategy), "
     "UNIQUE(namespace,client_id), UNIQUE(namespace,order_key))",
 )
@@ -125,9 +125,9 @@ def _recorded_order(intent, order_id, checkpoint):
 
 def _accounting(stake, checkpoint):
     """Absolute values recomputed from the checkpoint, so a replay cannot add twice."""
-    held = realized = fees = 0
-    incomplete = False
-    consumed = 0
+    held = realized = fees = consumed = 0
+    # Final only once nothing can still trade; an open order is not a closed account.
+    incomplete = checkpoint.status != "INACTIVE"
     for item in checkpoint.fills:
         if item.status == "FAILED":
             continue
@@ -146,8 +146,26 @@ def _accounting(stake, checkpoint):
     return held, realized, fees, int(incomplete)
 
 
+def _merge_conflict(raw, observed_ms, order, fills):
+    """Remember the strongest contradicting evidence seen so far."""
+    old = json.loads(raw) if raw else {"observed": 0, "revision": None, "fills": []}
+    revision = _revision(order)
+    if old["revision"] is not None:
+        revision = max(revision, datetime.fromisoformat(old["revision"]))
+    return _dump({"observed": max(old["observed"], observed_ms), "revision": revision.isoformat(),
+                  "fills": sorted({f["id"] for f in fills} | set(old["fills"]))})
+
+
+def _supersedes(raw, observed_ms, order, fills):
+    """Only a provider order view newer than the contradiction, keeping its fills, can end it."""
+    seen = json.loads(raw)
+    return (order is not None and observed_ms > seen["observed"]
+            and _revision(order) >= datetime.fromisoformat(seen["revision"])
+            and set(seen["fills"]) <= {f["id"] for f in fills})
+
+
 def _status(row):
-    if row["conflict"]:
+    if row["conflict"] is not None:
         return "ESITO_INCERTO"
     if row["result"] is not None:
         return {"OPEN": "INVIATO", "AWAITING_LOCK": "INVIATO",
@@ -168,6 +186,14 @@ class SXSingleJournal:
             os.close(os.open(self._path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
         except FileExistsError:
             pass
+        try:
+            self._open()
+        except sqlite3.DatabaseError as error:
+            if error.sqlite_errorcode != sqlite3.SQLITE_NOTADB:
+                raise
+            raise JournalError("JOURNAL_FILE_NOT_RECOGNIZED") from None
+
+    def _open(self):
         with self._tx() as db:
             identity = (db.execute("PRAGMA application_id").fetchone()[0],
                         db.execute("PRAGMA user_version").fetchone()[0])
@@ -183,7 +209,8 @@ class SXSingleJournal:
     @contextmanager
     def _tx(self):
         info = os.lstat(self._path)
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077:
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077 \
+                or info.st_nlink != 1:
             raise JournalError("JOURNAL_FILE_NOT_PRIVATE")
         db = sqlite3.connect(self._path, isolation_level=None)
         db.row_factory = sqlite3.Row
@@ -222,9 +249,11 @@ class SXSingleJournal:
         row = db.execute("SELECT opening FROM budget WHERE scope=? AND strategy=?", (scope, strategy)).fetchone()
         if row is None:
             raise JournalError("UNKNOWN_STRATEGY_BUDGET")
-        held, realized, fees, incomplete = db.execute(
-            "SELECT COALESCE(SUM(held),0),COALESCE(SUM(realized),0),COALESCE(SUM(fees),0),"
-            "COALESCE(MAX(incomplete),0) FROM intent WHERE scope=? AND strategy=?", (scope, strategy)).fetchone()
+        # Summed here: SQLite integers would overflow on extreme recorded stakes.
+        rows = db.execute("SELECT held,realized,fees,incomplete FROM intent WHERE scope=? AND strategy=?",
+                          (scope, strategy)).fetchall()
+        held, realized, fees = (sum(r[column] for r in rows) for column in ("held", "realized", "fees"))
+        incomplete = any(r["incomplete"] for r in rows)
         return {"opening": row["opening"], "held": held, "realized_pnl": realized,
                 "available": row["opening"] + realized - held, "reported_fees": fees,
                 "accounting_complete": not incomplete}
@@ -311,6 +340,8 @@ class SXSingleJournal:
             if row["order_id"] is None:
                 raise JournalError("ORDER_ID_UNKNOWN")
             ack = observe_cancel_ack(row["order_id"], response)
+            if ack == "UNKNOWN" and row["cancel_ack"] is not None:
+                ack = row["cancel_ack"]
             db.execute("UPDATE intent SET cancel_ack=? WHERE scope=? AND id=?", (ack, scope, intent_id))
             return ack
 
@@ -318,7 +349,7 @@ class SXSingleJournal:
         """Reduce one order/fills view and store checkpoint and accounting together.
 
         ``order=None`` is accepted only once a terminal order state is on record;
-        otherwise a missing order proves nothing.
+        otherwise a missing order proves nothing. It can never end a conflict.
         """
         scope = self._scope(account)
         _integer(now_ms, 0, MAX_UNITS)
@@ -336,6 +367,7 @@ class SXSingleJournal:
                 self._bind_order(db, row, order_id)
             binding = intent.binding(order_id, row["sent_ms"])
             previous = _load_checkpoint(binding, row["checkpoint"])
+            observed_order = order
             if order is None and previous is not None and previous.status == "INACTIVE":
                 order = _recorded_order(intent, order_id, previous)
             if type(order) is dict and order.get("percentageOdds") != str(intent.percentage_odds):
@@ -344,14 +376,17 @@ class SXSingleJournal:
                 binding, account=intent.account, intent_id=intent.intent_id, chain_id=TORONTO_CHAIN_ID,
                 observed=observed_ms, fresh_since=fresh_since_ms, complete=complete, order=order, fills=fills,
                 previous=previous)
-            if result.state == "UNKNOWN":
+            if result.state == "CONFLICT":
+                # The outcome is unknown again, so the whole stake is held until it is settled.
+                db.execute("UPDATE intent SET conflict=?,held=stake,incomplete=1 WHERE scope=? AND id=?",
+                           (_merge_conflict(row["conflict"], observed_ms, order, fills), scope, intent_id))
+            elif result.state == "UNKNOWN" or row["conflict"] is not None and not _supersedes(
+                    row["conflict"], observed_ms, observed_order, fills):
                 # Not evidence: undo the tentative order id as well.
                 db.execute("UPDATE intent SET order_id=?,order_key=? WHERE scope=? AND id=?",
                            (row["order_id"], row["order_key"], scope, intent_id))
-            elif result.state == "CONFLICT":
-                db.execute("UPDATE intent SET conflict=1 WHERE scope=? AND id=?", (scope, intent_id))
             else:
-                db.execute("UPDATE intent SET conflict=0,result=?,checkpoint=?,held=?,realized=?,fees=?,incomplete=? "
+                db.execute("UPDATE intent SET conflict=NULL,result=?,checkpoint=?,held=?,realized=?,fees=?,incomplete=? "
                            "WHERE scope=? AND id=?",
                            (result.state, _dump_checkpoint(result.checkpoint),
                             *_accounting(intent.stake, result.checkpoint), scope, intent_id))
@@ -374,8 +409,8 @@ class SXSingleJournal:
             return self._totals(db, self._scope(account), strategy)
 
     def unresolved(self, account):
-        """Intents still to reconcile or settle, oldest first. Never a resend list."""
+        """Intents whose outcome or accounting is not final, oldest first. Never a resend list."""
         with self._tx() as db:
-            rows = db.execute("SELECT * FROM intent WHERE scope=? ORDER BY sent_ms,id",
+            rows = db.execute("SELECT id FROM intent WHERE scope=? AND incomplete=1 ORDER BY sent_ms,id",
                               (self._scope(account),))
-            return tuple(r["id"] for r in rows if r["held"] or _status(r) in ("ESITO_INCERTO", "INVIATO"))
+            return tuple(r["id"] for r in rows)

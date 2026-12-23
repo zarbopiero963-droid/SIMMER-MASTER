@@ -10,11 +10,11 @@ Il registro conserva a posteriori gli intenti di ordine singolo e ciò che viene
 2. `record_intent`: registra un intento consegnato altrove all'istante `sent_ms`. Nasce ESITO_INCERTO e impegna l'intero stake. Ripetere la stessa registrazione non cambia nulla; due intenti con parametri uguali e identificativi diversi sono entrambi ammessi. Un fatto si registra anche se supera il budget: in quel caso `available` diventa negativo.
 3. `record_create_ack`, `record_cancel_ack`: conservano le risposte. Non muovono importi.
 4. `observe`: riduce la vista di ordine e fill con `reconcile_fixture` e salva insieme checkpoint e valori contabili.
-5. `intent`, `strategy`, `unresolved`: rapporti, senza indirizzi. `unresolved` elenca ciò che resta da riconciliare o regolare dopo un riavvio; non è una lista di reinvio.
+5. `intent`, `strategy`, `unresolved`: rapporti, senza indirizzi. `unresolved` elenca ciò che non ha ancora esito e contabilità definitivi; non è una lista di reinvio.
 
 | Stato | Quando |
 |---|---|
-| ESITO_INCERTO | Nessuna evidenza, ACK `FAILED` o contraddittorio, viste in conflitto |
+| ESITO_INCERTO | Nessuna evidenza, ACK `FAILED` (anche se seguito o preceduto da un'accettazione), viste in conflitto |
 | INVIATO | ACK di accettazione, oppure ordine osservato aperto o in attesa di lock |
 | CONFERMATO | Ordine terminale con esecuzione totale o parziale osservata |
 | CHIUSO_SENZA_ESECUZIONE | Ordine terminale osservato senza fill validi |
@@ -23,18 +23,22 @@ RIFIUTATO (AGENTS.md §11) riguarda i blocchi prima dell'invio, che questo regis
 
 ## Garanzie locali
 
-- **Crash.** Ogni metodo è una sola transazione: un'interruzione lascia lo stato precedente. Il recupero avviene con il `clientOrderId`, obbligatorio: l'ordine viene associato solo se coincidono identificativo client, mercato, lato, wallet, stake e quota.
+- **Crash.** Ogni metodo è una sola transazione: un'interruzione lascia lo stato precedente. Il recupero avviene con il `clientOrderId`, obbligatorio: `observe` associa l'ordine solo se coincidono identificativo client, mercato, lato, wallet, stake e quota.
 - **Deduplicazione.** Identificativo client e identificativo dell'ordine sono unici per account provider, anche fra portafogli diversi.
-- **Contabilità.** Impegnato, P&L e commissioni sono valori assoluti ricalcolati dal checkpoint, quindi un replay non li conta due volte. Se il provider non pubblica un importo, `accounting_complete` è falso.
+- **Contabilità.** Impegnato, P&L e commissioni sono valori assoluti ricalcolati dal checkpoint, quindi un replay non li conta due volte. `accounting_complete` è vero solo con ordine terminale, viste coerenti e tutti gli importi pubblicati; fino ad allora l'intento resta in `unresolved`.
+- **Conflitti.** Se due viste si contraddicono, lo stato torna ESITO_INCERTO e l'intero stake è di nuovo impegnato. Il conflitto termina solo con una vista reale dell'ordine, successiva alla contraddizione, con revisione non precedente e con tutti i fill già visti. Un ordine assente, un replay o una vista in ritardo non lo chiudono.
 - **Fill tardivi.** Un fill dopo la chiusura viene registrato.
 - **Regolamento.** Il provider conserva gli ordini inattivi per circa 10–20 minuti. Con uno stato terminale già registrato, `observe(order=None, …)` riusa quello stato e aggiorna solo i fill. Senza stato terminale, un ordine assente non prova nulla.
 
-Sono garanzie del registro locale, non un'idempotenza del provider. Il file deve essere privato (`0600`), di proprietà del processo e non un collegamento simbolico.
+Sono garanzie del registro locale, non un'idempotenza del provider. Il file deve essere privato (`0600`), di proprietà del processo e senza collegamenti simbolici o fisici. Anche la cartella deve essere privata: il registro non la controlla.
 
 ## Limiti e lavoro residuo
 
 - Provenienza, completezza e freschezza delle viste sono dichiarate dal chiamante: `evidence` vale `CALLER_SUPPLIED`. Le prove sono **OFFLINE** con dati sintetici; quelle autentiche sono `NOT_RUN`.
 - Un ACK `FAILED`, o un ordine mai ritrovato, resta incerto e mantiene l'impegno. La regola per chiuderlo richiede evidenze autentiche del comportamento del provider e non è inventata qui.
+- Un conflitto resta aperto se il provider non conserva più l'ordine o non ripubblica i fill già visti: serve un esame manuale, non previsto da questa tranche.
+- L'ACK di creazione associa l'`orderId` con il solo identificativo client. Un `orderId` errato, o con maiuscole diverse dalla vista successiva, fa rifiutare le viste e non è correggibile.
+- Un ordine terminale senza fill chiude a zero anche se un ACK dichiarava un'esecuzione o se `remainingSize` è inferiore allo stake: vale la vista che il chiamante dichiara completa. Un fill tardivo viene comunque registrato.
 - `min_resting` e la griglia delle quote dipendono dai metadati dinamici: la validazione spetta alla tranche che costruisce l'ordine.
 - L'impegno copre l'intero stake fino al regolamento e non anticipa i rimborsi di capital efficiency.
 - Restano fuori: consumo unico dell'invio, grant, revoca e kill switch per Toronto, costruzione e firma dell'ordine, trasporto, strumenti MCP, collegamento allo scheduler, parlay, quarter-line e bet credit.
