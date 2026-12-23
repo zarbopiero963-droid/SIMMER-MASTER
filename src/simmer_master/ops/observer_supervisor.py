@@ -26,7 +26,7 @@ def _argv(directory, policy):
     return args
 
 
-def _collect(proc, beginning, validator):
+def _collect(proc, beginning, validator, *, on_sample=None, guard=None):
     """Bound receipt silence independently of the observer's own clock checks.
 
     Do not reset the silence deadline for partial bytes or a summary before
@@ -45,6 +45,8 @@ def _collect(proc, beginning, validator):
 
     def remaining():
         nonlocal previous
+        if guard is not None:
+            guard()
         now = ops._boottime_ns()
         if now < previous:
             raise setup.SetupError("OBSERVER_SUPERVISOR_CLOCK")
@@ -119,6 +121,8 @@ def _collect(proc, beginning, validator):
                 lines.append(line+b"\n")
                 remaining()
                 if not summary:
+                    if on_sample is not None:
+                        on_sample()
                     last_frame = received_at
             if len(buf) > 4096:
                 raise setup.SetupError("OBSERVER_SUPERVISOR_FRAME")

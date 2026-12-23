@@ -277,3 +277,53 @@ La misura riguarda esclusivamente l'osservatore e i contatori del kernel
 visibile; non certifica l'identità dell'host, il carico richiesto, stop
 sicuro dei servizi reali o H24. Nessuna pubblicazione remota o operazione
 finanziaria.
+
+## Tranche: supervisione delimitata di un MCP Toronto locale in sola lettura
+
+Il comando opt-in `supervise-readonly-workload` si limita a un processo
+figlio `TORONTO_UNIFIED_READ` e all'osservatore risorse di cui sopra.
+Richiede una release U98 verificata, configurazione privata già predisposta
+con pin del conto, directory risorse e nuova destinazione privata, politica
+esplicita. Le directory config, release, osservazione e parent destinazione
+devono essere sullo stesso filesystem al preflight; altrimenti questa
+procedura rifiuta il collaudo. Il padre ricontrolla device/inode prima
+dell’avvio del figlio e prima della pubblicazione del registro; ogni
+cambiamento rilevato blocca la prova. Il titolare deve mantenere mount e
+directory private stabili ed esclusivamente controllati per l’intera prova:
+questi controlli puntuali non attestano una continuità in presenza di
+mutazioni concorrenti dello stesso UID o amministratore, né misurano altri mount o dati. Il figlio confronta
+anche una impronta della configurazione non segreta già verificata dal padre.
+
+```text
+simmer-master-product-ops supervise-readonly-workload --config-dir PRIVATE_CONFIG --release-dir VERIFIED_RELEASE --filesystem-dir PRIVATE_DIR --destination PRIVATE_PARENT/CAPTURE_NEW --duration-seconds 86400 --interval-seconds 60 --max-gap-seconds 90 --min-ram-mib 1536 --min-disk-mib 1024
+```
+Il figlio verifica di nuovo profilo, receipt e disponibilità del
+bind prima di avviare l'app con la stessa configurazione loopback del setup.
+Non accetta programmi, PID o argomenti arbitrari; non pubblica servizi.
+Il vecchio codice di esclusione `SERVICE_CONTROL` resta nel piano per
+compatibilità: `service_control_scope` esplicita che è escluso il
+controllo esterno o persistente, non il solo figlio read-only della prova.
+
+Il supervisore richiede almeno 1536 MiB RAM e 1024 MiB disco come soglie
+minime della prova, avvia il proprio figlio solo dopo un primo campione
+validato e lo sorveglia durante l'acquisizione. Una perdita di campioni,
+ritardo, dato non verificabile, violazione delle soglie o uscita del
+processo interrompono la prova. Interviene soltanto sui figli diretti
+non ancora reaped, con termine ed escalation delimitata; una chiusura
+incerta è un errore, non un successo. Il figlio imposta Linux
+`PR_SET_PDEATHSIG` e verifica il PID del padre prima di proseguire.
+Nessun riavvio automatico; nessun controllo di processi preesistenti.
+
+Un registro pubblicato dopo la chiusura riuscita attesta solo la
+convalida del transcript e l'osservazione della vita del figlio, non
+la disponibilità del listener, la salute del servizio o la provenienza
+host, né il carico richiesto. `service_readiness=NOT_VERIFIED`,
+`provider_authentic=NOT_RUN`, `h24=NOT_RUN` rimangono espliciti.
+`service_started=null` non attesta il bind; un errore non attesta la
+chiusura riuscita. Il supervisore non effettua richieste ma non conta eventuali letture
+provenienti da client loopback: `provider_calls=null`, rete workload
+non verificata, esposizione non verificata. L'osservazione del figlio può essere più breve del periodo osservato
+perché inizia dopo il primo campione. Non sostituisce la prova congiunta
+Authelia/HTTPS/MCP/collector e carico di prova, misure CPU e disco,
+continuità degli accessi protetti, restart controllato e anti-flapping.
+Nessuna esposizione, operazione finanziaria o spesa. LIVE OFF.
