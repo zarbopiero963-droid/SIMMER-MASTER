@@ -359,12 +359,20 @@ class _ObservationTranscriptValidator:
         self.count = 0
 
     def sample(self, sample):
+        self._sample(sample, resource_stop=False)
+
+    def verified_resource_stop(self, sample):
+        """Validate a low-resource terminal frame without advancing success state."""
+        return self._sample(sample, resource_stop=True)
+
+    def _sample(self, sample, *, resource_stop):
         index = self.count + 1
         if index > _OBSERVATION_MAX_SAMPLES:
             raise setup.SetupError("OBSERVATION_TRANSCRIPT_SIZE")
         if self.span >= self.duration:
             raise setup.SetupError("OBSERVATION_TRANSCRIPT_AFTER_COMPLETION")
-        if sample.get("reason") is not None:
+        reason = "RESOURCE_BELOW_THRESHOLD" if resource_stop else None
+        if sample.get("reason") != reason:
             raise setup.SetupError("OBSERVATION_TRANSCRIPT_STOP_REQUIRED")
         window = _observation_integer(sample.get("acquisition_window_ns"))
         gap = _observation_integer(sample.get("gap_upper_bound_ns"))
@@ -390,7 +398,10 @@ class _ObservationTranscriptValidator:
                   ("ram_available_bytes", "disk_free_bytes")]
         checks = [_assessment(value, threshold)
                   for value, threshold in zip(values, (self.ram, self.disk))]
-        if checks != ["ABOVE_OR_EQUAL_THRESHOLD"] * 2:
+        if resource_stop:
+            if "BELOW_THRESHOLD" not in checks or "NOT_VERIFIABLE" in checks:
+                raise setup.SetupError("OBSERVATION_TRANSCRIPT_STOP_REQUIRED")
+        elif checks != ["ABOVE_OR_EQUAL_THRESHOLD"] * 2:
             raise setup.SetupError("OBSERVATION_TRANSCRIPT_STOP_REQUIRED")
         expected = _status(mode="PRIVATE_RESOURCE_OBSERVATION_SAMPLE",
                            sample_index=index, guaranteed_span_ns=span,
@@ -398,9 +409,11 @@ class _ObservationTranscriptValidator:
                            acquisition_window_ns=window,
                            ram_available_bytes=values[0], disk_free_bytes=values[1],
                            thresholds={"ram_available": checks[0], "disk_free": checks[1]},
-                           reason=None)
+                           reason=reason)
         if not _exact_json(sample, expected):
             raise setup.SetupError("OBSERVATION_TRANSCRIPT_SAMPLE")
+        if resource_stop:
+            return span
         self.count, self.span = index, span
         self.first_window, self.previous_window = first_window, window
         self.largest_gap = max(self.largest_gap, gap)
@@ -667,6 +680,7 @@ def main(argv=None):
                  "min-ram-mib", "min-disk-mib"):
         supervised.add_argument("--" + name, type=int, required=True)
     workload = subs.add_parser("supervise-readonly-workload")
+    workload.add_argument("--capture-verified-resource-stop", action="store_true")
     for name in ("config-dir", "release-dir", "filesystem-dir", "destination"):
         workload.add_argument("--" + name, required=True)
     for name in ("duration-seconds", "interval-seconds", "max-gap-seconds", "min-ram-mib", "min-disk-mib"):
@@ -720,8 +734,9 @@ def main(argv=None):
                 min_ram_mib=args.min_ram_mib, min_disk_mib=args.min_disk_mib)
         elif args.action == "supervise-readonly-workload":
             from .readonly_supervisor import supervise_readonly
+            stop_options = {"capture_verified_resource_stop": True} if args.capture_verified_resource_stop else {}
             report = supervise_readonly(args.config_dir, args.release_dir, args.filesystem_dir,
-                args.destination, duration_seconds=args.duration_seconds,
+                args.destination, **stop_options, duration_seconds=args.duration_seconds,
                 interval_seconds=args.interval_seconds, max_gap_seconds=args.max_gap_seconds,
                 min_ram_mib=args.min_ram_mib, min_disk_mib=args.min_disk_mib)
         elif args.action == "compare-update-manifests":
@@ -738,7 +753,7 @@ def main(argv=None):
         if args.action == "observe-cgroup" and (report.get("hierarchy") == "NOT_VERIFIABLE"
                 or "NOT_VERIFIABLE" in report.get("metrics", {}).values()):
             return 2
-        if report.get("observation") == "STOP_REQUIRED":
+        if report.get("observation") == "STOP_REQUIRED" or report.get("protective_stop") == "VERIFIED_OWN_CHILDREN_STOPPED":
             return 2
         return 2 if report.get("thresholds") and any(v in ("BELOW_THRESHOLD", "NOT_VERIFIABLE")
                         for v in report["thresholds"].values()) else 0

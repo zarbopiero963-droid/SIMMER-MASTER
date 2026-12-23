@@ -107,10 +107,13 @@ def _directory_identity(path):
         os.close(fd)
 
 
-def supervise_readonly(config_dir, release_dir, directory, destination, **policy):
+def supervise_readonly(config_dir, release_dir, directory, destination, *,
+                       capture_verified_resource_stop=False, **policy):
     ops._guard()
     if sys.platform != "linux" or not hasattr(time, "CLOCK_BOOTTIME"):
         raise setup.SetupError("READONLY_SUPERVISOR_UNAVAILABLE")
+    if type(capture_verified_resource_stop) is not bool:
+        raise setup.SetupError("READONLY_STOP_MODE_INVALID")
     validator = ops._ObservationTranscriptValidator(**policy)
     if policy["min_ram_mib"] < 1536 or policy["min_disk_mib"] < 1024:
         raise setup.SetupError("READONLY_RESOURCE_FLOOR")
@@ -145,6 +148,7 @@ def supervise_readonly(config_dir, release_dir, directory, destination, **policy
         os.close(parent)
     service = proc = None
     started = None
+    resource_stop = None
     def guard():
         if service is not None and service.poll() is not None:
             raise setup.SetupError("READONLY_CHILD_EXIT")
@@ -162,18 +166,49 @@ def supervise_readonly(config_dir, release_dir, directory, destination, **policy
         proc = subprocess.Popen(_fixed_child_args("observe", directory, policy=policy),
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             env={}, close_fds=True)
-        raw = observer._collect(proc, beginning, validator, on_sample=on_sample, guard=guard)
-        guard()
-        if service is None or started is None:
-            raise setup.SetupError("READONLY_CHILD_NOT_STARTED")
-        observed_service_span = ops._boottime_ns() - started
-        if observed_service_span < 0:
-            raise setup.SetupError("READONLY_CLOCK")
+        try:
+            # Keep the legacy call shape/behaviour unless explicitly requested.
+            options = {"capture_verified_resource_stop": True} if capture_verified_resource_stop else {}
+            raw = observer._collect(proc, beginning, validator, on_sample=on_sample, guard=guard, **options)
+            guard()
+            if service is None or started is None:
+                raise setup.SetupError("READONLY_CHILD_NOT_STARTED")
+            observed_service_span = ops._boottime_ns() - started
+            if observed_service_span < 0:
+                raise setup.SetupError("READONLY_CLOCK")
+        except observer._VerifiedResourceStop as exc:
+            if (not capture_verified_resource_stop or service is None or started is None
+                    or exc.received_at < started):
+                raise setup.SetupError("READONLY_RESOURCE_STOP_NOT_CONFIRMED") from None
+            guard()
+            resource_stop = exc
     finally:
         try:
             _stop_owned(service)
         finally:
             _stop_owned(proc)
+    if resource_stop is not None:
+        # A validated low frame alone is not evidence that the services stopped.
+        # This branch is reached only if both cleanup calls returned normally.
+        if service.poll() is None or proc.poll() is None:
+            raise setup.SetupError("READONLY_CLEANUP_UNVERIFIED")
+        stopped = ops._boottime_ns()
+        if stopped < resource_stop.received_at:
+            raise setup.SetupError("READONLY_CLOCK")
+        verify_scope()
+        if (not compare_digest(_fingerprint(ops._setup_config(config_dir)), fingerprint)
+                or setup._artifact(cfg, release_dir) != "MATCHED_LOCAL_INSTALL_RECEIPT"):
+            raise setup.SetupError("READONLY_CONFIGURATION_CHANGED")
+        verify_scope()
+        return ops._status(mode="PRIVATE_READONLY_WORKLOAD_PROTECTIVE_STOP",
+            protective_stop="VERIFIED_OWN_CHILDREN_STOPPED", reason="RESOURCE_BELOW_THRESHOLD",
+            low_frame_sha256=resource_stop.frame_sha256,
+            stop_confirmed_boottime_ns=stopped, owned_children_stopped=True,
+            child_process_supervised=True, service_process_launched=True, service_started=None,
+            service_readiness="NOT_VERIFIED", provider_authentic="NOT_RUN",
+            network="NOT_VERIFIED_FOR_WORKLOAD", provider_calls=None, public_ingress_verified="NOT_RUN",
+            transcript="NOT_PUBLISHED_INCOMPLETE", automatic_restart=False, launch_authorized=False,
+            source_provenance="OWN_OBSERVER_CAPTURE_NOT_HOST_ATTESTATION", h24="NOT_RUN")
     report = ops._verify_observation_bytes(raw, **policy)
     verify_scope()
     ops._new_private_file(destination, ops._OBSERVATION_FILE, raw, limit=ops._OBSERVATION_LIMIT)
