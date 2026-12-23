@@ -361,3 +361,49 @@ il consumo esclusivo di SIMMER-MASTER o l'effettiva capacità della VPS.
 Nessuna deduzione di headroom, soglia CPU superata o H24: restituisce
 resource_headroom=NOT_VERIFIED e h24=NOT_RUN. Non controlla il supervisore
 né influenza le soglie RAM/disco, non avvia o arresta processi.
+
+## Diagnostica portabile dei contatori locali cgroup v2
+
+```text
+simmer-master-product-ops observe-cgroup
+```
+
+Solo lettura esplicita, senza parametri di percorso o PID. Legge la
+membership del processo corrente e i mount visibili (max 256 KiB a
+file), accetta soltanto un mount cgroup2 univoco nella posizione standard
+`/sys/fs/cgroup`, con root visibile "/" e membership compatibile.
+Gerarchie v1/ibride, mount alternativi, percorsi ambigui e componenti
+non supportati restano NOT_VERIFIABLE: nessun fallback, elevazione o mount.
+I descrittori delle directory sono aperti senza seguire link; i file
+ammessi sono fissati a inode e mount con O_PATH prima della lettura
+(max 16 KiB ciascuno). Controllati membership e identità root/gruppo
+anche alla fine: un cambio rilevato scarta tutti i valori. Come per
+l'osservatore, si assume un kernel/procfs e una gerarchia di mount
+controllati dal titolare; non rileva ogni cambiamento transitorio fra
+le verifiche né manipolazioni di un amministratore ostile.
+
+Lo schema distinto `PRIVATE_CGROUP_LOCAL_V1` restituisce le
+dichiarazioni locali cpu.max e memory.max (un "max" locale non significa
+assenza di vincoli superiori), contatori selezionati cpu.stat,
+cardinalità di cpuset.cpus.effective e memory.current, se leggibili.
+Ogni valore mancante, malformato o non verificabile è esplicitamente
+NOT_VERIFIABLE. Anche una gerarchia identificata può avere rilevazioni
+parziali. L'exit code 2 segnala limite o indisponibilità; non è un
+comando di arresto. Valori sequenziali, non snapshot atomico; nessun
+percorso, ID di mount, PID o nome cgroup riportato.
+
+Fonte: [Linux kernel, Control Group v2](https://docs.kernel.org/6.6/admin-guide/cgroup-v2.html).
+Ambito esclusivamente gruppo locale visibile, non necessariamente il
+solo workload SIMMER-MASTER. I vincoli dei parent, incluse gerarchie
+nascoste, competizione e affinità dei singoli processi, non sono inferiti.
+Anche un valore memory.current superiore a memory.max non è normalizzato
+a zero o convertito in headroom. ancestor_limits/effective_capacity
+NOT_VERIFIABLE, resource_headroom NOT_VERIFIED, h24 NOT_RUN.
+Non altera il monitor delle soglie, non avvia o arresta componenti.
+
+Probe autentico del 23/12/2026 su Agent37 Basic, in sola lettura:
+nessun mount cgroup2 visibile, nessuna membership v2 osservata, i cinque
+file attesi non risultavano disponibili nella posizione standard.
+Per quell'ambiente i limiti cgroup non sono verificabili con questa
+procedura; non si deduce capacità illimitata né indisponibilità del
+servizio. Nessuna certificazione operativa del carico congiunto.
