@@ -119,11 +119,22 @@ class ReadonlySupervisorTests(unittest.TestCase):
              patch.object(setup,"_artifact",return_value="MATCHED_LOCAL_INSTALL_RECEIPT"), \
              patch.object(sup,"_fingerprint",return_value="a"*64), \
              patch.object(setup,"_directory",side_effect=lambda p: os.open(p,os.O_RDONLY|os.O_DIRECTORY)), \
-             patch.object(sup.os,"fstat",side_effect=[SimpleNamespace(st_dev=n) for n in (1,1,1,2)]), \
+             patch.object(sup.os,"fstat",side_effect=[SimpleNamespace(st_dev=n,st_ino=1) for n in (1,1,1,2)]), \
              patch.object(sup.subprocess,"Popen") as launch:
             with self.assertRaisesRegex(setup.SetupError,"READONLY_FILESYSTEM_SCOPE"):
                 sup.supervise_readonly(self.root,self.root,self.root,self.destination,**self.policy)
             launch.assert_not_called()
+
+    def test_scope_identity_change_before_launch_or_capture_fails_closed(self):
+        identity=sup._directory_identity(self.root)
+        different=(identity[0],identity[1]+1)
+        for count_before, expected_count in ((4,1),(8,2)):
+            with self.subTest(count_before=count_before):
+                values=[identity]*count_before+[different]+[identity]*3
+                with patch.object(sup,"_directory_identity",side_effect=values):
+                    _, count=self.run_fixture(self.fixture(self.rows(),delay=True),
+                        error="READONLY_FILESYSTEM_CHANGED")
+                self.assertEqual(count,expected_count)
 
     def test_actual_fixed_observer_uses_parent_fence(self):
         # Real local observer, no service. The low threshold here applies to

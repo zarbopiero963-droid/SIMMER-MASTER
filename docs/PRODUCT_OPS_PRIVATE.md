@@ -285,8 +285,13 @@ figlio `TORONTO_UNIFIED_READ` e all'osservatore risorse di cui sopra.
 Richiede una release U98 verificata, configurazione privata già predisposta
 con pin del conto, directory risorse e nuova destinazione privata, politica
 esplicita. Le directory config, release, osservazione e parent destinazione
-devono essere sullo stesso filesystem; altrimenti questa procedura rifiuta
-il collaudo: non pretende di misurare altri mount o dati. Il figlio confronta
+devono essere sullo stesso filesystem al preflight; altrimenti questa
+procedura rifiuta il collaudo. Il padre ricontrolla device/inode prima
+dell’avvio del figlio e prima della pubblicazione del registro; ogni
+cambiamento rilevato blocca la prova. Il titolare deve mantenere mount e
+directory private stabili ed esclusivamente controllati per l’intera prova:
+questi controlli puntuali non attestano una continuità in presenza di
+mutazioni concorrenti dello stesso UID o amministratore, né misurano altri mount o dati. Il figlio confronta
 anche una impronta della configurazione non segreta già verificata dal padre.
 
 ```text

@@ -98,6 +98,15 @@ def _stop_owned(proc):
             proc.stdout.close()
 
 
+def _directory_identity(path):
+    fd = setup._directory(path)
+    try:
+        info = os.fstat(fd)
+        return info.st_dev, info.st_ino
+    finally:
+        os.close(fd)
+
+
 def supervise_readonly(config_dir, release_dir, directory, destination, **policy):
     ops._guard()
     if sys.platform != "linux" or not hasattr(time, "CLOCK_BOOTTIME"):
@@ -109,21 +118,23 @@ def supervise_readonly(config_dir, release_dir, directory, destination, **policy
     if cfg.profile != setup.UNIFIED or setup._artifact(cfg, release_dir) != "MATCHED_LOCAL_INSTALL_RECEIPT":
         raise setup.SetupError("READONLY_PROFILE_OR_RECEIPT")
     fingerprint = _fingerprint(cfg)
-    devices = set()
-    for path in (directory, config_dir, release_dir):
-        fd = setup._directory(path)
-        try:
-            devices.add(os.fstat(fd).st_dev)
-        finally:
-            os.close(fd)
     target = Path(destination)
     if not target.is_absolute() or target.root != "/" or ".." in target.parts or len(target.parts) < 3:
         raise setup.SetupError("DESTINATION_PATH")
+    scope = (directory, config_dir, release_dir, target.parent)
+    identities = tuple(_directory_identity(path) for path in scope)
+    if len({dev for dev, _ in identities}) != 1:
+        raise setup.SetupError("READONLY_FILESYSTEM_SCOPE")
+
+    def verify_scope():
+        if tuple(_directory_identity(path) for path in scope) != identities:
+            raise setup.SetupError("READONLY_FILESYSTEM_CHANGED")
+
     parent = setup._directory(target.parent)
     try:
-        devices.add(os.fstat(parent).st_dev)
-        if len(devices) != 1:
-            raise setup.SetupError("READONLY_FILESYSTEM_SCOPE")
+        info = os.fstat(parent)
+        if (info.st_dev, info.st_ino) != identities[-1]:
+            raise setup.SetupError("READONLY_FILESYSTEM_CHANGED")
         try:
             os.stat(target.name, dir_fd=parent, follow_symlinks=False)
         except FileNotFoundError:
@@ -141,6 +152,7 @@ def supervise_readonly(config_dir, release_dir, directory, destination, **policy
         nonlocal service, started
         guard()
         if service is None:
+            verify_scope()
             started = ops._boottime_ns()
             service = subprocess.Popen(_fixed_child_args("serve", config_dir, release_dir, fingerprint=fingerprint),
                 stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
@@ -163,6 +175,7 @@ def supervise_readonly(config_dir, release_dir, directory, destination, **policy
         finally:
             _stop_owned(proc)
     report = ops._verify_observation_bytes(raw, **policy)
+    verify_scope()
     ops._new_private_file(destination, ops._OBSERVATION_FILE, raw, limit=ops._OBSERVATION_LIMIT)
     return report | {"mode": "PRIVATE_READONLY_WORKLOAD_SUPERVISION",
         "transcript_sha256": hashlib.sha256(raw).hexdigest(),
