@@ -42,7 +42,7 @@ def plan():
                    "NON_SECRET_SETUP_BACKUP", "INERT_SETUP_DRAFT_RESTORE",
                    "PRIVATE_RESOURCE_OBSERVATION", "PINNED_UPDATE_MANIFEST_COMPARISON",
                    "PINNED_RESOURCE_TRANSCRIPT_VERIFICATION", "PRIVATE_OBSERVER_SUPERVISION",
-                   "BOUNDED_PRIVATE_READONLY_WORKLOAD_SUPERVISION", "PRIVATE_CPU_INTERVAL_DIAGNOSTICS", "PRIVATE_CGROUP_LOCAL_DIAGNOSTICS"],
+                   "BOUNDED_PRIVATE_READONLY_WORKLOAD_SUPERVISION", "PRIVATE_CPU_INTERVAL_DIAGNOSTICS", "PRIVATE_CGROUP_LOCAL_DIAGNOSTICS", "PRIVATE_READONLY_RECOVERY_ASSESSMENT"],
                    excluded=["SECRETS", "DATABASES", "TOKEN_OR_GRANT_TRANSFER", "SERVICE_CONTROL",
                              "H24", "REMOTE_INGRESS", "PROVIDER_QUALIFICATION"],
                    service_control_scope="NO_EXTERNAL_OR_PERSISTENT_CONTROL; OWN_READONLY_CHILD_ONLY")
@@ -648,6 +648,9 @@ def main(argv=None):
                  "min-ram-mib", "min-disk-mib"):
         observe.add_argument("--" + name, type=int, required=True)
     subs.add_parser("observe-cgroup")
+    recovery = subs.add_parser("assess-readonly-recovery")
+    recovery.add_argument("--evidence-dir", required=True)
+    recovery.add_argument("--expected-sha256", required=True)
     cpu = subs.add_parser("observe-cpu")
     for name in ("interval-seconds", "max-gap-seconds"):
         cpu.add_argument("--" + name, type=int, required=True)
@@ -692,6 +695,10 @@ def main(argv=None):
                 interval_seconds=args.interval_seconds, max_gap_seconds=args.max_gap_seconds,
                 min_ram_mib=args.min_ram_mib, min_disk_mib=args.min_disk_mib,
                 emit=lambda sample: print(json.dumps(sample, sort_keys=True), flush=True))
+        elif args.action == "assess-readonly-recovery":
+            from .readonly_recovery import assess_pinned_evidence
+            report = _status(mode="PRIVATE_READONLY_RECOVERY_ASSESSMENT",
+                             **assess_pinned_evidence(args.evidence_dir, args.expected_sha256))
         elif args.action == "observe-cgroup":
             from .cgroup_observation import observe_local_cgroup
             report = _status(mode="PRIVATE_CGROUP_LOCAL_DIAGNOSTICS", **observe_local_cgroup())
@@ -726,6 +733,8 @@ def main(argv=None):
         else:
             report = restore(args.backup_dir, args.expected_sha256, args.destination)
         print(json.dumps(report, sort_keys=True))
+        if args.action == "assess-readonly-recovery" and report.get("assessment") != "RECOVERY_WINDOW_SATISFIED":
+            return 2
         if args.action == "observe-cgroup" and (report.get("hierarchy") == "NOT_VERIFIABLE"
                 or "NOT_VERIFIABLE" in report.get("metrics", {}).values()):
             return 2
