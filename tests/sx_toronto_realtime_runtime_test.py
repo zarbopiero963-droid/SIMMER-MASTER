@@ -107,6 +107,30 @@ class WireTests(unittest.IsolatedAsyncioTestCase):
         await self.socket.reply(ack(offset=offsets[0], **keys), ack(3, offset=offsets[1]))
         return task, commands
 
+    async def test_rest_missing_event_requires_independent_binding(self):
+        raw=book();raw.pop("eventId")
+        # Trusted production callback delivers the verified scope separately;
+        # the raw snapshot remains untouched. WS event scope remains strict.
+        self.feed.seed=lambda market: (rt.VerifiedRestSeed(M,"L123",raw)
+                     if market==M else self.seeds[N])
+        task,_=await self.connect()
+        await self.wait_count("rest_seed",2)
+        self.assertEqual(self.feed.view(M)[0],"REST_SEED")
+        self.assertNotIn("eventId",raw)
+        invalid=pub(11);invalid["data"].pop("eventId")
+        await self.socket.reply(push(invalid))
+        with self.assertRaises(rt.FeedError):
+            await task
+        self.assertIsNone(self.feed.view(M)[1])
+
+    async def test_unbound_missing_event_seed_is_denied(self):
+        self.seeds[M].pop("eventId")
+        task,_=await self.connect()
+        with self.assertRaises(rt.FeedDenied):
+            await asyncio.wait_for(task, 1)
+        self.assertIsNone(self.feed.view(M)[1])
+        self.assertEqual(self.feed.metrics["rest_seed"],0)
+
     async def test_multiplex_seed_full_replace_no_quote_in_ack_and_age(self):
         task, commands = await self.connect()
         self.assertNotIn("recover", commands[0]["subscribe"])
@@ -369,21 +393,75 @@ class BoundaryTests(unittest.TestCase):
             seen.append((url, key))
             return 200, json.dumps({"token": SECRET}).encode()
 
+        calls = []
+        raw_book = book()
+        raw_book.pop("eventId")
+        def public(url, query):
+            calls.append(url)
+            self.assertEqual(url, ORIGIN + "/markets/find")
+            self.assertEqual(dict(query), {"marketHashes": M})
+            return 200, json.dumps({"status":"success","data":[
+                {"marketHash":M,"sportXeventId":"L123"}]}).encode()
+
         def reads(url, query):
+            calls.append(url)
             self.assertEqual(url, ORIGIN + "/orderbook-v3/snapshot/market")
             self.assertEqual(dict(query), {"marketHash": M, "showTakerPerspective": "false"})
-            return 200, json.dumps({"status": "success", "data": book()}).encode()
+            return 200, json.dumps({"status": "success", "data": raw_book}).encode()
 
         with patch.object(rt, "_binding", return_value=dict(profile=TORONTO, account=account,
-                    public_transport=lambda *_: None, scoped_transport=reads,
-                    scopes={"MARKET_DATA_READ"})):
-            token, seed = rt._startup(Config(), fixture)
+                    public_transport=public, scoped_transport=reads, scopes={"MARKET_DATA_READ"})):
+            token, seed = rt._startup(Config(), fixture, {M:"L123"})
         self.assertEqual(token(), SECRET)
         self.assertEqual(seen, [(ORIGIN + "/user/realtime-token-v3/api-key", Config.key)])
-        self.assertEqual(seed(M), book())
+        self.assertEqual(seed(M), rt.VerifiedRestSeed(M,"L123",raw_book))
+        self.assertNotIn("eventId", raw_book)
+        self.assertEqual(calls, [ORIGIN+"/markets/find",ORIGIN+"/orderbook-v3/snapshot/market"])
+        # The catalog binding is renewed for every seed, not cached forever.
+        self.assertEqual(seed(M).payload, raw_book)
+        self.assertEqual(calls, [ORIGIN+"/markets/find",ORIGIN+"/orderbook-v3/snapshot/market"]*2)
+        with self.assertRaises(rt.FeedDenied):
+            seed(N)
+        self.assertEqual(len(calls),4)
         for books in ([f"{M}=L123", f"{M}=L456"], ["any=L1"], [f"{M}=bad/value"], []):
             with self.assertRaises(ValueError):
                 rt.routes(books)
+
+    def test_seed_binding_rejects_missing_wrong_conflicting_or_ambiguous_catalog(self):
+        class Config: key="synthetic-key"
+        account=Account(TORONTO,"account","account","USDC")
+        valid={"marketHash":M,"sportXeventId":"L123"}
+        for rows in ([],[{"marketHash":M}],[valid|{"sportXEventId":"L456"}],
+                     [valid|{"sportXeventId":"L456"}],[valid|{"marketHash":N}],
+                     [valid,valid],[valid,valid|{"marketHash":N}]):
+            with self.subTest(rows=rows):
+                reads=[]
+                def public(url,query):
+                    return 200,json.dumps({"status":"success","data":rows}).encode()
+                def scoped(url,query):
+                    reads.append(url)
+                    return 200,json.dumps({"status":"success","data":book()}).encode()
+                with patch.object(rt,"_binding",return_value=dict(profile=TORONTO,account=account,
+                        public_transport=public,scoped_transport=scoped,scopes={"MARKET_DATA_READ"})):
+                    _,seed=rt._startup(Config(),lambda *_:None,{M:"L123"})
+                with self.assertRaisesRegex(rt.FeedDenied,"MARKET_EVENT_BINDING_UNVERIFIED"):
+                    seed(M)
+                self.assertEqual(reads,[])
+
+    def test_verified_catalog_does_not_override_explicit_rest_event_mismatch(self):
+        class Config: key="synthetic-key"
+        account=Account(TORONTO,"account","account","USDC")
+        for value in (None,"L456"):
+            def public(url,query):
+                return 200,json.dumps({"status":"success","data":[
+                    {"marketHash":M,"sportXeventId":"L123"}]}).encode()
+            def scoped(url,query):
+                return 200,json.dumps({"status":"success","data":book()|{"eventId":value}}).encode()
+            with patch.object(rt,"_binding",return_value=dict(profile=TORONTO,account=account,
+                    public_transport=public,scoped_transport=scoped,scopes={"MARKET_DATA_READ"})):
+                _,seed=rt._startup(Config(),lambda *_:None,{M:"L123"})
+            with self.assertRaisesRegex(rt.FeedDenied,"REST_BOOK_SCOPE_UNVERIFIED"):
+                seed(M)
 
     def test_ephemeral_token_requested_only_after_verified_socket(self):
         calls = []

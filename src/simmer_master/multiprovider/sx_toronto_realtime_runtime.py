@@ -12,7 +12,7 @@ import sys
 import threading
 import time
 
-from .sx_realtime import _book, _integer, _text
+from .sx_realtime import _book, _integer, _text, _verify_market_event
 from .sx_toronto_runtime import _binding, _curl_get, _transport, load_read_env
 from .sx_v3_read import ORIGIN, ReadError, SXV3Read, _finite, _unique
 
@@ -70,7 +70,22 @@ def _json(raw):
     raise FeedError("INVALID_FEED_JSON") from None
 
 
-def _startup(config, request):
+@dataclass(frozen=True)
+class VerifiedRestSeed:
+    """Raw REST book plus a separately verified catalog binding.
+
+    REST market snapshots need not carry eventId. The original payload is
+    never amended; a caller-supplied event alone is not evidence.
+    """
+    market: str
+    event: str
+    payload: dict
+
+
+def _startup(config, request, selection):
+    if type(selection) is not dict:
+        raise FeedError("INVALID_BOOK_SELECTION")
+    selection = routes(f"{market}={event}" for market, event in selection.items())
     options = _binding(config, request)  # checks the Toronto chain and exact owner
     account = options["account"].account
     reader = SXV3Read(options["profile"], public_transport=options["public_transport"],
@@ -91,8 +106,26 @@ def _startup(config, request):
         return token
 
     def snapshot(market):
-        return reader.read("getMarketOrderbookSnapshotV3", account=account,
-                           marketHash=market, showTakerPerspective=False)["data"]
+        if market not in selection:
+            raise FeedDenied("UNAPPROVED_BOOK_SEED")
+        event = selection[market]
+        # The market snapshot is scoped by hash, not event. Establish the
+        # hash-to-event relationship independently from official catalog on
+        # every REST seed, including after reconnect. No invented eventId.
+        try:
+            _verify_market_event(reader, market, event)
+        except ReadError:
+            raise  # retain provider status semantics for retry/denial handling
+        except ValueError:
+            raise FeedDenied("MARKET_EVENT_BINDING_UNVERIFIED") from None
+        payload = reader.read("getMarketOrderbookSnapshotV3", account=account,
+                              marketHash=market, showTakerPerspective=False)["data"]
+        # Explicit mismatches still fail, including an explicit null eventId.
+        # Full book/level/version validation remains in Feed._seed.
+        if (type(payload) is not dict or payload.get("marketHash") != market
+                or ("eventId" in payload and payload["eventId"] != event)):
+            raise FeedDenied("REST_BOOK_SCOPE_UNVERIFIED")
+        return VerifiedRestSeed(market, event, payload)
 
     return get_token, snapshot
 
@@ -212,6 +245,14 @@ class Feed:
             if disconnect.is_set() or generation is not self.generation:
                 return
             s = self.slots[market]
+            if type(payload) is VerifiedRestSeed:
+                if (payload.market, payload.event) != (market, s.event):
+                    raise FeedDenied("REST_BOOK_SCOPE_UNVERIFIED")
+                payload = payload.payload
+            elif type(payload) is not dict or payload.get("eventId") != s.event:
+                # A fixture or custom callback without independent binding
+                # cannot silently borrow the local operator's event id.
+                raise FeedDenied("REST_BOOK_SCOPE_UNVERIFIED")
             b = _book(payload, market, s.event)
             f = s.fence
             if f is not None and f.version == b.version and f.digest != b.digest:
@@ -226,6 +267,9 @@ class Feed:
                 return
             s.generation, s.live_book = generation, False
             self.metrics["rest_seed"] += 1
+        except FeedDenied:
+            self.metrics["seed_denied"] += 1
+            disconnect.set()
         except ReadError as err:
             if err.http_status in (401, 403):
                 self.metrics["seed_denied"] += 1
@@ -493,7 +537,7 @@ def main(argv=None):
         import websockets
         if websockets.__version__ != "16.0":
             raise FeedDenied("INCOMPATIBLE_WEBSOCKET")
-        token, seed = _startup(load_read_env(args.read_env), _curl_get)
+        token, seed = _startup(load_read_env(args.read_env), _curl_get, selection)
         feed = Feed(selection, seed=seed, token=token, socket=_production_socket)
     except (ImportError, ValueError, OSError):
         print("SX_TORONTO_REALTIME_STARTUP_BLOCKED", file=sys.stderr)

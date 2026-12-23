@@ -75,6 +75,29 @@ class Tests(unittest.TestCase):
             b.view(now=4)
         self.assertEqual(b.view(now=7),("CLOCK_REGRESSION",None))
 
+    def test_rest_seed_without_event_requires_catalog_binding(self):
+        raw=payload("003");raw.pop("eventId")
+        def scoped(url,query):
+            return 200,json.dumps({"status":"success","data":raw}).encode()
+        def public(url,query):
+            self.assertTrue(url.endswith("/markets/find"))
+            self.assertEqual(dict(query),{"marketHashes":self.b.market})
+            return 200,json.dumps({"status":"success","data":[
+                {"marketHash":self.b.market,"sportXeventId":"e"}]}).encode()
+        r=SXV3Read(TORONTO,public_transport=public,account="a",
+                    scoped_transport=scoped,scopes={"MARKET_DATA_READ"})
+        self.assertEqual(self.b.snapshot(r,generation=self.g,requested_ms=2,clock=lambda:3),"REST_SEED")
+        self.assertNotIn("eventId",raw)
+        # A conflicting catalog must invalidate an old visible book.
+        def wrong(url,query):
+            return 200,json.dumps({"status":"success","data":[
+                {"marketHash":self.b.market,"sportXeventId":"other"}]}).encode()
+        r=SXV3Read(TORONTO,public_transport=wrong,account="a",
+                    scoped_transport=scoped,scopes={"MARKET_DATA_READ"})
+        with self.assertRaises(ValueError):
+            self.b.snapshot(r,generation=self.g,requested_ms=4,clock=lambda:5)
+        self.assertEqual(self.b.view(now=5),("INVALID_FRAME",None))
+
     def test_disconnect_and_invalid_frame(self):
         self.push("001",1,2)
         self.b.disconnect(self.g)
