@@ -7,6 +7,7 @@ import hashlib
 from hmac import compare_digest
 import json
 import os
+import re
 from pathlib import Path
 import secrets
 import stat
@@ -19,6 +20,11 @@ BACKUP = "setup-backup.json"
 DRAFT = "setup.draft.json"
 _LIMIT = 16384
 _KIND = "TORONTO_PRIVATE_SETUP_DRAFT_V1"
+_MANIFEST = "manifest.json"
+_MANIFEST_LIMIT = 1024 * 1024
+# Same wheel name/entry cap as the U98 sealed wheelhouse installer.
+_MANIFEST_WHEEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.whl")
+_MANIFEST_APP_PREFIX = "simmer_master-"
 
 
 def _status(**fields):
@@ -34,7 +40,7 @@ def _guard():
 def plan():
     return _status(mode="PLAN_ONLY", capabilities=["PRIVATE_STATIC_DIAGNOSTICS",
                    "NON_SECRET_SETUP_BACKUP", "INERT_SETUP_DRAFT_RESTORE",
-                   "PRIVATE_RESOURCE_OBSERVATION"],
+                   "PRIVATE_RESOURCE_OBSERVATION", "PINNED_UPDATE_MANIFEST_COMPARISON"],
                    excluded=["SECRETS", "DATABASES", "TOKEN_OR_GRANT_TRANSFER", "SERVICE_CONTROL",
                              "H24", "REMOTE_INGRESS", "PROVIDER_QUALIFICATION"])
 
@@ -77,6 +83,75 @@ def diagnose(directory, release_dir=None, *, min_ram_mib=None, min_disk_mib=None
                    thresholds_mib={"ram": min_ram_mib, "disk": min_disk_mib},
                    readiness="NOT_VERIFIED", port_check="NOT_RUN", h24="NOT_RUN")
 
+
+
+def _manifest(directory, expected_sha256):
+    """Read one bounded, private U98 manifest, not any wheel or receipt."""
+    if type(expected_sha256) is not str or not setup._SHA.fullmatch(expected_sha256):
+        raise setup.SetupError("UPDATE_MANIFEST_PIN_INVALID")
+    fd = setup._directory(directory)
+    try:
+        # A manifest is declared package metadata, not a credential file.
+        # Pin the exact bytes actually read, never a later pathname lookup.
+        raw = setup._file(fd, _MANIFEST, _MANIFEST_LIMIT, secret=False)
+    finally:
+        os.close(fd)
+    if not compare_digest(hashlib.sha256(raw).hexdigest(), expected_sha256):
+        raise setup.SetupError("UPDATE_MANIFEST_PIN_MISMATCH")
+    value = setup._json(raw)
+    if (set(value) != {"schema", "wheels"} or type(value["schema"]) is not int
+            or value["schema"] != 1):
+        raise setup.SetupError("UPDATE_MANIFEST_SCHEMA")
+    wheels = value["wheels"]
+    if (type(wheels) is not dict or not 1 <= len(wheels) <= 512
+            or len({name.lower() for name in wheels}) != len(wheels)
+            or any(not _MANIFEST_WHEEL.fullmatch(name) or type(digest) is not str
+                   or not setup._SHA.fullmatch(digest) for name, digest in wheels.items())):
+        raise setup.SetupError("UPDATE_MANIFEST_WHEELS")
+    app = [name for name in wheels if name.startswith(_MANIFEST_APP_PREFIX)]
+    if len(app) != 1:
+        raise setup.SetupError("UPDATE_MANIFEST_APPLICATION")
+    return app[0], wheels
+
+
+def _manifest_delta(current, candidate):
+    old_names, new_names = current.keys(), candidate.keys()
+    return {"unchanged": sum(current[n] == candidate[n] for n in old_names & new_names),
+            "hash_changed": sum(current[n] != candidate[n] for n in old_names & new_names),
+            "removed": len(old_names - new_names), "added": len(new_names - old_names)}
+
+
+def compare_update_manifests(current_dir, candidate_dir, *,
+                             current_sha256, candidate_sha256):
+    """Compare owner-pinned declarations; not a wheel check or update action."""
+    _guard()
+    old_app, old = _manifest(current_dir, current_sha256)
+    new_app, new = _manifest(candidate_dir, candidate_sha256)
+    if old == new:
+        comparison = ("IDENTICAL_PINNED_MANIFEST" if current_sha256 == candidate_sha256
+                      else "DIFFERENT_BYTES_SAME_WHEEL_DECLARATIONS")
+    else:
+        comparison = "DIFFERENT_WHEEL_DECLARATIONS"
+    if old_app != new_app:
+        application = "APPLICATION_WHEEL_NAME_CHANGED"
+    elif old[old_app] != new[new_app]:
+        application = "APPLICATION_WHEEL_HASH_CHANGED"
+    else:
+        application = "APPLICATION_WHEEL_DECLARATION_UNCHANGED"
+    return _status(mode="PRIVATE_UPDATE_MANIFEST_COMPARISON",
+                   comparison=comparison, application=application,
+                   manifest_pins="MATCHED_EXACT_BYTES",
+                   wheel_declaration_delta=_manifest_delta(old, new),
+                   dependency_declaration_delta=_manifest_delta(
+                       {n: v for n, v in old.items() if n != old_app},
+                       {n: v for n, v in new.items() if n != new_app}),
+                   wheel_payload_verification="NOT_RUN",
+                   source_provenance="NOT_ATTESTED_BY_PINS",
+                   installed_release_identity="NOT_VERIFIED",
+                   version_ordering="NOT_INFERRED",
+                   compatibility="NOT_VERIFIED",
+                   update_action="NONE", activation="BLOCKED_MANIFEST_ONLY",
+                   rollback="NOT_RUN", readiness="NOT_VERIFIED", h24="NOT_RUN")
 
 
 def _observation_bounds(duration_seconds, interval_seconds, max_gap_seconds):
@@ -413,6 +488,9 @@ def main(argv=None):
     for name in ("duration-seconds", "interval-seconds", "max-gap-seconds",
                  "min-ram-mib", "min-disk-mib"):
         observe.add_argument("--" + name, type=int, required=True)
+    update = subs.add_parser("compare-update-manifests")
+    for name in ("current-dir", "candidate-dir", "current-sha256", "candidate-sha256"):
+        update.add_argument("--" + name, required=True)
     b = subs.add_parser("backup")
     b.add_argument("--config-dir", required=True)
     b.add_argument("--destination", required=True)
@@ -433,6 +511,10 @@ def main(argv=None):
                 interval_seconds=args.interval_seconds, max_gap_seconds=args.max_gap_seconds,
                 min_ram_mib=args.min_ram_mib, min_disk_mib=args.min_disk_mib,
                 emit=lambda sample: print(json.dumps(sample, sort_keys=True), flush=True))
+        elif args.action == "compare-update-manifests":
+            report = compare_update_manifests(
+                args.current_dir, args.candidate_dir, current_sha256=args.current_sha256,
+                candidate_sha256=args.candidate_sha256)
         elif args.action == "backup":
             report = backup(args.config_dir, args.destination)
         else:
