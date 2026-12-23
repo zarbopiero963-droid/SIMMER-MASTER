@@ -41,7 +41,7 @@ def plan():
     return _status(mode="PLAN_ONLY", capabilities=["PRIVATE_STATIC_DIAGNOSTICS",
                    "NON_SECRET_SETUP_BACKUP", "INERT_SETUP_DRAFT_RESTORE",
                    "PRIVATE_RESOURCE_OBSERVATION", "PINNED_UPDATE_MANIFEST_COMPARISON",
-                   "PINNED_RESOURCE_TRANSCRIPT_VERIFICATION"],
+                   "PINNED_RESOURCE_TRANSCRIPT_VERIFICATION", "PRIVATE_OBSERVER_SUPERVISION"],
                    excluded=["SECRETS", "DATABASES", "TOKEN_OR_GRANT_TRANSFER", "SERVICE_CONTROL",
                              "H24", "REMOTE_INGRESS", "PROVIDER_QUALIFICATION"])
 
@@ -330,47 +330,64 @@ def verify_resource_transcript(directory, *, expected_sha256, duration_seconds,
         os.close(fd)
     if not compare_digest(hashlib.sha256(raw).hexdigest(), expected_sha256):
         raise setup.SetupError("OBSERVATION_TRANSCRIPT_PIN_MISMATCH")
-    if not raw.endswith(b"\n"):
-        raise setup.SetupError("OBSERVATION_TRANSCRIPT_INCOMPLETE")
-    lines = raw[:-1].split(b"\n")
-    if not 3 <= len(lines) <= _OBSERVATION_MAX_SAMPLES + 1 or any(
-            not line or len(line) > 4096 for line in lines):
-        raise setup.SetupError("OBSERVATION_TRANSCRIPT_SIZE")
-    span = 0
-    previous_window = first_window = None
-    minima = [None, None]
-    largest_gap = 0
-    for index, line in enumerate(lines[:-1], 1):
-        sample = setup._json(line)
-        if span >= duration:
+    return _verify_observation_bytes(raw, duration_seconds=duration_seconds,
+        interval_seconds=interval_seconds, max_gap_seconds=max_gap_seconds,
+        min_ram_mib=min_ram_mib, min_disk_mib=min_disk_mib)
+
+
+
+class _ObservationTranscriptValidator:
+    """Incremental exact validation shared by offline and live observers."""
+
+    def __init__(self, *, duration_seconds, interval_seconds, max_gap_seconds,
+                 min_ram_mib, min_disk_mib):
+        self.duration, self.interval, self.max_gap = _observation_bounds(
+            duration_seconds, interval_seconds, max_gap_seconds)
+        self.ram, self.disk = _threshold(min_ram_mib), _threshold(min_disk_mib)
+        if self.ram is None or self.disk is None:
+            raise setup.SetupError("OBSERVATION_THRESHOLDS_REQUIRED")
+        self.policy = {"duration_seconds": duration_seconds,
+                       "interval_seconds": interval_seconds,
+                       "max_gap_seconds": max_gap_seconds}
+        self.thresholds_mib = {"ram": min_ram_mib, "disk": min_disk_mib}
+        self.span = 0
+        self.previous_window = self.first_window = None
+        self.minima = [None, None]
+        self.largest_gap = 0
+        self.count = 0
+
+    def sample(self, sample):
+        index = self.count + 1
+        if index > _OBSERVATION_MAX_SAMPLES:
+            raise setup.SetupError("OBSERVATION_TRANSCRIPT_SIZE")
+        if self.span >= self.duration:
             raise setup.SetupError("OBSERVATION_TRANSCRIPT_AFTER_COMPLETION")
         if sample.get("reason") is not None:
             raise setup.SetupError("OBSERVATION_TRANSCRIPT_STOP_REQUIRED")
         window = _observation_integer(sample.get("acquisition_window_ns"))
         gap = _observation_integer(sample.get("gap_upper_bound_ns"))
         ts = _observation_integer(sample.get("unix_time_ns"))
-        if gap > max_gap or window > gap:
+        if gap > self.max_gap or window > gap:
             raise setup.SetupError("OBSERVATION_TRANSCRIPT_GAP")
-        if previous_window is None:
+        span = self.span
+        if self.previous_window is None:
             first_window = window
         else:
+            first_window = self.first_window
             delta = gap - window
-            if delta < previous_window or delta <= 0:
+            if delta < self.previous_window or delta <= 0:
                 raise setup.SetupError("OBSERVATION_TRANSCRIPT_CLOCK")
             # sample_start(i)-sample_start(i-1) = gap(i)-window(i).
             # guaranteed_span subtracts the first sample's acquisition window.
-            earliest = min(duration, interval if index == 2 else
-                           span + previous_window + interval)
+            earliest = min(self.duration, self.interval if index == 2 else
+                           span + self.previous_window + self.interval)
             span += delta - (first_window if index == 2 else 0)
-            # The observer sleeps up to the next interval or final deadline.
-            # Allow one nanosecond for float conversion of time.sleep().
             if span + 1 < earliest:
                 raise setup.SetupError("OBSERVATION_TRANSCRIPT_CADENCE")
-        previous_window = window
         values = [_observation_integer(sample.get(key)) for key in
                   ("ram_available_bytes", "disk_free_bytes")]
         checks = [_assessment(value, threshold)
-                  for value, threshold in zip(values, (ram, disk))]
+                  for value, threshold in zip(values, (self.ram, self.disk))]
         if checks != ["ABOVE_OR_EQUAL_THRESHOLD"] * 2:
             raise setup.SetupError("OBSERVATION_TRANSCRIPT_STOP_REQUIRED")
         expected = _status(mode="PRIVATE_RESOURCE_OBSERVATION_SAMPLE",
@@ -382,34 +399,49 @@ def verify_resource_transcript(directory, *, expected_sha256, duration_seconds,
                            reason=None)
         if not _exact_json(sample, expected):
             raise setup.SetupError("OBSERVATION_TRANSCRIPT_SAMPLE")
-        largest_gap = max(largest_gap, gap)
-        minima = [value if old is None else min(old, value)
-                  for old, value in zip(minima, values)]
-    if span < duration:
+        self.count, self.span = index, span
+        self.first_window, self.previous_window = first_window, window
+        self.largest_gap = max(self.largest_gap, gap)
+        self.minima = [value if old is None else min(old, value)
+                       for old, value in zip(self.minima, values)]
+
+    def finish(self, summary):
+        if self.count < 2 or self.span < self.duration:
+            raise setup.SetupError("OBSERVATION_TRANSCRIPT_INCOMPLETE")
+        expected = _status(mode="PRIVATE_RESOURCE_OBSERVATION_SUMMARY",
+                           observation="OBSERVATION_COMPLETE", reason=None,
+                           samples=self.count, guaranteed_span_ns=self.span,
+                           max_gap_upper_bound_ns=self.largest_gap,
+                           minimum_ram_bytes=self.minima[0], minimum_disk_bytes=self.minima[1],
+                           thresholds_mib=self.thresholds_mib, policy=self.policy,
+                           counters_scope="LINUX_VISIBLE_MEMAVAILABLE_PINNED_FILESYSTEM",
+                           workload="NOT_ATTESTED", h24="NOT_RUN",
+                           automatic_workload_stop=False)
+        if not _exact_json(summary, expected):
+            raise setup.SetupError("OBSERVATION_TRANSCRIPT_SUMMARY")
+        return _status(mode="PRIVATE_RESOURCE_TRANSCRIPT_VERIFICATION",
+                       transcript="PIN_MATCHED_INTERNAL_CONSISTENCY",
+                       samples=self.count, guaranteed_span_ns=self.span,
+                       max_gap_upper_bound_ns=self.largest_gap,
+                       minimum_ram_bytes=self.minima[0], minimum_disk_bytes=self.minima[1],
+                       source_provenance="NOT_ATTESTED_BY_PIN",
+                       host_identity="NOT_VERIFIED", workload="NOT_ATTESTED",
+                       automatic_workload_stop=False, h24="NOT_RUN")
+
+
+def _verify_observation_bytes(raw, **policy):
+    validator = _ObservationTranscriptValidator(**policy)
+    if len(raw) > _OBSERVATION_LIMIT:
+        raise setup.SetupError("OBSERVATION_TRANSCRIPT_SIZE")
+    if not raw.endswith(b"\n"):
         raise setup.SetupError("OBSERVATION_TRANSCRIPT_INCOMPLETE")
-    summary = setup._json(lines[-1])
-    expected = _status(mode="PRIVATE_RESOURCE_OBSERVATION_SUMMARY",
-                       observation="OBSERVATION_COMPLETE", reason=None,
-                       samples=len(lines)-1, guaranteed_span_ns=span,
-                       max_gap_upper_bound_ns=largest_gap, minimum_ram_bytes=minima[0],
-                       minimum_disk_bytes=minima[1],
-                       thresholds_mib={"ram": min_ram_mib, "disk": min_disk_mib},
-                       policy={"duration_seconds": duration_seconds,
-                               "interval_seconds": interval_seconds,
-                               "max_gap_seconds": max_gap_seconds},
-                       counters_scope="LINUX_VISIBLE_MEMAVAILABLE_PINNED_FILESYSTEM",
-                       workload="NOT_ATTESTED", h24="NOT_RUN",
-                       automatic_workload_stop=False)
-    if not _exact_json(summary, expected):
-        raise setup.SetupError("OBSERVATION_TRANSCRIPT_SUMMARY")
-    return _status(mode="PRIVATE_RESOURCE_TRANSCRIPT_VERIFICATION",
-                   transcript="PIN_MATCHED_INTERNAL_CONSISTENCY",
-                   samples=len(lines)-1, guaranteed_span_ns=span,
-                   max_gap_upper_bound_ns=largest_gap,
-                   minimum_ram_bytes=minima[0], minimum_disk_bytes=minima[1],
-                   source_provenance="NOT_ATTESTED_BY_PIN",
-                   host_identity="NOT_VERIFIED", workload="NOT_ATTESTED",
-                   automatic_workload_stop=False, h24="NOT_RUN")
+    lines = raw[:-1].split(b"\n")
+    if not 3 <= len(lines) <= _OBSERVATION_MAX_SAMPLES + 1 or any(
+            not line or len(line) > 4096 for line in lines):
+        raise setup.SetupError("OBSERVATION_TRANSCRIPT_SIZE")
+    for line in lines[:-1]:
+        validator.sample(setup._json(line))
+    return validator.finish(setup._json(lines[-1]))
 
 
 def _json_bytes(obj):
@@ -487,7 +519,7 @@ def _verify_staged(parent, dirname, child, filename, fd, raw):
     if set(os.listdir(child)) != {filename}:
         raise setup.SetupError("PUBLICATION_DIRECTORY_CHANGED")
     before = _private_entry(child, filename, fd, directory=False)
-    observed = os.pread(fd, _LIMIT + 1, 0)
+    observed = os.pread(fd, len(raw) + 1, 0)
     after = _private_entry(child, filename, fd, directory=False)
     if (observed != raw or after.st_size != len(raw)
             or (before.st_size, before.st_mtime_ns, before.st_ctime_ns) !=
@@ -495,7 +527,7 @@ def _verify_staged(parent, dirname, child, filename, fd, raw):
         raise setup.SetupError("PUBLICATION_CONTENT_CHANGED")
 
 
-def _new_private_file(directory, name, raw):
+def _new_private_file(directory, name, raw, *, limit=_LIMIT):
     """Build a private random sibling, then atomically publish the whole directory.
 
     Never create/open the requested destination for writing. The newly created
@@ -505,6 +537,8 @@ def _new_private_file(directory, name, raw):
     A process with the same UID can still alter owned files after verification;
     exclusive control of the private parent during this operation is required.
     """
+    if type(raw) is not bytes or not raw or len(raw) > limit:
+        raise setup.SetupError("PUBLICATION_SIZE")
     target = Path(directory)
     if not target.is_absolute() or target.root != "/" or ".." in target.parts or len(target.parts) < 3:
         raise setup.SetupError("DESTINATION_PATH")
@@ -617,6 +651,12 @@ def main(argv=None):
     for name in ("duration-seconds", "interval-seconds", "max-gap-seconds",
                  "min-ram-mib", "min-disk-mib"):
         verify.add_argument("--" + name, type=int, required=True)
+    supervised = subs.add_parser("supervise-resource-observer")
+    supervised.add_argument("--filesystem-dir", required=True)
+    supervised.add_argument("--destination", required=True)
+    for name in ("duration-seconds", "interval-seconds", "max-gap-seconds",
+                 "min-ram-mib", "min-disk-mib"):
+        supervised.add_argument("--" + name, type=int, required=True)
     update = subs.add_parser("compare-update-manifests")
     for name in ("current-dir", "candidate-dir", "current-sha256", "candidate-sha256"):
         update.add_argument("--" + name, required=True)
@@ -646,6 +686,12 @@ def main(argv=None):
                 duration_seconds=args.duration_seconds, interval_seconds=args.interval_seconds,
                 max_gap_seconds=args.max_gap_seconds, min_ram_mib=args.min_ram_mib,
                 min_disk_mib=args.min_disk_mib)
+        elif args.action == "supervise-resource-observer":
+            from .observer_supervisor import supervise_observer
+            report = supervise_observer(
+                args.filesystem_dir, args.destination, duration_seconds=args.duration_seconds,
+                interval_seconds=args.interval_seconds, max_gap_seconds=args.max_gap_seconds,
+                min_ram_mib=args.min_ram_mib, min_disk_mib=args.min_disk_mib)
         elif args.action == "compare-update-manifests":
             report = compare_update_manifests(
                 args.current_dir, args.candidate_dir, current_sha256=args.current_sha256,
