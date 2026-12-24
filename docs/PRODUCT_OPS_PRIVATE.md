@@ -501,3 +501,33 @@ rappresenta certificazione H24 e non autorizza alcun riavvio
 È un prerequisito per un futuro recupero nello stesso controller
 con osservazioni fresche indipendenti e storia dei tentativi verificata,
 non un'istruzione per riavviare da JSON o da errore generico.
+
+## Diagnostica locale della dimensione dei log (soli metadati)
+
+```text
+simmer-master-product-ops inspect-log-footprint --log-dir PRIVATE_LOG_DIR --max-bytes LIMITE_BYTE
+```
+
+Esplicita, Linux, per una directory dedicata ai log e controllata
+esclusivamente dal proprietario, 0700. Nessuna ricerca automatica dei log;
+non scegliere directory di configurazione o credenziali. Accetta solo
+file regolari direttamente contenuti nella directory, 0600, dello stesso
+UID e filesystem, con un solo link; rifiuta sottodirectory, link,
+tipi speciali, permessi incompatibili, più di 4096 voci o contatori
+non rappresentabili. Il confronto del dispositivo non attesta l’identità
+del mount: un bind mount sullo stesso dispositivo può non essere distinto.
+Il limite delle voci non è un timeout delle syscall. Nessun file viene
+aperto per leggerne il contenuto.
+Due passaggi confrontano identità e metadati delle directory e delle
+voci; una differenza rilevata blocca la misura. Il report contiene solo
+conteggio e somme dei byte logici e dei byte allocati Linux (st_blocks
+× 512); non riporta percorsi, nomi, identificativi o contenuti.
+
+`WITHIN_LIMIT` (exit 0) richiede che entrambe le somme siano <= limite
+esplicito (1–2^63−1); `LIMIT_EXCEEDED` e rilevazioni non verificabili
+restituiscono exit 2. Il confronto non è uno snapshot atomico: mutazioni
+transitorie tra passaggi possono sfuggire, filesystem condivisi,
+sparse file e compressione possono influenzare le due somme. Non è
+una misura della capacità residua del disco, non attesta che i file
+siano log né autorizza una rotazione. Nessuna cancellazione, scrittura,
+riavvio, controllo servizi, rete, credenziale, o certificazione H24.
