@@ -1,0 +1,67 @@
+# P2 — saldo Kalshi Production del proprietario, sola lettura
+
+Tranche P2 di sola consultazione. Nessun ordine, trasferimento, server HTTP o
+servizio permanente. LIVE OFF. P2 resta PARTIAL.
+
+## Contratto ufficiale
+
+[GET /portfolio/balance](https://docs.kalshi.com/api-reference/portfolio/get-balance)
+e [chiavi API](https://docs.kalshi.com/getting_started/api_keys), OpenAPI 3.42.0,
+letti il 24/12/2026. Host: `https://external-api.kalshi.com`.
+
+## Che cosa viene firmato
+
+Kalshi non accetta una chiave in chiaro: ogni richiesta autenticata, anche una
+lettura, porta una firma di data, metodo e percorso. Qui metodo e percorso sono
+costanti: il programma può firmare soltanto `GET /trade-api/v2/portfolio/balance`.
+Non è una firma di transazione e non può autorizzare ordini o trasferimenti.
+
+## Chiave dedicata
+
+- **Permesso sufficiente:** solo `read::portfolio_balance`.
+- **Attenzione:** una chiave creata senza indicare i permessi riceve `read` e
+  `write`, cioè accesso completo. Non usarla qui.
+- Il programma non può verificare i permessi della chiave: `key_scope` è sempre
+  `NOT_CHECKED`. Vanno controllati dal proprietario nel proprio conto.
+- Le chiavi Demo e Production sono separate; nomi e file Demo non vengono letti.
+
+## Avvio locale esplicito
+
+```text
+python -m simmer_master.multiprovider.kalshi_owner_balance_stdio --credentials-file /PERCORSO/PRIVATO/kalshi-production-read.env
+```
+
+Nella stessa cartella servono due file:
+
+- `kalshi-production-read.env`, con la sola riga `KALSHI_PRODUCTION_READ_KEY_ID=...`;
+- `kalshi-production-read.key`, la chiave privata PEM senza password, Ed25519 o
+  RSA di almeno 2048 bit.
+
+File 0600 e cartella 0700 dello stesso utente, percorso assoluto senza link
+simbolici in nessun componente; Linux. L'orologio deve essere sincronizzato:
+Kalshi rifiuta uno scarto superiore a 30 secondi.
+
+## Tool
+
+Solo `sm_kalshi_owner_balance_read`, senza parametri.
+
+- **Importi:** stringhe in dollari, come pubblicate. Nessuna conversione o somma.
+- **Assente e `null`** sono stati distinti e significano non disponibile, mai zero.
+- **`balance_breakdown`:** saldo per indice, sommato su tutti i sottoconti. È
+  assente quando la chiave è limitata a un sottoconto.
+- **`updated_ts`:** valore del provider, senza conversione.
+- **Identità:** la risposta non nomina il conto. Il programma non può dimostrare a
+  chi appartenga: `account_identity` è sempre `NOT_PUBLISHED_BY_PROVIDER`.
+- **Ambito:** conto principale, oppure il solo sottoconto a cui la chiave è limitata.
+- **Omessi:** campi deprecati o ripetuti in centesimi e campi non elencati.
+
+## Limiti di chiamata
+
+Nessun nuovo tentativo automatico; almeno 2 secondi tra due letture. Dopo un 429,
+o un 503 con `Retry-After`, il processo attende almeno 60 secondi e rispetta
+l'indicazione del provider. Non aggirarlo riavviando.
+
+## Prove
+
+Test offline con chiavi create al momento e dati sintetici; avvio reale del
+processo senza richieste al provider. **Lettura autentica: NOT_RUN.**

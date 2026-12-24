@@ -7,7 +7,7 @@ name = "simmer-master"
 version = "0.2.0"
 description = "SIMMER MASTER scoped MCP gateway and local SIM fixtures"
 requires-python = ">=3.11"
-dependencies = ["mcp==2.4.0", "mcp-types==2.4.0", "httpx2==2.18.1", "jsonschema==4.26.0", "httpx==0.28.1", "starlette==1.6.0", "uvicorn==0.52.1"]
+dependencies = ["mcp==2.4.0", "mcp-types==2.4.0", "httpx2==2.18.1", "jsonschema==4.26.0", "httpx==0.28.1", "starlette==1.6.0", "uvicorn==0.52.1", "cryptography==51.0.1"]
 
 [project.optional-dependencies]
 toronto-realtime = ["websockets==16.0"]
