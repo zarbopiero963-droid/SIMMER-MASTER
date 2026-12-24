@@ -87,13 +87,15 @@ e anonime, una alla volta, senza ripetizioni, con arresto del profilo al primo
 429. Nessuna credenziale, scrittura o servizio avviato. Lettori integrati
 chiamati direttamente, **non** tramite MCP. Il trasporto è stato adattato nel
 solo script di prova: il container di sviluppo esce da un proxy, che i lettori
-ignorano per scelta. Senza adattamento l'esito è `TRANSPORT_FAILED`, che non
-dice nulla sul provider. Trasporto `direct()` originale: NOT_RUN con successo.
+ignorano per scelta. Trasporto `direct()` originale: BLOCKED in questo
+container, provato una volta su health di Simmer con esito `TRANSPORT_FAILED`,
+che non dice nulla sul provider. Quel tentativo non rientra nelle 14 GET.
+Impronte delle risposte nel commento 8029831700 della PR #194.
 
 | Profilo | Risposta autentica accettata | Non provato |
 |---|---|---|
 | SX Bet Mainnet | metadata (chain 4162), mercati attivi (3), mercato per hash (1), trade pubblici (3) | altre 8 operazioni, pagine successive |
-| Polymarket diretto | eventi (2), mercati (5), book, prezzo | trade: 429 alla prima richiesta; risoluzione |
+| Polymarket diretto | eventi v2 (2), mercati v2 (5), book, prezzo | trade: 429 alla prima richiesta; risoluzione; v1; pagine successive |
 | Simmer produzione | health HTTP 200 | venue e mercati autenticati |
 | Kalshi Production | nessuna: 429 alla prima richiesta | tutte le 8 operazioni |
 
@@ -114,3 +116,22 @@ Osservazioni, nessun difetto dimostrato:
 
 Il campione non prova completezza, freschezza, disponibilità continuativa o
 idoneità all'esecuzione. P2 resta RESIDUA.
+
+## Criteri di accettazione e prove, 24 dicembre 2026
+
+Criterio DAG: «quattro profili espliciti in GET, senza fallback; prove offline,
+provenienza; autenticazione privata solo se già autorizzata». Test in
+`tests/test_p2_production_public.py` (A) e `tests/test_p2_acceptance.py` (B).
+
+| Criterio | Prova offline | Limite |
+|---|---|---|
+| Quattro profili espliciti | A: profili ammessi e rifiutati. B: ogni profilo avviato come processo STDIO reale espone solo i propri strumenti (12, 8, 6, 1); scelta assente o sconosciuta, uscita 2 | avvio locale, non installazione |
+| Solo GET | A: metodo, host e percorso fuori elenco negati prima della rete per SX, Kalshi e Simmer; per Polymarket in `tests/test_polymarket_public.py` | trasporti fissati, non un controllo di rete del sistema |
+| Senza fallback | B: per ciascuno dei 27 strumenti fallisce la lettura richiesta, con 503, 403, 500, errore di rete e timeout; per i 13 che hanno una lettura preliminare (metadata SX, catalogo Polymarket) fallisce anche quella. URL esatti, nessuna ripetizione o sostituzione, codice esplicito, nessun dato. I trasporti fissati inviano una sola richiesta con 500, 503, timeout e connessione fallita | guasti simulati |
+| Provenienza | B: risposta MCP completa per uno strumento per profilo; etichetta HTTPS e ora di ricezione sui quattro trasporti fissati, con client HTTP sostituito. A: operazione corretta per i 27 strumenti | l'ora di ricezione non prova la freschezza del dato |
+| Autenticazione privata | A: nessuna rotta o parametro di account. B: intestazioni esattamente `Accept` e `Accept-Encoding` nei quattro trasporti, anche con una chiave sintetica nell'ambiente | letture private NOT_RUN, serve autorizzazione specifica |
+
+Fuori da questi criteri e ancora aperti: trasporto `direct()` autentico su una
+rete senza proxy, Kalshi autentico, uso via MCP con dati reali, integrazione con
+D1, P1 e MCP remoto. La tabella non dichiara P2 completata: lo stato resta
+RESIDUA fino alla valutazione di revisione e integratore.

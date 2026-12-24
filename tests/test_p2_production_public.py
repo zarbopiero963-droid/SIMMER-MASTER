@@ -145,6 +145,7 @@ class Tests(TestCase):
                 (p2._sx_get,"GET",p2.SX_ORIGIN+"/user/balance-v3",()),
                 (p2._sx_get,"POST",p2.SX_ORIGIN+"/sports",()),
                 (p2._kalshi_get,"GET",kalshi.ROOTS[kalshi.DEMO_PUBLIC]+"/markets",()),
+                (p2._kalshi_get,"POST",kalshi.ROOTS[kalshi.PRODUCTION_PUBLIC]+"/markets",()),
                 (p2._kalshi_get,"GET",kalshi.ROOTS[kalshi.PRODUCTION_PUBLIC]+"/portfolio/orders",()),
                 (p2._kalshi_get,"GET",kalshi.ROOTS[kalshi.PRODUCTION_PUBLIC]+"/markets/../orders",()),
                 (p2._simmer_get,"GET",p2.SIMMER_HEALTH,(("key","x"),)),
@@ -358,6 +359,7 @@ class CompleteMCPReadTests(IsolatedAsyncioTestCase):
                     self.assertFalse(out.is_error,(name,out.content))
                     self.assertEqual(out.structured_content["execution"],"DISABLED")
                     self.assertEqual(out.structured_content["certification"],"NOT_RUN")
+                    self.assertEqual(out.structured_content["operation"].replace("_","").lower(),suffix.replace("_",""))
                     checked.add(name)
                 self.assertEqual(checked,listed)
             self.assertFalse(t.responses)
