@@ -77,7 +77,7 @@ def orders_read_server(reader):
     @sdk_compat.register_list_tools(server)
     async def tools(): return registry.tools()
 
-    @sdk_compat.register_call_tool(server, validate_input=False)
+    @sdk_compat.register_call_tool(server, validate_input=False, read_only=True)
     async def run(name,args): return call(name,args)
 
     delegate=sdk_compat.call_tool_delegate(server)

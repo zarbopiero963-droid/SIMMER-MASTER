@@ -381,7 +381,7 @@ def build_isolated_server(**binding):
     async def list_tools():
         return registry.tools()
 
-    @sdk_compat.register_call_tool(server)
+    @sdk_compat.register_call_tool(server, read_only=True)
     async def call_tool(name, arguments):
         if not registry.accepts(name, "inputSchema", arguments):
             raise ValueError("SX_UNAVAILABLE_OR_INVALID_INPUT")

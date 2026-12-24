@@ -130,7 +130,7 @@ def _server(public, market, *, source):
     async def list_tools():
         return registry.tools()
 
-    @sdk_compat.register_call_tool(server, validate_input=False)
+    @sdk_compat.register_call_tool(server, validate_input=False, read_only=True)
     async def call_tool(name, arguments):
         if not registry.accepts(name, "inputSchema", arguments):
             raise ValueError("SX_REMOTE_UNAVAILABLE_OR_INVALID_INPUT")
@@ -193,7 +193,7 @@ def _discovery_server(public, market, *, source):
     @sdk_compat.register_list_tools(server)
     async def tools(): return registry.tools()
 
-    @sdk_compat.register_call_tool(server, validate_input=False)
+    @sdk_compat.register_call_tool(server, validate_input=False, read_only=True)
     async def call(name,args):
         if not registry.accepts(name,"inputSchema",args):
             raise ValueError("SX_REMOTE_UNAVAILABLE_OR_INVALID_INPUT")

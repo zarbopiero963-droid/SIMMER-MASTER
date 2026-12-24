@@ -693,7 +693,7 @@ def _book_server(feed, selection):
     async def list_tools():
         return registry.tools()
 
-    @sdk_compat.register_call_tool(server, validate_input=False)
+    @sdk_compat.register_call_tool(server, validate_input=False, read_only=True)
     async def call_tool(name, arguments):
         if not registry.accepts(name, "inputSchema", arguments):
             raise ValueError("SX_BOOK_UNAVAILABLE_OR_INVALID_INPUT")

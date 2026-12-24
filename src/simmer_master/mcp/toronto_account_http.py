@@ -86,7 +86,7 @@ def _server(reader, include_orders):
     @sdk_compat.register_list_tools(server)
     async def list_tools(): return registry.tools()
 
-    @sdk_compat.register_call_tool(server, validate_input=False)
+    @sdk_compat.register_call_tool(server, validate_input=False, read_only=True)
     async def call(name,args):
         if not registry.accepts(name,'inputSchema',args): return denied()
         def execute():
