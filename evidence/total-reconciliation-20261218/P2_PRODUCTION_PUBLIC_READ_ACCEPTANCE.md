@@ -87,13 +87,15 @@ e anonime, una alla volta, senza ripetizioni, con arresto del profilo al primo
 429. Nessuna credenziale, scrittura o servizio avviato. Lettori integrati
 chiamati direttamente, **non** tramite MCP. Il trasporto è stato adattato nel
 solo script di prova: il container di sviluppo esce da un proxy, che i lettori
-ignorano per scelta. Senza adattamento l'esito è `TRANSPORT_FAILED`, che non
-dice nulla sul provider. Trasporto `direct()` originale: NOT_RUN con successo.
+ignorano per scelta. Trasporto `direct()` originale: BLOCKED in questo
+container, provato una volta su health di Simmer con esito `TRANSPORT_FAILED`,
+che non dice nulla sul provider. Quel tentativo non rientra nelle 14 GET.
+Impronte delle risposte nel commento 8029831700 della PR #194.
 
 | Profilo | Risposta autentica accettata | Non provato |
 |---|---|---|
 | SX Bet Mainnet | metadata (chain 4162), mercati attivi (3), mercato per hash (1), trade pubblici (3) | altre 8 operazioni, pagine successive |
-| Polymarket diretto | eventi (2), mercati (5), book, prezzo | trade: 429 alla prima richiesta; risoluzione |
+| Polymarket diretto | eventi v2 (2), mercati v2 (5), book, prezzo | trade: 429 alla prima richiesta; risoluzione; v1; pagine successive |
 | Simmer produzione | health HTTP 200 | venue e mercati autenticati |
 | Kalshi Production | nessuna: 429 alla prima richiesta | tutte le 8 operazioni |
 
@@ -114,3 +116,22 @@ Osservazioni, nessun difetto dimostrato:
 
 Il campione non prova completezza, freschezza, disponibilità continuativa o
 idoneità all'esecuzione. P2 resta RESIDUA.
+
+## Criteri di accettazione e prove, 24 dicembre 2026
+
+Criterio DAG: «quattro profili espliciti in GET, senza fallback; prove offline,
+provenienza; autenticazione privata solo se già autorizzata». Test in
+`tests/test_p2_production_public.py` (A) e `tests/test_p2_acceptance.py` (B).
+
+| Criterio | Prova offline | Limite |
+|---|---|---|
+| Quattro profili espliciti | A: profili ammessi e rifiutati. B: ogni profilo avviato come processo STDIO reale espone solo i propri strumenti (12, 8, 6, 1); scelta assente o sconosciuta, uscita 2 | avvio locale, non installazione |
+| Solo GET | A: metodo, host e percorso fuori elenco negati prima della rete | nessuno noto |
+| Senza fallback | B: per tutti i 27 strumenti, con 503, 403 ed errore di rete, una sola richiesta al provider scelto e codice esplicito, senza dati | guasti simulati |
+| Provenienza | B: provider, ambiente, operazione, fonte e ora di ricezione nella risposta MCP di uno strumento per profilo; etichetta HTTPS solo con il trasporto fissato | l'ora di ricezione non prova la freschezza del dato |
+| Autenticazione privata | A: nessuna credenziale o rotta di account. B: una chiave sintetica nell'ambiente non compare nell'elenco strumenti | letture private NOT_RUN, serve autorizzazione specifica |
+
+Fuori da questi criteri e ancora aperti: trasporto `direct()` autentico su una
+rete senza proxy, Kalshi autentico, uso via MCP con dati reali, integrazione con
+D1, P1 e MCP remoto. La tabella non dichiara P2 completata: lo stato resta
+RESIDUA fino alla valutazione di revisione e integratore.
