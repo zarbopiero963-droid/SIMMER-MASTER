@@ -108,12 +108,14 @@ def _directory_identity(path):
 
 
 def supervise_readonly(config_dir, release_dir, directory, destination, *,
-                       capture_verified_resource_stop=False, **policy):
+                       capture_verified_resource_stop=False, observe_local_listener=False, **policy):
     ops._guard()
     if sys.platform != "linux" or not hasattr(time, "CLOCK_BOOTTIME"):
         raise setup.SetupError("READONLY_SUPERVISOR_UNAVAILABLE")
     if type(capture_verified_resource_stop) is not bool:
         raise setup.SetupError("READONLY_STOP_MODE_INVALID")
+    if type(observe_local_listener) is not bool:
+        raise setup.SetupError("READONLY_LISTENER_MODE_INVALID")
     validator = ops._ObservationTranscriptValidator(**policy)
     if policy["min_ram_mib"] < 1536 or policy["min_disk_mib"] < 1024:
         raise setup.SetupError("READONLY_RESOURCE_FLOOR")
@@ -149,6 +151,7 @@ def supervise_readonly(config_dir, release_dir, directory, destination, *,
     service = proc = None
     started = None
     resource_stop = None
+    listener = None
     def guard():
         if service is not None and service.poll() is not None:
             raise setup.SetupError("READONLY_CHILD_EXIT")
@@ -173,6 +176,9 @@ def supervise_readonly(config_dir, release_dir, directory, destination, *,
             guard()
             if service is None or started is None:
                 raise setup.SetupError("READONLY_CHILD_NOT_STARTED")
+            if observe_local_listener:
+                from .readonly_listener import observe_owned_listener
+                listener = observe_owned_listener(service, cfg.port)
             observed_service_span = ops._boottime_ns() - started
             if observed_service_span < 0:
                 raise setup.SetupError("READONLY_CLOCK")
@@ -212,7 +218,7 @@ def supervise_readonly(config_dir, release_dir, directory, destination, *,
     report = ops._verify_observation_bytes(raw, **policy)
     verify_scope()
     ops._new_private_file(destination, ops._OBSERVATION_FILE, raw, limit=ops._OBSERVATION_LIMIT)
-    return report | {"mode": "PRIVATE_READONLY_WORKLOAD_SUPERVISION",
+    return report | ({"local_listener_observation": listener} if observe_local_listener else {}) | {"mode": "PRIVATE_READONLY_WORKLOAD_SUPERVISION",
         "transcript_sha256": hashlib.sha256(raw).hexdigest(),
         "child_process_supervised": True, "owned_children_stopped": True,
         "service_process_launched": True, "service_started": None,

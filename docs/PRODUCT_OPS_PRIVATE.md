@@ -531,3 +531,35 @@ sparse file e compressione possono influenzare le due somme. Non è
 una misura della capacità residua del disco, non attesta che i file
 siano log né autorizza una rotazione. Nessuna cancellazione, scrittura,
 riavvio, controllo servizi, rete, credenziale, o certificazione H24.
+
+## Osservazione opzionale del listener locale del figlio proprio
+
+Al comando esistente `supervise-readonly-workload` si può aggiungere
+`--observe-local-listener`. Solo al termine di una raccolta regolare,
+prima del cleanup del figlio diretto, due osservazioni Linux di procfs
+cercano lo stesso inode di socket posseduto dal figlio, nello stato TCP
+LISTEN, per 127.0.0.1 e la porta della configurazione già validata.
+Si controllano PID non reaped, starttime, parent PID, namespace di rete
+e descrittori del figlio; si analizza la tabella TCP del suo namespace
+solo per selezionare l'inode posseduto. Max 4096 descrittori per passaggio,
+8192 righe e 1 MiB per lettura della tabella, 8192 byte per stat;
+i limiti non sono timeout delle syscall; una lettura procfs bloccata
+può ritardare il cleanup conclusivo. Si presuppongono kernel e procfs
+affidabili nel namespace visibile. Nessun PID, porta, inode,
+percorso o altro dato del namespace viene restituito.
+
+Un controllo incerto (permessi, procfs non disponibile, socket non
+osservabile, cambiamenti rilevati, figlio terminato) blocca la ricevuta
+di successo e lascia in vigore il cleanup dei soli figli propri.
+Una ricevuta di stop protettivo non include questa osservazione e le
+protezioni dello stop non dipendono da essa. Il comportamento predefinito
+rimane invariato.
+
+Il campo `local_listener_observation=OWN_CHILD_LOOPBACK_LISTENER_OBSERVED`
+è solo una misura puntuale, non atomica, basata sui metadati del kernel
+visibile e sul figlio proprio. Non prova esclusività del socket, altri
+listener assenti, raggiungibilità, salute HTTP/MCP, continuità durante la
+finestra, host autentico, esposizione pubblica, o abilità di recupero.
+`service_readiness` resta NOT_VERIFIED, `h24` resta NOT_RUN.
+Non apre connessioni, non effettua richieste o letture dei provider,
+non autorizza riavvii o servizi, non legge credenziali aggiuntive.
