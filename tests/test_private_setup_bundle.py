@@ -164,6 +164,29 @@ class PrivateSetupBundleTests(unittest.TestCase):
             self.assertNotEqual(self.script(repo, str(out), tools=str(tools) + ":", CONFIG=str(tools / "config")).returncode, 0)
             self.assertEqual(log.read_text(), before)  # an existing destination is never reused
 
+    @unittest.skipUnless(os.name == "posix" and shutil.which("git") and shutil.which("bash"), "needs git and bash")
+    def test_these_tests_never_touch_a_repository_named_by_the_environment(self):
+        with tempfile.TemporaryDirectory(prefix="with space ") as folder:
+            other = Path(folder, "other")
+            subprocess.run(["git", "init", "-q", str(other)], check=True, env=git_env(folder))
+            (other / "staged.txt").write_text("someone's work")
+            subprocess.run(["git", "-C", str(other), "add", "staged.txt"], check=True, env=git_env(folder))
+            Path(folder, "config").write_text("[commit]\n gpgsign = true\n[core]\n hooksPath = /nonexistent\n")
+
+            def state():
+                return {str(p.relative_to(other)): p.read_bytes() for p in other.rglob("*") if p.is_file()}
+
+            before = state()
+            hostile = {"GIT_DIR": str(other / ".git"), "GIT_WORK_TREE": str(other), "GIT_INDEX_FILE": str(other / ".git/index"),
+                       "GIT_CONFIG_GLOBAL": str(Path(folder, "config")), "TMPDIR": folder}
+            names = ["test_script_refuses_changed_checkout_before_any_download",
+                     "test_script_stops_on_relative_path_failing_git_and_every_failing_step"]
+            run = subprocess.run([sys.executable, "-B", str(Path(__file__).resolve()), *("PrivateSetupBundleTests." + n for n in names)],
+                                 env=os.environ | hostile, capture_output=True, text=True, timeout=120)
+            self.assertEqual(run.returncode, 0, run.stderr[-2000:])
+            self.assertIn("Ran 2 tests", run.stderr)
+            self.assertEqual(state(), before)
+
 
 if __name__ == "__main__":
     unittest.main()
