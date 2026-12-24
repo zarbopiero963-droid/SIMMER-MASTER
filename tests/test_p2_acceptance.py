@@ -86,6 +86,7 @@ def no_network():
 class NoFallbackTests(IsolatedAsyncioTestCase):
     async def test_failed_read_is_never_repeated_or_replaced(self):
         failures = ((503, "PROVIDER_UNAVAILABLE"), (403, "PROVIDER_DENIED"), (500, "PROVIDER_HTTP_ERROR"),
+                    (404, "PROVIDER_NOT_FOUND"), ("malformed", "INVALID_RESPONSE"),
                     ("os", "TRANSPORT_FAILED"), ("timeout", "TRANSPORT_TIMEOUT"))
         requested = 0
         for provider, calls in CALLS.items():
@@ -93,11 +94,13 @@ class NoFallbackTests(IsolatedAsyncioTestCase):
 
             def transport(method, url, pairs):
                 seen.append((method, url))
-                # Past the scripted failure every answer is a success, so that
-                # a repeated or replacement read would be visible.
+                # Past the scripted failure every answer is HTTP 200; a repeated
+                # or replacement read is caught by the exact list of URLs.
                 step = script.pop(0) if script else (200, {})
                 if step == "os":
                     raise OSError
+                if step == "malformed":
+                    return 200, b"not json"
                 if step == "timeout":
                     raise READ_ERRORS.get(provider, p2.ReadError)("TRANSPORT_TIMEOUT")
                 return (step, b"") if type(step) is int else (step[0], json.dumps(step[1]).encode())
@@ -128,14 +131,15 @@ class NoFallbackTests(IsolatedAsyncioTestCase):
 
 
 class ProvenanceTests(IsolatedAsyncioTestCase):
+    CASES = (("sx_bet", "get_sports", "getSports", "SX_MAINNET_PUBLIC_INJECTED",
+              (meta(), (200, sx_envelope([{"sportId": 1}])))),
+             ("kalshi", "get_market", "GetMarket", "KALSHI_PUBLIC_REST_INJECTED", ((200, {"market": MARKET}),)),
+             ("polymarket", "book", "book", "POLYMARKET_PUBLIC_REST_INJECTED",
+              ((200, {"markets": [market_row()]}), (200, book()))),
+             ("simmer", "health", "health", "SIMMER_PUBLIC_INJECTED", ((200, {}),)))
+
     async def test_result_names_provider_source_operation_and_receipt_time(self):
-        cases = (("sx_bet", "get_sports", "getSports", "SX_MAINNET_PUBLIC_INJECTED",
-                  (meta(), (200, sx_envelope([{"sportId": 1}])))),
-                 ("kalshi", "get_market", "GetMarket", "KALSHI_PUBLIC_REST_INJECTED", ((200, {"market": MARKET}),)),
-                 ("polymarket", "book", "book", "POLYMARKET_PUBLIC_REST_INJECTED",
-                  ((200, {"markets": [market_row()]}), (200, book()))),
-                 ("simmer", "health", "health", "SIMMER_PUBLIC_INJECTED", ((200, {}),)))
-        for provider, op, operation, source, responses in cases:
+        for provider, op, operation, source, responses in self.CASES:
             with self.subTest(provider=provider):
                 server = build_server(reader(provider, Scripted(*responses)))
                 async with create_connected_server_and_client_session(server) as client:
@@ -148,6 +152,19 @@ class ProvenanceTests(IsolatedAsyncioTestCase):
                                   "coverage": "NON_ATOMIC_PROVIDER_PAGE; NOT_COMPLETE_SNAPSHOT",
                                   "filter_evidence": {}})
 
+    async def test_failure_after_a_success_never_returns_the_earlier_data(self):
+        for provider, op, _, _, responses in self.CASES:
+            with self.subTest(provider=provider):
+                # The failing answer is the requested read, after its preliminary.
+                transport = Scripted(*responses, *responses[:-1], (503, {}))
+                async with create_connected_server_and_client_session(build_server(reader(provider, transport))) as client:
+                    args = CALLS[provider][op][0]
+                    self.assertFalse((await client.call_tool(tool(provider, op), args)).is_error)
+                    result = await client.call_tool(tool(provider, op), args)
+                self.assertTrue(result.is_error)
+                self.assertEqual(result.content[0].text, "PROVIDER_UNAVAILABLE")
+                self.assertIsNone(result.structured_content)
+                self.assertFalse(transport.responses)
 
 
 class DirectTransportTests(TestCase):
@@ -192,19 +209,41 @@ class DirectTransportTests(TestCase):
                 other = reader(profile.provider, p2.RateLimitedGET(lambda *_: (200, raw)))
                 self.assertEqual(other.read(op, **args).source, label + "_INJECTED")
 
+    def test_receipt_time_is_read_after_the_answer(self):
+        for profile, op, args, _, body, *_ in self.PROFILES:
+            with self.subTest(provider=profile.provider):
+                order = []
+
+                def transport(method, url, pairs):
+                    order.append("answer")
+                    return 200, json.dumps(body).encode()
+
+                def clock():
+                    order.append("clock")
+                    return NOW
+
+                factory = {"kalshi": lambda: p2.KalshiProductionPublicRead(profile, transport, clock),
+                           "polymarket": lambda: poly.PolymarketProductionPublicRead(transport, clock),
+                           "sx_bet": lambda: p2.SXMainnetPublicRead(transport, clock),
+                           "simmer": lambda: p2.SimmerProductionPublicRead(transport, clock)}[profile.provider]
+                factory().read(op, **args)
+                self.assertEqual(order, ["answer", "clock"])
+
     def test_pinned_transport_sends_a_failed_request_once(self):
         for profile, *_, get, url in self.PROFILES:
-            for failure in (500, 503, httpx.ReadTimeout("t"), httpx.ConnectError("c")):
+            for failure in (403, 404, 500, 503, httpx.ReadTimeout("t"), httpx.ConnectError("c")):
                 with self.subTest(provider=profile.provider, failure=str(failure)):
                     client = self.http(failure)
                     if type(failure) is not int:
                         client.return_value.__enter__.return_value.stream.side_effect = failure
+                    # Wrapped as in production, where the gate must not repeat either.
+                    gated = p2.RateLimitedGET(get)
                     with patch.object(httpx, "Client", client):
                         if type(failure) is int:
-                            self.assertEqual(get("GET", url, ()), (failure, b""))
+                            self.assertEqual(gated("GET", url, ()), (failure, b""))
                         else:
                             with self.assertRaises(ValueError):
-                                get("GET", url, ())
+                                gated("GET", url, ())
                     self.assertEqual(client.call_count, 1)
                     self.assertEqual(client.return_value.__enter__.return_value.stream.call_count, 1)
 
