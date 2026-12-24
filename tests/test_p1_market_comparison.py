@@ -32,10 +32,15 @@ class MarketComparisonTest(unittest.TestCase):
         self.assertEqual({row["status"] for row in report["fields"]}, {"EQUAL"})
         self.assertEqual((report["same_event"], report["compatibility"], report["evidence"], report["executable"]),
                          ("NOT_VERIFIED", "NOT_VERIFIED", "CALLER_SUPPLIED", False))
+<<<<<<< HEAD
         self.assertEqual(report["version"], 1)
         self.assertEqual(report["not_compared"], ["fees", "liquidity_and_book", "order_minimum_and_maximum",
                                                   "account_wallet_and_authentication", "rules_and_actions",
                                                   "risk_and_protections"])
+=======
+        self.assertIn("fees", report["not_compared"])
+        self.assertIn("order_minimum_and_maximum", report["not_compared"])
+>>>>>>> origin/main
         self.assertEqual(json.loads(json.dumps(report)), report)
 
     def test_each_field_reports_its_own_difference(self):
@@ -94,6 +99,7 @@ class MarketComparisonTest(unittest.TestCase):
                 compare_markets(*pair)
 
 
+<<<<<<< HEAD
 class MarketComparisonLimitsTest(unittest.TestCase):
     source = market()
     target = market("kalshi", Environment.DEMO)
@@ -146,5 +152,7 @@ class MarketComparisonLimitsTest(unittest.TestCase):
                 self.assertEqual(json.loads(json.dumps(report)), report)
 
 
+=======
+>>>>>>> origin/main
 if __name__ == "__main__":
     unittest.main()
