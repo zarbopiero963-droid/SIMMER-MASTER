@@ -60,6 +60,8 @@ Solo `sm_kalshi_owner_balance_read`, senza parametri.
 Nessun nuovo tentativo automatico; almeno 2 secondi tra due letture. Dopo un 429,
 o un 503 con `Retry-After`, il processo attende almeno 60 secondi e rispetta
 l'indicazione del provider. Non aggirarlo riavviando.
+`PROVIDER_RATE_LIMIT` indica sia un vero limite del provider sia una lettura
+arrivata durante una di queste attese: non prova da solo un blocco del provider.
 
 ## Prove
 

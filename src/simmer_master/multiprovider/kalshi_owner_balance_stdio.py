@@ -11,7 +11,7 @@ import logging
 import os
 from pathlib import Path
 import re
-import time
+from time import monotonic, time_ns
 
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import padding
@@ -90,7 +90,7 @@ async def _https_get(credentials):
             async with httpx.AsyncClient(verify=True, trust_env=False, follow_redirects=False,
                     timeout=httpx.Timeout(5.0, connect=3.0),
                     headers={"Accept": "application/json", "Accept-Encoding": "identity"}) as client:
-                headers = _auth_headers(credentials, time.time_ns() // 1_000_000)
+                headers = _auth_headers(credentials, time_ns() // 1_000_000)
                 async with client.stream("GET", ORIGIN + PATH, headers=headers) as response:
                     status = response.status_code
                     if status != 200:
@@ -161,7 +161,7 @@ class BalanceReader:
     async def read(self):
         require_sim_process(os.environ)
         async with self._lock:
-            if time.monotonic() < self._until:
+            if monotonic() < self._until:
                 raise ReadError("PROVIDER_RATE_LIMIT")
             try:
                 return {"provider": "kalshi", "environment": "PRODUCTION", "source": self._source,
@@ -173,10 +173,10 @@ class BalanceReader:
                         "execution": "DISABLED", "certification": "NOT_RUN"}
             except ReadError as exc:
                 if exc.http_status is not None:
-                    self._until = time.monotonic() + exc.retry_after
+                    self._until = monotonic() + exc.retry_after
                 raise
             finally:
-                self._until = max(self._until, time.monotonic() + MIN_CALL_GAP)
+                self._until = max(self._until, monotonic() + MIN_CALL_GAP)
 
 
 def _error(code):

@@ -49,6 +49,7 @@ class Wire:
     async def __call__(self, credentials):
         assert credentials is CRED
         self.calls += 1
+        await asyncio.sleep(0)
         if isinstance(self.answer, Exception):
             raise self.answer
         return self.answer
@@ -136,7 +137,7 @@ class BalanceTests(unittest.IsolatedAsyncioTestCase):
                                     (ReadError(KEY_ID), "OWNER_READ_UNAVAILABLE", mod.MIN_CALL_GAP),
                                     (RuntimeError(KEY_ID), "OWNER_READ_UNAVAILABLE", mod.MIN_CALL_GAP)):
             wire, now = Wire(answer), [1000.0]
-            with self.subTest(code=code), patch.object(mod.time, "monotonic", lambda: now[0]):
+            with self.subTest(code=code), patch.object(mod, "monotonic", lambda: now[0]):
                 reader = mod.BalanceReader(CRED, request=wire)
                 with self.assertRaises(type(answer)):
                     await reader.read()
@@ -148,6 +149,13 @@ class BalanceTests(unittest.IsolatedAsyncioTestCase):
                 wire.answer = body()
                 self.assertEqual((await reader.read())["provider"], "kalshi")
             self.refused(await self.call(Wire(answer)), code)
+
+    async def test_concurrent_reads_send_one_request(self):
+        wire = Wire(body())
+        reader = mod.BalanceReader(CRED, request=wire)
+        done = await asyncio.gather(*(reader.read() for _ in range(4)), return_exceptions=True)
+        self.assertEqual([getattr(r, "code", "OK") for r in done], ["OK"] + ["PROVIDER_RATE_LIMIT"] * 3)
+        self.assertEqual(wire.calls, 1)
 
     async def test_financial_environment_is_denied(self):
         reader = mod.BalanceReader(CRED, request=Wire(body()))
@@ -172,7 +180,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             options.append(kwargs)
             return real(transport=httpx.MockTransport(handler), **kwargs)
         with patch.object(mod.httpx, "AsyncClient", client), \
-                patch.object(mod.time, "time_ns", lambda: 1766590000123_999_999):
+                patch.object(mod, "time_ns", lambda: 1766590000123_999_999):
             try:
                 return await mod._https_get(credentials), seen, options
             except ReadError as exc:
@@ -207,13 +215,22 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((result.code, result.retry_after, len(seen)), (code, wait, 1))
 
 
+    async def test_whole_request_has_one_deadline(self):
+        async def never(request):
+            await asyncio.sleep(30)
+        real = httpx.AsyncClient
+        with patch.object(mod.httpx, "AsyncClient", lambda **k: real(transport=httpx.MockTransport(never), **k)), \
+                patch.object(mod, "DEADLINE", 0.1), self.assertRaisesRegex(ReadError, "^TRANSPORT_TIMEOUT$"):
+            await asyncio.wait_for(mod._https_get(CRED), 5)
+
+
 @unittest.skipUnless(os.name == "posix", "private file checks need POSIX")
 class EntryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
-        self.path = self.write(f"{mod.KEY_ID}={KEY_ID}\n")
+        self.path = self.write(f"KALSHI_PRODUCTION_READ_KEY_ID={KEY_ID}\n")
         self.write(pem(ED), mod.KEY_FILE)
         self.env = {"PATH": os.defpath, "PYTHONPATH": str(Path(mod.__file__).parents[2])}
 
