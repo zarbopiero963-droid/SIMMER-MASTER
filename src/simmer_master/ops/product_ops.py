@@ -42,7 +42,7 @@ def plan():
                    "NON_SECRET_SETUP_BACKUP", "INERT_SETUP_DRAFT_RESTORE",
                    "PRIVATE_RESOURCE_OBSERVATION", "PINNED_UPDATE_MANIFEST_COMPARISON",
                    "PINNED_RESOURCE_TRANSCRIPT_VERIFICATION", "PRIVATE_OBSERVER_SUPERVISION",
-                   "BOUNDED_PRIVATE_READONLY_WORKLOAD_SUPERVISION", "PRIVATE_CPU_INTERVAL_DIAGNOSTICS", "PRIVATE_CGROUP_LOCAL_DIAGNOSTICS", "PRIVATE_READONLY_RECOVERY_ASSESSMENT"],
+                   "BOUNDED_PRIVATE_READONLY_WORKLOAD_SUPERVISION", "PRIVATE_CPU_INTERVAL_DIAGNOSTICS", "PRIVATE_CGROUP_LOCAL_DIAGNOSTICS", "PRIVATE_READONLY_RECOVERY_ASSESSMENT", "PRIVATE_LOG_FOOTPRINT"],
                    excluded=["SECRETS", "DATABASES", "TOKEN_OR_GRANT_TRANSFER", "SERVICE_CONTROL",
                              "H24", "REMOTE_INGRESS", "PROVIDER_QUALIFICATION"],
                    service_control_scope="NO_EXTERNAL_OR_PERSISTENT_CONTROL; OWN_READONLY_CHILD_ONLY")
@@ -86,6 +86,83 @@ def diagnose(directory, release_dir=None, *, min_ram_mib=None, min_disk_mib=None
                    thresholds_mib={"ram": min_ram_mib, "disk": min_disk_mib},
                    readiness="NOT_VERIFIED", port_check="NOT_RUN", h24="NOT_RUN")
 
+
+
+
+_LOG_ENTRY_LIMIT = 4096
+_LOG_BYTE_LIMIT = (1 << 63) - 1
+
+
+def _log_metadata(info):
+    # atime is intentionally excluded: enumerating a directory can update it.
+    return (info.st_dev, info.st_ino, info.st_mode, info.st_uid, info.st_gid,
+            info.st_nlink, info.st_size, info.st_blocks, info.st_mtime_ns,
+            info.st_ctime_ns)
+
+
+def _log_snapshot(fd, origin):
+    if (not stat.S_ISDIR(origin[2]) or stat.S_IMODE(origin[2]) != 0o700
+            or origin[3] != os.geteuid()):
+        raise setup.SetupError("LOG_DIRECTORY_NOT_PRIVATE")
+    entries = {}
+    inodes = set()
+    logical = allocated = 0
+    with os.scandir(fd) as listing:
+        for entry in listing:
+            name = entry.name
+            if len(entries) >= _LOG_ENTRY_LIMIT or name in entries:
+                raise setup.SetupError("LOG_ENTRY_LIMIT_OR_DUPLICATE")
+            # No entry is opened. Do not follow links or traverse directories.
+            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            if (not stat.S_ISREG(info.st_mode) or info.st_nlink != 1
+                    or info.st_uid != os.geteuid()
+                    or stat.S_IMODE(info.st_mode) != 0o600
+                    or info.st_dev != origin[0]
+                    or info.st_size < 0 or info.st_blocks < 0):
+                raise setup.SetupError("LOG_ENTRY_NOT_PRIVATE_REGULAR")
+            identity = (info.st_dev, info.st_ino)
+            if identity in inodes:
+                raise setup.SetupError("LOG_ENTRY_IDENTITY_DUPLICATE")
+            inodes.add(identity)
+            entries[name] = _log_metadata(info)
+            logical += info.st_size
+            allocated += info.st_blocks * 512
+            if max(logical, allocated) > _LOG_BYTE_LIMIT:
+                raise setup.SetupError("LOG_COUNTER_LIMIT")
+    if _log_metadata(os.fstat(fd)) != origin:
+        raise setup.SetupError("LOG_DIRECTORY_CHANGED")
+    return entries, logical, allocated
+
+
+def inspect_log_footprint(directory, *, max_bytes):
+    """Bounded flat metadata-only comparison; no log content, deletion or rotation."""
+    _guard()
+    if type(max_bytes) is not int or not 1 <= max_bytes <= _LOG_BYTE_LIMIT:
+        raise setup.SetupError("LOG_THRESHOLD_INVALID")
+    first = setup._directory(directory)
+    try:
+        origin = _log_metadata(os.fstat(first))
+        snapshot = _log_snapshot(first, origin)
+        # Re-open the caller's path through the same no-symlink private guard.
+        second = setup._directory(directory)
+        try:
+            if _log_metadata(os.fstat(second)) != origin:
+                raise setup.SetupError("LOG_DIRECTORY_CHANGED")
+            if _log_snapshot(second, origin) != snapshot:
+                raise setup.SetupError("LOG_ENTRIES_CHANGED")
+            if _log_metadata(os.fstat(first)) != origin:
+                raise setup.SetupError("LOG_DIRECTORY_CHANGED")
+        finally:
+            os.close(second)
+    finally:
+        os.close(first)
+    entries, logical, allocated = snapshot
+    return _status(mode="PRIVATE_LOG_FOOTPRINT", observation="TWO_METADATA_PASSES_MATCH",
+                   file_count=len(entries), logical_bytes=logical,
+                   allocated_bytes=allocated, max_bytes=max_bytes,
+                   footprint_assessment="WITHIN_LIMIT" if max(logical, allocated) <= max_bytes else "LIMIT_EXCEEDED",
+                   log_contents_read=False, log_action="NONE", atomic_snapshot=False,
+                   resource_headroom="NOT_VERIFIED", h24="NOT_RUN")
 
 
 def _manifest(directory, expected_sha256):
@@ -661,6 +738,9 @@ def main(argv=None):
                  "min-ram-mib", "min-disk-mib"):
         observe.add_argument("--" + name, type=int, required=True)
     subs.add_parser("observe-cgroup")
+    footprint = subs.add_parser("inspect-log-footprint")
+    footprint.add_argument("--log-dir", required=True)
+    footprint.add_argument("--max-bytes", type=int, required=True)
     recovery = subs.add_parser("assess-readonly-recovery")
     recovery.add_argument("--evidence-dir", required=True)
     recovery.add_argument("--expected-sha256", required=True)
@@ -713,6 +793,8 @@ def main(argv=None):
             from .readonly_recovery import assess_pinned_evidence
             report = _status(mode="PRIVATE_READONLY_RECOVERY_ASSESSMENT",
                              **assess_pinned_evidence(args.evidence_dir, args.expected_sha256))
+        elif args.action == "inspect-log-footprint":
+            report = inspect_log_footprint(args.log_dir, max_bytes=args.max_bytes)
         elif args.action == "observe-cgroup":
             from .cgroup_observation import observe_local_cgroup
             report = _status(mode="PRIVATE_CGROUP_LOCAL_DIAGNOSTICS", **observe_local_cgroup())
@@ -748,6 +830,8 @@ def main(argv=None):
         else:
             report = restore(args.backup_dir, args.expected_sha256, args.destination)
         print(json.dumps(report, sort_keys=True))
+        if args.action == "inspect-log-footprint" and report.get("footprint_assessment") != "WITHIN_LIMIT":
+            return 2
         if args.action == "assess-readonly-recovery" and report.get("assessment") != "RECOVERY_WINDOW_SATISFIED":
             return 2
         if args.action == "observe-cgroup" and (report.get("hierarchy") == "NOT_VERIFIABLE"
