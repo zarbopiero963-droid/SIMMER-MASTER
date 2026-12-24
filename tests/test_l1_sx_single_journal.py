@@ -563,6 +563,35 @@ class SingleJournalTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.observe(order(oid=OTHER_ORDER), at=40, complete=False)
 
+    def test_another_fill_of_the_same_match_does_not_replace_the_first(self):
+        self.record()
+        self.observe(order("INACTIVE", 100, "USER_REQUESTED"), [fill(100)], complete=False)
+        other = fill(100, "FAILED", id="fill-9", updatedAt=V2)
+        self.assertEqual(self.observe(order("INACTIVE", 100, "USER_REQUESTED", updatedAt=V2), [other], at=40),
+                         "ESITO_INCERTO")
+        self.assert_uncertain()
+
+    def test_later_conflict_moves_the_required_observation_forward(self):
+        ended = order("INACTIVE", 100, "USER_REQUESTED", updatedAt=V1)
+        self.record()
+        self.observe(ended)
+        self.observe(order("INACTIVE", 0, "FILLED", updatedAt=V2), at=40)
+        self.observe(order("INACTIVE", 0, "FILLED", updatedAt=V3), at=60)
+        newest = dict(ended, updatedAt=V4)
+        self.assertEqual(self.observe(newest, at=50, now_ms=99), "ESITO_INCERTO")
+        self.assert_uncertain()
+        self.assertEqual(self.observe(newest, at=70), "CHIUSO_SENZA_ESECUZIONE")
+
+    def test_same_revision_fills_with_other_amounts_are_ambiguous(self):
+        done = order("INACTIVE", 0, "FILLED")
+        for first, second in ((settled(100, 180, fee="9"), settled(100, 180)), (fill(100), fill(10))):
+            with self.subTest(second=second["status"]):
+                self.fresh()
+                self.observe(done, [first], complete=False)
+                view = done if second["status"] == "SETTLED" else order("INACTIVE", 90, "USER_REQUESTED", updatedAt=V2)
+                self.assertEqual(self.observe(view, [second], at=40), "ESITO_INCERTO")
+                self.assert_uncertain()
+
     def test_ambiguous_same_revision_needs_a_newer_one(self):
         self.record()
         for row in (order(), order(remaining=90)):
