@@ -88,5 +88,23 @@ rispetta `Retry-After`; il limite è per processo, non aggirarlo riavviando.
 ## Prove
 
 Test offline con dati sintetici e trasporto sostituito; avvio reale del
-processo senza richieste al provider. **Lettura autentica: NOT_RUN.** Fuori da
-questa tranche: ordini aperti, saldo e storico CLOB.
+processo senza richieste al provider.
+
+**Lettura autentica locale MCP: PASS a campione, 25/12/2026.** Il
+[collaudo sulla VPS](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/113#issuecomment-8048974422)
+ha usato il pacchetto Linux/Python 3.11 sigillato di #214
+(`8750affd28c62febf5273c2fbc43c6a864b761e8`), con installazione offline
+isolata, pin pubblico temporaneo e un solo `tools/call` OPEN via STDIO.
+La fonte restituita era `POLYMARKET_PUBLIC_REST_HTTPS`; la pagina era
+coerente con la precedente lettura REST, non contestuale, e il cursore
+risultava esaurito. Il lettore, il trasporto, la compatibilità SDK, la
+guida e l'installer sono stati confrontati con main #216: blob identici
+al momento della prova. Non si tratta di un build completo di #216.
+La [revisione indipendente](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/113#issuecomment-8049467426)
+è positiva nel solo perimetro documentato.
+
+Il pin pubblico era stato confermato attraverso il profilo pubblico, non
+una prova di titolarità. Nessuna chiave, firma, operazione finanziaria,
+servizio remoto o installazione permanente è stata utilizzata. Non sono
+certificati completezza globale, altre categorie/pagine di posizioni,
+accesso remoto, H24, saldo, ordini aperti o storico CLOB. **P2 resta PARTIAL.**
