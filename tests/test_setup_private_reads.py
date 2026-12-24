@@ -110,6 +110,17 @@ class PrivateReadCheckTests(unittest.TestCase):
                                      else "PRIVATE_FILE_MISSING_OR_UNSAFE")
                     self.assertNotIn(SECRET, err)
                     self.assertNotIn(str(self.root), err)
+        key = self.root / "kalshi-production-read.key"
+        for damage, expected in ((lambda: key.write_text(""), "PRIVATE_FILE_FORMAT"),
+                                 (key.unlink, "PRIVATE_FILE_MISSING_OR_UNSAFE")):
+            good = key.read_text()
+            damage()
+            code, out, err = self.check("KALSHI_OWNER_BALANCE", self.write(*FILES["KALSHI_OWNER_BALANCE"]))
+            self.assertEqual((code, out, json.loads(err)["code"]), (2, "", expected))
+            self.write(key.name, good)
+        with patch.object(profiles, "_descriptors", side_effect=RuntimeError(SECRET)):
+            code, out, err = self.check("KALSHI_OWNER_BALANCE", self.paths["KALSHI_OWNER_BALANCE"])
+        self.assertEqual((code, out, json.loads(err)["code"]), (2, "", "LOCAL_CHECK_FAILED"))
         with patch.object(profiles, "_private_server", side_effect=RuntimeError(SECRET)):
             code, out, err = self.check("KALSHI_OWNER_BALANCE", self.paths["KALSHI_OWNER_BALANCE"])
         self.assertEqual((code, json.loads(err)["code"]), (2, "PRIVATE_FILE_DENIED"))

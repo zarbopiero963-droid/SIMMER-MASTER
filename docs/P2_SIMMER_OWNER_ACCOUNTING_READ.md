@@ -23,7 +23,14 @@ python -m simmer_master.multiprovider.simmer_owner_summary_stdio --venue polymar
 
 Alternativa: `--venue kalshi`. Nessun default, SIM, all, fallback o
 selezione remota. Il file deve essere esplicitamente selezionato, assoluto
-e privato, nel formato già gestito da `credentials.load_credentials`.
+e privato: 0600, in una cartella 0700 dello stesso utente. Contiene solo due
+righe, con questi nomi esatti (valori di esempio), al massimo 4096 byte:
+
+```text
+Simmer key: CHIAVE_SIMMER
+Agent ID: ID_AGENTE
+```
+
 Non inserire segreti o ID in argomenti, nomi di file, variabili di ambiente
 o log. Il runtime richiede il supporto di O_NOFOLLOW e le verifiche di
 proprietà, modalità, dimensione e formato del loader esistente; usare
