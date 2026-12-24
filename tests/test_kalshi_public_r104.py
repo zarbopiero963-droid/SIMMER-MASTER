@@ -184,6 +184,35 @@ class Reference(unittest.TestCase):
             with self.subTest(bad=bad),self.assertRaisesRegex(ReadError,"INVALID_RESPONSE"):
                 api.read("GetSeriesList")
 
+    def test_every_field_keeps_its_own_text_rule(self):
+        def read(operation, wrapper, row, name, value):
+            api,_=self.make(result={wrapper:[row|{name:value}],**({} if wrapper=="series" else {"cursor":""})})
+            return api.read(operation).data[wrapper][0][name]
+        prose=[("GetSeriesList","series",SERIES,"title",8192)]
+        prose+=[("GetEvents","events",EVENT,name,8192) for name in ("title","sub_title")]
+        prose+=[("GetMarkets","markets",MARKET,name,65536) for name in
+                ("title","subtitle","yes_sub_title","no_sub_title","rules_primary","rules_secondary")]
+        rigid=[("GetSeriesList","series",SERIES,name) for name in ("ticker","frequency","category")]
+        rigid+=[("GetEvents","events",EVENT,name) for name in ("category","collateral_return_type")]
+        rigid+=[("GetMarkets","markets",MARKET,name) for name in ("ticker","price_level_structure")]
+        for operation,wrapper,row,name,limit in prose:
+            with self.subTest(operation=operation,name=name):
+                for value in ("a\nb\tc\r\nd","\n"+"x"*(limit-1)):
+                    self.assertEqual(read(operation,wrapper,row,name,value),value)
+                for value in ("x"*(limit+1),"\n"+"x"*limit,*(f"a{chr(c)}b" for c in (*range(32),127)
+                                                            if c not in (9,10,13))):
+                    with self.assertRaisesRegex(ReadError,"INVALID_RESPONSE"):
+                        read(operation,wrapper,row,name,value)
+        for operation,wrapper,row,name in rigid:
+            for value in ("a\nb","a\tb","a\rb"):
+                with self.subTest(operation=operation,name=name,value=value), \
+                        self.assertRaisesRegex(ReadError,"INVALID_RESPONSE"):
+                    read(operation,wrapper,row,name,value)
+        for name in ("category","type"):
+            api,_=self.make(result={"events":[EVENT],"milestones":[{"id":"m-1",name:"a\nb"}],"cursor":""})
+            with self.subTest(milestone=name),self.assertRaisesRegex(ReadError,"INVALID_RESPONSE"):
+                api.read("GetEvents")
+
     def test_oversized_response_keeps_the_public_code_and_records_the_cause(self):
         body=json.dumps({"series":[SERIES]}).encode()
         for limit,ok in ((len(body),True),(len(body)-1,False)):

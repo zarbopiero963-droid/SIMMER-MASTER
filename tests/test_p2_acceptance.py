@@ -184,12 +184,57 @@ class KalshiSeriesTests(IsolatedAsyncioTestCase):
         result = await self.call({"series": rows[1]}, "get_series", {"series_ticker": "NOTAGS"})
         self.assertIsNone(result.structured_content["data"]["series"]["tags"])
 
+    async def test_line_breaks_reach_the_client_unchanged(self):
+        text = "First\nsecond\tcolumn\r\nend"
+        result = await self.call({"market": MARKET | {"rules_primary": text}}, "get_market", {"ticker": TICKER})
+        self.assertFalse(result.is_error, result.content)
+        for data in (result.structured_content, json.loads(result.content[0].text)):
+            self.assertEqual(data["data"]["market"]["rules_primary"], text)
+
     async def test_oversized_answer_keeps_the_legacy_client_error(self):
         with patch.object(kalshi, "MAX_RESPONSE", 8):
             result = await self.call({"series": [SERIES]})
         self.assertTrue(result.is_error)
         self.assertEqual([c.text for c in result.content], ["INVALID_RESPONSE"])
         self.assertIsNone(result.structured_content)
+
+
+class UnencodableTextTests(IsolatedAsyncioTestCase):
+    """JSON escapes can carry a lone surrogate, which UTF-8 cannot encode."""
+    SCRIPT = """
+import asyncio, json, sys
+sys.path[:0] = %r
+from test_p2_acceptance import build_server, reader, stdio
+answers = json.loads(%r)
+def transport(method, url, pairs):
+    status, body = answers.pop(0)
+    return status, json.dumps(body).encode()
+stdio.build_server = lambda _: build_server(reader(%r, transport))
+asyncio.run(stdio._serve(None))
+"""
+
+    async def test_process_refuses_the_answer_and_keeps_serving(self):
+        series = [200, {"series": [SERIES]}]
+        bad_title = [200, {"series": [SERIES | {"title": "a\ud800b"}]}]
+        sports = [200, sx_envelope([{"sportId": 1, "label": "ok"}])]
+        bad_label = [200, sx_envelope([{"sportId": 1, "label": "a\udfffb"}])]
+        metadata = list(meta())
+        for provider, op, answers, expected in (
+                ("kalshi", "get_series_list", [bad_title, series], [True, False]),
+                ("sx_bet", "get_sports", [metadata, bad_label, metadata, sports], [True, False])):
+            with self.subTest(provider=provider):
+                paths = [str(Path(__file__).parent), str(Path(stdio.__file__).parents[2])]
+                script = self.SCRIPT % (paths, json.dumps(answers), provider)
+                spec = StdioServerParameters(command=sys.executable, args=["-c", script])
+                async with asyncio.timeout(60), stdio_client(spec) as (read, write):
+                    async with ClientSession(read, write) as client:
+                        await client.initialize()
+                        for refused in expected:
+                            result = await client.call_tool(tool(provider, op), {})
+                            self.assertEqual(result.is_error, refused, result.content)
+                            if refused:
+                                self.assertEqual([c.text for c in result.content], ["INVALID_RESPONSE"])
+                                self.assertIsNone(result.structured_content)
 
 
 class DirectTransportTests(TestCase):
