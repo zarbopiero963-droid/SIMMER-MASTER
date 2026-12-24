@@ -1,0 +1,76 @@
+# P2 — posizioni Polymarket dell'indirizzo proprietario, sola lettura
+
+Tranche P2 di sola consultazione. Nessun ordine, firma, chiave, wallet
+collegato, server HTTP o servizio permanente. P2 resta PARTIAL.
+
+## Contratto ufficiale
+
+[GET /v2/positions](https://docs.polymarket.com/api-reference/wallet/list-positions-for-a-user-or-market)
+e [convenzioni Data API](https://docs.polymarket.com/api-reference/data-api/overview),
+letti il 24/12/2026. SHA-256 della pagina Markdown dell'endpoint:
+`44e7e63d7cf46c5bdbd7cf9ace0b0f564823be94413394f31b0f81eb8d6b8c62`.
+La lettura è pubblica e non richiede autenticazione.
+
+## Avvio locale esplicito
+
+```text
+python -m simmer_master.multiprovider.polymarket_owner_positions_stdio --wallet-file /PERCORSO/PRIVATO/wallet
+```
+
+Il file contiene un solo indirizzo `0x` con 40 cifre esadecimali: il **proxy
+wallet** che detiene le posizioni. File 0600 e cartella 0700, dello stesso
+utente, senza link simbolici, percorso assoluto; Linux o altro sistema POSIX.
+Il checksum maiuscole/minuscole dell'indirizzo non è verificato: ricontrollarlo.
+
+L'indirizzo non è un parametro del tool e non compare in risposte, errori o log
+del processo. Viene invece inviato a Polymarket nella richiesta.
+**Una risposta valida non prova la proprietà del wallet**: chiunque può leggere
+le posizioni di qualsiasi indirizzo.
+
+## Tool
+
+Solo `sm_polymarket_owner_positions_read`, una pagina per chiamata:
+
+| Parametro | Valori |
+|---|---|
+| `status` | `OPEN` (predefinito, include le riscattabili), `REDEEMABLE`, `CLOSED` |
+| `include_archived` | predefinito `false`; non ammesso con `CLOSED` |
+| `limit` | da 1 a 100, predefinito 20 |
+| `cursor` | identificativo locale restituito dalla pagina precedente, **da solo** |
+
+- **Continuazione:** il server ripete da sé indirizzo e filtri della prima
+  pagina, perché ometterli può ampliare il risultato. Il cursore del provider
+  non viene mostrato. Una pagina vuota non indica la fine: conta `next_cursor`
+  nullo. Identificativi validi 15 minuti, al massimo 16 insieme.
+- **Mai un portafoglio completo:** le pagine non sono uno snapshot atomico, e
+  una posizione può ripetersi o mancare se l'ordine cambia tra due letture. I
+  mercati inattivi sono sempre esclusi dal provider; gli archiviati salvo
+  richiesta. Aperte e chiuse sono letture distinte.
+- **Una risposta vuota** non prova l'assenza di posizioni: può dipendere anche
+  da un indirizzo sbagliato.
+- **Valori:** importi e quantità sono stringhe decimali esatte. Campo assente e
+  `null` restano tali e significano non disponibile, mai zero. Valori speciali
+  del provider lasciati invariati: `end_date` `1970-01-01` = nessuna data,
+  `first_entry_at` e `last_event_at` 0 = non registrato, `outcome_index` 999 =
+  esito senza etichetta. I prezzi non sono probabilità.
+- **Non restituiti:** indirizzo, nome e immagini del profilo, percentuali,
+  metadati e ogni campo non elencato nel codice.
+
+## Rifiuti
+
+Una riga con un altro indirizzo rifiuta tutta la pagina (`OWNER_WALLET_MISMATCH`).
+Sono rifiutati anche stati non coerenti con il filtro, duplicati nella pagina,
+cursori ripetuti e l'indirizzo ripetuto in un testo.
+
+## Trasporto
+
+Un solo GET HTTPS verso l'indirizzo fisso, TLS verificato, senza proxy
+d'ambiente, reindirizzamenti, cookie o credenziali; al massimo 2 MiB. Nessun
+nuovo tentativo automatico. Dopo un 429 il processo attende almeno 60 secondi e
+rispetta `Retry-After`; il limite è per processo, non aggirarlo riavviando.
+
+## Prove
+
+Test offline con dati sintetici e trasporto sostituito; avvio reale del
+processo senza richieste al provider. **Lettura autentica: NOT_RUN.** Fuori da
+questa tranche: ordini aperti, saldo e storico CLOB.
