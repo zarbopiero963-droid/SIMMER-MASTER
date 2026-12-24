@@ -217,6 +217,9 @@ def build_server(reader):
                         "filter_evidence":dict(getattr(snap,"filter_evidence",()))}
                 if len(json.dumps(result,ensure_ascii=True).encode())>MAX_OUTPUT:
                     return _err("RESULT_TOO_LARGE_REDUCE_PAGE")
+                # A lone surrogate survives JSON escapes but not the UTF-8
+                # STDIO frame, where it would end the process: refuse it here.
+                json.dumps(result,ensure_ascii=False).encode()
                 if next_id is not None:
                     # Preserve the input cursor for a lost-response retry.
                     # Evict only the least recently used *other* handle; a
