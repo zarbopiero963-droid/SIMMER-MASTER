@@ -57,10 +57,10 @@ def _checked(fd, kind, mode):
         raise ValueError("SX_TORONTO_READ_ENV_UNSAFE")
 
 
-def load_read_env(path):
+def _private_fields(path, filename, names):
     """Treat the credential file as plain data; reject symlinks in every component."""
     path = Path(path)
-    if not path.is_absolute() or path.name != "read.env" or ".." in path.parts:
+    if not path.is_absolute() or path.name != filename or ".." in path.parts:
         raise ValueError("SX_TORONTO_READ_ENV_PATH")
     flags = os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     try:
@@ -91,12 +91,17 @@ def load_read_env(path):
         if not line.strip() or line.lstrip().startswith("#"):
             continue
         name, sep, value = line.partition("=")
-        if not sep or name not in {KEY, PROXY} or name in fields:
+        if not sep or name not in names or name in fields:
             raise ValueError("SX_TORONTO_READ_ENV_INVALID")
         value = value.removesuffix("\r")
         if len(value) >= 2 and value[0] in (chr(34), chr(39)) and value[-1] == value[0]:
             value = value[1:-1]
         fields[name] = value
+    return fields
+
+
+def load_read_env(path):
+    fields = _private_fields(path, "read.env", {KEY, PROXY})
     key, pin = fields.get(KEY, ""), fields.get(PROXY, "")
     return ReadConfig(key, pin.lower() if pin else None)
 
