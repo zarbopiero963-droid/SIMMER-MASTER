@@ -118,9 +118,6 @@ class PrivateReadCheckTests(unittest.TestCase):
             code, out, err = self.check("KALSHI_OWNER_BALANCE", self.write(*FILES["KALSHI_OWNER_BALANCE"]))
             self.assertEqual((code, out, json.loads(err)["code"]), (2, "", expected))
             self.write(key.name, good)
-        with patch.object(profiles, "_descriptors", side_effect=RuntimeError(SECRET)):
-            code, out, err = self.check("KALSHI_OWNER_BALANCE", self.paths["KALSHI_OWNER_BALANCE"])
-        self.assertEqual((code, out, json.loads(err)["code"]), (2, "", "LOCAL_CHECK_FAILED"))
         with patch.object(profiles, "_private_server", side_effect=RuntimeError(SECRET)):
             code, out, err = self.check("KALSHI_OWNER_BALANCE", self.paths["KALSHI_OWNER_BALANCE"])
         self.assertEqual((code, json.loads(err)["code"]), (2, "PRIVATE_FILE_DENIED"))
@@ -150,6 +147,21 @@ class PrivateReadCheckTests(unittest.TestCase):
                 code, out, err = self.cli(*args)
                 self.assertEqual((code, out, json.loads(err)["code"]), (2, "", "ACTION_ARGUMENTS"))
                 self.assertNotIn(str(self.root), err)
+
+    def test_unforeseen_failure_has_a_fixed_code_in_both_checks(self):
+        public = ("--check-public-profile", "SX_MAINNET_PUBLIC", "--release-dir", "/private/release",
+                  "--artifact-sha256", "a" * 64)
+        runs = (lambda: self.check("KALSHI_OWNER_BALANCE", self.paths["KALSHI_OWNER_BALANCE"]), lambda: self.cli(*public))
+        for error, code in ((RuntimeError(SECRET), "LOCAL_CHECK_FAILED"), (KeyError(SECRET), "LOCAL_CHECK_FAILED"),
+                            (setup.FinancialBoundaryError(SECRET), "SETUP_FAILED")):
+            for run in runs:
+                with self.subTest(error=type(error).__name__), patch.object(profiles, "_descriptors", side_effect=error):
+                    status, out, err = run()
+                    self.assertEqual((status, out, json.loads(err)["code"]), (2, "", code))
+                    self.assertNotIn(SECRET, err)
+        for run in runs:
+            with patch.object(profiles, "_descriptors", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+                run()
 
     def test_unexpected_tool_is_refused(self):
         name = "KALSHI_OWNER_BALANCE"
