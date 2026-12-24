@@ -28,7 +28,8 @@ from .public_read_limits import retry_delay
 from .sx_toronto_runtime import _private_bytes, _private_fields
 from .sx_v3_read import _finite, _unique
 
-ORIGIN = "https://external-api.kalshi.com"
+# Kalshi documents a dedicated read origin; never fall back to the trading host.
+ORIGIN = "https://external-api-read.kalshi.com"
 PATH = "/trade-api/v2/portfolio/balance"
 BALANCE = "sm_kalshi_owner_balance_read"
 NAMES = (BALANCE,)

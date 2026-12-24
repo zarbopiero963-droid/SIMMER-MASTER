@@ -203,7 +203,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             answer = httpx.Response(200, stream=httpx.ByteStream(b"{}"))
             result, [request], [options] = await self.get(answer, mod.Credentials(KEY_ID, key))
             self.assertEqual((result, request.method, str(request.url), request.content),
-                             (b"{}", "GET", "https://external-api.kalshi.com/trade-api/v2/portfolio/balance", b""))
+                             (b"{}", "GET", "https://external-api-read.kalshi.com/trade-api/v2/portfolio/balance", b""))
             self.assertEqual((request.headers["kalshi-access-key"], request.headers["kalshi-access-timestamp"]),
                              (KEY_ID, "1766590000123"))
             check(base64.b64decode(request.headers["kalshi-access-signature"], validate=True))
@@ -212,6 +212,8 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
     async def test_refusals_and_bounds(self):
         for answer, code, wait in (
                 (httpx.Response(302, headers={"location": "https://x"}), "PROVIDER_HTTP_ERROR", 0),
+                (httpx.Response(307, headers={"location": "https://external-api.kalshi.com/trade-api/v2/portfolio/balance"}),
+                 "PROVIDER_HTTP_ERROR", 0),
                 (httpx.Response(401), "PROVIDER_UNAUTHENTICATED", 0), (httpx.Response(403), "PROVIDER_DENIED", 0),
                 (httpx.Response(429), "PROVIDER_RATE_LIMIT", 60),
                 (httpx.Response(429, headers={"retry-after": "120"}), "PROVIDER_RATE_LIMIT", 120),
@@ -222,6 +224,8 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             result, seen, _ = await self.get(answer)
             with self.subTest(code=code):
                 self.assertEqual((result.code, result.retry_after, len(seen)), (code, wait, 1))
+                self.assertEqual((seen[0].method, str(seen[0].url)),
+                                 ("GET", "https://external-api-read.kalshi.com/trade-api/v2/portfolio/balance"))
 
 
     async def test_whole_request_has_one_deadline(self):

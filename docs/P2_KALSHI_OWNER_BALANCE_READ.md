@@ -7,7 +7,10 @@ servizio permanente. LIVE OFF. P2 resta PARTIAL.
 
 [GET /portfolio/balance](https://docs.kalshi.com/api-reference/portfolio/get-balance)
 e [chiavi API](https://docs.kalshi.com/getting_started/api_keys), OpenAPI 3.42.0,
-letti il 24/12/2026. Host: `https://external-api.kalshi.com`.
+letti il 24/12/2026. Le [regole degli ambienti REST](https://docs.kalshi.com/getting_started/api_environments)
+indicano `https://external-api-read.kalshi.com` per le letture Production,
+anche autenticate. Il lettore usa solo questo host HTTPS: non segue redirect
+e non ripiega sull'host di trading, neppure in caso di errore o limite.
 
 ## Che cosa viene firmato
 
@@ -72,4 +75,7 @@ arrivata durante una di queste attese: non prova da solo un blocco del provider.
 ## Prove
 
 Test offline con chiavi create al momento e dati sintetici; avvio reale del
-processo senza richieste al provider. **Lettura autentica: NOT_RUN.**
+processo senza richieste al provider. La [prova REST diretta del 24/12](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/113#issuecomment-8045664846)
+sull'host di lettura ha ottenuto HTTP 200; non è una prova tramite questo processo
+MCP e non attesta identità completa o ambito della chiave.
+**Lettura autentica MCP: NOT_RUN.**
