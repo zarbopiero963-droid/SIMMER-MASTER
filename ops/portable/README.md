@@ -4,7 +4,8 @@
 produzione. Nessuna credenziale, rete del container disabilitata, nessuna
 porta esposta, LIVE OFF. Il rilascio, l'hosting e la certificazione reale
 restano separati. Linux e Windows usano la stessa CLI Python (3.12 nelle
-Actions). Non modificare la baseline V3.1.
+suite Actions ordinarie; il pacchetto Linux da CI descritto sotto usa 3.11).
+Non modificare la baseline V3.1.
 
 ## Preparare la wheelhouse di collaudo
 
@@ -42,8 +43,12 @@ usa segreti, non pubblica un rilascio e non avvia servizi.
   pacchetto. Contiene solo codice e dipendenze già pubblici.
 - **Sistema richiesto:** glibc 2.34 o successiva, per la versione attuale di
   `cryptography`. Controllare con `ldd --version` prima di installare.
-- **Python richiesto:** 3.11, con il modulo `venv`. Con un'altra versione
-  l'installazione fallisce: la cartella creata non va riutilizzata.
+- **Python richiesto:** 3.11, con `venv` ed `ensurepip` disponibili per
+  creare un ambiente con pip. Verificare entrambi con
+  `python3.11 -c 'import venv, ensurepip'` prima dell'installazione.
+  Con un'altra versione o senza questi prerequisiti il pacchetto non è
+  pronto per l'installazione; una cartella creata da un tentativo fallito
+  non va riutilizzata.
 
 1. Leggere `commit` e `manifest_sha256` dal riepilogo della run, **non** dal
    pacchetto scaricato. Il commit deve essere quello approvato di `main`.
@@ -97,8 +102,10 @@ volume isolato. Non usare `down -v` su un volume da conservare.
 
 ## Gate separati
 
-La prova locale e la CI verificano solo fixture isolate. Restano aperti:
-installazione reale su VPS, lunga autonomia e migrazione inter-host di produzione,
+La prova locale e la CI verificano solo fixture isolate. Anche il
+[collaudo sintetico su Agent37 con Python 3.11.2](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/181#issuecomment-8044083306)
+verifica l'installazione offline, non il rilascio o l'operatività reale.
+Restano aperti: installazione di produzione su VPS, lunga autonomia e migrazione inter-host di produzione,
 accessi provider, HRM-05 e 24 HARD_REAL_MCP. Nessuna spesa, nessun deploy
 e nessuna chiamata Simmer sono autorizzati da questa procedura.
 
