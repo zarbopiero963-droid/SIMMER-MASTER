@@ -1,13 +1,15 @@
 """P2 acceptance gaps: no fallback on failure, MCP provenance, real process start."""
+import asyncio
+import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 from datetime import datetime, timezone
 from unittest import IsolatedAsyncioTestCase, TestCase
-from unittest.mock import patch
-from urllib.parse import urlsplit
+from unittest.mock import MagicMock, patch
 
+import httpx
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
@@ -24,22 +26,44 @@ MODULE = "simmer_master.multiprovider.production_public_stdio"
 HASH = "0x" + "ab" * 32
 TICKER = MARKET["ticker"]
 INSTRUMENT = {"version": "v2", "condition": CONDITION, "asset_id": "56"}
-# One valid call for each of the 27 tools.
+# One valid call for each of the 27 tools, with the URL of the requested read.
+SX, KALSHI = p2.SX_ORIGIN, kalshi.ROOTS[kalshi.PRODUCTION_PUBLIC]
 CALLS = {
-    "sx_bet": {"get_sports": {}, "get_leagues": {}, "get_active_leagues": {},
-               "get_active_fixtures": {"leagueId": 2}, "get_fixture_status": {"sportXEventIds": ["e"]},
-               "get_live_scores": {"sportXEventIds": ["e"]}, "search_events": {"query": "term"},
-               "get_active_markets": {}, "find_markets": {"marketHashes": [HASH]},
-               "get_popular_markets": {}, "get_public_trades_v3": {}, "get_metadata_obv3": {}},
-    "kalshi": {"get_series_list": {}, "get_series": {"series_ticker": "S"}, "get_events": {},
-               "get_event": {"event_ticker": "E"}, "get_markets": {}, "get_market": {"ticker": TICKER},
-               "get_market_orderbook": {"ticker": TICKER}, "get_trades": {}},
-    "polymarket": {"events": {}, "markets": {}, "book": INSTRUMENT, "price": {**INSTRUMENT, "side": "BUY"},
-                   "trades": {"condition": CONDITION}, "resolution": {"condition": CONDITION}},
-    "simmer": {"health": {}},
+    "sx_bet": {"get_sports": ({}, SX + "/sports"), "get_leagues": ({}, SX + "/leagues"),
+               "get_active_leagues": ({}, SX + "/leagues/active"),
+               "get_active_fixtures": ({"leagueId": 2}, SX + "/fixture/active"),
+               "get_fixture_status": ({"sportXEventIds": ["e"]}, SX + "/fixture/status"),
+               "get_live_scores": ({"sportXEventIds": ["e"]}, SX + "/live-scores"),
+               "search_events": ({"query": "term"}, SX + "/search"),
+               "get_active_markets": ({}, SX + "/markets/active"),
+               "find_markets": ({"marketHashes": [HASH]}, SX + "/markets/find"),
+               "get_popular_markets": ({}, SX + "/markets/popular"),
+               "get_public_trades_v3": ({}, SX + "/trades-v3/public"),
+               "get_metadata_obv3": ({}, SX + "/metadata/obv3")},
+    "kalshi": {"get_series_list": ({}, KALSHI + "/series"),
+               "get_series": ({"series_ticker": "S"}, KALSHI + "/series/S"),
+               "get_events": ({}, KALSHI + "/events"), "get_event": ({"event_ticker": "E"}, KALSHI + "/events/E"),
+               "get_markets": ({}, KALSHI + "/markets"),
+               "get_market": ({"ticker": TICKER}, KALSHI + "/markets/" + TICKER),
+               "get_market_orderbook": ({"ticker": TICKER}, KALSHI + "/markets/" + TICKER + "/orderbook"),
+               "get_trades": ({}, KALSHI + "/markets/trades")},
+    "polymarket": {"events": ({}, poly.GAMMA + "/events/keyset"), "markets": ({}, poly.GAMMA + "/markets/keyset"),
+                   "book": (INSTRUMENT, poly.CLOB + "/book"),
+                   "price": ({**INSTRUMENT, "side": "BUY"}, poly.CLOB + "/price"),
+                   "trades": ({"condition": CONDITION}, poly.DATA + "/v2/trades"),
+                   "resolution": ({"condition": CONDITION}, poly.ROUTES["resolution"])},
+    "simmer": {"health": ({}, p2.SIMMER_HEALTH)},
 }
-HOSTS = {"sx_bet": {"api.sx.bet"}, "kalshi": {"external-api.kalshi.com"}, "simmer": {"api.simmer.markets"},
-         "polymarket": {"gamma-api.polymarket.com", "clob.polymarket.com", "data-api.polymarket.com"}}
+READ_ERRORS = {"kalshi": kalshi.ReadError, "polymarket": poly.ReadError}
+
+
+def preliminary(provider, op):
+    """The read a tool needs before the requested one, with a valid answer."""
+    if provider == "sx_bet" and op != "get_metadata_obv3":
+        return SX + "/metadata/obv3", meta()
+    if provider == "polymarket" and op in {"book", "price"}:
+        return poly.GAMMA + "/markets/keyset", (200, {"markets": [market_row()]})
+    return None
 
 
 def reader(provider, transport):
@@ -53,35 +77,54 @@ def tool(provider, op):
     return f"sm_prod_public_{provider}_{op}"
 
 
+def no_network():
+    """Fail, and record, any request outside the injected transport."""
+    return (patch.object(httpx, "Client", side_effect=AssertionError("network")),
+            patch("socket.getaddrinfo", side_effect=AssertionError("network")))
+
+
 class NoFallbackTests(IsolatedAsyncioTestCase):
-    async def test_failed_read_is_one_request_to_its_own_provider(self):
-        failures = ((503, "PROVIDER_UNAVAILABLE"), (403, "PROVIDER_DENIED"), (OSError(), "TRANSPORT_FAILED"))
+    async def test_failed_read_is_never_repeated_or_replaced(self):
+        failures = ((503, "PROVIDER_UNAVAILABLE"), (403, "PROVIDER_DENIED"), (500, "PROVIDER_HTTP_ERROR"),
+                    ("os", "TRANSPORT_FAILED"), ("timeout", "TRANSPORT_TIMEOUT"))
+        requested = 0
         for provider, calls in CALLS.items():
-            for failure, code in failures:
-                urls = []
+            script, seen = [], []
 
-                def transport(method, url, pairs):
-                    urls.append((method, url))
-                    if isinstance(failure, OSError):
-                        raise failure
-                    return failure, b""
+            def transport(method, url, pairs):
+                seen.append((method, url))
+                # Past the scripted failure every answer is a success, so that
+                # a repeated or replacement read would be visible.
+                step = script.pop(0) if script else (200, {})
+                if step == "os":
+                    raise OSError
+                if step == "timeout":
+                    raise READ_ERRORS.get(provider, p2.ReadError)("TRANSPORT_TIMEOUT")
+                return (step, b"") if type(step) is int else (step[0], json.dumps(step[1]).encode())
 
-                server = build_server(reader(provider, transport))
-                # Any request outside the injected transport is a fallback.
-                with patch.object(p2.httpx, "Client", side_effect=AssertionError("network")):
-                    async with create_connected_server_and_client_session(server) as client:
-                        self.assertEqual({t.name for t in (await client.list_tools()).tools},
-                                         {tool(provider, op) for op in calls})
-                        for op, args in calls.items():
-                            with self.subTest(provider=provider, op=op, code=code):
-                                urls.clear()
-                                result = await client.call_tool(tool(provider, op), args)
-                                self.assertTrue(result.is_error)
-                                self.assertEqual(result.content[0].text, code)
-                                self.assertIsNone(result.structured_content)
-                                self.assertEqual(len(urls), 1)
-                                self.assertEqual(urls[0][0], "GET")
-                                self.assertIn(urlsplit(urls[0][1]).hostname, HOSTS[provider])
+            server = build_server(reader(provider, transport))
+            client_guard, dns_guard = no_network()
+            with client_guard as http, dns_guard as dns:
+                async with create_connected_server_and_client_session(server) as client:
+                    self.assertEqual({t.name for t in (await client.list_tools()).tools},
+                                     {tool(provider, op) for op in calls})
+                    for op, (args, url) in calls.items():
+                        first = preliminary(provider, op)
+                        stages = [([], [url])] if first is None else [([], [first[0]]), ([first[1]], [first[0], url])]
+                        for answers, expected in stages:
+                            for failure, code in failures:
+                                with self.subTest(provider=provider, op=op, code=code, reads=len(expected)):
+                                    script[:] = [*answers, failure]
+                                    seen.clear()
+                                    result = await client.call_tool(tool(provider, op), args)
+                                    self.assertTrue(result.is_error)
+                                    self.assertEqual(result.content[0].text, code)
+                                    self.assertIsNone(result.structured_content)
+                                    self.assertEqual(seen, [("GET", u) for u in expected])
+                        requested += seen[-1] == ("GET", url)
+            http.assert_not_called()
+            dns.assert_not_called()
+        self.assertEqual(requested, 27)
 
 
 class ProvenanceTests(IsolatedAsyncioTestCase):
@@ -96,7 +139,7 @@ class ProvenanceTests(IsolatedAsyncioTestCase):
             with self.subTest(provider=provider):
                 server = build_server(reader(provider, Scripted(*responses)))
                 async with create_connected_server_and_client_session(server) as client:
-                    result = await client.call_tool(tool(provider, op), CALLS[provider][op])
+                    result = await client.call_tool(tool(provider, op), CALLS[provider][op][0])
                 self.assertFalse(result.is_error, result.content)
                 self.assertEqual({k: v for k, v in result.structured_content.items() if k != "data"},
                                  {"provider": provider, "environment": "LIVE", "operation": operation,
@@ -105,14 +148,65 @@ class ProvenanceTests(IsolatedAsyncioTestCase):
                                   "coverage": "NON_ATOMIC_PROVIDER_PAGE; NOT_COMPLETE_SNAPSHOT",
                                   "filter_evidence": {}})
 
-    def test_direct_source_label_requires_the_pinned_transport(self):
-        now = datetime(2026, 12, 24, tzinfo=timezone.utc)
-        with patch.object(p2, "_bounded_get", return_value=(200, b"{}")):
-            snap = p2.SimmerProductionPublicRead(p2.RateLimitedGET(p2._simmer_get), lambda: now).read("health")
-        self.assertEqual((snap.source, snap.received_at), ("SIMMER_PUBLIC_HTTPS", now))
-        other = p2.RateLimitedGET(lambda *_: (200, b"{}"))
-        self.assertEqual(p2.SimmerProductionPublicRead(other, lambda: now).read("health").source,
-                         "SIMMER_PUBLIC_INJECTED")
+
+
+class DirectTransportTests(TestCase):
+    """The pinned transports with the HTTP client replaced: nothing is sent."""
+    PROFILES = (
+        (p2.SX_MAINNET, "getMetadataObv3", {}, "SX_MAINNET_PUBLIC", meta()[1], p2._sx_get, SX + "/metadata/obv3"),
+        (kalshi.PRODUCTION_PUBLIC, "GetMarket", {"ticker": TICKER}, "KALSHI_PUBLIC_REST", {"market": MARKET},
+         p2._kalshi_get, KALSHI + "/markets/" + TICKER),
+        (poly.PRODUCTION_PUBLIC, "markets", {"version": "v2"}, "POLYMARKET_PUBLIC_REST",
+         {"markets": [market_row()]}, poly._production_get, poly.GAMMA + "/markets/keyset"),
+        (p2.SIMMER_PRODUCTION, "health", {}, "SIMMER_PUBLIC", {}, p2._simmer_get, p2.SIMMER_HEALTH))
+
+    def http(self, status, body=b""):
+        response = MagicMock(status_code=status, headers={})
+        response.iter_raw.return_value = [body]
+        client = MagicMock()
+        client.return_value.__enter__.return_value.stream.return_value.__enter__.return_value = response
+        return client
+
+    def test_https_label_clock_and_exact_headers_for_every_profile(self):
+        for profile, op, args, label, body, _, url in self.PROFILES:
+            with self.subTest(provider=profile.provider):
+                raw = json.dumps(body).encode()
+                client = self.http(200, raw)
+                direct = p2.direct_reader(profile)
+                # A credential in the environment must not reach the request.
+                with patch.object(httpx, "Client", client), \
+                        patch.dict(os.environ, {"SIMMER_API_KEY": "synthetic-not-a-key"}):
+                    before = datetime.now(timezone.utc)
+                    snap = direct.read(op, **args)
+                    after = datetime.now(timezone.utc)
+                self.assertEqual(snap.source, label + "_HTTPS")
+                self.assertTrue(before <= snap.received_at <= after)
+                self.assertEqual(client.call_count, 1)
+                options = client.call_args.kwargs
+                self.assertEqual(options["headers"], {"Accept": "application/json", "Accept-Encoding": "identity"})
+                self.assertEqual(options.keys(), {"verify", "trust_env", "follow_redirects", "timeout", "headers"})
+                stream = client.return_value.__enter__.return_value.stream
+                self.assertEqual(stream.call_args.args, ("GET", url))
+                self.assertEqual(stream.call_args.kwargs.keys(), {"params"})
+                self.assertNotIn("synthetic-not-a-key", str(client.mock_calls))
+                other = reader(profile.provider, p2.RateLimitedGET(lambda *_: (200, raw)))
+                self.assertEqual(other.read(op, **args).source, label + "_INJECTED")
+
+    def test_pinned_transport_sends_a_failed_request_once(self):
+        for profile, *_, get, url in self.PROFILES:
+            for failure in (500, 503, httpx.ReadTimeout("t"), httpx.ConnectError("c")):
+                with self.subTest(provider=profile.provider, failure=str(failure)):
+                    client = self.http(failure)
+                    if type(failure) is not int:
+                        client.return_value.__enter__.return_value.stream.side_effect = failure
+                    with patch.object(httpx, "Client", client):
+                        if type(failure) is int:
+                            self.assertEqual(get("GET", url, ()), (failure, b""))
+                        else:
+                            with self.assertRaises(ValueError):
+                                get("GET", url, ())
+                    self.assertEqual(client.call_count, 1)
+                    self.assertEqual(client.return_value.__enter__.return_value.stream.call_count, 1)
 
 
 def child_env():
@@ -128,7 +222,8 @@ class ProcessTests(IsolatedAsyncioTestCase):
             with self.subTest(provider=provider):
                 params = StdioServerParameters(command=sys.executable, env=child_env(),
                                                args=["-m", MODULE, "--production-public-read", provider])
-                async with stdio_client(params) as (read, write), ClientSession(read, write) as client:
+                async with asyncio.timeout(60), stdio_client(params) as (read, write), \
+                        ClientSession(read, write) as client:
                     await client.initialize()
                     listed = await client.list_tools()
                     self.assertEqual({t.name for t in listed.tools}, {tool(provider, op) for op in calls})

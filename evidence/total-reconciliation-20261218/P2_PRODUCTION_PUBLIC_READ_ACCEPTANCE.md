@@ -126,10 +126,10 @@ provenienza; autenticazione privata solo se già autorizzata». Test in
 | Criterio | Prova offline | Limite |
 |---|---|---|
 | Quattro profili espliciti | A: profili ammessi e rifiutati. B: ogni profilo avviato come processo STDIO reale espone solo i propri strumenti (12, 8, 6, 1); scelta assente o sconosciuta, uscita 2 | avvio locale, non installazione |
-| Solo GET | A: metodo, host e percorso fuori elenco negati prima della rete | nessuno noto |
-| Senza fallback | B: per tutti i 27 strumenti, con 503, 403 ed errore di rete, una sola richiesta al provider scelto e codice esplicito, senza dati | guasti simulati |
-| Provenienza | B: provider, ambiente, operazione, fonte e ora di ricezione nella risposta MCP di uno strumento per profilo; etichetta HTTPS solo con il trasporto fissato | l'ora di ricezione non prova la freschezza del dato |
-| Autenticazione privata | A: nessuna credenziale o rotta di account. B: una chiave sintetica nell'ambiente non compare nell'elenco strumenti | letture private NOT_RUN, serve autorizzazione specifica |
+| Solo GET | A: metodo, host e percorso fuori elenco negati prima della rete per SX, Kalshi e Simmer; per Polymarket in `tests/test_polymarket_public.py` | trasporti fissati, non un controllo di rete del sistema |
+| Senza fallback | B: per ciascuno dei 27 strumenti fallisce la lettura richiesta, con 503, 403, 500, errore di rete e timeout; per i 13 che hanno una lettura preliminare (metadata SX, catalogo Polymarket) fallisce anche quella. URL esatti, nessuna ripetizione o sostituzione, codice esplicito, nessun dato. I trasporti fissati inviano una sola richiesta con 500, 503, timeout e connessione fallita | guasti simulati |
+| Provenienza | B: risposta MCP completa per uno strumento per profilo; etichetta HTTPS e ora di ricezione sui quattro trasporti fissati, con client HTTP sostituito. A: operazione corretta per i 27 strumenti | l'ora di ricezione non prova la freschezza del dato |
+| Autenticazione privata | A: nessuna rotta o parametro di account. B: intestazioni esattamente `Accept` e `Accept-Encoding` nei quattro trasporti, anche con una chiave sintetica nell'ambiente | letture private NOT_RUN, serve autorizzazione specifica |
 
 Fuori da questi criteri e ancora aperti: trasporto `direct()` autentico su una
 rete senza proxy, Kalshi autentico, uso via MCP con dati reali, integrazione con
