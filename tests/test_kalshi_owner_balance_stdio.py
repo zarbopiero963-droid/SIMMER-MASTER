@@ -88,7 +88,7 @@ class BalanceTests(unittest.IsolatedAsyncioTestCase):
                 {"exchange_index": 0, "balance": {"state": "VALUE", "value": "1234.567800"}},
                 {"exchange_index": 1, "balance": {"state": "VALUE", "value": "0.00"}}]},
             "account_identity": "NOT_PUBLISHED_BY_PROVIDER", "key_scope": "NOT_CHECKED",
-            "coverage": "ACCOUNT_REACHED_BY_THE_KEY; A_RESTRICTED_KEY_READS_ONE_SUBACCOUNT",
+            "coverage": "BALANCE_PRIMARY_ACCOUNT_OR_THE_ONE_SUBACCOUNT_OF_A_RESTRICTED_KEY; BREAKDOWN_SUMS_ALL_SUBACCOUNTS",
             "execution": "DISABLED", "certification": "NOT_RUN"})
         for private in (KEY_ID, "UNLISTED"):
             self.assertNotIn(private, str(result))
@@ -123,6 +123,13 @@ class BalanceTests(unittest.IsolatedAsyncioTestCase):
         for name, answer in cases.items():
             with self.subTest(case=name):
                 self.refused(await self.call(Wire(answer)), "INVALID_RESPONSE")
+
+    async def test_source_label_and_zero_time(self):
+        async def answer(_):
+            return body(updated_ts=0)
+        with patch.object(mod, "_https_get", answer):
+            data = await mod.BalanceReader(CRED).read()
+        self.assertEqual((data["source"], data["updated_ts"]), ("KALSHI_PRODUCTION_PRIVATE_HTTPS_GET", 0))
 
     async def test_arguments_and_other_tools_are_denied_before_any_request(self):
         wire = Wire(body())
@@ -231,7 +238,7 @@ class EntryTests(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
         self.path = self.write(f"KALSHI_PRODUCTION_READ_KEY_ID={KEY_ID}\n")
-        self.write(pem(ED), mod.KEY_FILE)
+        self.write(pem(ED), "kalshi-production-read.key")
         self.env = {"PATH": os.defpath, "PYTHONPATH": str(Path(mod.__file__).parents[2])}
 
     def write(self, text, name=mod.FILE, mode=0o600):

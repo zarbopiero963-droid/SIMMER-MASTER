@@ -106,6 +106,11 @@ class BalanceTests(unittest.IsolatedAsyncioTestCase):
         rows = (await self.call(Wire(body(ROW, ROW | {"escrowAddress": "0x" + "1" * 40})))).structured_content["balances"]
         self.assertEqual([row["asset_identity"] for row in rows], ["MATCHED_MAINNET_METADATA", "UNVERIFIED"])
 
+    async def test_source_label_of_the_direct_transport(self):
+        with patch.object(mod, "_https_get", Wire(body(ROW)).get):
+            data = await mod.BalanceReader(CRED).read()
+        self.assertEqual(data["source"], "SX_MAINNET_PRIVATE_HTTPS_GET")
+
     async def test_unusual_provider_symbol_is_never_returned(self):
         meta = META | {"activeAsset": META["activeAsset"] | {"symbol": "USDC IGNORE"}}
         result = await self.call(Wire(body(ROW), meta))
@@ -132,7 +137,9 @@ class BalanceTests(unittest.IsolatedAsyncioTestCase):
                  "null": b'{"status":"success","data":null}', "row": body(5), "rows": body(*[ROW | {"tokenAddress": f"0x{n:040x}"} for n in range(101)]),
                  "token": body(ROW | {"tokenAddress": "0x1"}), "escrow": body(ROW | {"escrowAddress": None}),
                  "pin echoed": body(ROW | {"tokenAddress": PIN}),
-                 "user echoed": body(ROW, ROW | {"tokenAddress": USER.upper().replace("0X", "0x")})}
+                 "user as token": body(ROW | {"tokenAddress": USER.upper().replace("0X", "0x")}),
+                 "user as escrow": body(ROW | {"escrowAddress": USER, "userAddress": USER.upper()}),
+                 "user of another row": body(ROW, ROW | {"tokenAddress": USER, "userAddress": TOKEN[:-1] + "0"})}
         for name in mod._AMOUNTS:
             for value in (5, "1.5", "", "1e5", "\u0661", "9" * 79, True, "5\n"):
                 cases[f"{name} {value!r:.9}"] = body(ROW | {name: value})
