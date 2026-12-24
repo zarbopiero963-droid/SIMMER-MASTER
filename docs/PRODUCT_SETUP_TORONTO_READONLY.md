@@ -104,6 +104,12 @@ coincide. Non avvia processi.
 - `LOOPBACK_BIND_AVAILABLE_AT_CHECK`: fotografia locale, non proprietà
   permanente della porta. In caso di conflitto, nessun bind alternativo
   implicito e nessuna interruzione di altri servizi.
+  Le connessioni residue di un processo appena arrestato non bloccano il
+  riavvio; un servizio in ascolto sulla porta sì.
+- `RECEIPT_UNAVAILABLE` su una release integra: controllare i permessi di
+  `offline-install.json`. L'installer lo crea ora 0600; con le versioni
+  precedenti e umask 002 risultava 0664 ed era rifiutato. In quel caso, dopo
+  aver verificato release e manifest: `chmod 600 RELEASE/offline-install.json`.
 - Il contatore disco indica esplicitamente il filesystem della release
   quando il receipt corrisponde; altrimenti il filesystem della directory
   corrente. Non è una misura H24.

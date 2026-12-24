@@ -1,9 +1,12 @@
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
+import stat
 import tempfile
 import unittest
+from unittest.mock import patch
 
 SPEC = importlib.util.spec_from_file_location(
     "r26_install", Path(__file__).resolve().parents[2] / "ops/portable/install.py")
@@ -56,3 +59,23 @@ class PortableBundle(unittest.TestCase):
         with self.assertRaises(FileExistsError):
             installer.install(self.root, self.seal(), target)
         self.assertEqual(marker.read_bytes(), b"preserve")
+
+    @unittest.skipUnless(os.name == "posix", "POSIX permission bits")
+    def test_receipt_is_private_whatever_the_umask(self):
+        want = self.seal()
+        for umask in (0o000, 0o002, 0o022, 0o077):
+            with self.subTest(umask=oct(umask)):
+                target = self.root / f"release-{umask:o}"
+                previous = os.umask(umask)
+                try:
+                    # Fixture wheel: no interpreter is created and nothing is installed.
+                    with patch.object(installer.venv, "EnvBuilder"), patch.object(installer.subprocess, "run"):
+                        installer.install(self.root, want, target)
+                finally:
+                    os.umask(previous)
+                receipt = target / "offline-install.json"
+                self.assertEqual(stat.S_IMODE(receipt.stat().st_mode), 0o600)
+                self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o700)
+                self.assertEqual(json.loads(receipt.read_text(encoding="utf-8")), {
+                    "manifest_sha256": want, "application_wheel": self.name,
+                    "network": "NO_INDEX", "service_started": False})
