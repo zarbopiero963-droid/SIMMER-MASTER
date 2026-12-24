@@ -29,8 +29,9 @@ _DATE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?(?:Z|[+-]\d\d:\
 
 
 class ReadError(ValueError):
-    def __init__(self, code, http_status=None, retry_after=60.0):
+    def __init__(self, code, http_status=None, retry_after=60.0, *, detail=None):
         self.code, self.http_status, self.retry_after = code, http_status, retry_after
+        self.detail = detail  # local diagnostics only: the public code is unchanged
         super().__init__(code)
 
 
@@ -478,7 +479,7 @@ class KalshiPublicRead:
         if type(body) is not bytes:
             raise ReadError("INVALID_RESPONSE")
         if len(body) > MAX_RESPONSE:
-            raise ReadError("RESPONSE_TOO_LARGE")
+            raise ReadError("INVALID_RESPONSE", detail="RESPONSE_TOO_LARGE")
         try:
             raw = _object(json.loads(body, parse_float=Decimal, parse_constant=_constant, object_pairs_hook=_unique))
             result = _project(operation, raw, params)

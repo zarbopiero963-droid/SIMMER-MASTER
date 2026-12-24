@@ -164,7 +164,7 @@ class Reference(unittest.TestCase):
             with self.subTest(change=change),self.assertRaisesRegex(ReadError,"INVALID_RESPONSE"):
                 api.read("GetSeriesList")
 
-    def test_oversized_response_is_refused_with_its_own_code(self):
+    def test_oversized_response_keeps_the_public_code_and_records_the_cause(self):
         body=json.dumps({"series":[SERIES]}).encode()
         for limit,ok in ((len(body),True),(len(body)-1,False)):
             api=KalshiPublicRead(PRODUCTION_PUBLIC,lambda *_:(200,body),lambda:NOW)
@@ -174,7 +174,12 @@ class Reference(unittest.TestCase):
                 else:
                     with self.assertRaises(ReadError) as error:
                         api.read("GetSeriesList")
-                    self.assertEqual(error.exception.code,"RESPONSE_TOO_LARGE")
+                    self.assertEqual((error.exception.code,str(error.exception)),("INVALID_RESPONSE",)*2)
+                    self.assertEqual(error.exception.detail,"RESPONSE_TOO_LARGE")
+        api,_=self.make(result=[])
+        with self.assertRaises(ReadError) as error:
+            api.read("GetSeriesList")
+        self.assertEqual((error.exception.code,error.exception.detail),("INVALID_RESPONSE",None))
 
     def test_unpaged_market_lookup_and_event_milestone_projection(self):
         second=MARKET|{"ticker":"OTHER"}

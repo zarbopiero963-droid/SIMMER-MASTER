@@ -136,13 +136,15 @@ letto il 24/12/2026; il pin del codice resta quello precedente):
 
 Difetto corretto: una sola serie con `tags: null` faceva rifiutare l'intera
 risposta. Ora il valore resta `null`, distinto da un elenco vuoto. È una causa
-possibile, non dimostrata, del rifiuto con filtro. Una risposta oltre il limite
-ora ha il codice `RESPONSE_TOO_LARGE`, distinto da `INVALID_RESPONSE`.
+possibile, non dimostrata, del rifiuto con filtro. Per il client nulla cambia
+negli errori: una risposta oltre il limite resta `INVALID_RESPONSE`. Nei lettori
+SX, Kalshi e Simmer la causa `RESPONSE_TOO_LARGE` è disponibile solo come
+diagnostica locale (`ReadError.detail`), mai inviata tramite MCP.
 
 Limiti invariati: 16 MiB in lettura e 2 MiB in uscita MCP. L'elenco senza filtri
 resta rifiutato. Anche una categoria letta per intero può superare l'uscita MCP
 (`RESULT_TOO_LARGE_REDUCE_PAGE`), e questo strumento non ha una pagina da
-ridurre: residuo aperto. Lettura autentica dopo la correzione: NOT_RUN.
+ridurre: residuo aperto. Lettura autentica con filtro dopo la correzione: NOT_RUN.
 
 ## Criteri di accettazione e prove, 24 dicembre 2026
 

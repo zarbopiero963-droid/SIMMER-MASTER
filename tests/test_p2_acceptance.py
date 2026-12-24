@@ -19,7 +19,7 @@ from simmer_master.multiprovider import kalshi_public as kalshi
 from simmer_master.multiprovider import polymarket_public as poly
 from simmer_master.multiprovider import production_public as p2
 from simmer_master.multiprovider.production_public_stdio import build_server
-from test_kalshi_public_r104 import MARKET
+from test_kalshi_public_r104 import MARKET, SERIES
 from test_p2_production_public import NOW, Scripted, meta, sx_envelope
 from test_polymarket_public import CONDITION, book, market_row
 
@@ -168,6 +168,29 @@ class ProvenanceTests(IsolatedAsyncioTestCase):
                 self.assertFalse(transport.responses)
 
 
+class KalshiSeriesTests(IsolatedAsyncioTestCase):
+    async def call(self, body, op="get_series_list", args=None):
+        server = build_server(reader("kalshi", lambda *_: (200, json.dumps(body).encode())))
+        async with create_connected_server_and_client_session(server) as client:
+            return await client.call_tool(tool("kalshi", op), args or {})
+
+    async def test_null_tags_reach_the_client_as_null(self):
+        rows = [SERIES, SERIES | {"ticker": "NOTAGS", "tags": None}]
+        result = await self.call({"series": rows})
+        self.assertFalse(result.is_error, result.content)
+        self.assertEqual([r["tags"] for r in result.structured_content["data"]["series"]], [[], None])
+        self.assertEqual([r["tags"] for r in json.loads(result.content[0].text)["data"]["series"]], [[], None])
+        result = await self.call({"series": rows[1]}, "get_series", {"series_ticker": "NOTAGS"})
+        self.assertIsNone(result.structured_content["data"]["series"]["tags"])
+
+    async def test_oversized_answer_keeps_the_legacy_client_error(self):
+        with patch.object(kalshi, "MAX_RESPONSE", 8):
+            result = await self.call({"series": [SERIES]})
+        self.assertTrue(result.is_error)
+        self.assertEqual([c.text for c in result.content], ["INVALID_RESPONSE"])
+        self.assertIsNone(result.structured_content)
+
+
 class DirectTransportTests(TestCase):
     """The pinned transports with the HTTP client replaced: nothing is sent."""
     PROFILES = (
@@ -248,7 +271,7 @@ class DirectTransportTests(TestCase):
                     self.assertEqual(client.call_count, 1)
                     self.assertEqual(client.return_value.__enter__.return_value.stream.call_count, 1)
 
-    def test_streaming_stops_at_the_limit_with_a_distinct_code(self):
+    def test_streaming_stops_at_the_limit_with_the_same_public_code(self):
         limits = {"sx_bet": patch.object(p2.sx, "MAX_RESPONSE_BYTES", 8),
                   "kalshi": patch.object(kalshi, "MAX_RESPONSE", 8),
                   "polymarket": patch.object(poly, "MAX_BYTES", 8), "simmer": None}
@@ -267,23 +290,13 @@ class DirectTransportTests(TestCase):
                 response.iter_raw.return_value = chunks()
                 with patch.object(httpx, "Client", client), self.assertRaises(ValueError) as error:
                     get("GET", url, ())
-                self.assertEqual(error.exception.code, "RESPONSE_TOO_LARGE")
+                self.assertEqual(error.exception.code, "INVALID_RESPONSE")
+                # Polymarket keeps its own reader unchanged, without the local cause.
+                self.assertEqual(getattr(error.exception, "detail", None),
+                                 None if profile.provider == "polymarket" else "RESPONSE_TOO_LARGE")
                 self.assertEqual(read, [limit, 1])
                 with patch.object(httpx, "Client", self.http(200, b"x" * limit)):
                     self.assertEqual(get("GET", url, ()), (200, b"x" * limit))
-
-    def test_reader_also_refuses_an_oversized_body_from_its_transport(self):
-        for provider, op, args, body, module, name in (
-                ("kalshi", "GetMarket", {"ticker": TICKER}, {"market": MARKET}, kalshi, "MAX_RESPONSE"),
-                ("polymarket", "markets", {"version": "v2"}, {"markets": [market_row()]}, poly, "MAX_BYTES")):
-            raw = json.dumps(body).encode()
-            source = reader(provider, lambda *_: (200, raw))
-            with self.subTest(provider=provider):
-                with patch.object(module, name, len(raw)):
-                    source.read(op, **args)
-                with patch.object(module, name, len(raw) - 1), self.assertRaises(ValueError) as error:
-                    source.read(op, **args)
-                self.assertEqual(error.exception.code, "RESPONSE_TOO_LARGE")
 
 
 def child_env():

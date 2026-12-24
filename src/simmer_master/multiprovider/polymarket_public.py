@@ -408,7 +408,7 @@ def _direct_get(method, endpoint, query, *, honor_retry_after=False):
                     if monotonic() > end:
                         raise ReadError("TRANSPORT_TIMEOUT")
                     if len(body) + len(chunk) > MAX_BYTES:
-                        raise ReadError("RESPONSE_TOO_LARGE")
+                        raise ReadError("INVALID_RESPONSE")
                     body.extend(chunk)
                 return 200, bytes(body)
     except httpx.TimeoutException:
@@ -469,10 +469,8 @@ class PolymarketPublicRead:
                     422: "PROVIDER_BAD_REQUEST", 429: "PROVIDER_RATE_LIMIT",
                     503: "PROVIDER_UNAVAILABLE"}.get(status, "PROVIDER_HTTP_ERROR")
             raise ReadError(code, status)
-        if type(body) is not bytes:
+        if type(body) is not bytes or len(body) > MAX_BYTES:
             raise ReadError("INVALID_RESPONSE")
-        if len(body) > MAX_BYTES:
-            raise ReadError("RESPONSE_TOO_LARGE")
         try:
             raw = _object(json.loads(body, parse_float=Decimal, parse_constant=_constant, object_pairs_hook=_unique))
             data, token = _project(operation, raw, ctx, self.profile)

@@ -36,8 +36,9 @@ MAX_TRAVERSAL_IDS = 65536
 
 
 class ReadError(ValueError):
-    def __init__(self, code, http_status=None, retry_after=60.0):
+    def __init__(self, code, http_status=None, retry_after=60.0, *, detail=None):
         self.code, self.http_status, self.retry_after = code, http_status, retry_after
+        self.detail = detail  # local diagnostics only: the public code is unchanged
         super().__init__(code)
 
 
@@ -97,7 +98,7 @@ def _bounded_get(url, pairs, max_bytes):
                     if monotonic() > deadline:
                         raise ReadError("TRANSPORT_TIMEOUT")
                     if len(chunk) + len(body) > max_bytes:
-                        raise ReadError("RESPONSE_TOO_LARGE")
+                        raise ReadError("INVALID_RESPONSE", detail="RESPONSE_TOO_LARGE")
                     body.extend(chunk)
                 return 200, bytes(body)
     except httpx.TimeoutException:
@@ -128,7 +129,7 @@ def _kalshi_get(method, url, pairs):
     try:
         return _bounded_get(url, pairs, kalshi.MAX_RESPONSE)
     except ReadError as e:
-        raise kalshi.ReadError(e.code, e.http_status, e.retry_after) from None
+        raise kalshi.ReadError(e.code, e.http_status, e.retry_after, detail=e.detail) from None
 
 
 def _simmer_get(method, url, pairs):
