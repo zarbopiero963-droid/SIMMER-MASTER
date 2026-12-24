@@ -194,7 +194,7 @@ class Reference(unittest.TestCase):
                 ("title","subtitle","yes_sub_title","no_sub_title","rules_primary","rules_secondary")]
         rigid=[("GetSeriesList","series",SERIES,name) for name in ("ticker","frequency","category")]
         rigid+=[("GetEvents","events",EVENT,name) for name in ("category","collateral_return_type")]
-        rigid+=[("GetMarkets","markets",MARKET,name) for name in ("ticker","price_level_structure")]
+        rigid+=[("GetMarkets","markets",MARKET,name) for name in ("ticker","price_level_structure","settlement_bounds_type")]
         for operation,wrapper,row,name,limit in prose:
             with self.subTest(operation=operation,name=name):
                 for value in ("a\nb\tc\r\nd","\n"+"x"*(limit-1)):
