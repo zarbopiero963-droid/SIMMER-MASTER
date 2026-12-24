@@ -31,6 +31,23 @@ release precedente. Usare un parent privato e uno spazio nuovo; su Windows
 impostare ACL private per l'utente di esecuzione. Una directory nata da
 installazione fallita non è pronta e non viene riutilizzata.
 
+## Pacchetto da CI per i controlli locali
+
+Il workflow `private-setup-bundle.yml` parte **solo a mano** e solo da `main`.
+Costruisce la wheelhouse Linux x86-64 per Python 3.12, prova l'installazione
+senza rete e un controllo offline, poi carica il pacchetto per 7 giorni. Non
+usa segreti, non pubblica un rilascio e non avvia servizi.
+
+1. Leggere `commit` e `manifest_sha256` dal riepilogo della run, **non** dal
+   pacchetto scaricato. Il commit deve essere quello approvato di `main`.
+2. Scaricare l'artefatto `private-setup-bundle-COMMIT` in una cartella privata.
+3. Installare con `install.py` dello stesso commit, poi usare
+   `simmer-master-setup` con lo stesso digest
+   ([guida](../../docs/PRODUCT_SETUP_TORONTO_READONLY.md#letture-private-del-proprietario)).
+
+Il digest prova che il pacchetto è quello di quella run. Non attesta la
+provenienza delle dipendenze pubbliche scaricate, che non sono bloccate per hash.
+
 ## Linux / Windows: avvio, stop, readiness e backup
 
 Usare il Python del venv: `release/venv/bin/python` su Linux, oppure
