@@ -227,7 +227,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 (httpx.Response(429, headers={"retry-after": "120"}), "PROVIDER_RATE_LIMIT", 120),
                 (httpx.Response(503, headers={"retry-after": "120"}), "PROVIDER_UNAVAILABLE", 120),
                 (httpx.Response(200, headers={"content-encoding": "gzip"}, stream=httpx.ByteStream(b"")), "INVALID_RESPONSE", 60),
-                (httpx.Response(200, stream=httpx.ByteStream(b"x" * (mod.MAX_BYTES + 1))), "INVALID_RESPONSE", 60),
+                (httpx.Response(200, stream=httpx.ByteStream(b"x" * (256 * 1024 + 1))), "INVALID_RESPONSE", 60),
                 (httpx.ConnectError(KEY), "TRANSPORT_FAILED", 60), (httpx.ReadTimeout(KEY), "TRANSPORT_TIMEOUT", 60)):
             result, seen, _ = await self.get(answer)
             with self.subTest(code=code):
@@ -265,7 +265,7 @@ class EntryTests(unittest.IsolatedAsyncioTestCase):
         self.path = self.write(f"SX_MAINNET_READ_API_KEY={KEY}\nSX_MAINNET_EXPECTED_PROXY_ADDRESS={PIN}\n")
         self.env = {"PATH": os.defpath, "PYTHONPATH": str(Path(mod.__file__).parents[2])}
 
-    def write(self, text, name=mod.FILE, mode=0o600):
+    def write(self, text, name="mainnet-read.env", mode=0o600):
         path = self.root / name
         path.write_text(text)
         path.chmod(mode)

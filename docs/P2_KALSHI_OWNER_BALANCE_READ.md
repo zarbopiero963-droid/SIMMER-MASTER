@@ -50,8 +50,8 @@ Solo `sm_kalshi_owner_balance_read`, senza parametri.
 
 - **Importi:** stringhe in dollari, come pubblicate. Nessuna conversione o somma.
 - **Assente e `null`** sono stati distinti e significano non disponibile, mai zero.
-- **I due saldi hanno ambiti diversi.** `balance_dollars` riguarda il conto
-  principale, oppure il solo sottoconto a cui la chiave è limitata. I totali possono
+- **I due saldi hanno ambiti diversi.** `balance_dollars` e
+  `portfolio_value_dollars` riguardano il conto principale, oppure il solo sottoconto a cui la chiave è limitata. I totali possono
   quindi non coincidere: non è un errore.
 - **`balance_breakdown`:** saldo per indice, sommato su tutti i sottoconti. È
   assente quando la chiave è limitata a un sottoconto.
