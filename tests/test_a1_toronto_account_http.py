@@ -333,12 +333,25 @@ class A1Tests(unittest.TestCase):
             result=original(op,**kw)
             if status: result['data']['trades'][0]['status']=status.pop()
             return result
-        cursor=f.reader.read('getTradesV3',{})['nextCursor'];f.repeat_next=True;status.append('a\ud800b')
+        cursor=f.reader.read('getTradesV3',{})['nextCursor'];f.repeat_next=True
         with patch.object(f.reader._read,'read',read):
-            with self.assertRaisesRegex(remote.ReadError,'^INVALID_RESPONSE$'): f.reader.read('getTradesV3',cursor=cursor)
-            self.assertEqual(list(f.reader._cursors),[cursor])
+            for bad in ('a\ud800b','a\udfffb'):
+                status.append(bad)
+                with self.assertRaisesRegex(remote.ReadError,'^INVALID_RESPONSE$'): f.reader.read('getTradesV3',cursor=cursor)
+                self.assertEqual(list(f.reader._cursors),[cursor])
+            status.append('\U0001f600 \uffe6')
             page=f.reader.read('getTradesV3',cursor=cursor)
-        self.assertEqual((page['freshness'],page['data']['trades'][0]['status']),('OBSERVED_NOW','SETTLED'))
+        self.assertEqual((page['freshness'],page['data']['trades'][0]['status']),('OBSERVED_NOW','\U0001f600 \uffe6'))
+
+    def test_unusable_next_key_refuses_the_page(self):
+        f=Fixture();original=f.reader._read.read
+        for key in ('a\ud800b','a\nb','a\x7f'):
+            def read(op,**kw):
+                result=original(op,**kw);result['data']['nextKey']=key
+                return result
+            with patch.object(f.reader._read,'read',read), self.assertRaisesRegex(remote.ReadError,'^INVALID_RESPONSE$'):
+                f.reader.read('getTradesV3',{})
+            self.assertEqual(f.reader._cursors,{})
 
     def test_no_caller_identity_or_mutation_and_get_unknown(self):
         async def proof():

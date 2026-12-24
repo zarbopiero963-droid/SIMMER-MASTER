@@ -171,6 +171,9 @@ asyncio.run(_serve(build_owner_read_runtime(tor.ReadConfig('synthetic-key',PROXY
         self.assertEqual(pager.resume(tokens[0])['freshness'],'HISTORICAL_PAGE_REPLAY')
 
     def test_refused_page_is_not_cached_behind_its_cursor(self):
+        for low in ('a\udc00b','a\udfffb'):
+            with self.assertRaisesRegex(ValueError,'^SX_ORDER_INVALID_VALUE$'):
+                self.reader([(200,body({'orders':[order(eventId=low)]}))]).list_active_page({})
         r=self.reader([(200,body({'orders':[order()],'nextKey':'k2'})),(200,body({'orders':[order(B,eventId='a\ud800b')],'nextKey':'k3'})),
                        (200,body({'orders':[order(B,eventId='\U0001f600 ok')]}))])
         pager=ActiveOrderPager(r);cursor=pager.open({'perPage':1})['nextCursor']
