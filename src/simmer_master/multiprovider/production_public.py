@@ -97,7 +97,7 @@ def _bounded_get(url, pairs, max_bytes):
                     if monotonic() > deadline:
                         raise ReadError("TRANSPORT_TIMEOUT")
                     if len(chunk) + len(body) > max_bytes:
-                        raise ReadError("INVALID_RESPONSE")
+                        raise ReadError("RESPONSE_TOO_LARGE")
                     body.extend(chunk)
                 return 200, bytes(body)
     except httpx.TimeoutException:

@@ -1,6 +1,7 @@
 import json
 import unittest
 from datetime import datetime, timezone
+from unittest.mock import patch
 
 from simmer_master.multiprovider.availability import Availability
 from simmer_master.multiprovider.core import Environment, MarketKey, Profile
@@ -150,6 +151,30 @@ class Reference(unittest.TestCase):
             api=KalshiPublicRead(DEMO_PUBLIC,lambda *_:(200,payload),lambda:NOW)
             with self.assertRaisesRegex(ReadError,"INVALID_RESPONSE"):
                 api.read("GetSeriesList")
+
+    def test_null_series_tags_are_valid_and_stay_null(self):
+        # Official schema: tags is required and nullable, categories is not nullable.
+        rows=[SERIES,SERIES|{"ticker":"NOTAGS","tags":None}]
+        api,_=self.make(result={"series":rows})
+        self.assertEqual([r["tags"] for r in api.read("GetSeriesList",category="Fixture").data["series"]],[[],None])
+        api,_=self.make(result={"series":rows[1]})
+        self.assertIsNone(api.read("GetSeries",series_ticker="NOTAGS").data["series"]["tags"])
+        for change in ({"categories":None},{"tags":"x"},{"tags":[None]},{"tags":{}}):
+            api,_=self.make(result={"series":[SERIES|change]})
+            with self.subTest(change=change),self.assertRaisesRegex(ReadError,"INVALID_RESPONSE"):
+                api.read("GetSeriesList")
+
+    def test_oversized_response_is_refused_with_its_own_code(self):
+        body=json.dumps({"series":[SERIES]}).encode()
+        for limit,ok in ((len(body),True),(len(body)-1,False)):
+            api=KalshiPublicRead(PRODUCTION_PUBLIC,lambda *_:(200,body),lambda:NOW)
+            with patch("simmer_master.multiprovider.kalshi_public.MAX_RESPONSE",limit):
+                if ok:
+                    self.assertEqual(len(api.read("GetSeriesList").data["series"]),1)
+                else:
+                    with self.assertRaises(ReadError) as error:
+                        api.read("GetSeriesList")
+                    self.assertEqual(error.exception.code,"RESPONSE_TOO_LARGE")
 
     def test_unpaged_market_lookup_and_event_milestone_projection(self):
         second=MARKET|{"ticker":"OTHER"}

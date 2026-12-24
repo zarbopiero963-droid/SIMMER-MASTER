@@ -2,6 +2,7 @@
 import asyncio
 import json
 import os
+from contextlib import nullcontext
 from pathlib import Path
 import subprocess
 import sys
@@ -246,6 +247,43 @@ class DirectTransportTests(TestCase):
                                 gated("GET", url, ())
                     self.assertEqual(client.call_count, 1)
                     self.assertEqual(client.return_value.__enter__.return_value.stream.call_count, 1)
+
+    def test_streaming_stops_at_the_limit_with_a_distinct_code(self):
+        limits = {"sx_bet": patch.object(p2.sx, "MAX_RESPONSE_BYTES", 8),
+                  "kalshi": patch.object(kalshi, "MAX_RESPONSE", 8),
+                  "polymarket": patch.object(poly, "MAX_BYTES", 8), "simmer": None}
+        for profile, *_, get, url in self.PROFILES:
+            limit, limiter = (65536, nullcontext()) if profile.provider == "simmer" else (8, limits[profile.provider])
+            with self.subTest(provider=profile.provider), limiter:
+                read = []
+
+                def chunks():
+                    for part in (b"x" * limit, b"x", b"never read"):
+                        read.append(len(part))
+                        yield part
+
+                client = self.http(200)
+                response = client.return_value.__enter__.return_value.stream.return_value.__enter__.return_value
+                response.iter_raw.return_value = chunks()
+                with patch.object(httpx, "Client", client), self.assertRaises(ValueError) as error:
+                    get("GET", url, ())
+                self.assertEqual(error.exception.code, "RESPONSE_TOO_LARGE")
+                self.assertEqual(read, [limit, 1])
+                with patch.object(httpx, "Client", self.http(200, b"x" * limit)):
+                    self.assertEqual(get("GET", url, ()), (200, b"x" * limit))
+
+    def test_reader_also_refuses_an_oversized_body_from_its_transport(self):
+        for provider, op, args, body, module, name in (
+                ("kalshi", "GetMarket", {"ticker": TICKER}, {"market": MARKET}, kalshi, "MAX_RESPONSE"),
+                ("polymarket", "markets", {"version": "v2"}, {"markets": [market_row()]}, poly, "MAX_BYTES")):
+            raw = json.dumps(body).encode()
+            source = reader(provider, lambda *_: (200, raw))
+            with self.subTest(provider=provider):
+                with patch.object(module, name, len(raw)):
+                    source.read(op, **args)
+                with patch.object(module, name, len(raw) - 1), self.assertRaises(ValueError) as error:
+                    source.read(op, **args)
+                self.assertEqual(error.exception.code, "RESPONSE_TOO_LARGE")
 
 
 def child_env():
