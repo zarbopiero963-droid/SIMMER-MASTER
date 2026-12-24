@@ -74,6 +74,8 @@ class BalanceTests(unittest.IsolatedAsyncioTestCase):
             [tool] = (await client.list_tools()).tools
             self.assertEqual((tool.name, tool.annotations.read_only_hint, tool.input_schema["properties"]),
                              (mod.BALANCE, True, {}))
+            self.assertIn("cover the primary account, or the one subaccount of a restricted key; "
+                          "the breakdown sums all subaccounts", tool.description)
             self.assertEqual(wire.calls, 0)
             result = await client.call_tool(mod.BALANCE, {})
         self.assertFalse(result.is_error, result.content)
@@ -88,7 +90,7 @@ class BalanceTests(unittest.IsolatedAsyncioTestCase):
                 {"exchange_index": 0, "balance": {"state": "VALUE", "value": "1234.567800"}},
                 {"exchange_index": 1, "balance": {"state": "VALUE", "value": "0.00"}}]},
             "account_identity": "NOT_PUBLISHED_BY_PROVIDER", "key_scope": "NOT_CHECKED",
-            "coverage": "BALANCE_PRIMARY_ACCOUNT_OR_THE_ONE_SUBACCOUNT_OF_A_RESTRICTED_KEY; BREAKDOWN_SUMS_ALL_SUBACCOUNTS",
+            "coverage": "BALANCE_AND_PORTFOLIO_VALUE_PRIMARY_ACCOUNT_OR_THE_ONE_SUBACCOUNT_OF_A_RESTRICTED_KEY; BREAKDOWN_SUMS_ALL_SUBACCOUNTS",
             "execution": "DISABLED", "certification": "NOT_RUN"})
         for private in (KEY_ID, "UNLISTED"):
             self.assertNotIn(private, str(result))
@@ -215,7 +217,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 (httpx.Response(429, headers={"retry-after": "120"}), "PROVIDER_RATE_LIMIT", 120),
                 (httpx.Response(503, headers={"retry-after": "120"}), "PROVIDER_UNAVAILABLE", 120),
                 (httpx.Response(200, headers={"content-encoding": "gzip"}, stream=httpx.ByteStream(b"")), "INVALID_RESPONSE", 60),
-                (httpx.Response(200, stream=httpx.ByteStream(b"x" * (mod.MAX_BYTES + 1))), "INVALID_RESPONSE", 60),
+                (httpx.Response(200, stream=httpx.ByteStream(b"x" * (256 * 1024 + 1))), "INVALID_RESPONSE", 60),
                 (httpx.ConnectError(KEY_ID), "TRANSPORT_FAILED", 60), (httpx.ReadTimeout(KEY_ID), "TRANSPORT_TIMEOUT", 60)):
             result, seen, _ = await self.get(answer)
             with self.subTest(code=code):
@@ -241,7 +243,7 @@ class EntryTests(unittest.IsolatedAsyncioTestCase):
         self.write(pem(ED), "kalshi-production-read.key")
         self.env = {"PATH": os.defpath, "PYTHONPATH": str(Path(mod.__file__).parents[2])}
 
-    def write(self, text, name=mod.FILE, mode=0o600):
+    def write(self, text, name="kalshi-production-read.env", mode=0o600):
         path = self.root / name
         path.write_text(text)
         path.chmod(mode)

@@ -30,6 +30,9 @@ forma trasformata (codificata, abbreviata, con spazi) non è riconosciuta.
 **Una risposta valida non prova la proprietà del wallet**: chiunque può leggere
 le posizioni di qualsiasi indirizzo.
 
+Controllo locale del file, senza contattare il provider: `--check-private-read POLYMARKET_OWNER_POSITIONS`
+([guida](PRODUCT_SETUP_TORONTO_READONLY.md#letture-private-del-proprietario)).
+
 ## Tool
 
 Solo `sm_polymarket_owner_positions_read`, una pagina per chiamata:

@@ -241,6 +241,7 @@ def plan():
     return {
         "mode":"PLAN_ONLY","release":"REUSE_U98_SEALED_WHEELHOUSE",
         "profile_plans":[profile_setup.profile_plan(p) for p in profile_setup.PROFILES],
+        "private_reads":[profile_setup.private_read_plan(n) for n in profile_setup.PRIVATE_READS],
         "profiles":{
             CATALOG:"LOCAL_READ_ONLY_SETUP_AVAILABLE",
             ACCOUNT:"LOCAL_READ_ONLY_SETUP_AVAILABLE_REQUIRES_OWNER_PIN",
@@ -363,18 +364,22 @@ def main(argv=None):
     group.add_argument("--serve",action="store_true")
     group.add_argument("--profile-plan",choices=profile_setup.PROFILES)
     group.add_argument("--check-public-profile",choices=profile_setup.PUBLIC_PROFILES)
+    group.add_argument("--check-private-read",choices=tuple(profile_setup.PRIVATE_READS))
+    parser.add_argument("--private-file")
     parser.add_argument("--artifact-sha256")
     parser.add_argument("--config-dir")
     parser.add_argument("--release-dir")
     parser.add_argument("--account-config-dir")
     try:
         args=parser.parse_args(argv)
+        if args.private_file is not None and not args.check_private_read: raise SetupError("ACTION_ARGUMENTS")
         if args.profile_plan:
             if args.config_dir or args.release_dir or args.account_config_dir or args.artifact_sha256:
                 raise SetupError("ACTION_ARGUMENTS")
             print(json.dumps(profile_setup.profile_plan(args.profile_plan),sort_keys=True));return 0
-        if args.check_public_profile:
-            if args.config_dir or args.account_config_dir or not args.release_dir or not args.artifact_sha256:
+        if args.check_public_profile or args.check_private_read:
+            if (args.config_dir or args.account_config_dir or not args.release_dir or not args.artifact_sha256
+                    or args.check_private_read and not args.private_file):
                 raise SetupError("ACTION_ARGUMENTS")
             if not _SHA.fullmatch(args.artifact_sha256):
                 raise SetupError("ARTIFACT_PIN_FORMAT")
@@ -384,7 +389,9 @@ def main(argv=None):
                 print(json.dumps({"mode":"BLOCKED","code":"LOCAL_RELEASE_RECEIPT_NOT_VERIFIED",
                                   "artifact":artifact,"service_started":False,"public_ingress":False}))
                 return 2
-            report=asyncio.run(profile_setup.inspect_public_profile(args.check_public_profile))
+            report=asyncio.run(
+                profile_setup.inspect_public_profile(args.check_public_profile) if args.check_public_profile
+                else profile_setup.inspect_private_read(args.check_private_read,args.private_file))
             report.update(artifact=artifact,source_provenance="NOT_ATTESTED_BY_RECEIPT",
                           local_launch_ready=False,resources=_resources(args.release_dir))
             print(json.dumps(report,sort_keys=True));return 0

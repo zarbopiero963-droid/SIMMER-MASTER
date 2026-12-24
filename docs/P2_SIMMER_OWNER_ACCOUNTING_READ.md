@@ -33,6 +33,9 @@ contro un amministratore ostile o un filesystem manipolato. Non è un
 meccanismo di autenticazione di client MCP remoto: l'accesso a STDIO
 è riservato al processo locale autorizzato dal proprietario.
 
+Controllo locale del file, senza contattare il provider: `--check-private-read SIMMER_OWNER_ACCOUNTING`
+([guida](PRODUCT_SETUP_TORONTO_READONLY.md#letture-private-del-proprietario)).
+
 ## Tool
 
 Solo `sm_simmer_owner_identity_read` e
