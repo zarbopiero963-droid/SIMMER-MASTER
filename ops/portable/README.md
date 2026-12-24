@@ -38,6 +38,11 @@ Costruisce la wheelhouse Linux x86-64 per Python 3.12, prova l'installazione
 senza rete e un controllo offline, poi carica il pacchetto per 7 giorni. Non
 usa segreti, non pubblica un rilascio e non avvia servizi.
 
+- **Non è privato:** il repository è pubblico e altri possono scaricare il
+  pacchetto. Contiene solo codice e dipendenze già pubblici.
+- **Sistema richiesto:** glibc 2.34 o successiva, per la versione attuale di
+  `cryptography`. Controllare con `ldd --version` prima di installare.
+
 1. Leggere `commit` e `manifest_sha256` dal riepilogo della run, **non** dal
    pacchetto scaricato. Il commit deve essere quello approvato di `main`.
 2. Scaricare l'artefatto `private-setup-bundle-COMMIT` in una cartella privata.
