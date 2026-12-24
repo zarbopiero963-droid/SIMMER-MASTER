@@ -72,7 +72,8 @@ provider non documenta il filtro) e l'indirizzo ripetuto in un testo.
 **`CLOSED` con più wallet:** se l'indirizzo è il wallet attivo di un account che
 ne possiede altri, il provider restituisce le posizioni chiuse di tutti, ciascuna
 con il proprio indirizzo. In quel caso `OWNER_WALLET_MISMATCH` è il comportamento
-previsto, non un guasto, e la lettura delle chiuse non è disponibile.
+previsto, non un guasto: la lettura delle chiuse può non essere disponibile, e una
+prima pagina riuscita non garantisce le successive.
 
 ## Trasporto
 

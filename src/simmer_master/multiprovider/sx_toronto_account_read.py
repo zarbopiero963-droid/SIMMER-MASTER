@@ -221,6 +221,9 @@ class AccountRead:
         token=None
         nxt=raw.get('nextKey') if op in _PAGES else None
         if nxt is not None:
+            # Unusable in a later query: refuse the page, not every resume of it.
+            if type(nxt) is str and any(ord(c)<32 or ord(c)==127 or 0xd800<=ord(c)<=0xdfff for c in nxt):
+                raise ReadError('INVALID_RESPONSE')
             if type(nxt) is not str or not 1<=len(nxt)<=8192 or nxt in seen:
                 raise ReadError('TOR_ACCOUNT_CURSOR_DRIFT')
             token=secrets.token_urlsafe(18)

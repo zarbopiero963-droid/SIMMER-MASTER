@@ -131,7 +131,6 @@ class PositionsTests(unittest.IsolatedAsyncioTestCase):
                  "duplicate key": (200, page()[1].replace(b'"data": []', b'"data": [], "data": []')),
                  "nested key": (200, page(ROW)[1].replace(b'"slug": "synthetic"', b'"slug": "a", "slug": "b"')),
                  "deep": (200, b"[" * 100000), "date form": page(ROW | {"end_date": "20260101"}),
-                 "same token": page(ROW, ROW | {"token_id": "56", "title": "x"}),
                  "archived": page(ROW | {"archived": True}),
                  "index": page(ROW | {"outcome_index": 2**31}), "body type": (200, "text"),
                  "too large": (200, page()[1] + b" " * mod.MAX_BYTES),
@@ -142,6 +141,17 @@ class PositionsTests(unittest.IsolatedAsyncioTestCase):
         for name, answer in cases.items():
             with self.subTest(case=name):
                 self.refused(await self.one(answer), "INVALID_RESPONSE")
+
+    async def test_two_outcomes_or_two_markets_are_not_duplicates(self):
+        for change in ({"token_id": "57"}, {"condition_id": "0x" + "ce" * 32}):
+            result = await self.one(page(ROW, ROW | change))
+            self.assertEqual(len(result.structured_content["positions"]), 2)
+
+    async def test_unpublished_archived_flag_is_not_a_refusal(self):
+        for row in (ROW | {"archived": None}, {k: v for k, v in ROW.items() if k != "archived"}):
+            [out] = (await self.one(page(row))).structured_content["positions"]
+            self.assertIsNone(out.get("archived"))
+            self.assertEqual("archived" in out, "archived" in row)
 
     async def test_status_filters_and_archived(self):
         for asked, states in (("OPEN", {"OPEN", "REDEEMABLE", "REDEEMABLE_LOST", "MERGEABLE"}),
