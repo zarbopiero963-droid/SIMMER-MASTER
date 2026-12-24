@@ -66,8 +66,8 @@ Solo `sm_polymarket_owner_positions_read`, una pagina per chiamata:
 
 Una riga con un altro indirizzo rifiuta tutta la pagina (`OWNER_WALLET_MISMATCH`).
 Sono rifiutati anche stati non coerenti con il filtro, duplicati nella pagina,
-cursori ripetuti, righe archiviate non richieste e l'indirizzo ripetuto in un
-testo.
+cursori ripetuti, righe archiviate non richieste (tranne in `CLOSED`, dove il
+provider non documenta il filtro) e l'indirizzo ripetuto in un testo.
 
 **`CLOSED` con più wallet:** se l'indirizzo è il wallet attivo di un account che
 ne possiede altri, il provider restituisce le posizioni chiuse di tutti, ciascuna

@@ -150,6 +150,8 @@ class PositionsTests(unittest.IsolatedAsyncioTestCase):
                 result = await self.one(page(ROW | {"status": state}), {"status": asked})
                 with self.subTest(asked=asked, state=state):
                     self.assertEqual(result.is_error, state not in states)
+        closed = page(ROW | {"archived": True, "status": "CLOSED"})
+        self.assertFalse((await self.one(closed, {"status": "CLOSED"})).is_error)
         script = Script(page(ROW | {"archived": True}))
         [result] = await self.calls(script, {"include_archived": True, "limit": 5})
         self.assertTrue(result.structured_content["positions"][0]["archived"])

@@ -153,7 +153,8 @@ def _page(raw, wallet, status, limit, archived):
     rows = [_position(row, wallet, status) for row in rows]
     if len({(r["condition_id"], r["token_id"]) for r in rows}) != len(rows):
         raise ValueError
-    if not archived and any(r.get("archived") for r in rows):
+    # Whether CLOSED leaves archived markets out is not documented.
+    if status != "CLOSED" and not archived and any(r.get("archived") for r in rows):
         raise ValueError
     paging = _object(raw["pagination"])
     token = paging.get("next_cursor")
