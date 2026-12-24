@@ -212,6 +212,43 @@ class ReaderTests(unittest.IsolatedAsyncioTestCase):
         self.assertNotIn("12345",str(result))
         self.assertNotIn("54321",str(result))
 
+    async def test_projected_provider_secret_substrings_are_withheld(self):
+        for cred, field_json in (
+            (SimmerCredentials("12345", "54321"), '"balance":12345.00'),
+            (SimmerCredentials("12345", "54321"), '"pnl":-12345.00'),
+            (SimmerCredentials("12345", "54321"), '"positions_count":123456'),
+            (SimmerCredentials("12345", "54321"), '"total_exposure":-54321.1'),
+            (SimmerCredentials("synthetic-key", "2026"), '"pnl_as_of":"2026-01-02T03:04:05Z"'),
+            (SimmerCredentials("T03", "synthetic-pin"), '"pnl_as_of":"2026-01-02T03:04:05Z"'),
+            (SimmerCredentials("0", "synthetic-pin"), '"balance":0'),
+            (SimmerCredentials("true", "synthetic-pin"), '"pnl_stale":true'),
+            (SimmerCredentials("synthetic-key", "false"), '"pnl_stale":false'),
+        ):
+            with self.subTest(field=field_json.split(":")[0]):
+                body = ('{"kalshi":{' + field_json + '}}').encode()
+                req = AsyncMock(side_effect=[wire({"agent_id":cred.agent_id}), body])
+                async with create_connected_server_and_client_session(mod.build_server(
+                        mod.OwnerReader(cred, "kalshi", request=req))) as client:
+                    result = await client.call_tool(mod.SUMMARY,{})
+                self.assertTrue(result.is_error)
+                self.assertEqual(result.content[0].text, "INVALID_RESPONSE")
+
+    async def test_static_labels_and_nulls_do_not_trigger_value_guard(self):
+        # The provider text is never projected; the "NOT_EXPOSED" label,
+        # missing/null placeholders and state names are fixed local constants.
+        for cred in (SimmerCredentials("NOT_EXPOSED","VALUE"),
+                     SimmerCredentials("null","MISSING"),
+                     SimmerCredentials("NULL","NOT_RUN")):
+            req = AsyncMock(side_effect=[wire({"agent_id":cred.agent_id}),
+                wire({"kalshi":{"balance":0,"pnl":None,"pnl_source":"arbitrary-provider-text"}})])
+            async with create_connected_server_and_client_session(mod.build_server(
+                    mod.OwnerReader(cred, "kalshi", request=req))) as client:
+                result = await client.call_tool(mod.SUMMARY,{})
+            self.assertFalse(result.is_error)
+            self.assertEqual(result.structured_content["accounting"]["balance"]["value"],"0")
+            self.assertEqual(result.structured_content["accounting"]["pnl"]["state"],"NULL")
+            self.assertEqual(result.structured_content["accounting"]["pnl_source"]["value"],"NOT_EXPOSED")
+
     async def test_financial_env_denied_before_io(self):
         request = AsyncMock()
         reader = mod.OwnerReader(CRED,"kalshi",request=request)

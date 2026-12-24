@@ -79,8 +79,12 @@ eventuali limiti specifici più restrittivi. Nessun servizio alternativo,
 nessun x402. Budget e cooldown sono per processo, non persistenti né
 distribuiti; non certificano la quota globale. Non riavviare o creare
 altri processi per aggirarli, compreso Retry-After dopo i riavvii.
-Guard finanziaria preesistente preservata. Errori sanitizzati senza
-payload, pin, credenziali o messaggi del provider.
+Guard finanziaria preesistente preservata. Ogni valore effettivamente
+proiettato dal provider è controllato nella sua rappresentazione JSON
+finale: la presenza integrale di una credenziale o del pin, anche come
+sottostringa (o coincidenza innocua), nega l'intera risposta. Le etichette
+statiche locali e i segnaposto null/mancante non derivano dal provider.
+Errori sanitizzati senza payload, pin, credenziali o messaggi del provider.
 
 Output `execution=DISABLED`, `certification=NOT_RUN`. Fixture esplicitamente
 identificate `ISOLATED_FIXTURE`. Test SDK e STDIO con dati sintetici o

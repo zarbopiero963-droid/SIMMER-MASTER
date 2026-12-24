@@ -259,11 +259,18 @@ class OwnerReader:
                     result.update(_accounting(portfolio, self._venue))
                 accounting = result.get("accounting")
                 if accounting is not None:
-                    # Even a malicious numeric echo of a numeric key/pin is
-                    # withheld. Do not compare/reveal unrelated provider fields.
-                    for field in accounting.values():
-                        value = field["value"]
-                        if value is not None and type(value) is not bool and str(value) in self._credentials.secrets():
+                    # Check the final JSON representation of each projected
+                    # provider value, including decimal strings, counts,
+                    # timestamps and booleans. A coincidental full secret
+                    # substring is also withheld. Static state labels, null
+                    # placeholders and the source-presence label are not raw
+                    # provider values and therefore are not checked.
+                    secrets = self._credentials.secrets()
+                    for name, field in accounting.items():
+                        if name == "pnl_source" or field["state"] != "VALUE":
+                            continue
+                        rendered = json.dumps(field["value"], ensure_ascii=True)
+                        if any(secret and secret in rendered for secret in secrets):
                             raise ReadDenied("INVALID_RESPONSE")
                 return result
             except ReadDenied as exc:
