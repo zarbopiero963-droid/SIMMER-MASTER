@@ -345,13 +345,16 @@ class A1Tests(unittest.TestCase):
 
     def test_unusable_next_key_refuses_the_page(self):
         f=Fixture();original=f.reader._read.read
-        for key in ('a\ud800b','a\nb','a\x7f'):
+        for key in ('a\ud800b','a\udfffb','a\nb','a\x7f'):
             def read(op,**kw):
                 result=original(op,**kw);result['data']['nextKey']=key
                 return result
             with patch.object(f.reader._read,'read',read), self.assertRaisesRegex(remote.ReadError,'^INVALID_RESPONSE$'):
                 f.reader.read('getTradesV3',{})
             self.assertEqual(f.reader._cursors,{})
+        key='\U0001f600 \uffe6+/='
+        with patch.object(f.reader._read,'read',read):
+            self.assertIsNotNone(f.reader.read('getTradesV3',{})['nextCursor'])
 
     def test_no_caller_identity_or_mutation_and_get_unknown(self):
         async def proof():

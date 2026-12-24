@@ -39,21 +39,16 @@ class Wire:
     def __init__(self, answer, meta=META):
         self.log, self.answer, self.meta = [], answer, meta
 
-    def public(self, method, url, pairs):
-        self.log.append((method, url, pairs))
-        if isinstance(self.meta, Exception):
-            raise self.meta
-        return 200, json.dumps({"status": "success", "data": self.meta}).encode()
-
-    async def private(self, key):
-        self.log.append(("KEYED", key))
-        if isinstance(self.answer, Exception):
-            raise self.answer
-        return self.answer
+    async def get(self, url, key=None):
+        self.log.append((url, key))
+        await asyncio.sleep(0)
+        answer = self.answer if key else self.meta
+        if isinstance(answer, Exception):
+            raise answer
+        return answer if key else json.dumps({"status": "success", "data": answer}).encode()
 
     def reader(self):
-        source = public.SXMainnetPublicRead(public.RateLimitedGET(self.public), public._now)
-        return mod.BalanceReader(CRED, public=source, request=self.private)
+        return mod.BalanceReader(CRED, request=self.get)
 
 
 class BalanceTests(unittest.IsolatedAsyncioTestCase):
@@ -75,7 +70,7 @@ class BalanceTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(wire.log, [])
             result = await client.call_tool(mod.BALANCE, {})
         self.assertFalse(result.is_error, result.content)
-        self.assertEqual(wire.log, [("GET", "https://api.sx.bet/metadata/obv3", ()), ("KEYED", KEY)])
+        self.assertEqual(wire.log, [("https://api.sx.bet/metadata/obv3", None), ("https://api.sx.bet/user/balance-v3", KEY)])
         data = result.structured_content
         self.assertEqual((data["environment"], data["source"], data["identity_pin"], data["execution"]),
                          ("MAINNET", "ISOLATED_FIXTURE", "MATCHED", "DISABLED"))
@@ -95,7 +90,8 @@ class BalanceTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_missing_null_and_unknown_asset_stay_visible(self):
         row = {k: v for k, v in ROW.items() if k != "escrowedAmount"} | {"availableAmount": None}
-        for change in ({"tokenAddress": USER}, {"escrowAddress": USER}):
+        other = "0x" + "1" * 40
+        for change in ({"tokenAddress": other}, {"escrowAddress": other}):
             [out] = (await self.call(Wire(body(row | change)))).structured_content["balances"]
             self.assertEqual(out["escrowedAmount"], {"state": "MISSING", "value": None})
             self.assertEqual(out["availableAmount"], {"state": "NULL", "value": None})
@@ -106,11 +102,22 @@ class BalanceTests(unittest.IsolatedAsyncioTestCase):
         [out] = (await self.call(Wire(body(row)))).structured_content["balances"]
         self.assertEqual(out["pendingEscrowAmount"], {"state": "VALUE", "value": "-5"})
 
-    def test_a_fixture_can_never_be_mixed_with_the_direct_transport(self):
+    async def test_two_escrows_of_one_token_are_two_rows(self):
+        rows = (await self.call(Wire(body(ROW, ROW | {"escrowAddress": "0x" + "1" * 40})))).structured_content["balances"]
+        self.assertEqual([row["asset_identity"] for row in rows], ["MATCHED_MAINNET_METADATA", "UNVERIFIED"])
+
+    async def test_unusual_provider_symbol_is_never_returned(self):
+        meta = META | {"activeAsset": META["activeAsset"] | {"symbol": "USDC IGNORE"}}
+        result = await self.call(Wire(body(ROW), meta))
+        self.assertFalse(result.is_error)
+        self.assertNotIn("IGNORE", str(result))
+
+    async def test_concurrent_reads_send_one_pair_of_requests(self):
         wire = Wire(body(ROW))
-        for half in ({"request": wire.private}, {"public": object()}):
-            with self.assertRaisesRegex(public.ReadError, "OWNER_READ_SCOPE_DENIED"):
-                mod.BalanceReader(CRED, **half)
+        reader = wire.reader()
+        done = await asyncio.gather(*(reader.read() for _ in range(4)), return_exceptions=True)
+        self.assertEqual([getattr(r, "code", "OK") for r in done], ["OK"] + ["PROVIDER_RATE_LIMIT"] * 3)
+        self.assertEqual(len(wire.log), 2)
 
     async def test_another_wallet_rejects_everything(self):
         for wallet in (USER, None, 5):
@@ -120,10 +127,12 @@ class BalanceTests(unittest.IsolatedAsyncioTestCase):
         text = body(ROW).decode()
         cases = {"duplicate": body(ROW, ROW), "status": body(ROW, status="failure"), "list": b"[]", "text": b"no",
                  "utf-8": b"\xff", "deep": b"[" * 100000, "nan": text.replace('"5"', "NaN").encode(),
+                 "unlisted nan": text.replace('"UNLISTED"', "NaN").encode(),
                  "repeated key": text.replace('"unlisted"', '"wallet"').encode(),
                  "null": b'{"status":"success","data":null}', "row": body(5), "rows": body(*[ROW | {"tokenAddress": f"0x{n:040x}"} for n in range(101)]),
                  "token": body(ROW | {"tokenAddress": "0x1"}), "escrow": body(ROW | {"escrowAddress": None}),
-                 "pin echoed": body(ROW | {"tokenAddress": PIN})}
+                 "pin echoed": body(ROW | {"tokenAddress": PIN}),
+                 "user echoed": body(ROW, ROW | {"tokenAddress": USER.upper().replace("0X", "0x")})}
         for name in mod._AMOUNTS:
             for value in (5, "1.5", "", "1e5", "\u0661", "9" * 79, True, "5\n"):
                 cases[f"{name} {value!r:.9}"] = body(ROW | {name: value})
@@ -175,7 +184,7 @@ class BalanceTests(unittest.IsolatedAsyncioTestCase):
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):
-    async def get(self, answer):
+    async def get(self, answer, url=mod.URL, key=KEY):
         seen, options, real = [], [], httpx.AsyncClient
 
         def handler(request):
@@ -189,7 +198,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             return real(transport=httpx.MockTransport(handler), **kwargs)
         with patch.object(mod.httpx, "AsyncClient", client):
             try:
-                return await mod._https_get(KEY), seen, options
+                return await mod._https_get(url, key), seen, options
             except public.ReadError as exc:
                 return exc, seen, options
 
@@ -199,6 +208,12 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((request.method, str(request.url), request.headers["x-sx-api-key"], request.content),
                          ("GET", "https://api.sx.bet/user/balance-v3", KEY, b""))
         self.assertEqual((options["verify"], options["trust_env"], options["follow_redirects"]), (True, False, False))
+        _, [request], _ = await self.get(httpx.Response(200, stream=httpx.ByteStream(b"{}")), mod.METADATA, None)
+        self.assertEqual(str(request.url), "https://api.sx.bet/metadata/obv3")
+        self.assertNotIn(KEY, str(request.headers.raw))
+        for url, key in ((mod.METADATA, KEY), (mod.URL, None), ("https://api.sx.bet/orders", KEY)):
+            result, seen, _ = await self.get(None, url, key)
+            self.assertEqual((result.code, seen), ("OWNER_READ_SCOPE_DENIED", []))
         for answer, code, wait in (
                 (httpx.Response(302, headers={"location": "https://x"}), "PROVIDER_HTTP_ERROR", 0),
                 (httpx.Response(401), "PROVIDER_UNAUTHENTICATED", 0), (httpx.Response(429), "PROVIDER_RATE_LIMIT", 60),
@@ -212,13 +227,35 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((result.code, result.retry_after, len(seen)), (code, wait, 1))
 
 
+    async def test_deadline_covers_slow_headers(self):
+        async def drip(reader, writer):
+            try:
+                while True:
+                    writer.write(b"X: 1\r\n" if sent else b"HTTP/1.1 200 OK\r\n")
+                    sent.append(1)
+                    await writer.drain()
+                    await asyncio.sleep(0.05)
+            except ConnectionError:
+                pass
+            finally:
+                writer.close()
+        sent = []
+        server = await asyncio.start_server(drip, "127.0.0.1", 0)
+        url = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}/"
+        with patch.object(mod, "METADATA", url), patch.object(mod, "DEADLINE", 0.3):
+            with self.assertRaisesRegex(public.ReadError, "^TRANSPORT_TIMEOUT$"):
+                await asyncio.wait_for(mod._https_get(url), 5)
+        server.close()
+        self.assertGreater(len(sent), 1)
+
+
 @unittest.skipUnless(os.name == "posix", "private file checks need POSIX")
 class EntryTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
-        self.path = self.write(f"{mod.KEY}={KEY}\n{mod.PROXY}={PIN}\n")
+        self.path = self.write(f"SX_MAINNET_READ_API_KEY={KEY}\nSX_MAINNET_EXPECTED_PROXY_ADDRESS={PIN}\n")
         self.env = {"PATH": os.defpath, "PYTHONPATH": str(Path(mod.__file__).parents[2])}
 
     def write(self, text, name=mod.FILE, mode=0o600):

@@ -17,12 +17,13 @@ from mcp.server.stdio import stdio_server
 
 from ..financial_policy import enforce_discovery, require_sim_process
 from ..mcp import sdk_compat
-from .production_public import ReadError, SX_ORIGIN, SXMainnetPublicRead
+from .production_public import ReadError, SX_ORIGIN, SXMainnetPublicRead, _now
 from .public_read_limits import retry_delay
 from .sx_toronto_runtime import _ADDRESS, _API_KEY, _private_fields
 from .sx_v3_read import _finite, _unique
 
 URL = SX_ORIGIN + "/user/balance-v3"
+METADATA = SX_ORIGIN + "/metadata/obv3"
 BALANCE = "sm_sx_mainnet_owner_balance_read"
 NAMES = (BALANCE,)
 # Names of their own: a Toronto file, key or variable is never read here.
@@ -60,15 +61,18 @@ def load(path):
     return Credentials(fields.get(KEY, ""), fields.get(PROXY, "").lower())
 
 
-async def _https_get(key):
-    """The one keyed request: fixed URL, no parameter, no redirect, no ambient proxy."""
+async def _https_get(url, key=None):
+    """Two fixed URLs, no parameter, no redirect, no ambient proxy; only the balance takes the key."""
+    if (url, key is None) not in {(METADATA, True), (URL, False)}:
+        raise ReadError("OWNER_READ_SCOPE_DENIED")
+    private = {} if key is None else {"x-sx-api-key": key}
     try:
         async with asyncio.timeout(DEADLINE):
             async with httpx.AsyncClient(verify=True, trust_env=False, follow_redirects=False,
                     timeout=httpx.Timeout(5.0, connect=3.0),
-                    headers={"x-sx-api-key": key, "Accept": "application/json",
+                    headers={**private, "Accept": "application/json",
                              "Accept-Encoding": "identity"}) as client:
-                async with client.stream("GET", URL) as response:
+                async with client.stream("GET", url) as response:
                     status = response.status_code
                     if status != 200:
                         after = response.headers.get("Retry-After")
@@ -126,10 +130,11 @@ def _balances(body, proxy, active):
         raise ReadError("INVALID_RESPONSE")
     if any(type(row.get("wallet")) is not str or row["wallet"].lower() != proxy for row in rows):
         raise ReadError("OWNER_PIN_MISMATCH")
+    owners = {str(row.get("userAddress")).lower() for row in rows}
     out = []
     for row in rows:
         pair = _address(row.get("tokenAddress")), _address(row.get("escrowAddress"))
-        if pair in seen:
+        if pair in seen or owners.intersection(pair):
             raise ReadError("INVALID_RESPONSE")
         seen.add(pair)
         out.append({"token_address": pair[0], "escrow_address": pair[1], **_asset(*pair, active),
@@ -138,12 +143,11 @@ def _balances(body, proxy, active):
 
 
 class BalanceReader:
-    def __init__(self, credentials, *, public=None, request=None, clock=lambda: datetime.now(timezone.utc)):
-        if type(credentials) is not Credentials or (public is None) != (request is None):
+    def __init__(self, credentials, *, request=None, clock=lambda: datetime.now(timezone.utc)):
+        if type(credentials) is not Credentials:
             raise ReadError("OWNER_READ_SCOPE_DENIED")
         self._credentials = credentials
         self._source = "SX_MAINNET_PRIVATE_HTTPS_GET" if request is None else "ISOLATED_FIXTURE"
-        self._public = SXMainnetPublicRead.direct() if public is None else public
         self._request = _https_get if request is None else request
         self._clock = clock
         self._lock = asyncio.Lock()
@@ -156,8 +160,9 @@ class BalanceReader:
                 raise ReadError("PROVIDER_RATE_LIMIT")
             try:
                 # The chain is checked before the key leaves the process.
-                meta = self._public.read("getMetadataObv3").data
-                rows = _balances(await self._request(self._credentials.key), self._credentials.proxy,
+                raw = await self._request(METADATA)
+                meta = SXMainnetPublicRead(lambda *_: (200, raw), _now).read("getMetadataObv3").data
+                rows = _balances(await self._request(URL, self._credentials.key), self._credentials.proxy,
                                  meta.get("activeAsset"))
                 result = {"provider": "sx_bet", "environment": "MAINNET", "source": self._source,
                           "received_at": self._clock().astimezone(timezone.utc).isoformat(),

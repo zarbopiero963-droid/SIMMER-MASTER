@@ -57,8 +57,8 @@ def _checked(fd, kind, mode):
         raise ValueError("SX_TORONTO_READ_ENV_UNSAFE")
 
 
-def _private_fields(path, filename, names):
-    """Treat the credential file as plain data; reject symlinks in every component."""
+def _private_bytes(path, filename):
+    """One private file, read as plain data; reject symlinks in every component."""
     path = Path(path)
     if not path.is_absolute() or path.name != filename or ".." in path.parts:
         raise ValueError("SX_TORONTO_READ_ENV_PATH")
@@ -82,6 +82,11 @@ def _private_fields(path, filename, names):
         raise ValueError("SX_TORONTO_READ_ENV_UNSAFE") from None
     if len(raw) > 8192:
         raise ValueError("SX_TORONTO_READ_ENV_INVALID")
+    return raw
+
+
+def _private_fields(path, filename, names):
+    raw = _private_bytes(path, filename)
     try:
         lines = raw.decode("ascii").split("\n")
     except UnicodeError:
