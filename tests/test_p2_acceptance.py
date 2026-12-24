@@ -18,6 +18,7 @@ from mcp_wire_clients import create_connected_server_and_client_session
 from simmer_master.multiprovider import kalshi_public as kalshi
 from simmer_master.multiprovider import polymarket_public as poly
 from simmer_master.multiprovider import production_public as p2
+from simmer_master.multiprovider import production_public_stdio as stdio
 from simmer_master.multiprovider.production_public_stdio import build_server
 from test_kalshi_public_r104 import MARKET, SERIES
 from test_p2_production_public import NOW, Scripted, meta, sx_envelope
@@ -270,6 +271,11 @@ class DirectTransportTests(TestCase):
                                 gated("GET", url, ())
                     self.assertEqual(client.call_count, 1)
                     self.assertEqual(client.return_value.__enter__.return_value.stream.call_count, 1)
+
+    def test_size_limits_have_their_reviewed_values(self):
+        # A change here is a security decision, not a refactoring.
+        self.assertEqual((p2.sx.MAX_RESPONSE_BYTES, kalshi.MAX_RESPONSE, poly.MAX_BYTES, stdio.MAX_OUTPUT),
+                         (8 << 20, 16 << 20, 8 << 20, 2 << 20))
 
     def test_streaming_stops_at_the_limit_with_the_same_public_code(self):
         limits = {"sx_bet": patch.object(p2.sx, "MAX_RESPONSE_BYTES", 8),

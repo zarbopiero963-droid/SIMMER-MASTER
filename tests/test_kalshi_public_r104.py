@@ -164,6 +164,26 @@ class Reference(unittest.TestCase):
             with self.subTest(change=change),self.assertRaisesRegex(ReadError,"INVALID_RESPONSE"):
                 api.read("GetSeriesList")
 
+    def test_line_breaks_in_descriptive_text_are_kept_exactly(self):
+        text="First line\nsecond\tcolumn\r\nend"
+        series=SERIES|{"title":text}
+        market=MARKET|{"title":text,"rules_primary":text,"rules_secondary":text}
+        event=EVENT|{"title":text,"sub_title":text,"markets":[market]}
+        milestone={"id":"m-1","title":text}
+        api,_=self.make(result={"series":[series]})
+        self.assertEqual(api.read("GetSeriesList").data["series"][0]["title"],text)
+        api,_=self.make(result={"events":[event],"milestones":[milestone],"cursor":""})
+        data=api.read("GetEvents").data
+        row=data["events"][0]
+        self.assertEqual([row["title"],row["sub_title"],row["markets"][0]["rules_primary"],
+                          row["markets"][0]["rules_secondary"],data["milestones"][0]["title"]],[text]*5)
+        # Other control characters stay refused, and identifiers accept none.
+        for bad in ({"title":"a\x00b"},{"title":"a\x1bb"},{"title":"a\x7fb"},{"title":"\n"*8193},{"title":["a"]},{"ticker":"SER\nIES"},
+                    {"category":"a\nb"},{"tags":["a\nb"]}):
+            api,_=self.make(result={"series":[SERIES|bad]})
+            with self.subTest(bad=bad),self.assertRaisesRegex(ReadError,"INVALID_RESPONSE"):
+                api.read("GetSeriesList")
+
     def test_oversized_response_keeps_the_public_code_and_records_the_cause(self):
         body=json.dumps({"series":[SERIES]}).encode()
         for limit,ok in ((len(body),True),(len(body)-1,False)):

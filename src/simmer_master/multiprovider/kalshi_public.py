@@ -71,6 +71,22 @@ def _text(x, max_len=8192):
     return x
 
 
+# Human-readable fields: the contract does not exclude line breaks or tabs.
+# Identifiers, enumerations, categories and tags still go through _text.
+_PROSE = frozenset({"title", "subtitle", "sub_title", "yes_sub_title", "no_sub_title",
+                    "rules_primary", "rules_secondary"})
+_BREAKS = str.maketrans("", "", "\t\n\r")
+
+
+def _field(name, x, max_len=8192):
+    if name not in _PROSE:
+        return _text(x, max_len)
+    if type(x) is not str or len(x) > max_len:
+        raise ValueError
+    _text(x.translate(_BREAKS), max_len)
+    return x  # retained exactly as published
+
+
 def _ticker(x):
     if not _TICKER.fullmatch(_text(x, 256)):
         raise ValueError
@@ -222,7 +238,7 @@ def _market(row, expected_event=None):
     for name in ("title", "subtitle", "yes_sub_title", "no_sub_title", "rules_primary",
                  "rules_secondary", "price_level_structure", "settlement_bounds_type"):
         if name in row:
-            result[name] = _text(row[name], 65536)
+            result[name] = _field(name, row[name], 65536)
     for name in (*_TIMES, *_PRICES, *_COUNTS):
         if name in row:
             value = row[name]
@@ -257,7 +273,7 @@ def _series(row):
     out = {"ticker": _ticker(row["ticker"])}
     for k in ("title", "frequency", "category"):
         if k in row:
-            out[k] = _text(row[k])
+            out[k] = _field(k, row[k])
     for k in ("categories", "tags"):
         if k in row:
             # Only tags is nullable in the official Series schema; null stays null.
@@ -276,7 +292,7 @@ def _event(row):
     result = {"event_ticker": _ticker(row["event_ticker"]), "series_ticker": _ticker(row["series_ticker"])}
     for k in ("title", "sub_title", "category", "collateral_return_type"):
         if k in row:
-            result[k] = _text(row[k])
+            result[k] = _field(k, row[k])
     if "mutually_exclusive" in row:
         if type(row["mutually_exclusive"]) is not bool:
             raise ValueError
@@ -379,7 +395,7 @@ def _milestone(row):
         raise ValueError
     for name in ("category", "type", "title"):
         if name in row:
-            result[name] = _text(row[name])
+            result[name] = _field(name, row[name])
     for name in ("start_date", "end_date", "last_updated_ts"):
         if name in row:
             result[name] = _timestamp(row[name]) if row[name] is not None else None

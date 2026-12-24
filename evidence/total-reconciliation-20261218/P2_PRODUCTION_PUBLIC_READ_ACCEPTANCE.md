@@ -137,12 +137,20 @@ letto il 24/12/2026; il pin del codice resta quello precedente):
 Difetto corretto: una sola serie con `tags: null` faceva rifiutare l'intera
 risposta. Ora il valore resta `null`, distinto da un elenco vuoto. È una causa
 possibile, non dimostrata, del rifiuto con filtro. Per il client nulla cambia
-negli errori: una risposta oltre il limite resta `INVALID_RESPONSE`. Nei lettori
-SX, Kalshi e Simmer la causa `RESPONSE_TOO_LARGE` è disponibile solo come
-diagnostica locale (`ReadError.detail`), mai inviata tramite MCP.
+negli errori: una risposta oltre il limite resta `INVALID_RESPONSE`. La causa
+`RESPONSE_TOO_LARGE` è solo diagnostica locale (`ReadError.detail`) per chi
+chiama il lettore in Python: non è inviata tramite MCP né registrata dal
+processo STDIO. In Kalshi è sempre presente; in SX e Simmer solo quando il
+limite scatta nel trasporto diretto; in Polymarket non esiste.
+
+Altra causa possibile, non dimostrata: un a capo o una tabulazione in un titolo
+o nelle regole faceva rifiutare l'intera risposta. Il contratto non li esclude:
+nei soli testi descrittivi ora sono conservati come pubblicati. Gli altri
+caratteri di controllo, e qualsiasi carattere di controllo in identificativi,
+categorie ed etichette, restano rifiutati.
 
 Limiti invariati: 16 MiB in lettura e 2 MiB in uscita MCP. L'elenco senza filtri
-resta rifiutato. Anche una categoria letta per intero può superare l'uscita MCP
+resta rifiutato finché la risposta supera il limite. Anche una categoria letta per intero può superare l'uscita MCP
 (`RESULT_TOO_LARGE_REDUCE_PAGE`), e questo strumento non ha una pagina da
 ridurre: residuo aperto. Lettura autentica con filtro dopo la correzione: NOT_RUN.
 
