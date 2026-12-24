@@ -143,16 +143,22 @@ chiama il lettore in Python: non è inviata tramite MCP né registrata dal
 processo STDIO. In Kalshi è sempre presente; in SX e Simmer solo quando il
 limite scatta nel trasporto diretto; in Polymarket non esiste.
 
-Altra causa possibile, non dimostrata: un a capo o una tabulazione in un titolo
-o nelle regole faceva rifiutare l'intera risposta. Il contratto non li esclude:
-nei soli testi descrittivi ora sono conservati come pubblicati. Gli altri
-caratteri di controllo, e qualsiasi carattere di controllo in identificativi,
-categorie ed etichette, restano rifiutati.
+Un a capo o una tabulazione in un titolo o nelle regole faceva rifiutare
+l'intera risposta, caso non osservato finora in dati autentici. Il contratto
+non li esclude: nei soli testi descrittivi ora sono conservati come pubblicati.
+Gli altri caratteri di controllo, e qualsiasi carattere di controllo in
+identificativi, categorie ed etichette, restano rifiutati.
 
 Limiti invariati: 16 MiB in lettura e 2 MiB in uscita MCP. L'elenco senza filtri
-resta rifiutato finché la risposta supera il limite. Anche una categoria letta per intero può superare l'uscita MCP
-(`RESULT_TOO_LARGE_REDUCE_PAGE`), e questo strumento non ha una pagina da
-ridurre: residuo aperto. Lettura autentica con filtro dopo la correzione: NOT_RUN.
+resta rifiutato finché la risposta supera il limite. Anche una categoria letta
+per intero può superare l'uscita MCP (`RESULT_TOO_LARGE_REDUCE_PAGE`), e questo strumento non ha una pagina da
+ridurre: residuo aperto.
+
+Lettura autentica con filtro dopo la correzione di `tags`, eseguita da Dot su
+main `15786be` ([#113](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/113#issuecomment-8035683504)):
+PASS su una sola categoria, 474 serie distinte, 44 con `tags` nullo. Non prova
+la completezza globale né la causa esatta del rifiuto precedente. Con la
+conservazione degli a capo: NOT_RUN.
 
 ## Criteri di accettazione e prove, 24 dicembre 2026
 
