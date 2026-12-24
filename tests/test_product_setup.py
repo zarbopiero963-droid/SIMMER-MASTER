@@ -153,6 +153,21 @@ class SetupTests(unittest.TestCase):
             with self.assertRaisesRegex(setup.SetupError,'FINANCIAL_CONFIGURATION_DENIED'):
                 setup.build(str(self.directory))
 
+    def test_port_is_available_right_after_a_stop_but_never_while_in_use(self):
+        for host in ('127.0.0.1','0.0.0.0'):
+            with self.subTest(host=host),socket.socket() as server:
+                # Same option as the real server on Linux.
+                server.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+                server.bind((host,0));server.listen();port=server.getsockname()[1]
+                self.assertEqual(setup._port_status(port),'BLOCKED_PORT_UNAVAILABLE')
+                with socket.create_connection(('127.0.0.1',port),timeout=5) as client:
+                    accepted,_=server.accept()
+                    # The side that closes first keeps the port in TIME_WAIT.
+                    accepted.close();self.assertEqual(client.recv(1),b'')
+                    self.assertEqual(setup._port_status(port),'BLOCKED_PORT_UNAVAILABLE')
+                server.close()
+                self.assertEqual(setup._port_status(port),'LOOPBACK_BIND_AVAILABLE_AT_CHECK')
+
     def test_native_mcp_discovery_from_explicit_setup_no_provider_io(self):
         async def verify(profile):
             d=self.config(profile,read_env_path=str(self.read))

@@ -210,6 +210,9 @@ def _artifact(config,release_dir):
 def _port_status(port):
     """Bind and release only loopback, not listen or contact any service."""
     with socket.socket() as sock:
+        # As the server does on Linux: connections of a stopped process left in
+        # TIME_WAIT do not block a restart; a listening socket still does.
+        sock.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
         try: sock.bind(("127.0.0.1",port))
         except OSError: return "BLOCKED_PORT_UNAVAILABLE"
     return "LOOPBACK_BIND_AVAILABLE_AT_CHECK"

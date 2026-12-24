@@ -99,9 +99,11 @@ def install(bundle: Path, expected: str, target: Path) -> None:
                        check=True, env=env)
         subprocess.run([str(env_python), "-I", "-m", "pip", "--disable-pip-version-check", "check"], check=True, env=env)
         shutil.rmtree(staged)
-        (target / "offline-install.json").write_text(json.dumps({"manifest_sha256": expected,
-            "application_wheel": app, "network": "NO_INDEX", "service_started": False}, sort_keys=True) + "\n",
-            encoding="utf-8")
+        # Private whatever the umask: the setup check rejects a group-writable receipt.
+        receipt = os.open(target / "offline-install.json", os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(receipt, "w", encoding="utf-8") as stream:
+            stream.write(json.dumps({"manifest_sha256": expected,
+                "application_wheel": app, "network": "NO_INDEX", "service_started": False}, sort_keys=True) + "\n")
     except BaseException:
         # Leave the failed directory untouched for inspection, never mark READY.
         # It is never selected automatically or reused as an existing release.
