@@ -37,7 +37,7 @@ Nella stessa cartella servono due file:
 - `kalshi-production-read.key`, la chiave privata PEM senza password, Ed25519 o
   RSA di almeno 2048 bit.
 
-File 0600 e cartella 0700 dello stesso utente, percorso assoluto senza link
+Tenere la cartella fuori da qualunque copia del repository. File 0600 e cartella 0700 dello stesso utente, percorso assoluto senza link
 simbolici in nessun componente; Linux. L'orologio deve essere sincronizzato:
 Kalshi rifiuta uno scarto superiore a 30 secondi.
 
@@ -47,12 +47,14 @@ Solo `sm_kalshi_owner_balance_read`, senza parametri.
 
 - **Importi:** stringhe in dollari, come pubblicate. Nessuna conversione o somma.
 - **Assente e `null`** sono stati distinti e significano non disponibile, mai zero.
+- **I due saldi hanno ambiti diversi.** `balance_dollars` riguarda il conto
+  principale, oppure il solo sottoconto a cui la chiave è limitata. I totali possono
+  quindi non coincidere: non è un errore.
 - **`balance_breakdown`:** saldo per indice, sommato su tutti i sottoconti. È
   assente quando la chiave è limitata a un sottoconto.
 - **`updated_ts`:** valore del provider, senza conversione.
 - **Identità:** la risposta non nomina il conto. Il programma non può dimostrare a
   chi appartenga: `account_identity` è sempre `NOT_PUBLISHED_BY_PROVIDER`.
-- **Ambito:** conto principale, oppure il solo sottoconto a cui la chiave è limitata.
 - **Omessi:** campi deprecati o ripetuti in centesimi e campi non elencati.
 
 ## Limiti di chiamata

@@ -59,7 +59,7 @@ Solo `sm_sx_mainnet_owner_balance_read`, senza parametri. Ogni lettura:
 
 ## Limiti di chiamata
 
-Le stesse regole valgono per entrambe le richieste, ognuna con scadenza di 10 secondi.
+Le stesse regole valgono per entrambe le richieste, ognuna con scadenza di 10 secondi e risposta di 256 KiB al massimo.
 Nessun nuovo tentativo automatico; almeno 2 secondi tra due letture. Dopo un 429,
 o un 503 con `Retry-After`, il processo attende almeno 60 secondi e rispetta
 l'indicazione del provider. Non aggirarlo riavviando.

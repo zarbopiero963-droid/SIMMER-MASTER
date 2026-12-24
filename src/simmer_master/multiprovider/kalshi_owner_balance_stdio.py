@@ -169,7 +169,7 @@ class BalanceReader:
                         "received_at": self._clock().astimezone(timezone.utc).isoformat(),
                         # The answer names no account and no scope: neither can be claimed.
                         "account_identity": "NOT_PUBLISHED_BY_PROVIDER", "key_scope": "NOT_CHECKED",
-                        "coverage": "ACCOUNT_REACHED_BY_THE_KEY; A_RESTRICTED_KEY_READS_ONE_SUBACCOUNT",
+                        "coverage": "BALANCE_PRIMARY_ACCOUNT_OR_THE_ONE_SUBACCOUNT_OF_A_RESTRICTED_KEY; BREAKDOWN_SUMS_ALL_SUBACCOUNTS",
                         "execution": "DISABLED", "certification": "NOT_RUN"}
             except ReadError as exc:
                 if exc.http_status is not None:
@@ -195,7 +195,8 @@ def build_server(reader):
         return [types.Tool(
             name=BALANCE, inputSchema={"type": "object", "properties": {}, "additionalProperties": False},
             description=("Kalshi Production balance reached by the local key, in US dollar strings as published. "
-                         "Missing or null is unavailable, not zero. The provider names no account."),
+                         "Missing or null is unavailable, not zero. The provider names no account. "
+                         "The balance covers the primary account, the breakdown all subaccounts: totals can differ."),
             annotations=types.ToolAnnotations(readOnlyHint=True, destructiveHint=False,
                                               idempotentHint=True, openWorldHint=True))]
 
