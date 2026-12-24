@@ -289,7 +289,7 @@ class PublicReadTests(unittest.TestCase):
             self.queue(b'{"error":"untrusted secret"}', status=status)
             self.assertEqual(self.deny(code, "resolution", condition=CONDITION).http_status, status)
         self.queue(b"0" * (MAX_BYTES + 1))
-        self.deny("INVALID_RESPONSE", "events")
+        self.deny("RESPONSE_TOO_LARGE", "events")
         self.assertEqual(len(self.calls), 6)
 
 
@@ -345,7 +345,7 @@ class DirectTransportTests(unittest.TestCase):
 
     def test_direct_stream_size_and_timeout(self):
         self.response.iter_raw.return_value = iter((b"x" * MAX_BYTES, b"x"))
-        with self.assertRaisesRegex(ReadError, "^INVALID_RESPONSE$"):
+        with self.assertRaisesRegex(ReadError, "^RESPONSE_TOO_LARGE$"):
             self.reader.read("events")
         self.http.stream.side_effect = httpx.ReadTimeout("absolute private path")
         with self.assertRaisesRegex(ReadError, "^TRANSPORT_TIMEOUT$"):
