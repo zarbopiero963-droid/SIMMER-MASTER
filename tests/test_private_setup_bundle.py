@@ -1,8 +1,11 @@
 """The bundle workflow stays manual, main-only and without secrets; the script refuses a dirty tree."""
 from pathlib import Path
+import json
 import os
+import shlex
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -10,8 +13,18 @@ ROOT = Path(__file__).parents[1]
 WORKFLOW = ROOT / ".github/workflows/private-setup-bundle.yml"
 SCRIPT = ROOT / "ops/portable/build-setup-bundle.sh"
 
-# "shell: bash" matters: it is what turns on pipefail for the tee.
-JOB = r"""jobs:
+# The whole file. "shell: bash" matters: it is what turns on pipefail for the tee.
+EXPECTED = r"""name: Private setup bundle (manual)
+# Builds the sealed wheelhouse that `simmer-master-setup` needs before any local
+# check. Manual, main only, no secret, no release, no tag, no deployment.
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: private-setup-bundle
+  cancel-in-progress: false
+jobs:
   bundle:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
@@ -44,43 +57,57 @@ case "$*" in
   *) step=verify;;
 esac
 echo $step >> "$LOG"
+echo "$*" >> "$LOG.args"
+[ $step != verify ] || exec "$PYTHON" "$@"
 [ $step != "$FAIL" ] || exit 3
+[ $step != wheel ] || touch "${@: -1}/fake.whl"
 [ $step != seal ] || echo digest
 if [ $step = install ]; then
   bin="${@: -1}/venv/bin"
   mkdir -p "$bin"
-  printf '#!/bin/bash\necho setup >> "%s"\necho FIXED_CODE\n[ "%s" != setup ]\n' "$LOG" "$FAIL" > "$bin/simmer-master-setup"
+  cp "$SETUP" "$bin/simmer-master-setup"
   chmod +x "$bin/simmer-master-setup"
 fi
 """
+REPORT = {"artifact": "MATCHED_LOCAL_INSTALL_RECEIPT", "descriptor_check": "PASS", "provider_calls": 0,
+          "local_launch_ready": False}
+
+
+def git_env(home, **extra):
+    """No inherited GIT_DIR, hooks, signing or user configuration: git stays inside the temporary folder."""
+    return {"PATH": os.environ["PATH"], "HOME": str(home), "GIT_CONFIG_NOSYSTEM": "1", **extra}
 
 
 class PrivateSetupBundleTests(unittest.TestCase):
     def test_workflow_is_manual_main_only_and_read_only(self):
-        text = "\n".join(line for line in WORKFLOW.read_text(encoding="utf-8").splitlines()
-                         if not line.lstrip().startswith("#"))
-        self.assertIn("\non:\n  workflow_dispatch:\npermissions:\n  contents: read\nconcurrency:", text)
-        self.assertEqual(text.count("permissions:"), 1)
-        self.assertIn("    if: github.ref == 'refs/heads/main'\n", text)
-        self.assertIn("          persist-credentials: false\n", text)
-        self.assertNotRegex(text, r"secrets|inputs|write|environment:|github\.token|GITHUB_TOKEN|gh release|docker")
-        # The whole job: any added step, condition or tolerated failure must be a deliberate change here.
-        self.assertEqual(text[text.index("jobs:\n"):].rstrip(), JOB.rstrip())
+        # Any added trigger, permission, step, condition or tolerated failure must be a deliberate change here.
+        self.assertEqual(WORKFLOW.read_text(encoding="utf-8"), EXPECTED)
+        self.assertNotRegex(EXPECTED, r"secrets\.|inputs|: write|environment:|github\.token|GITHUB_TOKEN|gh release|docker")
 
     @unittest.skipUnless(os.name == "posix" and shutil.which("git") and shutil.which("bash"), "needs git and bash")
     def test_script_refuses_changed_checkout_before_any_download(self):
         with tempfile.TemporaryDirectory() as folder:
             repo, out = Path(folder, "repo"), Path(folder, "out")
-            env = {"PATH": os.environ["PATH"], "HOME": folder, "GIT_CONFIG_NOSYSTEM": "1"}
+            env = git_env(folder)
             subprocess.run(["git", "init", "-q", str(repo)], check=True, env=env)
             (repo / "extra.txt").write_text("not committed")
             run = subprocess.run(["bash", str(SCRIPT), str(out)], cwd=repo, env=env, capture_output=True, text=True, timeout=30)
             self.assertNotEqual(run.returncode, 0)
             self.assertEqual((run.stdout, run.stderr.strip(), out.exists()), ("", "CHECKOUT_NOT_CLEAN", False))
 
+    def configure(self, tools, log, fail, report):
+        q = shlex.quote
+        (tools / "config").write_text(f"FAIL={fail}\nLOG={q(str(log))}\nPYTHON={q(sys.executable)}\nSETUP={q(str(tools / 'setup'))}\n")
+        if fail == "verify":
+            report = report | {"provider_calls": 1}
+        (tools / "setup").write_text(
+            f"#!/bin/bash\necho setup >> {q(str(log))}\necho \"setup $*\" >> {q(str(log) + '.args')}\n"
+            "env | grep ^LEAK= >&2 && exit 9\n"
+            + ("echo FIXED_CODE >&2\nexit 2\n" if fail == "setup" else f"echo {q(json.dumps(report))}\n"))
+
     def script(self, folder, *args, tools="", **env):
         return subprocess.run(["bash", str(SCRIPT), *args], cwd=folder, capture_output=True, text=True, timeout=60,
-                              env={"PATH": tools + os.environ["PATH"], "HOME": str(folder), "GIT_CONFIG_NOSYSTEM": "1", **env})
+                              env=git_env(folder, PATH=tools + os.environ["PATH"], **env))
 
     @unittest.skipUnless(os.name == "posix" and shutil.which("git") and shutil.which("bash"), "needs git and bash")
     def test_script_stops_on_relative_path_failing_git_and_every_failing_step(self):
@@ -94,8 +121,18 @@ class PrivateSetupBundleTests(unittest.TestCase):
             self.assertNotEqual(run.returncode, 0)
             self.assertFalse(Path(folder, "no-git").exists())
             git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(repo)]
-            subprocess.run([*git, "init", "-q"], check=True)
-            subprocess.run([*git, "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+            subprocess.run([*git, "init", "-q"], check=True, env=git_env(folder))
+            (repo / "marker.txt").write_text("committed")
+            subprocess.run([*git, "add", "marker.txt"], check=True, env=git_env(folder))
+            subprocess.run([*git, "commit", "-q", "-m", "x"], check=True, env=git_env(folder))
+            index = repo / ".git/index"
+            good = index.read_bytes()
+            index.write_bytes(b"broken")
+            run = self.script(repo, folder + "/broken-index")
+            self.assertNotEqual(run.returncode, 0)
+            self.assertFalse(Path(folder, "broken-index").exists())
+            index.write_bytes(good)
+            commit = subprocess.run([*git, "rev-parse", "HEAD"], check=True, env=git_env(folder), capture_output=True, text=True).stdout.strip()
             # A stand-in python: records each step, creates the setup command, fails where asked.
             fake = tools / "python"
             fake.write_text(FAKE)
@@ -105,12 +142,24 @@ class PrivateSetupBundleTests(unittest.TestCase):
                 with self.subTest(step=step):
                     out = Path(folder, "out-" + step)
                     log = Path(folder, "log-" + step)
-                    (tools / "config").write_text(f"FAIL={step}\nLOG={log}\n")
-                    run = self.script(repo, str(out), tools=str(tools) + ":", CONFIG=str(tools / "config"))
+                    self.configure(tools, log, step, REPORT)
+                    run = self.script(repo, str(out), tools=str(tools) + ":", CONFIG=str(tools / "config"), LEAK="1")
                     self.assertEqual(log.read_text().split(), steps[:index + 1])
                     self.assertEqual(run.returncode == 0, step == "none", run.stderr)
-                    self.assertEqual("manifest_sha256=" in run.stdout, step == "none")
+                    self.assertEqual(run.stdout, f"commit={commit}\nmanifest_sha256=digest\nwheels=1\n" if step == "none" else "")
                     self.assertEqual("FIXED_CODE" in run.stderr, step == "setup")
+            self.assertEqual((out / "source/marker.txt").read_text(), "committed")  # built from the commit, not the checkout
+            self.assertEqual(out.stat().st_mode & 0o777, 0o700)
+            args = Path(str(log) + ".args").read_text()
+            self.assertIn(f"wheel --quiet --disable-pip-version-check {out}/source --wheel-dir {out}/bundle/wheels\n", args)
+            self.assertIn(f"install.py {out}/bundle digest {out}/release\n", args)
+            self.assertIn(f"setup --check-public-profile SX_MAINNET_PUBLIC --release-dir {out}/release --artifact-sha256 digest\n", args)
+            for wrong in ({"artifact": "RECEIPT_MISMATCH"}, {"descriptor_check": "FAIL"}, {"local_launch_ready": True}):
+                self.configure(tools, Path(folder, "log-wrong"), "none", REPORT | wrong)
+                run = self.script(repo, str(Path(folder, "wrong-" + next(iter(wrong)))), tools=str(tools) + ":", CONFIG=str(tools / "config"))
+                self.assertNotEqual(run.returncode, 0, wrong)
+                self.assertEqual(run.stdout, "")
+            self.configure(tools, log, "none", REPORT)
             before = log.read_text()
             self.assertNotEqual(self.script(repo, str(out), tools=str(tools) + ":", CONFIG=str(tools / "config")).returncode, 0)
             self.assertEqual(log.read_text(), before)  # an existing destination is never reused
