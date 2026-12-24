@@ -44,7 +44,7 @@ class ReadonlySupervisorTests(unittest.TestCase):
             parts.append(end)
         return ";".join(parts)
 
-    def run_fixture(self, observe_code, *, service_code="import time;time.sleep(30)", error=None, capture=False):
+    def run_fixture(self, observe_code, *, service_code="import time;time.sleep(30)", error=None, capture=False, observe_listener=False):
         real = subprocess.Popen
         started = []
         def argv(kind, *args, **kwargs):
@@ -53,7 +53,7 @@ class ReadonlySupervisorTests(unittest.TestCase):
             child = real(*a, **k)
             started.append(child)
             return child
-        with patch.object(ops,"_setup_config",return_value=SimpleNamespace(profile=setup.UNIFIED)), \
+        with patch.object(ops,"_setup_config",return_value=SimpleNamespace(profile=setup.UNIFIED,port=18763)), \
              patch.object(setup,"_artifact",return_value="MATCHED_LOCAL_INSTALL_RECEIPT"), \
              patch.object(sup,"_fingerprint",return_value="a"*64), \
              patch.object(sup,"_fixed_child_args",side_effect=argv), \
@@ -61,12 +61,12 @@ class ReadonlySupervisorTests(unittest.TestCase):
             if error:
                 with self.assertRaisesRegex(setup.SetupError,error):
                     sup.supervise_readonly(self.root,self.root,self.root,self.destination,
-                                           capture_verified_resource_stop=capture,**self.policy)
+                                           capture_verified_resource_stop=capture,observe_local_listener=observe_listener,**self.policy)
                 self.assertFalse(self.destination.exists())
                 result = None
             else:
                 result = sup.supervise_readonly(self.root,self.root,self.root,self.destination,
-                                                capture_verified_resource_stop=capture,**self.policy)
+                                                capture_verified_resource_stop=capture,observe_local_listener=observe_listener,**self.policy)
         self.assertTrue(all(c.poll() is not None for c in started))
         return result, len(started)
 
@@ -82,6 +82,36 @@ class ReadonlySupervisorTests(unittest.TestCase):
         self.assertEqual(result["h24"],"NOT_RUN")
         raw=(self.destination / ops._OBSERVATION_FILE).read_bytes()
         self.assertEqual(result["transcript_sha256"],hashlib.sha256(raw).hexdigest())
+
+    def test_opt_in_listener_evidence_only_after_valid_completion(self):
+        with patch("simmer_master.ops.readonly_listener.observe_owned_listener",
+                   return_value="OWN_CHILD_LOOPBACK_LISTENER_OBSERVED") as check:
+            result,count = self.run_fixture(self.fixture(self.rows(),delay=True),
+                                            observe_listener=True)
+        self.assertEqual(count,2)
+        check.assert_called_once()
+        self.assertEqual(check.call_args.args[1],18763)
+        self.assertEqual(result["local_listener_observation"],
+                         "OWN_CHILD_LOOPBACK_LISTENER_OBSERVED")
+        self.assertEqual(result["service_readiness"],"NOT_VERIFIED")
+        self.assertEqual(result["h24"],"NOT_RUN")
+
+    def test_opt_in_listener_uncertainty_fails_without_capture(self):
+        with patch("simmer_master.ops.readonly_listener.observe_owned_listener",
+                   side_effect=setup.SetupError("READONLY_LISTENER_UNVERIFIED")):
+            _,count = self.run_fixture(self.fixture(self.rows(),delay=True),
+                   observe_listener=True,error="READONLY_LISTENER_UNVERIFIED")
+        self.assertEqual(count,2)
+
+    def test_opt_in_does_not_weaken_protective_stop(self):
+        rows=self.rows(); rows[1]=self.low_row(rows[1])
+        with patch("simmer_master.ops.readonly_listener.observe_owned_listener") as check:
+            result,count=self.run_fixture(self.fixture(rows[:2],end="time.sleep(20)",delay=True),
+                                          capture=True,observe_listener=True)
+        check.assert_not_called()
+        self.assertEqual(count,2)
+        self.assertEqual(result["protective_stop"],"VERIFIED_OWN_CHILDREN_STOPPED")
+        self.assertNotIn("local_listener_observation",result)
 
     def test_invalid_first_frame_never_launches_workload(self):
         _, count = self.run_fixture("print('not JSON',flush=True)", error="CONFIG_PARSE")

@@ -761,6 +761,7 @@ def main(argv=None):
         supervised.add_argument("--" + name, type=int, required=True)
     workload = subs.add_parser("supervise-readonly-workload")
     workload.add_argument("--capture-verified-resource-stop", action="store_true")
+    workload.add_argument("--observe-local-listener", action="store_true")
     for name in ("config-dir", "release-dir", "filesystem-dir", "destination"):
         workload.add_argument("--" + name, required=True)
     for name in ("duration-seconds", "interval-seconds", "max-gap-seconds", "min-ram-mib", "min-disk-mib"):
@@ -817,6 +818,8 @@ def main(argv=None):
         elif args.action == "supervise-readonly-workload":
             from .readonly_supervisor import supervise_readonly
             stop_options = {"capture_verified_resource_stop": True} if args.capture_verified_resource_stop else {}
+            if args.observe_local_listener:
+                stop_options["observe_local_listener"] = True
             report = supervise_readonly(args.config_dir, args.release_dir, args.filesystem_dir,
                 args.destination, **stop_options, duration_seconds=args.duration_seconds,
                 interval_seconds=args.interval_seconds, max_gap_seconds=args.max_gap_seconds,
