@@ -12,6 +12,7 @@ from unittest.mock import patch
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 import httpx
+from mcp import types
 
 from simmer_master.multiprovider import (kalshi_owner_balance_stdio, polymarket_owner_positions_stdio,
                                          simmer_owner_summary_stdio, sx_mainnet_owner_balance_stdio)
@@ -113,8 +114,12 @@ class PrivateReadCheckTests(unittest.TestCase):
             code, out, err = self.check("KALSHI_OWNER_BALANCE", self.paths["KALSHI_OWNER_BALANCE"])
         self.assertEqual((code, json.loads(err)["code"]), (2, "PRIVATE_FILE_DENIED"))
         self.assertNotIn(SECRET, err)
-        code, out, err = self.check("KALSHI_OWNER_BALANCE", "relative-private")
-        self.assertEqual((code, json.loads(err)["code"]), (2, "PRIVATE_FILE_PATH_OR_NAME"))
+        for path in ("relative-private", self.root / ".." / self.root.name / "wallet"):
+            code, out, err = self.check("POLYMARKET_OWNER_POSITIONS", path)
+            self.assertEqual((code, json.loads(err)["code"]), (2, "PRIVATE_FILE_PATH_OR_NAME"))
+        path = self.write("mainnet-read.env", f"SX_MAINNET_READ_API_KEY={SECRET}\n")
+        code, out, err = self.check("SX_MAINNET_OWNER_BALANCE", path)
+        self.assertEqual((code, json.loads(err)["code"]), (2, "PRIVATE_FILE_FORMAT"))
         code, out, err = self.check("SX_MAINNET_OWNER_BALANCE", self.paths["KALSHI_OWNER_BALANCE"])
         self.assertEqual((code, json.loads(err)["code"]), (2, "PRIVATE_FILE_PATH_OR_NAME"))
 
@@ -142,9 +147,15 @@ class PrivateReadCheckTests(unittest.TestCase):
                 self.assertRaisesRegex(profiles.ProfileSetupError, "^DESCRIPTOR_INVENTORY_MISMATCH$"):
             asyncio.run(profiles.inspect_private_read(name, self.paths[name]))
 
-    def test_transport_of_every_reader_refuses(self):
-        with self.assertRaisesRegex(profiles.ProfileSetupError, "^PREFLIGHT_NETWORK_DENIED$"):
-            asyncio.run(profiles._deny_async_io("GET", "https://x"))
+    def test_a_tool_call_on_the_checked_server_only_reaches_the_refusal(self):
+        for name, path in self.paths.items():
+            with self.subTest(name=name), patch.object(
+                    profiles, "_deny_io", side_effect=profiles.ProfileSetupError("PREFLIGHT_NETWORK_DENIED")) as deny:
+                server = profiles._private_server(name, path)
+                call = server.get_request_handler("tools/call").handler
+                result = asyncio.run(call(None, types.CallToolRequestParams(name=MODULES[name].NAMES[0], arguments={})))
+                self.assertTrue(result.is_error)
+                deny.assert_called_once()
 
 
 if __name__ == "__main__":
