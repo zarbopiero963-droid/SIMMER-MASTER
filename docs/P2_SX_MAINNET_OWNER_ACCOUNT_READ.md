@@ -1,0 +1,92 @@
+# P2 — consultazione del conto SX Bet Mainnet, sola lettura
+
+Tranche P2 di sola consultazione. Nessun ordine, cancellazione, firma, deposito,
+prelievo, server HTTP o servizio permanente. MAINNET WRITE OFF. P2 resta PARTIAL.
+
+## Contratto ufficiale
+
+Pagine lette il 24/12/2026, tutte `GET` su `https://api.sx.bet` (chain 4162):
+[proxy](https://docs.sx.bet/api-reference/get-user-proxy),
+[saldo](https://docs.sx.bet/api-reference/get-user-balance-v3),
+[posizioni](https://docs.sx.bet/api-reference/get-positions-v3),
+[ordini](https://docs.sx.bet/api-reference/get-orders-v3),
+[scommesse](https://docs.sx.bet/api-reference/get-trades-v3),
+[movimenti](https://docs.sx.bet/api-reference/get-ledger-v3).
+
+## File privato e avvio locale
+
+```text
+python -m simmer_master.multiprovider.sx_mainnet_owner_account_stdio --credentials-file /PERCORSO/PRIVATO/mainnet-account-read.env
+```
+
+Il file deve chiamarsi `mainnet-account-read.env` e contenere soltanto:
+
+```text
+SX_MAINNET_READ_API_KEY=...
+SX_MAINNET_EXPECTED_SAFE_ADDRESS=0x...
+```
+
+- **Indirizzo:** il **Safe** del conto, non il proxy e non l'indirizzo personale.
+- **File e cartella:** 0600 e 0700 dello stesso utente, percorso assoluto senza
+  link simbolici; Linux. È diverso da `mainnet-read.env` del
+  [solo saldo](P2_SX_MAINNET_OWNER_BALANCE_READ.md): i due lettori rifiutano l'uno
+  il file dell'altro.
+- **Chiave:** quella già esistente, mai quella Toronto. Non generarne una nuova:
+  [disattiva la precedente](https://docs.sx.bet/api-reference/api-key).
+- **Permessi della chiave:** bastano quelli di sola lettura. Con permessi più ampi
+  il programma chiama comunque solo gli indirizzi `GET` elencati sopra, ma il file
+  consentirebbe altro a chi lo legge: non usarlo per un servizio permanente.
+
+Controllo locale del file, senza contattare il provider:
+`--check-private-read SX_MAINNET_OWNER_ACCOUNT`
+([guida](PRODUCT_SETUP_TORONTO_READONLY.md#letture-private-del-proprietario)).
+
+## Identità
+
+Ogni lettura fa tre richieste, in quest'ordine:
+
+1. `/metadata/obv3` **senza chiave**: deve dichiarare la chain 4162;
+2. `/user/proxy`: il Safe deve essere quello del file e il proxy risultare
+   distribuito; altrimenti `OWNER_PIN_MISMATCH`, prima di chiedere dati del conto;
+3. la pagina richiesta. Dove il provider pubblica `wallet` (saldo, ordini,
+   scommesse) ogni riga deve appartenere al proxy ricavato.
+
+Posizioni e movimenti non pubblicano il wallet: il legame con il conto deriva
+dalla stessa chiave usata al punto 2.
+
+## Tool
+
+| Tool | Argomento | Contenuto |
+|---|---|---|
+| `sm_sx_mainnet_account_balance_read` | nessuno | saldo |
+| `sm_sx_mainnet_account_positions_read` | `view`: `OPEN`, `SETTLED`, `FAILED` (obbligatorio) | una riga per mercato |
+| `sm_sx_mainnet_account_orders_read` | nessuno | solo ordini attivi ora, non lo storico |
+| `sm_sx_mainnet_account_trades_read` | `status` facoltativo | scommesse, dalla più recente |
+| `sm_sx_mainnet_account_ledger_read` | `event_type` facoltativo | movimenti, dal più recente |
+
+- **Pagine:** 50 righe. Per la successiva passare solo `cursor` con il valore di
+  `next_cursor`; vale 10 minuti e solo nello stesso processo.
+- **`page_state`:** `MORE_PAGES`, `LAST_PAGE`, oppure `END_NOT_PROVEN` se il
+  provider pubblica un cursore nullo invece di ometterlo.
+- **Tra una pagina e l'altra il conto può cambiare.** `rows_repeated_from_earlier_pages`
+  conta le righe già viste: non sommarle due volte. Per i movimenti è `null`,
+  perché il provider non pubblica un identificativo.
+- **Importi:** stringhe in unità base, come pubblicate. Nessuna conversione, somma o totale.
+- **`null` e assente:** `null` è il valore pubblicato; i campi assenti sono elencati
+  in `not_returned`. Nessuno dei due significa zero. Gli ordini usano invece
+  `expiryState` per la scadenza.
+- **Non restituiti:** chiave, Safe, proxy, indirizzo personale, hash delle
+  transazioni, cursore originale e campi non elencati.
+
+## Limiti di chiamata
+
+Ogni richiesta ha scadenza di 10 secondi e risposta di 1 MiB al massimo. Nessun
+nuovo tentativo automatico; almeno 2 secondi tra due letture, contati insieme per
+tutti i tool. Dopo un 429, o un 503 con `Retry-After`, il processo attende almeno
+60 secondi. Non aggirarlo riavviando. `PROVIDER_RATE_LIMIT` indica anche una
+lettura arrivata durante una di queste attese.
+
+## Prove
+
+Test offline con dati sintetici; avvio reale del processo senza richieste al
+provider. **Lettura autentica tramite questi tool: NOT_RUN.**
