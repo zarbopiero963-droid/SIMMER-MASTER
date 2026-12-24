@@ -347,8 +347,14 @@ def check_pair(catalog_dir,account_dir,release_dir=None):
             "operational_certification":"NOT_RUN"}
 
 
+class _PrivateParser(argparse.ArgumentParser):
+    def error(self,message):
+        # argparse messages repeat the supplied value, which may be private.
+        raise SetupError("ARGUMENTS_INVALID")
+
+
 def main(argv=None):
-    parser=argparse.ArgumentParser(description=__doc__)
+    parser=_PrivateParser(description=__doc__)
     group=parser.add_mutually_exclusive_group()
     group.add_argument("--plan",action="store_true")
     group.add_argument("--template",choices=(CATALOG,ACCOUNT,UNIFIED))
@@ -361,8 +367,8 @@ def main(argv=None):
     parser.add_argument("--config-dir")
     parser.add_argument("--release-dir")
     parser.add_argument("--account-config-dir")
-    args=parser.parse_args(argv)
     try:
+        args=parser.parse_args(argv)
         if args.profile_plan:
             if args.config_dir or args.release_dir or args.account_config_dir or args.artifact_sha256:
                 raise SetupError("ACTION_ARGUMENTS")

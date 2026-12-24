@@ -332,6 +332,28 @@ class SetupTests(unittest.TestCase):
         with self.assertRaisesRegex(setup.SetupError,'PAIR_IDENTITY_OR_ISOLATION'):
             setup.check_pair(str(original),str(other))
 
+    def test_wrong_arguments_are_rejected_without_being_echoed(self):
+        private='fixture-value-typed-by-mistake'
+        for argv in ([private],['--introspection-secret',private],['--template',private],
+                     ['--check','--config-dir',str(self.directory),private],['--profile-plan',private],
+                     ['--check-public-profile',private],['--plan='+private],['--config-dir'],['--plan','--check']):
+            with self.subTest(argv=len(argv)):
+                out,err=io.StringIO(),io.StringIO()
+                with redirect_stdout(out),redirect_stderr(err):self.assertEqual(setup.main(argv),2)
+                self.assertEqual(out.getvalue(),'');self.assertNotIn(private,err.getvalue())
+                self.assertEqual(json.loads(err.getvalue())['code'],'ARGUMENTS_INVALID')
+        out=io.StringIO()
+        with redirect_stdout(out),self.assertRaises(SystemExit) as stop:setup.main(['--help'])
+        self.assertEqual(stop.exception.code,0);self.assertIn('--config-dir',out.getvalue())
+
+    @unittest.skipUnless(hasattr(socket,'SO_REUSEPORT'),'SO_REUSEPORT not available')
+    def test_port_with_a_reuseport_listener_is_never_available(self):
+        with socket.socket() as server:
+            server.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1)
+            server.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEPORT,1)
+            server.bind(('127.0.0.1',0));server.listen()
+            self.assertEqual(setup._port_status(server.getsockname()[1]),'BLOCKED_PORT_UNAVAILABLE')
+
     def test_foreground_start_is_explicit_and_receipt_bound(self):
         self.config()
         with patch.object(setup.uvicorn,'run') as run,redirect_stdout(io.StringIO()),redirect_stderr(io.StringIO()):

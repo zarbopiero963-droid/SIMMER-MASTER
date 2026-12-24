@@ -79,3 +79,24 @@ class PortableBundle(unittest.TestCase):
                 self.assertEqual(json.loads(receipt.read_text(encoding="utf-8")), {
                     "manifest_sha256": want, "application_wheel": self.name,
                     "network": "NO_INDEX", "service_started": False})
+
+    @unittest.skipUnless(os.name == "posix", "symlinks without privileges")
+    def test_unexpected_receipt_is_never_overwritten_or_followed(self):
+        want = self.seal()
+        outside = self.root / "outside"
+        outside.write_bytes(b"preserve")
+        for kind in ("file", "symlink"):
+            with self.subTest(kind=kind):
+                target = self.root / f"release-{kind}"
+                receipt = target / "offline-install.json"
+
+                def appear(*args, **kwargs):
+                    if not os.path.lexists(receipt):
+                        receipt.symlink_to(outside) if kind == "symlink" else receipt.write_bytes(b"preserve")
+
+                with patch.object(installer.venv, "EnvBuilder"), \
+                        patch.object(installer.subprocess, "run", side_effect=appear):
+                    with self.assertRaises(FileExistsError):
+                        installer.install(self.root, want, target)
+                self.assertEqual(receipt.read_bytes(), b"preserve")
+        self.assertEqual(outside.read_bytes(), b"preserve")
