@@ -7,7 +7,7 @@ Seconda tranche P1 (#101, #181), dopo la copia di bozze della #169. Modulo: `sim
 ## Ingressi
 
 - Due `Market` di profili distinti per provider e ambiente, fra gli otto ammessi dalla copia di bozze (`strategy_portability`).
-- Ogni altro ingresso dà `ValueError`, anche una scadenza non rappresentabile in UTC, un tick con più di 64 cifre intere o decimali o una precisione oltre 64.
+- Ogni altro ingresso dà `ValueError`, anche una scadenza non rappresentabile in UTC, un tick con più di 64 cifre intere o decimali scritte, zeri finali compresi, o una precisione oltre 64.
 
 ## Risultato
 
