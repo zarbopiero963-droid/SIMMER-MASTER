@@ -180,6 +180,40 @@ class SDKWireTests(unittest.TestCase):
                     self.assertTrue((await m.call_tool("unknown",{})).is_error)
         asyncio.run(run())
 
+    def test_every_handler_result_is_encodable_before_the_wire(self):
+        bad = "a\ud800b"
+        text = [types.TextContent(type="text", text=bad)]
+        cases = {"dict": {"value": bad}, "key": {bad: 1}, "nested": {"rows": [{"value": bad}]},
+                 "content": text, "pair": (text, {"ok": 1}),
+                 "result": types.CallToolResult(content=text, is_error=False),
+                 "error": ValueError(bad), "valid": {"value": "\U0001f600\u0085\n"}}
+
+        async def run():
+            server = sdk_compat.new_server("fixture")
+
+            @sdk_compat.register_list_tools(server)
+            async def tools():
+                return [types.Tool(name=name, input_schema={"type": "object"}) for name in cases]
+
+            @sdk_compat.register_call_tool(server)
+            async def call(name, arguments):
+                if isinstance(cases[name], Exception):
+                    raise cases[name]
+                return cases[name]
+
+            handler = sdk_compat.call_tool_delegate(server)
+            for name in cases:
+                result = await handler(None, types.CallToolRequestParams(name=name, arguments={}))
+                with self.subTest(name=name):
+                    self.assertEqual(result.is_error, name != "valid")
+                    result.model_dump_json()
+                    if name == "valid":
+                        self.assertEqual(result.structured_content, cases["valid"])
+                    else:
+                        self.assertEqual([c.text for c in result.content], ["INVALID_RESPONSE"])
+                        self.assertIsNone(result.structured_content)
+        asyncio.run(run())
+
     def test_auto_and_forced_modern_in_process(self):
         async def run():
             for mode in ("auto",VERSION,"legacy"):

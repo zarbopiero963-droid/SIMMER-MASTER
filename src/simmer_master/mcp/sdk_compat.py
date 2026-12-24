@@ -73,8 +73,21 @@ def register_call_tool(server, *, validate_input=True):
     def error(message):
         return types.CallToolResult(content=[types.TextContent(type="text", text=message)], is_error=True)
 
+    def encodable(result):
+        # What the SDK cannot serialize ends the whole STDIO process, e.g. a
+        # lone surrogate that JSON escapes let into provider text. Same
+        # serializer as the wire; PydanticSerializationError is a ValueError.
+        try:
+            result.model_dump_json()
+        except ValueError:
+            return error("INVALID_RESPONSE")
+        return result
+
     def wrap(fn):
         async def handler(ctx, params):
+            return encodable(await respond(ctx, params))
+
+        async def respond(ctx, params):
             try:
                 args = params.arguments or {}
                 entry = server.get_request_handler("tools/list")
