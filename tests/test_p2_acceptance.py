@@ -245,7 +245,7 @@ asyncio.run(stdio._serve(None))
         def page(ticker, title="ok", cursor="next"):
             return 200, {"events": [EVENT | {"event_ticker": ticker, "title": title, "markets": []}],
                          "milestones": [], "cursor": cursor}
-        answers = Scripted(page("A1"), page("B1"), *[page("C1", "a\ud800b")] * 3, page("A2"), page("B2"))
+        answers = Scripted(page("A1"), page("B1"), *[page("C1", "a\ud800b")] * 3, page("A2", cursor=""))
         server = build_server(reader("kalshi", answers))
         events = tool("kalshi", "get_events")
         with patch.object(stdio, "MAX_CURSORS", 2):
