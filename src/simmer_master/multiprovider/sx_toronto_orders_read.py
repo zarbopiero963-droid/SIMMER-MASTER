@@ -30,7 +30,8 @@ def _match(v,pattern):
 
 
 def _text(v,maximum,minimum=1):
-    if type(v) is not str or not minimum<=len(v)<=maximum or any(ord(c)<32 or ord(c)==127 for c in v):
+    # A lone surrogate cannot leave as UTF-8: refuse it before a page is cached.
+    if type(v) is not str or not minimum<=len(v)<=maximum or any(ord(c)<32 or ord(c)==127 or 0xd800<=ord(c)<=0xdfff for c in v):
         raise ValueError('SX_ORDER_INVALID_VALUE')
     return v
 

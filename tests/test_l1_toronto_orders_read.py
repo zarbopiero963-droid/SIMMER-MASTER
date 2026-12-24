@@ -170,6 +170,16 @@ asyncio.run(_serve(build_owner_read_runtime(tor.ReadConfig('synthetic-key',PROXY
         self.assertIn(tokens[0],pager.pages)
         self.assertEqual(pager.resume(tokens[0])['freshness'],'HISTORICAL_PAGE_REPLAY')
 
+    def test_refused_page_is_not_cached_behind_its_cursor(self):
+        r=self.reader([(200,body({'orders':[order()],'nextKey':'k2'})),(200,body({'orders':[order(B,eventId='a\ud800b')],'nextKey':'k3'})),
+                       (200,body({'orders':[order(B,eventId='\U0001f600 ok')]}))])
+        pager=ActiveOrderPager(r);cursor=pager.open({'perPage':1})['nextCursor']
+        with self.assertRaisesRegex(ValueError,'^SX_ORDER_INVALID_VALUE$'): pager.resume(cursor)
+        self.assertEqual(list(pager.pages),[cursor])
+        page=pager.resume(cursor)
+        self.assertEqual((page['freshness'],page['orders'][0]['eventId']),('WITHIN_READ_WINDOW','\U0001f600 ok'))
+        self.assertEqual(len(self.calls),3)
+
     def test_native_mcp_four_read_tools_only(self):
         script='''
 import asyncio
