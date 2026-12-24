@@ -19,11 +19,14 @@ python -m simmer_master.multiprovider.polymarket_owner_positions_stdio --wallet-
 
 Il file contiene un solo indirizzo `0x` con 40 cifre esadecimali: il **proxy
 wallet** che detiene le posizioni. File 0600 e cartella 0700, dello stesso
-utente, senza link simbolici, percorso assoluto; Linux o altro sistema POSIX.
+utente, percorso assoluto; né il file né la sua cartella possono essere link
+simbolici, le cartelle superiori non sono controllate. Linux o altro sistema POSIX.
 Il checksum maiuscole/minuscole dell'indirizzo non è verificato: ricontrollarlo.
 
 L'indirizzo non è un parametro del tool e non compare in risposte, errori o log
 del processo. Viene invece inviato a Polymarket nella richiesta.
+Un testo del provider che ripete l'indirizzo, anche senza `0x`, è rifiutato; una
+forma trasformata (codificata, abbreviata, con spazi) non è riconosciuta.
 **Una risposta valida non prova la proprietà del wallet**: chiunque può leggere
 le posizioni di qualsiasi indirizzo.
 
@@ -39,13 +42,16 @@ Solo `sm_polymarket_owner_positions_read`, una pagina per chiamata:
 | `cursor` | identificativo locale restituito dalla pagina precedente, **da solo** |
 
 - **Continuazione:** il server ripete da sé indirizzo e filtri della prima
-  pagina, perché ometterli può ampliare il risultato. Il cursore del provider
+  pagina: il cursore non contiene tutti i filtri e ometterne uno può ampliare il
+  risultato. Il cursore del provider
   non viene mostrato. Una pagina vuota non indica la fine: conta `next_cursor`
   nullo. Identificativi validi 15 minuti, al massimo 16 insieme.
 - **Mai un portafoglio completo:** le pagine non sono uno snapshot atomico, e
   una posizione può ripetersi o mancare se l'ordine cambia tra due letture. I
   mercati inattivi sono sempre esclusi dal provider; gli archiviati salvo
-  richiesta. Aperte e chiuse sono letture distinte.
+  richiesta. Aperte e chiuse sono letture distinte. In `OPEN` e `REDEEMABLE` il
+  provider omette le posizioni sotto 0,1 quote; le posizioni combo hanno un altro
+  endpoint, non letto da questo strumento.
 - **Una risposta vuota** non prova l'assenza di posizioni: può dipendere anche
   da un indirizzo sbagliato.
 - **Valori:** importi e quantità sono stringhe decimali esatte. Campo assente e
@@ -60,7 +66,13 @@ Solo `sm_polymarket_owner_positions_read`, una pagina per chiamata:
 
 Una riga con un altro indirizzo rifiuta tutta la pagina (`OWNER_WALLET_MISMATCH`).
 Sono rifiutati anche stati non coerenti con il filtro, duplicati nella pagina,
-cursori ripetuti e l'indirizzo ripetuto in un testo.
+cursori ripetuti, righe archiviate non richieste (tranne in `CLOSED`, dove il
+provider non documenta il filtro) e l'indirizzo ripetuto in un testo.
+
+**`CLOSED` con più wallet:** se l'indirizzo è il wallet attivo di un account che
+ne possiede altri, il provider restituisce le posizioni chiuse di tutti, ciascuna
+con il proprio indirizzo. In quel caso `OWNER_WALLET_MISMATCH` è il comportamento
+previsto, non un guasto, e la lettura delle chiuse non è disponibile.
 
 ## Trasporto
 

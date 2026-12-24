@@ -326,6 +326,20 @@ class A1Tests(unittest.TestCase):
         self.assertIn(tokens[0],f.reader._cursors)
         self.assertEqual(f.reader.read('getTradesV3',cursor=tokens[0])['freshness'],'HISTORICAL_PAGE_REPLAY')
 
+    def test_refused_page_is_not_cached_behind_its_cursor(self):
+        f=Fixture();status=[]
+        original=f.reader._read.read
+        def read(op,**kw):
+            result=original(op,**kw)
+            if status: result['data']['trades'][0]['status']=status.pop()
+            return result
+        cursor=f.reader.read('getTradesV3',{})['nextCursor'];f.repeat_next=True;status.append('a\ud800b')
+        with patch.object(f.reader._read,'read',read):
+            with self.assertRaisesRegex(remote.ReadError,'^INVALID_RESPONSE$'): f.reader.read('getTradesV3',cursor=cursor)
+            self.assertEqual(list(f.reader._cursors),[cursor])
+            page=f.reader.read('getTradesV3',cursor=cursor)
+        self.assertEqual((page['freshness'],page['data']['trades'][0]['status']),('OBSERVED_NOW','SETTLED'))
+
     def test_no_caller_identity_or_mutation_and_get_unknown(self):
         async def proof():
             f=Fixture()

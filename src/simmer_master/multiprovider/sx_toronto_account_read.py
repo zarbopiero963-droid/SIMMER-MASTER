@@ -72,7 +72,8 @@ def _value(value):
     if value is None or type(value) is bool: return value
     if type(value) is int and abs(value)<=2**53: return value
     if type(value) is Decimal and value.is_finite() and len(str(value))<=256: return str(value)
-    if type(value) is str and len(value)<=512 and not any(ord(c)<32 or ord(c)==127 for c in value) and not _EMBEDDED_ADDRESS.search(value):
+    # A lone surrogate cannot leave as UTF-8: refuse it before a page is cached.
+    if type(value) is str and len(value)<=512 and not any(ord(c)<32 or ord(c)==127 or 0xd800<=ord(c)<=0xdfff for c in value) and not _EMBEDDED_ADDRESS.search(value):
         return value
     raise ReadError('INVALID_RESPONSE')
 

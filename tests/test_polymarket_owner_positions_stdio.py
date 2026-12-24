@@ -1,5 +1,6 @@
 """Synthetic owner positions checks; no provider I/O, no real wallet."""
 import asyncio
+import contextlib
 from datetime import datetime, timezone
 import json
 import os
@@ -107,7 +108,7 @@ class PositionsTests(unittest.IsolatedAsyncioTestCase):
             body = page(ROW)[1].replace(b'"current_size": 86780.64', b'"current_size": ' + literal.encode())
             [row] = (await self.one((200, body))).structured_content["positions"]
             self.assertEqual(row["current_size"], expected)
-        for literal in ("NaN", "Infinity", "-1", "1e400", "1e24", '"5"', "true", "9" * 5000):
+        for literal in ("NaN", "Infinity", "-1", "1e400", "1e24", "1e-341", "0." + "1" * 55, '"5"', "true", "9" * 5000):
             body = page(ROW)[1].replace(b'"current_size": 86780.64', b'"current_size": ' + literal.encode())
             with self.subTest(literal=literal[:10]):
                 self.refused(await self.one((200, body)), "INVALID_RESPONSE")
@@ -120,13 +121,19 @@ class PositionsTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse((await self.one(page(ROW | {"proxy_wallet": WALLET}))).is_error)
 
     async def test_wallet_echoed_in_free_text_is_withheld(self):
-        self.refused(await self.one(page(ROW | {"title": "by " + WALLET})), "INVALID_RESPONSE")
+        for text in (WALLET, WALLET[2:], WALLET[2:].upper()):
+            self.refused(await self.one(page(ROW | {"title": "by " + text})), "INVALID_RESPONSE")
 
     async def test_malformed_pages(self):
         cases = {"duplicate": page(ROW, ROW), "has_more": page(ROW, has_more=True),
                  "cursor type": page(ROW, cursor=5), "null data": (200, b'{"data":null,"pagination":{}}'),
                  "no paging": (200, b'{"data":[]}'), "list": (200, b"[]"), "text": (200, b"no"),
-                 "duplicate key": (200, b'{"data":[],"data":[]}'), "body type": (200, "text"),
+                 "duplicate key": (200, page()[1].replace(b'"data": []', b'"data": [], "data": []')),
+                 "nested key": (200, page(ROW)[1].replace(b'"slug": "synthetic"', b'"slug": "a", "slug": "b"')),
+                 "deep": (200, b"[" * 100000), "date form": page(ROW | {"end_date": "20260101"}),
+                 "same token": page(ROW, ROW | {"token_id": "56", "title": "x"}),
+                 "archived": page(ROW | {"archived": True}),
+                 "index": page(ROW | {"outcome_index": 2**31}), "body type": (200, "text"),
                  "too large": (200, page()[1] + b" " * mod.MAX_BYTES),
                  "token": page(ROW | {"token_id": 56}), "condition": page(ROW | {"condition_id": "0x1"}),
                  "status": page(ROW | {"status": "CLOSED"}), "bool": page(ROW | {"redeemable": 1}),
@@ -137,11 +144,14 @@ class PositionsTests(unittest.IsolatedAsyncioTestCase):
                 self.refused(await self.one(answer), "INVALID_RESPONSE")
 
     async def test_status_filters_and_archived(self):
-        for asked, states in (("OPEN", {"OPEN", "REDEEMABLE"}), ("REDEEMABLE", {"REDEEMABLE"}), ("CLOSED", {"CLOSED"})):
-            for state in ("OPEN", "REDEEMABLE", "CLOSED", "UNKNOWN"):
+        for asked, states in (("OPEN", {"OPEN", "REDEEMABLE", "REDEEMABLE_LOST", "MERGEABLE"}),
+                              ("REDEEMABLE", {"REDEEMABLE", "REDEEMABLE_LOST"}), ("CLOSED", {"CLOSED"})):
+            for state in ("OPEN", "REDEEMABLE", "REDEEMABLE_LOST", "MERGEABLE", "CLOSED", "UNKNOWN"):
                 result = await self.one(page(ROW | {"status": state}), {"status": asked})
                 with self.subTest(asked=asked, state=state):
                     self.assertEqual(result.is_error, state not in states)
+        closed = page(ROW | {"archived": True, "status": "CLOSED"})
+        self.assertFalse((await self.one(closed, {"status": "CLOSED"})).is_error)
         script = Script(page(ROW | {"archived": True}))
         [result] = await self.calls(script, {"include_archived": True, "limit": 5})
         self.assertTrue(result.structured_content["positions"][0]["archived"])
@@ -208,6 +218,23 @@ class PositionsTests(unittest.IsolatedAsyncioTestCase):
             with patch.object(mod, "monotonic", return_value=stamp), \
                     self.assertRaisesRegex(mod.ReadDenied, "CURSOR_SCOPE_DENIED"):
                 await source.read({"cursor": last if expired else first})
+
+    async def test_answered_handle_can_be_repeated_and_is_kept_longest(self):
+        source = reader(Script(*[page(ROW, cursor=str(n)) for n in range(mod.MAX_CURSORS + 3)]))
+        handle = (await source.read({}))["next_cursor"]
+        oldest = (await source.read({}))["next_cursor"]
+        self.assertIsNotNone((await source.read({"cursor": handle}))["next_cursor"])
+        for _ in range(mod.MAX_CURSORS - 2):
+            await source.read({})
+        self.assertNotIn(oldest, source._cursors)
+        # The answer may have been lost: the same handle still reads its page.
+        self.assertIsNotNone((await source.read({"cursor": handle}))["next_cursor"])
+
+    async def test_clock_must_carry_a_time_zone(self):
+        for clock in (lambda: datetime(2026, 12, 24), lambda: "now"):
+            source = mod.PositionsReader(WALLET, request=Script(page(ROW)), clock=clock)
+            with self.assertRaisesRegex(mod.ReadDenied, "INVALID_CLOCK"):
+                await source.read({})
 
     async def test_provider_failures_are_sanitized_and_never_retried(self):
         cases = ((400, "PROVIDER_BAD_REQUEST"), (403, "PROVIDER_DENIED"), (429, "PROVIDER_RATE_LIMIT"),
@@ -314,6 +341,45 @@ class EntryTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(mod.ReadDenied, "UNAVAILABLE"):
             mod.load_wallet(self.path)
         self.root.chmod(0o700)
+
+    def test_wallet_file_path_type_and_owner(self):
+        inner = self.root / "inner"
+        inner.mkdir(mode=0o700)
+        (self.root / "alias").symlink_to(inner)
+        (inner / "wallet").write_text(WALLET)
+        (inner / "wallet").chmod(0o600)
+        pipe = self.root / "pipe"
+        os.mkfifo(pipe, 0o600)
+        # The pipe must be refused at once, not wait for a writer.
+        code = "import sys; from simmer_master.multiprovider import polymarket_owner_positions_stdio as m; m.load_wallet(sys.argv[1])"
+        done = subprocess.run([sys.executable, "-c", code, str(pipe)], capture_output=True, timeout=30,
+                              env={"PATH": os.defpath, "PYTHONPATH": str(Path(mod.__file__).parents[2])})
+        self.assertIn(b"OWNER_WALLET_UNAVAILABLE", done.stderr)
+        with contextlib.chdir(self.root), self.assertRaisesRegex(mod.ReadDenied, "UNAVAILABLE"):
+            mod.load_wallet("wallet")
+        for path in (self.root / "alias" / "wallet", inner / ".." / "wallet"):
+            with self.subTest(path=str(path)[-15:]), self.assertRaisesRegex(mod.ReadDenied, "UNAVAILABLE"):
+                mod.load_wallet(path)
+        real, uid = os.fstat, os.geteuid()
+
+        def foreign(info):
+            return os.stat_result([*info[:4], uid + 1, *info[5:10]])
+        with patch.object(mod.os, "fstat", lambda fd: foreign(real(fd))), \
+                self.assertRaisesRegex(mod.ReadDenied, "UNAVAILABLE"):
+            mod.load_wallet(self.path)
+        folder = foreign(os.lstat(self.root))
+        with patch.object(mod.os, "lstat", lambda path: folder), \
+                self.assertRaisesRegex(mod.ReadDenied, "UNAVAILABLE"):
+            mod.load_wallet(self.path)
+
+    def test_supported_start_silences_the_url_log(self):
+        code = ("import logging, sys; logging.basicConfig(level=0)\n"
+                "from simmer_master.multiprovider import polymarket_owner_positions_stdio as m\n"
+                "async def serve(_): logging.getLogger('httpx').critical('URL-WITH-WALLET')\n"
+                "m._serve = serve\nm.main(['--wallet-file', sys.argv[1]])")
+        done = subprocess.run([sys.executable, "-c", code, str(self.path)], capture_output=True, timeout=30,
+                              env={"PATH": os.defpath, "PYTHONPATH": str(Path(mod.__file__).parents[2])})
+        self.assertEqual((done.returncode, done.stdout, done.stderr), (0, b"", b""))
 
     async def test_real_process_lists_and_rejects_without_provider_request(self):
         spec = StdioServerParameters(command=sys.executable, args=["-m", mod.__name__, "--wallet-file", str(self.path)],
