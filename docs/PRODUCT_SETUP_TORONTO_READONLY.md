@@ -238,8 +238,9 @@ nomi di file o percorsi. Per Kalshi controlla anche il file `.key` accanto.
 |---|---|
 | `PRIVATE_FILE_PATH_OR_NAME` | percorso assoluto e nome del file indicato nella guida |
 | `PRIVATE_FILE_MISSING_OR_UNSAFE` | file presente, 0600, cartella 0700, stesso utente, nessun link; per Simmer anche oltre 4096 byte |
-| `PRIVATE_FILE_FORMAT` | nomi delle righe, valori e dimensione come nella guida; per Kalshi anche il contenuto di `.key` |
+| `PRIVATE_FILE_FORMAT` | nomi delle righe e valori come nella guida; al massimo 256 byte per Polymarket, 8192 per SX Bet e per i due file Kalshi; per Kalshi anche il contenuto di `.key` |
 | `PRIVATE_FILE_DENIED` | altro rifiuto: nessun dettaglio mostrato |
+| `LOCAL_CHECK_FAILED` | errore imprevisto del programma, non del file: segnalare il codice, senza allegare il file |
 
 `VALID_FORMAT_AND_PERMISSIONS` riguarda solo il file: **non prova** che la chiave
 funzioni, che il conto sia del proprietario, l'ambiente o i permessi della chiave.
