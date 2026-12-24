@@ -389,9 +389,14 @@ def main(argv=None):
                 print(json.dumps({"mode":"BLOCKED","code":"LOCAL_RELEASE_RECEIPT_NOT_VERIFIED",
                                   "artifact":artifact,"service_started":False,"public_ingress":False}))
                 return 2
-            report=asyncio.run(
-                profile_setup.inspect_public_profile(args.check_public_profile) if args.check_public_profile
-                else profile_setup.inspect_private_read(args.check_private_read,args.private_file))
+            try:
+                report=asyncio.run(
+                    profile_setup.inspect_public_profile(args.check_public_profile) if args.check_public_profile
+                    else profile_setup.inspect_private_read(args.check_private_read,args.private_file))
+            except (profile_setup.ProfileSetupError,FinancialBoundaryError):
+                raise
+            except Exception:  # an unforeseen failure must not end in a traceback with local paths
+                raise SetupError("LOCAL_CHECK_FAILED") from None
             report.update(artifact=artifact,source_provenance="NOT_ATTESTED_BY_RECEIPT",
                           local_launch_ready=False,resources=_resources(args.release_dir))
             print(json.dumps(report,sort_keys=True));return 0
