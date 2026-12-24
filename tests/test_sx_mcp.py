@@ -167,7 +167,8 @@ class TestSXMCP(unittest.TestCase):
             opts = StdioServerParameters(command=sys.executable, args=[str(path), "--fixture-server", "unencodable"],
                                          env={"PYTHONPATH": str(path.parents[1] / "src"), "PATH": os.defpath})
             async with stdio_client(opts) as (rd, wr), ClientSession(rd, wr) as client:
-                await client.initialize()
+                async with asyncio.timeout(20):
+                    await client.initialize()
                 for name, refused in (("sm_sx_get_sports", True), ("sm_sx_get_leagues", False)):
                     try:
                         async with asyncio.timeout(20):

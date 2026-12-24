@@ -67,8 +67,8 @@ def register_list_tools(server):
 def register_call_tool(server, *, validate_input=True, read_only=False):
     """``read_only`` is an explicit opt-in for servers that only read.
 
-    There a result the SDK cannot serialize becomes INVALID_RESPONSE instead of
-    ending the process. Never opt in a server with side effects: an error could
+    There a result the SDK cannot serialize becomes INVALID_RESPONSE. Otherwise
+    it ends a STDIO process, or is an HTTP 500. Never opt in a server with side effects: an error could
     hide an operation already carried out.
     """
     import json

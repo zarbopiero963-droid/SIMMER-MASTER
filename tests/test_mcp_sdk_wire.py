@@ -1,8 +1,8 @@
 """Actual SDK2 modern/legacy wire proof, no provider or account egress."""
+import ast
 import asyncio
 import json
 from pathlib import Path
-import re
 import unittest
 
 import httpx
@@ -182,13 +182,36 @@ class SDKWireTests(unittest.TestCase):
                     self.assertTrue((await m.call_tool("unknown",{})).is_error)
         asyncio.run(run())
 
+    @staticmethod
+    def guarded(source):
+        """Registrations with ``read_only=True``; any form that could hide one is refused."""
+        def named(node):
+            return getattr(node, "attr", getattr(node, "id", None)) == "register_call_tool"
+        nodes = list(ast.walk(ast.parse(source)))
+        calls = [n for n in nodes if isinstance(n, ast.Call) and named(n.func)]
+        imported = any(isinstance(n, ast.alias) and n.name == "register_call_tool" for n in nodes)
+        if imported or sum(map(named, nodes)) != len(calls):
+            raise AssertionError("register_call_tool must be called directly")
+        values = [k for n in calls for k in n.keywords if k.arg in (None, "read_only")]
+        if any(k.arg is None or getattr(k.value, "value", None) is not True for k in values):
+            raise AssertionError("read_only must be a literal True or absent")
+        return len(values)
+
+    def test_output_guard_scan_sees_every_form(self):
+        self.assertEqual(self.guarded("c.register_call_tool(s, validate_input=bool(0),\n read_only=True)"), 1)
+        self.assertEqual(self.guarded("c.register_call_tool(s)"), 0)
+        for source in ("c.register_call_tool(s, **o)", "c.register_call_tool(s, read_only=False)",
+                       "c.register_call_tool(s, read_only=x)", "f = c.register_call_tool",
+                       "from c import register_call_tool as f"):
+            with self.subTest(source=source), self.assertRaises(AssertionError):
+                self.guarded(source)
+
     def test_output_guard_is_limited_to_reviewed_read_only_servers(self):
         # Any other server, above all one with side effects, needs its own review:
         # an error in place of a result could hide an operation already executed.
         source = Path(sdk_compat.__file__).parents[1]
         opted = {p.relative_to(source).as_posix(): n for p in source.rglob("*.py")
-                 if (n := len(re.findall(r"register_call_tool\([^)]*read_only", p.read_text(encoding="utf-8"))))}
-        opted.pop("mcp/sdk_compat.py")
+                 if (n := self.guarded(p.read_text(encoding="utf-8")))}
         self.assertEqual(opted, {
             "mcp/toronto_account_http.py": 1, "mcp/toronto_http.py": 2, "multiprovider/sx_mcp.py": 1,
             "multiprovider/sx_toronto_orders_read_stdio.py": 1, "multiprovider/sx_toronto_realtime_runtime.py": 1})
