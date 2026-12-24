@@ -38,6 +38,9 @@ File 0600 e cartella 0700 dello stesso utente, percorso assoluto senza link
 simbolici in nessun componente; Linux. L'indirizzo è il **proxy** Mainnet, non
 l'indirizzo personale. Se manca, il programma non parte.
 
+Controllo locale del file, senza contattare il provider: `--check-private-read SX_MAINNET_OWNER_BALANCE`
+([guida](PRODUCT_SETUP_TORONTO_READONLY.md#letture-private-del-proprietario)).
+
 ## Tool
 
 Solo `sm_sx_mainnet_owner_balance_read`, senza parametri. Ogni lettura:

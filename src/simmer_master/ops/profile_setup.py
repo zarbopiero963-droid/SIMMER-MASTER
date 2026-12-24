@@ -8,9 +8,10 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
+from pathlib import Path
 from types import MappingProxyType
 
-from ..financial_policy import enforce_discovery
+from ..financial_policy import FinancialBoundaryError, enforce_discovery
 
 # Stable owner-facing profile IDs, never environment aliases/fallbacks.
 _PROFILES = MappingProxyType({
@@ -33,6 +34,31 @@ _PUBLIC_OPS = MappingProxyType({
     'KALSHI_PRODUCTION_PUBLIC': ('get_series_list', 'get_series', 'get_events', 'get_event',
         'get_markets', 'get_market', 'get_market_orderbook', 'get_trades'),
     'POLYMARKET_DIRECT_PUBLIC': ('events', 'markets', 'book', 'price', 'trades', 'resolution'),
+})
+# Private one-owner readers: same IDs as their guides, never a profile above.
+PRIVATE_READS = MappingProxyType({
+    'SIMMER_OWNER_ACCOUNTING': ('simmer', 'simmer_owner_summary_stdio',
+        ('sm_simmer_owner_identity_read', 'sm_simmer_owner_accounting_read'), 'P2_SIMMER_OWNER_ACCOUNTING_READ.md'),
+    'POLYMARKET_OWNER_POSITIONS': ('polymarket', 'polymarket_owner_positions_stdio',
+        ('sm_polymarket_owner_positions_read',), 'P2_POLYMARKET_OWNER_POSITIONS_READ.md'),
+    'SX_MAINNET_OWNER_BALANCE': ('sx_bet', 'sx_mainnet_owner_balance_stdio',
+        ('sm_sx_mainnet_owner_balance_read',), 'P2_SX_MAINNET_OWNER_BALANCE_READ.md'),
+    'KALSHI_OWNER_BALANCE': ('kalshi', 'kalshi_owner_balance_stdio',
+        ('sm_kalshi_owner_balance_read',), 'P2_KALSHI_OWNER_BALANCE_READ.md'),
+})
+# Loader codes are fixed strings; anything else becomes PRIVATE_FILE_DENIED.
+_FILE_CODES = MappingProxyType({
+    'SX_TORONTO_READ_ENV_PATH': 'PRIVATE_FILE_PATH_OR_NAME',
+    'SX_TORONTO_READ_ENV_UNSAFE': 'PRIVATE_FILE_MISSING_OR_UNSAFE',
+    'SX_TORONTO_READ_ENV_INVALID': 'PRIVATE_FILE_FORMAT',
+    'SX_MAINNET_READ_ENV_INVALID': 'PRIVATE_FILE_FORMAT',
+    'KALSHI_PRODUCTION_READ_ENV_INVALID': 'PRIVATE_FILE_FORMAT',
+    'CREDENTIALS_MISSING': 'PRIVATE_FILE_MISSING_OR_UNSAFE',
+    'CREDENTIALS_UNREADABLE': 'PRIVATE_FILE_MISSING_OR_UNSAFE',
+    'CREDENTIALS_UNSAFE': 'PRIVATE_FILE_MISSING_OR_UNSAFE',
+    'CREDENTIALS_FORMAT': 'PRIVATE_FILE_FORMAT',
+    'OWNER_WALLET_UNAVAILABLE': 'PRIVATE_FILE_MISSING_OR_UNSAFE',
+    'OWNER_WALLET_INVALID': 'PRIVATE_FILE_FORMAT',
 })
 PUBLIC_PROFILES = tuple(_PUBLIC_OPS)
 
@@ -97,8 +123,6 @@ async def inspect_public_profile(profile):
     Verify exact names, read-only annotations and JSON Schema validity.
     Do not execute tools/call or start a listener, even if a descriptor drifts.
     """
-    from jsonschema.validators import validator_for
-    from mcp import types
     from ..multiprovider.production_public_stdio import build_server
     plan = profile_plan(profile)
     if profile not in PUBLIC_PROFILES:
@@ -107,13 +131,74 @@ async def inspect_public_profile(profile):
     if (reader.profile.provider != plan['provider']
             or reader.profile.environment.value != plan['environment']):
         raise ProfileSetupError('PROFILE_BINDING_MISMATCH')
-    server = build_server(reader)
+    expected = frozenset('sm_prod_public_' + plan['provider'] + '_' + op for op in _PUBLIC_OPS[profile])
+    names, digest = await _descriptors(build_server(reader), expected)
+    return plan | {'mode': 'OFFLINE_DESCRIPTOR_CHECK', 'descriptor_check': 'PASS',
+                   'tools_count': len(names), 'tool_names': names, 'descriptor_sha256': digest,
+                   'provider_calls': 0, 'tools_call': 'NOT_RUN',
+                   'client_wire': 'NOT_RUN', 'authentic_provider': 'NOT_RUN'}
+
+
+def private_read_plan(name):
+    if type(name) is not str or name not in PRIVATE_READS:
+        raise ProfileSetupError('PRIVATE_READ_NOT_SUPPORTED')
+    provider, module, tools, guide = PRIVATE_READS[name]
+    return {'private_read': name, 'provider': provider, 'environment': 'LIVE', 'mode': 'PLAN_ONLY',
+            'module': 'simmer_master.multiprovider.' + module, 'expected_tools': len(tools),
+            'guide': 'docs/' + guide, 'transport': 'PRIVATE_STDIO_OWNER_READ',
+            'network': 'NOT_RUN', 'provider_calls': 0, 'public_ingress': False, 'service_started': False,
+            'account_access': False, 'execution_enabled': False, 'fallback': False,
+            'next_step': 'CHECK_PRIVATE_READ_OFFLINE', 'operational_certification': 'NOT_RUN'}
+
+
+async def _deny_async_io(*args, **kwargs):
+    _deny_io()
+
+
+def _private_server(name, path):
+    """The real loader and server of one reader, on a transport that refuses everything."""
+    if name == 'SIMMER_OWNER_ACCOUNTING':
+        from ..credentials import load_credentials
+        from ..multiprovider import simmer_owner_summary_stdio as reader
+        # The venue only selects a bucket of the answer; the descriptors do not change.
+        return reader.build_server(reader.OwnerReader(load_credentials(path), 'polymarket', request=_deny_async_io))
+    if name == 'POLYMARKET_OWNER_POSITIONS':
+        from ..multiprovider import polymarket_owner_positions_stdio as reader
+        return reader.build_server(reader.PositionsReader(reader.load_wallet(path), request=_deny_io))
+    if name == 'SX_MAINNET_OWNER_BALANCE':
+        from ..multiprovider import sx_mainnet_owner_balance_stdio as reader
+    else:
+        from ..multiprovider import kalshi_owner_balance_stdio as reader
+    return reader.build_server(reader.BalanceReader(reader.load(path), request=_deny_async_io))
+
+
+async def inspect_private_read(name, path):
+    """Load the owner's private file locally and check the real tools/list; nothing is sent or shown."""
+    plan = private_read_plan(name)
+    path = Path(path)
+    if not path.is_absolute() or '..' in path.parts:
+        raise ProfileSetupError('PRIVATE_FILE_PATH_OR_NAME')
+    try:
+        server = _private_server(name, path)
+    except FinancialBoundaryError:
+        raise
+    except Exception as exc:
+        raise ProfileSetupError(_FILE_CODES.get(str(exc), 'PRIVATE_FILE_DENIED')) from None
+    names, digest = await _descriptors(server, frozenset(PRIVATE_READS[name][2]))
+    return plan | {'mode': 'OFFLINE_PRIVATE_READ_CHECK', 'private_file': 'VALID_FORMAT_AND_PERMISSIONS',
+                   'descriptor_check': 'PASS', 'tools_count': len(names), 'tool_names': names,
+                   'descriptor_sha256': digest, 'tools_call': 'NOT_RUN', 'client_wire': 'NOT_RUN',
+                   'owner_environment_and_key_scope': 'NOT_VERIFIED', 'authentic_provider': 'NOT_RUN'}
+
+
+async def _descriptors(server, expected):
+    from jsonschema.validators import validator_for
+    from mcp import types
     entry = server.get_request_handler('tools/list')
     if entry is None:
         raise ProfileSetupError('DESCRIPTOR_HANDLER_MISSING')
     results = await entry.handler(None, types.PaginatedRequestParams())
     tools = results.tools
-    expected = frozenset('sm_prod_public_' + plan['provider'] + '_' + op for op in _PUBLIC_OPS[profile])
     names = [t.name for t in tools]
     if len(names) != len(expected) or frozenset(names) != expected or results.next_cursor is not None:
         raise ProfileSetupError('DESCRIPTOR_INVENTORY_MISMATCH')
@@ -136,8 +221,4 @@ async def inspect_public_profile(profile):
                             'annotations': annotation.model_dump(mode='json', by_alias=True),
                             'output_schema': tool.output_schema})
     raw = json.dumps(descriptors, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()
-    return plan | {'mode': 'OFFLINE_DESCRIPTOR_CHECK', 'descriptor_check': 'PASS',
-                   'tools_count': len(names), 'tool_names': sorted(names),
-                   'descriptor_sha256': sha256(raw).hexdigest(),
-                   'provider_calls': 0, 'tools_call': 'NOT_RUN',
-                   'client_wire': 'NOT_RUN', 'authentic_provider': 'NOT_RUN'}
+    return sorted(names), sha256(raw).hexdigest()

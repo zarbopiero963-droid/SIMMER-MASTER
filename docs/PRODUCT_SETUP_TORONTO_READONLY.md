@@ -211,6 +211,40 @@ lancio automatico o pubblicazione; `local_launch_ready=false` in questa
 tranche. Per i tre ambienti virtuali non assemblati il piano segnala la
 lacuna senza inventare procedure operative o leggere segreti.
 
+### Letture private del proprietario
+
+`--plan` elenca anche quattro letture private in `private_reads`, separate dagli
+otto profili. Ognuna ha la propria guida, con file, permessi e limiti.
+
+| ID | Guida |
+|---|---|
+| `SIMMER_OWNER_ACCOUNTING` | [Simmer](P2_SIMMER_OWNER_ACCOUNTING_READ.md) |
+| `POLYMARKET_OWNER_POSITIONS` | [Polymarket](P2_POLYMARKET_OWNER_POSITIONS_READ.md) |
+| `SX_MAINNET_OWNER_BALANCE` | [SX Bet Mainnet](P2_SX_MAINNET_OWNER_BALANCE_READ.md) |
+| `KALSHI_OWNER_BALANCE` | [Kalshi Production](P2_KALSHI_OWNER_BALANCE_READ.md) |
+
+Dopo aver preparato il file privato, e prima di ogni lettura autentica:
+
+```text
+simmer-master-setup --check-private-read SX_MAINNET_OWNER_BALANCE --private-file /PERCORSO/PRIVATO/mainnet-read.env --release-dir RELEASE --artifact-sha256 TRUSTED_MANIFEST_SHA256
+```
+
+Il comando verifica la release, poi permessi e formato del file con lo stesso
+codice usato dalla lettura vera, infine nomi e sola lettura degli strumenti. Non
+contatta il provider, non firma, non esegue `tools/call` e non mostra valori,
+nomi di file o percorsi. Per Kalshi controlla anche il file `.key` accanto.
+
+| Codice | Che cosa controllare |
+|---|---|
+| `PRIVATE_FILE_PATH_OR_NAME` | percorso assoluto e nome del file indicato nella guida |
+| `PRIVATE_FILE_MISSING_OR_UNSAFE` | file presente, 0600, cartella 0700, stesso utente, nessun link simbolico |
+| `PRIVATE_FILE_FORMAT` | nomi delle righe e valori come nella guida |
+| `PRIVATE_FILE_DENIED` | altro rifiuto: nessun dettaglio mostrato |
+
+`VALID_FORMAT_AND_PERMISSIONS` riguarda solo il file: **non prova** che la chiave
+funzioni, che il conto sia del proprietario, l'ambiente o i permessi della chiave.
+Quelli restano `NOT_VERIFIED` e la lettura autentica `NOT_RUN`.
+
 ## 7. Un solo connettore Toronto (opt-in)
 
 L'opzione `TORONTO_UNIFIED_READ` usa il dispatcher protetto di [#173](TORONTO_UNIFIED_READ_RESOURCE.md) sull'esatto resource HTTPS `/mcp`, senza un nuovo endpoint account. È alternativa al catalogo legacy sulla stessa risorsa pubblica, non una seconda istanza in parallelo e non una migrazione automatica. Conservare URL e identità del client esistenti quando compatibili; nessun nuovo grant automatico. I due profili legacy e `--check-pair` restano invariati.

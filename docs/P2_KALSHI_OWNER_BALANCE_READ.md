@@ -41,6 +41,9 @@ Tenere la cartella fuori da qualunque copia del repository. File 0600 e cartella
 simbolici in nessun componente; Linux. L'orologio deve essere sincronizzato:
 Kalshi rifiuta uno scarto superiore a 30 secondi.
 
+Controllo locale del file, senza contattare il provider: `--check-private-read KALSHI_OWNER_BALANCE`
+([guida](PRODUCT_SETUP_TORONTO_READONLY.md#letture-private-del-proprietario)).
+
 ## Tool
 
 Solo `sm_kalshi_owner_balance_read`, senza parametri.
