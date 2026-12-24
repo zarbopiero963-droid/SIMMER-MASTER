@@ -228,7 +228,8 @@ asyncio.run(stdio._serve(None))
                 spec = StdioServerParameters(command=sys.executable, args=["-c", script])
                 async with stdio_client(spec) as (read, write):
                     async with ClientSession(read, write) as client:
-                        await client.initialize()
+                        async with asyncio.timeout(20):
+                            await client.initialize()
                         for refused in expected:
                             try:
                                 async with asyncio.timeout(20):
