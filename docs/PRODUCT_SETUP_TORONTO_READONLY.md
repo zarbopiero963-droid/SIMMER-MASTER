@@ -104,8 +104,15 @@ coincide. Non avvia processi.
 - `LOOPBACK_BIND_AVAILABLE_AT_CHECK`: fotografia locale, non proprietà
   permanente della porta. In caso di conflitto, nessun bind alternativo
   implicito e nessuna interruzione di altri servizi.
-  Le connessioni residue di un processo appena arrestato non bloccano il
-  riavvio; un servizio in ascolto sulla porta sì.
+  Dopo l'arresto del nostro server le connessioni residue non bloccano il
+  riavvio; un servizio **in ascolto** sulla porta sì. Due casi limite: un
+  altro programma che ha riservato la porta con `SO_REUSEADDR` ma non è
+  ancora in ascolto può non essere rilevato, e le connessioni residue di un
+  programma che non usa quell'opzione possono bloccare per breve tempo.
+- `ARGUMENTS_INVALID`: opzione o valore non riconosciuti, valore mancante o
+  opzioni incompatibili; le forme ammesse sono in `--help`. Il messaggio non
+  ripete ciò che è stato digitato; i segreti non si passano mai come argomenti,
+  perché restano nella cronologia della shell e nell'elenco dei processi.
 - `RECEIPT_UNAVAILABLE` su una release integra: controllare i permessi di
   `offline-install.json`. L'installer lo crea ora 0600; con le versioni
   precedenti e umask 002 risultava 0664 ed era rifiutato. In quel caso, dopo
