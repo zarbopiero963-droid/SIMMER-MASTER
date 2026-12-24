@@ -36,7 +36,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
-          python-version: '3.12'
+          python-version: '3.11'  # the owner's host; compiled wheels fit one minor version
       - name: Build, seal and prove an offline install
         shell: bash
         run: bash ops/portable/build-setup-bundle.sh "$RUNNER_TEMP/setup-bundle" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -123,7 +123,9 @@ class PrivateSetupBundleTests(unittest.TestCase):
             git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "-C", str(repo)]
             subprocess.run([*git, "init", "-q"], check=True, env=git_env(folder))
             (repo / "marker.txt").write_text("committed")
-            subprocess.run([*git, "add", "marker.txt"], check=True, env=git_env(folder))
+            (repo / ".gitignore").write_text("ignored.txt\n")
+            (repo / "ignored.txt").write_text("only in the checkout")
+            subprocess.run([*git, "add", "marker.txt", ".gitignore"], check=True, env=git_env(folder))
             subprocess.run([*git, "commit", "-q", "-m", "x"], check=True, env=git_env(folder))
             index = repo / ".git/index"
             good = index.read_bytes()
@@ -148,7 +150,8 @@ class PrivateSetupBundleTests(unittest.TestCase):
                     self.assertEqual(run.returncode == 0, step == "none", run.stderr)
                     self.assertEqual(run.stdout, f"commit={commit}\nmanifest_sha256=digest\nwheels=1\n" if step == "none" else "")
                     self.assertEqual("FIXED_CODE" in run.stderr, step == "setup")
-            self.assertEqual((out / "source/marker.txt").read_text(), "committed")  # built from the commit, not the checkout
+            # Built from the commit, not the checkout.
+            self.assertEqual(sorted(p.name for p in (out / "source").iterdir()), [".gitignore", "marker.txt"])
             self.assertEqual(out.stat().st_mode & 0o777, 0o700)
             args = Path(str(log) + ".args").read_text()
             self.assertIn(f"wheel --quiet --disable-pip-version-check {out}/source --wheel-dir {out}/bundle/wheels\n", args)
@@ -168,9 +171,11 @@ class PrivateSetupBundleTests(unittest.TestCase):
     def test_these_tests_never_touch_a_repository_named_by_the_environment(self):
         with tempfile.TemporaryDirectory(prefix="with space ") as folder:
             other = Path(folder, "other")
-            subprocess.run(["git", "init", "-q", str(other)], check=True, env=git_env(folder))
+            # Spelled out: a broken git_env must not let this preparation write elsewhere.
+            safe = {"PATH": os.environ["PATH"], "HOME": folder, "GIT_CONFIG_NOSYSTEM": "1"}
+            subprocess.run(["git", "init", "-q", str(other)], check=True, env=safe)
             (other / "staged.txt").write_text("someone's work")
-            subprocess.run(["git", "-C", str(other), "add", "staged.txt"], check=True, env=git_env(folder))
+            subprocess.run(["git", "-C", str(other), "add", "staged.txt"], check=True, env=safe)
             Path(folder, "config").write_text("[commit]\n gpgsign = true\n[core]\n hooksPath = /nonexistent\n")
 
             def state():

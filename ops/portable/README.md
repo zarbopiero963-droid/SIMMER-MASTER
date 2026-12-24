@@ -34,7 +34,7 @@ installazione fallita non è pronta e non viene riutilizzata.
 ## Pacchetto da CI per i controlli locali
 
 Il workflow `private-setup-bundle.yml` parte **solo a mano** e solo da `main`.
-Costruisce la wheelhouse Linux x86-64 per Python 3.12, prova l'installazione
+Costruisce la wheelhouse Linux x86-64 per **Python 3.11**, prova l'installazione
 senza rete e un controllo offline, poi carica il pacchetto per 7 giorni. Non
 usa segreti, non pubblica un rilascio e non avvia servizi.
 
@@ -42,11 +42,13 @@ usa segreti, non pubblica un rilascio e non avvia servizi.
   pacchetto. Contiene solo codice e dipendenze già pubblici.
 - **Sistema richiesto:** glibc 2.34 o successiva, per la versione attuale di
   `cryptography`. Controllare con `ldd --version` prima di installare.
+- **Python richiesto:** 3.11, con il modulo `venv`. Con un'altra versione
+  l'installazione fallisce: la cartella creata non va riutilizzata.
 
 1. Leggere `commit` e `manifest_sha256` dal riepilogo della run, **non** dal
    pacchetto scaricato. Il commit deve essere quello approvato di `main`.
 2. Scaricare l'artefatto `private-setup-bundle-COMMIT` in una cartella privata.
-3. Installare con `install.py` dello stesso commit, poi usare
+3. Installare con `python3.11` e `install.py` dello stesso commit, poi usare
    `simmer-master-setup` con lo stesso digest
    ([guida](../../docs/PRODUCT_SETUP_TORONTO_READONLY.md#letture-private-del-proprietario)).
 
