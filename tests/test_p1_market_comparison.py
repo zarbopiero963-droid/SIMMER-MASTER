@@ -123,6 +123,8 @@ class MarketComparisonLimitsTest(unittest.TestCase):
         values = {name: getattr(self.target, name) for name in self.target.__dataclass_fields__}
         with self.assertRaisesRegex(ValueError, "Neutral"):
             compare_markets(self.source, OtherMarket(**values))
+        shared = compare_markets(market("sx_bet", Environment.LIVE), market("kalshi", Environment.LIVE))
+        self.assertEqual({row["status"] for row in shared["fields"]}, {"EQUAL"})
         live = compare_markets(self.source, market("sx_bet", Environment.LIVE))
         self.assertEqual((live["target"]["environment"], live["executable"]), ("LIVE", False))
 

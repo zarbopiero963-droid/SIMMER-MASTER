@@ -592,6 +592,19 @@ class SingleJournalTest(unittest.TestCase):
                 self.assertEqual(self.observe(view, [second], at=40), "ESITO_INCERTO")
                 self.assert_uncertain()
 
+    def test_every_fill_field_counts_at_the_same_revision(self):
+        done, amounts = order("INACTIVE", 0, "FILLED"), {"settleReturnAmount": "180", "settleFeeAmount": "1"}
+        base = dict(settled(100, 180), ceRefundAmount="5", ceRefundFeeAmount="1")
+        changes = ({"tradeId": "trade-2"}, {"matchId": "match-2"}, {"isMaker": False}, {"ceRefundAmount": "9"},
+                   {"ceRefundFeeAmount": "3"}, {"settlement": dict(amounts, settleReturnAmount="170")},
+                   {"settlement": dict(amounts, settleCeRefundAmount="4")})
+        for change in changes:
+            with self.subTest(change=change):
+                self.fresh()
+                self.observe(done, [base], complete=False)
+                self.assertEqual(self.observe(done, [base | change], at=40), "ESITO_INCERTO")
+                self.assert_uncertain()
+
     def test_ambiguous_same_revision_needs_a_newer_one(self):
         self.record()
         for row in (order(), order(remaining=90)):

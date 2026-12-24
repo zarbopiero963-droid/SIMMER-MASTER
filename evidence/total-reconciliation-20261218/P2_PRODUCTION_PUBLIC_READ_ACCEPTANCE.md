@@ -79,3 +79,38 @@ Fonti: https://docs.sx.bet/api-reference/get-markets-active e
 https://docs.sx.bet/developers/markets-and-events. Nessun grado di
 completezza globale dichiarato per una pagina non atomica.
 La revisione indipendente e CI devono verificare lo SHA esatto prima del merge.
+
+## Campione autentico di lettura pubblica, 24 dicembre 2026
+
+Main `c645d9a200d48acc38cf6f6bfbd74778a4e44619`, 10:23 UTC. 14 GET pubbliche
+e anonime, una alla volta, senza ripetizioni, con arresto del profilo al primo
+429. Nessuna credenziale, scrittura o servizio avviato. Lettori integrati
+chiamati direttamente, **non** tramite MCP. Il trasporto è stato adattato nel
+solo script di prova: il container di sviluppo esce da un proxy, che i lettori
+ignorano per scelta. Senza adattamento l'esito è `TRANSPORT_FAILED`, che non
+dice nulla sul provider. Trasporto `direct()` originale: NOT_RUN con successo.
+
+| Profilo | Risposta autentica accettata | Non provato |
+|---|---|---|
+| SX Bet Mainnet | metadata (chain 4162), mercati attivi (3), mercato per hash (1), trade pubblici (3) | altre 8 operazioni, pagine successive |
+| Polymarket diretto | eventi (2), mercati (5), book, prezzo | trade: 429 alla prima richiesta; risoluzione |
+| Simmer produzione | health HTTP 200 | venue e mercati autenticati |
+| Kalshi Production | nessuna: 429 alla prima richiesta | tutte le 8 operazioni |
+
+I 429 possono dipendere dall'indirizzo di uscita condiviso del container: non
+provano un limite del provider per l'installazione dell'utente.
+
+Osservazioni, nessun difetto dimostrato:
+- SX restituisce `maintenancePostOnlyMode`, `limits.rfqRequestTtlSeconds`,
+  `binaryOnly` e `tradingModes`, assenti dalle pagine ufficiali consultate
+  ([mercati](https://docs.sx.bet/api-reference/get-markets-active),
+  [metadata](https://docs.sx.bet/api-reference/get-metadata-obv3)), e
+  `participantOneId`/`participantTwoId`, ritirati dalla documentazione il
+  23 novembre 2026 ([changelog](https://docs.sx.bet/changelog)). La proiezione
+  li omette, come previsto per i campi non documentati.
+- Polymarket ha restituito prezzo `0` per un book vuoto su entrambi i lati. Il
+  lettore conserva il valore del provider: chi lo usa non deve leggerlo come
+  una quota negoziabile.
+
+Il campione non prova completezza, freschezza, disponibilità continuativa o
+idoneità all'esecuzione. P2 resta RESIDUA.
