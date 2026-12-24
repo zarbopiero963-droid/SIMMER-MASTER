@@ -146,12 +146,14 @@ def _position(row, wallet, status):
     return result
 
 
-def _page(raw, wallet, status, limit):
+def _page(raw, wallet, status, limit, archived):
     rows = raw["data"]
     if type(rows) is not list or len(rows) > limit:
         raise ValueError
     rows = [_position(row, wallet, status) for row in rows]
     if len({(r["condition_id"], r["token_id"]) for r in rows}) != len(rows):
+        raise ValueError
+    if not archived and any(r.get("archived") for r in rows):
         raise ValueError
     paging = _object(raw["pagination"])
     token = paging.get("next_cursor")
@@ -182,8 +184,8 @@ class PositionsReader:
         if handle is None:
             filters = (args.get("status", "OPEN"), args.get("include_archived", False), int(args.get("limit", 20)))
         else:
-            # The handle alone continues a walk: the provider silently broadens
-            # the result when a page omits or changes the first page's filters.
+            # The handle alone continues a walk: its cursor does not carry every
+            # filter, so an omitted one can silently broaden the provider result.
             if handle not in self._cursors or len(args) != 1:
                 raise ReadDenied("CURSOR_SCOPE_DENIED")
             _, filters, token, seen = self._cursors[handle]
@@ -203,7 +205,7 @@ class PositionsReader:
             raise ReadDenied("INVALID_RESPONSE")
         rows, following = _page(_object(json.loads(
             body, parse_float=Decimal, parse_constant=_constant, object_pairs_hook=_unique)),
-            self._wallet, status, limit)
+            self._wallet, status, limit, archived)
         received = self._clock()
         if type(received) is not datetime or received.utcoffset() is None:
             raise ReadDenied("INVALID_CLOCK")
@@ -287,7 +289,7 @@ class _Parser(argparse.ArgumentParser):
 
 
 def main(argv=None):
-    logging.disable(logging.CRITICAL)
+    logging.disable(logging.CRITICAL)  # httpx logs the whole URL, wallet included, at INFO
     parser = _Parser(description=__doc__, allow_abbrev=False)
     parser.add_argument("--wallet-file", required=True, help="absolute path of a private file with one address")
     args = parser.parse_args(argv)
