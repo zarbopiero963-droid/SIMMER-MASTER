@@ -1,6 +1,8 @@
 """Actual SDK2 modern/legacy wire proof, no provider or account egress."""
 import asyncio
 import json
+from pathlib import Path
+import re
 import unittest
 
 import httpx
@@ -178,6 +180,64 @@ class SDKWireTests(unittest.TestCase):
                     audited=await m.call_tool("sm_admin_audit",{})
                     self.assertEqual(json.loads(audited.content[0].text),{"kind":"fixture"})
                     self.assertTrue((await m.call_tool("unknown",{})).is_error)
+        asyncio.run(run())
+
+    def test_output_guard_is_limited_to_reviewed_read_only_servers(self):
+        # Any other server, above all one with side effects, needs its own review:
+        # an error in place of a result could hide an operation already executed.
+        source = Path(sdk_compat.__file__).parents[1]
+        opted = {p.relative_to(source).as_posix(): n for p in source.rglob("*.py")
+                 if (n := len(re.findall(r"register_call_tool\([^)]*read_only", p.read_text(encoding="utf-8"))))}
+        opted.pop("mcp/sdk_compat.py")
+        self.assertEqual(opted, {
+            "mcp/toronto_account_http.py": 1, "mcp/toronto_http.py": 2, "multiprovider/sx_mcp.py": 1,
+            "multiprovider/sx_toronto_orders_read_stdio.py": 1, "multiprovider/sx_toronto_realtime_runtime.py": 1})
+
+    def test_other_servers_keep_their_exact_result(self):
+        result = types.CallToolResult(content=[types.TextContent(type="text", text="a\ud800b")], is_error=False)
+
+        async def run():
+            server = sdk_compat.new_server("fixture")
+
+            @sdk_compat.register_call_tool(server, validate_input=False)
+            async def call(name, arguments):
+                return result
+            return await sdk_compat.call_tool_delegate(server)(
+                None, types.CallToolRequestParams(name="any", arguments={}))
+        self.assertIs(asyncio.run(run()), result)
+
+    def test_every_handler_result_is_encodable_before_the_wire(self):
+        bad = "a\ud800b"
+        text = [types.TextContent(type="text", text=bad)]
+        cases = {"dict": {"value": bad}, "key": {bad: 1}, "nested": {"rows": [{"value": bad}]},
+                 "content": text, "pair": (text, {"ok": 1}),
+                 "result": types.CallToolResult(content=text, is_error=False),
+                 "error": ValueError(bad), "valid": {"value": "\U0001f600\u0085\n"}}
+
+        async def run():
+            server = sdk_compat.new_server("fixture")
+
+            @sdk_compat.register_list_tools(server)
+            async def tools():
+                return [types.Tool(name=name, input_schema={"type": "object"}) for name in cases]
+
+            @sdk_compat.register_call_tool(server, read_only=True)
+            async def call(name, arguments):
+                if isinstance(cases[name], Exception):
+                    raise cases[name]
+                return cases[name]
+
+            handler = sdk_compat.call_tool_delegate(server)
+            for name in cases:
+                result = await handler(None, types.CallToolRequestParams(name=name, arguments={}))
+                with self.subTest(name=name):
+                    self.assertEqual(result.is_error, name != "valid")
+                    result.model_dump_json()
+                    if name == "valid":
+                        self.assertEqual(result.structured_content, cases["valid"])
+                    else:
+                        self.assertEqual([c.text for c in result.content], ["INVALID_RESPONSE"])
+                        self.assertIsNone(result.structured_content)
         asyncio.run(run())
 
     def test_auto_and_forced_modern_in_process(self):

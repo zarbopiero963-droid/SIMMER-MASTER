@@ -20,7 +20,7 @@ from simmer_master.multiprovider import polymarket_public as poly
 from simmer_master.multiprovider import production_public as p2
 from simmer_master.multiprovider import production_public_stdio as stdio
 from simmer_master.multiprovider.production_public_stdio import build_server
-from test_kalshi_public_r104 import MARKET, SERIES
+from test_kalshi_public_r104 import EVENT, MARKET, SERIES
 from test_p2_production_public import NOW, Scripted, meta, sx_envelope
 from test_polymarket_public import CONDITION, book, market_row
 
@@ -226,15 +226,38 @@ asyncio.run(stdio._serve(None))
                 paths = [str(Path(__file__).parent), str(Path(stdio.__file__).parents[2])]
                 script = self.SCRIPT % (paths, json.dumps(answers), provider)
                 spec = StdioServerParameters(command=sys.executable, args=["-c", script])
-                async with asyncio.timeout(60), stdio_client(spec) as (read, write):
+                async with stdio_client(spec) as (read, write):
                     async with ClientSession(read, write) as client:
                         await client.initialize()
                         for refused in expected:
-                            result = await client.call_tool(tool(provider, op), {})
+                            try:
+                                async with asyncio.timeout(20):
+                                    result = await client.call_tool(tool(provider, op), {})
+                            except TimeoutError:
+                                self.fail("the process no longer answers after the provider text")
                             self.assertEqual(result.is_error, refused, result.content)
                             if refused:
                                 self.assertEqual([c.text for c in result.content], ["INVALID_RESPONSE"])
                                 self.assertIsNone(result.structured_content)
+
+
+    async def test_refused_page_never_displaces_a_valid_cursor(self):
+        def page(ticker, title="ok", cursor="next"):
+            return 200, {"events": [EVENT | {"event_ticker": ticker, "title": title, "markets": []}],
+                         "milestones": [], "cursor": cursor}
+        answers = Scripted(page("A1"), page("B1"), *[page("C1", "a\ud800b")] * 3, page("A2", cursor=""))
+        server = build_server(reader("kalshi", answers))
+        events = tool("kalshi", "get_events")
+        with patch.object(stdio, "MAX_CURSORS", 2):
+            async with create_connected_server_and_client_session(server) as client:
+                held = [(await client.call_tool(events, {})).structured_content["next_cursor"] for _ in range(2)]
+                for _ in range(3):
+                    self.assertEqual([c.text for c in (await client.call_tool(events, {})).content],
+                                     ["INVALID_RESPONSE"])
+                # Two walks fill the store: a third entry would evict the oldest.
+                result = await client.call_tool(events, {"cursor": held[0]})
+                self.assertFalse(result.is_error, result.content)
+                self.assertEqual(result.structured_content["data"]["events"][0]["event_ticker"], "A2")
 
 
 class DirectTransportTests(TestCase):

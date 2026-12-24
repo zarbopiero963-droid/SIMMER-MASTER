@@ -109,7 +109,8 @@ coincide. Non avvia processi.
   altro programma che ha riservato la porta con `SO_REUSEADDR` ma non è
   ancora in ascolto può non essere rilevato, e le connessioni residue di un
   programma che non usa quell'opzione possono bloccare per breve tempo.
-- `ARGUMENTS_INVALID`: opzione o valore non riconosciuti. Il messaggio non
+- `ARGUMENTS_INVALID`: opzione o valore non riconosciuti, valore mancante o
+  opzioni incompatibili; le forme ammesse sono in `--help`. Il messaggio non
   ripete ciò che è stato digitato; i segreti non si passano mai come argomenti,
   perché restano nella cronologia della shell e nell'elenco dei processi.
 - `RECEIPT_UNAVAILABLE` su una release integra: controllare i permessi di

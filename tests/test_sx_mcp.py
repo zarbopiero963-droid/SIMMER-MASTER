@@ -91,6 +91,10 @@ def book_config(clock):
 
 
 def fixture_config(mode):
+    if mode == "unencodable":
+        # A lone surrogate, valid in JSON escapes and impossible in UTF-8.
+        return config("public", transport(PUBLIC | {
+            "get_sports": ("/sports", {}, [{"sportId": 1, "label": "a\ud800b"}])}))
     opts = config(mode)
     if mode == "all":
         opts.update(book=book_config(lambda: 3), singles=SingleScenario(BINDING, order(), (), 10, 5))
@@ -156,6 +160,25 @@ class TestSXMCP(unittest.TestCase):
                     self.assertTrue((await client.call_tool(name, args)).is_error)
         for mode in ("public", "all"):
             asyncio.run(asyncio.wait_for(run(mode), timeout=30))
+
+    def test_unencodable_provider_text_never_ends_the_process(self):
+        async def run():
+            path = Path(__file__).resolve()
+            opts = StdioServerParameters(command=sys.executable, args=[str(path), "--fixture-server", "unencodable"],
+                                         env={"PYTHONPATH": str(path.parents[1] / "src"), "PATH": os.defpath})
+            async with stdio_client(opts) as (rd, wr), ClientSession(rd, wr) as client:
+                await client.initialize()
+                for name, refused in (("sm_sx_get_sports", True), ("sm_sx_get_leagues", False)):
+                    try:
+                        async with asyncio.timeout(20):
+                            result = await client.call_tool(name, {})
+                    except TimeoutError:
+                        self.fail("the process no longer answers after the provider text")
+                    self.assertEqual(result.is_error, refused, result.content)
+                    if refused:
+                        self.assertEqual([c.text for c in result.content], ["INVALID_RESPONSE"])
+                        self.assertIsNone(result.structured_content)
+        asyncio.run(run())
 
     def test_exact_input_and_query_mapping_then_semantic_rejection(self):
         log = []

@@ -64,7 +64,13 @@ def register_list_tools(server):
     return _register(server, "tools/list", types.PaginatedRequestParams, wrap)
 
 
-def register_call_tool(server, *, validate_input=True):
+def register_call_tool(server, *, validate_input=True, read_only=False):
+    """``read_only`` is an explicit opt-in for servers that only read.
+
+    There a result the SDK cannot serialize becomes INVALID_RESPONSE instead of
+    ending the process. Never opt in a server with side effects: an error could
+    hide an operation already carried out.
+    """
     import json
     import jsonschema
     from mcp import types
@@ -73,8 +79,22 @@ def register_call_tool(server, *, validate_input=True):
     def error(message):
         return types.CallToolResult(content=[types.TextContent(type="text", text=message)], is_error=True)
 
+    def encodable(result):
+        # What the SDK cannot serialize ends the whole STDIO process, e.g. a
+        # lone surrogate that JSON escapes let into provider text. Same
+        # serializer as the wire; PydanticSerializationError is a ValueError.
+        try:
+            result.model_dump_json()
+        except ValueError:
+            return error("INVALID_RESPONSE")
+        return result
+
     def wrap(fn):
         async def handler(ctx, params):
+            result = await respond(ctx, params)
+            return encodable(result) if read_only else result
+
+        async def respond(ctx, params):
             try:
                 args = params.arguments or {}
                 entry = server.get_request_handler("tools/list")
