@@ -117,6 +117,54 @@ Osservazioni, nessun difetto dimostrato:
 Il campione non prova completezza, freschezza, disponibilità continuativa o
 idoneità all'esecuzione. P2 resta RESIDUA.
 
+## Kalshi GetSeriesList: contratto e limiti, 24 dicembre 2026
+
+La verifica autentica (#113, commento 8033796440) ha accettato 26 strumenti
+su 27. `get_series_list` è stato rifiutato con `INVALID_RESPONSE`, anche con
+un filtro; una diagnostica dello stesso endpoint ha superato il limite di 16 MiB.
+
+Contratto ufficiale ([GET /series](https://docs.kalshi.com/api-reference/market/get-series-list),
+OpenAPI 3.42.0, SHA-256 `3f5186f26b75e1c1248e2c653e1f1314f932f82600259daf70396f4e42dff2e3`,
+letto il 24/12/2026; il pin del codice resta quello precedente):
+- filtri `category`, `tags`, `min_updated_ts`; **nessun cursore né `limit`**.
+  La risposta è unica e non si può dividere in pagine;
+- `category` è esatto e distingue le maiuscole; una serie può avere più
+  categorie e `categories` può essere vuoto. L'unione delle categorie contiene
+  duplicati e **non prova la completezza**;
+- `min_updated_ts` seleziona solo le serie modificate dopo l'istante indicato;
+- `tags` è obbligatorio ma **annullabile**.
+
+Difetto corretto: una sola serie con `tags: null` faceva rifiutare l'intera
+risposta. Ora il valore resta `null`, distinto da un elenco vuoto. È una causa
+possibile, non dimostrata, del rifiuto con filtro. Per il client nulla cambia
+negli errori: una risposta oltre il limite resta `INVALID_RESPONSE`. La causa
+`RESPONSE_TOO_LARGE` è solo diagnostica locale (`ReadError.detail`) per chi
+chiama il lettore in Python: non è inviata tramite MCP né registrata dal
+processo STDIO. In Kalshi è sempre presente; in SX e Simmer solo quando il
+limite scatta nel trasporto diretto; in Polymarket non esiste.
+
+Un a capo o una tabulazione in un titolo o nelle regole faceva rifiutare
+l'intera risposta, caso non osservato finora in dati autentici. Il contratto
+non li esclude: nei soli testi descrittivi ora sono conservati come pubblicati.
+Gli altri caratteri di controllo ASCII, e qualsiasi carattere di controllo ASCII
+in identificativi, categorie ed etichette, restano rifiutati.
+
+Un testo che UTF-8 non può codificare (surrogato Unicode isolato, possibile con
+gli escape JSON) terminava il processo STDIO: riprodotto con Kalshi e SX, mai
+osservato in dati autentici. Ora il confine di uscita comune ai quattro profili
+risponde `INVALID_RESPONSE` e il processo continua a servire.
+
+Limiti invariati: 16 MiB in lettura e 2 MiB in uscita MCP. L'elenco senza filtri
+resta rifiutato finché la risposta supera il limite. Anche una categoria letta
+per intero può superare l'uscita MCP (`RESULT_TOO_LARGE_REDUCE_PAGE`), e questo strumento non ha una pagina da
+ridurre: residuo aperto.
+
+Lettura autentica con filtro dopo la correzione di `tags`, eseguita da Dot su
+main `15786be` ([#113](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/113#issuecomment-8035683504)):
+PASS su una sola categoria, 474 serie distinte, 44 con `tags` nullo. Non prova
+la completezza globale né la causa esatta del rifiuto precedente. Con la
+conservazione degli a capo: NOT_RUN.
+
 ## Criteri di accettazione e prove, 24 dicembre 2026
 
 Criterio DAG: «quattro profili espliciti in GET, senza fallback; prove offline,
@@ -131,7 +179,8 @@ provenienza; autenticazione privata solo se già autorizzata». Test in
 | Provenienza | B: risposta MCP completa per uno strumento per profilo; etichetta HTTPS e ora di ricezione sui quattro trasporti fissati, con client HTTP sostituito; ora letta dopo la risposta. A: operazione corretta per i 27 strumenti | l'ora di ricezione non prova la freschezza del dato |
 | Autenticazione privata | A: nessuna rotta o parametro di account; per Polymarket in `tests/test_polymarket_public.py`. B: intestazioni esattamente `Accept` e `Accept-Encoding` nei quattro trasporti, anche con una chiave sintetica nell'ambiente | letture private NOT_RUN, serve autorizzazione specifica |
 
-Fuori da questi criteri e ancora aperti: trasporto `direct()` autentico su una
-rete senza proxy, Kalshi autentico, uso via MCP con dati reali, integrazione con
-D1, P1 e MCP remoto. La tabella non dichiara P2 completata: lo stato resta
+Letture pubbliche autentiche via MCP: ciascuno dei 27 strumenti ha almeno una
+prova di Dot, su due revisioni e campioni diversi (#113, commenti 8033796440 e
+8035683504). Fuori da questi criteri e ancora aperti: letture private,
+completezza globale, esercizio H24, integrazione con D1, P1 e MCP remoto. La tabella non dichiara P2 completata: lo stato resta
 RESIDUA fino alla valutazione di revisione e integratore.

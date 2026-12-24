@@ -1,6 +1,7 @@
 import json
 import unittest
 from datetime import datetime, timezone
+from unittest.mock import patch
 
 from simmer_master.multiprovider.availability import Availability
 from simmer_master.multiprovider.core import Environment, MarketKey, Profile
@@ -150,6 +151,84 @@ class Reference(unittest.TestCase):
             api=KalshiPublicRead(DEMO_PUBLIC,lambda *_:(200,payload),lambda:NOW)
             with self.assertRaisesRegex(ReadError,"INVALID_RESPONSE"):
                 api.read("GetSeriesList")
+
+    def test_null_series_tags_are_valid_and_stay_null(self):
+        # Official schema: tags is required and nullable, categories is not nullable.
+        rows=[SERIES,SERIES|{"ticker":"NOTAGS","tags":None}]
+        api,_=self.make(result={"series":rows})
+        self.assertEqual([r["tags"] for r in api.read("GetSeriesList",category="Fixture").data["series"]],[[],None])
+        api,_=self.make(result={"series":rows[1]})
+        self.assertIsNone(api.read("GetSeries",series_ticker="NOTAGS").data["series"]["tags"])
+        for change in ({"categories":None},{"tags":"x"},{"tags":[None]},{"tags":{}}):
+            api,_=self.make(result={"series":[SERIES|change]})
+            with self.subTest(change=change),self.assertRaisesRegex(ReadError,"INVALID_RESPONSE"):
+                api.read("GetSeriesList")
+
+    def test_line_breaks_in_descriptive_text_are_kept_exactly(self):
+        text="First line\nsecond\tcolumn\r\nend"
+        series=SERIES|{"title":text}
+        market=MARKET|{"title":text,"rules_primary":text,"rules_secondary":text}
+        event=EVENT|{"title":text,"sub_title":text,"markets":[market]}
+        milestone={"id":"m-1","title":text}
+        api,_=self.make(result={"series":[series]})
+        self.assertEqual(api.read("GetSeriesList").data["series"][0]["title"],text)
+        api,_=self.make(result={"events":[event],"milestones":[milestone],"cursor":""})
+        data=api.read("GetEvents").data
+        row=data["events"][0]
+        self.assertEqual([row["title"],row["sub_title"],row["markets"][0]["rules_primary"],
+                          row["markets"][0]["rules_secondary"],data["milestones"][0]["title"]],[text]*5)
+        # Other control characters stay refused, and identifiers accept none.
+        for bad in ({"title":"a\x00b"},{"title":"a\x1bb"},{"title":"a\x7fb"},{"title":"\n"*8193},{"title":["a"]},{"ticker":"SER\nIES"},
+                    {"category":"a\nb"},{"tags":["a\nb"]}):
+            api,_=self.make(result={"series":[SERIES|bad]})
+            with self.subTest(bad=bad),self.assertRaisesRegex(ReadError,"INVALID_RESPONSE"):
+                api.read("GetSeriesList")
+
+    def test_every_field_keeps_its_own_text_rule(self):
+        def read(operation, wrapper, row, name, value):
+            api,_=self.make(result={wrapper:[row|{name:value}],**({} if wrapper=="series" else {"cursor":""})})
+            return api.read(operation).data[wrapper][0][name]
+        prose=[("GetSeriesList","series",SERIES,"title",8192)]
+        prose+=[("GetEvents","events",EVENT,name,8192) for name in ("title","sub_title")]
+        prose+=[("GetMarkets","markets",MARKET,name,65536) for name in
+                ("title","subtitle","yes_sub_title","no_sub_title","rules_primary","rules_secondary")]
+        rigid=[("GetSeriesList","series",SERIES,name) for name in ("ticker","frequency","category")]
+        rigid+=[("GetEvents","events",EVENT,name) for name in ("category","collateral_return_type")]
+        rigid+=[("GetMarkets","markets",MARKET,name) for name in ("ticker","price_level_structure","settlement_bounds_type")]
+        for operation,wrapper,row,name,limit in prose:
+            with self.subTest(operation=operation,name=name):
+                for value in ("a\nb\tc\r\nd","\n"+"x"*(limit-1)):
+                    self.assertEqual(read(operation,wrapper,row,name,value),value)
+                for value in ("x"*(limit+1),"\n"+"x"*limit,*(f"a{chr(c)}b" for c in (*range(32),127)
+                                                            if c not in (9,10,13))):
+                    with self.assertRaisesRegex(ReadError,"INVALID_RESPONSE"):
+                        read(operation,wrapper,row,name,value)
+        for operation,wrapper,row,name in rigid:
+            for value in ("a\nb","a\tb","a\rb"):
+                with self.subTest(operation=operation,name=name,value=value), \
+                        self.assertRaisesRegex(ReadError,"INVALID_RESPONSE"):
+                    read(operation,wrapper,row,name,value)
+        for name in ("category","type"):
+            api,_=self.make(result={"events":[EVENT],"milestones":[{"id":"m-1",name:"a\nb"}],"cursor":""})
+            with self.subTest(milestone=name),self.assertRaisesRegex(ReadError,"INVALID_RESPONSE"):
+                api.read("GetEvents")
+
+    def test_oversized_response_keeps_the_public_code_and_records_the_cause(self):
+        body=json.dumps({"series":[SERIES]}).encode()
+        for limit,ok in ((len(body),True),(len(body)-1,False)):
+            api=KalshiPublicRead(PRODUCTION_PUBLIC,lambda *_:(200,body),lambda:NOW)
+            with patch("simmer_master.multiprovider.kalshi_public.MAX_RESPONSE",limit):
+                if ok:
+                    self.assertEqual(len(api.read("GetSeriesList").data["series"]),1)
+                else:
+                    with self.assertRaises(ReadError) as error:
+                        api.read("GetSeriesList")
+                    self.assertEqual((error.exception.code,str(error.exception)),("INVALID_RESPONSE",)*2)
+                    self.assertEqual(error.exception.detail,"RESPONSE_TOO_LARGE")
+        api,_=self.make(result=[])
+        with self.assertRaises(ReadError) as error:
+            api.read("GetSeriesList")
+        self.assertEqual((error.exception.code,error.exception.detail),("INVALID_RESPONSE",None))
 
     def test_unpaged_market_lookup_and_event_milestone_projection(self):
         second=MARKET|{"ticker":"OTHER"}
