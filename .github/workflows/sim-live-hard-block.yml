@@ -37,7 +37,8 @@ jobs:
           tmp="$(mktemp -d)"
           trap 'rm -rf -- "$tmp"' EXIT
           cd "$tmp"
-          env -i "PATH=$PATH" "HOME=$tmp" python -I - <<'PY'          import importlib, pathlib, sys
+          env -i "PATH=$PATH" "HOME=$tmp" python -I - <<'PY'
+          import importlib, pathlib, sys
           import simmer_master
           # Listed from the files, not by importing: a broken package cannot hide its children.
           root = pathlib.Path(simmer_master.__file__).parent
