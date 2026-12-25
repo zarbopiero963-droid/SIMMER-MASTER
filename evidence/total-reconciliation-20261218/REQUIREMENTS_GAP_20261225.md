@@ -58,7 +58,7 @@ Le voci **non sono funzioni uniche**: lo stesso bisogno compare in più issue (p
 | 77-03 | client indipendenti: Grok, Codex, OpenClaw | SUP-07 |
 | 103-03 | distribuzione dei dati via REST, SDK e dashboard del progetto | SUP-08 |
 | 104-03 | accesso tramite REST e SDK del progetto | SUP-08 |
-| 113-04 | firma, custodia e idoneità per ogni provider (M18) | SUP-L2 |
+| 113-04 | firme, custodia e idoneità documentate per ogni provider, modalità isolate (M18) | SUP-L2 |
 | 113-05 | certificazione con fondi reali | SUP-L3 |
 
 ## 4. Perché non sono emersi prima
@@ -92,10 +92,10 @@ Totale: **9 pacchetti, 16–25 PR**. Le stime sono di massima, basate sulla dime
 | Pacchetto | Contenuto | PR stimate | Limiti | Requisiti |
 |---|---|---:|---|---|
 | SUP-L1 | Interruttore LIVE dell'amministratore, spento, provato solo con fixture | 1–2 | nuovo mandato del proprietario | 98-10, 98-12, 98-13 |
-| SUP-L2 | Invio reale per quattro provider, firmatario isolato, riscatto | 5–8 | denaro reale, custodia e idoneità legale per ogni servizio | 98-11, 88-10, 113-04 |
+| SUP-L2 | Invio reale per quattro provider, firma separata (dedotta), riscatto | 5–8 | denaro reale, custodia e idoneità legale per ogni servizio | 98-11, 88-10, 113-04 |
 | SUP-L3 | Certificazione con fondi reali, una per provider | 0–4 | budget reale 0 €; non eseguibile con i vincoli attuali | 113-05 |
 
-Il requisito della #98 è chiaro: l'amministratore deve poter attivare LIVE. La stessa issue vieta l'attivazione durante sviluppo e test. Le decisioni successive hanno approvato solo adattatori spenti. Le due cose sono compatibili, ma **nessuna unità porta all'attivazione**. SUP-L3 non è sviluppo: sono qualifiche.
+Il requisito della #98 è chiaro: l'amministratore deve poter attivare LIVE. Compare anche fra i criteri di accettazione («Pannello e API amministrativa permettono al proprietario di gestire autonomamente profili/scope e l'attivazione LIVE»). La stessa issue vieta l'attivazione durante sviluppo e test. Le decisioni successive hanno approvato solo adattatori spenti. Le due cose sono compatibili, ma **nessuna unità porta all'attivazione**. SUP-L3 non è sviluppo: sono qualifiche.
 
 ### 5.3 Solo cambiando piano presso il provider
 
@@ -118,7 +118,32 @@ Il requisito della #98 è chiaro: l'amministratore deve poter attivare LIVE. La 
 
 Nessuno di questi pacchetti blocca il collaudo PAPER di 24 ore previsto dopo Q4.
 
-## 7. Metodo e limiti
+## 7. Confronto con il censimento parallelo
+
+Lo stesso giorno un secondo censimento indipendente è stato pubblicato in [#88](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88#issuecomment-8071334560). I due lavori non si sono influenzati.
+
+| Punto | Esito |
+|---|---|
+| Attivazione LIVE della #98 fuori dal DAG | concordi |
+| Configurabilità universale (88-27): 285 moduli censiti, nessuno esaminato nel merito | concordi; l'audit di quelle 285 righe è già in corso in una PR documentale separata |
+| RB13, RB17, trailing stop, hedging, DD05–DD07, notifiche: deboli o assenti nei criteri | concordi |
+| Nuove unità necessarie | **divergenti**: quel censimento indica «zero dimostrate finora», questo stima 9 pacchetti |
+
+La divergenza dipende dal criterio. Il censimento parallelo considera assegnato un requisito che ha un'unità responsabile e propone di completarlo lì. Questo lo considera parziale se l'unità è già chiusa senza la funzione, o se il criterio non lo cita. I pacchetti possono quindi diventare **unità nuove oppure estensioni di unità esistenti**: il lavoro stimato resta, cambia la collocazione. Per unità già integrate (`R1`, `B1`, `T1`, `M1`, `D1`, `U-98-ADMIN`, `FU-98-B7`) serve comunque una PR in più. Decide il proprietario.
+
+## 8. Precisazioni sull'audit della PR #224
+
+Dalla revisione indipendente R2 (approvabile, sette rilievi non bloccanti):
+
+- `PRODUCT-OPS` segue `PRODUCT-SETUP` e l'installazione permanente richiede un'approvazione separata: non è lavorabile subito. Anche `P2` ha una parte che richiede prove separate.
+- Installazione del motore in `PRODUCT-SETUP`, servizio permanente in `PRODUCT-OPS`.
+- La contabilità su PostgreSQL (M10) resta un criterio di `MP-LEDGER` e `MP-LEDGER-ATTR`; `PRODUCT-OPS` è solo la sede proposta.
+- Trailing stop e hedging: il registro in #88 indica `T1 / Q4` per Polymarket PAPER e `R1 / T1 / Q1` per Toronto. Se il proprietario conferma quella sede, SUP-04 vi confluisce.
+- I due provider nello stesso programma chiudono la lacuna di `R103`; non sono un nuovo criterio di `Q4`.
+- L'approvazione di `Q4` in tre PR era subordinata a CI verde e revisione indipendente della #224.
+- Esecuzione automatica reale e certificazione con fondi reali: l'esecuzione reale resta riservata al titolare (#181, 8071011835).
+
+## 9. Metodo e limiti
 
 - Letti integralmente: corpo e commenti di #98 e #101; corpo della #88. Dei 634 commenti della #88 sono stati indicizzati tutti e letti per intero quelli con decisioni o mandati del proprietario individuati dalla ricerca.
 - Controllo incrociato su #77, #103, #104, #113 e #115: solo i requisiti non già presenti nelle prime tre. Per queste issue il censimento **non è riga per riga**.
@@ -126,7 +151,7 @@ Nessuno di questi pacchetti blocca il collaudo PAPER di 24 ore previsto dopo Q4.
 - Le classificazioni sono un giudizio dell'autore e richiedono revisione indipendente. Nessun test nuovo e nessun contatto con i provider.
 - Copia per macchina: `REQUIREMENTS_GAP_20261225.csv`.
 
-## 8. Censimento completo
+## 10. Censimento completo
 
 ### #98 corpo
 
@@ -336,7 +361,7 @@ Nessuno di questi pacchetti blocca il collaudo PAPER di 24 ore previsto dopo Q4.
 | 113-01 | funzionamento senza Simmer (M05) | coperto | MP-SIMMER-OPTIONAL, HARD-FINAL | sì | - | scenario su VPS pulita da eseguire |
 | 113-02 | contabilità anche su PostgreSQL (M10) | parziale | MP-LEDGER | parziale | solo per il libro SIM | già rilevato nella #224 |
 | 113-03 | dashboard, avvisi, report ed esportazione (M17) | parziale | U-98-ADMIN, R103 | parziale | dati locali; recapito e interfaccia assenti | - |
-| 113-04 | firma, custodia e idoneità per ogni provider (M18) | mancante | nessuna | no | solo architettura; nessun firmatario isolato | mandato separato e verifica legale |
+| 113-04 | firme, custodia e idoneità documentate per ogni provider, modalità isolate (M18) | mancante | nessuna | no | documentazione parziale; che serva un firmatario separato è una deduzione, non un testo della #113 | mandato separato e verifica legale |
 | 113-05 | certificazione con fondi reali | mancante | nessuna | no | QUAL la esclude | denaro reale non autorizzato |
 | 115-01 | ogni capacità pubblica SX Bet via MCP | parziale | SX-V3-READ, A1, P2 | parziale | 30 GET Toronto su 38; Mainnet: insieme fisso di letture | permessi della chiave |
 | 115-02 | funzioni partner, privacy, wallet e fondi | sospeso o limite esterno | SX-ACCOUNT-EXTRAS, WAL-SX | no | nessun trasporto | sospese dal proprietario |
