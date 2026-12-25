@@ -37,17 +37,18 @@ jobs:
           tmp="$(mktemp -d)"
           trap 'rm -rf -- "$tmp"' EXIT
           cd "$tmp"
-          env -i "PATH=$PATH" "HOME=$tmp" python -I - <<'PY'
-          import importlib, pkgutil, sys
+          env -i "PATH=$PATH" "HOME=$tmp" python -I - <<'PY'          import importlib, pathlib, sys
           import simmer_master
-          names = [m.name for m in pkgutil.walk_packages(simmer_master.__path__, "simmer_master.", onerror=lambda name: None)
-                   if not m.name.endswith("__main__")]
+          # Listed from the files, not by importing: a broken package cannot hide its children.
+          root = pathlib.Path(simmer_master.__file__).parent
+          names = sorted({".".join(("simmer_master", *p.relative_to(root).with_suffix("").parts)).removesuffix(".__init__")
+                          for p in root.rglob("*.py") if p.name != "__main__.py"})
           failed = []
           for name in names:
               try:
                   importlib.import_module(name)
-              except Exception as exc:
-                  failed.append(f"{name}: {type(exc).__name__}: {exc}")
+              except BaseException as exc:  # SystemExit too: it would end this check as a success
+                  failed.append(f"{name}: {type(exc).__name__}")
           print(sys.version.split()[0], len(names), "modules", *failed, sep="\n")
           sys.exit(bool(failed) or len(names) < 100)
           PY
