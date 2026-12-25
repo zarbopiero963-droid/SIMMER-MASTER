@@ -79,8 +79,6 @@ def verify_files(root, name=DB):
                 item = None
         if item is None:
             continue
-        if suffix and item.st_nlink == 0 and stat.S_ISREG(item.st_mode):
-            continue  # SQLite unlinked this side file while it was being read: it is gone
         if not stat.S_ISREG(item.st_mode) or item.st_nlink != 1 or item.st_mode & 0o177:
             raise JournalDenied("Unsafe journal file")
 
