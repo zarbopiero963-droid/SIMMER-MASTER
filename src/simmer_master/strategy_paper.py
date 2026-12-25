@@ -370,6 +370,12 @@ class PaperStrategyEngine:
                 " FROM ps_strategies s WHERE token IN"
                 f" (SELECT token FROM ps_strategies WHERE {_WORKING} OR qty!='0') GROUP BY token")}
 
+    def has_holdings(self, token):
+        """Read-only diagnostic: is an unavailable initial observation relevant to a holding?"""
+        with self._ledger._connect() as con:
+            return con.execute("SELECT 1 FROM ps_strategies WHERE token=? AND qty!='0' LIMIT 1",
+                               (token,)).fetchone() is not None
+
     def denied(self, tokens):
         """(event, class, code) of the outcomes whose last incident is a provider's denial, still open."""
         with self._ledger._connect() as con:

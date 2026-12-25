@@ -53,7 +53,7 @@ massimo 64 caratteri `a-z 0-9 _ -`. Un legame non si modifica.
 Se la prova manca, il book non arriva alle strategie: il rifiuto è contato e, dopo
 dieci di fila, il feed è `DOWN` con il motivo. `WAITING` indica un mercato senza un
 book recente: nessuna valutazione, quindi nemmeno stop loss e take profit.
-L’indisponibilità in WAITING (anche all’avvio) o CLOSED senza risultato utilizzabile
+L’indisponibilità in WAITING (anche all’avvio in presenza di posizioni locali) o CLOSED senza risultato utilizzabile
 è registrata come incidente nel ledger locale, senza dichiarare il feed UP.
 
 Un nuovo provider è una classe in `SOURCES`; motore e ledger non cambiano.

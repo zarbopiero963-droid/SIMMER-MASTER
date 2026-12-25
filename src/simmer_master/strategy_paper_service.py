@@ -130,6 +130,15 @@ class _Source:
         self.view["last_ok_ms"] = now
         self._state("UP", None if status == "EVALUATED" else status)
 
+    def _unavailable_observation(self, token, reason):
+        # Before the first observation, do not claim an incident for a
+        # holding-free initialization. Existing holdings must be reported.
+        if (self.view["state"] in ("UP", "WAITING") or self.view["state"] == "STARTING"
+                and self.service.guard(self.engine.has_holdings, token)):
+            self._state("WAITING", reason)
+        else:
+            self.view["code"] = reason
+
     def _settle(self, payouts, evidence):
         """payouts: token -> exact decimal text, only from an explicit final result."""
         for token in list(self.tokens):
@@ -202,10 +211,7 @@ class PolymarketSource(_Source):
                 for asset in list(self.tokens):
                     state, book, _ = feed.snapshot_view(asset)
                     if book is None:
-                        if self.view["state"] in ("STARTING", "UP", "WAITING"):
-                            self._state("WAITING", state)  # silent market: no current book to evaluate
-                        else:
-                            self.view["code"] = state
+                        self._unavailable_observation(asset, state)
                     elif service.guard(self.engine.wants, asset, book.stamp):
                         try:
                             snapshot = await feed.paper_snapshot(asset)

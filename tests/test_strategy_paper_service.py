@@ -367,8 +367,14 @@ class PolymarketTests(ServiceCase):
         engine = self.open("POLYMARKET")
         self.add(engine, "POLYMARKET")
         program = self.service(polymarket=engine)
+        # Stabilize the synthetic shared snapshot while both injected
+        # readers observe it; changing it every 4 ms can starve the
+        # equality check on slower CI workers. Keep the same assertions.
         async with self.running(program):
-            await self.until(lambda: self.strategy(engine)["quantity"] == "2", tick=True)
+            async with asyncio.timeout(30):
+                while self.strategy(engine)["quantity"] != "2":
+                    self.world.stamp = now()
+                    await asyncio.sleep(0.1)
             await self.until(lambda: not engine.wants(LONG, self.world.stamp), tick=True)
             await self.until(lambda: not engine.wants(LONG, self.world.stamp))  # the last book is used, no other follows
             with patch.object(service_module, "_RESULT_EVERY_S", 0):
@@ -493,6 +499,23 @@ class LocalSafetyRegressionTests(ServiceCase):
             await asyncio.wait_for(program._keep(source), 1)
         self.assertEqual(attempts, 1)
         self.assertEqual(engine.incidents()[0]["class"], "REFUSED")
+        self.assertEqual(self.world.gets, 0)
+
+    async def test_initial_observation_reports_existing_holdings_only(self):
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI", start=False)
+        source = service_module.KalshiSource(self.service(kalshi=engine), engine, {"ticker": TICKER}, 60000)
+        source.tokens = {YES: 1}
+        source._unavailable_observation(YES, "NO_CURRENT_OBSERVATION")
+        self.assertEqual(source.view["state"], "STARTING")
+        self.assertEqual(engine.incidents(), [])
+        # Synthetic local record for the diagnostic, never a provider position.
+        with engine._ledger._connect() as con:
+            con.execute("UPDATE ps_strategies SET qty='1' WHERE token=?", (YES,))
+        self.assertTrue(engine.has_holdings(YES))
+        source._unavailable_observation(YES, "NO_CURRENT_OBSERVATION")
+        self.assertEqual(source.view["state"], "WAITING")
+        self.assertEqual(engine.exposed()[0]["quantity"], "1")
         self.assertEqual(self.world.gets, 0)
 
     async def test_unavailable_observation_has_durable_incident(self):
@@ -854,6 +877,7 @@ class KalshiTests(ServiceCase):
 
             def __init__(self, error):
                 self.errors = [error]
+                self.trouble = None  # same diagnostic contract as the real source
 
             async def run(self):
                 if self.errors:
