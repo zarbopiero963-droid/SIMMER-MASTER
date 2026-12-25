@@ -11,6 +11,7 @@ from .mcp.registry import canonical
 from .sim_catalog_history_store import _private
 from .sim_catalog_polymarket_book import validate_book
 from .sim_catalog_venue_book_contract import PROJECTION, TOOL_NAME
+from .storage.journal import side_file
 
 DEFAULT_LIMIT = 5
 MAX_LIMIT = 10
@@ -79,9 +80,8 @@ class SimCatalogBookArchive:
         _private(self.directory.lstat(), directory=True)
         _private(self.path.lstat())
         for suffix in ("-wal", "-shm", "-journal"):
-            try:
-                st = self.path.with_name(self.path.name + suffix).lstat()
-            except FileNotFoundError:
+            st = side_file(self.path.with_name(self.path.name + suffix))
+            if st is None:
                 continue
             _require(not self.read_only)
             _private(st)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import sqlite3
 import stat
@@ -53,11 +54,30 @@ def private_dir(directory):
     return path
 
 
+def side_file(path):
+    """lstat of a SQLite side file, or None when it is absent.
+
+    SQLite removes these files while other connections open the database. A file
+    unlinked during the call is still described, with no links left: it is gone.
+    """
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return None
+    return None if os.name != "nt" and stat.S_ISREG(info.st_mode) and info.st_nlink == 0 else info
+
+
 def verify_files(root, name=DB):
     for suffix in ("", "-wal", "-shm", "-journal"):
-        try:
-            item = (root / (name + suffix)).lstat()
-        except FileNotFoundError:
+        path = root / (name + suffix)
+        if suffix:
+            item = side_file(path)
+        else:
+            try:
+                item = path.lstat()
+            except FileNotFoundError:
+                item = None
+        if item is None:
             continue
         if suffix and item.st_nlink == 0 and stat.S_ISREG(item.st_mode):
             continue  # SQLite unlinked this side file while it was being read: it is gone

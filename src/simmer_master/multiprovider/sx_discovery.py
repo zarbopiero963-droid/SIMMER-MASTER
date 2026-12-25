@@ -8,6 +8,7 @@ from secrets import token_urlsafe
 from time import monotonic
 
 from .discovery import CatalogPage, CatalogScan, scan_catalog
+from .sx_production_projection import NAMES, without_breaks
 from .sx_v3_read import ReadError, SXV3Read, TORONTO
 
 _FILTERS = frozenset({
@@ -42,7 +43,7 @@ def _project(record):
         market["sportXEventId"] = event
     for key in _TEXT:
         value = record.get(key)
-        if type(value) is str and 0 < len(value) <= 512 and value.isprintable():
+        if _context_text(key, value):
             market[key] = value
     for key in _WHOLE:
         value = record.get(key)
@@ -231,8 +232,10 @@ def _context_number(value):
     return type(value) is int and 0 <= value <= 2**53 - 1
 
 
-def _context_text(value):
-    return type(value) is str and 0 < len(value) <= 512 and value.isprintable()
+def _context_text(prop, value):
+    # A tab or line break does not hide a display name: it is returned as published.
+    checked = without_breaks(value) if prop in NAMES else value
+    return type(value) is str and 0 < len(value) <= 512 and checked.isprintable()
 
 
 def _context_row(raw, *, key, texts, numbers, parents):
@@ -240,7 +243,7 @@ def _context_row(raw, *, key, texts, numbers, parents):
         raise ValueError("Invalid catalog row")
     clean = {}
     for prop in texts + ((key,) if key == "eventId" else ()):
-        if _context_text(raw.get(prop)):
+        if _context_text(prop, raw.get(prop)):
             clean[prop] = raw[prop]
     for prop in numbers + ((key,) if key != "eventId" else ()):
         if _context_number(raw.get(prop)):

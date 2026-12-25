@@ -70,6 +70,19 @@ class PrivateReadCheckTests(unittest.TestCase):
         return self.cli("--check-private-read", name, "--private-file", str(path), "--release-dir", "/private/release",
                         "--artifact-sha256", "a" * 64, **kw)
 
+    def test_the_owners_two_original_sx_files_are_checked_in_place(self):
+        reader = sx_mainnet_owner_account_stdio
+        key = self.write(reader.KEY_FILE, SECRET)
+        code, out, err = self.check("SX_MAINNET_OWNER_ACCOUNT", key)
+        self.assertNotEqual(code, 0)
+        self.assertIn("PRIVATE_FILE_MISSING_OR_UNSAFE", out + err)
+        self.write(reader.SAFE_FILE, WALLET)
+        code, out, err = self.check("SX_MAINNET_OWNER_ACCOUNT", key)
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(json.loads(out)["private_file"], "VALID_FORMAT_AND_PERMISSIONS")
+        for private in (SECRET, WALLET, reader.KEY_FILE, reader.SAFE_FILE, str(self.root)):
+            self.assertNotIn(private, out)
+
     def test_inventory_matches_the_readers_and_their_guides(self):
         self.assertEqual(set(profiles.PRIVATE_READS), set(MODULES))
         docs = Path(__file__).parents[1]

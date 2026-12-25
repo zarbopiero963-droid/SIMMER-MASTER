@@ -20,6 +20,7 @@ from simmer_master.multiprovider import polymarket_public as poly
 from simmer_master.multiprovider import production_public as p2
 from simmer_master.multiprovider import production_public_stdio as stdio
 from simmer_master.multiprovider.production_public_stdio import build_server
+from simmer_master.multiprovider.sx_production_projection import NAMES
 from test_kalshi_public_r104 import EVENT, MARKET, SERIES
 from test_p2_production_public import NOW, Scripted, meta, sx_envelope
 from test_polymarket_public import CONDITION, book, market_row
@@ -219,6 +220,11 @@ class KalshiSeriesTests(IsolatedAsyncioTestCase):
                 ("get_popular_markets", [market | {"status": "ACTIVE\n"}])]:
             with self.subTest(op=op, data=data):
                 self.assertEqual([c.text for c in (await ask(op, {}, data)).content], ["INVALID_RESPONSE"])
+
+    def test_only_display_names_may_contain_breaks(self):
+        self.assertEqual(NAMES, {"label", "leagueLabel", "sportLabel", "outcomeLabel", "outcomeOneName",
+                                 "outcomeTwoName", "outcomeVoidName", "teamOneName", "teamTwoName",
+                                 "participantOneName", "participantTwoName", "group1", "group2"})
 
     async def test_oversized_answer_keeps_the_legacy_client_error(self):
         with patch.object(kalshi, "MAX_RESPONSE", 8):

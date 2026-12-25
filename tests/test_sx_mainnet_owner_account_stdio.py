@@ -395,6 +395,44 @@ class EntryTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(ValueError):
             mod.load(self.write(self.good, mode=0o640))
 
+    def test_the_two_original_files_are_read_without_a_copy(self):
+        key = self.write(KEY, mod.KEY_FILE)
+        with self.assertRaises(ValueError):
+            mod.load(key)  # the Safe beside it is not optional
+        for end in ("", "\n", "\r\n"):
+            with self.subTest(end=end):
+                self.write(KEY + end, mod.KEY_FILE)
+                safe = self.write(SAFE + end, mod.SAFE_FILE)
+                loaded = mod.load(key)
+                self.assertEqual((loaded.key, loaded.safe), (KEY, SAFE.lower()))
+        for name, text in ((mod.KEY_FILE, SAFE + "\n\n"), (mod.KEY_FILE, KEY + "\n" + KEY), (mod.KEY_FILE, KEY + "\n\n"),
+                           (mod.KEY_FILE, " " + KEY), (mod.KEY_FILE, ""), (mod.KEY_FILE, "\u00e9"), (mod.KEY_FILE, f"{mod.KEY}={KEY}\n"), (mod.KEY_FILE, self.good),
+                           (mod.SAFE_FILE, KEY), (mod.SAFE_FILE, "0x" + "0" * 40), (mod.SAFE_FILE, f"{SAFE}\n{SAFE}"), (mod.SAFE_FILE, "")):
+            with self.subTest(name=name, text=text[-50:]):
+                self.write(KEY, mod.KEY_FILE), self.write(SAFE, mod.SAFE_FILE)
+                with self.assertRaises(ValueError) as caught:
+                    mod.load(self.write(text, name).with_name(mod.KEY_FILE))
+                self.assertRegex(str(caught.exception), "^SX_[A-Z_]+$")
+        for name in (mod.KEY_FILE, mod.SAFE_FILE):
+            for unsafe in ("mode", "symlink", "hardlink"):
+                with self.subTest(name=name, unsafe=unsafe):
+                    self.write(KEY, mod.KEY_FILE), self.write(SAFE, mod.SAFE_FILE)
+                    path, other = self.root / name, self.root / "elsewhere"
+                    if unsafe == "mode":
+                        path.chmod(0o640)
+                    elif unsafe == "symlink":
+                        path.rename(other), path.symlink_to(other)
+                    else:
+                        os.link(path, other)
+                    with self.assertRaisesRegex(ValueError, "^SX_TORONTO_READ_ENV_UNSAFE$"):
+                        mod.load(key)
+                    path.unlink(), other.unlink(missing_ok=True)
+        # The Safe alone, or a relative path, never starts a read.
+        self.write(KEY, mod.KEY_FILE)
+        for path in (self.write(SAFE, mod.SAFE_FILE), Path(mod.KEY_FILE)):
+            with self.assertRaises(ValueError):
+                mod.load(path)
+
     def test_wrong_configuration_never_echoes_the_value(self):
         for args in ([], [KEY], ["--credentials-file", KEY]):
             done = subprocess.run([sys.executable, "-m", mod.__name__, *args], env=self.env, capture_output=True,

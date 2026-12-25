@@ -1,4 +1,5 @@
 """The file check must not mistake a side file that SQLite just removed for an attack."""
+from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -7,6 +8,9 @@ import stat
 import unittest
 from unittest.mock import patch
 
+from simmer_master.ops.replay_worker import ReplayWorker
+from simmer_master.sim_catalog_book_archive import SimCatalogBookArchive
+from simmer_master.sim_catalog_history_store import SimCatalogHistoryStore, _NAME as HISTORY
 from simmer_master.storage.journal import DB, JournalDenied, verify_files
 
 
@@ -32,6 +36,40 @@ class SideFileTests(unittest.TestCase):
     def test_a_side_file_removed_meanwhile_counts_as_absent(self):
         with self.seen_as("-wal", st_nlink=0):
             verify_files(self.root)
+
+    def test_every_store_opens_while_a_side_file_disappears(self):
+        stores = (
+            ("offline-replay.sqlite3", lambda root: ReplayWorker(root, create=True), lambda store: store.connect()),
+            (HISTORY, SimCatalogHistoryStore, lambda store: closing(store._connect())),
+            ("sim-catalog-book.sqlite3", SimCatalogBookArchive, lambda store: closing(store._connect())),
+        )
+        for name, create, connect in stores:
+            with self.subTest(name), TemporaryDirectory() as folder:
+                root = Path(folder).resolve() / "private"
+                root.mkdir(mode=0o700)
+                store = create(root)
+                side = root / (name + "-journal")
+                real = Path.lstat
+
+                def unlinked_during(path, *, gone=side):
+                    info = real(path)
+                    if path == gone:  # described once by the call, already unlinked
+                        gone.unlink()
+                        return os.stat_result((*info[:3], 0, *info[4:]))
+                    return info
+
+                def unlinked_before(path, *, gone=side):
+                    if path == gone:
+                        gone.unlink(missing_ok=True)
+                    return real(path)
+                for vanishing in (unlinked_during, unlinked_before):
+                    side.touch(mode=0o600)
+                    with patch.object(Path, "lstat", vanishing), connect(store):
+                        pass
+                side.touch(mode=0o644)
+                side.chmod(0o644)
+                with self.assertRaises(ValueError), connect(store):
+                    pass
 
     def test_the_database_itself_must_still_exist(self):
         with self.seen_as("", st_nlink=0), self.assertRaises(JournalDenied):
