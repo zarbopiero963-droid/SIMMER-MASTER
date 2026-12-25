@@ -102,6 +102,11 @@ dalla stessa chiave usata al punto 2.
 | `INVALID_RESPONSE` | risposta fuori dal contratto: nessun dato mostrato |
 | `PRODUCTION_CHAIN_MISMATCH` | ambiente diverso da Mainnet: chiave non inviata |
 
+`OWNER_READ_CONFIGURATION_DENIED` compare invece all'avvio, su stderr con uscita 2:
+percorso, nome, permessi o contenuto del file non validi, oppure ambiente non in
+modalità SIM. Nessuna richiesta inviata. `--check-private-read` indica quale
+controllo del file non è passato.
+
 ## Limiti di chiamata
 
 Ogni richiesta ha scadenza di 10 secondi e risposta di 1 MiB al massimo. Nessun
