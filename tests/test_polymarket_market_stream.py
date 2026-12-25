@@ -628,5 +628,44 @@ class RealHandshakeTests(unittest.IsolatedAsyncioTestCase):
                 raise RuntimeError("closing")
         task = asyncio.create_task(child())
         await asyncio.sleep(0)
-        with self.assertRaisesRegex(RuntimeError, "closing"):
-            await stream_module.retire(task)
+        self.assertEqual(repr(await stream_module.retire(task)), "RuntimeError('closing')")
+
+    async def test_a_refusal_found_while_the_socket_is_lost_is_not_forgotten(self):
+        case = StreamTests()
+        case.setUp()
+
+        class Lost:
+            async def send(self, _):
+                pass
+
+            async def recv(self):
+                await asyncio.sleep(0)
+                raise ConnectionResetError
+
+        async def refused(_):
+            raise FeedDenied("REST_DENIED", 403)
+        with patch.object(case.feed, "reseed", refused), self.assertRaises(FeedDenied):
+            await case.feed._cycle(Lost(), case.feed.begin())
+
+    async def test_a_refusal_never_hides_a_cancellation(self):
+        case = StreamTests()
+        case.setUp()
+
+        class Silent:
+            async def send(self, _):
+                pass
+
+            async def recv(self):
+                await asyncio.sleep(60)
+
+        async def refused_late(_):
+            try:
+                await asyncio.sleep(60)
+            finally:
+                raise FeedDenied("REST_DENIED", 403)
+        with patch.object(case.feed, "reseed", refused_late):
+            task = asyncio.create_task(case.feed._cycle(Silent(), case.feed.begin()))
+            await asyncio.sleep(0.01)
+            task.cancel()
+            await asyncio.wait([task])
+        self.assertTrue(task.cancelled())

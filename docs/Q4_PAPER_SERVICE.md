@@ -21,8 +21,9 @@ simmer-master-paper-service request --config C --account A --file R.json
 
 Un conto PAPER appartiene a un solo provider e ha contante, commissione e
 freschezza propri. Le richieste (`R.json`, campo `action`) valgono anche mentre
-il programma gira: `add_market`, `create`, `start`, `stop`, `remove`, `cashout`,
-`halt`, `release`, `report`, `events`. `status` e `request` vanno eseguiti con
+il programma gira: `add_market`, `create`, `edit`, `create_hedge`, `start`,
+`suspend`, `stop`, `remove`, `cashout`, `halt`, `release`, `report`, `events`,
+`incidents`, `markets`. Da ChatGPT o Claude: [gestione MCP](Q4_PAPER_MANAGEMENT.md). `status` e `request` vanno eseguiti con
 l'utente del servizio: il ledger di un altro utente è rifiutato.
 
 Un `cashout` vende sul primo book valido con offerte, una volta sola: una vendita
@@ -61,8 +62,10 @@ Restano comuni l'esito binario e il prezzo tra 0 e 1.
 | Fatto | Comportamento |
 | --- | --- |
 | Connessione persa, anche durante l'handshake; errore del provider | ripresa con attese crescenti, fino a 300 s |
-| Limite di frequenza (429) | tutti i mercati del provider fermi almeno 60 s, il feed riparte dopo 300 s |
-| Rifiuto (401, 403, policy, certificato o risposta non validi) | feed `DENIED`: non insiste. Riparte con stop e start di una strategia dell'esito, anche con una posizione aperta, o riavviando il programma. **Fino ad allora stop loss e take profit di quel mercato non lavorano** |
+| Limite di frequenza (429) | incidente `RATE_LIMITED`: tutti i mercati del provider fermi almeno 60 s, il feed riparte dopo 300 s |
+| Rifiuto (403, certificato o risposta non validi) | incidente `REFUSED`: la stessa richiesta è ripetuta dopo 15 minuti, 30 minuti e poi ogni ora, per circa un giorno; poi si ferma. Mai un'altra via di accesso |
+| Autorizzazione revocata (401) | incidente `REVOKED`: nessun nuovo tentativo senza uno start dell'operatore |
+| Richiesta impossibile (451, mercato non supportato, identità diversa) | incidente `PERMANENT`: come sopra |
 | Orologio locale arretrato (Kalshi) | i book precedenti all'ultimo usato sono rifiutati e il feed è `DOWN` con `BOOK_OLDER_THAN_LAST` finché l'ora non lo supera. Serve un orologio sincronizzato |
 | Errore in un mercato | si ferma e riprova solo quel mercato |
 | Crash o riavvio | il ledger riprende; l'evento `SERVICE_STARTED` porta `after_crash` |
@@ -73,6 +76,31 @@ Restano comuni l'esito binario e il prezzo tra 0 e 1.
 
 Avviare il programma equivale ad `arm()`: è il consenso dell'operatore ai soli
 fill simulati. Un `halt` precedente resta valido.
+
+## Incidenti e ripresa
+
+Un guasto del feed apre un incidente per ogni esito interessato. È salvato nel
+ledger, quindi resta anche dopo un riavvio.
+
+1. Le decisioni di acquisto in attesa sono annullate e non si aprono ingressi. Le
+   vendite già decise restano, fino alla loro scadenza.
+2. Senza un book valido non si simula nulla: **stop loss e take profit di quel mercato
+   non lavorano finché il feed non torna**. Nessun dato vecchio è usato al loro posto.
+   L'evento elenca le strategie scoperte (`unprotected`).
+3. Al primo book valido i conti di ogni strategia sono ricostruiti dalle ricevute. Se
+   non tornano, il programma si ferma. Poi le protezioni valutano subito quel book, al
+   suo prezzo reale: una perdita maturata durante il guasto può superare la soglia.
+4. Dopo tre book validi l'incidente si chiude e gli ingressi riprendono. Una regola
+   `ONCE` non si consuma mentre gli ingressi sono bloccati.
+
+Le protezioni non si duplicano: ogni book è valutato una volta per strategia. Uno
+start di una strategia dell'esito fa riprovare subito un feed rifiutato, anche con una
+posizione aperta.
+
+Ogni avviso è una riga `NOTICE {…}` su standard error, conservata da systemd
+(`journalctl -u simmer-paper`), senza client AI. Dopo un crash può ripetersi, con lo
+stesso `seq`; non si perde. Invii esterni (posta, Telegram) non ci sono:
+richiederebbero una credenziale.
 
 ## Regolamento
 
@@ -97,5 +125,7 @@ compare `RESULT_UNUSABLE`. Le strategie del mercato regolato si fermano.
   la precisione del costo medio; l'operazione è allora rifiutata.
 - La commissione è `tasso × prezzo × (1 − prezzo)` senza arrotondamento, uguale per
   tutti i mercati del conto. I tassi dell'esempio sono da verificare sui listini.
-- Mercati Kalshi scalari, SX Bet, trailing stop e copertura non ci sono.
-- Notifiche, permessi revocabili e gestione MCP sono nel passo 3.
+- Mercati Kalshi scalari non ci sono.
+- **SX Bet e Simmer non hanno un feed.** Il book SX V3 richiede una chiave con lettura
+  dati di mercato; di Simmer è pubblico solo lo stato del servizio. Questo programma
+  non usa credenziali, e una chiave in un processo permanente non è autorizzata.

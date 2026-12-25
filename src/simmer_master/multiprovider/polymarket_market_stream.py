@@ -6,6 +6,7 @@ import json
 import logging
 import re
 import ssl
+import sys
 import time
 from threading import get_ident
 
@@ -25,7 +26,11 @@ class FeedError(ValueError):
 
 
 class FeedDenied(FeedError):
-    """Do not reconnect automatically after a policy or TLS denial."""
+    """The feed never reconnects by itself after a policy or TLS denial; its owner decides from the status."""
+
+    def __init__(self, code, http_status=None):
+        super().__init__(code)
+        self.http_status = http_status
 
 
 class FeedRateLimited(FeedDenied):
@@ -103,7 +108,7 @@ def _refused(exc):
     if exc.http_status == 429:
         raise FeedRateLimited("REST_DENIED") from None
     if exc.http_status in (401, 403):
-        raise FeedDenied("REST_DENIED") from None
+        raise FeedDenied("REST_DENIED", exc.http_status) from None
 
 
 def find_market(rest, condition, version):
@@ -119,11 +124,21 @@ def find_market(rest, condition, version):
 
 
 async def retire(task):
-    """Cancel a child and wait for it. A cancellation of the caller meanwhile is never swallowed."""
+    """Cancel a child, wait for it and return its failure, if any.
+
+    Used while leaving: nothing here may replace the caller's own error or cancellation.
+    A cancellation of the caller is raised again once the child is gone, so none is left behind.
+    """
     task.cancel()
-    await asyncio.wait([task])
-    if not task.cancelled():
-        task.result()
+    cancelled = None
+    while not task.done():
+        try:
+            await asyncio.wait([task])
+        except asyncio.CancelledError as exc:
+            cancelled = exc
+    if cancelled is not None:
+        raise cancelled
+    return None if task.cancelled() else task.exception()
 
 
 class MarketFeed:
@@ -536,7 +551,10 @@ class MarketFeed:
             # await. The HTTP worker itself can finish, but not publish.
             if self.generation is generation:
                 self.end("RECOVERING")
-            await retire(seed)
+            failure = await retire(seed)
+            # A provider's refusal outranks the loss of the socket, never a cancellation.
+            if isinstance(failure, FeedDenied) and not isinstance(sys.exc_info()[1], asyncio.CancelledError):
+                raise failure
 
     async def run(self, open_socket, *, backoff=2):
         """Explicit private activation; no replay, fallback or retries after denial."""
@@ -593,7 +611,7 @@ async def open_market_socket():
         if e.response.status_code == 429:
             raise FeedRateLimited("HANDSHAKE_RATE_LIMITED") from None
         if e.response.status_code < 500:
-            raise FeedDenied("HANDSHAKE_REFUSED") from None
+            raise FeedDenied("HANDSHAKE_REFUSED", e.response.status_code) from None
         raise FeedError("HANDSHAKE_UNAVAILABLE") from None
     except (ssl.SSLError, InvalidHandshake) as e:
         # Cut before an answer is an outage; a bad certificate or answer is not.

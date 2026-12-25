@@ -21,6 +21,15 @@ Che cosa fa:
 - stop loss, take profit e cashout parziale o totale, solo sulle quote proprie. La
   soglia si calcola sul ricavo di un'uscita completa, tolte commissioni e
   liquidità già consumata;
+- `trailing_stop`: vende tutto quando il ricavo netto per quota scende della frazione
+  indicata sotto il massimo raggiunto da quando la posizione è aperta;
+- `suspend`: niente regole né ingressi, ma stop loss, take profit e trailing stop
+  restano attivi. `stop` spegne anche le protezioni. Nessuno dei due vende;
+- `edit` sostituisce tutte le impostazioni di una strategia ferma; esito, quote e
+  conti restano;
+- `create_hedge`: una strategia separata, con budget e conti propri, che compra
+  l'esito opposto dello stesso mercato quando la principale ha perso `loss`, fino a
+  `ratio` volte le sue quote. Vende tutto quando la principale è a zero;
 - ogni book è valutato una sola volta per strategia, anche con due istanze o dopo
   un riavvio; decisione, fill, contabilità ed evento sono una sola transazione;
 - dopo un riavvio serve `arm()`, e anche dopo un `halt()` dato da un'altra istanza.
@@ -31,6 +40,9 @@ Che cosa fa:
 
 Comportamenti da conoscere:
 
+- la copertura è un nuovo ingresso: un incidente, il suo budget o la sospensione la
+  bloccano. Se è ferma (`stop`) non vende da sola quando la principale chiude.
+  YES e NO usano la stessa liquidità reale, qui contata due volte;
 - **se i BID non coprono tutta la posizione, stop loss e take profit non
   vendono nulla**: l'esito è `EXIT_DEPTH_INSUFFICIENT` e si riprova sul book
   successivo;
@@ -50,7 +62,7 @@ simultanee si usa questo motore.
 ## Che cosa manca
 
 - Passo 2, ora presente: [programma H24](Q4_PAPER_SERVICE.md).
-- Passo 3: gestione MCP, report e notifiche con permessi revocabili.
+- Passo 3, ora presente: [gestione MCP](Q4_PAPER_MANAGEMENT.md), incidenti, notifiche.
 - Collaudo autentico di 24 ore sulla VPS con i client AI scollegati.
 
 I test sono offline e sintetici: **non** dimostrano il funzionamento H24.

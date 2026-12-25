@@ -1,0 +1,66 @@
+# Q4 — Gestione MCP e collaudo H24 (passo 3 di 3)
+
+`simmer-master-paper-strategies-mcp` permette a un client AI di leggere e gestire le
+strategie del [programma PAPER](Q4_PAPER_SERVICE.md). Scrive solo nel ledger locale:
+nessuna rete, credenziale, firma, ordine o listener. **Non valuta strategie e non
+esegue fill**: quello lo fa il programma, che lavora anche senza questo server.
+
+```
+simmer-master-paper-strategies-mcp --config C --grants G --client NOME
+```
+
+È un server STDIO: va avviato con l'utente del servizio, sulla stessa macchina. Un
+client remoto ha bisogno di un ponte privato autenticato, che non fa parte di questo
+passo.
+
+## Permessi
+
+`G` è un file privato (0600, stesso utente; esempio `ops/paper/grants.example.json`),
+riletto **a ogni chiamata**: togliere una riga revoca subito. Ogni riga vale per un
+client, un conto e fino a `expires_s`. File assente, non privato o errato: tutto negato.
+
+| Permesso | Strumenti `sm_paper_…` |
+| --- | --- |
+| `read` | `status`, `report`, `events`, `incidents`, `markets` |
+| `strategies` | `add_market`, `create`, `edit`, `create_hedge`, `remove` |
+| `run` | `start`, `suspend`, `stop`, `cashout` |
+| `halt` | `halt` |
+| `release` | `release` |
+
+`--client` identifica il processo avviato dall'operatore, non prova chi parla: ogni
+client deve avere il proprio processo. Ogni richiesta che modifica qualcosa è
+registrata prima di essere eseguita (`CLIENT_REQUEST`), anche se poi è rifiutata.
+Il server non chiede conferme: chi deve decidere da sé quando attivare una strategia
+non conceda `run`.
+
+`report` mostra per ogni strategia impostazioni, quote, costo, P&L, ultimo book visto
+ed esito dell'ultima valutazione: è il controllo delle condizioni sui mercati reali.
+`events` con `notices: true` dà gli avvisi per l'operatore.
+
+## Collaudo autentico: criteri fissati prima
+
+Stato: **NOT_RUN**. Si esegue sulla VPS, con ChatGPT, Claude e server MCP scollegati.
+
+**Prova breve** (circa un'ora): almeno un mercato attivo per provider pubblico
+disponibile (Polymarket e Kalshi); entrambi i feed `UP`; almeno un book accettato per
+esito; nessuna richiesta diversa da GET pubbliche e socket pubblico.
+
+**Collaudo**: almeno 24 ore consecutive, almeno due strategie simultanee sullo stesso
+esito e una copertura. Le strategie le definisce e le attiva il proprietario.
+
+| Prova | Superata se |
+| --- | --- |
+| Durata | 24 ore tra `SERVICE_STARTED` e l'ultima lettura, contando solo le interruzioni provocate |
+| Rete interrotta 10 minuti | incidente aperto, nessun ingresso durante il guasto, ripresa senza interventi entro 10 minuti dal ritorno della rete |
+| `SIGKILL` con una posizione aperta | riavvio di systemd, `after_crash: true`, stesse quote e stessi conti |
+| Riavvio della VPS | come sopra |
+| Seconda istanza | codice 4, la prima continua |
+| `halt` e `release` | nessun fill fra i due |
+| Contabilità | apertura e `report` senza errori; somma delle strategie uguale al ledger; nessuna ricevuta doppia |
+| Protezioni | ogni stop loss, take profit o trailing stop scattato corrisponde al book della sua ricevuta |
+| Copertura dei feed | almeno il 95% dei minuti senza incidenti aperti, tolti i guasti provocati e quelli documentati del provider |
+| Risorse | memoria a fine prova non oltre 1,5 volte quella dopo la prima ora |
+
+Se un criterio non è osservabile (per esempio nessuna protezione scattata), il
+risultato è `NOT_OBSERVED`, non superato. Un guasto del provider si riporta, non si
+nasconde.
