@@ -53,6 +53,9 @@ class TorontoDiscoveryTests(unittest.TestCase):
             {"marketHash": A, **names, "status": "ACTIVE\t", "sportLabel": "x\x1b"}]})]), filters={})
         # A status is not a name, and other control characters stay refused.
         self.assertEqual(result.rows, ({"marketHash": A, **names},))
+        result = read_toronto_catalog(self.reader([(200, {"markets": [
+            {"marketHash": A, "group1": "g" * 512, "leagueLabel": "l" * 513}]})]), filters={})
+        self.assertEqual(result.rows, ({"marketHash": A, "group1": "g" * 512},))
         for kind, filters, row in (
                 ("sports", {}, {"sportId": 1, "label": "a\t"}), ("leagues", {}, {"leagueId": 1, "sportId": 1, "label": "a\t"}),
                 ("events", {"leagueId": 8}, {"eventId": "L8", "leagueId": 8, "sportId": 1, "status": 1,

@@ -49,17 +49,23 @@ class SideFileTests(unittest.TestCase):
                 root.mkdir(mode=0o700)
                 store = create(root)
                 side = root / (name + "-journal")
-                side.touch(mode=0o600)
                 real = Path.lstat
 
-                def vanishing(path, *, gone=side):
+                def unlinked_during(path, *, gone=side):
                     info = real(path)
                     if path == gone:  # described once by the call, already unlinked
                         gone.unlink()
                         return os.stat_result((*info[:3], 0, *info[4:]))
                     return info
-                with patch.object(Path, "lstat", vanishing), connect(store):
-                    pass
+
+                def unlinked_before(path, *, gone=side):
+                    if path == gone:
+                        gone.unlink(missing_ok=True)
+                    return real(path)
+                for vanishing in (unlinked_during, unlinked_before):
+                    side.touch(mode=0o600)
+                    with patch.object(Path, "lstat", vanishing), connect(store):
+                        pass
                 side.touch(mode=0o644)
                 side.chmod(0o644)
                 with self.assertRaises(ValueError), connect(store):
