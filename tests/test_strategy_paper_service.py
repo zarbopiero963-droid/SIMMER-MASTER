@@ -50,7 +50,7 @@ class World:
         self.stamp, self.bids, self.asks = now(), [level("0.4")], [level("0.5")]
         self.resolved, self.http, self.gets, self.sockets = None, 200, 0, 0
         self.rest_asks = None
-        self.queue, self.drop = [], False
+        self.queue, self.drop, self.closing = [], False, None
         self.first_get = None
         self.kalshi = {"yes_dollars": [["0.4000", "100.00"]], "no_dollars": [["0.5000", "100.00"]]}
         self.market = {"ticker": TICKER, "event_ticker": "KXTEST-26", "market_type": "binary", "status": "active"}
@@ -99,7 +99,12 @@ class World:
     @asynccontextmanager
     async def socket(self):
         self.sockets += 1
-        yield Socket(self)
+        try:
+            yield Socket(self)
+        finally:
+            if self.closing is not None:  # a server that is slow to answer the close
+                self.closing.set()
+                await asyncio.sleep(0.3)
 
 
 class Socket:
@@ -214,7 +219,8 @@ class PolymarketTests(ServiceCase):
                 self.world.drop = True
                 await self.until(lambda: self.kinds(engine).count("FEED_UP") == 2, tick=True)
         self.assertGreaterEqual(self.world.sockets, 2)
-        self.assertEqual(self.kinds(engine)[-4:], ["FEED_UP", "FEED_DOWN", "FEED_UP", "SERVICE_STOPPED"])
+        self.assertEqual(self.kinds(engine)[-3:], ["FEED_DOWN", "FEED_UP", "SERVICE_STOPPED"])
+        self.assertIn("RECONNECTING", [row["code"] for row in engine.events() if row["kind"] == "FEED_DOWN"])
 
     async def test_a_refusal_is_final_until_the_operator_acts(self):
         engine = self.open("POLYMARKET")
@@ -267,6 +273,60 @@ class PolymarketTests(ServiceCase):
                 await self.until(lambda: "FEED_DOWN" in self.kinds(engine))
                 self.assertEqual(program.status()["feeds"][0]["code"], "CONDITION_MISMATCH")
         self.assertNotIn("MARKET_SETTLED", self.kinds(engine))
+
+    async def closing_feed(self):
+        """A running program whose Polymarket feed is closing after a failed read."""
+        engine = self.open("POLYMARKET")
+        self.add(engine, "POLYMARKET", rules=[branch(cond("GT", 0), quantity=1)])
+        program, stop = self.service(polymarket=engine), asyncio.Event()
+        task = asyncio.create_task(program.run(stop))
+        await self.until(lambda: "RULE" in self.kinds(engine), tick=True)
+        self.world.closing, self.world.http = asyncio.Event(), 503
+        with patch.object(service_module, "_RESULT_EVERY_S", 0):
+            async with asyncio.timeout(10):
+                await self.world.closing.wait()
+        self.world.http = 200
+        return engine, program, stop, task
+
+    async def test_a_stop_during_a_closing_feed_is_not_lost(self):
+        """R2 B1."""
+        engine, program, stop, task = await self.closing_feed()
+        stop.set()
+        await asyncio.sleep(3 * FAST)
+        bought = self.strategy(engine)["quantity"]
+        await self.until(task.done, tick=True)
+        task.result()
+        self.assertEqual((self.strategy(engine)["quantity"], self.kinds(engine)[-1]), (bought, "SERVICE_STOPPED"))
+
+    async def test_a_strategy_stopped_during_a_closing_feed_leaves_no_reader(self):
+        """R2 B1."""
+        engine, program, stop, task = await self.closing_feed()
+        engine.cashout("s", quantity=self.strategy(engine)["quantity"], request="all", now_ms=now(), snapshot=Snapshot(
+            LONG, now(), "h", "h", now(), *(((("0.4", "100"),), (("0.5", "100"),)) * 2), "OPEN"))
+        engine.change("s", "stop", now_ms=now())
+        await self.until(lambda: not program.sources)
+        self.assertEqual(len(program.leaving), 1)
+        await self.until(lambda: not program.leaving)
+        gets = self.world.gets
+        for _ in range(20):
+            self.world.stamp = now()
+            await asyncio.sleep(FAST)
+        self.assertEqual(self.world.gets, gets)
+        stop.set()
+        await asyncio.wait_for(task, 5)
+
+    async def test_a_feed_without_a_current_book_says_so(self):
+        """A market that is only silent is neither working nor broken."""
+        engine = self.open("POLYMARKET")
+        self.add(engine, "POLYMARKET")
+        program = self.service(polymarket=engine)
+        program.accounts["polymarket"] = ("POLYMARKET", 200, engine)
+        async with self.running(program):
+            await self.until(lambda: program.sources and program.status()["feeds"][0]["state"] == "UP", tick=True)
+            await self.until(lambda: program.status()["feeds"][0]["state"] == "WAITING")
+            self.assertEqual(program.status()["feeds"][0]["code"], "STALE")
+            await self.until(lambda: program.status()["feeds"][0]["state"] == "UP", tick=True)
+        self.assertEqual(self.kinds(engine).count("FEED_UP"), 1)
 
     async def test_a_result_is_found_on_a_silent_feed(self):
         engine = self.open("POLYMARKET")
@@ -651,6 +711,11 @@ class EngineAdditionsTests(ServiceCase):
         self.assertEqual(engine._ledger.state()["receipt_count"], 1)
         self.assertEqual(engine.serve_cashouts(self.at(5), now_ms=5000), [("one", "FILLED"), ("two", "FILLED")])
         self.assertEqual(self.strategy(engine)["quantity"], "0")
+
+    def test_a_book_is_behind_only_when_a_later_one_was_used(self):
+        engine = self.bought()
+        seen = self.strategy(engine)["last_book_ms"]
+        self.assertEqual([engine.behind(YES, seen + step) for step in (-1, 0, 1)], [True, False, False])
 
     def test_settlement_is_exact_final_and_allowed_while_halted(self):
         engine = self.bought()

@@ -50,7 +50,8 @@ massimo 64 caratteri `a-z 0-9 _ -`. Un legame non si modifica.
   l'offerta sull'esito opposto.
 
 Se la prova manca, il book non arriva alle strategie: il rifiuto è contato e, dopo
-dieci di fila, il feed è `DOWN` con il motivo.
+dieci di fila, il feed è `DOWN` con il motivo. `WAITING` indica un mercato senza un
+book recente: nessuna valutazione, quindi nemmeno stop loss e take profit.
 
 Un nuovo provider è una classe in `SOURCES`; motore e ledger non cambiano.
 Restano comuni l'esito binario e il prezzo tra 0 e 1.

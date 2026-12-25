@@ -1,6 +1,6 @@
 """Public Polymarket Market channel. Trusted, private PAPER observation only."""
 import asyncio
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 import json
 import logging
@@ -116,6 +116,14 @@ def find_market(rest, condition, version):
     if row.get("market") is None or row.get("conditionId") != c or row.get("version") != version:
         raise FeedError("CATALOG_IDENTITY_UNAVAILABLE")
     return row
+
+
+async def retire(task):
+    """Cancel a child and wait for it. A cancellation of the caller meanwhile is never swallowed."""
+    task.cancel()
+    await asyncio.wait([task])
+    if not task.cancelled():
+        task.result()
 
 
 class MarketFeed:
@@ -528,9 +536,7 @@ class MarketFeed:
             # await. The HTTP worker itself can finish, but not publish.
             if self.generation is generation:
                 self.end("RECOVERING")
-            seed.cancel()
-            with suppress(asyncio.CancelledError):
-                await seed
+            await retire(seed)
 
     async def run(self, open_socket, *, backoff=2):
         """Explicit private activation; no replay, fallback or retries after denial."""

@@ -25,7 +25,7 @@ from .execution.paper import PaperLedger, PollEvidence, Snapshot
 from .multiprovider import polymarket_public as poly
 from .multiprovider.kalshi_public import ReadError as KalshiReadError
 from .multiprovider.polymarket_market_stream import (
-    FeedDenied, FeedError, FeedRateLimited, MarketFeed, _checked, _refused, find_market, now_ms, open_market_socket)
+    FeedDenied, FeedError, FeedRateLimited, MarketFeed, _checked, _refused, find_market, now_ms, open_market_socket, retire)
 from .multiprovider.production_public import KalshiProductionPublicRead
 from .multiprovider.public_read_limits import RateLimitedGET
 from .storage.journal import private_dir
@@ -60,15 +60,15 @@ class _Source:
 
     def __init__(self, service, engine, reference, freshness_ms):
         self.service, self.engine, self.reference, self.freshness = service, engine, reference, freshness_ms
-        self.tokens, self.told, self.asked, self.streak = {}, False, 0, 0
+        self.tokens, self.told, self.asked, self.streak, self.noted = {}, False, 0, 0, None
         self.view = {"state": "STARTING", "code": None, "accepted": 0, "refused": 0, "restarts": 0, "last_ok_ms": None}
 
     def _state(self, state, code=None):
         """Change state; a change between working and not working is also recorded."""
-        previous = self.view["state"]
         self.view.update(state=state, code=code)
         kind = {"UP": "FEED_UP", "DOWN": "FEED_DOWN", "DENIED": "FEED_DENIED"}.get(state)
-        if kind and state != previous:
+        if kind and kind != self.noted:
+            self.noted = kind
             with suppress(FeedError):  # a busy ledger only loses this note
                 self.service.guard(self.engine.note, kind, now_ms=self.service.clock(), market=self.name(), code=code)
 
@@ -165,7 +165,10 @@ class PolymarketSource(_Source):
                 for asset in list(self.tokens):
                     state, book, _ = feed.snapshot_view(asset)
                     if book is None:
-                        self.view["code"] = state
+                        if self.view["state"] == "UP" or self.view["state"] == "WAITING":
+                            self._state("WAITING", state)  # silent market: no current book to evaluate
+                        else:
+                            self.view["code"] = state
                     elif service.guard(self.engine.wants, asset, book.stamp):
                         try:
                             snapshot = await feed.paper_snapshot(asset)
@@ -179,9 +182,8 @@ class PolymarketSource(_Source):
                         else:
                             self._offer(snapshot)
         finally:
-            stream.cancel()
-            with suppress(asyncio.CancelledError, FeedError):
-                await stream
+            with suppress(FeedError):
+                await retire(stream)
 
 
 class KalshiSource(_Source):
@@ -381,9 +383,9 @@ class PaperService:
         finally:
             for key in list(self.sources):
                 self._drop(key)
-            await asyncio.gather(*self.leaving, return_exceptions=True)
             for _, _, engine in self.accounts.values():
-                engine.disarm()
+                engine.disarm()  # first: nothing may fill while the feeds are closing
+            await asyncio.gather(*self.leaving, return_exceptions=True)
         self._verify()
         for _, _, engine in self.accounts.values():
             self.guard(engine.note, "SERVICE_STOPPED", now_ms=self.clock())

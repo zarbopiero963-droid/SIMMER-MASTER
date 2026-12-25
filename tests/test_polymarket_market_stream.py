@@ -619,3 +619,14 @@ class RealHandshakeTests(unittest.IsolatedAsyncioTestCase):
                 done, _ = await asyncio.wait([task], timeout=2)
                 self.assertTrue(done and task.cancelled())
             task.cancel()
+
+    async def test_a_child_that_fails_while_closing_is_reported(self):
+        async def child():
+            try:
+                await asyncio.sleep(60)
+            finally:
+                raise RuntimeError("closing")
+        task = asyncio.create_task(child())
+        await asyncio.sleep(0)
+        with self.assertRaisesRegex(RuntimeError, "closing"):
+            await stream_module.retire(task)

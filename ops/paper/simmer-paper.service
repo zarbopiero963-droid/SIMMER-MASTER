@@ -2,8 +2,8 @@
 Description=SIMMER MASTER H24 PAPER program (public reads, simulated fills)
 Wants=network-online.target
 After=network-online.target
-StartLimitIntervalSec=600
-StartLimitBurst=10
+# Faults that a restart cannot repair have their own exit codes below: never give up on the others.
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -13,10 +13,11 @@ StateDirectory=simmer-paper
 StateDirectoryMode=0700
 ExecStart=/opt/simmer-paper/current/venv/bin/simmer-master-paper-service run --config /etc/simmer-paper/config.json
 Restart=always
-RestartSec=10s
+RestartSec=20s
 # 2 configuration, 3 accounting, 4 already running: a restart cannot repair them.
 RestartPreventExitStatus=2 3 4
-TimeoutStopSec=30s
+# Public reads already started must end by themselves.
+TimeoutStopSec=90s
 UMask=0077
 NoNewPrivileges=yes
 PrivateTmp=yes
