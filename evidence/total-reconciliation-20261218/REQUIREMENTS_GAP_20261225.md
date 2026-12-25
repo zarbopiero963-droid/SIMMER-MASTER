@@ -7,10 +7,10 @@ Completa `ROADMAP_AUDIT_78_20261225.md` (PR #224, integrata), che parte dalle un
 
 ## 1. Risposta breve
 
-- Voci esaminate: **216**. Coperte da un'unità: **128**. Parzialmente coperte: **70**. Senza unità: **13**. Sospese o non applicabili: **4**. Escluse dal proprietario: **1**.
+- Voci esaminate: **223**. Coperte da un'unità: **128**. Parzialmente coperte: **79**. Senza unità: **10**. Sospese o non applicabili: **5**. Escluse dal proprietario: **1**.
 - «Coperto» significa che un'unità esistente ne risponde, **non** che la funzione sia pronta: delle 128 coperte, solo 22 hanno oggi il software completo.
-- Delle voci parziali o mancanti: 16 si completano in unità residue già stimate nella #224, 60 richiedono lavoro **aggiuntivo**, 7 riguardano l'uso con denaro reale.
-- Lavoro aggiuntivo consentito: **9 pacchetti, circa 13–22 PR** in teoria.
+- Delle voci parziali o mancanti: 26 hanno sede in unità residue, la cui stima è già nella #224, 56 richiedono lavoro **aggiuntivo**, 7 riguardano l'uso con denaro reale.
+- Lavoro aggiuntivo consentito: **8 pacchetti, circa 12–20 PR** in teoria.
 - Completare le 78 unità così come sono scritte non basta quindi a soddisfare tutti i requisiti originali.
 
 **Regola di classificazione.** Coperto: il criterio di un'unità ne risponde, anche se è ancora da sviluppare. Parziale: un'unità è indicata come sede, ma è chiusa senza la funzione o il suo criterio non la cita. Mancante: nessuna sede trovata nel DAG o nei registri.
@@ -27,10 +27,10 @@ Completa `ROADMAP_AUDIT_78_20261225.md` (PR #224, integrata), che parte dalle un
 | #101 casi end-to-end E2E | 20 | 17 | 3 | 0 | 0 | 0 |
 | #88 schede PR-01–26 | 26 | 14 | 10 | 0 | 2 | 0 |
 | #88 decisioni del proprietario | 4 | 2 | 2 | 0 | 0 | 0 |
-| #88 percorsi di prodotto KIT | 13 | 13 | 0 | 0 | 0 | 0 |
-| Altre decisioni del proprietario | 7 | 5 | 1 | 1 | 0 | 0 |
-| Controllo incrociato #77, #103, #104, #113, #115 | 19 | 5 | 8 | 5 | 1 | 0 |
-| **Totale** | **216** | **128** | **70** | **13** | **4** | **1** |
+| #88 percorsi di prodotto KIT | 13 | 11 | 2 | 0 | 0 | 0 |
+| Altre decisioni del proprietario | 14 | 7 | 6 | 0 | 1 | 0 |
+| Controllo incrociato #77, #103, #104, #113, #115 | 19 | 5 | 10 | 3 | 1 | 0 |
+| **Totale** | **223** | **128** | **79** | **10** | **5** | **1** |
 
 Le voci **non sono funzioni uniche**: lo stesso bisogno compare in più issue (per esempio 98-35 e 77-01, R101-09 e RB09, KIT-MIGRATE e 98-32). I totali misurano la copertura delle fonti, non l'avanzamento. I pacchetti del §5 sono invece senza doppioni.
 
@@ -45,10 +45,7 @@ Le voci **non sono funzioni uniche**: lo stesso bisogno compare in più issue (p
 | 98-23 | segreti dei provider cifrati a riposo e backup cifrati | SUP-05 |
 | 98-35 | Secure MCP Tunnel come seconda modalità di connessione | SUP-07 |
 | 98-42 | comando uninstall che non cancelli i dati | SUP-05 |
-| DEC-0008b | SM-DEC-0008: applicazioni Python esterne come client | SUP-08 |
-| 77-01 | due modalità di connessione: HTTPS autenticato e Secure MCP Tunnel | SUP-07 |
 | 77-04 | compatibilità con Grok | SUP-07 |
-| 103-03 | distribuzione dei dati via REST, SDK e dashboard del progetto | SUP-08 |
 | 104-03 | accesso tramite REST e SDK del progetto | SUP-08 |
 | 113-05 | certificazione con fondi reali | LIVE |
 
@@ -60,35 +57,36 @@ Le voci **non sono funzioni uniche**: lo stesso bisogno compare in più issue (p
 4. 50 operazioni Simmer non invocabili hanno come responsabile un'unità già integrata. Per 36 (21 di sola lettura) manca la chiamata; le altre 14 (5 di sola lettura) sono negate per decisione del proprietario.
 5. La matrice del 21/12 confronta 99 requisiti su 8 profili di provider; la sua parte KIT copre installazione, segreti, aggiornamenti e recupero. Nessuna delle due copre l'amministrazione granulare né l'attivazione LIVE. Le unità WIRE furono approvate come «predisposizione tecnica disabilitata, non abilitazione».
 
+6. La decisione SM-DEC-0010 del 4/12 chiedeva già un registro unico di tutte le lacune. I registri successivi hanno seguito operazioni e gate, non i requisiti funzionali delle issue.
+
 ## 5. Unità e PR supplementari teoriche
 
 ### 5.1 Lavoro aggiuntivo, consentito dai vincoli attuali se approvato
 
 | Pacchetto | Contenuto | PR stimate | Limiti | Requisiti |
 |---|---|---:|---|---|
-| SUP-01 | Operazioni Simmer e SX Bet senza chiamata, schede per operazione, chiamate raw controllate | 3–4 | piano Free, permessi delle chiavi, scritture sul conto non autorizzate | 98-02, 98-03, 98-04, 98-39, 88-07, 88-08, 88-17, 88-18, 88-19, 103-02, 115-01 |
+| SUP-01 | Operazioni Simmer e SX Bet senza chiamata, schede per operazione, chiamate raw controllate | 3–4 | piano Free, permessi delle chiavi, scritture sul conto non autorizzate | 98-02, 98-03, 98-04, 98-39, 88-07, 88-08, 88-17, 88-18, 88-19, DEC-0007, 103-02, 115-01 |
 | SUP-02 | Permessi per ogni strumento e categoria, profili personalizzati, parametri configurabili | 2–3 | protezioni e limiti dei provider restano fissi | 98-06, 98-07, 98-08, 88-27 |
-| SUP-03 | Condizioni non previste da Q4: evento, orario, punteggio, profondità, variazione percentuale, perdita giornaliera e consecutiva, stake percentuale, universo dinamico | 2–3 | solo dati pubblicati dai provider; solo simulazione | R101-04, R101-06, R101-07, R101-08, R101-09, R101-12, R101-14, R101-20, RB02, RB03, RB04, RB07, RB08, RB09, RB10, RB11, RB13, RB17, RB18, RB22, DD05, DD06, DD07, E2E-13, E2E-15, 88-14 |
-| SUP-04 | Trailing stop e hedging in simulazione | 1–2 | nessuna garanzia di esecuzione; nessun automatismo reale | R101-17, RB19, 88-11 |
+| SUP-03 | Condizioni non previste da Q4: evento, orario, punteggio, variazione percentuale, perdita giornaliera e consecutiva, stake percentuale, universo dinamico | 2–3 | solo dati pubblicati dai provider; solo simulazione | R101-04, R101-06, R101-08, R101-09, R101-12, R101-14, R101-20, RB02, RB03, RB04, RB08, RB09, RB10, RB11, RB13, RB17, RB18, RB22, DD05, DD06, DD07, E2E-13, E2E-15, 88-14 |
 | SUP-05 | Password locale con reset e protezione da forza bruta, segreti e backup cifrati, disinstallazione | 1–2 | chiavi e fattori di accesso restano al proprietario | 98-21, 98-23, 98-42 |
 | SUP-06 | Compose di produzione, Windows e altri hosting | 1–2 | nessun host disponibile; alcuni a pagamento | 98-30, 88-23, 77-02 |
 | SUP-07 | Secure MCP Tunnel e Grok | 1–2 | disponibilità e condizioni dei client; accessi del proprietario | 98-35, 77-01, 77-04 |
-| SUP-08 | Dati e funzioni via REST e SDK del progetto | 1–2 | risorse della VPS Basic | DEC-0008b, 103-03, 104-03 |
-| SUP-09 | Prove CSRF, request smuggling e SSRF, multi-istanza, rapporto dei limiti esterni, avvio sicuro dell'SDK | 1–2 | la verifica legale non è software | 98-17, 98-25, 98-27, 88-28 |
+| SUP-08 | Dati e funzioni via REST e SDK del progetto | 1–2 | risorse della VPS Basic | 103-03, 104-03 |
+| SUP-09 | Prove CSRF, request smuggling e SSRF, multi-istanza, rapporto dei limiti esterni, avvio sicuro dell'SDK | 1–2 | la verifica legale non è software | 98-17, 98-25, 98-27, 88-28, DEC-0001e |
 
-Totale: **9 pacchetti, 13–22 PR**. Sono stime di massima, basate sulla dimensione delle PR precedenti. Le PR già stimate nella #224 non sono comprese. Un pacchetto può diventare un'unità nuova o l'estensione di una esistente: decide il proprietario.
+Totale: **8 pacchetti, 12–20 PR**. Sono stime di massima, basate sulla dimensione delle PR precedenti. Le PR già stimate nella #224 non sono comprese. La matrice unica `REQUIREMENTS_MATRIX_20261225.md` dà la stima consolidata. Un pacchetto può diventare un'unità nuova o l'estensione di una esistente: decide il proprietario.
 
 ### 5.2 Da completare in unità residue, senza PR aggiuntive
 
-Lacune già indirizzate dalla #224 o dai registri. Non sono contate nel totale precedente.
+Lacune con una sede residua nella #224 o nei registri. Non sono contate nel totale precedente, ma il criterio dell'unità va reso esplicito. `HARD-FINAL` è sospesa (#152): le sue voci non sono lavorabili ora.
 
 | Unità residua | Requisiti da completare lì |
 |---|---|
-| HRM-05 | 98-22, 98-26 |
-| HARD-FINAL | 98-34, 88-20, 77-03 |
-| Q4 | RB12, 103-01 |
-| PRODUCT-SETUP | 98-18, 98-20 |
-| PRODUCT-OPS | 98-41, R101-33, RB21, E2E-20, DEC-0011, 113-02, 113-03 |
+| HRM-05 | 98-22, 98-26, DEC-0011b |
+| HARD-FINAL | 98-34, 88-20, DEC-0008b, 77-03 |
+| Q4 | R101-07, R101-17, RB07, RB12, RB19, 88-11, DEC-0001b, 103-01 |
+| PRODUCT-SETUP | 98-18, 98-20, KIT-SECRETS |
+| PRODUCT-OPS | 98-41, R101-33, RB21, E2E-20, KIT-BACKUP, DEC-0011, 113-02, 113-03 |
 
 ### 5.3 Uso con denaro reale
 
@@ -115,7 +113,7 @@ Il requisito della #98 è chiaro: l'amministratore deve poter attivare LIVE. Com
 1. **SUP-03**: senza queste condizioni molte strategie descritte nella #101 non si possono scrivere.
 2. **SUP-05**: prima di qualunque pubblicazione permanente.
 3. **SUP-02** e **SUP-09**: controllo e sicurezza del prodotto.
-4. SUP-01, SUP-04, SUP-08, poi SUP-06 e SUP-07.
+4. SUP-01, SUP-08, poi SUP-06 e SUP-07.
 
 Nessuno di questi pacchetti blocca il collaudo PAPER di 24 ore previsto dopo Q4.
 
@@ -129,7 +127,7 @@ Lo stesso giorno un secondo censimento indipendente è stato pubblicato in [#88]
 | Configurabilità universale (88-27): 285 moduli censiti, nessuno esaminato nel merito | concordi; l'audit di quelle 285 righe è stato preso in carico (#181, 8071425177) |
 | Uso con denaro reale | concordi: requisiti mancanti, nessuna stima |
 | RB13, RB17, trailing stop, hedging, DD05–DD07, notifiche: deboli o assenti nei criteri | concordi |
-| Nuove unità necessarie | **divergenti**: quel censimento indica «zero dimostrate finora», questo stima 9 pacchetti |
+| Nuove unità necessarie | **divergenti**: quel censimento indica «zero dimostrate finora», questo stima 8 pacchetti |
 
 La divergenza dipende dal criterio. Il censimento parallelo considera assegnato un requisito che ha un'unità responsabile e propone di completarlo lì. Questo lo considera parziale se quell'unità è già chiusa senza la funzione, o se il suo criterio non la cita. Per le unità già integrate serve comunque lavoro in più: **la divergenza riguarda dove collocarlo, non le lacune**. Decide il proprietario.
 
@@ -140,7 +138,7 @@ Dalla revisione indipendente R2 (approvabile, sette rilievi non bloccanti):
 - `PRODUCT-OPS` segue `PRODUCT-SETUP` e l'installazione permanente richiede un'approvazione separata: non è lavorabile subito. Anche `P2` ha una parte che richiede prove separate.
 - Installazione del motore in `PRODUCT-SETUP`, servizio permanente in `PRODUCT-OPS`.
 - La contabilità su PostgreSQL (M10) resta un criterio di `MP-LEDGER` e `MP-LEDGER-ATTR`; `PRODUCT-OPS` è solo la sede proposta.
-- Trailing stop e hedging: il registro in #88 indica `T1 / Q4` per Polymarket PAPER e `R1 / T1 / Q1` per Toronto. Se il proprietario conferma quella sede, SUP-04 vi confluisce.
+- Trailing stop e hedging: il registro in #88 li assegna per profilo (Toronto `R1 / T1 / Q1`, Simmer `102-C / FU-98-B2 / Q2`, Polymarket PAPER `T1 / Q4`, Kalshi Demo `R104-EXACT-DUTCH / Q3`). Non sono contati come lavoro aggiuntivo; il primo sviluppo avrebbe sede in `Q4`.
 - I due provider nello stesso programma chiudono la lacuna di `R103`; non sono un nuovo criterio di `Q4`.
 - L'approvazione di `Q4` in tre PR era subordinata a CI verde e revisione indipendente della #224.
 - Esecuzione automatica reale e certificazione con fondi reali: l'esecuzione reale resta riservata al titolare (#181, 8071011835).
@@ -148,9 +146,9 @@ Dalla revisione indipendente R2 (approvabile, sette rilievi non bloccanti):
 ## 9. Metodo e limiti
 
 - Letti dall'autore: corpo e commenti di #98 e #101, corpo della #88. I 634 commenti della #88 presenti alla raccolta sono stati cercati per parole chiave e letti per intero solo quelli selezionati: **altre omissioni restano possibili**.
-- `MASTER_DECISIONI_DEL_PROPRIETARIO.md`: controllate le decisioni 0008, 0009 e 0011; le altre riguardano governance e metodo di lavoro.
+- `MASTER_DECISIONI_DEL_PROPRIETARIO.md`: mappate le decisioni con requisiti di prodotto (0001, 0007, 0008, 0009, 0011). La 0010 chiede proprio questa riconciliazione; le 0002–0006 riguardano identità, sequenza e metodo di lavoro.
 - Controllo incrociato su #77, #103, #104, #113 e #115: solo i requisiti non già presenti nelle prime tre. Per queste issue il censimento **non è riga per riga**.
-- La prima revisione indipendente (R1, sul commit `b8ee32e`) ha trovato 33 voci E2E e KIT omesse e varie classificazioni errate, corrette qui.
+- La revisione indipendente ha trovato omissioni ed errori in due versioni precedenti (R1 su `b8ee32e`, R2 su `e0a0c3f`): casi E2E, percorsi KIT, decisioni del proprietario, sedi errate. Sono stati corretti qui.
 - Codice verificato con lettura e ricerca testuale su `main`. «Nessun codice» significa nessuna occorrenza trovata, non una prova formale di assenza.
 - Le classificazioni e le stime sono un giudizio dell'autore. Nessun test nuovo e nessun contatto con i provider.
 - Copia per macchina: `REQUIREMENTS_GAP_20261225.csv`.
@@ -244,7 +242,7 @@ Dalla revisione indipendente R2 (approvabile, sette rilievi non bloccanti):
 | R101-14 | esposizione e perdita giornaliera | parziale | Q4 | no | esposizione in Q4; perdita giornaliera senza criterio | serve definire giorno e fuso |
 | R101-15 | stop-loss e take-profit | coperto | R101-RUNTIME, Q4 | parziale | non dichiarabili nella strategia v1 | - |
 | R101-16 | cashout parziale e totale | coperto | R101-RUNTIME, Q4 | parziale | percorso separato | - |
-| R101-17 | hedging | parziale | R1, T1 | no | nessun codice; le unità assegnate sono chiuse | servono esiti opponibili e liquidità; nessun automatismo reale |
+| R101-17 | hedging | parziale | R1, T1, Q1, 102-C, FU-98-B2, Q2, Q4, R104-EXACT-DUTCH, Q3 | no | trailing stop e hedging senza codice; il registro in #88 li assegna per profilo a unità in parte residue, i cui criteri non li citano | servono esiti opponibili e liquidità; nessun automatismo reale |
 | R101-18 | multiple SX Bet | coperto | SX-RFQ, L2 | parziale | solo contratti e fixture | creazione lato scommettitore non documentata |
 | R101-19 | dutching Kalshi sui risultati esatti | coperto | R104-EXACT-DUTCH | no | dipende da R104-DEMO | disponibilità in Demo non dimostrata |
 | R101-20 | maker, taker e LIMIT | parziale | C111-OWNSIM, SX-V3-ORDER, R104-DEMO | parziale | tipo d'ordine assente dalla strategia | semantiche diverse per provider |
@@ -274,7 +272,7 @@ Dalla revisione indipendente R2 (approvabile, sette rilievi non bloccanti):
 | RB04 | pre-match/live, giorno e fascia oraria | parziale | D1, R1 | no | nessun fuso o ora legale nelle regole | - |
 | RB05 | quota minima/massima e miglior prezzo | coperto | R1, Q4 | parziale | - | - |
 | RB06 | rialzo, ribasso e attraversamento | coperto | R1, Q4 | parziale | operatori presenti; vedi R101-06 | - |
-| RB07 | spread, liquidità, profondità e volume | parziale | R1 | parziale | spread sì, profondità e volume no | - |
+| RB07 | spread, liquidità, profondità e volume | parziale | R1, Q4 | parziale | spread sì, profondità e volume no | - |
 | RB08 | slippage e commissioni massime | parziale | C111-OWNSIM | parziale | calcolati, non limitabili dalla strategia | fee assente ≠ zero |
 | RB09 | minuti all'inizio o alla fine, punteggio | parziale | D1, R1 | no | vedi R101-08/09 | nessuna deduzione dalle quote |
 | RB10 | durata massima, cadenza, cooldown, persistenza | parziale | R1, T1 | parziale | FOR e cadenza presenti; durata della posizione no | - |
@@ -286,7 +284,7 @@ Dalla revisione indipendente R2 (approvabile, sette rilievi non bloccanti):
 | RB16 | CROSS, FOR, ONCE | coperto | R1, Q4 | parziale | persistenti nel replay offline | - |
 | RB17 | più regole con priorità, limiti e ripetizione | parziale | R1, M1 | parziale | priorità nel replay; gestione per singola regola no | - |
 | RB18 | BUY/SELL, punta/contro, maker/taker, MARKET/LIMIT | parziale | C111-OWNSIM, L1 | parziale | vedi R101-20 | SELL e lay non equivalgono |
-| RB19 | cashout e SL/TP; trailing stop e hedging | parziale | R1, T1 | no | trailing e hedging senza codice; le unità assegnate sono chiuse | uno stop non garantisce l'esecuzione |
+| RB19 | cashout e SL/TP; trailing stop e hedging | parziale | R1, T1, Q1, 102-C, FU-98-B2, Q2, Q4, R104-EXACT-DUTCH, Q3 | no | trailing stop e hedging senza codice; il registro in #88 li assegna per profilo a unità in parte residue, i cui criteri non li citano | uno stop non garantisce l'esecuzione |
 | RB20 | dutching Kalshi e multiple SX | coperto | R104-EXACT-DUTCH, SX-RFQ, L2 | parziale | - | vedi R101-18/19 |
 | RB21 | notifica, sospensione e ripresa | parziale | Q4, PRODUCT-OPS | parziale | - | - |
 | RB22 | scoperta di regole e parametri; modifica della singola regola | parziale | D1, M1 | parziale | catalogo R1 presente; riordino e interruttore per regola no | - |
@@ -348,7 +346,7 @@ Dalla revisione indipendente R2 (approvabile, sette rilievi non bloccanti):
 | 88-08 | posizioni ed esposizione | parziale | FU-98-B7-PROJECTION | parziale | `positions/expiring` e viste per agente non implementate | - |
 | 88-09 | ordini e cancellazioni | coperto | 102-C, FU-98-B1, FU-98-B3, FU-98-B4 | parziale | - | nuovo mandato per ogni run |
 | 88-10 | chiusura, riscatto e cashout | parziale | 102-C, C111-OWNSIM | parziale | regolamento e riscatto SIM solo come calcolo | riscatto reale negato dal proprietario |
-| 88-11 | dutching e coperture | parziale | C111-OWNSIM, FU-98-B2, R104-EXACT-DUTCH | parziale | dutching presente; coperture assenti (R101-17) | - |
+| 88-11 | dutching e coperture | parziale | C111-OWNSIM, FU-98-B2, R104-EXACT-DUTCH, Q4 | parziale | dutching presente; coperture assenti (R101-17) | - |
 | 88-12 | rischio, stop-loss e take-profit | coperto | FU-98-B5+B6, R101-RUNTIME | parziale | - | creazione SIM non stabilita dal provider |
 | 88-13 | backtesting | coperto | R101-BACKTEST | sì | - | parità con l'SDK non provata |
 | 88-14 | position sizing e controllo preventivo del saldo | parziale | R101 | parziale | esiste un controllo preventivo SIM (`native-preflight.mjs`); nessun dimensionamento (Kelly, EV) | - |
@@ -381,12 +379,12 @@ Dalla revisione indipendente R2 (approvabile, sette rilievi non bloccanti):
 | KIT-INSTALL | installazione su VPS pulita con provenienza verificata | coperto | PRODUCT-SETUP, HARD-FINAL | parziale | - | host indipendente non disponibile |
 | KIT-HOST | indipendenza da Agent37 e OpenClaw, ripetibilità | coperto | PRODUCT-SETUP, HARD-FINAL | parziale | - | - |
 | KIT-GUIDE | primo avvio guidato senza codice | coperto | PRODUCT-SETUP | parziale | - | - |
-| KIT-SECRETS | gestione locale e rotazione delle chiavi | coperto | PRODUCT-SETUP, LIVE-GUARD | parziale | - | le chiavi restano al proprietario |
+| KIT-SECRETS | gestione locale e rotazione delle chiavi | parziale | PRODUCT-SETUP, LIVE-GUARD | parziale | il criterio dell'unità non cita la rotazione | le chiavi restano al proprietario |
 | KIT-TLS | HTTPS, OAuth, discovery e revoca | coperto | HRM-05, PRODUCT-SETUP | parziale | - | pubblicazione da approvare |
 | KIT-CHAT | collegamento di ChatGPT e Claude | coperto | HRM-05, Q5 | parziale | - | accesso e consenso del proprietario |
 | KIT-SMOKE | verifica iniziale di servizi e capacità | coperto | PRODUCT-SETUP, M1, Q5 | parziale | - | - |
 | KIT-UPDATE | aggiornamenti, avvisi e rollback | coperto | PRODUCT-OPS | parziale | - | - |
-| KIT-BACKUP | backup automatici, conservazione e verifica | coperto | PRODUCT-OPS | parziale | - | - |
+| KIT-BACKUP | backup automatici, conservazione e verifica | parziale | PRODUCT-OPS | parziale | programmazione e conservazione non sono nel criterio | - |
 | KIT-MIGRATE | migrazione tra VPS con un solo scrittore | coperto | PRODUCT-OPS | parziale | - | serve una seconda macchina |
 | KIT-HEALTH | risorse, log e allarmi con soglie | coperto | PRODUCT-OPS | parziale | - | - |
 | KIT-RESTART | riavvio, H24 e recupero | coperto | T1, PRODUCT-OPS, Q4 | parziale | - | - |
@@ -396,10 +394,17 @@ Dalla revisione indipendente R2 (approvabile, sette rilievi non bloccanti):
 
 | ID | Requisito | Copertura | Unità | Software oggi | Lacuna | Limitazione |
 |---|---|---|---|---|---|---|
+| DEC-0001a | SM-DEC-0001: capitale condiviso fra agenti e strategie, prenotazione, nessuna doppia allocazione | coperto | MP-LEDGER, MP-LEDGER-ATTR, Q4 | parziale | prenotazione atomica presente nel registro, non usata da un motore | - |
+| DEC-0001b | SM-DEC-0001: limiti di esposizione individuali e globali, P&L per agente | parziale | MP-LEDGER-ATTR, Q4 | parziale | limite globale fra agenti non citato dai criteri | - |
+| DEC-0001c | SM-DEC-0001: wallet gestito Simmer condiviso e riconciliazione centralizzata | coperto | 102-C, Q2 | parziale | - | prova autentica solo con un nuovo mandato SIM |
+| DEC-0001d | SM-DEC-0001: wallet privati, esterni e dedicati pronti ma disabilitati | sospeso o non applicabile | WAL-SM | no | solo contratti | sospesa dal proprietario |
+| DEC-0001e | SM-DEC-0001: compatibilità Free, Pro ed Elite e limiti per ogni funzione | parziale | C111-AVAIL, FU-98-B7 | parziale | vedi 98-17 | piani superiori non acquistati |
+| DEC-0007 | SM-DEC-0007: nessuna funzione supportata resta fixture o segnaposto; tracciabilità di ogni voce | parziale | FU-98-B7, FU-98-A | parziale | vedi 98-02 | molte richiedono piano o mandato |
 | DEC-0008a | SM-DEC-0008: 24 prove HARD REAL, compresa la latenza p50/p95/p99 | coperto | HARD-FINAL, HRM-05 | parziale | - | #152 sospesa |
-| DEC-0008b | SM-DEC-0008: applicazioni Python esterne come client | mancante | nessuna | no | vedi 103-03 | - |
+| DEC-0008b | SM-DEC-0008: applicazioni Python esterne come client | parziale | HARD-FINAL | no | citate dalla matrice client in `roadmap/HARD_REAL_MCP.md`; nessuna prova | - |
 | DEC-0009 | SM-DEC-0009: dieci suite HARD permanenti | coperto | HARD-FINAL | parziale | - | #152 sospesa |
 | DEC-0011 | SM-DEC-0011: SQLite/PostgreSQL con migrazione senza perdite e scrittore esclusivo | parziale | MP-LEDGER, U-98-HOST-RECOVERY | parziale | PostgreSQL solo per il libro SIM | - |
+| DEC-0011b | SM-DEC-0011: adattatore JavaScript per Sites e plugin privato | parziale | HRM-05 | parziale | sede F09 → HRM-05, il cui criterio non li cita | account e pubblicazione del proprietario |
 | 101-11 | #101, 7864761635: esposizione residua se un batch o un dutching riesce solo in parte | coperto | FU-98-B1, FU-98-B2 | parziale | - | nessun rollback presso Simmer |
 | 98-43 | #98, 7909818377: DNS indipendente, ripristino completo, passaggio con un solo scrittore | coperto | PRODUCT-OPS, HRM-05 | parziale | - | dominio e seconda macchina |
 | 88-31 | #88, 7994906753: condizioni per pubblicare in modo permanente il connettore | coperto | HRM-05, PRODUCT-OPS | parziale | collaudo congiunto da eseguire | MemAvailable ≥ 1,5 GiB, 24 ore continue |
@@ -408,13 +413,13 @@ Dalla revisione indipendente R2 (approvabile, sette rilievi non bloccanti):
 
 | ID | Requisito | Copertura | Unità | Software oggi | Lacuna | Limitazione |
 |---|---|---|---|---|---|---|
-| 77-01 | due modalità di connessione: HTTPS autenticato e Secure MCP Tunnel | mancante | nessuna | no | vedi 98-35 | - |
+| 77-01 | due modalità di connessione: HTTPS autenticato e Secure MCP Tunnel | parziale | HRM-05, PRODUCT-SETUP | parziale | HTTPS autenticato previsto; manca il Tunnel (98-35) | - |
 | 77-02 | hosting intercambiabile: VPS Linux/Windows, Render, Railway | parziale | PRODUCT-SETUP | parziale | solo elenco di verifica | alcuni richiedono dischi a pagamento |
 | 77-03 | client indipendenti: Codex e OpenClaw | parziale | HARD-FINAL, Q5 | no | vedi 98-34 | - |
 | 77-04 | compatibilità con Grok | mancante | nessuna | no | nessuna unità trovata | supporto MCP del client da verificare |
 | 103-01 | collector comune con tutti i feed ufficiali | parziale | R103, Q4 | parziale | ogni flusso ha un raccoglitore proprio | - |
 | 103-02 | webhook e avvisi Simmer | parziale | FU-98-B7 | no | registrazione e cancellazione senza chiamata | serve un indirizzo pubblico; scrittura sul conto |
-| 103-03 | distribuzione dei dati via REST, SDK e dashboard del progetto | mancante | nessuna | no | solo MCP | - |
+| 103-03 | distribuzione dei dati via REST, SDK e dashboard del progetto | parziale | R103 | no | unità chiusa con la sola distribuzione MCP; REST, SDK e dashboard assenti | - |
 | 103-04 | collaudo H24 per feed con soglie fissate prima | coperto | Q1, Q3, Q4, PRODUCT-OPS | no | - | da eseguire |
 | 104-01 | catalogo, quote, book, storico e WebSocket Kalshi | coperto | R104, R104-WS, P2 | parziale | - | letture private: solo saldo autorizzato |
 | 104-02 | ordini, fill e posizioni in Demo | coperto | R104-DEMO | no | nessun adattatore | credenziali Demo e mandato |
