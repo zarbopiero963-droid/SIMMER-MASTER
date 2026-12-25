@@ -677,3 +677,5 @@ class RealHandshakeTests(unittest.IsolatedAsyncioTestCase):
             task.cancel()
             await asyncio.wait([task])
         self.assertTrue(task.cancelled())
+        self.assertIsInstance(case.feed.retired_denial, FeedDenied)
+        self.assertEqual(case.feed.retired_denial.http_status, 403)

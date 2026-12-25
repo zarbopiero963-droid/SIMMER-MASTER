@@ -226,6 +226,10 @@ class PolymarketSource(_Source):
                 # outer task is cancelled, before the next polling iteration.
                 # Preserve that diagnostic even when cancellation is re-raised.
                 failure = stream.exception() if stream.done() and not stream.cancelled() else None
+                # A nested initialization task may have recorded its denial
+                # while the stream itself propagated cancellation.
+                if feed.retired_denial is not None:
+                    failure = feed.retired_denial
                 if isinstance(failure, FeedDenied):
                     incident, code = classify(failure)
                     if incident in DENIALS and self.trouble != (incident, code):

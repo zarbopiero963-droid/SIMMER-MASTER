@@ -439,6 +439,44 @@ class LocalSafetyRegressionTests(ServiceCase):
                 self.assertIsNone(incidents[0]["closed_ms"])
                 self.assertEqual(source.view["state"], "DENIED")
 
+    async def test_nested_initialization_denial_survives_outer_cancellation(self):
+        class QuietSocket:
+            async def send(self, message):
+                return None
+            async def recv(self):
+                await asyncio.Event().wait()
+
+        @asynccontextmanager
+        async def socket():
+            yield QuietSocket()
+
+        for status, expected in ((401, "REVOKED"), (403, "REFUSED"), (451, "PERMANENT")):
+            with self.subTest(status=status):
+                engine = self.open("POLYMARKET", name=f"q{status}")
+                self.add(engine, "POLYMARKET", start=False)
+                program = self.service(polymarket=engine)
+                program.open_socket = socket
+                program.poll = 60
+                source = service_module.PolymarketSource(program, engine, POLY_REF, 60000)
+                source.tokens = {LONG: 1}
+                signalled = asyncio.Event()
+                async def fail(*args):
+                    signalled.set()
+                    raise FeedDenied("REST_DENIED", status)
+                with patch.object(service_module.MarketFeed, "reseed", fail):
+                    task = asyncio.create_task(program._keep(source))
+                    key = ("polymarket", "nested-fixture")
+                    program.sources[key] = (source, task)
+                    await asyncio.wait_for(signalled.wait(), 1)
+                    program._drop(key)
+                    await asyncio.gather(task, return_exceptions=True)
+                    program._verify()
+                incidents = engine.incidents()
+                self.assertEqual(len(incidents), 1)
+                self.assertEqual(incidents[0]["class"], expected)
+                self.assertIsNone(incidents[0]["closed_ms"])
+                self.assertEqual(source.view["state"], "DENIED")
+
     async def test_retirement_denial_remains_authoritative_over_temporary_error(self):
         engine = self.open("KALSHI")
         self.add(engine, "KALSHI", start=False)

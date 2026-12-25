@@ -164,6 +164,9 @@ class MarketFeed:
                 or len(self.assets) != 2):
             raise FeedError("CATALOG_IDENTITY_UNAVAILABLE")
         self.include_resolution = include_resolution
+        # Diagnostic latch: an explicit nested refusal must survive task
+        # cancellation without replacing the caller's cancellation.
+        self.retired_denial = None
         self.generation = None
         self.books, self.rest_books, self.trades, self.sequence = {}, {}, {}, {}
         self.book_floor, self.dedup = {}, {}
@@ -553,7 +556,14 @@ class MarketFeed:
             # await. The HTTP worker itself can finish, but not publish.
             if self.generation is generation:
                 self.end("RECOVERING")
-            failure = await retire(seed)
+            try:
+                failure = await retire(seed)
+            finally:
+                # The retired child can already hold a refusal even if an
+                # outer cancellation prevents retire() from returning it.
+                observed = seed.exception() if seed.done() and not seed.cancelled() else None
+                if isinstance(observed, FeedDenied) and not isinstance(observed, FeedRateLimited):
+                    self.retired_denial = observed
             # A provider's refusal outranks the loss of the socket, never a cancellation.
             if isinstance(failure, FeedDenied) and not isinstance(sys.exc_info()[1], asyncio.CancelledError):
                 raise failure
