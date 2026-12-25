@@ -14,6 +14,8 @@ import re
 import sqlite3
 import stat
 
+from .storage.journal import side_file
+
 CATALOGUE_OBSERVED = "catalogue_observed_sim"
 PRICE_OFFSET = "external_price_history_offset_attested"
 PRICE_CIVIL = "external_price_history_offset_unattested"
@@ -164,10 +166,9 @@ class SimCatalogHistoryStore:
         _private(self.path.lstat())
         for suffix in ("-journal", "-wal", "-shm"):
             path = self.path.with_name(self.path.name + suffix)
-            try:
-                _private(path.lstat())
-            except FileNotFoundError:
-                pass
+            info = side_file(path)
+            if info is not None:
+                _private(info)
         db = sqlite3.connect(self.path.as_uri() + "?mode=rw", uri=True, timeout=5)
         db.execute("PRAGMA foreign_keys=ON")
         db.execute("PRAGMA synchronous=FULL")
