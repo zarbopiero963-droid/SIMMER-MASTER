@@ -436,12 +436,15 @@ class EntryTests(unittest.IsolatedAsyncioTestCase):
     def test_a_wallet_value_in_the_unlabelled_key_file_is_refused(self):
         self.write(SAFE, mod.SAFE_FILE)
         for digits in ("aB" * 32, "1f" * 20):
-            for value in (digits, "0x" + digits, "0X" + digits, digits + "\n"):
+            for value in (digits, "0x" + digits, "0X" + digits, digits + "\n", digits + ",", digits + ";", "key:" + digits,
+                          "#" + digits, "x" + digits, "0x0x" + digits, digits * 2, "zz" + digits + "zz", digits + "a",
+                          "-".join(digits), ":".join(digits[n:n + 2] for n in range(0, len(digits), 2))):
                 with self.subTest(size=len(value)), self.assertRaisesRegex(ValueError, "^SX_MAINNET_READ_ENV_INVALID$"):
                     mod.load(self.write(value, mod.KEY_FILE))
-        for value in ("a" * 39, "a" * 41, "a" * 63, "a" * 65, "g" * 64, "0x" + "a" * 32):
+        for value in ("a" * 39, "g" * 64, "0x" + "a" * 32, "12345678-90ab-cdef-1234-567890abcdef", "a" * 39 + "z" + "a" * 39):
             with self.subTest(accepted=len(value)):
                 self.assertEqual(mod.load(self.write(value, mod.KEY_FILE)).key, value)
+        self.assertEqual(mod.load(self.write(self.good.replace(KEY, "a" * 64))).key, "a" * 64)  # a label says what it is
 
     def test_wrong_configuration_never_echoes_the_value(self):
         for args in ([], [KEY], ["--credentials-file", KEY]):
