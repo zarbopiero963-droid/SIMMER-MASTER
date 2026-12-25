@@ -4,7 +4,9 @@ from fractions import Fraction as F
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
+from simmer_master import strategy_paper as engine_module
 from simmer_master.execution.paper import PaperLedger, Snapshot
 from simmer_master.strategy_config import ConfigStore
 from simmer_master.strategy_paper import EngineError, PaperStrategyEngine
@@ -292,6 +294,82 @@ class EngineTests(unittest.TestCase):
         self.step(1), self.step(2, asks=())
         with self.ledger._connect() as con:  # an empty fill moves no money, yet nobody owns it
             self.ledger._match(con, "k" * 32, TOKEN, "BUY", F(1), F(1), "0" * 64, book(3, asks=()), 3000)
+        with self.assertRaisesRegex(EngineError, "^ENGINE_RECONCILIATION$"):
+            self.engine.report()
+
+    def test_losses_shrink_the_budget_and_what_the_account_still_owes(self):
+        self.add("s", recipe(branch(CHEAP), branch({"op": "ONCE", "condition": cond("LTE", 100000, "bid_micros")},
+                                                   quantity=3, name="again")), budget="2")
+        self.step(1), self.step(2)
+        self.engine.cashout("s", quantity="2", snapshot=book(3, bid="0.1"), now_ms=3000, request="r")
+        self.assertEqual(F(self.of("s")["realized_net"]), F("-0.8"))
+        self.step(4, bid="0.1")
+        self.assertEqual(self.step(5), {"s": ["BUDGET"]})  # 1.5 would fit in 2, not in what is left
+        with self.assertRaisesRegex(EngineError, "^ENGINE_BUDGET_UNFUNDED$"):
+            self.add("more", budget="98.01")
+        self.add("exact", budget="98")
+
+    def test_a_removed_strategy_gives_its_budget_back(self):
+        self.add("a", budget="60", start=False)
+        self.engine.change("a", "remove", now_ms=2)
+        self.add("b", budget="100")
+
+    def test_stopping_forgets_the_waiting_decision(self):
+        self.add("s")
+        self.step(1)
+        self.engine.change("s", "stop", now_ms=1500)
+        self.engine.change("s", "start", now_ms=1600)
+        self.assertEqual(self.step(2), {"s": ["NO_ACTION"]})
+
+    def test_release_does_not_arm_the_engine(self):
+        self.add("s")
+        self.engine.halt(now_ms=1)
+        self.engine.release(now_ms=2)
+        self.assertEqual(self.step(1), "NOT_ARMED")
+
+    def test_a_rule_sells_at_most_what_the_strategy_owns(self):
+        self.add("s", recipe(branch(CHEAP), branch(cond("GTE", 700000, "bid_micros"), "sell", 5, "x")))
+        self.add("other")
+        self.step(1), self.step(2), self.step(3, bid="0.7", ask="0.8")
+        self.assertEqual(self.step(4)["s"], ["SELL_FILLED"])
+        self.assertEqual((self.of("s")["quantity"], self.of("other")["quantity"]), ("0", "2"))
+
+    def test_an_unfilled_buy_is_not_an_open_entry(self):
+        self.add("s", recipe(branch(cond("GT", 0, "bid_micros"), quantity=1)), positions=2)
+        got = [self.step(n, **({"asks": ()} if n == 3 else {}))["s"][0] for n in range(1, 6)]
+        self.assertEqual(got, ["DECIDED", "BUY_FILLED", "BUY_UNFILLED", "BUY_FILLED", "MAX_POSITIONS"])
+
+    def test_a_protective_exit_cancels_the_decision_of_that_book(self):
+        self.add("s", recipe(branch(cond("GT", 0))), stop_loss="0.1")
+        self.step(1)
+        self.assertEqual(self.step(2), {"s": ["BUY_FILLED", "STOP_LOSS"]})
+        self.assertEqual(self.step(3), {"s": ["DECIDED"]})
+
+    def test_a_refusal_undoes_everything_that_strategy_did_on_the_book(self):
+        self.add("s", stop_loss="0.5")
+        self.step(1)
+        with patch.object(engine_module, "decide_paper_exit", side_effect=ValueError):
+            self.assertEqual(self.step(2), {"s": ["DENIED"]})
+        self.assertEqual((self.of("s")["quantity"], self.ledger.state()["receipt_count"]), ("0", 0))
+        self.assertEqual(self.step(3), {"s": ["BUY_FILLED"]})
+
+    def test_fees_are_charged_on_exit_too(self):
+        self.root = self.root / "exit-fees"
+        self.root.mkdir(mode=0o700)
+        self.engine = self.reopen("0.04")
+        self.engine.arm()
+        self.add("s")
+        self.step(1), self.step(2)
+        self.engine.cashout("s", quantity="2", snapshot=book(3), now_ms=3000, request="r")
+        own = self.of("s")
+        self.assertEqual(F(own["realized_net"]), F("0.8") - 1 - F(own["fees"]))
+        self.assertGreater(F(own["fees"]), F("0.02"))
+
+    def test_altered_profit_is_detected_against_the_cash(self):
+        self.add("s")
+        self.step(1), self.step(2)
+        with self.ledger._connect() as con:
+            con.execute("UPDATE ps_strategies SET realized='5'")
         with self.assertRaisesRegex(EngineError, "^ENGINE_RECONCILIATION$"):
             self.engine.report()
 
