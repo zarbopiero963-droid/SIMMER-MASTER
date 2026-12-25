@@ -317,3 +317,12 @@ LIVE OFF — MAINNET WRITE OFF — BUDGET REALE 0 €.
 
 **Procedi immediatamente.**
 
+
+## Collegamento documentale: allegato commerciale 12–16
+
+Il [registro separato dei punti 12–16](ALLEGATO_COMMERCIALE_20261226.md)
+conserva integralmente la proposta documentata nella [#182](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/182#issuecomment-8078718995).
+È esclusivamente documentale, non modifica le 78 unità né autorizza lo
+sviluppo commerciale o il gateway; le 20 PR preliminari sono una stima
+ipotetica separata. #89 e #149 restano sospese; nessuna spesa, vendita,
+pagamento o attivazione. I punti 1–11 sopra sono integralmente preservati.
