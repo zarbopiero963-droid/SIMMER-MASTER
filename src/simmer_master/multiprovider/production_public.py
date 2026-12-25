@@ -15,7 +15,7 @@ from urllib.parse import urlencode
 import httpx
 
 from .core import Environment, Profile
-from .public_read_limits import Deadline, RateLimitedGET, is_direct, retry_delay
+from .public_read_limits import Deadline, RateLimitedGET, is_direct, retry_delay, tls_detail
 from .sx_production_projection import project_public
 from . import kalshi_public as kalshi
 from . import polymarket_public as poly
@@ -106,8 +106,8 @@ def _bounded_get(url, pairs, max_bytes):
                 return 200, bytes(body)
     except httpx.TimeoutException:
         raise ReadError("TRANSPORT_TIMEOUT") from None
-    except httpx.HTTPError:
-        raise ReadError("TRANSPORT_TIMEOUT" if limit.expired else "TRANSPORT_FAILED") from None
+    except httpx.HTTPError as exc:
+        raise ReadError("TRANSPORT_TIMEOUT" if limit.expired else "TRANSPORT_FAILED", detail=tls_detail(exc)) from None
 
 
 def _sx_get(method, url, pairs):

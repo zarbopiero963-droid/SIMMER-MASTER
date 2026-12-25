@@ -19,6 +19,7 @@ from pathlib import Path
 import signal
 import sqlite3
 import sys
+from threading import Thread
 import time
 
 from .execution.paper import PaperLedger, PollEvidence, Snapshot
@@ -29,11 +30,12 @@ from .multiprovider.polymarket_market_stream import (
 from .multiprovider.production_public import KalshiProductionPublicRead
 from .multiprovider.public_read_limits import RateLimitedGET
 from .storage.journal import private_dir
-from .strategy_paper import EngineError, PaperStrategyEngine
+from .strategy_paper import DENIALS, EngineError, PaperStrategyEngine
 
 _READ_ERRORS = (poly.ReadError, KalshiReadError)
 _RESULT_EVERY_S, _RATE_PAUSE_S, _MAX_PAUSE_S, _MAX_FILE = 60, 300, 300, 256 * 1024
 _DOWN_AFTER = 10  # refused books in a row
+_NOTICE_WAIT_S = 2
 _CONFIG = {"version", "mode", "root", "poll_ms", "accounts"}
 _ACCOUNT = {"account", "provider", "opening_cash", "fee_rate", "freshness_ms"}
 EXIT_TEMPORARY, EXIT_CONFIG, EXIT_ACCOUNTING, EXIT_RUNNING = 1, 2, 3, 4
@@ -53,6 +55,25 @@ class AccountingStopped(RuntimeError):
     """The ledger cannot be trusted or written: nothing may continue."""
 
 
+def classify(exc):
+    """(incident class, code) of a feed failure. What is unknown is never treated as harmless for entries."""
+    if isinstance(exc, _READ_ERRORS):
+        code, status = "REST_UNVERIFIED" if exc.detail == "TLS_UNVERIFIED" else exc.code, exc.http_status
+    elif isinstance(exc, FeedError):
+        code, status = str(exc), getattr(exc, "http_status", None)
+    else:
+        return "TEMPORARY", "UNEXPECTED_" + type(exc).__name__.upper()
+    if status == 429 or isinstance(exc, FeedRateLimited):
+        return "RATE_LIMITED", code
+    if status == 401:
+        return "REVOKED", code
+    if status == 403 or code in ("HANDSHAKE_UNVERIFIED", "REST_UNVERIFIED"):
+        return "REFUSED", code
+    if status == 451 or isinstance(exc, FeedDenied) and code != "CLOCK_ROLLBACK":
+        return "PERMANENT", code
+    return "TEMPORARY", code
+
+
 # Provider adapters -------------------------------------------------------
 
 class _Source:
@@ -61,11 +82,26 @@ class _Source:
     def __init__(self, service, engine, reference, freshness_ms):
         self.service, self.engine, self.reference, self.freshness = service, engine, reference, freshness_ms
         self.tokens, self.told, self.asked, self.streak, self.noted = {}, False, 0, 0, None
-        self.view = {"state": "STARTING", "code": None, "accepted": 0, "refused": 0, "restarts": 0, "last_ok_ms": None}
+        self.trouble, self.recorded = None, None  # incident to record, and the one already recorded
+        self.view = {"state": "STARTING", "code": None, "accepted": 0, "refused": 0, "restarts": 0, "last_ok_ms": None,
+                     "incident": None, "next_try_ms": None}
 
-    def _state(self, state, code=None):
+    def _report(self):
+        """The ledger must know of the trouble before any later book is offered to it."""
+        if self.trouble != self.recorded:
+            kind, code = self.trouble
+            self.service.guard(self.engine.incident, sorted(self.tokens), kind, code=code, now_ms=self.service.clock())
+            self.recorded = self.trouble
+
+    def _state(self, state, code=None, *, incident="TEMPORARY", retry_ms=None):
         """Change state; a change between working and not working is also recorded."""
-        self.view.update(state=state, code=code)
+        self.view.update(state=state, code=code, next_try_ms=retry_ms)
+        if state in ("DOWN", "DENIED", "WAITING", "CLOSED"):
+            self.trouble, self.view["incident"] = (incident, code), incident
+            with suppress(FeedError):  # a busy ledger: recorded before the next book
+                self._report()
+        elif state == "UP":
+            self.trouble = self.recorded = self.view["incident"] = None
         kind = {"UP": "FEED_UP", "DOWN": "FEED_DOWN", "DENIED": "FEED_DENIED"}.get(state)
         if kind and kind != self.noted:
             self.noted = kind
@@ -81,6 +117,7 @@ class _Source:
 
     def _offer(self, snapshot):
         now = self.service.clock()
+        self._report()
         if self.service.guard(self.engine.behind, snapshot.token, snapshot.event_ms):
             self.view["refused"] += 1
             return self._state("DOWN", "BOOK_OLDER_THAN_LAST")  # typically the local clock went back
@@ -92,6 +129,15 @@ class _Source:
         self.view["accepted"] += 1
         self.view["last_ok_ms"] = now
         self._state("UP", None if status == "EVALUATED" else status)
+
+    def _unavailable_observation(self, token, reason):
+        # Before the first observation, do not claim an incident for a
+        # holding-free initialization. Existing holdings must be reported.
+        if (self.view["state"] in ("UP", "WAITING") or self.view["state"] == "STARTING"
+                and self.service.guard(self.engine.has_holdings, token)):
+            self._state("WAITING", reason)
+        else:
+            self.view["code"] = reason
 
     def _settle(self, payouts, evidence):
         """payouts: token -> exact decimal text, only from an explicit final result."""
@@ -105,7 +151,7 @@ class _Source:
         if not self.told:
             self.told = True
             self.service.guard(self.engine.note, "RESULT_UNUSABLE", now_ms=self.service.clock(), market=self.name())
-        self.view.update(state="CLOSED", code="RESULT_UNUSABLE")
+        self._state("CLOSED", "RESULT_UNUSABLE", incident="TEMPORARY")
 
 
 class PolymarketSource(_Source):
@@ -165,10 +211,7 @@ class PolymarketSource(_Source):
                 for asset in list(self.tokens):
                     state, book, _ = feed.snapshot_view(asset)
                     if book is None:
-                        if self.view["state"] == "UP" or self.view["state"] == "WAITING":
-                            self._state("WAITING", state)  # silent market: no current book to evaluate
-                        else:
-                            self.view["code"] = state
+                        self._unavailable_observation(asset, state)
                     elif service.guard(self.engine.wants, asset, book.stamp):
                         try:
                             snapshot = await feed.paper_snapshot(asset)
@@ -182,8 +225,21 @@ class PolymarketSource(_Source):
                         else:
                             self._offer(snapshot)
         finally:
-            with suppress(FeedError):
+            try:
                 await retire(stream)
+            finally:
+                # The child can receive an explicit refusal just before the
+                # outer task is cancelled, before the next polling iteration.
+                # Preserve that diagnostic even when cancellation is re-raised.
+                failure = stream.exception() if stream.done() and not stream.cancelled() else None
+                # A nested initialization task may have recorded its denial
+                # while the stream itself propagated cancellation.
+                if feed.retired_denial is not None:
+                    failure = feed.retired_denial
+                if isinstance(failure, FeedDenied):
+                    incident, code = classify(failure)
+                    if incident in DENIALS and self.trouble != (incident, code):
+                        self._state("DENIED", code, incident=incident)
 
 
 class KalshiSource(_Source):
@@ -276,14 +332,17 @@ def direct_readers():
 class PaperService:
     """Keeps one feed per watched market alive; accounting errors stop everything."""
 
-    def __init__(self, accounts, *, poll_ms, readers, publish=lambda _: None, clock=now_ms,
+    def __init__(self, accounts, *, poll_ms, readers, publish=lambda _: None, notify=lambda _: None, clock=now_ms,
                  open_socket=open_market_socket):
         self.accounts, self.poll, self.readers = accounts, poll_ms / 1000, readers
-        self.publish, self.clock, self.open_socket = publish, clock, open_socket
+        self.publish, self.notify, self.clock, self.open_socket = publish, notify, clock, open_socket
         self.started, self.sources, self.unbound, self.leaving = clock(), {}, {}, []
+        self.retired = {}  # retain diagnostic evidence until the task is fully retired
+        self.telling, self.notices, self.exposed = None, "OK", {}  # notices on their way, and holdings without protections
 
     def _drop(self, key):
-        task = self.sources.pop(key)[1]
+        source, task = self.sources.pop(key)
+        self.retired[task] = source
         task.cancel()
         self.leaving.append(task)
 
@@ -292,6 +351,12 @@ class PaperService:
         for task in [*self.leaving, *(task for _, task in self.sources.values())]:
             if task.done() and not task.cancelled():
                 task.result()
+        for task in self.leaving:
+            if task.done() and task in self.retired:
+                # A denial can arrive during close. Do not lose pending
+                # evidence when removing the completed task from bookkeeping.
+                self.retired[task]._report()
+                del self.retired[task]
         self.leaving = [task for task in self.leaving if not task.done()]
 
     @staticmethod
@@ -306,7 +371,8 @@ class PaperService:
             raise AccountingStopped("LEDGER_FAILED") from None
 
     async def _keep(self, source):
-        """Reconnect after a fault, wait after a rate limit, never insist after a denial."""
+        """Reconnect after a fault, wait after a rate limit. A provider's denial is never retried here:
+        only an operator's new start asks again."""
         pause = 2
         while True:
             began = time.monotonic()
@@ -314,23 +380,20 @@ class PaperService:
                 return await source.run()
             except AccountingStopped:
                 raise
-            except FeedRateLimited:
-                code, wait = "PROVIDER_RATE_LIMIT", _RATE_PAUSE_S
-            except FeedDenied as exc:
-                code, wait = str(exc), pause
-                if code != "CLOCK_ROLLBACK":
-                    return source._state("DENIED", code)
-            except FeedError as exc:
-                code, wait = str(exc), pause
-            except _READ_ERRORS as exc:
-                if exc.http_status in (401, 403):
-                    return source._state("DENIED", exc.code)
-                code, wait = exc.code, _RATE_PAUSE_S if exc.http_status == 429 else pause
             except Exception as exc:  # one broken market must not stop the others; the type is shown
-                code, wait = "UNEXPECTED_" + type(exc).__name__.upper(), pause
+                kind, code = classify(exc)
+            # A refusal observed while retiring a child is authoritative
+            # even if another exception initiated the outer cleanup.
+            if source.trouble is not None and source.trouble[0] in DENIALS:
+                return
+            if time.monotonic() - began > 60:
+                pause = 2  # it had been working: this is a new outage
+            wait = _RATE_PAUSE_S if kind == "RATE_LIMITED" else pause
+            pause = min(pause * 2, _MAX_PAUSE_S)
+            if kind in DENIALS:
+                return source._state("DENIED", code, incident=kind)
             source.view["restarts"] += 1
-            source._state("DOWN", code)
-            pause = 2 if time.monotonic() - began > 60 else min(pause * 2, _MAX_PAUSE_S)
+            source._state("DOWN", code, incident=kind, retry_ms=self.clock() + int(wait * 1000))
             await asyncio.sleep(wait)
 
     def _arrange(self):
@@ -341,6 +404,7 @@ class PaperService:
             # Running is the consent to simulate, so a release from outside resumes. A halt still wins.
             self.guard(engine.arm)
             known, self.unbound[account] = self.guard(engine.markets), []
+            self.exposed[account] = self.guard(engine.exposed)
             for token, asked in self.guard(engine.watched).items():
                 bound = known.get(token)
                 if bound is None or bound["provider"] != provider:
@@ -349,57 +413,128 @@ class PaperService:
                 key = (account, json.dumps(bound["reference"], sort_keys=True))
                 wanted.setdefault(key, (engine, bound["reference"], freshness, SOURCES[provider], {}))[4][token] = asked
         for key in [key for key in self.sources if key not in wanted]:
+            # Refusal/availability evidence must not disappear when an
+            # observation is no longer requested. A busy ledger leaves the
+            # source tracked until the evidence is durable.
+            self.sources[key][0]._report()
             self._drop(key)
         for key, (engine, reference, freshness, kind, tokens) in wanted.items():
             asked = max(tokens.values())
             if key in self.sources:
                 source, task = self.sources[key]
-                if set(source.tokens) == set(tokens) and not (task.done() and asked > source.asked):
+                source._report()  # a denied feed has no later book that would record it
+                if set(source.tokens) == set(tokens) and not (source.view["state"] == "DENIED" and asked > source.asked):
                     source.asked = asked
                     continue
-                self._drop(key)  # new outcomes, or a start given after the provider's refusal
+                self._drop(key)  # new outcomes, or a start given after the provider's refusal: do not wait
             source = kind(self, engine, reference, freshness)
             source.tokens, source.asked = tokens, asked
-            self.sources[key] = (source, asyncio.create_task(self._keep(source)))
+            denied = max((row for row in self.guard(engine.denied, sorted(tokens)) if row[0] > asked), default=None)
+            if denied:  # also after a restart, or when another outcome of the market is no longer needed
+                source.view.update(state="DENIED", incident=denied[1], code=denied[2])
+            self.sources[key] = (source, asyncio.create_task(asyncio.sleep(0) if denied else self._keep(source)))
+
+    def _tell(self):
+        """Hand every new notice to the operator's channel, also those left by a crash, without waiting for it."""
+        if self.telling is not None:
+            if not self.telling.done():
+                return
+            task, self.telling = self.telling, None
+            task.result()  # an accounting error stops the program; a busy ledger is tried again
+        self.telling = asyncio.create_task(self._send())
+
+    async def _send(self):
+        """A channel that nobody reads, or that is closed, must never hold the protections up."""
+        loop = asyncio.get_running_loop()
+        for account, (_, _, engine) in self.accounts.items():
+            notices = self.guard(engine.undelivered)
+            if not notices:
+                continue
+            written = loop.create_future()
+
+            def write(account=account, notices=notices, written=written):
+                try:
+                    for notice in notices:
+                        self.notify({"account": account, **notice})
+                    done = True
+                except Exception:  # they stay in the ledger and are tried again
+                    done = False
+                with suppress(RuntimeError):  # the program has ended meanwhile
+                    loop.call_soon_threadsafe(lambda: written.done() or written.set_result(done))
+            self.notices = "WAITING"
+            Thread(target=write, daemon=True, name="notices").start()  # a daemon: a stuck write must not delay the exit
+            self.notices = "OK" if await written else "FAILED"
+            if self.notices == "OK":
+                self.guard(engine.delivered, notices[-1]["seq"])
+
+    async def _last_notices(self):
+        """A short wait for the notices of the stop itself; what remains is sent at the next start."""
+        for _ in range(2):  # one may be on its way, and it does not hold the last ones
+            with suppress(FeedError):
+                self._tell()
+            if self.telling is not None:
+                await asyncio.wait([self.telling], timeout=_NOTICE_WAIT_S)
+        if self.telling is not None:
+            self.telling.cancel()
+            await asyncio.wait([self.telling])
+            if not self.telling.cancelled():
+                with suppress(FeedError):
+                    self.telling.result()
 
     def status(self):
         return {"mode": "PAPER", "pid": os.getpid(), "started_ms": self.started, "heartbeat_ms": self.clock(),
                 "poll_ms": int(self.poll * 1000),
                 "feeds": [{"account": key[0], "market": source.name(), **source.view}
                           for key, (source, _) in sorted(self.sources.items())],
+                "notices": self.notices,
+                "unprotected": {account: rows for account, rows in self.exposed.items() if rows},
                 "without_feed": {account: tokens for account, tokens in self.unbound.items() if tokens}}
 
     async def run(self, stop):
         """Starting the program is the operator's consent to PAPER fills; a halt stays in force."""
         for _, _, engine in self.accounts.values():
-            self.guard(engine.note, "SERVICE_STARTED", now_ms=self.started)
+            engine.disarm()
+        for _, _, engine in self.accounts.values():
+            if self.guard(engine.note, "SERVICE_STARTED", now_ms=self.started) is False:
+                # The previous run may have lost a refusal before shutdown.
+                # Refuse all provider activity and simulated ledger changes;
+                # operator diagnosis is required, not an automatic retry.
+                raise AccountingStopped("UNCLEAN_SERVICE_STATE")
         try:
             while not stop.is_set():
                 with suppress(FeedError):  # ledger busy: try again next round
                     self._arrange()
+                    self._tell()
                 self.guard(self.publish, self.status())
                 with suppress(TimeoutError):
                     await asyncio.wait_for(stop.wait(), self.poll)
         finally:
-            for key in list(self.sources):
-                self._drop(key)
             for _, _, engine in self.accounts.values():
                 engine.disarm()  # first: nothing may fill while the feeds are closing
+            for key in list(self.sources):
+                self._drop(key)
             await asyncio.gather(*self.leaving, return_exceptions=True)
+        # Never write SERVICE_STOPPED if a refusal is still pending.
+        # If this fails, the durable startup marker keeps the next run
+        # closed until the operator diagnoses the uncertain state.
         self._verify()
         for _, _, engine in self.accounts.values():
             self.guard(engine.note, "SERVICE_STOPPED", now_ms=self.clock())
+        await self._last_notices()
 
 
 # Operator commands -------------------------------------------------------
 
 _REQUESTS = {
     "add_market": ({"market", "token", "reference"}, set()),
-    "create": ({"strategy", "token", "recipe", "budget", "max_quantity", "max_positions"}, {"stop_loss", "take_profit"}),
-    "start": ({"strategy"}, set()), "stop": ({"strategy"}, set()), "remove": ({"strategy"}, set()),
+    "create": ({"strategy", "token", "recipe", "budget", "max_quantity", "max_positions"}, {"stop_loss", "take_profit", "trailing_stop"}),
+    "edit": ({"strategy", "recipe", "budget", "max_quantity", "max_positions"}, {"stop_loss", "take_profit", "trailing_stop"}),
+    "create_hedge": ({"strategy", "parent", "token", "loss", "ratio", "budget"}, set()),
+    "start": ({"strategy"}, set()), "suspend": ({"strategy"}, set()), "stop": ({"strategy"}, set()), "remove": ({"strategy"}, set()),
     "cashout": ({"strategy", "request", "expires_after_s"}, {"quantity"}),
     "halt": (set(), set()), "release": (set(), set()),
-    "report": (set(), set()), "events": (set(), {"after", "limit"}),
+    "report": (set(), set()), "events": (set(), {"after", "limit", "notices"}), "incidents": (set(), {"limit"}),
+    "markets": (set(), set()),
 }
 
 
@@ -415,22 +550,26 @@ def operate(engine, provider, request, *, now):
     if action == "add_market":
         values["reference"] = SOURCES[provider].check(values["token"], values["reference"])
         return engine.register_market(**values, provider=provider, now_ms=now)
-    if action == "create":
-        return engine.create(values.pop("strategy"), **values, now_ms=now)
-    if action in ("start", "stop", "remove"):
+    if action in ("create", "edit", "create_hedge"):
+        return getattr(engine, action)(values.pop("strategy"), **values, now_ms=now)
+    if action in ("start", "suspend", "stop", "remove"):
         return engine.change(values["strategy"], action, now_ms=now)
     if action == "cashout":
         return engine.ask_cashout(values.pop("strategy"), **values, now_ms=now)
     if action in ("halt", "release"):
         return getattr(engine, action)(now_ms=now)
-    return engine.report() if action == "report" else engine.events(**values)
+    return getattr(engine, action)(**values)
 
 
 # Files -------------------------------------------------------------------
 
 def _load(path):
     with open(path, "rb") as stream:
-        raw = stream.read(_MAX_FILE + 1)
+        return _parse(stream)
+
+
+def _parse(stream):
+    raw = stream.read(_MAX_FILE + 1)
     if len(raw) > _MAX_FILE:
         raise ServiceError("FILE_TOO_LARGE")
     return json.loads(raw, object_pairs_hook=poly._unique, parse_constant=poly._constant)
@@ -497,6 +636,13 @@ def read_status(root, *, now):
     return {"alive": running and not late, "code": "NOT_RUNNING" if not running else "HEARTBEAT_LATE" if late else None, **value}
 
 
+def print_notice(notice):
+    """One JSON line on standard error: systemd keeps it in the journal. No AI client is involved."""
+    line = ("NOTICE " + json.dumps(notice, sort_keys=True) + "\n").encode()
+    while line:  # not through sys.stderr: a thread stuck there would hold its lock when Python exits
+        line = line[os.write(2, line):]
+
+
 async def _serve(config, accounts):
     stop, loop = asyncio.Event(), asyncio.get_running_loop()
     for number in (signal.SIGTERM, signal.SIGINT):
@@ -504,7 +650,7 @@ async def _serve(config, accounts):
     # Reads of one provider are serial: slow ones must not take every thread from another.
     loop.set_default_executor(ThreadPoolExecutor(64, thread_name_prefix="public-read"))
     await PaperService(accounts, poll_ms=config["poll_ms"], readers=direct_readers(),
-                       publish=lambda value: write_status(config["root"], value)).run(stop)
+                       publish=lambda value: write_status(config["root"], value), notify=print_notice).run(stop)
 
 
 def main(argv=None):

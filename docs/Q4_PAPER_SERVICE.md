@@ -21,8 +21,9 @@ simmer-master-paper-service request --config C --account A --file R.json
 
 Un conto PAPER appartiene a un solo provider e ha contante, commissione e
 freschezza propri. Le richieste (`R.json`, campo `action`) valgono anche mentre
-il programma gira: `add_market`, `create`, `start`, `stop`, `remove`, `cashout`,
-`halt`, `release`, `report`, `events`. `status` e `request` vanno eseguiti con
+il programma gira: `add_market`, `create`, `edit`, `create_hedge`, `start`,
+`suspend`, `stop`, `remove`, `cashout`, `halt`, `release`, `report`, `events`,
+`incidents`, `markets`. Da ChatGPT o Claude: [gestione MCP](Q4_PAPER_MANAGEMENT.md). `status` e `request` vanno eseguiti con
 l'utente del servizio: il ledger di un altro utente è rifiutato.
 
 Un `cashout` vende sul primo book valido con offerte, una volta sola: una vendita
@@ -52,6 +53,8 @@ massimo 64 caratteri `a-z 0-9 _ -`. Un legame non si modifica.
 Se la prova manca, il book non arriva alle strategie: il rifiuto è contato e, dopo
 dieci di fila, il feed è `DOWN` con il motivo. `WAITING` indica un mercato senza un
 book recente: nessuna valutazione, quindi nemmeno stop loss e take profit.
+L’indisponibilità in WAITING (anche all’avvio in presenza di posizioni locali) o CLOSED senza risultato utilizzabile
+è registrata come incidente nel ledger locale, senza dichiarare il feed UP.
 
 Un nuovo provider è una classe in `SOURCES`; motore e ledger non cambiano.
 Restano comuni l'esito binario e il prezzo tra 0 e 1.
@@ -61,18 +64,59 @@ Restano comuni l'esito binario e il prezzo tra 0 e 1.
 | Fatto | Comportamento |
 | --- | --- |
 | Connessione persa, anche durante l'handshake; errore del provider | ripresa con attese crescenti, fino a 300 s |
-| Limite di frequenza (429) | tutti i mercati del provider fermi almeno 60 s, il feed riparte dopo 300 s |
-| Rifiuto (401, 403, policy, certificato o risposta non validi) | feed `DENIED`: non insiste. Riparte con stop e start di una strategia dell'esito, anche con una posizione aperta, o riavviando il programma. **Fino ad allora stop loss e take profit di quel mercato non lavorano** |
+| Limite di frequenza (429) | incidente `RATE_LIMITED`: tutti i mercati del provider fermi almeno 60 s, il feed riparte dopo 300 s |
+| Rifiuto (403, certificato TLS o handshake non verificabile) | incidente `REFUSED`: **nessun nuovo tentativo** senza uno start dell'operatore, nemmeno dopo un riavvio. Mai un'altra via di accesso |
+| Autorizzazione revocata (401) | incidente `REVOKED`: come sopra |
+| Richiesta impossibile (451, mercato non supportato, identità diversa) | incidente `PERMANENT`: come sopra |
 | Orologio locale arretrato (Kalshi) | i book precedenti all'ultimo usato sono rifiutati e il feed è `DOWN` con `BOOK_OLDER_THAN_LAST` finché l'ora non lo supera. Serve un orologio sincronizzato |
 | Errore in un mercato | si ferma e riprova solo quel mercato |
-| Crash o riavvio | il ledger riprende; l'evento `SERVICE_STARTED` porta `after_crash` |
+| Crash o riavvio | il ledger conserva i dati; l'evento `SERVICE_STARTED` porta `after_crash`. Con mercati già associati e arresto non confermato, stato incerto: `UNCLEAN_SERVICE_STATE`, nessuna nuova lettura o modifica contabile automatica; verifica locale dell'operatore richiesta |
 | Seconda istanza | esce con codice 4 |
 | Ledger occupato all'avvio | codice 1: systemd riprova |
 | Ledger illeggibile, non scrivibile o che non quadra | il programma si ferma (codice 3) e systemd non lo riavvia |
 | `halt` | persistente, anche dopo i riavvii: niente fill e cashout in attesa annullati. Il regolamento continua |
 
-Avviare il programma equivale ad `arm()`: è il consenso dell'operatore ai soli
-fill simulati. Un `halt` precedente resta valido.
+L'avvio non autorizza alcuna operazione reale. In presenza di un arresto
+precedente non confermato e mercati associati, il programma resta fermo: non è
+dimostrato che tutti i dinieghi siano stati persistiti. Un `halt` precedente resta
+valido. Il recupero manuale verificato di uno stato incerto è ancora da qualificare.
+
+## Incidenti e ripresa
+
+Un guasto del feed apre un incidente per ogni esito interessato. È salvato nel
+ledger, quindi resta anche dopo un riavvio.
+
+1. Le decisioni di acquisto in attesa sono annullate e non si aprono ingressi. Le
+   vendite già decise restano, fino alla loro scadenza.
+2. Senza un book valido non si simula nulla: **stop loss e take profit di quel mercato
+   non lavorano finché il feed non torna**. Nessun dato vecchio è usato al loro posto.
+   L'evento elenca le strategie scoperte (`unprotected`).
+3. Al primo book valido i conti di ogni strategia sono ricostruiti dalle ricevute. Se
+   non tornano, il programma si ferma. Poi le protezioni valutano subito quel book, al
+   suo prezzo reale: una perdita maturata durante il guasto può superare la soglia.
+4. Dopo tre book validi l'incidente si chiude e gli ingressi riprendono. Una regola
+   `ONCE` non si consuma mentre gli ingressi sono bloccati.
+
+Le protezioni non si duplicano: ogni book è valutato una volta per strategia.
+
+**Dopo un diniego del provider la ripresa non è automatica**: le posizioni di quel
+mercato restano senza protezioni finché l'operatore, verificata la causa, non ferma
+(o sospende) e riavvia una strategia del mercato. Vale anche con una posizione aperta,
+e se la causa era locale, per esempio i certificati della macchina. Un riavvio del
+programma non basta.
+
+Finché l'incidente è aperto, le posizioni senza protezioni restano elencate in
+`status` (`unprotected`), con causa e inizio. Un arresto pulito non viene dichiarato
+finché un diniego pendente non sia persistito. Se la coerenza individuale del
+registro locale non è confermata dalle ricevute, la modifica contabile viene rifiutata.
+In caso di arresto incerto la consultazione diagnostica del registro resta separata
+dalla disponibilità del servizio; la riconciliazione verificata resta obbligatoria.
+
+Ogni avviso è una riga `NOTICE {…}` su standard error, conservata da systemd
+(`journalctl -u simmer-paper`), senza client AI. Dopo un crash può ripetersi, con lo
+stesso `seq`; non si perde. Un canale bloccato o chiuso non ferma il programma: `status`
+mostra `notices` `WAITING` o `FAILED` e gli avvisi restano nel ledger. Invii esterni (posta, Telegram) non ci sono:
+richiederebbero una credenziale.
 
 ## Regolamento
 
@@ -97,5 +141,7 @@ compare `RESULT_UNUSABLE`. Le strategie del mercato regolato si fermano.
   la precisione del costo medio; l'operazione è allora rifiutata.
 - La commissione è `tasso × prezzo × (1 − prezzo)` senza arrotondamento, uguale per
   tutti i mercati del conto. I tassi dell'esempio sono da verificare sui listini.
-- Mercati Kalshi scalari, SX Bet, trailing stop e copertura non ci sono.
-- Notifiche, permessi revocabili e gestione MCP sono nel passo 3.
+- Mercati Kalshi scalari non ci sono.
+- **SX Bet e Simmer non hanno un feed.** Il book SX V3 richiede una chiave con lettura
+  dati di mercato; di Simmer è pubblico solo lo stato del servizio. Questo programma
+  non usa credenziali, e una chiave in un processo permanente non è autorizzata.

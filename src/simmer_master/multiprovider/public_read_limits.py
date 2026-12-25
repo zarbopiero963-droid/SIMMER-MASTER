@@ -1,6 +1,7 @@
 """Private public-read transport gate. No retries; honor upstream rate limits."""
 from email.utils import parsedate_to_datetime
 import socket
+import ssl
 from threading import Lock, Timer
 from time import monotonic, time
 
@@ -93,6 +94,15 @@ class RateLimitedGET:
             if type(status) is int and status == 429:
                 self._until = monotonic() + DEFAULT_DELAY
             return status, body
+
+
+def tls_detail(exc):
+    """TLS_UNVERIFIED when the server's certificate was refused: an identity problem, not an outage."""
+    while exc is not None:
+        if isinstance(exc, ssl.SSLCertVerificationError):
+            return "TLS_UNVERIFIED"
+        exc = exc.__cause__ or exc.__context__
+    return None
 
 
 def is_direct(transport, request):

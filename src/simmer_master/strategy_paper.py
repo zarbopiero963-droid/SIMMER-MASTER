@@ -37,25 +37,46 @@ _ADDED = (
     "CREATE TABLE IF NOT EXISTS ps_cashouts (request TEXT PRIMARY KEY, strategy TEXT NOT NULL, token TEXT NOT NULL,"
     " quantity TEXT, expires INTEGER NOT NULL, status TEXT NOT NULL)",
     "CREATE INDEX IF NOT EXISTS ps_events_kind ON ps_events(kind,strategy,seq)",
+    # What each strategy saw last, and the best exit value per share since it was flat.
+    "CREATE TABLE IF NOT EXISTS ps_last (strategy TEXT PRIMARY KEY, stamp INTEGER NOT NULL, bid TEXT, ask TEXT,"
+    " change TEXT, peak TEXT, outcome TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS ps_hedges (strategy TEXT PRIMARY KEY, parent TEXT UNIQUE NOT NULL, loss TEXT NOT NULL,"
+    " ratio TEXT NOT NULL, active INTEGER NOT NULL, closing INTEGER NOT NULL)",
+    # active: book time of the parent's loss, or 0. closing: the parent's position it was bought for is gone
+    "CREATE TABLE IF NOT EXISTS ps_incidents (id INTEGER PRIMARY KEY, token TEXT NOT NULL, class TEXT NOT NULL,"
+    " code TEXT, opened INTEGER NOT NULL, closed INTEGER, clean INTEGER NOT NULL, last INTEGER NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS ps_delivered (id INTEGER PRIMARY KEY CHECK(id=1), seq INTEGER NOT NULL)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ps_incident_open ON ps_incidents(token) WHERE closed IS NULL",
 )
-_NOTES = {"SERVICE_STARTED", "SERVICE_STOPPED", "FEED_UP", "FEED_DOWN", "FEED_DENIED", "RESULT_UNUSABLE"}
-_STATES = {"start": ({"STOPPED"}, "RUNNING"), "stop": ({"RUNNING"}, "STOPPED"), "remove": ({"STOPPED"}, "REMOVED")}
+_NOTES = {"SERVICE_STARTED", "SERVICE_STOPPED", "FEED_UP", "FEED_DOWN", "FEED_DENIED", "RESULT_UNUSABLE", "CLIENT_REQUEST"}
+# SUSPENDED: no new entry and no rule, but stop loss, take profit, trailing stop and hedge keep working.
+_STATES = {"start": ({"STOPPED", "SUSPENDED"}, "RUNNING"), "suspend": ({"RUNNING"}, "SUSPENDED"),
+           "stop": ({"RUNNING", "SUSPENDED"}, "STOPPED"), "remove": ({"STOPPED"}, "REMOVED")}
+_WORKING = "state IN ('RUNNING','SUSPENDED')"
+# What an operator wants to know without asking.
+_NOTICES = ("SERVICE_STARTED", "SERVICE_STOPPED", "FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "INCIDENT_CLOSED",
+            "STOP_LOSS", "TAKE_PROFIT", "TRAILING_STOP", "HEDGE", "HEDGE_CLOSED", "CASHOUT", "RULE", "SETTLED",
+            "RESULT_UNUSABLE", "HALTED", "RELEASED")
+DENIALS = ("REFUSED", "REVOKED", "PERMANENT")  # only an operator's new start asks the provider again
+INCIDENTS = ("TEMPORARY", "RATE_LIMITED", *DENIALS)
+_CLEAN = 3  # good books in a row before entries are allowed again after an incident
+_EXITS = {"STOP_LOSS", "TAKE_PROFIT", "TRAILING_STOP"}
 
 
 class EngineError(ValueError):
     """Fixed diagnostics; never echoes a caller value."""
 
 
-def _specification(recipe, budget, max_quantity, max_positions, stop_loss, take_profit):
+def _specification(recipe, budget, max_quantity, max_positions, stop_loss, take_profit, trailing_stop):
     market, branches = compile_replay_strategy(recipe)
     cash, cap = _decimal(budget), _decimal(max_quantity)
     if cash <= 0 or cap <= 0 or type(max_positions) is not int or not 1 <= max_positions <= 10000:
         raise EngineError("ENGINE_LIMITS")
-    for value, top in ((stop_loss, 1), (take_profit, None)):
+    for value, top in ((stop_loss, 1), (take_profit, None), (trailing_stop, 1)):
         if value is not None and (_decimal(value) <= 0 or top is not None and _decimal(value) > top):
             raise EngineError("ENGINE_LIMITS")
     return market, branches, _json({"recipe": recipe, "budget": budget, "max_quantity": max_quantity, "max_positions": max_positions,
-                                    "stop_loss": stop_loss, "take_profit": take_profit})
+                                    "stop_loss": stop_loss, "take_profit": take_profit, "trailing_stop": trailing_stop})
 
 
 class PaperStrategyEngine:
@@ -81,6 +102,8 @@ class PaperStrategyEngine:
                 raise EngineError("ENGINE_VERSION")
             for statement in _ADDED:
                 con.execute(statement)
+            # An account from before this table: its history is not news.
+            con.execute("INSERT OR IGNORE INTO ps_delivered SELECT 1,coalesce(max(seq),0) FROM ps_events")
             self._replay(con)
 
     # Operator actions ---------------------------------------------------
@@ -125,35 +148,85 @@ class PaperStrategyEngine:
                     for market, token, provider, reference in con.execute("SELECT * FROM ps_markets")}
 
     def create(self, strategy, *, token, recipe, budget, max_quantity, max_positions, now_ms,
-               stop_loss=None, take_profit=None):
+               stop_loss=None, take_profit=None, trailing_stop=None):
         """Register a stopped strategy. Its budget is taken from the account's free cash.
 
         budget caps the cost still open plus losses (profits do not raise it), max_quantity the shares held,
         max_positions the entries opened since the strategy was last flat.
         """
         strategy, token = identifier(strategy), match(_TOKEN, token)
-        market, _, spec = _specification(recipe, budget, max_quantity, max_positions, stop_loss, take_profit)
+        market, _, spec = _specification(recipe, budget, max_quantity, max_positions, stop_loss, take_profit, trailing_stop)
         with self._ledger._connect() as con:
-            bound = con.execute("SELECT token FROM ps_markets WHERE market=?", (market,)).fetchone()
-            if token != (bound[0] if bound else market):
+            self._insert(con, strategy, token, market, spec, now_ms)
+
+    def _insert(self, con, strategy, token, market, spec, now_ms):
+        bound = con.execute("SELECT token FROM ps_markets WHERE market=?", (market,)).fetchone()
+        if token != (bound[0] if bound else market):
+            raise EngineError("ENGINE_MARKET")
+        if self._ledger._untradeable(con, token):
+            raise EngineError("ENGINE_MARKET_SETTLED")
+        if con.execute("SELECT 1 FROM ps_strategies WHERE id=?", (strategy,)).fetchone():
+            raise EngineError("ENGINE_STRATEGY_EXISTS")
+        self._replay(con)
+        con.execute("INSERT INTO ps_strategies VALUES (?,?,?,'STOPPED','0','0','0','0',0,NULL,NULL,NULL)",
+                    (strategy, token, spec))
+        self._funded(con)
+        self._event(con, strategy, _ts(now_ms), "CREATED")
+
+    def _funded(self, con):
+        # Profits stay reserved too: lost again, they must not eat another strategy's budget.
+        # A budget lowered below the cost still open frees nothing for the others.
+        promised = sum((max(_ZERO, _decimal(json.loads(spec)["budget"]) + Fraction(realized) - Fraction(basis))
+                        for spec, realized, basis in con.execute(
+                            "SELECT spec,realized,basis FROM ps_strategies WHERE state!='REMOVED'")), _ZERO)
+        if promised > self._ledger._wallet(con)[0]:
+            raise EngineError("ENGINE_BUDGET_UNFUNDED")
+
+    def edit(self, strategy, *, recipe, budget, max_quantity, max_positions, now_ms,
+             stop_loss=None, take_profit=None, trailing_stop=None):
+        """Replace every setting of a stopped strategy. Its outcome, holdings and accounts do not change."""
+        market, _, spec = _specification(recipe, budget, max_quantity, max_positions, stop_loss, take_profit, trailing_stop)
+        with self._ledger._connect() as con:
+            row = self._row(con, strategy)
+            old = json.loads(row["spec"])
+            if row["state"] != "STOPPED" or "hedge" in old:
+                raise EngineError("ENGINE_TRANSITION")
+            if market != old["recipe"]["market"]:
                 raise EngineError("ENGINE_MARKET")
-            if self._ledger._untradeable(con, token):
-                raise EngineError("ENGINE_MARKET_SETTLED")
-            if con.execute("SELECT 1 FROM ps_strategies WHERE id=?", (strategy,)).fetchone():
-                raise EngineError("ENGINE_STRATEGY_EXISTS")
             self._replay(con)
-            # Profits stay reserved too: lost again, they must not eat another strategy's budget.
-            promised = sum((_decimal(json.loads(spec)["budget"]) + Fraction(realized) - Fraction(basis)
-                            for spec, realized, basis in con.execute(
-                                "SELECT spec,realized,basis FROM ps_strategies WHERE state!='REMOVED'")), _ZERO)
-            if promised + _decimal(budget) > self._ledger._wallet(con)[0]:
-                raise EngineError("ENGINE_BUDGET_UNFUNDED")
-            con.execute("INSERT INTO ps_strategies VALUES (?,?,?,'STOPPED','0','0','0','0',0,NULL,NULL,NULL)",
-                        (strategy, token, spec))
-            self._event(con, strategy, _ts(now_ms), "CREATED")
+            # Rules start again from nothing; the time already seen stays, so no book is used twice.
+            con.execute("UPDATE ps_strategies SET spec=?,rules=NULL,pending=NULL WHERE id=?", (spec, row["id"]))
+            self._funded(con)
+            self._event(con, row["id"], _ts(now_ms), "EDITED", detail={"before": old, "after": json.loads(spec)})
+
+    def create_hedge(self, strategy, *, parent, token, loss, ratio, budget, now_ms):
+        """A stopped strategy that buys the opposite outcome when its parent has lost `loss`.
+
+        It has its own budget and accounts. It aims at `ratio` times the parent's shares,
+        and sells everything when the parent is flat.
+        """
+        strategy, token = identifier(strategy), match(_TOKEN, token)
+        if not 0 < _decimal(loss) <= 1 or not 0 < _decimal(ratio) <= 1 or _decimal(budget) <= 0:
+            raise EngineError("ENGINE_LIMITS")
+        with self._ledger._connect() as con:
+            owner = self._row(con, parent)
+            if owner["state"] == "REMOVED" or "hedge" in json.loads(owner["spec"]):
+                raise EngineError("ENGINE_HEDGE")
+            bound = {name: row for name, *row in con.execute(
+                "SELECT token,market,provider,reference FROM ps_markets WHERE token IN (?,?)", (token, owner["token"]))}
+            # Same provider market, other outcome: the only two outcomes a source accepts.
+            if token == owner["token"] or len(bound) != 2 or bound[token][1:] != bound[owner["token"]][1:]:
+                raise EngineError("ENGINE_HEDGE")
+            if con.execute("SELECT 1 FROM ps_hedges WHERE parent=?", (owner["id"],)).fetchone():
+                raise EngineError("ENGINE_HEDGE")
+            market = bound[token][0]
+            self._insert(con, strategy, token, market, _json({
+                "recipe": {"market": market}, "budget": budget, "stop_loss": None, "take_profit": None,
+                "trailing_stop": None, "hedge": {"parent": owner["id"], "loss": loss, "ratio": ratio}}), now_ms)
+            con.execute("INSERT INTO ps_hedges VALUES (?,?,?,?,0,0)", (strategy, owner["id"], loss, ratio))
 
     def change(self, strategy, verb, *, now_ms):
-        """start, stop or remove. Stopping never sells; a strategy with holdings cannot be removed."""
+        """start, suspend, stop or remove. Nothing here sells; a strategy with holdings cannot be removed."""
         if verb not in _STATES:
             raise EngineError("ENGINE_TRANSITION")
         allowed, target = _STATES[verb]
@@ -163,6 +236,11 @@ class PaperStrategyEngine:
                 raise EngineError("ENGINE_TRANSITION")
             if verb == "start" and self._ledger._untradeable(con, row["token"]):
                 raise EngineError("ENGINE_MARKET_SETTLED")
+            if verb == "remove":
+                if con.execute("SELECT 1 FROM ps_hedges h JOIN ps_strategies s ON s.id=h.strategy WHERE h.parent=?",
+                               (row["id"],)).fetchone():
+                    raise EngineError("ENGINE_HEDGE")  # remove its hedge first
+                con.execute("DELETE FROM ps_hedges WHERE strategy=?", (row["id"],))
             con.execute("UPDATE ps_strategies SET state=?,pending=NULL WHERE id=?", (target, row["id"]))
             self._event(con, row["id"], _ts(now_ms), target)
 
@@ -216,6 +294,9 @@ class PaperStrategyEngine:
         with self._ledger._connect() as con:
             if not self._ready(con):
                 return served
+            # Refuse local ledger modifications if individual receipt-derived
+            # balances are inconsistent, including when aggregate sums agree.
+            self._replay(con)
             for request, strategy, quantity, expires in con.execute(
                     "SELECT request,strategy,quantity,expires FROM ps_cashouts WHERE token=? AND status='WAITING'"
                     " ORDER BY rowid", (snapshot.token,)).fetchall():
@@ -271,6 +352,9 @@ class PaperStrategyEngine:
                             " WHERE id=?", (str(account[2]), strategy))
                 self._event(con, strategy, now_ms, "SETTLED",
                             detail={"quantity": row["qty"], "net": str(account[2] - Fraction(row["realized"]))})
+                self._flat(con, strategy)
+            for incident, in con.execute("SELECT id FROM ps_incidents WHERE token=? AND closed IS NULL", (token,)).fetchall():
+                self._close(con, incident, now_ms, "SETTLED")
             con.execute("UPDATE ps_cashouts SET status='SETTLED' WHERE token=? AND status='WAITING'", (token,))
             self._reconcile(con)
             return receipt
@@ -284,7 +368,21 @@ class PaperStrategyEngine:
             return {token: started or 0 for token, started in con.execute(
                 "SELECT token,max((SELECT max(seq) FROM ps_events e WHERE e.kind='RUNNING' AND e.strategy=s.id))"
                 " FROM ps_strategies s WHERE token IN"
-                " (SELECT token FROM ps_strategies WHERE state='RUNNING' OR qty!='0') GROUP BY token")}
+                f" (SELECT token FROM ps_strategies WHERE {_WORKING} OR qty!='0') GROUP BY token")}
+
+    def has_holdings(self, token):
+        """Read-only diagnostic: is an unavailable initial observation relevant to a holding?"""
+        with self._ledger._connect() as con:
+            return con.execute("SELECT 1 FROM ps_strategies WHERE token=? AND qty!='0' LIMIT 1",
+                               (token,)).fetchone() is not None
+
+    def denied(self, tokens):
+        """(event, class, code) of the outcomes whose last incident is a provider's denial, still open."""
+        with self._ledger._connect() as con:
+            return [row for token in tokens for row in con.execute(
+                "SELECT (SELECT max(seq) FROM ps_events WHERE kind IN ('INCIDENT_OPENED','INCIDENT_CHANGED')"
+                " AND json_extract(detail,'$.token')=i.token),class,code FROM ps_incidents i WHERE token=? AND closed IS NULL"
+                " AND class IN (?,?,?)", (token, *DENIALS))]
 
     def behind(self, token, stamp):
         """Whether a later book was already used, so this one cannot be evaluated."""
@@ -296,9 +394,73 @@ class PaperStrategyEngine:
         """Whether a book of this time could still change anything."""
         with self._ledger._connect() as con:
             return con.execute(
-                "SELECT 1 FROM ps_strategies WHERE token=? AND state='RUNNING' AND (seen IS NULL OR seen<?)"
-                " UNION ALL SELECT 1 FROM ps_cashouts WHERE token=? AND status='WAITING' LIMIT 1",
-                (token, stamp, token)).fetchone() is not None
+                f"SELECT 1 FROM ps_strategies WHERE token=? AND {_WORKING} AND (seen IS NULL OR seen<?)"
+                " UNION ALL SELECT 1 FROM ps_cashouts WHERE token=? AND status='WAITING'"
+                " UNION ALL SELECT 1 FROM ps_incidents WHERE token=? AND closed IS NULL AND last<? LIMIT 1",
+                (token, stamp, token, token, stamp)).fetchone() is not None
+
+    # Incidents ----------------------------------------------------------
+
+    def incident(self, tokens, kind, *, code, now_ms):
+        """The books of these outcomes cannot be trusted: no entry until they are good again.
+
+        One incident per outcome stays open however often it is reported. Returns the outcomes for which it is new.
+        """
+        if kind not in INCIDENTS:
+            raise EngineError("ENGINE_NOTE")
+        now_ms, new = _ts(now_ms), []
+        with self._ledger._connect() as con:
+            for token in tokens:
+                con.execute("UPDATE ps_strategies SET pending=NULL WHERE token=? AND json_extract(pending,'$.side')='BUY'", (token,))
+                old = con.execute("SELECT id,class,code FROM ps_incidents WHERE token=? AND closed IS NULL", (token,)).fetchone()
+                if old is None:
+                    con.execute("INSERT INTO ps_incidents(token,class,code,opened,clean,last) SELECT ?,?,?,?,0,coalesce(max(seen),0)"
+                                " FROM ps_strategies WHERE token=?", (token, kind, code, now_ms, token))
+                    new.append(token)
+                else:
+                    con.execute("UPDATE ps_incidents SET class=?,code=?,clean=0 WHERE id=?", (kind, code, old[0]))
+                if old is None or old[1:] != (kind, code) or kind in DENIALS:  # each denial is dated against the starts
+                    held = [name for name, in con.execute(
+                        "SELECT id FROM ps_strategies WHERE token=? AND qty!='0' ORDER BY id", (token,))]
+                    self._event(con, None, now_ms, "INCIDENT_OPENED" if old is None else "INCIDENT_CHANGED",
+                                detail={"token": token, "class": kind, "code": code, "unprotected": held})
+        return new
+
+    def _close(self, con, incident, now_ms, how):
+        token, opened = con.execute("SELECT token,opened FROM ps_incidents WHERE id=?", (incident,)).fetchone()
+        con.execute("UPDATE ps_incidents SET closed=? WHERE id=?", (now_ms, incident))
+        self._event(con, None, now_ms, "INCIDENT_CLOSED", detail={"token": token, "how": how, "duration_ms": max(0, now_ms - opened)})
+
+    def _recovering(self, con, token, stamp, now_ms):
+        """Whether entries are still blocked. The first good book also rebuilds and checks every account."""
+        found = con.execute("SELECT id,clean,last FROM ps_incidents WHERE token=? AND closed IS NULL", (token,)).fetchone()
+        if found is None:
+            return False
+        incident, clean, last = found
+        if stamp <= last:
+            return True  # the same book again proves nothing
+        if not clean:
+            self._replay(con)
+            self._event(con, None, now_ms, "INCIDENT_RECONCILED", detail={"token": token})
+        if clean + 1 >= _CLEAN:
+            self._close(con, incident, now_ms, "RECOVERED")
+            return False
+        con.execute("UPDATE ps_incidents SET clean=clean+1,last=? WHERE id=?", (stamp, incident))
+        return True
+
+    def incidents(self, *, limit=100):
+        if type(limit) is not int or not 1 <= limit <= 100:
+            raise EngineError("ENGINE_PAGE")
+        with self._ledger._connect() as con:
+            return [dict(zip(("id", "token", "class", "code", "opened_ms", "closed_ms", "good_books"), row)) for row in con.execute(
+                "SELECT * FROM ps_incidents ORDER BY closed IS NOT NULL,id DESC LIMIT ?", (limit,))]
+
+    def exposed(self):
+        """Holdings whose protections cannot work now, for as long as the incident of their outcome is open."""
+        with self._ledger._connect() as con:
+            return [dict(zip(("strategy", "token", "quantity", "class", "code", "since_ms"), row)) for row in con.execute(
+                "SELECT s.id,s.token,s.qty,i.class,i.code,i.opened FROM ps_strategies s JOIN ps_incidents i"
+                " ON i.token=s.token AND i.closed IS NULL WHERE s.qty!='0' ORDER BY s.id")]
 
     def note(self, kind, *, now_ms, **detail):
         """Persist an operating fact (service or feed) next to the trades it explains."""
@@ -308,7 +470,13 @@ class PaperStrategyEngine:
             if kind == "SERVICE_STARTED":
                 last = con.execute("SELECT kind FROM ps_events WHERE kind LIKE 'SERVICE_%' ORDER BY seq DESC LIMIT 1").fetchone()
                 detail["after_crash"] = last == ("SERVICE_STARTED",)
+                # With a bound source, a missing clean-stop marker cannot prove
+                # that a provider refusal was recorded before the crash.
+                # Preserve the uncertainty; no automatic recovery of reads.
+                if detail["after_crash"] and con.execute("SELECT 1 FROM ps_markets LIMIT 1").fetchone():
+                    detail["recovery_required"] = True
             self._event(con, None, _ts(now_ms), kind, detail=detail)
+            return not detail.get("recovery_required", False) if kind == "SERVICE_STARTED" else None
 
     # Evaluation ---------------------------------------------------------
 
@@ -316,7 +484,7 @@ class PaperStrategyEngine:
         """Offer one reconciled book to every running strategy of its token.
 
         A rule sees this book; its action can only fill on a strictly later one,
-        as in the R1 replay. A stop loss or take profit fills on this book.
+        as in the R1 replay. A stop loss, take profit, trailing stop or hedge fills on this book.
         """
         now_ms = _ts(now_ms)
         with self._ledger._connect() as con:
@@ -328,14 +496,15 @@ class PaperStrategyEngine:
                 return {"status": "NO_QUALIFIED_BOOK", "results": []}
             results = []
             ids = [row[0] for row in con.execute(
-                "SELECT id FROM ps_strategies WHERE token=? AND state='RUNNING' ORDER BY id", (snapshot.token,))]
+                f"SELECT id FROM ps_strategies WHERE token=? AND {_WORKING} ORDER BY id", (snapshot.token,))]
+            blocked = self._recovering(con, snapshot.token, snapshot.event_ms, now_ms)
             # Shared depth is served in turn. The digest matters: round-second
             # timestamps alone would always put the same strategy first.
             turn = int(_digest(snapshot.event_ms), 16) % len(ids) if ids else 0
             for strategy in ids[turn:] + ids[:turn]:
                 con.execute("SAVEPOINT ps_strategy")
                 try:
-                    outcome = self._evaluate(con, self._row(con, strategy), snapshot, bids, asks, now_ms)
+                    outcome = self._evaluate(con, self._row(con, strategy), snapshot, bids, asks, now_ms, blocked)
                 except ValueError:
                     con.execute("ROLLBACK TO ps_strategy")
                     outcome = ["DENIED"]
@@ -344,37 +513,85 @@ class PaperStrategyEngine:
             self._reconcile(con)
             return {"status": "EVALUATED", "results": results}
 
-    def _evaluate(self, con, row, snapshot, bids, asks, now_ms):
-        stamp = snapshot.event_ms
-        if row["seen"] is not None and stamp <= row["seen"]:
+    def _evaluate(self, con, row, snapshot, bids, asks, now_ms, blocked):
+        if row["seen"] is not None and snapshot.event_ms <= row["seen"]:
             return ["NOT_NEW"]
-        spec, outcome, pending = json.loads(row["spec"]), [], json.loads(row["pending"] or "null")
+        spec = json.loads(row["spec"])
+        outcome = (self._hedge if "hedge" in spec else self._decide)(con, row, spec, snapshot, bids, asks, now_ms, blocked)
+        con.execute("INSERT INTO ps_last VALUES (?,?,?,?,NULL,NULL,?) ON CONFLICT(strategy) DO UPDATE SET"
+                    " stamp=excluded.stamp,bid=excluded.bid,ask=excluded.ask,outcome=excluded.outcome",
+                    (row["id"], snapshot.event_ms, str(bids[0][0]) if bids else None, str(asks[0][0]) if asks else None, _json(outcome)))
+        return outcome
+
+    def _hedge(self, con, row, spec, snapshot, bids, asks, now_ms, blocked):
+        """Follow the parent: hold the opposite outcome while the protection is active, nothing of a position that is gone."""
+        stamp, held = snapshot.event_ms, Fraction(row["qty"])
+        con.execute("UPDATE ps_strategies SET seen=? WHERE id=?", (stamp, row["id"]))
+        parent = self._row(con, spec["hedge"]["parent"])
+        active, closing = con.execute("SELECT active,closing FROM ps_hedges WHERE strategy=?", (row["id"],)).fetchone()
+        key = _digest(["ps-hedge-v1", row["id"], stamp])
+        if closing and held:  # also when the parent has bought again meanwhile
+            con.execute("SAVEPOINT ps_close")
+            sold = self._fill(con, row, "SELL", held, snapshot, now_ms, key, "HEDGE_CLOSED")["status"]
+            if sold == "UNFILLED":  # no bid: one receipt per book would say nothing
+                con.execute("ROLLBACK TO ps_close")
+            con.execute("RELEASE ps_close")
+            return ["HEDGE_CLOSED_" + sold]
+        con.execute("UPDATE ps_hedges SET closing=0 WHERE strategy=?", (row["id"],))
+        missing = Fraction(parent["qty"]) * _decimal(spec["hedge"]["ratio"]) - held
+        if not active or stamp < active or missing <= 0:  # never on a book older than the loss
+            return ["NO_ACTION"]
+        if blocked or row["state"] != "RUNNING":
+            return ["ENTRY_BLOCKED"]
+        con.execute("SAVEPOINT ps_buy")
+        bought = self._fill(con, row, "BUY", missing, snapshot, now_ms, key, "HEDGE")
+        after = self._row(con, row["id"])
+        over = Fraction(after["basis"]) > self._allowance(spec, after["realized"])
+        if over or bought["status"] == "UNFILLED":
+            con.execute("ROLLBACK TO ps_buy")
+        con.execute("RELEASE ps_buy")
+        return ["BUDGET" if over else "HEDGE_" + bought["status"]]
+
+    def _decide(self, con, row, spec, snapshot, bids, asks, now_ms, blocked):
+        stamp, outcome, pending = snapshot.event_ms, [], json.loads(row["pending"] or "null")
+        if row["state"] != "RUNNING":
+            pending = None
         if pending:
             if max(stamp, now_ms) >= pending["expires_ms"]:
                 outcome.append("EXPIRED")
+            elif blocked and pending["side"] == "BUY":
+                outcome.append("ENTRY_BLOCKED")
             else:
                 key = _digest(["ps-rule-v1", row["id"], pending["decided_ms"]])
                 outcome.append(self._attempt(con, row, spec, pending, snapshot, now_ms, key))
             row = self._row(con, row["id"])
-        if Fraction(row["qty"]) and (spec["stop_loss"] or spec["take_profit"]):
+        covered = con.execute("SELECT 1 FROM ps_hedges WHERE parent=?", (row["id"],)).fetchone()
+        if Fraction(row["qty"]) and (covered or any(spec.get(name) for name in ("stop_loss", "take_profit", "trailing_stop"))):
             reason = self._protect(con, row, spec, snapshot, now_ms)
-            if reason in {"STOP_LOSS", "TAKE_PROFIT"}:
+            if reason in _EXITS:
                 self._fill(con, row, "SELL", Fraction(row["qty"]), snapshot, now_ms,
                            _digest(["ps-exit-v1", row["id"], stamp]), reason)
             if reason:
                 outcome.append(reason)
+        if row["state"] != "RUNNING":
+            con.execute("UPDATE ps_strategies SET seen=?,pending=NULL WHERE id=?", (stamp, row["id"]))
+            return outcome or ["SUSPENDED"]
         _, branches = compile_replay_strategy(spec["recipe"])
         stream = (OfflineRuleStream.from_checkpoint(branches, json.loads(row["rules"])) if row["rules"]
                   else OfflineRuleStream(branches))
         at = _EPOCH + timedelta(milliseconds=stamp)
         action, _, _, _ = stream.advance(self._fields(bids, asks, at), at=at)
         decided = None
-        if action is not None and not {"STOP_LOSS", "TAKE_PROFIT"} & set(outcome):
+        after = _json(stream.checkpoint())
+        if action is not None and blocked and action.action == "buy":
+            outcome.append("ENTRY_BLOCKED")
+            after = row["rules"]  # not spent: a ONCE entry is still there when the incident ends
+        elif action is not None and not _EXITS & set(outcome):
             decided = _json({"side": action.action.upper(), "quantity": str(action.quantity), "decided_ms": stamp,
                              "expires_ms": stamp + action.expires_after_s * 1000})
             outcome.append("DECIDED")
         con.execute("UPDATE ps_strategies SET rules=?,seen=?,pending=? WHERE id=?",
-                    (_json(stream.checkpoint()), stamp, decided, row["id"]))
+                    (after, stamp, decided, row["id"]))
         return outcome or ["NO_ACTION"]
 
     def _protect(self, con, row, spec, snapshot, now_ms):
@@ -389,9 +606,20 @@ class PaperStrategyEngine:
             con.execute("RELEASE ps_exit")
         if trial["status"] != "FILLED":
             return "EXIT_DEPTH_INSUFFICIENT"  # nothing is sold: see the documentation
-        change = (Fraction(trial["gross"]) - Fraction(trial["fee"]) - basis) / basis
+        value = Fraction(trial["gross"]) - Fraction(trial["fee"])
+        change = (value - basis) / basis
+        # The peak is per share, so buying more shares does not look like a gain.
+        share, old = value / qty, con.execute("SELECT peak FROM ps_last WHERE strategy=?", (row["id"],)).fetchone()
+        peak = max(share, Fraction(old[0])) if old and old[0] else share
+        con.execute("INSERT INTO ps_last VALUES (?,?,NULL,NULL,?,?,'[]') ON CONFLICT(strategy) DO UPDATE SET"
+                    " change=excluded.change,peak=excluded.peak", (row["id"], snapshot.event_ms, str(change), str(peak)))
+        con.execute("UPDATE ps_hedges SET active=? WHERE parent=? AND active=0 AND ?", (
+            snapshot.event_ms, row["id"], any(change <= -_decimal(loss) for loss, in con.execute(
+                "SELECT loss FROM ps_hedges WHERE parent=?", (row["id"],)).fetchall())))
         if spec["stop_loss"] and change <= -_decimal(spec["stop_loss"]):
             return "STOP_LOSS"
+        if spec.get("trailing_stop") and share <= peak * (1 - _decimal(spec["trailing_stop"])):
+            return "TRAILING_STOP"
         return "TAKE_PROFIT" if spec["take_profit"] and change >= _decimal(spec["take_profit"]) else None
 
     def _attempt(self, con, row, spec, pending, snapshot, now_ms, key):
@@ -424,9 +652,17 @@ class PaperStrategyEngine:
         entries = 0 if not account[0] else row["entries"] + (side == "BUY" and filled > 0)
         con.execute("UPDATE ps_strategies SET qty=?,basis=?,realized=?,fees=?,entries=? WHERE id=?",
                     (*map(str, account), entries, row["id"]))
-        self._event(con, row["id"], now_ms, reason, receipt["sequence"],
-                    {"side": side, "status": receipt["status"], "quantity": receipt["quantity"]})
+        if side == "SELL" and not account[0]:
+            self._flat(con, row["id"])  # here, because the same book can open the next position
+        self._event(con, row["id"], now_ms, reason, receipt["sequence"], {
+            "side": side, "book_ms": snapshot.event_ms, **{name: receipt[name] for name in ("status", "quantity", "gross", "fee")}})
         return receipt
+
+    @staticmethod
+    def _flat(con, strategy):
+        """The position is gone: the next one starts a new peak, and its hedge has nothing left to cover."""
+        con.execute("UPDATE ps_last SET peak=NULL,change=NULL WHERE strategy=?", (strategy,))
+        con.execute("UPDATE ps_hedges SET active=0,closing=1 WHERE parent=?", (strategy,))
 
     # Reports ------------------------------------------------------------
 
@@ -437,20 +673,39 @@ class PaperStrategyEngine:
             cash, _ = self._ledger._wallet(con)
             halted, armed = con.execute("SELECT halted FROM ps_engine").fetchone()[0], self._ready(con)
             rows = [self._row(con, row[0]) for row in con.execute("SELECT id FROM ps_strategies ORDER BY id")]
+            last = {name: values for name, *values in con.execute("SELECT * FROM ps_last")}
+            unsafe = {token for token, in con.execute("SELECT token FROM ps_incidents WHERE closed IS NULL")}
             return {"mode": "PAPER", "unit": "PAPER", "armed": armed, "halted": bool(halted), "cash": str(cash),
                     "strategies": [{
                         "strategy": row["id"], "market": json.loads(row["spec"])["recipe"]["market"], "token": row["token"], "state": row["state"],
                         "budget": json.loads(row["spec"])["budget"], "quantity": row["qty"], "basis": row["basis"],
                         "realized_net": row["realized"], "fees": row["fees"], "open_entries": row["entries"], "waiting": row["pending"] is not None,
-                        "last_book_ms": row["seen"]} for row in rows]}
+                        "last_book_ms": row["seen"], "last": dict(zip(
+                            ("book_ms", "bid", "ask", "exit_change", "peak_per_share", "outcome"), last[row["id"]]))
+                        if row["id"] in last else None,
+                        "settings": {name: json.loads(row["spec"]).get(name) for name in (
+                            "recipe", "max_quantity", "max_positions", "stop_loss", "take_profit", "trailing_stop", "hedge")},
+                        "incident": row["token"] in unsafe} for row in rows]}
 
-    def events(self, *, after=0, limit=100):
-        if type(after) is not int or after < 0 or type(limit) is not int or not 1 <= limit <= 100:
+    def undelivered(self):
+        """Notices not yet confirmed with delivered(); a crash in between repeats them, never loses them."""
+        with self._ledger._connect() as con:
+            last = con.execute("SELECT seq FROM ps_delivered").fetchone() or (0,)
+        return self.events(after=last[0], notices=True)
+
+    def delivered(self, seq):
+        with self._ledger._connect() as con:
+            con.execute("INSERT INTO ps_delivered VALUES (1,?) ON CONFLICT(id) DO UPDATE SET seq=max(seq,excluded.seq)", (seq,))
+
+    def events(self, *, after=0, limit=100, notices=False):
+        if type(after) is not int or after < 0 or type(limit) is not int or not 1 <= limit <= 100 or type(notices) is not bool:
             raise EngineError("ENGINE_PAGE")
+        kinds = " AND kind IN (%s)" % ",".join("?" * len(_NOTICES)) if notices else ""
         with self._ledger._connect() as con:
             return [{"seq": seq, "strategy": strategy, "at_ms": stamp, "kind": kind, "receipt": receipt,
                      **json.loads(detail)} for seq, strategy, stamp, kind, receipt, detail in con.execute(
-                         "SELECT * FROM ps_events WHERE seq>? ORDER BY seq LIMIT ?", (after, limit))]
+                         f"SELECT * FROM ps_events WHERE seq>?{kinds} ORDER BY seq LIMIT ?",
+                         (after, *(_NOTICES if notices else ()), limit))]
 
     # Internals ----------------------------------------------------------
 

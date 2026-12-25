@@ -9,7 +9,7 @@ from types import MappingProxyType
 import httpx
 
 from .core import Environment, Market, MarketKey, Outcome, Profile
-from .public_read_limits import Deadline, RateLimitedGET, is_direct, retry_delay
+from .public_read_limits import Deadline, RateLimitedGET, is_direct, retry_delay, tls_detail
 
 PAPER_PUBLIC = Profile("polymarket", Environment.PAPER)
 PRODUCTION_PUBLIC = Profile("polymarket", Environment.LIVE)
@@ -43,8 +43,9 @@ _DIRECT_QUERIES = MappingProxyType({
 class ReadError(ValueError):
     """Fixed reason only, without provider body, identifiers or pagination token."""
 
-    def __init__(self, code, http_status=None, retry_after=60.0):
+    def __init__(self, code, http_status=None, retry_after=60.0, *, detail=None):
         self.code, self.http_status, self.retry_after = code, http_status, retry_after
+        self.detail = detail  # local diagnostics only: the public code is unchanged
         super().__init__(code)
 
 
@@ -416,8 +417,8 @@ def _direct_get(method, endpoint, query, *, honor_retry_after=False):
                 return 200, bytes(body)
     except httpx.TimeoutException:
         raise ReadError("TRANSPORT_TIMEOUT") from None
-    except httpx.HTTPError:
-        raise ReadError("TRANSPORT_TIMEOUT" if limit.expired else "TRANSPORT_FAILED") from None
+    except httpx.HTTPError as exc:
+        raise ReadError("TRANSPORT_TIMEOUT" if limit.expired else "TRANSPORT_FAILED", detail=tls_detail(exc)) from None
 
 
 def _production_get(method, endpoint, query):

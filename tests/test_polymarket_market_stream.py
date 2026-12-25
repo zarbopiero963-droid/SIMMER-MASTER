@@ -527,7 +527,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
 class RealHandshakeTests(unittest.IsolatedAsyncioTestCase):
     """The real client against a local TLS server; the provider is never contacted."""
 
-    async def outcome(self, answer, *, trusted=True):
+    async def outcome(self, answer, *, trusted=True, include_status=False):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         cert, key = Path(folder.name) / "c.pem", Path(folder.name) / "k.pem"
@@ -554,7 +554,8 @@ class RealHandshakeTests(unittest.IsolatedAsyncioTestCase):
                 async with open_market_socket():
                     self.fail("no handshake was offered")
             except FeedError as exc:
-                return type(exc), str(exc)
+                result = (type(exc), str(exc))
+                return result + (getattr(exc, "http_status", None),) if include_status else result
             finally:
                 server.close()
 
@@ -569,6 +570,13 @@ class RealHandshakeTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(answer=answer):
                 self.assertEqual(await self.outcome(answer), expected)
         self.assertEqual(await self.outcome(b"", trusted=False), (FeedDenied, "HANDSHAKE_UNVERIFIED"))
+
+    async def test_refusal_status_survives_the_local_tls_handshake(self):
+        for status in (401, 403, 451):
+            with self.subTest(status=status):
+                answer = f"HTTP/1.1 {status} X\r\n\r\n".encode()
+                self.assertEqual(await self.outcome(answer, include_status=True),
+                                 (FeedDenied, "HANDSHAKE_REFUSED", status))
 
     async def test_the_pause_starts_again_after_a_connection_that_worked(self):
         feed, pauses, clock = StreamTests(), [], [0.0]
@@ -628,5 +636,46 @@ class RealHandshakeTests(unittest.IsolatedAsyncioTestCase):
                 raise RuntimeError("closing")
         task = asyncio.create_task(child())
         await asyncio.sleep(0)
-        with self.assertRaisesRegex(RuntimeError, "closing"):
-            await stream_module.retire(task)
+        self.assertEqual(repr(await stream_module.retire(task)), "RuntimeError('closing')")
+
+    async def test_a_refusal_found_while_the_socket_is_lost_is_not_forgotten(self):
+        case = StreamTests()
+        case.setUp()
+
+        class Lost:
+            async def send(self, _):
+                pass
+
+            async def recv(self):
+                await asyncio.sleep(0)
+                raise ConnectionResetError
+
+        async def refused(_):
+            raise FeedDenied("REST_DENIED", 403)
+        with patch.object(case.feed, "reseed", refused), self.assertRaises(FeedDenied):
+            await case.feed._cycle(Lost(), case.feed.begin())
+
+    async def test_a_refusal_never_hides_a_cancellation(self):
+        case = StreamTests()
+        case.setUp()
+
+        class Silent:
+            async def send(self, _):
+                pass
+
+            async def recv(self):
+                await asyncio.sleep(60)
+
+        async def refused_late(_):
+            try:
+                await asyncio.sleep(60)
+            finally:
+                raise FeedDenied("REST_DENIED", 403)
+        with patch.object(case.feed, "reseed", refused_late):
+            task = asyncio.create_task(case.feed._cycle(Silent(), case.feed.begin()))
+            await asyncio.sleep(0.01)
+            task.cancel()
+            await asyncio.wait([task])
+        self.assertTrue(task.cancelled())
+        self.assertIsInstance(case.feed.retired_denial, FeedDenied)
+        self.assertEqual(case.feed.retired_denial.http_status, 403)

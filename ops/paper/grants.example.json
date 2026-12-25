@@ -1,0 +1,7 @@
+{
+  "version": 1,
+  "grants": [
+    {"client": "chatgpt", "account": "polymarket", "permissions": ["read"], "expires_s": 1800000000},
+    {"client": "claude", "account": "polymarket", "permissions": ["read", "strategies", "run", "halt"], "expires_s": 1800000000}
+  ]
+}

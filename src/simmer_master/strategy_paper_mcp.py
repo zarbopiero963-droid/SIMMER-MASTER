@@ -1,0 +1,176 @@
+"""Private STDIO management of the H24 PAPER program, with revocable permissions.
+
+It only edits local PAPER ledgers and reads them: no network, credential, order
+or listener, and it never evaluates a strategy. The program works without it.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import os
+import sqlite3
+import stat
+import time
+
+from mcp import types
+from mcp.server.stdio import stdio_server
+
+from .mcp import sdk_compat
+from .multiprovider.polymarket_market_stream import now_ms
+from .strategy_config import identifier
+from .strategy_paper import EngineError
+from .strategy_paper_service import ServiceError, _busy, _parse, load_config, open_accounts, operate, read_status
+
+_TEXT = {"type": "string", "minLength": 1, "maxLength": 128}
+_NUMBER = {"type": "string", "pattern": r"^[0-9]{1,18}(\.[0-9]{1,18})?$", "description": "Exact decimal as text"}
+_COUNT = {"type": "integer", "minimum": 1, "maximum": 100}
+_SETTINGS = {"recipe": {"type": "object", "description": "R1 rules; their market is the local market name"},
+             "budget": _NUMBER, "max_quantity": _NUMBER, "max_positions": {"type": "integer", "minimum": 1, "maximum": 10000},
+             "stop_loss": _NUMBER, "take_profit": _NUMBER, "trailing_stop": _NUMBER}
+_NAME = {"strategy": _TEXT}
+# action: (permission, description, fields, optional fields)
+ACTIONS = {
+    "status": ("read", "Whether the PAPER program is alive, and the state of every feed.", {}, ()),
+    "report": ("read", "Every strategy: settings, simulated holdings, profit and loss, last book seen and its outcome.", {}, ()),
+    "events": ("read", "Recorded facts in order. notices=true keeps only what an operator should know.",
+               {"after": {"type": "integer", "minimum": 0}, "limit": _COUNT, "notices": {"type": "boolean"}}, ("after", "limit", "notices")),
+    "incidents": ("read", "Feed failures, open ones first, with their class.", {"limit": _COUNT}, ("limit",)),
+    "markets": ("read", "Local market names and the provider outcomes they are bound to.", {}, ()),
+    "add_market": ("strategies", "Bind a local market name to one provider outcome, for ever.",
+                   {"market": _TEXT, "token": _TEXT, "reference": {"type": "object"}}, ()),
+    "create": ("strategies", "Create a stopped PAPER strategy.", {**_NAME, "token": _TEXT, **_SETTINGS},
+               ("stop_loss", "take_profit", "trailing_stop")),
+    "edit": ("strategies", "Replace every setting of a stopped strategy.", {**_NAME, **_SETTINGS},
+             ("stop_loss", "take_profit", "trailing_stop")),
+    "create_hedge": ("strategies", "Create a stopped strategy that buys the opposite outcome after its parent's loss.",
+                     {**_NAME, "parent": _TEXT, "token": _TEXT, "loss": _NUMBER, "ratio": _NUMBER, "budget": _NUMBER}, ()),
+    "remove": ("strategies", "Remove a stopped strategy that holds nothing.", _NAME, ()),
+    "start": ("run", "Start a strategy: simulated fills only.", _NAME, ()),
+    "suspend": ("run", "No new entry; stop loss, take profit and trailing stop keep working.", _NAME, ()),
+    "stop": ("run", "Stop a strategy, protections included. Nothing is sold.", _NAME, ()),
+    "cashout": ("run", "Simulated exit on the next good book, for part or all of what is held.",
+                {**_NAME, "request": _TEXT, "expires_after_s": {"type": "integer", "minimum": 1, "maximum": 86400}, "quantity": _NUMBER},
+                ("quantity",)),
+    "halt": ("halt", "Kill switch of the account: no fill at all until it is released.", {}, ()),
+    "release": ("release", "Release the kill switch.", {}, ()),
+}
+PERMISSIONS = {row[0] for row in ACTIONS.values()}
+_PREFIX = "sm_paper_"
+
+
+def permissions(path, client, *, now_s):
+    """{account: permissions} from the owner's private file, read again at every call: removing a line revokes it."""
+    # The file that is checked is the one that is read, and a link is refused (O_NOFOLLOW).
+    with open(path, "rb", opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.geteuid():
+            raise ServiceError("GRANTS_NOT_PRIVATE")
+        value, granted = _parse(stream), {}
+    if type(value) is not dict or set(value) != {"version", "grants"} or value["version"] != 1 or type(value["grants"]) is not list:
+        raise ServiceError("INVALID_GRANTS")
+    for row in value["grants"]:
+        if (type(row) is not dict or set(row) != {"client", "account", "permissions", "expires_s"} or type(row["expires_s"]) is not int
+                or type(row["client"]) is not str or type(row["account"]) is not str or type(row["permissions"]) is not list
+                or any(type(name) is not str or name not in PERMISSIONS for name in row["permissions"])):
+            raise ServiceError("INVALID_GRANTS")
+        if row["client"] == client and now_s < row["expires_s"]:
+            granted.setdefault(row["account"], set()).update(row["permissions"])
+    return granted
+
+
+def tool(action):
+    permission, description, fields, optional = ACTIONS[action]
+    fields = {"account": _TEXT, **fields}
+    return types.Tool(name=_PREFIX + action, description="PAPER, simulated. " + description, inputSchema={
+        "type": "object", "properties": fields, "required": [name for name in fields if name not in optional],
+        "additionalProperties": False}, annotations=types.ToolAnnotations(
+            readOnlyHint=permission == "read", destructiveHint=action in ("remove", "cashout", "halt"),
+            idempotentHint=permission == "read", openWorldHint=False))
+
+
+def management_server(config, grants, client, *, clock=time.time):
+    """Every call is checked against the grants as they are at that moment."""
+    client = identifier(client)
+    server = sdk_compat.new_server("simmer-master-paper-strategies")
+
+    def _error(code):
+        return types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=code)])
+
+    def allowed():
+        return permissions(grants, client, now_s=clock())
+
+    def perform(name, args):
+        action = name.removeprefix(_PREFIX)
+        fields = {"account": None, **ACTIONS[action][2]}
+        account = args.get("account")
+        if type(account) is not str or not set(args) <= set(fields) or ACTIONS[action][0] not in allowed().get(account, ()):
+            raise ServiceError("PAPER_DENIED")
+        current = load_config(config)
+        if account not in [row["account"] for row in current["accounts"]]:
+            raise ServiceError("PAPER_DENIED")
+        if action == "status":
+            if len(args) != 1:
+                raise ServiceError("INVALID_REQUEST")
+            status = read_status(current["root"], now=now_ms())
+            # Other accounts are none of this client's business.
+            return status | {"feeds": [row for row in status.get("feeds", []) if row["account"] == account],
+                             "without_feed": status.get("without_feed", {}).get(account, []),
+                             "unprotected": status.get("unprotected", {}).get(account, [])}
+        provider, _, engine = open_accounts(current, account)[account]
+        if ACTIONS[action][0] != "read":  # who asked, written before it is done
+            engine.note("CLIENT_REQUEST", now_ms=now_ms(), client=client, action=action)
+        request = {"action": action, **{key: value for key, value in args.items() if key != "account"}}
+        return operate(engine, provider, request, now=now_ms())
+
+    @sdk_compat.register_list_tools(server)
+    async def list_tools():
+        try:
+            held = set().union(*allowed().values())
+        except (OSError, ValueError):
+            return []
+        return [tool(action) for action, row in ACTIONS.items() if row[0] in held]
+
+    @sdk_compat.register_call_tool(server, validate_input=False)
+    async def call(name, args):
+        try:
+            return {"mode": "PAPER", "result": await asyncio.to_thread(perform, name, args)}
+        except (EngineError, ServiceError) as exc:  # fixed codes, never a caller's value
+            return _error(str(exc))
+        except sqlite3.Error as exc:
+            return _error("LEDGER_BUSY" if _busy(exc) else "LEDGER_UNAVAILABLE")
+        except (OSError, ValueError, KeyError, TypeError):
+            return _error("INVALID_REQUEST")
+    delegate = sdk_compat.call_tool_delegate(server)
+
+    async def dispatch(ctx, params):
+        # The stock SDK logs unknown tool names: untrusted names do not reach it.
+        if params.name not in {_PREFIX + action for action in ACTIONS}:
+            return _error("PAPER_DENIED")
+        return await delegate(ctx, params)
+
+    sdk_compat.set_call_tool_delegate(server, dispatch)
+    return server
+
+
+async def _serve(server):
+    async with stdio_server() as (reader, writer):
+        await server.run(reader, writer, server.create_initialization_options())
+
+
+def main(argv=None):
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("--config", required=True, help="the configuration of the PAPER program")
+    cli.add_argument("--grants", required=True, help="private JSON file with the revocable permissions")
+    cli.add_argument("--client", required=True, help="name of this client in the grants file")
+    args = cli.parse_args(argv)
+    try:
+        load_config(args.config)
+        permissions(args.grants, args.client, now_s=time.time())
+        server = management_server(args.config, args.grants, args.client)
+    except (OSError, ValueError, KeyError, TypeError):
+        cli.error("A valid configuration, private grants file and client name are required.")
+    asyncio.run(_serve(server))
+
+
+if __name__ == "__main__":
+    main()
