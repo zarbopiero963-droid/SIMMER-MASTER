@@ -134,6 +134,16 @@ class DeadlineTests(unittest.TestCase):
             self.assertIsNotNone(ours.version())
         limit._expire()  # already closed by its owner: nothing to report
 
+    def test_a_refused_certificate_is_told_apart_from_an_outage(self):
+        server, _ = tls_context()
+        for name, _, read in self.readers():
+            for tls, detail in ((server, "TLS_UNVERIFIED"), (None, None)):
+                with self.subTest(reader=name, detail=detail):
+                    url, _ = self.serve(b"not http\r\n\r\n", tls=tls)
+                    with self.assertRaises(ValueError) as error:
+                        read(url)
+                    self.assertEqual((error.exception.code, error.exception.detail), ("TRANSPORT_FAILED", detail))
+
     def test_a_complete_answer_and_a_plain_failure_are_unchanged(self):
         for name, _, read in self.readers():
             with self.subTest(reader=name):

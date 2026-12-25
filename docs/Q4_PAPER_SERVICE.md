@@ -63,8 +63,8 @@ Restano comuni l'esito binario e il prezzo tra 0 e 1.
 | --- | --- |
 | Connessione persa, anche durante l'handshake; errore del provider | ripresa con attese crescenti, fino a 300 s |
 | Limite di frequenza (429) | incidente `RATE_LIMITED`: tutti i mercati del provider fermi almeno 60 s, il feed riparte dopo 300 s |
-| Rifiuto (403, certificato o risposta non validi) | incidente `REFUSED`: la stessa richiesta è ripetuta dopo 15 minuti, 30 minuti e poi ogni ora, per circa un giorno; poi si ferma. Mai un'altra via di accesso |
-| Autorizzazione revocata (401) | incidente `REVOKED`: nessun nuovo tentativo senza uno start dell'operatore |
+| Rifiuto (403, certificato TLS o handshake non verificabile) | incidente `REFUSED`: **nessun nuovo tentativo** senza uno start dell'operatore, nemmeno dopo un riavvio. Mai un'altra via di accesso |
+| Autorizzazione revocata (401) | incidente `REVOKED`: come sopra |
 | Richiesta impossibile (451, mercato non supportato, identità diversa) | incidente `PERMANENT`: come sopra |
 | Orologio locale arretrato (Kalshi) | i book precedenti all'ultimo usato sono rifiutati e il feed è `DOWN` con `BOOK_OLDER_THAN_LAST` finché l'ora non lo supera. Serve un orologio sincronizzato |
 | Errore in un mercato | si ferma e riprova solo quel mercato |
@@ -93,9 +93,13 @@ ledger, quindi resta anche dopo un riavvio.
 4. Dopo tre book validi l'incidente si chiude e gli ingressi riprendono. Una regola
    `ONCE` non si consuma mentre gli ingressi sono bloccati.
 
-Le protezioni non si duplicano: ogni book è valutato una volta per strategia. Uno
-start di una strategia dell'esito fa riprovare subito un feed rifiutato, anche con una
-posizione aperta.
+Le protezioni non si duplicano: ogni book è valutato una volta per strategia.
+
+**Dopo un diniego del provider la ripresa non è automatica**: le posizioni di quel
+mercato restano senza protezioni finché l'operatore, verificata la causa, non ferma
+(o sospende) e riavvia una strategia del mercato. Vale anche con una posizione aperta,
+e se la causa era locale, per esempio i certificati della macchina. Un riavvio del
+programma non basta.
 
 Ogni avviso è una riga `NOTICE {…}` su standard error, conservata da systemd
 (`journalctl -u simmer-paper`), senza client AI. Dopo un crash può ripetersi, con lo

@@ -107,8 +107,10 @@ def _checked(rest, op, **args):
 def _refused(exc):
     if exc.http_status == 429:
         raise FeedRateLimited("REST_DENIED") from None
-    if exc.http_status in (401, 403):
+    if exc.http_status in (401, 403, 451):
         raise FeedDenied("REST_DENIED", exc.http_status) from None
+    if exc.detail == "TLS_UNVERIFIED":
+        raise FeedDenied("REST_UNVERIFIED") from None
 
 
 def find_market(rest, condition, version):

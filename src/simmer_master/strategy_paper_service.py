@@ -29,13 +29,11 @@ from .multiprovider.polymarket_market_stream import (
 from .multiprovider.production_public import KalshiProductionPublicRead
 from .multiprovider.public_read_limits import RateLimitedGET
 from .storage.journal import private_dir
-from .strategy_paper import EngineError, PaperStrategyEngine
+from .strategy_paper import DENIALS, EngineError, PaperStrategyEngine
 
 _READ_ERRORS = (poly.ReadError, KalshiReadError)
 _RESULT_EVERY_S, _RATE_PAUSE_S, _MAX_PAUSE_S, _MAX_FILE = 60, 300, 300, 256 * 1024
 _DOWN_AFTER = 10  # refused books in a row
-# After a refusal the same request is repeated rarely, for about a day; never another way in.
-_REFUSED_PAUSES_S = (900, 1800) + (3600,) * 23
 _CONFIG = {"version", "mode", "root", "poll_ms", "accounts"}
 _ACCOUNT = {"account", "provider", "opening_cash", "fee_rate", "freshness_ms"}
 EXIT_TEMPORARY, EXIT_CONFIG, EXIT_ACCOUNTING, EXIT_RUNNING = 1, 2, 3, 4
@@ -58,7 +56,7 @@ class AccountingStopped(RuntimeError):
 def classify(exc):
     """(incident class, code) of a feed failure. What is unknown is never treated as harmless for entries."""
     if isinstance(exc, _READ_ERRORS):
-        code, status = exc.code, exc.http_status
+        code, status = "REST_UNVERIFIED" if exc.detail == "TLS_UNVERIFIED" else exc.code, exc.http_status
     elif isinstance(exc, FeedError):
         code, status = str(exc), getattr(exc, "http_status", None)
     else:
@@ -67,7 +65,7 @@ def classify(exc):
         return "RATE_LIMITED", code
     if status == 401:
         return "REVOKED", code
-    if status == 403 or code == "HANDSHAKE_UNVERIFIED":  # each new attempt verifies the certificate again
+    if status == 403 or code in ("HANDSHAKE_UNVERIFIED", "REST_UNVERIFIED"):
         return "REFUSED", code
     if status == 451 or isinstance(exc, FeedDenied) and code != "CLOCK_ROLLBACK":
         return "PERMANENT", code
@@ -342,34 +340,25 @@ class PaperService:
             raise AccountingStopped("LEDGER_FAILED") from None
 
     async def _keep(self, source):
-        """Reconnect after a fault, wait after a rate limit, ask again rarely after a refusal.
-
-        A revoked authorization, or a request that cannot work, waits for an operator's new start.
-        """
-        pause, refusals = 2, 0
+        """Reconnect after a fault, wait after a rate limit. A provider's denial is never retried here:
+        only an operator's new start asks again."""
+        pause = 2
         while True:
-            began, accepted = time.monotonic(), source.view["accepted"]
+            began = time.monotonic()
             try:
                 return await source.run()
             except AccountingStopped:
                 raise
             except Exception as exc:  # one broken market must not stop the others; the type is shown
                 kind, code = classify(exc)
-            if source.view["accepted"] > accepted:
-                refusals = 0
             if time.monotonic() - began > 60:
                 pause = 2  # it had been working: this is a new outage
             wait = _RATE_PAUSE_S if kind == "RATE_LIMITED" else pause
             pause = min(pause * 2, _MAX_PAUSE_S)
-            state = "DOWN"
-            if kind in ("REFUSED", "REVOKED", "PERMANENT"):
-                state = "DENIED"
-                if kind != "REFUSED" or refusals >= len(_REFUSED_PAUSES_S):
-                    return source._state(state, code, incident=kind)
-                wait = _REFUSED_PAUSES_S[refusals]
-                refusals += 1
+            if kind in DENIALS:
+                return source._state("DENIED", code, incident=kind)
             source.view["restarts"] += 1
-            source._state(state, code, incident=kind, retry_ms=self.clock() + int(wait * 1000))
+            source._state("DOWN", code, incident=kind, retry_ms=self.clock() + int(wait * 1000))
             await asyncio.sleep(wait)
 
     def _arrange(self):
@@ -393,13 +382,17 @@ class PaperService:
             asked = max(tokens.values())
             if key in self.sources:
                 source, task = self.sources[key]
+                source._report()  # a denied feed has no later book that would record it
                 if set(source.tokens) == set(tokens) and not (source.view["state"] == "DENIED" and asked > source.asked):
                     source.asked = asked
                     continue
                 self._drop(key)  # new outcomes, or a start given after the provider's refusal: do not wait
             source = kind(self, engine, reference, freshness)
             source.tokens, source.asked = tokens, asked
-            self.sources[key] = (source, asyncio.create_task(self._keep(source)))
+            denied = max((row for row in self.guard(engine.denied, sorted(tokens)) if row[0] > asked), default=None)
+            if denied:  # also after a restart, or when another outcome of the market is no longer needed
+                source.view.update(state="DENIED", incident=denied[1], code=denied[2])
+            self.sources[key] = (source, asyncio.create_task(asyncio.sleep(0) if denied else self._keep(source)))
 
     def _tell(self):
         """Hand every new notice to the operator's channel, also those left by a crash."""

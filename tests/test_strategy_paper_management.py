@@ -71,6 +71,16 @@ class IncidentTests(ManagedTests):
         self.trouble(3)
         self.assertEqual(self.step(4)["s"][0], "SELL_FILLED")
 
+    def test_a_denial_is_dated_per_outcome(self):
+        for token, kind in ((TOKEN, "TEMPORARY"), ("b", "RATE_LIMITED")):
+            self.engine.incident([token], kind, code="X", now_ms=1000)
+        self.assertEqual(self.engine.denied([TOKEN, "b"]), [])
+        dated = []
+        for token in (TOKEN, "b", TOKEN):  # the same denial again is a new denial
+            self.engine.incident([token], "REFUSED", code="X", now_ms=2000)
+            dated.append(self.engine.events()[-1]["seq"])
+        self.assertEqual(self.engine.denied([TOKEN, "b"]), [(dated[2], "REFUSED", "X"), (dated[1], "REFUSED", "X")])
+
     def test_one_incident_stays_open_changes_class_and_starts_counting_again(self):
         self.add("s", ALWAYS)
         self.assertEqual(self.trouble(1), [TOKEN])

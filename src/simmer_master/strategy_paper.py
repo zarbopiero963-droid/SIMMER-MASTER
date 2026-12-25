@@ -56,7 +56,8 @@ _WORKING = "state IN ('RUNNING','SUSPENDED')"
 _NOTICES = ("SERVICE_STARTED", "SERVICE_STOPPED", "FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "INCIDENT_CLOSED",
             "STOP_LOSS", "TAKE_PROFIT", "TRAILING_STOP", "HEDGE", "HEDGE_CLOSED", "CASHOUT", "RULE", "SETTLED",
             "RESULT_UNUSABLE", "HALTED", "RELEASED")
-INCIDENTS = ("TEMPORARY", "RATE_LIMITED", "REFUSED", "REVOKED", "PERMANENT")
+DENIALS = ("REFUSED", "REVOKED", "PERMANENT")  # only an operator's new start asks the provider again
+INCIDENTS = ("TEMPORARY", "RATE_LIMITED", *DENIALS)
 _CLEAN = 3  # good books in a row before entries are allowed again after an incident
 _EXITS = {"STOP_LOSS", "TAKE_PROFIT", "TRAILING_STOP"}
 
@@ -363,6 +364,14 @@ class PaperStrategyEngine:
                 " FROM ps_strategies s WHERE token IN"
                 f" (SELECT token FROM ps_strategies WHERE {_WORKING} OR qty!='0') GROUP BY token")}
 
+    def denied(self, tokens):
+        """(event, class, code) of the outcomes whose last incident is a provider's denial, still open."""
+        with self._ledger._connect() as con:
+            return [row for token in tokens for row in con.execute(
+                "SELECT (SELECT max(seq) FROM ps_events WHERE kind IN ('INCIDENT_OPENED','INCIDENT_CHANGED')"
+                " AND json_extract(detail,'$.token')=i.token),class,code FROM ps_incidents i WHERE token=? AND closed IS NULL"
+                " AND class IN (?,?,?)", (token, *DENIALS))]
+
     def behind(self, token, stamp):
         """Whether a later book was already used, so this one cannot be evaluated."""
         with self._ledger._connect() as con:
@@ -396,7 +405,7 @@ class PaperStrategyEngine:
                     new.append(token)
                 else:
                     con.execute("UPDATE ps_incidents SET class=?,code=?,clean=0 WHERE id=?", (kind, code, old[0]))
-                if old is None or old[1:] != (kind, code):
+                if old is None or old[1:] != (kind, code) or kind in DENIALS:  # each denial is dated against the starts
                     held = [name for name, in con.execute(
                         "SELECT id FROM ps_strategies WHERE token=? AND qty!='0' ORDER BY id", (token,))]
                     self._event(con, None, now_ms, "INCIDENT_OPENED" if old is None else "INCIDENT_CHANGED",

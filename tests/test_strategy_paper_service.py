@@ -356,6 +356,7 @@ class PolymarketTests(ServiceCase):
         program.accounts["polymarket"] = ("POLYMARKET", 200, engine)
         async with self.running(program):
             await self.until(lambda: "FEED_UP" in self.kinds(engine), tick=True)
+            await self.until(lambda: program.status()["feeds"][0]["state"] == "WAITING")  # no book is left on its way
             next(iter(program.sources.values()))[0]._state("DOWN", "X")
             await self.until(lambda: program.status()["feeds"][0]["code"] == "STALE")
             self.assertEqual(program.status()["feeds"][0]["state"], "DOWN")
@@ -415,20 +416,20 @@ class KalshiTests(ServiceCase):
         self.assertEqual((receipt["source_evidence"]["kind"], receipt["source_hash"]), ("PUBLIC_POLL_V1", None))
         engine._ledger.audit()
 
-    async def test_protections_come_back_by_themselves_after_a_refusal(self):
-        """No operator, no AI client: refused, waited, reconciled, stop loss done once, entries only later."""
+    async def test_protections_come_back_by_themselves_after_an_outage(self):
+        """No operator, no AI client: lost, waited, reconciled, stop loss done once, entries only later."""
         engine, told = self.open("KALSHI"), []
         self.add(engine, "KALSHI", stop_loss="0.5")
         self.add(engine, "KALSHI", name="eager", rules=[branch(cond("GT", 0), quantity=1)])
         program = self.service(kalshi=engine)
         program.notify = told.append
-        with patch.object(service_module, "_REFUSED_PAUSES_S", (0.1,) * 5):
+        with patch.object(service_module, "_MAX_PAUSE_S", 0.1):
             async with self.running(program):
                 await self.until(lambda: self.strategy(engine)["quantity"] == "2" and self.strategy(engine, "eager")["quantity"] != "0")
-                self.world.http = 403
-                await self.until(lambda: program.status()["feeds"][0]["state"] == "DENIED")
+                self.world.http = 503
+                await self.until(lambda: program.status()["feeds"][0]["state"] == "DOWN")
                 view = program.status()["feeds"][0]
-                self.assertEqual((view["incident"], type(view["next_try_ms"])), ("REFUSED", int))
+                self.assertEqual((view["incident"], type(view["next_try_ms"])), ("TEMPORARY", int))
                 self.assertTrue(self.strategy(engine)["incident"])
                 fills = engine._ledger.state()["receipt_count"]
                 self.world.kalshi["yes_dollars"][0][0] = "0.1000"
@@ -445,6 +446,58 @@ class KalshiTests(ServiceCase):
         for kind in ("SERVICE_STARTED", "INCIDENT_OPENED", "INCIDENT_CLOSED", "STOP_LOSS", "SERVICE_STOPPED"):
             self.assertIn(kind, notices)
         self.assertEqual(len({row["seq"] for row in told}), len(told))
+
+    async def test_a_denial_survives_a_restart_and_other_changes(self):
+        """Dot on #229: no insistence after a denial. Only a start given later asks again."""
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI")
+        self.add(engine, "KALSHI", name="other", token=NO)
+        async with self.running(self.service(kalshi=engine)):
+            await self.until(lambda: self.strategy(engine)["quantity"] == "2")
+            self.world.http = 403
+            await self.until(lambda: "FEED_DENIED" in self.kinds(engine))
+        self.world.http, seen, events = 200, self.world.gets, self.kinds(engine)
+        program = self.service(kalshi=engine)
+        async with self.running(program):
+            await self.until(lambda: program.sources)
+            await asyncio.sleep(10 * FAST)
+            engine.change("other", "stop", now_ms=now())  # one outcome less: not a request
+            await asyncio.sleep(10 * FAST)
+            view = program.status()["feeds"][0]
+            self.assertEqual((view["state"], view["incident"], view["code"]), ("DENIED", "REFUSED", "REST_DENIED"))
+            self.assertEqual(self.world.gets, seen)
+            self.assertEqual(self.kinds(engine).count("FEED_DENIED"), events.count("FEED_DENIED"))
+            self.world.http = 403
+            for verb in ("suspend", "start"):
+                engine.change("s", verb, now_ms=now())
+            await self.until(lambda: self.kinds(engine).count("FEED_DENIED") == 2)
+        self.world.http, seen = 200, self.world.gets
+        program = self.service(kalshi=engine)
+        async with self.running(program):  # the second denial is later than that start
+            await self.until(lambda: program.sources)
+            await asyncio.sleep(10 * FAST)
+            self.assertEqual(self.world.gets, seen)
+            for verb in ("suspend", "start"):
+                engine.change("s", verb, now_ms=now())
+            await self.until(lambda: [row["closed_ms"] for row in engine.incidents() if row["token"] == YES][0])
+
+    async def test_a_busy_ledger_cannot_hide_a_denial(self):
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI")
+        self.world.http, real, busy = 403, engine.incident, [2]
+
+        error = sqlite3.OperationalError("database is locked")
+        error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+
+        def locked(*args, **kwargs):
+            if busy[0]:
+                busy[0] -= 1
+                raise error
+            return real(*args, **kwargs)
+        with patch.object(engine, "incident", locked):
+            async with self.running(self.service(kalshi=engine)):
+                await self.until(engine.incidents)
+        self.assertEqual(engine.incidents()[0]["class"], "REFUSED")
 
     async def test_a_busy_ledger_cannot_hide_an_incident(self):
         engine = self.open("KALSHI")
@@ -605,52 +658,68 @@ class KalshiTests(ServiceCase):
         await program._keep(Fake(FeedDenied("HANDSHAKE_REFUSED", 451)))
         self.assertEqual(Fake.states, [("DOWN", "CLOCK_ROLLBACK", "TEMPORARY"), ("DENIED", "HANDSHAKE_REFUSED", "PERMANENT")])
 
-    async def test_a_refusal_is_repeated_rarely_and_not_for_ever(self):
-        pauses = service_module._REFUSED_PAUSES_S
-        self.assertEqual((pauses[0], min(pauses), len(pauses)), (900, 900, 25))
-        for status, expected in ((403, list(pauses)), (401, []), (451, []), (404, [])):
-            waited, source = [], service_module._Source(self.service(), None, {}, 1)
+    async def test_a_denial_is_never_retried_by_itself(self):
+        for error in (*(FeedDenied("HANDSHAKE_REFUSED", status) for status in (401, 403, 404, 451)),
+                      FeedDenied("HANDSHAKE_UNVERIFIED"), FeedDenied("REST_UNVERIFIED")):
+            waited, source = [], service_module._Source(self.service(), Mock(), {}, 1)
             source.name, source._report = lambda: "m", lambda: None
 
-            async def run(status=status):
-                raise FeedDenied("HANDSHAKE_REFUSED", status)
-
-            async def sleep(seconds):
-                waited.append(seconds)
-            source.run, source.engine = run, Mock()
-            with self.subTest(status=status), patch.object(service_module.asyncio, "sleep", sleep):
-                await self.service()._keep(source)
-                self.assertEqual((waited, source.view["state"], source.view["next_try_ms"]), (expected, "DENIED", None))
-
-    async def test_pauses_start_again_after_a_time_that_worked(self):
-        for name, error, worked, expected in (
-                ("refused", FeedDenied("REST_DENIED", 403), {"accepted": 1}, [900, 1800, 900, 1800]),
-                ("fault", FeedError("X"), {"seconds": 61}, [2, 4, 2, 4])):
-            waited, clock, source = [], [0.0], service_module._Source(self.service(), Mock(), {}, 1)
-            source.name, source._report = lambda: "m", lambda: None
-
-            async def run(error=error, worked=worked):
-                if len(waited) == 2:
-                    clock[0] += worked.get("seconds", 0)
-                    source.view["accepted"] += worked.get("accepted", 0)
+            async def run(error=error):
                 raise error
 
             async def sleep(seconds):
                 waited.append(seconds)
-                if len(waited) == 4:
-                    raise KeyboardInterrupt
             source.run = run
-            with self.subTest(name), patch.object(service_module.asyncio, "sleep", sleep), patch.object(
-                    service_module.time, "monotonic", lambda: clock[0]), self.assertRaises(KeyboardInterrupt):
-                await PaperService._keep(Mock(clock=now), source)
-            self.assertEqual(waited, expected)
+            with self.subTest(repr(error)), patch.object(service_module.asyncio, "sleep", sleep):
+                await self.service()._keep(source)
+                self.assertEqual((waited, source.view["state"], source.view["next_try_ms"]), ([], "DENIED", None))
+
+    async def test_every_denial_of_a_polymarket_read_closes_the_feed(self):
+        for status in (401, 403, 451):
+            with self.subTest(status):
+                self.world.http, engine = 200, self.open("POLYMARKET", f"p{status}")
+                self.add(engine, "POLYMARKET")
+                async with self.running(self.service(polymarket=engine)):
+                    await self.until(lambda: "FEED_UP" in self.kinds(engine), tick=True)
+                    self.world.http = status
+                    await self.until(lambda: "FEED_DENIED" in self.kinds(engine), tick=True)
+
+    async def test_an_unverified_certificate_is_a_denial_for_both_providers(self):
+        from simmer_master.multiprovider.polymarket_public import ReadError
+        for provider, error in (("KALSHI", service_module.KalshiReadError), ("POLYMARKET", ReadError)):
+            with self.subTest(provider):
+                engine = self.open(provider, provider.lower())
+                self.add(engine, provider)
+                with patch.object(self.world, "kal" if provider == "KALSHI" else "poly",
+                                  side_effect=error("TRANSPORT_FAILED", detail="TLS_UNVERIFIED")):
+                    async with self.running(self.service(**{provider.lower(): engine})):
+                        await self.until(engine.incidents, tick=True)
+                self.assertEqual([(row["class"], row["code"]) for row in engine.incidents()], [("REFUSED", "REST_UNVERIFIED")])
+
+    async def test_pauses_start_again_after_a_time_that_worked(self):
+        waited, clock, source = [], [0.0], service_module._Source(self.service(), Mock(), {}, 1)
+        source.name, source._report = lambda: "m", lambda: None
+
+        async def run():
+            clock[0] += 61 if len(waited) == 2 else 0
+            raise FeedError("X")
+
+        async def sleep(seconds):
+            waited.append(seconds)
+            if len(waited) == 4:
+                raise KeyboardInterrupt
+        source.run = run
+        with patch.object(service_module.asyncio, "sleep", sleep), patch.object(
+                service_module.time, "monotonic", lambda: clock[0]), self.assertRaises(KeyboardInterrupt):
+            await PaperService._keep(Mock(clock=now), source)
+        self.assertEqual(waited, [2, 4, 2, 4])
 
     def test_every_failure_has_a_class(self):
         def read(status):
             return service_module.KalshiReadError("X", status)
         for error, expected in (
                 (read(503), "TEMPORARY"), (read(None), "TEMPORARY"), (read(429), "RATE_LIMITED"), (read(401), "REVOKED"),
-                (read(403), "REFUSED"), (read(451), "PERMANENT"), (FeedRateLimited("X"), "RATE_LIMITED"),
+                (read(403), "REFUSED"), (read(451), "PERMANENT"), (FeedDenied("REST_UNVERIFIED"), "REFUSED"), (FeedRateLimited("X"), "RATE_LIMITED"),
                 (FeedDenied("REST_DENIED", 401), "REVOKED"), (FeedDenied("REST_DENIED", 403), "REFUSED"),
                 (FeedDenied("HANDSHAKE_UNVERIFIED"), "REFUSED"), (FeedDenied("ASSET_MISMATCH"), "PERMANENT"),
                 (FeedDenied("CLOCK_ROLLBACK"), "TEMPORARY"), (FeedError("X"), "TEMPORARY"), (KeyError("x"), "TEMPORARY")):
