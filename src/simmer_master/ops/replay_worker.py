@@ -16,6 +16,7 @@ from typing import Mapping
 from ..replay.backtest import replay
 from ..replay.tapes import load, parse
 from ..rest_reads import ProviderError
+from ..storage.journal import side_file
 
 IDENT = re.compile(r"[a-z][a-z0-9_-]{0,31}\Z")
 SHA = re.compile(r"[a-f0-9]{64}\Z")
@@ -70,8 +71,8 @@ def private(path):
     return path
 
 
-def file(path):
-    meta = path.lstat()
+def file(path, meta=None):
+    meta = path.lstat() if meta is None else meta
     if (path.is_symlink() or not stat.S_ISREG(meta.st_mode)
             or (os.name != "nt" and meta.st_mode & 0o077)):
         raise ValueError("Use a private regular state file")
@@ -165,8 +166,9 @@ class ReplayWorker:
         file(self.path)
         for suffix in ("-journal", "-wal", "-shm"):
             other = self.root / (DB + suffix)
-            if other.exists() or other.is_symlink():
-                file(other)
+            meta = side_file(other)
+            if meta is not None:
+                file(other, meta)
         with closing(sqlite3.connect(self.path.as_uri() + ("?mode=rw" if write else "?mode=ro"),
                                     uri=True, timeout=3)) as db:
             db.execute("PRAGMA trusted_schema=OFF")

@@ -13,6 +13,7 @@ from decimal import Decimal
 import json
 import logging
 import os
+from pathlib import Path
 import re
 import secrets
 from time import monotonic
@@ -27,7 +28,7 @@ from .sx_mainnet_owner_balance_stdio import (METADATA, MIN_CALL_GAP, _address, _
                                              _error, _fetch, _Parser, _serve)
 from .sx_toronto_account_read import _FIELDS, _MARKET, _SETTLEMENT, _project_fields
 from .sx_toronto_orders_read import _project as _project_order
-from .sx_toronto_runtime import _ADDRESS, _API_KEY, _private_fields
+from .sx_toronto_runtime import _ADDRESS, _API_KEY, _private_bytes, _private_fields
 from .sx_v3_read import _finite, _unique
 
 PROXY_URL = SX_ORIGIN + "/user/proxy"
@@ -35,6 +36,9 @@ PROXY_URL = SX_ORIGIN + "/user/proxy"
 FILE = "mainnet-account-read.env"
 KEY = "SX_MAINNET_READ_API_KEY"
 SAFE = "SX_MAINNET_EXPECTED_SAFE_ADDRESS"
+# The owner's two original files, one bare value each: the key is never copied.
+KEY_FILE = "sxbet real key.txt"
+SAFE_FILE = "sxbet safe wallet.txt"
 PER_PAGE = 50
 MAX_BYTES = 1024 * 1024
 MAX_CURSORS = 32
@@ -78,6 +82,9 @@ READS = MappingProxyType({
 NAMES = tuple(READS)
 _NESTED = MappingProxyType({"market": _MARKET, "odds": ("outcomeOne", "outcomeTwo"), "settlement": _SETTLEMENT})
 _URLS = frozenset(SX_ORIGIN + spec.path for spec in READS.values())
+# Without a label, a wallet private key or an address must never be sent as the API key,
+# whatever surrounds or separates its digits.
+_WALLET_VALUE = re.compile(r"(?:[0-9a-f][^0-9a-z]*){40}", re.ASCII | re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,7 +98,22 @@ class Credentials:
             raise ValueError("SX_MAINNET_READ_ENV_INVALID")
 
 
+def _bare(path, filename):
+    try:
+        text = _private_bytes(path, filename).decode("ascii")
+    except UnicodeError:
+        raise ValueError("SX_MAINNET_READ_ENV_INVALID") from None
+    if "=" in text:  # a NAME=value line would otherwise pass as a key
+        raise ValueError("SX_MAINNET_READ_ENV_INVALID")
+    return text.removesuffix("\n").removesuffix("\r")
+
+
 def load(path):
+    if Path(path).name == KEY_FILE:
+        key = _bare(path, KEY_FILE)
+        if _WALLET_VALUE.search(key):
+            raise ValueError("SX_MAINNET_READ_ENV_INVALID")
+        return Credentials(key, _bare(Path(path).with_name(SAFE_FILE), SAFE_FILE).lower())
     fields = _private_fields(path, FILE, {KEY, SAFE})
     return Credentials(fields.get(KEY, ""), fields.get(SAFE, "").lower())
 
@@ -308,7 +330,7 @@ def build_server(reader):
 def main(argv=None):
     logging.disable(logging.CRITICAL)
     parser = _Parser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--credentials-file", required=True, help=f"absolute path of a private {FILE}")
+    parser.add_argument("--credentials-file", required=True, help=f"absolute path of a private {FILE}, or of {KEY_FILE} with {SAFE_FILE} beside it")
     args = parser.parse_args(argv)
     try:
         require_sim_process(os.environ)
