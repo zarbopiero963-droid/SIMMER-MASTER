@@ -82,8 +82,10 @@ prima pagina riuscita non garantisce le successive.
 
 Un solo GET HTTPS verso l'indirizzo fisso, TLS verificato, senza proxy
 d'ambiente, reindirizzamenti, cookie o credenziali; al massimo 2 MiB. Nessun
-nuovo tentativo automatico. Dopo un 429 il processo attende almeno 60 secondi e
-rispetta `Retry-After`; il limite è per processo, non aggirarlo riavviando.
+nuovo tentativo automatico. La lettura dura al massimo 10 secondi, intestazioni
+comprese; resta esclusa la risoluzione del nome. Dopo un 429, o un 503 con
+`Retry-After`, il processo attende almeno 60 secondi e rispetta `Retry-After`; il
+limite è per processo, non aggirarlo riavviando.
 
 ## Prove
 

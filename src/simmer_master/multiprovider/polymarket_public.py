@@ -4,13 +4,12 @@ from datetime import datetime, timezone
 from decimal import Decimal
 import json
 import re
-from time import monotonic
 from types import MappingProxyType
 
 import httpx
 
 from .core import Environment, Market, MarketKey, Outcome, Profile
-from .public_read_limits import RateLimitedGET, is_direct, retry_delay
+from .public_read_limits import Deadline, RateLimitedGET, is_direct, retry_delay
 
 PAPER_PUBLIC = Profile("polymarket", Environment.PAPER)
 PRODUCTION_PUBLIC = Profile("polymarket", Environment.LIVE)
@@ -388,33 +387,37 @@ def _direct_get(method, endpoint, query, *, honor_retry_after=False):
         raise ReadError("TRANSPORT_DENIED")
     for _, value in query:
         _text(value)
-    end = monotonic() + DEADLINE
+    limit = Deadline(DEADLINE)
     try:
         # Fresh client: even a Set-Cookie cannot affect another request.
-        with httpx.Client(verify=True, trust_env=False, follow_redirects=False,
+        with limit, httpx.Client(verify=True, trust_env=False, follow_redirects=False,
                           timeout=httpx.Timeout(5.0, connect=3.0),
                           headers={"Accept": "application/json", "Accept-Encoding": "identity"}) as client:
-            with client.stream("GET", endpoint, params=query) as response:
-                if monotonic() > end:
+            with client.stream("GET", endpoint, params=query, extensions={"trace": limit.trace}) as response:
+                if limit.expired:
                     raise ReadError("TRANSPORT_TIMEOUT")
                 if honor_retry_after and response.status_code == 429:
                     raise ReadError("PROVIDER_RATE_LIMIT",429,retry_delay(response.headers.get("Retry-After")))
+                if honor_retry_after and response.status_code == 503 and response.headers.get("Retry-After") is not None:
+                    raise ReadError("PROVIDER_UNAVAILABLE",503,retry_delay(response.headers["Retry-After"]))
                 if response.status_code != 200:
                     return response.status_code, b""
                 if response.headers.get("content-encoding", "identity").lower() != "identity":
                     raise ReadError("INVALID_RESPONSE")
                 body = bytearray()
                 for chunk in response.iter_raw():
-                    if monotonic() > end:
+                    if limit.expired:
                         raise ReadError("TRANSPORT_TIMEOUT")
                     if len(body) + len(chunk) > MAX_BYTES:
                         raise ReadError("INVALID_RESPONSE")
                     body.extend(chunk)
+                if limit.expired:  # a cut connection can look like the end of the body
+                    raise ReadError("TRANSPORT_TIMEOUT")
                 return 200, bytes(body)
     except httpx.TimeoutException:
         raise ReadError("TRANSPORT_TIMEOUT") from None
     except httpx.HTTPError:
-        raise ReadError("TRANSPORT_FAILED") from None
+        raise ReadError("TRANSPORT_TIMEOUT" if limit.expired else "TRANSPORT_FAILED") from None
 
 
 def _production_get(method, endpoint, query):

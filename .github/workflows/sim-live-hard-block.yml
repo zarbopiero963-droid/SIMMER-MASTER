@@ -37,7 +37,7 @@ jobs:
           tmp="$(mktemp -d)"
           trap 'rm -rf -- "$tmp"' EXIT
           cd "$tmp"
-          env -i "PATH=$PATH" "HOME=$tmp" python -I - <<'PY'
+          env -i "PATH=$PATH" "HOME=$tmp" python -I - <<'PY' | tee "$tmp/out"
           import importlib.util, pathlib, sys
           # Listed from the files, not by importing: a broken package cannot hide its children.
           root = pathlib.Path(importlib.util.find_spec("simmer_master").origin).parent
@@ -52,6 +52,7 @@ jobs:
           print(sys.version.split()[0], len(names), "modules", *failed, sep="\n")
           sys.exit(bool(failed) or len(names) < 100)
           PY
+          grep -qx modules "$tmp/out"  # an early exit with 0 prints no count
       - name: Compare reproducible configuration source census
         shell: bash
         run: |
@@ -72,7 +73,8 @@ jobs:
           # Python 3.12 top-level discovery misses non-package hard/fast/audit/postgres.
           # The runner includes them explicitly and deduplicates identical imported tests.
           env -i "PATH=$PATH" "HOME=$tmp" "PYTHONPATH=$PWD/src:$PWD/tests" \
-            python -m run_full_offline
+            python -m run_full_offline 2>&1 | tee "$tmp/out"
+          grep -Eq '^Ran [0-9]{4,} tests in ' "$tmp/out"  # an early exit with 0 prints no count
       - name: Agent37 SIM chat Node suite
         shell: bash
         run: |

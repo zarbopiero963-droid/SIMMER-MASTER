@@ -1,6 +1,7 @@
 """Private public-read transport gate. No retries; honor upstream rate limits."""
 from email.utils import parsedate_to_datetime
-from threading import Lock
+import socket
+from threading import Lock, Timer
 from time import monotonic, time
 
 DEFAULT_DELAY = 60.0
@@ -21,8 +22,52 @@ def retry_delay(header):
     return DEFAULT_DELAY
 
 
+class Deadline:
+    """Total time of one HTTP exchange, response headers included.
+
+    The client timeouts restart at every received byte, so a provider that
+    drips its headers could hold a synchronous read far longer. At expiry the
+    connected socket is shut down, which wakes the blocked read; it is never
+    closed here, because its descriptor could be reused while still being read.
+    Name resolution is not covered: no socket exists yet.
+    """
+    def __init__(self, seconds):
+        self.expired = False
+        self._lock = Lock()
+        self._socket = None
+        self._timer = Timer(seconds, self._expire)
+        self._timer.daemon = True
+
+    def __enter__(self):
+        self._timer.start()
+        return self
+
+    def __exit__(self, *_):
+        self._timer.cancel()
+
+    def trace(self, name, info):
+        """httpx "trace" request extension: learns the socket when it is connected."""
+        if name in ("connection.connect_tcp.complete", "connection.start_tls.complete"):
+            with self._lock:
+                self._socket = info["return_value"].get_extra_info("socket")
+                self._cut()
+
+    def _expire(self):
+        with self._lock:
+            self.expired = True
+            self._cut()
+
+    def _cut(self):
+        if self.expired and self._socket is not None:
+            try:
+                # The plain call: SSLSocket.shutdown would drop the TLS state in use.
+                socket.socket.shutdown(self._socket, socket.SHUT_RDWR)
+            except OSError:
+                pass  # already closed, or replaced by its TLS wrapper
+
+
 class RateLimitedGET:
-    """One trusted provider transport; hold on 429 including Retry-After.
+    """One trusted provider transport; hold on 429, or on 503 with Retry-After.
 
     Constructed only at explicit local bootstrap. A new process must not be used
     to circumvent provider rate limits; this is not a distributed limiter.
@@ -39,7 +84,8 @@ class RateLimitedGET:
             try:
                 status, body = self.request(method, url, pairs)
             except ValueError as exc:
-                if getattr(exc, "http_status", None) == 429:
+                # A transport raises a 503 only when it carries Retry-After.
+                if getattr(exc, "http_status", None) in (429, 503):
                     delay = getattr(exc, "retry_after", DEFAULT_DELAY)
                     self._until = monotonic() + max(DEFAULT_DELAY, delay)
                 raise

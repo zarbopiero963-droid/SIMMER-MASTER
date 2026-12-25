@@ -298,7 +298,9 @@ class DirectTransportTests(TestCase):
                 self.assertEqual(options.keys(), {"verify", "trust_env", "follow_redirects", "timeout", "headers"})
                 stream = client.return_value.__enter__.return_value.stream
                 self.assertEqual(stream.call_args.args, ("GET", url))
-                self.assertEqual(stream.call_args.kwargs.keys(), {"params"})
+                self.assertEqual(stream.call_args.kwargs.keys(), {"params", "extensions"})
+                # Local hook of the total deadline: nothing more is sent.
+                self.assertEqual(stream.call_args.kwargs["extensions"].keys(), {"trace"})
                 self.assertNotIn("synthetic-not-a-key", str(client.mock_calls))
                 other = reader(profile.provider, p2.RateLimitedGET(lambda *_: (200, raw)))
                 self.assertEqual(other.read(op, **args).source, label + "_INJECTED")
