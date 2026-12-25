@@ -1,4 +1,4 @@
-"""Offline preflight of the four private readers: synthetic files, no provider I/O."""
+"""Offline preflight of the private readers: synthetic files, no provider I/O."""
 import asyncio
 from contextlib import redirect_stderr, redirect_stdout
 import io
@@ -15,7 +15,8 @@ import httpx
 from mcp import types
 
 from simmer_master.multiprovider import (kalshi_owner_balance_stdio, polymarket_owner_positions_stdio,
-                                         simmer_owner_summary_stdio, sx_mainnet_owner_balance_stdio)
+                                         simmer_owner_summary_stdio, sx_mainnet_owner_account_stdio,
+                                         sx_mainnet_owner_balance_stdio)
 from simmer_master.ops import product_setup as setup, profile_setup as profiles
 
 SECRET = "synthetic-Private-Value"
@@ -23,11 +24,14 @@ WALLET = "0x" + "ab" * 20
 MODULES = {"SIMMER_OWNER_ACCOUNTING": simmer_owner_summary_stdio,
            "POLYMARKET_OWNER_POSITIONS": polymarket_owner_positions_stdio,
            "SX_MAINNET_OWNER_BALANCE": sx_mainnet_owner_balance_stdio,
+           "SX_MAINNET_OWNER_ACCOUNT": sx_mainnet_owner_account_stdio,
            "KALSHI_OWNER_BALANCE": kalshi_owner_balance_stdio}
 FILES = {"SIMMER_OWNER_ACCOUNTING": ("credentials.txt", f"Simmer key: {SECRET}\nAgent ID: {SECRET}-id\n"),
          "POLYMARKET_OWNER_POSITIONS": ("wallet", WALLET + "\n"),
          "SX_MAINNET_OWNER_BALANCE": ("mainnet-read.env",
              f"SX_MAINNET_READ_API_KEY={SECRET}\nSX_MAINNET_EXPECTED_PROXY_ADDRESS={WALLET}\n"),
+         "SX_MAINNET_OWNER_ACCOUNT": ("mainnet-account-read.env",
+             f"SX_MAINNET_READ_API_KEY={SECRET}\nSX_MAINNET_EXPECTED_SAFE_ADDRESS={WALLET}\n"),
          "KALSHI_OWNER_BALANCE": ("kalshi-production-read.env", f"KALSHI_PRODUCTION_READ_KEY_ID={SECRET}\n")}
 
 

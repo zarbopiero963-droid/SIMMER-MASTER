@@ -37,6 +37,8 @@ SX_MAINNET_EXPECTED_PROXY_ADDRESS=0x...
 File 0600 e cartella 0700 dello stesso utente, percorso assoluto senza link
 simbolici in nessun componente; Linux. L'indirizzo è il **proxy** Mainnet, non
 l'indirizzo personale. Se manca, il programma non parte.
+Chi conosce solo l'indirizzo **Safe** usa la
+[consultazione del conto](P2_SX_MAINNET_OWNER_ACCOUNT_READ.md), che ricava il proxy.
 
 Controllo locale del file, senza contattare il provider: `--check-private-read SX_MAINNET_OWNER_BALANCE`
 ([guida](PRODUCT_SETUP_TORONTO_READONLY.md#letture-private-del-proprietario)).

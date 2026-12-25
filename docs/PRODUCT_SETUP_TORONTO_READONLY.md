@@ -213,14 +213,15 @@ lacuna senza inventare procedure operative o leggere segreti.
 
 ### Letture private del proprietario
 
-`--plan` elenca anche quattro letture private in `private_reads`, separate dagli
+`--plan` elenca anche cinque letture private in `private_reads`, separate dagli
 otto profili. Ognuna ha la propria guida, con file, permessi e limiti.
 
 | ID | Guida |
 |---|---|
 | `SIMMER_OWNER_ACCOUNTING` | [Simmer](P2_SIMMER_OWNER_ACCOUNTING_READ.md) |
 | `POLYMARKET_OWNER_POSITIONS` | [Polymarket](P2_POLYMARKET_OWNER_POSITIONS_READ.md) |
-| `SX_MAINNET_OWNER_BALANCE` | [SX Bet Mainnet](P2_SX_MAINNET_OWNER_BALANCE_READ.md) |
+| `SX_MAINNET_OWNER_BALANCE` | [SX Bet Mainnet, solo saldo dal proxy](P2_SX_MAINNET_OWNER_BALANCE_READ.md) |
+| `SX_MAINNET_OWNER_ACCOUNT` | [SX Bet Mainnet, consultazione del conto dal Safe](P2_SX_MAINNET_OWNER_ACCOUNT_READ.md) |
 | `KALSHI_OWNER_BALANCE` | [Kalshi Production](P2_KALSHI_OWNER_BALANCE_READ.md) |
 
 Dopo aver preparato il file privato, e prima di ogni lettura autentica:

@@ -65,6 +65,11 @@ async def _https_get(url, key=None):
     """Two fixed URLs, no parameter, no redirect, no ambient proxy; only the balance takes the key."""
     if (url, key is None) not in {(METADATA, True), (URL, False)}:
         raise ReadError("OWNER_READ_SCOPE_DENIED")
+    return await _fetch(url, key)
+
+
+async def _fetch(url, key=None, pairs=(), max_bytes=MAX_BYTES):
+    """Private primitive: every caller first enforces its own fixed URLs."""
     private = {} if key is None else {"x-sx-api-key": key}
     try:
         async with asyncio.timeout(DEADLINE):
@@ -72,7 +77,7 @@ async def _https_get(url, key=None):
                     timeout=httpx.Timeout(5.0, connect=3.0),
                     headers={**private, "Accept": "application/json",
                              "Accept-Encoding": "identity"}) as client:
-                async with client.stream("GET", url) as response:
+                async with client.stream("GET", url, params=pairs or None) as response:
                     status = response.status_code
                     if status != 200:
                         after = response.headers.get("Retry-After")
@@ -82,7 +87,7 @@ async def _https_get(url, key=None):
                         raise ReadError("INVALID_RESPONSE")
                     body = bytearray()
                     async for chunk in response.aiter_raw(chunk_size=65536):
-                        if len(body) + len(chunk) > MAX_BYTES:
+                        if len(body) + len(chunk) > max_bytes:
                             raise ReadError("INVALID_RESPONSE")
                         body.extend(chunk)
                     return bytes(body)

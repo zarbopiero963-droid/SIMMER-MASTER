@@ -43,6 +43,10 @@ PRIVATE_READS = MappingProxyType({
         ('sm_polymarket_owner_positions_read',), 'P2_POLYMARKET_OWNER_POSITIONS_READ.md'),
     'SX_MAINNET_OWNER_BALANCE': ('sx_bet', 'sx_mainnet_owner_balance_stdio',
         ('sm_sx_mainnet_owner_balance_read',), 'P2_SX_MAINNET_OWNER_BALANCE_READ.md'),
+    'SX_MAINNET_OWNER_ACCOUNT': ('sx_bet', 'sx_mainnet_owner_account_stdio',
+        ('sm_sx_mainnet_account_balance_read', 'sm_sx_mainnet_account_positions_read',
+         'sm_sx_mainnet_account_orders_read', 'sm_sx_mainnet_account_trades_read',
+         'sm_sx_mainnet_account_ledger_read'), 'P2_SX_MAINNET_OWNER_ACCOUNT_READ.md'),
     'KALSHI_OWNER_BALANCE': ('kalshi', 'kalshi_owner_balance_stdio',
         ('sm_kalshi_owner_balance_read',), 'P2_KALSHI_OWNER_BALANCE_READ.md'),
 })
@@ -165,6 +169,9 @@ def _private_server(name, path):
     if name == 'POLYMARKET_OWNER_POSITIONS':
         from ..multiprovider import polymarket_owner_positions_stdio as reader
         return reader.build_server(reader.PositionsReader(reader.load_wallet(path), request=_deny_io))
+    if name == 'SX_MAINNET_OWNER_ACCOUNT':
+        from ..multiprovider import sx_mainnet_owner_account_stdio as reader
+        return reader.build_server(reader.AccountReader(reader.load(path), request=_deny_async_io))
     if name == 'SX_MAINNET_OWNER_BALANCE':
         from ..multiprovider import sx_mainnet_owner_balance_stdio as reader
     else:
