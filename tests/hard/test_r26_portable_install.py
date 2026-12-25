@@ -80,6 +80,110 @@ class PortableBundle(unittest.TestCase):
                     "manifest_sha256": want, "application_wheel": self.name,
                     "network": "NO_INDEX", "service_started": False})
 
+    @unittest.skipUnless(os.name == "posix", "POSIX permission bits and symlinks")
+    def test_unsafe_release_parent_rejected_before_staging(self):
+        want = self.seal()
+        sentinel = self.root / "old-release"
+        sentinel.mkdir(mode=0o700)
+        marker = sentinel / "preserve"
+        marker.write_bytes(b"old release")
+        exposed = self.root / "exposed"
+        exposed.mkdir(mode=0o700)
+        exposed.chmod(0o755)
+        writable = self.root / "writable-ancestor"
+        writable.mkdir(mode=0o700)
+        inner = writable / "private"
+        inner.mkdir(mode=0o700)
+        writable.chmod(0o777)
+        alias = self.root / "alias"
+        alias.symlink_to(sentinel, target_is_directory=True)
+        nested_alias = self.root / "nested-alias"
+        nested_alias.symlink_to(self.root, target_is_directory=True)
+        sticky = self.root / "sticky"
+        sticky.mkdir(mode=0o700)
+        sticky.chmod(0o1777)
+        unsafe_targets = (
+            exposed / "new", inner / "new", alias / "new",
+            nested_alias / "old-release" / "new", sticky / "new",
+            self.root / "old-release" / ".." / "new",
+        )
+        for target in unsafe_targets:
+            with self.subTest(target=target):
+                with patch.object(installer.venv, "EnvBuilder") as env, \
+                        patch.object(installer.subprocess, "run") as run:
+                    with self.assertRaisesRegex(ValueError, "[Uu]nsafe release parent|Release parent must be owned and private"):
+                        installer.install(self.root, want, target)
+                    env.assert_not_called()
+                    run.assert_not_called()
+                self.assertFalse(os.path.lexists(target))
+                self.assertEqual(marker.read_bytes(), b"old release")
+
+    @unittest.skipUnless(os.name == "posix", "POSIX UID ownership")
+    def test_non_owned_private_release_parent_is_rejected(self):
+        parent = self.root / "private"
+        parent.mkdir(mode=0o700)
+        target = parent / "release"
+        want = self.seal()
+        original_lstat = Path.lstat
+
+        def wrong_owner(path):
+            info = original_lstat(path)
+            if path != parent:
+                return info
+            values = list(info)
+            values[4] = info.st_uid + 1
+            return os.stat_result(values)
+
+        with patch.object(Path, "lstat", new=wrong_owner), \
+                patch.object(installer.venv, "EnvBuilder") as env, \
+                patch.object(installer.subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, "Release parent must be owned and private"):
+                installer.install(self.root, want, target)
+            env.assert_not_called()
+            run.assert_not_called()
+        self.assertFalse(os.path.lexists(target))
+
+    @unittest.skipUnless(hasattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT"), "reparse marker fixture")
+    def test_reparse_marker_is_rejected_before_staging(self):
+        parent = self.root / "private-reparse"
+        parent.mkdir(mode=0o700)
+        target = parent / "release"
+        want = self.seal()
+        original_lstat = Path.lstat
+
+        def marked(path):
+            info = original_lstat(path)
+            if path != parent:
+                return info
+            marked_info = mock_stat(info)
+            return marked_info
+
+        def mock_stat(info):
+            # Synthetic marker models a directory reparse point; no actual Windows ACL claim.
+            from types import SimpleNamespace
+            return SimpleNamespace(st_mode=info.st_mode, st_uid=info.st_uid,
+                                   st_file_attributes=stat.FILE_ATTRIBUTE_REPARSE_POINT)
+
+        with patch.object(Path, "lstat", new=marked), \
+                patch.object(installer.venv, "EnvBuilder") as env, \
+                patch.object(installer.subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, "Unsafe release parent path"):
+                installer.install(self.root, want, target)
+            env.assert_not_called()
+            run.assert_not_called()
+        self.assertFalse(os.path.lexists(target))
+
+    @unittest.skipUnless(os.name == "posix", "POSIX sticky bit")
+    def test_private_parent_below_sticky_ancestor_is_allowed(self):
+        sticky = self.root / "sticky"
+        sticky.mkdir(mode=0o700)
+        sticky.chmod(0o1777)
+        private = sticky / "private"
+        private.mkdir(mode=0o700)
+        with patch.object(installer.venv, "EnvBuilder"), patch.object(installer.subprocess, "run"):
+            installer.install(self.root, self.seal(), private / "release")
+        self.assertTrue((private / "release" / "offline-install.json").is_file())
+
     @unittest.skipUnless(os.name == "posix", "symlinks without privileges")
     def test_unexpected_receipt_is_never_overwritten_or_followed(self):
         want = self.seal()

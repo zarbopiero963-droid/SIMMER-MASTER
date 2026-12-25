@@ -74,7 +74,33 @@ def read_bundle(root: Path, expected: str) -> tuple[str, dict[str, str]]:
     return apps[0], wheels
 
 
+def require_release_parent(target: Path) -> None:
+    """Reject unsuitable path boundaries before any install writes.
+
+    POSIX checks assume trusted root/current UID and no hostile same-UID writer.
+    Windows reparse points are refused; private ACL remains an external prerequisite.
+    """
+    if ".." in target.parts:
+        raise ValueError("Unsafe release parent path")
+    owner = os.geteuid() if os.name == "posix" else None
+    for folder in reversed(target.parents):
+        info = folder.lstat()
+        reparse = getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+        if not stat.S_ISDIR(info.st_mode) or reparse:
+            raise ValueError("Unsafe release parent path")
+        if owner is None:
+            continue
+        mode = stat.S_IMODE(info.st_mode)
+        if folder == target.parent:
+            if info.st_uid != owner or mode & 0o077:
+                raise ValueError("Release parent must be owned and private")
+        elif info.st_uid not in (0, owner) or ((mode & 0o022) and not (mode & stat.S_ISVTX)):
+            raise ValueError("Unsafe release parent ancestor")
+
+
 def install(bundle: Path, expected: str, target: Path) -> None:
+    target = target.absolute()
+    require_release_parent(target)
     app, wheels = read_bundle(bundle, expected)
     # Reserve the final path before creating the venv. Relocating a venv can
     # invalidate entry points; no pointer is switched or older release edited.

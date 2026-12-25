@@ -28,8 +28,13 @@ Non usare un hash calcolato a posteriori dallo stesso pacchetto non fidato
 come prova di provenienza. Il verificatore rifiuta file extra, mancanti,
 alterati e link; Python installa tutti i wheel in un venv senza indici né
 risoluzione delle dipendenze. Non attiva un servizio e non cambia la
-release precedente. Usare un parent privato e uno spazio nuovo; su Windows
-impostare ACL private per l'utente di esecuzione. Una directory nata da
+release precedente. Su POSIX il parent immediato deve appartenere all'utente
+che installa e non concedere permessi a gruppo/altri; non sono ammessi link o
+antenati modificabili da utenti non fidati (è ammesso un parent privato sotto
+una directory sticky fidata come `/tmp`). Questi controlli assumono root e
+l'UID corrente fidati. Su Windows sono rifiutati i reparse point, ma occorre
+impostare e verificare separatamente ACL private per l'utente di esecuzione.
+Una directory nata da
 installazione fallita non è pronta e non viene riutilizzata.
 
 ## Pacchetto da CI per i controlli locali
