@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "mode": "PAPER",
+  "root": "/var/lib/simmer-paper",
+  "poll_ms": 5000,
+  "accounts": [
+    {"account": "polymarket", "provider": "POLYMARKET", "opening_cash": "1000", "fee_rate": "0.05", "freshness_ms": 60000},
+    {"account": "kalshi", "provider": "KALSHI", "opening_cash": "1000", "fee_rate": "0.07", "freshness_ms": 15000}
+  ]
+}

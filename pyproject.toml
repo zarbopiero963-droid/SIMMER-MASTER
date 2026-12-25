@@ -17,6 +17,7 @@ polymarket-paper = ["websockets==16.0"]
 simmer-master-mcp = "simmer_master.mcp_stdio:main"
 simmer-master-paper-mcp = "simmer_master.paper_mcp_stdio:main"
 simmer-master-polymarket-paper-mcp = "simmer_master.multiprovider.polymarket_paper_stdio:main"
+simmer-master-paper-service = "simmer_master.strategy_paper_service:main"
 simmer-master-sx-toronto-realtime = "simmer_master.multiprovider.sx_toronto_realtime_runtime:main"
 simmer-master-sx-toronto-read = "simmer_master.multiprovider.sx_toronto_runtime:main"
 simmer-master-http = "simmer_master.mcp.http:main"

@@ -68,7 +68,9 @@ def _book(bids, asks):
 
 
 def _source_identity(snapshot):
-    evidence = snapshot.sequence_evidence
+    evidence, poll = snapshot.sequence_evidence, snapshot.poll_evidence
+    if poll is not None:
+        return ["PUBLIC_POLL_V1", poll.source, poll.market]
     return snapshot.ws_hash if evidence is None else ["POLYMARKET_SEQUENCE_V1", evidence.condition]
 
 
@@ -84,6 +86,17 @@ class SequenceEvidence:
     epoch: str
     sequence: int
     current: object = field(repr=False, compare=False)
+
+
+@dataclass(frozen=True)
+class PollEvidence:
+    """Two complete public reads of one market, for a source without stream or clock.
+
+    The snapshot times are local: just before the first read, just after the
+    second. This is weaker than two channels; the receipt names the source.
+    """
+    source: str
+    market: str
 
 
 @dataclass(frozen=True)
@@ -105,6 +118,7 @@ class Snapshot:
     rest_asks: tuple
     market_status: str
     sequence_evidence: SequenceEvidence | None = None
+    poll_evidence: PollEvidence | None = None
 
     def normalized(self, token, *, now_ms, freshness_ms):
         if match(_TOKEN, self.token) != token or self.market_status != "OPEN":
@@ -112,10 +126,19 @@ class Snapshot:
         event_ms = _ts(self.event_ms)
         if not 0 <= now_ms - event_ms <= freshness_ms:
             raise ValueError("PAPER source stale or future-dated")
-        if _ts(self.rest_event_ms) != event_ms:
+        evidence, poll = self.sequence_evidence, self.poll_evidence
+        if poll is not None:
+            if (type(poll) is not PollEvidence or evidence is not None
+                    or self.ws_hash is not None or self.rest_hash is not None
+                    or type(poll.source) is not str or re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", poll.source) is None
+                    or match(_TOKEN, poll.market) != poll.market
+                    or not event_ms <= _ts(self.rest_event_ms) <= now_ms):
+                raise ValueError("PAPER poll evidence invalid")
+        elif _ts(self.rest_event_ms) != event_ms:
             raise ValueError("PAPER source timestamps differ")
-        evidence = self.sequence_evidence
-        if evidence is None:
+        if poll is not None:
+            pass
+        elif evidence is None:
             if match(_TOKEN, self.ws_hash) != match(_TOKEN, self.rest_hash):
                 raise ValueError("PAPER source hashes differ")
         elif (type(evidence) is not SequenceEvidence
@@ -447,6 +470,12 @@ class PaperLedger:
                 "epoch": evidence.epoch, "seq": evidence.sequence,
                 "rest_hash": snapshot.rest_hash,
             }
+        elif snapshot.poll_evidence is not None:
+            result["fee_model"] = "PRICE_CURVE_UNROUNDED_LOCAL"
+            result["source_evidence"] = {
+                "kind": "PUBLIC_POLL_V1", "source": snapshot.poll_evidence.source,
+                "market": snapshot.poll_evidence.market, "confirmed_at_ms": snapshot.rest_event_ms,
+            }
         payload = _json(result)
         chain = _digest([parent, key, intent, payload])
         con.execute("INSERT INTO receipts VALUES (?, ?, ?, ?, ?)", (seq + 1, key, intent, payload, chain))
@@ -616,34 +645,38 @@ class PaperLedger:
         rate = str(ratio) if ratio is not None else None
         with self._connect() as con:
             self._require_unmanaged(con)
-            self._order_schema(con)
-            con.execute("""CREATE TABLE IF NOT EXISTS paper_resolutions (
-                token TEXT PRIMARY KEY, evidence TEXT NOT NULL, kind TEXT NOT NULL,
-                payout TEXT, payload TEXT NOT NULL)""")
-            old = self._resolution(con, token)
-            if old:
-                if old[:3] != (evidence_id, outcome, rate):
-                    raise ValueError("Conflicting PAPER settlement")
-                return json.loads(old[3])
-            cash, realized = self._wallet(con)
-            owned, basis = self._position(con, token)
-            proceeds = owned * ratio if ratio is not None else basis
-            pnl = proceeds - basis
-            cash += proceeds
-            con.execute("UPDATE wallet SET cash=?,realized=? WHERE id=1", (str(cash), str(realized+pnl)))
-            con.execute("DELETE FROM positions WHERE token=?", (token,))
-            con.execute("UPDATE paper_orders SET status='CANCELLED' WHERE token=? AND status='OPEN'", (token,))
-            seq, parent = con.execute("SELECT seq,chain FROM receipts ORDER BY seq DESC LIMIT 1").fetchone() or (0, "")
-            row = {"mode": "PAPER", "unit": "PAPER", "sequence": seq+1, "token": token,
-                   "side": "SETTLE", "status": outcome, "evidence_id": evidence_id, "payout": rate,
-                   "quantity": str(owned), "gross": str(proceeds), "fee": "0", "fills": [],
-                   "net_realized_delta": str(pnl), "position_quantity": "0", "position_basis": "0", "cash": str(cash)}
-            payload = _json(row)
-            key, intent = "paper-settle:" + token, _digest([token, evidence_id, outcome, rate])
-            con.execute("INSERT INTO receipts VALUES (?,?,?,?,?)",
-                        (seq+1, key, intent, payload, _digest([parent, key, intent, payload])))
-            con.execute("INSERT INTO paper_resolutions VALUES (?,?,?,?,?)", (token, evidence_id, outcome, rate, payload))
-            return row
+            return self._settle(con, token, outcome, rate, evidence_id)
+
+    def _settle(self, con, token, outcome, rate, evidence_id):
+        ratio = Fraction(rate) if rate is not None else None
+        self._order_schema(con)
+        con.execute("""CREATE TABLE IF NOT EXISTS paper_resolutions (
+            token TEXT PRIMARY KEY, evidence TEXT NOT NULL, kind TEXT NOT NULL,
+            payout TEXT, payload TEXT NOT NULL)""")
+        old = self._resolution(con, token)
+        if old:
+            if old[:3] != (evidence_id, outcome, rate):
+                raise ValueError("Conflicting PAPER settlement")
+            return json.loads(old[3])
+        cash, realized = self._wallet(con)
+        owned, basis = self._position(con, token)
+        proceeds = owned * ratio if ratio is not None else basis
+        pnl = proceeds - basis
+        cash += proceeds
+        con.execute("UPDATE wallet SET cash=?,realized=? WHERE id=1", (str(cash), str(realized+pnl)))
+        con.execute("DELETE FROM positions WHERE token=?", (token,))
+        con.execute("UPDATE paper_orders SET status='CANCELLED' WHERE token=? AND status='OPEN'", (token,))
+        seq, parent = con.execute("SELECT seq,chain FROM receipts ORDER BY seq DESC LIMIT 1").fetchone() or (0, "")
+        row = {"mode": "PAPER", "unit": "PAPER", "sequence": seq+1, "token": token,
+               "side": "SETTLE", "status": outcome, "evidence_id": evidence_id, "payout": rate,
+               "quantity": str(owned), "gross": str(proceeds), "fee": "0", "fills": [],
+               "net_realized_delta": str(pnl), "position_quantity": "0", "position_basis": "0", "cash": str(cash)}
+        payload = _json(row)
+        key, intent = "paper-settle:" + token, _digest([token, evidence_id, outcome, rate])
+        con.execute("INSERT INTO receipts VALUES (?,?,?,?,?)",
+                    (seq+1, key, intent, payload, _digest([parent, key, intent, payload])))
+        con.execute("INSERT INTO paper_resolutions VALUES (?,?,?,?,?)", (token, evidence_id, outcome, rate, payload))
+        return row
 
     def cashout(self, **order):
         """Cashout is a fictional SELL; quantity may be partial or all free shares."""

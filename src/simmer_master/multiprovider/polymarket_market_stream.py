@@ -28,6 +28,10 @@ class FeedDenied(FeedError):
     """Do not reconnect automatically after a policy or TLS denial."""
 
 
+class FeedRateLimited(FeedDenied):
+    """A provider limit, not a refusal: the caller may start again after a long pause."""
+
+
 def now_ms():
     return time.time_ns() // 1_000_000
 
@@ -93,6 +97,13 @@ def _checked(rest, op, **args):
     if response.profile != PAPER_PUBLIC or response.operation != op or response.endpoint != ROUTES[op]:
         raise FeedDenied("REST_PROVENANCE_MISMATCH")
     return response.data
+
+
+def _refused(exc):
+    if exc.http_status == 429:
+        raise FeedRateLimited("REST_DENIED") from None
+    if exc.http_status in (401, 403):
+        raise FeedDenied("REST_DENIED") from None
 
 
 def find_market(rest, condition, version):
@@ -361,8 +372,7 @@ class MarketFeed:
                 raw = await asyncio.to_thread(_checked, self.rest, "book", market=self.market, asset_id=asset)
                 book = self._book(raw, asset, "REST")
             except ReadError as exc:
-                if exc.http_status in (401, 403, 429):
-                    raise FeedDenied("REST_DENIED") from None
+                _refused(exc)
                 continue
             except FeedDenied:
                 raise
@@ -375,8 +385,7 @@ class MarketFeed:
         try:
             r = await asyncio.to_thread(_checked, self.rest, "resolution", condition=self.condition)
         except ReadError as exc:
-            if exc.http_status in (401, 403, 429):
-                raise FeedDenied("REST_DENIED") from None
+            _refused(exc)
         else:
             if generation is self.generation and r.get("condition_id") == self.condition:
                 self.rest_resolution = r.get("state")
@@ -568,6 +577,8 @@ async def open_market_socket():
                               compression=None, ping_interval=20, ping_timeout=15) as ws:
             yield ws
     except InvalidStatus as e:
+        if e.response.status_code == 429:
+            raise FeedRateLimited("HANDSHAKE_RATE_LIMITED") from None
         if e.response.status_code < 500:
             raise FeedDenied("HANDSHAKE_REFUSED") from None
         raise FeedError("HANDSHAKE_UNAVAILABLE") from None

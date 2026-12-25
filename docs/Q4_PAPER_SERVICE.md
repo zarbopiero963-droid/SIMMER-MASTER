@@ -1,0 +1,92 @@
+# Q4 — Programma PAPER H24 (passo 2 di 3)
+
+`simmer-master-paper-service` tiene aperti i feed pubblici dei mercati usati
+dalle strategie, passa ogni book al [motore PAPER](Q4_PAPER_ENGINE.md) e registra
+acquisti, vendite, stop loss, take profit, cashout e regolamento **simulati**.
+
+Non usa chiavi, wallet, conti, firme o ordini e non ha listener. Le sole
+chiamate esterne sono GET pubbliche e il socket pubblico di Polymarket. Non
+dipende da ChatGPT, Claude o altri client.
+
+## Uso
+
+Installare il pacchetto con l'extra `polymarket-paper`. Esempi:
+`ops/paper/config.example.json` e `ops/paper/simmer-paper.service`.
+
+```
+simmer-master-paper-service run     --config C
+simmer-master-paper-service status  --config C        # esce con 1 se il programma non è vivo
+simmer-master-paper-service request --config C --account A --file R.json
+```
+
+Un conto PAPER appartiene a un solo provider e ha contante, commissione e
+freschezza propri. Le richieste (`R.json`, campo `action`) valgono anche mentre
+il programma gira: `add_market`, `create`, `start`, `stop`, `remove`, `cashout`,
+`halt`, `release`, `report`, `events`.
+
+`add_market` lega un nome locale all'esito del provider: gli identificativi
+Polymarket hanno fino a 78 cifre, il nome di mercato di una regola R1 ammette al
+massimo 64 caratteri `a-z 0-9 _ -`. Un legame non si modifica.
+
+| Provider | `token` | `reference` |
+| --- | --- | --- |
+| `POLYMARKET` | asset ID dell'esito | `{"condition": "0x…", "protocol_version": "v1"/"v2"}` |
+| `KALSHI` | `kalshi.yes.TICKER` o `kalshi.no.TICKER` | `{"ticker": "TICKER"}` |
+
+## Come nasce un book valido
+
+- **Polymarket**: il book del socket deve coincidere con una lettura REST
+  indipendente, per livelli, hash e orario del provider (regola U39, invariata).
+- **Kalshi**: il canale pubblico non dà orario né socket senza credenziali. Si
+  fanno due letture complete, con lo stato del mercato in mezzo: devono essere
+  uguali. Gli orari sono locali, presi prima della prima e dopo la seconda. È una
+  prova più debole; la ricevuta la nomina `PUBLIC_POLL_V1`. Kalshi pubblica
+  solo offerte di acquisto: il prezzo di vendita di un esito è uno meno
+  l'offerta sull'esito opposto.
+
+Se la prova manca, il book non arriva alle strategie: il rifiuto è contato.
+
+Un nuovo provider è una classe in `SOURCES`; motore e ledger non cambiano.
+Restano comuni l'esito binario e il prezzo tra 0 e 1.
+
+## Guasti
+
+| Fatto | Comportamento |
+| --- | --- |
+| Connessione persa, errore del provider | ripresa con attese crescenti, fino a 300 s |
+| Limite di frequenza (429) | tutti i mercati del provider fermi almeno 60 s, il feed riparte dopo 300 s |
+| Rifiuto (401, 403, policy, TLS) | feed `DENIED`: non insiste. Riparte con stop e start della strategia, o del programma |
+| Errore in un mercato | si ferma e riprova solo quel mercato |
+| Crash o riavvio | il ledger riprende; l'evento `SERVICE_STARTED` porta `after_crash` |
+| Seconda istanza | esce con codice 4 |
+| Ledger illeggibile, non scrivibile o che non quadra | il programma si ferma (codice 3) e systemd non lo riavvia |
+| `halt` | persistente, anche dopo i riavvii: niente fill e cashout in attesa annullati. Il regolamento continua |
+
+Avviare il programma equivale ad `arm()`: è il consenso dell'operatore ai soli
+fill simulati. Un `halt` precedente resta valido.
+
+## Regolamento
+
+Si applica solo un risultato finale esplicito: `payouts` del condition Polymarket
+con somma 1, oppure `result` yes/no di un mercato Kalshi `finalized`, non
+contraddetto da `settlement_value_dollars`. Altrimenti la posizione resta aperta e
+compare `RESULT_UNUSABLE`. Le strategie del mercato regolato si fermano.
+
+## Limiti
+
+- Tutte le prove sono offline, con trasporti iniettati. **Nessun feed autentico è
+  stato letto e il funzionamento H24 non è dimostrato**: serve il collaudo di
+  almeno 24 ore sulla VPS con i client AI scollegati.
+- La liquidità consumata è ricordata per esito. Comprare YES e vendere NO usa la
+  stessa liquidità reale, ma qui conta due volte.
+- La liquidità consumata non torna disponibile finché quel prezzo resta visibile:
+  nessun feed dimostra che sia stata rinnovata. Su un mercato fermo una strategia
+  può non riuscire più a comprare, o uno stop loss restare in
+  `EXIT_DEPTH_INSUFFICIENT`, per un tempo indefinito.
+- Report, cashout e apertura rileggono tutte le ricevute: il costo cresce con lo
+  storico. Centinaia di uscite parziali senza mai tornare a zero possono esaurire
+  la precisione del costo medio; l'operazione è allora rifiutata.
+- La commissione è `tasso × prezzo × (1 − prezzo)` senza arrotondamento, uguale per
+  tutti i mercati del conto. I tassi dell'esempio sono da verificare sui listini.
+- Mercati Kalshi scalari, SX Bet, trailing stop e copertura non ci sono.
+- Notifiche, permessi revocabili e gestione MCP sono nel passo 3.

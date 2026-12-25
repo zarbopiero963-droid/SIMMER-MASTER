@@ -1,0 +1,515 @@
+"""H24 PAPER program: public feeds in, simulated fills in local ledgers out.
+
+It holds no credential and has no order, signature, transfer or listener. Every
+provider call is a public GET, or the public Polymarket market socket. It needs
+no AI client: an operator edits strategies with the same command line.
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+from contextlib import contextmanager, suppress
+from datetime import datetime, timezone
+from decimal import Decimal
+import fcntl
+import json
+import os
+from pathlib import Path
+import signal
+import sqlite3
+import sys
+import time
+
+from .execution.paper import PaperLedger, PollEvidence, Snapshot
+from .multiprovider import polymarket_public as poly
+from .multiprovider.kalshi_public import ReadError as KalshiReadError
+from .multiprovider.polymarket_market_stream import (
+    FeedDenied, FeedError, FeedRateLimited, MarketFeed, _checked, _refused, find_market, now_ms, open_market_socket)
+from .multiprovider.production_public import KalshiProductionPublicRead
+from .multiprovider.public_read_limits import RateLimitedGET
+from .storage.journal import private_dir
+from .strategy_paper import EngineError, PaperStrategyEngine
+
+_READ_ERRORS = (poly.ReadError, KalshiReadError)
+_RESULT_EVERY_S, _RATE_PAUSE_S, _MAX_PAUSE_S, _MAX_FILE = 60, 300, 300, 256 * 1024
+_CONFIG = {"version", "mode", "root", "poll_ms", "accounts"}
+_ACCOUNT = {"account", "provider", "opening_cash", "fee_rate", "freshness_ms"}
+EXIT_CONFIG, EXIT_ACCOUNTING, EXIT_RUNNING = 2, 3, 4
+
+
+class ServiceError(ValueError):
+    """Fixed diagnostics only."""
+
+
+class AccountingStopped(RuntimeError):
+    """The ledger cannot be trusted or written: nothing may continue."""
+
+
+# Provider adapters -------------------------------------------------------
+
+class _Source:
+    """One market. run() returns when every watched outcome has its final result."""
+
+    def __init__(self, service, engine, reference, freshness_ms):
+        self.service, self.engine, self.reference, self.freshness = service, engine, reference, freshness_ms
+        self.tokens, self.told = {}, False
+        self.view = {"state": "STARTING", "code": None, "accepted": 0, "refused": 0, "restarts": 0, "last_ok_ms": None}
+
+    def _state(self, state, code=None):
+        """Change state; a change between working and not working is also recorded."""
+        previous = self.view["state"]
+        self.view.update(state=state, code=code)
+        kind = {"UP": "FEED_UP", "DOWN": "FEED_DOWN", "DENIED": "FEED_DENIED"}.get(state)
+        if kind and state != previous:
+            with suppress(FeedError):  # a busy ledger only loses this note
+                self.service.guard(self.engine.note, kind, now_ms=self.service.clock(), market=self.name(), code=code)
+
+    def _refuse(self, code):
+        self.view["refused"] += 1
+        self.view["code"] = code
+
+    def _offer(self, snapshot):
+        now = self.service.clock()
+        self.service.guard(self.engine.serve_cashouts, snapshot, now_ms=now)
+        status = self.service.guard(self.engine.step, snapshot, now_ms=now)["status"]
+        if status == "NO_QUALIFIED_BOOK":
+            return self._refuse(status)
+        self.view["accepted"] += 1
+        self.view["last_ok_ms"] = now
+        self._state("UP", None if status == "EVALUATED" else status)
+
+    def _settle(self, payouts, evidence):
+        """payouts: token -> exact decimal text, only from an explicit final result."""
+        for token in list(self.tokens):
+            self.service.guard(self.engine.settle, token, outcome="RESOLVED", payout=payouts[token],
+                               evidence_id=evidence, now_ms=self.service.clock())
+        self._state("SETTLED")
+
+    def _unusable(self):
+        """A final market without a result we can apply: hold the position, tell the operator."""
+        if not self.told:
+            self.told = True
+            self.service.guard(self.engine.note, "RESULT_UNUSABLE", now_ms=self.service.clock(), market=self.name())
+        self.view.update(state="CLOSED", code="RESULT_UNUSABLE")
+
+
+class PolymarketSource(_Source):
+    """Two channels: the socket book must equal an independent REST read (U39)."""
+
+    def name(self):
+        return self.reference["condition"]
+
+    @staticmethod
+    def check(token, reference):
+        if (type(reference) is not dict or set(reference) != {"condition", "protocol_version"}
+                or reference["protocol_version"] not in ("v1", "v2")):
+            raise ServiceError("INVALID_MARKET")
+        poly._bytes32(reference["condition"])
+        poly._asset(token)
+
+    async def _result(self, assets):
+        rest, condition = self.service.readers["POLYMARKET"], self.reference["condition"]
+        data = await asyncio.to_thread(_checked, rest, "resolution", condition=condition)
+        if data.get("condition_id") != condition or data.get("state") != "RESOLVED":
+            return False
+        payouts = (data.get("record") or {}).get("payouts")
+        if not payouts or sum(payouts) != 10**6:
+            self._unusable()
+            return False
+        self._settle({asset: format(Decimal(part).scaleb(-6), "f") for asset, part in zip(assets, payouts, strict=True)},
+                     "poly-" + condition[2:])
+        return True
+
+    async def run(self):
+        service, rest = self.service, self.service.readers["POLYMARKET"]
+        row = await asyncio.to_thread(find_market, rest, self.reference["condition"], self.reference["protocol_version"])
+        feed = MarketFeed(rest=rest, catalog_row=row, freshness_ms=self.freshness, clock=service.clock)
+        if not set(self.tokens) <= set(feed.assets):
+            raise FeedDenied("ASSET_MISMATCH")
+        if await self._result(feed.assets):
+            return
+        checked, connection = time.monotonic(), None
+        stream = asyncio.create_task(feed.run(service.open_socket))
+        try:
+            while True:
+                await asyncio.sleep(service.poll)
+                if stream.done():
+                    stream.result()
+                    raise FeedError("STREAM_ENDED")
+                if feed.rest_terminal_seen or feed.lifecycle or time.monotonic() - checked >= _RESULT_EVERY_S:
+                    if await self._result(feed.assets):
+                        return
+                    checked = time.monotonic()
+                if connection is not None and feed.generation is not connection:
+                    self.view["restarts"] += 1
+                    self._state("DOWN", "RECONNECTING")
+                connection = feed.generation
+                for asset in list(self.tokens):
+                    state, book, _ = feed.snapshot_view(asset)
+                    if book is None:
+                        self.view["code"] = state
+                    elif service.guard(self.engine.wants, asset, book.stamp):
+                        try:
+                            snapshot = await feed.paper_snapshot(asset)
+                        except FeedDenied:
+                            raise
+                        except FeedError as exc:
+                            self._refuse(str(exc))
+                        except poly.ReadError as exc:
+                            _refused(exc)
+                            self._refuse(exc.code)
+                        else:
+                            self._offer(snapshot)
+        finally:
+            stream.cancel()
+            with suppress(asyncio.CancelledError, FeedError):
+                await stream
+
+
+class KalshiSource(_Source):
+    """One public channel without a book time: two equal reads around a status read."""
+
+    def name(self):
+        return self.reference["ticker"]
+
+    @staticmethod
+    def check(token, reference):
+        if type(reference) is not dict or set(reference) != {"ticker"} or type(reference["ticker"]) is not str:
+            raise ServiceError("INVALID_MARKET")
+        if token not in KalshiSource.pair(reference["ticker"]):
+            raise ServiceError("INVALID_MARKET")
+
+    @staticmethod
+    def pair(ticker):
+        return "kalshi.yes." + ticker, "kalshi.no." + ticker
+
+    @staticmethod
+    def _sides(book):
+        """The provider lists bids only: an ask is the opposite bid at one minus its price."""
+        yes, no = ([(Decimal(p), format(Decimal(q), "f")) for p, q in book["orderbook_fp"][side]]
+                   for side in ("yes_dollars", "no_dollars"))
+        def bids(rows):
+            return tuple((format(p, "f"), q) for p, q in rows)
+        def asks(rows):
+            return tuple((format(1 - p, "f"), q) for p, q in rows)
+        return (bids(yes), asks(no)), (bids(no), asks(yes))
+
+    def _result(self, market):
+        payout = {"yes": Decimal(1), "no": Decimal(0)}.get(market.get("result"))
+        stated = market.get("settlement_value_dollars")
+        if payout is None or stated is not None and Decimal(stated) != payout:
+            self._unusable()
+            return False
+        yes, no = self.pair(self.reference["ticker"])
+        self._settle({yes: str(payout), no: str(1 - payout)}, "kalshi-result-" + ("yes" if payout else "no"))
+        return True
+
+    async def run(self):
+        service, ticker = self.service, self.reference["ticker"]
+        rest = service.readers["KALSHI"]
+        while True:
+            pause = service.poll
+            try:
+                begun = service.clock()
+                first = (await asyncio.to_thread(rest.read, "GetMarketOrderbook", ticker=ticker)).data
+                market = (await asyncio.to_thread(rest.read, "GetMarket", ticker=ticker)).data["market"]
+                if market["market_type"] != "binary":
+                    raise FeedDenied("MARKET_TYPE_UNSUPPORTED")
+                if market["status"] == "finalized":
+                    if self._result(market):
+                        return
+                    pause = max(pause, _RESULT_EVERY_S)
+                elif market["status"] != "active":
+                    self._state("CLOSED", "MARKET_NOT_ACTIVE")
+                    pause = max(pause, _RESULT_EVERY_S)
+                else:
+                    second = (await asyncio.to_thread(rest.read, "GetMarketOrderbook", ticker=ticker)).data
+                    ended = service.clock()
+                    if first != second:
+                        self._refuse("BOOK_CHANGED_BETWEEN_READS")
+                    elif first["empty_or_unknown"]:
+                        self._refuse("BOOK_EMPTY")
+                    else:
+                        proof = PollEvidence("KALSHI_PUBLIC_REST", ticker)
+                        for token, (bids, asks) in zip(self.pair(ticker), self._sides(first), strict=True):
+                            if token in self.tokens:
+                                self._offer(Snapshot(token, begun, None, None, ended, bids, asks, bids, asks,
+                                                     "OPEN", None, proof))
+            except KalshiReadError as exc:
+                _refused(exc)
+                raise FeedError(exc.code) from None
+            await asyncio.sleep(pause)
+
+
+SOURCES = {"POLYMARKET": PolymarketSource, "KALSHI": KalshiSource}
+
+
+def direct_readers():
+    """One shared public reader per provider, so a rate limit pauses all its markets."""
+    return {"POLYMARKET": poly.PolymarketPublicRead(RateLimitedGET(poly._production_get), lambda: datetime.now(timezone.utc)),
+            "KALSHI": KalshiProductionPublicRead.direct()}
+
+
+# Program -----------------------------------------------------------------
+
+class PaperService:
+    """Keeps one feed per watched market alive; accounting errors stop everything."""
+
+    def __init__(self, accounts, *, poll_ms, readers, publish=lambda _: None, clock=now_ms,
+                 open_socket=open_market_socket):
+        self.accounts, self.poll, self.readers = accounts, poll_ms / 1000, readers
+        self.publish, self.clock, self.open_socket = publish, clock, open_socket
+        self.started, self.sources, self.unbound = clock(), {}, {}
+
+    @staticmethod
+    def guard(call, *args, **kw):
+        try:
+            return call(*args, **kw)
+        except sqlite3.OperationalError as exc:
+            if (exc.sqlite_errorcode & 0xFF) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+                raise FeedError("LEDGER_BUSY") from None
+            raise AccountingStopped("LEDGER_FAILED") from None
+        except (sqlite3.Error, ValueError, OSError):
+            raise AccountingStopped("LEDGER_FAILED") from None
+
+    async def _keep(self, source):
+        """Reconnect after a fault, wait after a rate limit, never insist after a denial."""
+        pause = 2
+        while True:
+            began = time.monotonic()
+            try:
+                return await source.run()
+            except AccountingStopped:
+                raise
+            except FeedRateLimited:
+                code, wait = "PROVIDER_RATE_LIMIT", _RATE_PAUSE_S
+            except FeedDenied as exc:
+                code, wait = str(exc), pause
+                if code != "CLOCK_ROLLBACK":
+                    return source._state("DENIED", code)
+            except FeedError as exc:
+                code, wait = str(exc), pause
+            except _READ_ERRORS as exc:
+                if exc.http_status in (401, 403):
+                    return source._state("DENIED", exc.code)
+                code, wait = exc.code, _RATE_PAUSE_S if exc.http_status == 429 else pause
+            except Exception as exc:  # one broken market must not stop the others; the type is shown
+                code, wait = "UNEXPECTED_" + type(exc).__name__.upper(), pause
+            source.view["restarts"] += 1
+            source._state("DOWN", code)
+            pause = 2 if time.monotonic() - began > 60 else min(pause * 2, _MAX_PAUSE_S)
+            await asyncio.sleep(wait)
+
+    def _arrange(self):
+        """Match running feeds to what the ledgers need now, including outside edits."""
+        wanted = {}
+        for account, (provider, freshness, engine) in self.accounts.items():
+            # Running is the consent to simulate, so a release from outside resumes. A halt still wins.
+            self.guard(engine.arm)
+            known, self.unbound[account] = self.guard(engine.markets), []
+            for token in self.guard(engine.watched):
+                bound = known.get(token)
+                if bound is None or bound["provider"] != provider:
+                    self.unbound[account].append(token)
+                    continue
+                key = (account, json.dumps(bound["reference"], sort_keys=True))
+                wanted.setdefault(key, (engine, bound["reference"], freshness, SOURCES[provider], {}))[4][token] = True
+        for key in [key for key in self.sources if key not in wanted]:
+            self.sources.pop(key)[1].cancel()
+        for key, (engine, reference, freshness, kind, tokens) in wanted.items():
+            if key not in self.sources:
+                source = kind(self, engine, reference, freshness)
+                source.tokens = tokens
+                self.sources[key] = (source, asyncio.create_task(self._keep(source)))
+            elif set(self.sources[key][0].tokens) != set(tokens):
+                self.sources.pop(key)[1].cancel()  # started again with the new outcomes on the next round
+        for source, task in self.sources.values():
+            if task.done() and not task.cancelled():
+                task.result()
+
+    def status(self):
+        return {"mode": "PAPER", "pid": os.getpid(), "started_ms": self.started, "heartbeat_ms": self.clock(),
+                "poll_ms": int(self.poll * 1000),
+                "feeds": [{"account": key[0], "market": source.name(), **source.view}
+                          for key, (source, _) in sorted(self.sources.items())],
+                "without_feed": {account: tokens for account, tokens in self.unbound.items() if tokens}}
+
+    async def run(self, stop):
+        """Starting the program is the operator's consent to PAPER fills; a halt stays in force."""
+        for _, _, engine in self.accounts.values():
+            self.guard(engine.note, "SERVICE_STARTED", now_ms=self.started)
+        try:
+            while not stop.is_set():
+                with suppress(FeedError):  # ledger busy: try again next round
+                    self._arrange()
+                self.guard(self.publish, self.status())
+                with suppress(TimeoutError):
+                    await asyncio.wait_for(stop.wait(), self.poll)
+        finally:
+            tasks = [task for _, task in self.sources.values()]
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
+            for _, _, engine in self.accounts.values():
+                engine.disarm()
+        for _, _, engine in self.accounts.values():
+            self.guard(engine.note, "SERVICE_STOPPED", now_ms=self.clock())
+
+
+# Operator commands -------------------------------------------------------
+
+_REQUESTS = {
+    "add_market": ({"market", "token", "reference"}, set()),
+    "create": ({"strategy", "token", "recipe", "budget", "max_quantity", "max_positions"}, {"stop_loss", "take_profit"}),
+    "start": ({"strategy"}, set()), "stop": ({"strategy"}, set()), "remove": ({"strategy"}, set()),
+    "cashout": ({"strategy", "request", "expires_after_s"}, {"quantity"}),
+    "halt": (set(), set()), "release": (set(), set()),
+    "report": (set(), set()), "events": (set(), {"after", "limit"}),
+}
+
+
+def operate(engine, provider, request, *, now):
+    """One explicit PAPER request, safe while the program is running."""
+    if type(request) is not dict or type(request.get("action")) is not str or request["action"] not in _REQUESTS:
+        raise ServiceError("INVALID_REQUEST")
+    values = dict(request)
+    action = values.pop("action")
+    needed, optional = _REQUESTS[action]
+    if not needed <= set(values) <= needed | optional:
+        raise ServiceError("INVALID_REQUEST")
+    if action == "add_market":
+        SOURCES[provider].check(values["token"], values["reference"])
+        return engine.register_market(**values, provider=provider, now_ms=now)
+    if action == "create":
+        return engine.create(values.pop("strategy"), **values, now_ms=now)
+    if action in ("start", "stop", "remove"):
+        return engine.change(values["strategy"], action, now_ms=now)
+    if action == "cashout":
+        return engine.ask_cashout(values.pop("strategy"), **values, now_ms=now)
+    if action in ("halt", "release"):
+        return getattr(engine, action)(now_ms=now)
+    return engine.report() if action == "report" else engine.events(**values)
+
+
+# Files -------------------------------------------------------------------
+
+def _load(path):
+    with open(path, "rb") as stream:
+        raw = stream.read(_MAX_FILE + 1)
+    if len(raw) > _MAX_FILE:
+        raise ServiceError("FILE_TOO_LARGE")
+    return json.loads(raw, object_pairs_hook=poly._unique, parse_constant=poly._constant)
+
+
+def load_config(path):
+    config = _load(path)
+    if (type(config) is not dict or set(config) != _CONFIG or type(config["version"]) is not int or config["version"] != 1
+            or config["mode"] != "PAPER" or type(config["root"]) is not str or not config["root"].startswith("/")
+            or type(config["poll_ms"]) is not int or not 1000 <= config["poll_ms"] <= 60000
+            or type(config["accounts"]) is not list or not 1 <= len(config["accounts"]) <= 16):
+        raise ServiceError("INVALID_CONFIGURATION")
+    for row in config["accounts"]:
+        if type(row) is not dict or set(row) != _ACCOUNT or type(row["provider"]) is not str or row["provider"] not in SOURCES:
+            raise ServiceError("INVALID_CONFIGURATION")
+    names = [row["account"] for row in config["accounts"]]
+    if any(type(name) is not str for name in names) or len(set(names)) != len(names):
+        raise ServiceError("INVALID_CONFIGURATION")
+    return config
+
+
+def open_accounts(config, only=None):
+    return {row["account"]: (row["provider"], row["freshness_ms"], PaperStrategyEngine(PaperLedger(
+        config["root"], row["account"], mode="PAPER", opening_cash=row["opening_cash"], fee_rate=row["fee_rate"],
+        freshness_ms=row["freshness_ms"]))) for row in config["accounts"] if only in (None, row["account"])}
+
+
+@contextmanager
+def single_instance(root, *, tries=1):
+    """The kernel drops this lock with the process, so a crash never leaves it behind."""
+    fd = os.open(private_dir(root) / "paper-service.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    try:
+        mine = False
+        while not mine and tries:
+            tries -= 1
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                mine = True
+            except BlockingIOError:
+                if tries:
+                    time.sleep(0.2)
+        yield mine
+    finally:
+        os.close(fd)
+
+
+def write_status(root, value):
+    target = Path(root) / "paper-service.json"
+    scratch = target.with_suffix(".tmp")
+    fd = os.open(scratch, os.O_CREAT | os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
+    with os.fdopen(fd, "w") as stream:
+        json.dump(value, stream)
+    os.replace(scratch, target)
+
+
+def read_status(root, *, now):
+    try:
+        value = _load(Path(root) / "paper-service.json")
+    except FileNotFoundError:
+        return {"alive": False, "code": "NEVER_STARTED"}
+    with single_instance(root) as free:
+        running = not free
+    late = now - value["heartbeat_ms"] > max(30000, 3 * value["poll_ms"])
+    return {"alive": running and not late, "code": "NOT_RUNNING" if not running else "HEARTBEAT_LATE" if late else None, **value}
+
+
+async def _serve(config, accounts):
+    stop, loop = asyncio.Event(), asyncio.get_running_loop()
+    for number in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(number, stop.set)
+    await PaperService(accounts, poll_ms=config["poll_ms"], readers=direct_readers(),
+                       publish=lambda value: write_status(config["root"], value)).run(stop)
+
+
+def main(argv=None):
+    cli = argparse.ArgumentParser(description=__doc__)
+    cli.add_argument("command", choices=("run", "status", "request"))
+    cli.add_argument("--config", required=True)
+    cli.add_argument("--account", help="for request")
+    cli.add_argument("--file", help="for request: a JSON object with an action")
+    args = cli.parse_args(argv)
+    if (args.command == "request") != (args.account is not None and args.file is not None):
+        cli.error("request needs --account and --file")
+    try:
+        config = load_config(args.config)
+        if args.command == "status":
+            value = read_status(config["root"], now=now_ms())
+            print(json.dumps(value, indent=2))
+            return 0 if value["alive"] else 1
+        if args.command == "request":
+            accounts = open_accounts(config, args.account)
+            if not accounts:
+                raise ServiceError("UNKNOWN_ACCOUNT")
+            provider, _, engine = accounts[args.account]
+            print(json.dumps({"result": operate(engine, provider, _load(args.file), now=now_ms())}, indent=2))
+            return 0
+        # A status command holds the lock for an instant: do not mistake it for a second program.
+        with single_instance(config["root"], tries=10) as mine:
+            if not mine:
+                print("ALREADY_RUNNING", file=sys.stderr)
+                return EXIT_RUNNING
+            asyncio.run(_serve(config, open_accounts(config)))
+        return 0
+    except AccountingStopped as exc:
+        code, result = str(exc), EXIT_ACCOUNTING
+    except (ServiceError, EngineError) as exc:
+        code, result = str(exc), EXIT_ACCOUNTING if str(exc) == "ENGINE_RECONCILIATION" else EXIT_CONFIG
+    except sqlite3.Error:
+        code, result = "LEDGER_UNAVAILABLE", EXIT_ACCOUNTING
+    except (ValueError, KeyError, TypeError, OSError):
+        code, result = "INVALID_CONFIGURATION_OR_REQUEST", EXIT_CONFIG
+    print(code, file=sys.stderr)
+    return result
+
+
+if __name__ == "__main__":
+    sys.exit(main())

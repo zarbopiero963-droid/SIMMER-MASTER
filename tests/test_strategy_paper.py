@@ -429,9 +429,10 @@ class EngineTests(unittest.TestCase):
         got = [self.step(second)["s"][0] for second in range(4, 7)]
         self.assertEqual(got, ["BUY_FILLED", "BUY_FILLED", "BUDGET"])  # exactly the budget is allowed
         self.assertEqual(F(self.of("s")["basis"]), 2)
-        self.add("rest", budget="98.98")
+        # The profit is not lent to a new strategy: it could still be lost.
         with self.assertRaisesRegex(EngineError, "^ENGINE_BUDGET_UNFUNDED$"):
-            self.add("more", budget="0.01")
+            self.add("rest", budget="98.01")
+        self.add("rest", budget="98")
 
     def test_the_quantity_limit_can_be_reached_exactly(self):
         self.add("s", recipe(branch(cond("GT", 0), quantity=2)), cap="4")
