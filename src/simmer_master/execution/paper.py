@@ -296,7 +296,7 @@ class PaperLedger:
 
     @staticmethod
     def _require_unmanaged(con):
-        if con.execute("SELECT 1 FROM sqlite_master WHERE name='sr_switch' AND type='table'").fetchone():
+        if con.execute("SELECT 1 FROM sqlite_master WHERE name IN ('sr_switch','ps_engine') AND type='table'").fetchone():
             raise ValueError("Dedicated PAPER runtime account requires the runtime admission path")
 
     def execute(self, *, key, token, side, quantity, limit_price, snapshot, now_ms):

@@ -9,9 +9,17 @@ di un record R101. La cadenza minima è vincolata al grant e al piano R101 persi
 Per le automazioni il runtime risolve ID, scope, versione effettiva, stato
 `selected`, azioni e intervallo dal ConfigStore PAPER e tiene il suo writer
 lock fino al commit PAPER; non scrive nella configurazione. Il cashout manuale
-separato non dipende dallo stato della strategia. La produzione dei segnali,
-le quote e il dimensionamento sono input della fixture, non interpretazione
-automatica di tutte le condizioni dichiarative R101.
+separato non dipende dallo stato della strategia. La quantità proposta è input
+della fixture, ma nei tick `BATCH` e `DUTCHING` il runtime la rifiuta se non sono
+vere tutte le condizioni `entry` (acquisto, sul miglior ASK) o `exit` (vendita, sul
+miglior BID), oppure se supera `stake_units`, `budget_units` o `max_positions`.
+Limiti di questi controlli: `stake_units` vale per ogni gamba, non per tick;
+`budget_units` misura il costo aperto e non sottrae le perdite già realizzate;
+`fraction_bps` delle uscite non è applicato, la quantità è quella richiesta. In
+`MONITOR` la soglia è valutata sul book pubblicato, senza togliere la profondità
+già consumata nel ledger: il prezzo peggiore resta quello indicato nella gamba.
+Qui è osservabile solo `price_bps`: una condizione su `score`, `elapsed_seconds` o
+`indicator_bps` nega la gamba. Un'unità di budget vale un'unità PAPER.
 
 L'istanza registra una sola associazione nel ledger: provider, ambiente,
 account, capacità e identità fisica del ConfigStore (percorso canonico,

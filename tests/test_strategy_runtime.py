@@ -38,8 +38,8 @@ class RuntimeTests(unittest.TestCase):
         for k in ("BATCH", "DUTCHING", "MONITOR", "MANUAL_EXIT"):
             self.runtime.grant(k, "s", k, expires=100000, kind=k, version=1, interval_ms=1000)
 
-    def reopen(self):
-        return PaperLedger(self.root, "fixture", mode="PAPER", opening_cash="25", fee_rate="0", freshness_ms=5000)
+    def reopen(self, fee="0"):
+        return PaperLedger(self.root, "fixture", mode="PAPER", opening_cash="25", fee_rate=fee, freshness_ms=5000)
 
     def run_tick(self, run, ts, legs, kind="BATCH"):
         return self.runtime.tick(grant=kind, principal=kind, strategy="s", run=run, version=1,
@@ -52,6 +52,62 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(["PARTIAL", "DENIED", "DENIED", "FILLED"], [x["status"] for x in out["legs"]])
         self.assertEqual(2, self.ledger.state()["receipt_count"])
         self.assertEqual("47/2", self.ledger.state()["cash"])
+
+    def configure(self, *, fee="0", **changes):
+        """Replace the fixture strategy with one that has different limits."""
+        self.root = Path(self.root) / "limits"
+        self.root.mkdir(mode=0o700)
+        self.ledger = self.reopen(fee)
+        self.config = ConfigStore(self.root / "r101.sqlite", provider="local", environment="paper",
+                                  account="fixture", capabilities={"entry", "exit"})
+        self.config.create("s", "manual", self.spec | changes, at=1)
+        self.config.change("s", "start", expected_version=1, expected_state="draft", expected_revision=1, at=2)
+        self.runtime = PaperRuntime(self.ledger, self.config)
+        for kind in ("BATCH", "DUTCHING"):
+            self.runtime.grant(kind, "s", kind, expires=100000, kind=kind, version=1, interval_ms=1000)
+        self.runtime.enable(True)
+
+    def statuses(self, run, ts, legs, kind="BATCH"):
+        return [row["status"] for row in self.run_tick(run, ts, legs, kind)["legs"]]
+
+    def test_configured_conditions_decide_entry_and_exit(self):
+        self.configure(entry=[{"field": "price_bps", "op": "lte", "value": 4500}],
+                       exit=[{"field": "price_bps", "op": "gt", "value": 6000}])
+        self.assertEqual(self.statuses("a", 1, [leg("x", 1)]), ["DENIED"])
+        self.assertEqual(self.statuses("b", 2, [leg("x", 2, bid="0.4", ask="0.45")]), ["FILLED"])
+        self.assertEqual(self.statuses("c", 3, [leg("x", 3, "SELL", bid="0.6", ask="0.7")]), ["DENIED"])
+        self.assertEqual(self.statuses("d", 4, [leg("x", 4, "SELL", bid="0.61", ask="0.7")]), ["FILLED"])
+
+    def test_every_configured_condition_must_hold(self):
+        self.configure(entry=[{"field": "price_bps", "op": "gte", "value": 4000}, {"field": "price_bps", "op": "lte", "value": 6000}])
+        for run, price, status in (("a", "0.39", "DENIED"), ("b", "0.61", "DENIED"), ("c", "0.5", "FILLED")):
+            second = ord(run) - 96
+            self.assertEqual(self.statuses(run, second, [leg("x", second, bid="0.3", ask=price)]), [status])
+
+    def test_conditions_and_position_limit_also_bind_dutching(self):
+        self.configure(entry=[{"field": "price_bps", "op": "gte", "value": 5000}], max_positions=1)
+        legs = [leg("x", 1, ask="0.49"), leg("y", 1), leg("z", 1)]
+        self.assertEqual(self.statuses("a", 1, legs, "DUTCHING"), ["DENIED", "FILLED", "DENIED"])
+
+    def test_a_book_without_a_price_denies(self):
+        self.configure()
+        empty = Snapshot("x", 1000, "o", "o", 1000, (("0.4", "10"),), (), (("0.4", "10"),), (), "OPEN")
+        self.assertEqual(self.statuses("a", 1, [("x", "BUY", "2", "1", empty, None, None)]), ["DENIED"])
+
+    def test_the_fee_counts_in_the_stake(self):
+        self.configure(fee="0.04", stake_units=1)
+        self.assertEqual(self.statuses("a", 1, [leg("x", 1), leg("y", 1, size="1.9")]), ["DENIED", "FILLED"])
+
+    def test_a_condition_that_cannot_be_observed_denies(self):
+        self.configure(entry=[{"field": "price_bps", "op": "gte", "value": 0}, {"field": "score", "op": "gte", "value": 0}])
+        self.assertEqual(self.statuses("a", 1, [leg("x", 1)]), ["DENIED"])
+
+    def test_budget_stake_and_position_limits(self):
+        self.configure(budget_units=2, stake_units=1, max_positions=2)
+        self.assertEqual(self.statuses("a", 1, [leg("x", 1, size="3"), leg("x", 1), leg("y", 1, size="1"), leg("z", 1, size="1")]),
+                         ["DENIED", "FILLED", "FILLED", "DENIED"])
+        self.assertEqual(self.statuses("b", 2, [leg("x", 2, size="1"), leg("y", 2, size="1")]), ["FILLED", "DENIED"])
+        self.assertEqual((self.ledger.state()["cash"], self.ledger.audit()["receipt_count"]), ("23", 3))
 
     def test_recovery_and_revocation(self):
         with self.assertRaisesRegex(ValueError, "disabled"):

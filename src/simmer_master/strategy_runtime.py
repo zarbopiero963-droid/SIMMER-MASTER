@@ -1,6 +1,7 @@
 """Owner-local, fixture-only PAPER scheduler. No provider or remote dispatch."""
 from contextlib import nullcontext
 import json
+import operator
 import stat
 from fractions import Fraction
 
@@ -8,6 +9,17 @@ from .execution.paper import _source_identity, PaperLedger, Snapshot, _TOKEN, _d
 from .risk.paper_exit import decide_paper_exit
 from .strategy_config import ConfigStore, identifier
 from .storage.journal import match
+
+
+_COMPARE = {"lt": operator.lt, "lte": operator.le, "eq": operator.eq, "gte": operator.ge, "gt": operator.gt}
+
+
+def _conditions_hold(conditions, price):
+    """Every configured condition, on this book. Only price is observed here."""
+    if any(c["field"] != "price_bps" for c in conditions):
+        raise ValueError("PAPER condition needs an observation this runtime does not have")
+    if price is None or not all(_COMPARE[c["op"]](price * 10000, c["value"]) for c in conditions):
+        raise ValueError("PAPER strategy condition not met")
 
 
 class PaperRuntime:
@@ -29,6 +41,8 @@ class PaperRuntime:
             names = {row[0] for row in existing}
             if names and names != {"sr_binding", "sr_switch"}:
                 raise ValueError("Unbound or incomplete PAPER runtime cannot be adopted")
+            if con.execute("SELECT 1 FROM sqlite_master WHERE name='ps_engine'").fetchone():
+                raise ValueError("Runtime cannot adopt a PAPER strategy engine account")
             orders = con.execute("SELECT 1 FROM sqlite_master WHERE name='paper_orders'").fetchone()
             if orders and con.execute("SELECT 1 FROM paper_orders LIMIT 1").fetchone():
                 raise ValueError("Runtime cannot adopt a PAPER account with existing orders")
@@ -146,7 +160,7 @@ class PaperRuntime:
         # while held, so there is no cross-database commit to reconcile.
         with lock as cfg, self._ledger._connect() as con:
             self._assert_bound(con)
-            config_identity = None
+            config_identity = spec_cfg = None
             if cfg is not None:
                 item = self._config._get(cfg, strategy)
                 spec_cfg = self._config.validate(item["spec"])
@@ -180,7 +194,7 @@ class PaperRuntime:
             for index, leg in enumerate(legs):
                 con.execute("SAVEPOINT paper_leg")
                 try:
-                    out.append(self._leg(con, strategy, run, index, kind, now_ms, leg))
+                    out.append(self._leg(con, strategy, run, index, kind, now_ms, leg, spec_cfg))
                 except ValueError:
                     con.execute("ROLLBACK TO paper_leg")
                     out.append({"leg": index, "status": "DENIED", "receipt": None})
@@ -223,7 +237,7 @@ class PaperRuntime:
                 return
         con.execute("INSERT OR REPLACE INTO sr_market VALUES (?,?,?,?)", (token,stamp,digest,status))
 
-    def _leg(self, con, strategy, run, index, kind, now_ms, leg):
+    def _leg(self, con, strategy, run, index, kind, now_ms, leg, spec_cfg):
         token, side, size, price, snapshot, stop, profit = leg
         qty, limit = _decimal(size), _decimal(price)
         if (con.execute("SELECT stamp,digest,status FROM sr_market WHERE token=?", (token,)).fetchone()
@@ -232,6 +246,13 @@ class PaperRuntime:
         owner = con.execute("SELECT strategy FROM sr_owned WHERE token=?", (token,)).fetchone()
         if owner and owner != (strategy,):
             raise ValueError("PAPER token belongs to another strategy")
+        if kind in {"BATCH", "DUTCHING"}:
+            bids, asks = snapshot.normalized(token, now_ms=now_ms, freshness_ms=self._ledger.freshness)
+            levels, group = (asks, "entry") if side == "BUY" else (bids, "exit")
+            _conditions_hold(spec_cfg[group], levels[0][0] if levels else None)
+            if side == "BUY" and owner is None and con.execute(
+                    "SELECT count(*) FROM sr_owned WHERE strategy=?", (strategy,)).fetchone()[0] >= spec_cfg["max_positions"]:
+                raise ValueError("PAPER strategy position limit")
         reason = None
         if kind == "MONITOR":
             held, basis = self._ledger._position(con, token)
@@ -247,6 +268,14 @@ class PaperRuntime:
         key = _digest(["r101-paper-v1", self._binding, strategy, run, index])
         receipt = self._ledger._match(con, key, token, side, qty, limit,
                                      _digest([token, side, str(qty), str(limit)]), snapshot, now_ms)
+        if side == "BUY":
+            # Raising here rolls this leg back, fill included.
+            held = sum((Fraction(basis) for (basis,) in con.execute(
+                "SELECT basis FROM positions WHERE token=? OR token IN (SELECT token FROM sr_owned WHERE strategy=?)",
+                (token, strategy))), Fraction(0))
+            if (Fraction(receipt["gross"]) + Fraction(receipt["fee"]) > spec_cfg["stake_units"]
+                    or held > spec_cfg["budget_units"]):
+                raise ValueError("PAPER strategy budget limit")
         if Fraction(receipt["position_quantity"]) > 0:
             con.execute("INSERT OR IGNORE INTO sr_owned VALUES (?,?)", (token, strategy))
         else:
