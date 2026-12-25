@@ -29,7 +29,8 @@ class Deadline:
     drips its headers could hold a synchronous read far longer. At expiry the
     connected socket is shut down, which wakes the blocked read; it is never
     closed here, because its descriptor could be reused while still being read.
-    Name resolution is not covered: no socket exists yet.
+    Connecting is not covered: name resolution, each address tried and the TLS
+    handshake keep only their own limits, and expiry then acts once connected.
     """
     def __init__(self, seconds):
         self.expired = False
