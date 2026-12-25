@@ -16,7 +16,8 @@ Che cosa fa:
   aumentano e restano contante libero del conto), `max_quantity`
   (quote possedute), `max_positions` (ingressi aperti da quando era a zero;
   un'uscita parziale non ne libera, perché il costo è medio);
-- la somma dei budget non può superare il contante del conto;
+- la somma dei budget non può superare il contante del conto; anche i profitti
+  delle strategie attive restano riservati;
 - stop loss, take profit e cashout parziale o totale, solo sulle quote proprie. La
   soglia si calcola sul ricavo di un'uscita completa, tolte commissioni e
   liquidità già consumata;
@@ -48,12 +49,7 @@ simultanee si usa questo motore.
 
 ## Che cosa manca
 
-- I nomi di mercato ammessi sono `[a-z0-9_-]`, al massimo 64 caratteri: gli
-  identificativi reali di Polymarket (77–78 cifre) **non sono ancora
-  registrabili**. Il collegamento nome–token arriva con i feed, nel passo 2.
-- Passo 2: programma avviabile, feed pubblici autentici, più provider, regolamento
-  dei mercati risolti, istanza unica. Oggi `Snapshot` ha la forma dei book
-  Polymarket e l'intervallo di prezzo 0–1.
+- Passo 2, ora presente: [programma H24](Q4_PAPER_SERVICE.md).
 - Passo 3: gestione MCP, report e notifiche con permessi revocabili.
 - Collaudo autentico di 24 ore sulla VPS con i client AI scollegati.
 

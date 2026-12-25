@@ -12,7 +12,7 @@ import json
 
 from .execution.paper import PaperLedger, Snapshot, _TOKEN, _decimal, _digest, _json, _ts
 from .replay.strategy_rules import OfflineRuleStream, compile_replay_strategy
-from .storage.journal import match
+from .storage.journal import KEY, match
 from .strategy_config import identifier
 from .strategy_rules import Observation
 
@@ -29,6 +29,16 @@ _SCHEMA = (
     "CREATE TABLE ps_events (seq INTEGER PRIMARY KEY, strategy TEXT, stamp INTEGER NOT NULL, kind TEXT NOT NULL,"
     " receipt INTEGER UNIQUE, detail TEXT NOT NULL)",
 )
+# Added after version 1: created on open, so an existing account keeps working.
+_ADDED = (
+    # A provider's token can be longer than an R1 market name: this links the two.
+    "CREATE TABLE IF NOT EXISTS ps_markets (market TEXT PRIMARY KEY, token TEXT UNIQUE NOT NULL,"
+    " provider TEXT NOT NULL, reference TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS ps_cashouts (request TEXT PRIMARY KEY, strategy TEXT NOT NULL, token TEXT NOT NULL,"
+    " quantity TEXT, expires INTEGER NOT NULL, status TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS ps_events_kind ON ps_events(kind,strategy,seq)",
+)
+_NOTES = {"SERVICE_STARTED", "SERVICE_STOPPED", "FEED_UP", "FEED_DOWN", "FEED_DENIED", "RESULT_UNUSABLE"}
 _STATES = {"start": ({"STOPPED"}, "RUNNING"), "stop": ({"RUNNING"}, "STOPPED"), "remove": ({"STOPPED"}, "REMOVED")}
 
 
@@ -69,6 +79,8 @@ class PaperStrategyEngine:
                 con.execute("INSERT INTO ps_engine VALUES (1,1,0,0)")
             elif con.execute("SELECT version FROM ps_engine").fetchall() != [(1,)]:
                 raise EngineError("ENGINE_VERSION")
+            for statement in _ADDED:
+                con.execute(statement)
             self._replay(con)
 
     # Operator actions ---------------------------------------------------
@@ -86,12 +98,31 @@ class PaperStrategyEngine:
         with self._ledger._connect() as con:
             con.execute("UPDATE ps_engine SET halted=1,halts=halts+1")
             con.execute("UPDATE ps_strategies SET pending=NULL")
+            con.execute("UPDATE ps_cashouts SET status='CANCELLED' WHERE status='WAITING'")
             self._event(con, None, _ts(now_ms), "HALTED")
 
     def release(self, *, now_ms):
         with self._ledger._connect() as con:
             con.execute("UPDATE ps_engine SET halted=0")
             self._event(con, None, _ts(now_ms), "RELEASED")
+
+    def register_market(self, market, *, token, provider, reference, now_ms):
+        """Bind a local market name to one provider outcome. A binding never changes."""
+        market, token = identifier(market), match(_TOKEN, token)
+        row = (market, token, identifier(provider), _json(reference))
+        with self._ledger._connect() as con:
+            old = con.execute("SELECT * FROM ps_markets WHERE market=? OR token=?", (market, token)).fetchall()
+            if old == [row]:
+                return
+            if old:
+                raise EngineError("ENGINE_MARKET_BOUND")
+            con.execute("INSERT INTO ps_markets VALUES (?,?,?,?)", row)
+            self._event(con, None, _ts(now_ms), "MARKET_ADDED", detail={"market": market})
+
+    def markets(self):
+        with self._ledger._connect() as con:
+            return {token: {"market": market, "provider": provider, "reference": json.loads(reference)}
+                    for market, token, provider, reference in con.execute("SELECT * FROM ps_markets")}
 
     def create(self, strategy, *, token, recipe, budget, max_quantity, max_positions, now_ms,
                stop_loss=None, take_profit=None):
@@ -102,13 +133,17 @@ class PaperStrategyEngine:
         """
         strategy, token = identifier(strategy), match(_TOKEN, token)
         market, _, spec = _specification(recipe, budget, max_quantity, max_positions, stop_loss, take_profit)
-        if market != token:
-            raise EngineError("ENGINE_MARKET")
         with self._ledger._connect() as con:
+            bound = con.execute("SELECT token FROM ps_markets WHERE market=?", (market,)).fetchone()
+            if token != (bound[0] if bound else market):
+                raise EngineError("ENGINE_MARKET")
+            if self._ledger._untradeable(con, token):
+                raise EngineError("ENGINE_MARKET_SETTLED")
             if con.execute("SELECT 1 FROM ps_strategies WHERE id=?", (strategy,)).fetchone():
                 raise EngineError("ENGINE_STRATEGY_EXISTS")
             self._replay(con)
-            promised = sum((self._allowance(json.loads(spec), realized) - Fraction(basis)
+            # Profits stay reserved too: lost again, they must not eat another strategy's budget.
+            promised = sum((_decimal(json.loads(spec)["budget"]) + Fraction(realized) - Fraction(basis)
                             for spec, realized, basis in con.execute(
                                 "SELECT spec,realized,basis FROM ps_strategies WHERE state!='REMOVED'")), _ZERO)
             if promised + _decimal(budget) > self._ledger._wallet(con)[0]:
@@ -126,6 +161,8 @@ class PaperStrategyEngine:
             row = self._row(con, strategy)
             if row["state"] not in allowed or verb == "remove" and Fraction(row["qty"]):
                 raise EngineError("ENGINE_TRANSITION")
+            if verb == "start" and self._ledger._untradeable(con, row["token"]):
+                raise EngineError("ENGINE_MARKET_SETTLED")
             con.execute("UPDATE ps_strategies SET state=?,pending=NULL WHERE id=?", (target, row["id"]))
             self._event(con, row["id"], _ts(now_ms), target)
 
@@ -148,6 +185,130 @@ class PaperStrategyEngine:
             self._replay(con)
             self._book(snapshot, row["token"], now_ms)
             return self._fill(con, row, "SELL", quantity, snapshot, now_ms, key, "CASHOUT")
+
+    def ask_cashout(self, strategy, *, request, now_ms, expires_after_s, quantity=None):
+        """Queue an exit for the next qualified book; without a quantity, everything held then."""
+        now_ms, request = _ts(now_ms), identifier(request)
+        if quantity is not None and _decimal(quantity) <= 0 or type(expires_after_s) is not int or not 1 <= expires_after_s <= 86400:
+            raise EngineError("ENGINE_LIMITS")
+        with self._ledger._connect() as con:
+            row = self._row(con, strategy)
+            old = con.execute("SELECT strategy,quantity,status FROM ps_cashouts WHERE request=?", (request,)).fetchone()
+            if old:
+                if old[:2] != (row["id"], quantity):
+                    raise EngineError("ENGINE_REQUEST_REUSED")
+                return old[2]
+            if con.execute("SELECT halted FROM ps_engine").fetchone() != (0,):
+                raise EngineError("ENGINE_HALTED")
+            if not Fraction(row["qty"]) or quantity is not None and _decimal(quantity) > Fraction(row["qty"]):
+                raise EngineError("ENGINE_QUANTITY")
+            con.execute("INSERT INTO ps_cashouts VALUES (?,?,?,?,?,'WAITING')",
+                        (request, row["id"], row["token"], quantity, now_ms + expires_after_s * 1000))
+            self._event(con, row["id"], now_ms, "CASHOUT_ASKED", detail={"request": request})
+            return "WAITING"
+
+    def serve_cashouts(self, snapshot, *, now_ms):
+        """Fill queued exits on this book, each at most once.
+
+        A partial sale is final. With no bid at all the request waits until it expires.
+        """
+        now_ms, served = _ts(now_ms), []
+        with self._ledger._connect() as con:
+            if not self._ready(con):
+                return served
+            for request, strategy, quantity, expires in con.execute(
+                    "SELECT request,strategy,quantity,expires FROM ps_cashouts WHERE token=? AND status='WAITING'"
+                    " ORDER BY rowid", (snapshot.token,)).fetchall():
+                row = self._row(con, strategy)
+                held = Fraction(row["qty"])
+                if now_ms >= expires:
+                    status = "EXPIRED"
+                elif not held:
+                    status = "NOTHING_TO_SELL"
+                else:
+                    wanted = held if quantity is None else min(held, _decimal(quantity))
+                    con.execute("SAVEPOINT ps_asked")
+                    try:
+                        status = self._fill(con, row, "SELL", wanted, snapshot, now_ms,
+                                            _digest(["ps-asked-cashout-v1", request]), "CASHOUT")["status"]
+                    except ValueError:
+                        con.execute("ROLLBACK TO ps_asked")
+                        break  # this book is not usable: wait for another one
+                    else:
+                        if status == "UNFILLED":
+                            con.execute("ROLLBACK TO ps_asked")
+                            continue
+                    finally:
+                        con.execute("RELEASE ps_asked")
+                con.execute("UPDATE ps_cashouts SET status=? WHERE request=?", (status, request))
+                served.append((request, status))
+            self._reconcile(con)
+        return served
+
+    def settle(self, token, *, outcome, evidence_id, now_ms, payout=None):
+        """Close a finished market for every strategy, from an explicit provider result.
+
+        Allowed while halted: it is accounting, not trading. Its strategies stop.
+        """
+        token, evidence_id, now_ms = match(_TOKEN, token), match(KEY, evidence_id), _ts(now_ms)
+        if outcome not in ("RESOLVED", "VOID") or (outcome == "VOID") != (payout is None):
+            raise EngineError("ENGINE_RESULT")
+        ratio = _decimal(payout) if payout is not None else None
+        if ratio is not None and ratio > 1:
+            raise EngineError("ENGINE_RESULT")
+        with self._ledger._connect() as con:
+            if self._ledger._resolution(con, token) is not None:
+                return None  # the first result is final
+            self._replay(con)
+            receipt = self._ledger._settle(con, token, outcome, None if ratio is None else str(ratio), evidence_id)
+            self._event(con, None, now_ms, "MARKET_SETTLED", receipt["sequence"], {"status": outcome, "payout": receipt["payout"]})
+            for (strategy,) in con.execute("SELECT id FROM ps_strategies WHERE token=? AND state!='REMOVED' ORDER BY id",
+                                           (token,)).fetchall():
+                row = self._row(con, strategy)
+                account = [Fraction(row[name]) for name in ("qty", "basis", "realized", "fees")]
+                self._post_result(account, receipt["payout"])
+                con.execute("UPDATE ps_strategies SET state='STOPPED',qty='0',basis='0',realized=?,entries=0,pending=NULL"
+                            " WHERE id=?", (str(account[2]), strategy))
+                self._event(con, strategy, now_ms, "SETTLED",
+                            detail={"quantity": row["qty"], "net": str(account[2] - Fraction(row["realized"]))})
+            con.execute("UPDATE ps_cashouts SET status='SETTLED' WHERE token=? AND status='WAITING'", (token,))
+            self._reconcile(con)
+            return receipt
+
+    def watched(self):
+        """Tokens that still need a feed (a running strategy, or something held), with their last start.
+
+        A later start is a new explicit request, also for a feed that a provider refused.
+        """
+        with self._ledger._connect() as con:
+            return {token: started or 0 for token, started in con.execute(
+                "SELECT token,max((SELECT max(seq) FROM ps_events e WHERE e.kind='RUNNING' AND e.strategy=s.id))"
+                " FROM ps_strategies s WHERE token IN"
+                " (SELECT token FROM ps_strategies WHERE state='RUNNING' OR qty!='0') GROUP BY token")}
+
+    def behind(self, token, stamp):
+        """Whether a later book was already used, so this one cannot be evaluated."""
+        with self._ledger._connect() as con:
+            return con.execute("SELECT 1 FROM ps_strategies WHERE token=? AND seen>? UNION ALL"
+                               " SELECT 1 FROM books WHERE token=? AND stamp>? LIMIT 1", (token, stamp, token, stamp)).fetchone() is not None
+
+    def wants(self, token, stamp):
+        """Whether a book of this time could still change anything."""
+        with self._ledger._connect() as con:
+            return con.execute(
+                "SELECT 1 FROM ps_strategies WHERE token=? AND state='RUNNING' AND (seen IS NULL OR seen<?)"
+                " UNION ALL SELECT 1 FROM ps_cashouts WHERE token=? AND status='WAITING' LIMIT 1",
+                (token, stamp, token)).fetchone() is not None
+
+    def note(self, kind, *, now_ms, **detail):
+        """Persist an operating fact (service or feed) next to the trades it explains."""
+        if kind not in _NOTES:
+            raise EngineError("ENGINE_NOTE")
+        with self._ledger._connect() as con:
+            if kind == "SERVICE_STARTED":
+                last = con.execute("SELECT kind FROM ps_events WHERE kind LIKE 'SERVICE_%' ORDER BY seq DESC LIMIT 1").fetchone()
+                detail["after_crash"] = last == ("SERVICE_STARTED",)
+            self._event(con, None, _ts(now_ms), kind, detail=detail)
 
     # Evaluation ---------------------------------------------------------
 
@@ -278,7 +439,7 @@ class PaperStrategyEngine:
             rows = [self._row(con, row[0]) for row in con.execute("SELECT id FROM ps_strategies ORDER BY id")]
             return {"mode": "PAPER", "unit": "PAPER", "armed": armed, "halted": bool(halted), "cash": str(cash),
                     "strategies": [{
-                        "strategy": row["id"], "token": row["token"], "state": row["state"],
+                        "strategy": row["id"], "market": json.loads(row["spec"])["recipe"]["market"], "token": row["token"], "state": row["state"],
                         "budget": json.loads(row["spec"])["budget"], "quantity": row["qty"], "basis": row["basis"],
                         "realized_net": row["realized"], "fees": row["fees"], "open_entries": row["entries"], "waiting": row["pending"] is not None,
                         "last_book_ms": row["seen"]} for row in rows]}
@@ -308,10 +469,16 @@ class PaperStrategyEngine:
 
     def _replay(self, con):
         """Rebuild every strategy's account from its own receipts; run when opened, changed or reported."""
-        accounts = {row[0]: [_ZERO] * 4 for row in con.execute("SELECT id FROM ps_strategies")}
+        accounts, tokens = {}, {}
+        for strategy, token in con.execute("SELECT id,token FROM ps_strategies"):
+            accounts[strategy], tokens[strategy] = [_ZERO] * 4, token
         for strategy, payload in con.execute("SELECT e.strategy,r.payload FROM ps_events e JOIN receipts r"
                                              " ON r.seq=e.receipt ORDER BY e.seq"):
             receipt = json.loads(payload)
+            if receipt["side"] == "SETTLE":  # one receipt closes the market for every strategy
+                for name in [name for name, token in tokens.items() if token == receipt["token"]]:
+                    self._post_result(accounts[name], receipt["payout"])
+                continue
             filled, gross, fee = (Fraction(receipt[name]) for name in ("quantity", "gross", "fee"))
             account = accounts.get(strategy)
             if account is None or receipt["side"] == "SELL" and filled > account[0]:
@@ -321,6 +488,13 @@ class PaperStrategyEngine:
             if [Fraction(value) for value in stored] != accounts[strategy]:
                 raise EngineError("ENGINE_RECONCILIATION")
         self._reconcile(con)
+
+    @staticmethod
+    def _post_result(account, payout):
+        """A void market gives the cost back."""
+        if payout is not None:
+            account[2] += account[0] * Fraction(payout) - account[1]
+        account[0] = account[1] = _ZERO
 
     @staticmethod
     def _post(account, side, filled, gross, fee):

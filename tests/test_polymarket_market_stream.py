@@ -1,9 +1,11 @@
 """Public-only Polymarket WS/PAPER tests; never call a provider."""
 import asyncio
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from decimal import Decimal
 import json
 import sqlite3
+import ssl
+import subprocess
 from pathlib import Path
 import tempfile
 import unittest
@@ -11,8 +13,9 @@ from unittest.mock import patch
 
 from mcp import types
 from simmer_master.execution.paper import PaperLedger
+from simmer_master.multiprovider import polymarket_market_stream as stream_module
 from simmer_master.multiprovider.polymarket_market_stream import (
-    ENDPOINT, FeedDenied, FeedError, MarketFeed, find_market, open_market_socket,
+    ENDPOINT, FeedDenied, FeedError, FeedRateLimited, MarketFeed, find_market, open_market_socket,
 )
 from simmer_master.multiprovider.polymarket_paper_stdio import observation_server
 from simmer_master.multiprovider.polymarket_public import ROUTES, PolymarketPublicRead
@@ -519,3 +522,111 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(opts["ssl"].check_hostname)
         self.assertNotIn("additional_headers", opts)
         self.assertIn("open_timeout", opts)
+
+
+class RealHandshakeTests(unittest.IsolatedAsyncioTestCase):
+    """The real client against a local TLS server; the provider is never contacted."""
+
+    async def outcome(self, answer, *, trusted=True):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        cert, key = Path(folder.name) / "c.pem", Path(folder.name) / "k.pem"
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=localhost",
+                        "-addext", "subjectAltName=DNS:localhost", "-keyout", key, "-out", cert], check=True, capture_output=True)
+        server_tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        server_tls.load_cert_chain(cert, key)
+
+        async def serve(reader, writer):
+            with suppress(OSError, asyncio.IncompleteReadError):
+                await reader.readuntil(b"\r\n\r\n")
+                writer.write(answer)
+                await writer.drain()
+            writer.close()
+        server = await asyncio.start_server(serve, "localhost", 0, ssl=server_tls)
+        load = ssl.SSLContext.load_verify_locations
+
+        def trust(context, cafile):
+            if trusted:
+                load(context, cafile=cert)
+        with patch.object(stream_module, "ENDPOINT", f"wss://localhost:{server.sockets[0].getsockname()[1]}/"), \
+                patch.object(ssl.SSLContext, "load_verify_locations", trust):
+            try:
+                async with open_market_socket():
+                    self.fail("no handshake was offered")
+            except FeedError as exc:
+                return type(exc), str(exc)
+            finally:
+                server.close()
+
+    async def test_an_outage_is_retried_and_a_refusal_is_not(self):
+        for answer, expected in (
+                (b"", (FeedError, "HANDSHAKE_INTERRUPTED")), (b"HTTP/1.1 10", (FeedError, "HANDSHAKE_INTERRUPTED")),
+                (b"HTTP/1.1 503 X\r\n\r\n", (FeedError, "HANDSHAKE_UNAVAILABLE")),
+                (b"HTTP/1.1 429 X\r\n\r\n", (FeedRateLimited, "HANDSHAKE_RATE_LIMITED")),
+                (b"HTTP/1.1 403 X\r\n\r\n", (FeedDenied, "HANDSHAKE_REFUSED")),
+                (b"HTTP/1.1 302 X\r\nLocation: wss://localhost/\r\n\r\n", (FeedDenied, "HANDSHAKE_REFUSED")),
+                (b"not http at all\r\n\r\n", (FeedDenied, "HANDSHAKE_UNVERIFIED"))):
+            with self.subTest(answer=answer):
+                self.assertEqual(await self.outcome(answer), expected)
+        self.assertEqual(await self.outcome(b"", trusted=False), (FeedDenied, "HANDSHAKE_UNVERIFIED"))
+
+    async def test_the_pause_starts_again_after_a_connection_that_worked(self):
+        feed, pauses, clock = StreamTests(), [], [0.0]
+        feed.setUp()
+
+        @asynccontextmanager
+        async def broken():
+            clock[0] += 61 if len(pauses) == 3 else 1
+            raise OSError
+            yield
+
+        async def sleep(seconds):
+            pauses.append(seconds)
+            if len(pauses) == 5:
+                raise KeyboardInterrupt
+        with patch.object(stream_module, "time") as fake, patch.object(stream_module.asyncio, "sleep", sleep):
+            fake.monotonic = lambda: clock[0]
+            fake.time_ns = lambda: 1
+            with self.assertRaises(KeyboardInterrupt):
+                await feed.feed.run(broken)
+        self.assertEqual(pauses, [2, 4, 8, 2, 4])
+
+    async def test_a_cancellation_that_meets_a_message_is_never_lost(self):
+        """Found on Python 3.11: the feed went on forever, and its owner waited for it."""
+        for turns in range(6):
+            case, arrived = StreamTests(), asyncio.get_running_loop().create_future()
+            case.setUp()
+
+            class Busy:
+                async def send(self, _):
+                    pass
+
+                async def recv(self):
+                    if arrived.done():
+                        await asyncio.sleep(3600)
+                    return await arrived
+
+            @asynccontextmanager
+            async def opened():
+                yield Busy()
+            task = asyncio.create_task(case.feed.run(opened))
+            await asyncio.sleep(0.05)
+            arrived.set_result("PONG")
+            for _ in range(turns):
+                await asyncio.sleep(0)
+            task.cancel()
+            with self.subTest(turns=turns):
+                done, _ = await asyncio.wait([task], timeout=2)
+                self.assertTrue(done and task.cancelled())
+            task.cancel()
+
+    async def test_a_child_that_fails_while_closing_is_reported(self):
+        async def child():
+            try:
+                await asyncio.sleep(60)
+            finally:
+                raise RuntimeError("closing")
+        task = asyncio.create_task(child())
+        await asyncio.sleep(0)
+        with self.assertRaisesRegex(RuntimeError, "closing"):
+            await stream_module.retire(task)

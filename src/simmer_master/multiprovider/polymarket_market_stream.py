@@ -1,6 +1,6 @@
 """Public Polymarket Market channel. Trusted, private PAPER observation only."""
 import asyncio
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 import json
 import logging
@@ -26,6 +26,10 @@ class FeedError(ValueError):
 
 class FeedDenied(FeedError):
     """Do not reconnect automatically after a policy or TLS denial."""
+
+
+class FeedRateLimited(FeedDenied):
+    """A provider limit, not a refusal: the caller may start again after a long pause."""
 
 
 def now_ms():
@@ -95,6 +99,13 @@ def _checked(rest, op, **args):
     return response.data
 
 
+def _refused(exc):
+    if exc.http_status == 429:
+        raise FeedRateLimited("REST_DENIED") from None
+    if exc.http_status in (401, 403):
+        raise FeedDenied("REST_DENIED") from None
+
+
 def find_market(rest, condition, version):
     """Never infer asset namespace or condition from a stream subscription."""
     c = _bytes32(condition)
@@ -105,6 +116,14 @@ def find_market(rest, condition, version):
     if row.get("market") is None or row.get("conditionId") != c or row.get("version") != version:
         raise FeedError("CATALOG_IDENTITY_UNAVAILABLE")
     return row
+
+
+async def retire(task):
+    """Cancel a child and wait for it. A cancellation of the caller meanwhile is never swallowed."""
+    task.cancel()
+    await asyncio.wait([task])
+    if not task.cancelled():
+        task.result()
 
 
 class MarketFeed:
@@ -361,8 +380,7 @@ class MarketFeed:
                 raw = await asyncio.to_thread(_checked, self.rest, "book", market=self.market, asset_id=asset)
                 book = self._book(raw, asset, "REST")
             except ReadError as exc:
-                if exc.http_status in (401, 403, 429):
-                    raise FeedDenied("REST_DENIED") from None
+                _refused(exc)
                 continue
             except FeedDenied:
                 raise
@@ -375,8 +393,7 @@ class MarketFeed:
         try:
             r = await asyncio.to_thread(_checked, self.rest, "resolution", condition=self.condition)
         except ReadError as exc:
-            if exc.http_status in (401, 403, 429):
-                raise FeedDenied("REST_DENIED") from None
+            _refused(exc)
         else:
             if generation is self.generation and r.get("condition_id") == self.condition:
                 self.rest_resolution = r.get("state")
@@ -486,7 +503,10 @@ class MarketFeed:
         return "SAMPLE_MATCH" if hits == 1 else "AMBIGUOUS_SAMPLE" if hits else "NOT_OBSERVED"
 
     async def _cycle(self, ws, generation):
-        await asyncio.wait_for(ws.send(json.dumps(self.subscription(), separators=(",", ":"))), 5)
+        # asyncio.timeout, not wait_for: on Python 3.11 wait_for can lose a cancellation
+        # that arrives together with a message, and this loop would then never end.
+        async with asyncio.timeout(5):
+            await ws.send(json.dumps(self.subscription(), separators=(",", ":")))
         seed = asyncio.create_task(self.reseed(generation))
         next_ping = time.monotonic() + 10
         pong_due = None
@@ -498,12 +518,14 @@ class MarketFeed:
                 if pong_due is not None and t >= pong_due:
                     raise FeedError("HEARTBEAT_TIMEOUT")
                 if pong_due is None and t >= next_ping:
-                    await asyncio.wait_for(ws.send("PING"), 5)
+                    async with asyncio.timeout(5):
+                        await ws.send("PING")
                     pong_due = time.monotonic() + 10
                     next_ping = pong_due
                 deadline = pong_due if pong_due is not None else next_ping
                 try:
-                    msg = await asyncio.wait_for(ws.recv(), timeout=max(0.001, deadline - t))
+                    async with asyncio.timeout(max(0.001, deadline - t)):
+                        msg = await ws.recv()
                 except TimeoutError:
                     continue
                 if msg == "PONG":
@@ -514,9 +536,7 @@ class MarketFeed:
             # await. The HTTP worker itself can finish, but not publish.
             if self.generation is generation:
                 self.end("RECOVERING")
-            seed.cancel()
-            with suppress(asyncio.CancelledError):
-                await seed
+            await retire(seed)
 
     async def run(self, open_socket, *, backoff=2):
         """Explicit private activation; no replay, fallback or retries after denial."""
@@ -525,7 +545,7 @@ class MarketFeed:
         delay = backoff
         try:
             while True:
-                generation = self.begin()
+                generation, began = self.begin(), time.monotonic()
                 try:
                     async with open_socket() as ws:
                         await self._cycle(ws, generation)
@@ -534,6 +554,8 @@ class MarketFeed:
                     raise
                 except (FeedError, OSError, TimeoutError):
                     self.end("RECOVERING")
+                if time.monotonic() - began > 60:
+                    delay = backoff  # it had been working: this is a new outage
                 await asyncio.sleep(delay)
                 delay = min(max(delay, backoff) * 2, max(backoff, 60))
         finally:
@@ -547,7 +569,7 @@ async def open_market_socket():
     try:
         import websockets
         from websockets.asyncio.client import connect
-        from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidStatus
+        from websockets.exceptions import ConnectionClosed, InvalidHandshake, InvalidMessage, InvalidStatus
     except ImportError:
         raise FeedDenied("OPTIONAL_WEBSOCKET_DEPENDENCY_REQUIRED") from None
     if websockets.__version__ != "16.0" or not hasattr(connect, "process_redirect"):
@@ -568,10 +590,16 @@ async def open_market_socket():
                               compression=None, ping_interval=20, ping_timeout=15) as ws:
             yield ws
     except InvalidStatus as e:
+        if e.response.status_code == 429:
+            raise FeedRateLimited("HANDSHAKE_RATE_LIMITED") from None
         if e.response.status_code < 500:
             raise FeedDenied("HANDSHAKE_REFUSED") from None
         raise FeedError("HANDSHAKE_UNAVAILABLE") from None
-    except (ssl.SSLError, InvalidHandshake):
+    except (ssl.SSLError, InvalidHandshake) as e:
+        # Cut before an answer is an outage; a bad certificate or answer is not.
+        cause = e.__cause__ if isinstance(e, InvalidMessage) else e
+        if isinstance(cause, (EOFError, ConnectionError, ssl.SSLEOFError, ssl.SSLZeroReturnError)):
+            raise FeedError("HANDSHAKE_INTERRUPTED") from None
         raise FeedDenied("HANDSHAKE_UNVERIFIED") from None
     except ConnectionClosed as e:
         if e.rcvd is not None and (e.rcvd.code == 1008 or 3000 <= e.rcvd.code < 5000):
