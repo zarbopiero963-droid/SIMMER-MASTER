@@ -38,10 +38,9 @@ jobs:
           trap 'rm -rf -- "$tmp"' EXIT
           cd "$tmp"
           env -i "PATH=$PATH" "HOME=$tmp" python -I - <<'PY'
-          import importlib, pathlib, sys
-          import simmer_master
+          import importlib.util, pathlib, sys
           # Listed from the files, not by importing: a broken package cannot hide its children.
-          root = pathlib.Path(simmer_master.__file__).parent
+          root = pathlib.Path(importlib.util.find_spec("simmer_master").origin).parent
           names = sorted({".".join(("simmer_master", *p.relative_to(root).with_suffix("").parts)).removesuffix(".__init__")
                           for p in root.rglob("*.py") if p.name != "__main__.py"})
           failed = []

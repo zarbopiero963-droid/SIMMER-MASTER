@@ -3,8 +3,8 @@
 **Perimetro:** replay sintetico, non gateway remoto né installazione di
 produzione. Nessuna credenziale, rete del container disabilitata, nessuna
 porta esposta, LIVE OFF. Il rilascio, l'hosting e la certificazione reale
-restano separati. Linux e Windows usano la stessa CLI Python (3.12 nelle
-suite Actions ordinarie; il pacchetto Linux da CI descritto sotto usa 3.11).
+restano separati. Linux e Windows usano la stessa CLI Python (la suite
+offline completa gira con 3.12 e 3.11; il pacchetto Linux da CI descritto sotto usa 3.11).
 Non modificare la baseline V3.1.
 
 ## Preparare la wheelhouse di collaudo
