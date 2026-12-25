@@ -1,6 +1,6 @@
 # Matrice unica dei requisiti — riconciliazione consolidata
 
-25 dicembre 2026 · base `main` `1eee6d2ff90ca9f229b34d7e181a0a3c13fae037` · **STATO INTERMEDIO.** Integra l'audit dei moduli di Dot (`6f19471a739a5cca79b5deabceeec48fa0bbe89b`), che è preliminare e a livello di file. Gli esiti della revisione indipendente sono pubblicati nella PR che contiene questo file.
+25 dicembre 2026 · base `main` `c05428c4036a5ab96620d1919a356f54b3cceaaf` · **STATO INTERMEDIO.** Integra l'audit dei moduli di Dot (`6f19471a739a5cca79b5deabceeec48fa0bbe89b`), che è preliminare e a livello di file. Gli esiti della revisione indipendente sono pubblicati nella PR che contiene questo file.
 
 Nasce dal mandato del proprietario del 25/12: una sola matrice, senza doppioni, con una sola stima. Unisce `REQUIREMENTS_GAP_20261225` (223 voci), il censimento parallelo in #88 (8071334560) e l'audit della #224. **Non aggiunge unità, non modifica il DAG, non attiva nulla.** LIVE OFF, scritture mainnet OFF, budget reale 0 €.
 
@@ -99,7 +99,7 @@ Le operazioni che scrivono sul conto restano negate finché il proprietario non 
 
 ### Audit dei 285 moduli
 
-Fonte: `MODULE_SEMANTIC_AUDIT_20261225` e `MODULE_PARAMETER_TRIAGE_20261225`, consegnati da Dot sul ramo `dot/module-semantic-audit-285` e da integrare con una PR propria. Claude ha ricalcolato gli hash: 285 su 285 coincidono con `main` `1eee6d2f`.
+Fonte: `MODULE_SEMANTIC_AUDIT_20261225` e `MODULE_PARAMETER_TRIAGE_20261225`, consegnati da Dot sul ramo `dot/module-semantic-audit-285` e da integrare con una PR propria. Claude ha ricalcolato gli hash: 285 su 285 coincidono con `main` `1eee6d2f`. La #225, integrata dopo, ha modificato 6 di quei file (lettore SX, nomi Toronto, archivi locali): le loro righe vanno aggiornate nella PR di Dot. Nessuna capacità cambia stato.
 
 - **Esito a livello di file:** 213 parziali, 46 non autonomi (supporto, fixture), 26 riservati. Non sono percentuali del prodotto e non dimostrano il funzionamento.
 - **131 file** contengono parametri o costanti da qualificare uno per uno. È il lavoro di C03, in SUP-02.
@@ -223,4 +223,4 @@ Le verifiche nel codice sono letture e ricerche mirate su `main`; nessun test au
 |---|---|---|---|---|---|---|
 | C62 | Prove finali, suite HARD e revisione | parziale | in unità residua | HARD-FINAL | 24 prove reali e dieci suite sul candidato finale | 98-37, 88-24, 88-25, DEC-0008a, DEC-0009 |
 | C63 | Manuale completo | parziale | in unità residua | MC88-MANUAL | installazione seguita da zero usando solo il manuale | 98-36, 88-26, KIT-DOC |
-| C64 | Attivazione e uso con denaro reale | parziale | uso reale non autorizzato | nessuna | mandato separato del proprietario; nessuna prova autorizzata | 98-10, 98-11, 98-12, 98-13, 88-10, 113-04, 113-05 |
+| C64 | Attivazione e uso con denaro reale | parziale | uso reale non autorizzato | nessuna | requisito storico **non soddisfatto**; un mandato non sostituirebbe la prova tecnica. Nessuna prova, stima o percorso operativo qui | 98-10, 98-11, 98-12, 98-13, 88-10, 113-04, 113-05 |

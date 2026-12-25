@@ -1,6 +1,6 @@
 # Requisiti originali senza unità — censimento supplementare
 
-25 dicembre 2026 · base `main` `1eee6d2ff90ca9f229b34d7e181a0a3c13fae037` · mandato del proprietario del 25/12.
+25 dicembre 2026 · base `main` `c05428c4036a5ab96620d1919a356f54b3cceaaf` · mandato del proprietario del 25/12.
 
 Censimento documentale: **non aggiunge unità, non modifica il DAG e non attiva nulla**. LIVE OFF, scritture mainnet OFF, budget reale 0 €.
 Completa `ROADMAP_AUDIT_78_20261225.md` (PR #224, integrata), che parte dalle unità. Qui si parte dai requisiti.
