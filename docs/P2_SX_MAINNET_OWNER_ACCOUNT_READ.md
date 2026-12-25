@@ -32,9 +32,9 @@ In alternativa, senza copiare la chiave, indicare il file originale
 una riga. Valgono gli stessi controlli; se manca o non è sicuro uno dei due, non
 parte nulla.
 
-In questo formato manca l'etichetta: un valore di 40 o 64 cifre esadecimali, con o
-senza `0x`, è rifiutato, perché potrebbe essere un indirizzo o la **chiave privata
-di un wallet**, da non inviare mai. SX non pubblica il formato delle sue chiavi API:
+In questo formato manca l'etichetta: un testo con almeno 40 cifre esadecimali di
+seguito, anche separate da punteggiatura o con altro testo attorno, è rifiutato. Potrebbe
+essere un indirizzo o la **chiave privata di un wallet**, da non inviare mai. SX non pubblica il formato delle sue chiavi API:
 se quella vera avesse questa forma, usare il file con etichetta.
 
 - **Indirizzo:** il **Safe** del conto, non il proxy e non l'indirizzo personale.
