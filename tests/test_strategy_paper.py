@@ -6,7 +6,6 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from simmer_master import strategy_paper as engine_module
 from simmer_master.execution.paper import PaperLedger, Snapshot
 from simmer_master.strategy_config import ConfigStore
 from simmer_master.strategy_paper import EngineError, PaperStrategyEngine
@@ -348,7 +347,7 @@ class EngineTests(unittest.TestCase):
     def test_a_refusal_undoes_everything_that_strategy_did_on_the_book(self):
         self.add("s", stop_loss="0.5")
         self.step(1)
-        with patch.object(engine_module, "decide_paper_exit", side_effect=ValueError):
+        with patch.object(PaperStrategyEngine, "_protect", side_effect=ValueError):
             self.assertEqual(self.step(2), {"s": ["DENIED"]})
         self.assertEqual((self.of("s")["quantity"], self.ledger.state()["receipt_count"]), ("0", 0))
         self.assertEqual(self.step(3), {"s": ["BUY_FILLED"]})
@@ -372,6 +371,161 @@ class EngineTests(unittest.TestCase):
             con.execute("UPDATE ps_strategies SET realized='5'")
         with self.assertRaisesRegex(EngineError, "^ENGINE_RECONCILIATION$"):
             self.engine.report()
+
+    def test_a_protective_exit_counts_only_the_depth_still_available(self):
+        """R1 B1: the second seller must not be judged on bids the first one took."""
+        for name in ("a", "b"):
+            self.add(name, take_profit="0.5")
+        self.step(1), self.step(2)
+        thin = (("0.8", "2"), ("0.1", "100"))
+        self.assertEqual(sorted(self.step(3, bids=thin, ask="0.9").values()), [["NO_ACTION"], ["TAKE_PROFIT"]])
+        self.assertEqual(sorted(F(self.of(n)["realized_net"]) for n in ("a", "b")), [0, F("0.6")])
+        # The other one leaves when new bids really pay the threshold.
+        self.step(4, bid="0.85", ask="0.9")
+        self.assertEqual({self.of(n)["quantity"] for n in ("a", "b")}, {"0"})
+        self.ledger.audit()
+
+    def test_a_rule_sale_and_a_take_profit_do_not_share_the_same_bids(self):
+        self.add("s", recipe(branch(CHEAP, quantity=4), branch({"op": "ONCE", "condition": cond("LTE", 300000, "bid_micros")},
+                                                              "sell", 2, "x")), take_profit="0.5")
+        self.step(1), self.step(2)
+        self.assertEqual(self.step(3, bid="0.3"), {"s": ["DECIDED"]})
+        self.assertEqual(self.step(4, bids=(("0.9", "2"), ("0.1", "100")), ask="0.95"), {"s": ["SELL_FILLED"]})
+        self.assertEqual((self.of("s")["quantity"], F(self.of("s")["realized_net"])), ("2", F("0.8")))
+
+    def test_a_stop_loss_without_enough_bids_waits_and_says_so(self):
+        self.add("s", stop_loss="0.5")
+        self.step(1), self.step(2)
+        for second, bids in ((3, (("0.05", "1"),)), (4, ())):
+            self.assertEqual(self.step(second, bids=bids), {"s": ["EXIT_DEPTH_INSUFFICIENT"]})
+        self.assertEqual(self.ledger.state()["receipt_count"], 1)
+        self.assertEqual(self.step(5, bid="0.05"), {"s": ["STOP_LOSS"]})
+
+    def test_thresholds_include_fees_and_their_exact_value(self):
+        self.add("s", take_profit="0.2")
+        self.step(1), self.step(2)
+        self.assertEqual(self.step(3, bid="0.599999", ask="0.7"), {"s": ["NO_ACTION"]})
+        self.assertEqual(self.step(4, bid="0.6", ask="0.7"), {"s": ["TAKE_PROFIT"]})
+        self.root = self.root / "tp-fees"
+        self.root.mkdir(mode=0o700)
+        self.engine = self.reopen("0.04")
+        self.engine.arm()
+        self.add("s", take_profit="0.2")
+        self.step(1), self.step(2)
+        self.assertEqual(self.step(3, bid="0.615", ask="0.7"), {"s": ["NO_ACTION"]})  # enough only before the exit fee
+
+    def test_a_stop_loss_fires_at_exactly_its_value(self):
+        self.add("s", stop_loss="0.5")
+        self.step(1), self.step(2)
+        self.assertEqual(self.step(3, bid="0.250001"), {"s": ["NO_ACTION"]})
+        self.assertEqual(self.step(4, bid="0.25"), {"s": ["STOP_LOSS"]})
+
+    def test_profits_do_not_raise_the_budget(self):
+        """R1 B2."""
+        self.add("s", recipe(branch(cond("GT", 0), quantity=2)), budget="2")
+        self.step(1), self.step(2)
+        self.engine.cashout("s", quantity="2", snapshot=book(3, bid="0.99", ask="1"), now_ms=3000, request="r")
+        self.assertGreater(F(self.of("s")["realized_net"]), F("0.9"))
+        got = [self.step(second)["s"][0] for second in range(4, 7)]
+        self.assertEqual(got, ["BUY_FILLED", "BUY_FILLED", "BUDGET"])  # exactly the budget is allowed
+        self.assertEqual(F(self.of("s")["basis"]), 2)
+        self.add("rest", budget="98.98")
+        with self.assertRaisesRegex(EngineError, "^ENGINE_BUDGET_UNFUNDED$"):
+            self.add("more", budget="0.01")
+
+    def test_the_quantity_limit_can_be_reached_exactly(self):
+        self.add("s", recipe(branch(cond("GT", 0), quantity=2)), cap="4")
+        self.assertEqual([self.step(n)["s"][0] for n in range(1, 5)], ["DECIDED", "BUY_FILLED", "BUY_FILLED", "MAX_QUANTITY"])
+
+    def test_a_halt_from_another_instance_also_disarms_this_one(self):
+        self.add("s")
+        other = PaperStrategyEngine(self.ledger)
+        other.halt(now_ms=1)
+        other.release(now_ms=2)
+        self.assertFalse(self.engine.report()["armed"])
+        self.assertEqual(self.step(1), "NOT_ARMED")
+        self.engine.arm()
+        self.assertTrue(self.engine.report()["armed"])
+        self.assertEqual(self.step(1), {"s": ["DECIDED"]})
+        self.engine.disarm()
+        self.assertEqual(self.step(2), "NOT_ARMED")
+
+    def test_a_late_book_does_not_revive_an_expired_decision(self):
+        self.add("s", recipe(branch(CHEAP, expires=2)))
+        self.step(1)
+        self.assertEqual(self.engine.step(book(2), now_ms=6900)["results"][0]["outcome"], ["EXPIRED"])
+
+    def test_a_cashout_request_cannot_change_its_quantity(self):
+        self.add("s")
+        self.step(1), self.step(2)
+        self.engine.cashout("s", quantity="1", snapshot=book(3), now_ms=3000, request="r")
+        with self.assertRaisesRegex(EngineError, "^ENGINE_REQUEST_REUSED$"):
+            self.engine.cashout("s", quantity="0.5", snapshot=book(4), now_ms=4000, request="r")
+
+    def test_shares_moved_between_strategies_are_detected_everywhere(self):
+        for name in ("a", "b"):
+            self.add(name)
+        self.step(1), self.step(2)
+        with self.ledger._connect() as con:  # totals still add up
+            con.execute("UPDATE ps_strategies SET qty='3',basis='3/2' WHERE id='a'")
+            con.execute("UPDATE ps_strategies SET qty='1',basis='1/2' WHERE id='b'")
+        for action in (self.engine.report, self.reopen, lambda: self.add("c"),
+                       lambda: self.engine.cashout("a", quantity="1", snapshot=book(3), now_ms=3000, request="r")):
+            with self.assertRaisesRegex(EngineError, "^ENGINE_RECONCILIATION$"):
+                action()
+
+    def test_an_evaluation_stops_when_the_totals_do_not_add_up(self):
+        self.add("s")
+        self.step(1), self.step(2)
+        for change in ("UPDATE wallet SET cash='98'", "UPDATE positions SET qty='5'"):
+            with self.subTest(change):
+                with self.ledger._connect() as con:
+                    before = con.execute("SELECT cash FROM wallet").fetchone(), con.execute("SELECT qty FROM positions").fetchone()
+                    con.execute(change)
+                with self.assertRaisesRegex(EngineError, "^ENGINE_RECONCILIATION$"):
+                    self.step(3)
+                with self.ledger._connect() as con:
+                    con.execute("UPDATE wallet SET cash=?", before[0])
+                    con.execute("UPDATE positions SET qty=?", before[1])
+
+    def test_a_receipt_assigned_to_nobody_is_detected(self):
+        self.add("s")
+        self.step(1), self.step(2)
+        with self.ledger._connect() as con:
+            con.execute("UPDATE ps_events SET strategy=NULL WHERE receipt=1")
+        with self.assertRaisesRegex(EngineError, "^ENGINE_RECONCILIATION$"):
+            self.engine.report()
+
+    def test_only_an_unused_writable_account_of_this_version_opens(self):
+        with self.ledger._connect() as con:
+            con.execute("UPDATE ps_engine SET version=2")
+        with self.assertRaisesRegex(EngineError, "^ENGINE_VERSION$"):
+            self.reopen()
+        for name in ("receipts", "orders"):
+            root = self.root / name
+            root.mkdir(mode=0o700)
+            terms = dict(mode="PAPER", opening_cash="100", fee_rate="0", freshness_ms=5000)
+            ledger = PaperLedger(root, "used", **terms)
+            if name == "receipts":
+                ledger.execute(key="k" * 32, token=TOKEN, side="BUY", quantity="1", limit_price="1", snapshot=book(1), now_ms=1000)
+            else:
+                ledger.submit_order(order_id="o" * 32, token=TOKEN, side="BUY", kind="LIMIT", quantity="1", limit_price="0.1",
+                                    submitted_ms=1)
+            with self.subTest(name), self.assertRaisesRegex(EngineError, "^ENGINE_ACCOUNT_IN_USE$"):
+                PaperStrategyEngine(ledger)
+            with self.assertRaisesRegex(EngineError, "^ENGINE_LEDGER$"):
+                PaperStrategyEngine(PaperLedger.open_existing(root, "used", **terms))
+
+    def test_rules_see_the_quantities_and_the_spread_of_the_book(self):
+        for name, rule in (("bid", cond("EQ", 7, "bid_qty")), ("ask", cond("EQ", 9, "ask_qty")),
+                           ("spread", cond("EQ", 100000, "spread_micros"))):
+            self.add(name, recipe(branch(rule)))
+        got = self.step(1, bids=(("0.4", "7"),), asks=(("0.5", "9"),))
+        self.assertEqual(got, {name: ["DECIDED"] for name in ("bid", "ask", "spread")})
+
+    def test_a_value_that_cannot_be_exact_is_left_out(self):
+        self.add("s", recipe(branch(cond("GT", 0, "bid_qty"))))
+        self.assertEqual(self.step(1, depth="1.0000000000001"), {"s": ["NO_ACTION"]})
 
     def test_an_account_of_the_explicit_runtime_is_not_adopted(self):
         root = self.root / "r101"

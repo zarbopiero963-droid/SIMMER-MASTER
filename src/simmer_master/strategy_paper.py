@@ -12,15 +12,16 @@ import json
 
 from .execution.paper import PaperLedger, Snapshot, _TOKEN, _decimal, _digest, _json, _ts
 from .replay.strategy_rules import OfflineRuleStream, compile_replay_strategy
-from .risk.paper_exit import decide_paper_exit
 from .storage.journal import match
 from .strategy_config import identifier
 from .strategy_rules import Observation
 
 _ZERO = Fraction(0)
+# No price condition of its own: the visible book is the limit.
+_HIGHEST, _LOWEST = Fraction(1), Fraction(1, 10**18)
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _SCHEMA = (
-    "CREATE TABLE ps_engine (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, halted INTEGER NOT NULL)",
+    "CREATE TABLE ps_engine (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, halted INTEGER NOT NULL, halts INTEGER NOT NULL)",
     "CREATE TABLE ps_strategies (id TEXT PRIMARY KEY, token TEXT NOT NULL, spec TEXT NOT NULL, state TEXT NOT NULL,"
     " qty TEXT NOT NULL, basis TEXT NOT NULL, realized TEXT NOT NULL, fees TEXT NOT NULL,"
     " entries INTEGER NOT NULL,"
@@ -54,8 +55,9 @@ class PaperStrategyEngine:
         if type(ledger) is not PaperLedger or ledger._read_only:
             raise EngineError("ENGINE_LEDGER")
         self._ledger = ledger
-        # In memory on purpose: after a restart an operator must arm it again.
-        self._armed = False
+        # In memory on purpose: after a restart, or a halt from anywhere, an operator
+        # must arm it again. Holds the number of halts seen when it was armed.
+        self._armed = None
         with ledger._connect() as con:
             names = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if "ps_engine" not in names:
@@ -64,24 +66,25 @@ class PaperStrategyEngine:
                     raise EngineError("ENGINE_ACCOUNT_IN_USE")
                 for statement in _SCHEMA:
                     con.execute(statement)
-                con.execute("INSERT INTO ps_engine VALUES (1,1,0)")
+                con.execute("INSERT INTO ps_engine VALUES (1,1,0,0)")
             elif con.execute("SELECT version FROM ps_engine").fetchall() != [(1,)]:
                 raise EngineError("ENGINE_VERSION")
-            self._reconcile(con)
+            self._replay(con)
 
     # Operator actions ---------------------------------------------------
 
     def arm(self):
-        self._armed = True
+        with self._ledger._connect() as con:
+            self._armed = con.execute("SELECT halts FROM ps_engine").fetchone()[0]
 
     def disarm(self):
-        self._armed = False
+        self._armed = None
 
     def halt(self, *, now_ms):
         """Persistent kill switch: no evaluation or fill, and nothing left waiting."""
-        self._armed = False
+        self._armed = None
         with self._ledger._connect() as con:
-            con.execute("UPDATE ps_engine SET halted=1")
+            con.execute("UPDATE ps_engine SET halted=1,halts=halts+1")
             con.execute("UPDATE ps_strategies SET pending=NULL")
             self._event(con, None, _ts(now_ms), "HALTED")
 
@@ -94,7 +97,7 @@ class PaperStrategyEngine:
                stop_loss=None, take_profit=None):
         """Register a stopped strategy. Its budget is taken from the account's free cash.
 
-        budget caps the cost still open plus losses, max_quantity the shares held,
+        budget caps the cost still open plus losses (profits do not raise it), max_quantity the shares held,
         max_positions the entries opened since the strategy was last flat.
         """
         strategy, token = identifier(strategy), match(_TOKEN, token)
@@ -104,7 +107,8 @@ class PaperStrategyEngine:
         with self._ledger._connect() as con:
             if con.execute("SELECT 1 FROM ps_strategies WHERE id=?", (strategy,)).fetchone():
                 raise EngineError("ENGINE_STRATEGY_EXISTS")
-            promised = sum((_decimal(json.loads(spec)["budget"]) + Fraction(realized) - Fraction(basis)
+            self._replay(con)
+            promised = sum((self._allowance(json.loads(spec), realized) - Fraction(basis)
                             for spec, realized, basis in con.execute(
                                 "SELECT spec,realized,basis FROM ps_strategies WHERE state!='REMOVED'")), _ZERO)
             if promised + _decimal(budget) > self._ledger._wallet(con)[0]:
@@ -132,13 +136,16 @@ class PaperStrategyEngine:
             row = self._row(con, strategy)
             key = _digest(["ps-cashout-v1", row["id"], request])
             # The first answer is final: a repeated request never sells twice.
-            old = con.execute("SELECT payload FROM receipts WHERE request_key=?", (key,)).fetchone()
+            old = con.execute("SELECT intent,payload FROM receipts WHERE request_key=?", (key,)).fetchone()
             if old:
-                return json.loads(old[0])
+                if old[0] != self._intent(row["token"], "SELL", quantity):
+                    raise EngineError("ENGINE_REQUEST_REUSED")
+                return json.loads(old[1])
             if con.execute("SELECT halted FROM ps_engine").fetchone() != (0,):
                 raise EngineError("ENGINE_HALTED")
             if not 0 < quantity <= Fraction(row["qty"]):
                 raise EngineError("ENGINE_QUANTITY")
+            self._replay(con)
             self._book(snapshot, row["token"], now_ms)
             return self._fill(con, row, "SELL", quantity, snapshot, now_ms, key, "CASHOUT")
 
@@ -152,7 +159,7 @@ class PaperStrategyEngine:
         """
         now_ms = _ts(now_ms)
         with self._ledger._connect() as con:
-            if not self._armed or con.execute("SELECT halted FROM ps_engine").fetchone() != (0,):
+            if not self._ready(con):
                 return {"status": "NOT_ARMED", "results": []}
             try:
                 bids, asks = self._book(snapshot, getattr(snapshot, "token", None), now_ms)
@@ -182,21 +189,19 @@ class PaperStrategyEngine:
             return ["NOT_NEW"]
         spec, outcome, pending = json.loads(row["spec"]), [], json.loads(row["pending"] or "null")
         if pending:
-            if stamp >= pending["expires_ms"]:
+            if max(stamp, now_ms) >= pending["expires_ms"]:
                 outcome.append("EXPIRED")
             else:
                 key = _digest(["ps-rule-v1", row["id"], pending["decided_ms"]])
                 outcome.append(self._attempt(con, row, spec, pending, snapshot, now_ms, key))
             row = self._row(con, row["id"])
         if Fraction(row["qty"]) and (spec["stop_loss"] or spec["take_profit"]):
-            decision = decide_paper_exit(
-                mode="PAPER", token=row["token"], quantity=Fraction(row["qty"]), basis=Fraction(row["basis"]),
-                snapshot=snapshot, now_ms=now_ms, freshness_ms=self._ledger.freshness, fee_rate=self._fee_text(),
-                stop_loss=spec["stop_loss"], take_profit=spec["take_profit"])
-            if decision.reason in {"STOP_LOSS", "TAKE_PROFIT"}:
+            reason = self._protect(con, row, spec, snapshot, now_ms)
+            if reason in {"STOP_LOSS", "TAKE_PROFIT"}:
                 self._fill(con, row, "SELL", Fraction(row["qty"]), snapshot, now_ms,
-                           _digest(["ps-exit-v1", row["id"], stamp]), decision.reason)
-                outcome.append(decision.reason)
+                           _digest(["ps-exit-v1", row["id"], stamp]), reason)
+            if reason:
+                outcome.append(reason)
         _, branches = compile_replay_strategy(spec["recipe"])
         stream = (OfflineRuleStream.from_checkpoint(branches, json.loads(row["rules"])) if row["rules"]
                   else OfflineRuleStream(branches))
@@ -210,6 +215,23 @@ class PaperStrategyEngine:
         con.execute("UPDATE ps_strategies SET rules=?,seen=?,pending=? WHERE id=?",
                     (_json(stream.checkpoint()), stamp, decided, row["id"]))
         return outcome or ["NO_ACTION"]
+
+    def _protect(self, con, row, spec, snapshot, now_ms):
+        """Threshold on what a full exit would really return: this book less the depth already used."""
+        qty, basis = Fraction(row["qty"]), Fraction(row["basis"])
+        con.execute("SAVEPOINT ps_exit")
+        try:
+            trial = self._ledger._match(con, _digest(["ps-exit-trial-v1", row["id"], snapshot.event_ms]), row["token"], "SELL",
+                                        qty, _LOWEST, self._intent(row["token"], "SELL", qty), snapshot, now_ms)
+        finally:
+            con.execute("ROLLBACK TO ps_exit")
+            con.execute("RELEASE ps_exit")
+        if trial["status"] != "FILLED":
+            return "EXIT_DEPTH_INSUFFICIENT"  # nothing is sold: see the documentation
+        change = (Fraction(trial["gross"]) - Fraction(trial["fee"]) - basis) / basis
+        if spec["stop_loss"] and change <= -_decimal(spec["stop_loss"]):
+            return "STOP_LOSS"
+        return "TAKE_PROFIT" if spec["take_profit"] and change >= _decimal(spec["take_profit"]) else None
 
     def _attempt(self, con, row, spec, pending, snapshot, now_ms, key):
         side, wanted, held = pending["side"], Fraction(pending["quantity"]), Fraction(row["qty"])
@@ -225,27 +247,22 @@ class PaperStrategyEngine:
         con.execute("SAVEPOINT ps_buy")
         bought = self._fill(con, row, side, wanted, snapshot, now_ms, key, "RULE")
         after = self._row(con, row["id"])
-        over = Fraction(after["basis"]) > _decimal(spec["budget"]) + Fraction(after["realized"])
+        over = Fraction(after["basis"]) > self._allowance(spec, after["realized"])
         if over:
             con.execute("ROLLBACK TO ps_buy")
         con.execute("RELEASE ps_buy")
         return "BUDGET" if over else "BUY_" + bought["status"]
 
     def _fill(self, con, row, side, quantity, snapshot, now_ms, key, reason):
-        token, limit = row["token"], Fraction(1) if side == "BUY" else Fraction(1, 10**18)
-        receipt = self._ledger._match(con, key, token, side, quantity, limit,
-                                      _digest([token, side, str(quantity), str(limit)]), snapshot, now_ms)
+        receipt = self._ledger._match(con, key, row["token"], side, quantity, _HIGHEST if side == "BUY" else _LOWEST,
+                                      self._intent(row["token"], side, quantity), snapshot, now_ms)
         filled, gross, fee = (Fraction(receipt[name]) for name in ("quantity", "gross", "fee"))
-        qty, basis, realized = (Fraction(row[name]) for name in ("qty", "basis", "realized"))
-        if side == "BUY":
-            qty, basis = qty + filled, basis + gross + fee
-        else:
-            released = basis * filled / qty
-            qty, basis, realized = qty - filled, basis - released, realized + gross - fee - released
+        account = [Fraction(row[name]) for name in ("qty", "basis", "realized", "fees")]
+        self._post(account, side, filled, gross, fee)
         # Entries share one average cost, so a partial exit cannot close one of them.
-        entries = 0 if not qty else row["entries"] + (side == "BUY" and filled > 0)
+        entries = 0 if not account[0] else row["entries"] + (side == "BUY" and filled > 0)
         con.execute("UPDATE ps_strategies SET qty=?,basis=?,realized=?,fees=?,entries=? WHERE id=?",
-                    (str(qty), str(basis), str(realized), str(Fraction(row["fees"]) + fee), entries, row["id"]))
+                    (*map(str, account), entries, row["id"]))
         self._event(con, row["id"], now_ms, reason, receipt["sequence"],
                     {"side": side, "status": receipt["status"], "quantity": receipt["quantity"]})
         return receipt
@@ -255,11 +272,11 @@ class PaperStrategyEngine:
     def report(self):
         """Every strategy with its own accounts, reconciled with the shared ledger."""
         with self._ledger._connect() as con:
-            self._reconcile(con)
+            self._replay(con)
             cash, _ = self._ledger._wallet(con)
-            halted = con.execute("SELECT halted FROM ps_engine").fetchone()[0]
+            halted, armed = con.execute("SELECT halted FROM ps_engine").fetchone()[0], self._ready(con)
             rows = [self._row(con, row[0]) for row in con.execute("SELECT id FROM ps_strategies ORDER BY id")]
-            return {"mode": "PAPER", "unit": "PAPER", "armed": self._armed, "halted": bool(halted), "cash": str(cash),
+            return {"mode": "PAPER", "unit": "PAPER", "armed": armed, "halted": bool(halted), "cash": str(cash),
                     "strategies": [{
                         "strategy": row["id"], "token": row["token"], "state": row["state"],
                         "budget": json.loads(row["spec"])["budget"], "quantity": row["qty"], "basis": row["basis"],
@@ -275,6 +292,48 @@ class PaperStrategyEngine:
                          "SELECT * FROM ps_events WHERE seq>? ORDER BY seq LIMIT ?", (after, limit))]
 
     # Internals ----------------------------------------------------------
+
+    def _ready(self, con):
+        halted, halts = con.execute("SELECT halted,halts FROM ps_engine").fetchone()
+        return not halted and self._armed == halts
+
+    @staticmethod
+    def _allowance(spec, realized):
+        """Losses use the budget up; profits stay in the account as free cash."""
+        return _decimal(spec["budget"]) + min(_ZERO, Fraction(realized))
+
+    @staticmethod
+    def _intent(token, side, quantity):
+        return _digest([token, side, str(quantity), str(_HIGHEST if side == "BUY" else _LOWEST)])
+
+    def _replay(self, con):
+        """Rebuild every strategy's account from its own receipts; run when opened, changed or reported."""
+        accounts = {row[0]: [_ZERO] * 4 for row in con.execute("SELECT id FROM ps_strategies")}
+        for strategy, payload in con.execute("SELECT e.strategy,r.payload FROM ps_events e JOIN receipts r"
+                                             " ON r.seq=e.receipt ORDER BY e.seq"):
+            receipt = json.loads(payload)
+            filled, gross, fee = (Fraction(receipt[name]) for name in ("quantity", "gross", "fee"))
+            account = accounts.get(strategy)
+            if account is None or receipt["side"] == "SELL" and filled > account[0]:
+                raise EngineError("ENGINE_RECONCILIATION")
+            self._post(account, receipt["side"], filled, gross, fee)
+        for strategy, *stored in con.execute("SELECT id,qty,basis,realized,fees FROM ps_strategies"):
+            if [Fraction(value) for value in stored] != accounts[strategy]:
+                raise EngineError("ENGINE_RECONCILIATION")
+        self._reconcile(con)
+
+    @staticmethod
+    def _post(account, side, filled, gross, fee):
+        """account: quantity, basis, realized, fees."""
+        if side == "BUY":
+            account[0] += filled
+            account[1] += gross + fee
+        elif filled:
+            released = account[1] * filled / account[0]
+            account[0] -= filled
+            account[1] -= released
+            account[2] += gross - fee - released
+        account[3] += fee
 
     def _reconcile(self, con):
         """Strategy accounts must add up to the ledger, or nothing continues."""
@@ -311,9 +370,6 @@ class PaperStrategyEngine:
                 whole, part = divmod(scaled.numerator, 10**12)
                 exact[name] = Observation(f"{whole}.{part:012d}", at)
         return exact
-
-    def _fee_text(self):
-        return f"0.{int(self._ledger.rate * 10**18):018d}"
 
     @staticmethod
     def _row(con, strategy):

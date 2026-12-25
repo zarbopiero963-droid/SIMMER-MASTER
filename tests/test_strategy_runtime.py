@@ -78,6 +78,12 @@ class RuntimeTests(unittest.TestCase):
         self.assertEqual(self.statuses("c", 3, [leg("x", 3, "SELL", bid="0.6", ask="0.7")]), ["DENIED"])
         self.assertEqual(self.statuses("d", 4, [leg("x", 4, "SELL", bid="0.61", ask="0.7")]), ["FILLED"])
 
+    def test_every_configured_condition_must_hold(self):
+        self.configure(entry=[{"field": "price_bps", "op": "gte", "value": 4000}, {"field": "price_bps", "op": "lte", "value": 6000}])
+        for run, price, status in (("a", "0.39", "DENIED"), ("b", "0.61", "DENIED"), ("c", "0.5", "FILLED")):
+            second = ord(run) - 96
+            self.assertEqual(self.statuses(run, second, [leg("x", second, bid="0.3", ask=price)]), [status])
+
     def test_conditions_and_position_limit_also_bind_dutching(self):
         self.configure(entry=[{"field": "price_bps", "op": "gte", "value": 5000}], max_positions=1)
         legs = [leg("x", 1, ask="0.49"), leg("y", 1), leg("z", 1)]

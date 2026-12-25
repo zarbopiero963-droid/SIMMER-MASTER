@@ -13,6 +13,11 @@ separato non dipende dallo stato della strategia. La quantità proposta è input
 della fixture, ma nei tick `BATCH` e `DUTCHING` il runtime la rifiuta se non sono
 vere tutte le condizioni `entry` (acquisto, sul miglior ASK) o `exit` (vendita, sul
 miglior BID), oppure se supera `stake_units`, `budget_units` o `max_positions`.
+Limiti di questi controlli: `stake_units` vale per ogni gamba, non per tick;
+`budget_units` misura il costo aperto e non sottrae le perdite già realizzate;
+`fraction_bps` delle uscite non è applicato, la quantità è quella richiesta. In
+`MONITOR` la soglia è valutata sul book pubblicato, senza togliere la profondità
+già consumata nel ledger: il prezzo peggiore resta quello indicato nella gamba.
 Qui è osservabile solo `price_bps`: una condizione su `score`, `elapsed_seconds` o
 `indicator_bps` nega la gamba. Un'unità di budget vale un'unità PAPER.
 
