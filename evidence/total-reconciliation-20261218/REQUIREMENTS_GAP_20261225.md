@@ -8,9 +8,9 @@ Completa `ROADMAP_AUDIT_78_20261225.md` (PR #224, integrata), che parte dalle un
 ## 1. Risposta breve
 
 - Voci esaminate: **223**. Coperte da un'unità: **128**. Parzialmente coperte: **79**. Senza unità: **10**. Sospese o non applicabili: **5**. Escluse dal proprietario: **1**.
-- «Coperto» significa che un'unità esistente ne risponde, **non** che la funzione sia pronta: delle 128 coperte, solo 22 hanno oggi il software completo.
+- «Coperto» significa che un'unità esistente ne risponde, **non** che la funzione sia pronta: delle 128 coperte, solo 21 hanno oggi il software completo.
 - Delle voci parziali o mancanti: 26 hanno sede in unità residue, la cui stima è già nella #224, 56 richiedono lavoro **aggiuntivo**, 7 riguardano l'uso con denaro reale.
-- Lavoro aggiuntivo consentito: **8 pacchetti, circa 12–20 PR** in teoria.
+- Lavoro aggiuntivo consentito: **8 pacchetti, circa 10–18 PR** in teoria.
 - Completare le 78 unità così come sono scritte non basta quindi a soddisfare tutti i requisiti originali.
 
 **Regola di classificazione.** Coperto: il criterio di un'unità ne risponde, anche se è ancora da sviluppare. Parziale: un'unità è indicata come sede, ma è chiusa senza la funzione o il suo criterio non la cita. Mancante: nessuna sede trovata nel DAG o nei registri.
@@ -65,7 +65,7 @@ Le voci **non sono funzioni uniche**: lo stesso bisogno compare in più issue (p
 
 | Pacchetto | Contenuto | PR stimate | Limiti | Requisiti |
 |---|---|---:|---|---|
-| SUP-01 | Operazioni Simmer e SX Bet senza chiamata, schede per operazione, chiamate raw controllate | 3–4 | piano Free, permessi delle chiavi, scritture sul conto non autorizzate | 98-02, 98-03, 98-04, 98-39, 88-07, 88-08, 88-17, 88-18, 88-19, DEC-0007, 103-02, 115-01 |
+| SUP-01 | Operazioni Simmer e SX Bet senza chiamata, schede per operazione, chiamate raw controllate | 1–2 | piano Free, permessi delle chiavi, altre 2 PR solo con un mandato (accesso del proprietario, avvisi e webhook) | 98-02, 98-03, 98-04, 98-39, 88-07, 88-08, 88-17, 88-18, 88-19, DEC-0007, 103-02, 115-01 |
 | SUP-02 | Permessi per ogni strumento e categoria, profili personalizzati, parametri configurabili | 2–3 | protezioni e limiti dei provider restano fissi | 98-06, 98-07, 98-08, 88-27 |
 | SUP-03 | Condizioni non previste da Q4: evento, orario, punteggio, variazione percentuale, perdita giornaliera e consecutiva, stake percentuale, universo dinamico | 2–3 | solo dati pubblicati dai provider; solo simulazione | R101-04, R101-06, R101-08, R101-09, R101-12, R101-14, R101-20, RB02, RB03, RB04, RB08, RB09, RB10, RB11, RB13, RB17, RB18, RB22, DD05, DD06, DD07, E2E-13, E2E-15, 88-14 |
 | SUP-05 | Password locale con reset e protezione da forza bruta, segreti e backup cifrati, disinstallazione | 1–2 | chiavi e fattori di accesso restano al proprietario | 98-21, 98-23, 98-42 |
@@ -74,7 +74,7 @@ Le voci **non sono funzioni uniche**: lo stesso bisogno compare in più issue (p
 | SUP-08 | Dati e funzioni via REST e SDK del progetto | 1–2 | risorse della VPS Basic | 103-03, 104-03 |
 | SUP-09 | Prove CSRF, request smuggling e SSRF, multi-istanza, rapporto dei limiti esterni, avvio sicuro dell'SDK | 1–2 | la verifica legale non è software | 98-17, 98-25, 98-27, 88-28, DEC-0001e |
 
-Totale: **8 pacchetti, 12–20 PR**. Sono stime di massima, basate sulla dimensione delle PR precedenti. Le PR già stimate nella #224 non sono comprese. La matrice unica `REQUIREMENTS_MATRIX_20261225.md` dà la stima consolidata. Un pacchetto può diventare un'unità nuova o l'estensione di una esistente: decide il proprietario.
+Totale: **8 pacchetti, 10–18 PR**. Sono stime di massima, basate sulla dimensione delle PR precedenti. Le PR già stimate nella #224 non sono comprese. La matrice unica `REQUIREMENTS_MATRIX_20261225.md` dà la stima consolidata. Un pacchetto può diventare un'unità nuova o l'estensione di una esistente: decide il proprietario.
 
 ### 5.2 Da completare in unità residue, senza PR aggiuntive
 
@@ -127,7 +127,7 @@ Lo stesso giorno un secondo censimento indipendente è stato pubblicato in [#88]
 | Configurabilità universale (88-27): 285 moduli censiti, nessuno esaminato nel merito | concordi; l'audit di quelle 285 righe è stato preso in carico (#181, 8071425177) |
 | Uso con denaro reale | concordi: requisiti mancanti, nessuna stima |
 | RB13, RB17, trailing stop, hedging, DD05–DD07, notifiche: deboli o assenti nei criteri | concordi |
-| Nuove unità necessarie | **divergenti**: quel censimento indica «zero dimostrate finora», questo stima 8 pacchetti |
+| Nuove unità necessarie | concordi: nessuna dimostrata finora. **Divergenti** sul lavoro aggiuntivo, qui stimato in 8 pacchetti; il confronto aggiornato è in `REQUIREMENTS_MATRIX_20261225.md` |
 
 La divergenza dipende dal criterio. Il censimento parallelo considera assegnato un requisito che ha un'unità responsabile e propone di completarlo lì. Questo lo considera parziale se quell'unità è già chiusa senza la funzione, o se il suo criterio non la cita. Per le unità già integrate serve comunque lavoro in più: **la divergenza riguarda dove collocarlo, non le lacune**. Decide il proprietario.
 
@@ -202,7 +202,7 @@ Dalla revisione indipendente R2 (approvabile, sette rilievi non bloccanti):
 
 | ID | Requisito | Copertura | Unità | Software oggi | Lacuna | Limitazione |
 |---|---|---|---|---|---|---|
-| 98-38 | FU-98-A: conformità di ogni strumento esposto | coperto | FU-98-A | sì | - | prove provider separate |
+| 98-38 | FU-98-A: conformità di ogni strumento esposto | coperto | FU-98-A | parziale | provati tre profili con fixture; confronto campo per campo non eseguito (88-18) | prove provider separate |
 | 98-39 | FU-98-B7: «una scheda per operazione» dopo il registro | parziale | FU-98-B7, SIMMER-IMPORT-WRITE, SIMMER-SETTINGS-WRITE | parziale | registro consegnato; 4 operazioni hanno unità condizionali, 36 restano senza scheda | in parte richiede un piano superiore |
 | 98-40 | dati realtime, eventi e salute del collector esposti via MCP | coperto | R103, Q4 | parziale | flussi non collegati al collector comune | - |
 | 98-41 | persistenza OAuth e sua migrazione, con backup sigillato di chiavi e segreti | parziale | HRM-05, PRODUCT-OPS | parziale | prova solo in laboratorio; lo stack completo è NOT_RUN | segreti sotto controllo del proprietario |

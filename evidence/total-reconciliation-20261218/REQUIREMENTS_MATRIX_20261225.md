@@ -1,6 +1,6 @@
 # Matrice unica dei requisiti — riconciliazione consolidata
 
-25 dicembre 2026 · base `main` `1eee6d2ff90ca9f229b34d7e181a0a3c13fae037` · **BOZZA: parere di Dot preliminare, revisione indipendente in corso**.
+25 dicembre 2026 · base `main` `1eee6d2ff90ca9f229b34d7e181a0a3c13fae037` · **STATO INTERMEDIO.** Parere di Dot preliminare; audit delle 285 righe non concluso. Gli esiti della revisione indipendente sono pubblicati nella PR che contiene questo file.
 
 Nasce dal mandato del proprietario del 25/12: una sola matrice, senza doppioni, con una sola stima. Unisce `REQUIREMENTS_GAP_20261225` (223 voci), il censimento parallelo in #88 (8071334560) e l'audit della #224. **Non aggiunge unità, non modifica il DAG, non attiva nulla.** LIVE OFF, scritture mainnet OFF, budget reale 0 €.
 
@@ -10,29 +10,29 @@ Integrare un'unità non significa soddisfare il requisito. Vanno lette insieme.
 
 | Misura | Risultato |
 |---|---:|
-| Unità principali integrate nel software | 42 su 78 (54%) |
-| Capacità distinte soddisfatte nel software | 4 su 62 (6%) |
-| Capacità distinte realizzate in parte | 51 su 62 (82%) |
-| Capacità distinte non iniziate | 7 su 62 (11%) |
-| Voci originali soddisfatte nel software | 22 su 210 |
+| Unità principali integrate nel software | 42 su 78, di cui 11 con lacune (#224) |
+| Capacità distinte soddisfatte nel software | 4 su 66 |
+| Capacità distinte realizzate in parte | 55 su 66 |
+| Capacità distinte non iniziate | 7 su 66 |
+| Voci originali soddisfatte nel software | 21 su 210 |
 
-Sono contate 62 capacità su 66: restano fuori quelle sospese, escluse, bloccate da limiti esterni o legate al denaro reale. «Soddisfatta nel software» vuol dire codice e test presenti, **non** certificazione né prova end-to-end con provider o client reali. Nessuna percentuale è una certificazione.
+Sono contate 66 capacità su 70: restano fuori quelle sospese, escluse, bloccate da limiti esterni o legate al denaro reale (12 voci), più la voce ARM64, non applicabile. Le capacità hanno ampiezza diversa, da 1 a 10 voci, e una sola voce parziale le rende parziali: per questo **si danno conteggi, non percentuali**. «Soddisfatta nel software» vuol dire codice e test presenti, **non** certificazione né prova end-to-end con provider o client reali.
 
 ## 2. Dove si completa ogni capacità
 
-Le 223 voci originali descrivono **66 capacità distinte**. Ogni voce compare in una sola capacità e il suo riferimento storico è conservato.
+Le 223 voci originali descrivono **70 capacità distinte**. Ogni voce compare in una sola capacità e il suo riferimento storico è conservato.
 
 | Collocazione | Capacità |
 |---|---:|
 | soddisfatto nel software | 4 |
 | in unità residua | 24 |
-| assorbibile in unità residua | 14 |
-| lavoro aggiuntivo | 20 |
+| assorbibile in unità residua | 15 |
+| lavoro aggiuntivo | 23 |
 | sospesa | 1 |
 | limite esterno | 1 |
 | esclusa | 1 |
 | uso reale non autorizzato | 1 |
-| **Totale** | **66** |
+| **Totale** | **70** |
 
 - **In unità residua:** il criterio dell'unità la prevede già.
 - **Assorbibile:** la sede esiste, ma il criterio va completato o reso esplicito.
@@ -42,43 +42,46 @@ Le 223 voci originali descrivono **66 capacità distinte**. Ogni voce compare in
 
 | Voce | Minimo | Pianificato | Massimo |
 |---|---:|---:|---:|
-| Roadmap attuale residua (stima della #224) | 34 | 38 | 43 |
+| Roadmap attuale residua (#224: 34–43) | 34 | 38 | 43 |
 | Audit semantico delle 285 righe | 1 | 1 | 1 |
-| Lavoro aggiuntivo individuato qui | 6 | 12 | 20 |
-| **Totale consolidato** | **41** | **51** | **64** |
+| Lavoro aggiuntivo consentito | 6 | 10 | 18 |
+| **Totale consolidato provvisorio** | **41** | **49** | **62** |
 
-| Pacchetto | Contenuto | Sede secondo Claude | Sede secondo Dot | Minimo | Pianificato | Massimo |
-|---|---|---|---|---:|---:|---:|
-| SUP-01 | Operazioni Simmer e SX Bet, chiamate controllate, webhook | nessuna fra le residue | FU-98-B7 e B7-PROJECTION per il registro; P2 solo per quanto già previsto | 1 | 3 | 4 |
-| SUP-02 | Permessi granulari e parametri configurabili | nessuna fra le residue | U-98-ADMIN, M1, PRODUCT-OPS | 2 | 2 | 3 |
-| SUP-03 | Condizioni avanzate, universo dinamico, limiti giornalieri | Q4 | R1, T1, Q4 | 1 | 2 | 3 |
-| SUP-05 | Password, cifratura, disinstallazione | PRODUCT-SETUP | PRODUCT-SETUP, PRODUCT-OPS, HRM-05 | 1 | 1 | 2 |
-| SUP-06 | Container, Windows, altri hosting | PRODUCT-SETUP | PRODUCT-SETUP, HARD-FINAL | 0 | 1 | 2 |
-| SUP-07 | Tunnel e Grok | HRM-05 | HRM-05, Q5 | 0 | 1 | 2 |
-| SUP-08 | REST, SDK, applicazioni esterne | nessuna fra le residue | R103, PRODUCT-OPS | 1 | 1 | 2 |
-| SUP-09 | Minacce, multi-istanza, limiti esterni, avvio SDK | HARD-FINAL | U-98-ADMIN, PRODUCT-OPS, HARD-FINAL | 0 | 1 | 2 |
+| Pacchetto | Contenuto | Sede secondo Claude | Sede secondo Dot | Osservazione di Dot | Minimo | Pianificato | Massimo |
+|---|---|---|---|---|---:|---:|---:|
+| SUP-01 | Operazioni Simmer e SX Bet consentite, chiamate controllate | nessuna fra le residue | FU-98-B7 e B7-PROJECTION per il registro; P2 solo per quanto già previsto | registro e qualifica in sola lettura; niente percorsi arbitrari | 1 | 1 | 2 |
+| SUP-02 | Permessi granulari e parametri configurabili | nessuna fra le residue | U-98-ADMIN, M1, PRODUCT-OPS | permessi e dinieghi, senza attivazione finanziaria | 2 | 2 | 3 |
+| SUP-03 | Condizioni avanzate, universo dinamico, limiti giornalieri | Q4 | R1, T1, Q4 | distinguere quanto già compreso nelle tre PR di Q4 | 1 | 2 | 3 |
+| SUP-05 | Password, cifratura, disinstallazione | PRODUCT-SETUP | PRODUCT-SETUP, PRODUCT-OPS, HRM-05 | KIT già mappati: verificare solo i dettagli mancanti | 1 | 1 | 2 |
+| SUP-06 | Container, Windows, altri hosting | PRODUCT-SETUP | PRODUCT-SETUP, HARD-FINAL | **già** in quelle unità; Windows e container come prove separate | 0 | 1 | 2 |
+| SUP-07 | Tunnel e Grok | HRM-05 | HRM-05, Q5 | solo dove supportati, nessun acquisto | 0 | 1 | 2 |
+| SUP-08 | REST, SDK, applicazioni esterne | nessuna fra le residue | R103, PRODUCT-OPS | distinguere REST e SDK del progetto dalla parità con i provider | 1 | 1 | 2 |
+| SUP-09 | Minacce, multi-istanza, limiti esterni, avvio SDK | HARD-FINAL | U-98-ADMIN, PRODUCT-OPS, HARD-FINAL | **già presenti** come criteri trasversali | 0 | 1 | 2 |
 
 - **Minimo:** ogni pacchetto con una sede confluisce il più possibile nelle PR già previste. **Massimo:** ogni pacchetto resta separato.
 - **Valutazione condivisa: nessuna nuova unità è dimostrata necessaria.** Per Dot (#181, 8071679369, parere preliminare) tutti i pacchetti hanno una sede possibile. Claude concorda sulle sedi residue. Per 3 pacchetti (SUP-01, SUP-02, SUP-08) la sede naturale è in tutto o in parte un'unità già chiusa: il lavoro resta, e serve l'approvazione del proprietario per riaprirla, estendere un'unità residua o rinunciare.
 - L'audit delle 285 righe può far emergere correzioni oggi non stimabili: il totale va aggiornato alla sua conclusione.
 - Non comprende le unità condizionali, Reactor e Autoresearch (0–2 PR con un piano superiore) né l'uso con denaro reale, non autorizzato e non stimato.
 - La sigla SUP-04 non è più usata: trailing stop e hedging hanno sede in unità residue (C56).
+- **38 è una scelta dell'autore**, il punto medio arrotondato per difetto di 34–43; la #224 indica solo l'intervallo.
+- **Fuori dal totale, condizionate a un mandato:** 2 PR di SUP-01, per le letture con l'accesso del proprietario (gruppo A del §4) e per avvisi e webhook (gruppo E).
+- **Divergenza con Dot sul numero di PR.** Per Dot vanno stimati solo gli incrementi non coperti dai deliverable esistenti: SUP-06 e SUP-09 vi sarebbero già compresi, SUP-05 solo per i dettagli mancanti. Con questa lettura il pianificato scende di circa 2 PR. Claude le conta perché i criteri di quelle unità non citano, per esempio, Compose di produzione o le prove su CSRF e request smuggling. Il numero resta provvisorio finché il punto non è chiuso.
 - Totali da non sommare ad altri: comprendono già la roadmap residua.
 - Le stime sono un giudizio basato sulle PR precedenti, non un impegno.
 
 ## 4. Le 36 operazioni Simmer assegnate a unità chiuse
 
-Nessuna è stata dimenticata per errore di programmazione: il codice le **blocca di proposito**, tranne `positions/expiring` (assente) e `troubleshoot` (versione solo locale). La lacuna è di assegnazione: solo quattro hanno una sede in unità ancora aperte (gruppi D e G).
+Nessuna è stata dimenticata per errore di programmazione: il codice le **blocca di proposito**, tranne `positions/expiring` (assente) e `troubleshoot` (versione solo locale). La lacuna è di assegnazione: il registro le assegna tutte a unità già integrate. Per quattro si propone una sede diversa (gruppi D e G).
 
 | Gruppo | Operazioni | N. | Stato reale nel codice | Lavoro necessario | Sede |
 |---|---|---:|---|---|---|
-| A · Letture con identità del proprietario | GET /agents; GET /agents/{id}/cooldowns, sim-positions, sim-resolved, sim-trades; GET /user/sim-positions, sim-resolved, sim-trades; GET /skills/mine, metrics, insights, trend; GET /skill-rewards | 13 | Bloccate di proposito: serve un accesso del proprietario (JWT) non qualificato | 1 PR dopo l'autorizzazione del proprietario all'accesso; nessuna senza | SUP-01 |
+| A · Letture con identità del proprietario | GET /agents; GET /agents/{id}/cooldowns, sim-positions, sim-resolved, sim-trades; GET /user/sim-positions, sim-resolved, sim-trades; GET /skills/mine, metrics, insights, trend; GET /skill-rewards | 13 | Bloccate di proposito: otto richiedono un accesso del proprietario (JWT) non qualificato, cinque sulle skill hanno ambito privato o legato ai compensi | 1 PR **solo dopo** l'autorizzazione all'accesso | SUP-01 |
 | B · Lettura con piano superiore | GET /fleet/summary | 1 | Bloccata: ambito Elite non verificato | nessuna sul piano Free | limite esterno |
-| C · Letture bloccate dal contratto del provider | GET /briefing; /context/{id}; /outcomes; /settings; /skill-leaderboard; /skills/{slug}; /positions/expiring | 7 | Contratto o effetti collaterali non chiariti; `positions/expiring` è solo derivata in locale | 1 PR dopo verifica del contratto | SUP-01 |
-| D · Impostazioni e ciclo di vita dell'agente | PATCH /agents/me/settings; PATCH /agents/{id}/settings; POST /agents/register, reactivate, release | 5 | Negate dalla policy: modificano il conto | 0: le due PATCH hanno sede in SIMMER-SETTINGS-WRITE; le altre tre richiedono un mandato | SIMMER-SETTINGS-WRITE |
-| E · Avvisi e webhook | POST e DELETE /alerts; POST e DELETE /webhooks; POST /webhooks/test | 5 | Negati: scrivono sul conto; il webhook richiede un indirizzo pubblico | 1 PR dopo il mandato; serve un indirizzo pubblico protetto | SUP-01 |
+| C · Letture bloccate dal contratto del provider | GET /briefing; /context/{id}; /outcomes; /settings; /skill-leaderboard; /skills/{slug}; /positions/expiring | 7 | Contratto o effetti collaterali non chiariti; `positions/expiring` è solo derivata in locale | 1 PR, consentita: verifica del contratto e degli effetti, poi le sole letture sicure | SUP-01 |
+| D · Impostazioni e ciclo di vita dell'agente | PATCH /agents/me/settings; PATCH /agents/{id}/settings; POST /agents/register, reactivate, release | 5 | Negate dalla policy: modificano il conto | 0: per le due PATCH la sede proposta è SIMMER-SETTINGS-WRITE, condizionale; le altre tre richiedono un mandato | FU-98-B7 nel registro; proposta SIMMER-SETTINGS-WRITE |
+| E · Avvisi e webhook | POST e DELETE /alerts; POST e DELETE /webhooks; POST /webhooks/test | 5 | Negati: scrivono sul conto; il webhook richiede un indirizzo pubblico | 1 PR **solo dopo** un mandato; serve un indirizzo pubblico protetto | SUP-01 |
 | F · Pubblicazione skill e copia operazioni | POST /skills; POST /copytrading/execute | 2 | Negate dalla policy | 0 senza mandato: la copia piazza operazioni | decisione del proprietario |
-| G · Kalshi via Simmer | POST /trade/kalshi/quote, submit | 2 | Solo contratto: vietato l'invio | 0: contratto offline in EX-SM | EX-SM |
+| G · Kalshi via Simmer | POST /trade/kalshi/quote, submit | 2 | Solo contratto: vietato l'invio | 0: contratto offline | C111-AVAIL nel registro; proposta EX-SM |
 | H · Diagnostica | POST /troubleshoot | 1 | Solo versione locale | compresa nella PR del gruppo C | SUP-01 |
 
 Sono 21 GET e 15 altri metodi. **GET non significa sola lettura sicura**: per `briefing` e `context` il codice non esclude effetti presso il provider. Le altre 14 operazioni negate per decisione del proprietario sono separate e non vanno sbloccate.
@@ -90,7 +93,7 @@ Le operazioni che scrivono sul conto restano negate finché il proprietario non 
 | Tema | Censimento di Dot (#88, 8071334560) | Questo documento | Stato |
 |---|---|---|---|
 | Lacune principali | RB13, RB17, RB19, DD05–DD07, notifiche, configurabilità, LIVE | le stesse, più C05, C06, C13, C24 e C25 | da confermare le aggiunte |
-| Nuove unità | zero dimostrate finora | nessuna dimostrata; 3 pacchetti con sede in unità chiuse | concordi; sede da approvare |
+| Nuove unità | zero dimostrate finora | nessuna dimostrata; 3 pacchetti con sede in unità chiuse | concordi sul principio; aperti sede e numero di PR |
 | Dettagli mancanti in unità chiuse | da completare nelle unità esistenti | stesso contenuto, contato come PR aggiuntive | sedi confrontate nel §3 |
 | 285 righe di configurazione | audit preso in carico (#181, 8071425177) | non duplicato: confluirà in C03 | in attesa |
 
@@ -98,7 +101,7 @@ Le operazioni che scrivono sul conto restano negate finché il proprietario non 
 
 1. Conferma definitiva di Dot sulle sedi e sulle PR aggiuntive di ogni pacchetto.
 2. Risultati dell'audit delle 285 righe, da collegare a C03 e alle altre capacità interessate.
-3. Revisione indipendente in una sessione separata.
+3. Nuova revisione indipendente del risultato finale, dopo i punti 1 e 2.
 4. Decisione del proprietario sui pacchetti con sede in unità chiuse.
 
 Le verifiche nel codice sono letture e ricerche mirate su `main`; nessun test autentico nuovo. Gli stati «parziale» delle voci sono ereditati dal censimento e non sono stati riprovati uno per uno.
@@ -110,7 +113,7 @@ Le verifiche nel codice sono letture e ricerche mirate su `main`; nessun test au
 | ID | Capacità | Software | Collocazione | Sede | Prova necessaria | Voci originali |
 |---|---|---|---|---|---|---|
 | C01 | Permessi amministrativi per ogni strumento, categoria, account, agente, strategia, venue e modalità | parziale | lavoro aggiuntivo | da decidere (SUP-02) | test sui permessi di ogni strumento, profilo personalizzato, diniego e revoca immediata | 98-06, 98-07, 98-08 |
-| C02 | Conferma, audit append-only e ruoli | sì | soddisfatto nel software | U-98-ADMIN | già in suite | 98-09, 98-24 |
+| C02 | Conferma, audit e ruoli per gli strumenti governati | sì | soddisfatto nel software | U-98-ADMIN | già in suite, solo in locale e per 6 strumenti; l'inserimento in sola aggiunta è garantito dal codice, non dal database | 98-09, 98-24 |
 | C03 | Configurabilità universale dei parametri operativi | parziale | lavoro aggiuntivo | da decidere (SUP-02) | audit delle 285 righe; origine e test di ogni limite; modifica senza codice | 88-27 |
 | C04 | OAuth 2.1, MFA, revoca e sessioni | parziale | assorbibile in unità residua | HRM-05 | accesso, scadenza, rinnovo, revoca e logout con client reali | 98-22, 88-04, KIT-TLS |
 | C05 | Password locale dell'amministratore, reset, forza bruta | no | lavoro aggiuntivo | PRODUCT-SETUP (SUP-05) | hash Argon2id, blocco tentativi e reset provati su macchina isolata | 98-21 |
@@ -144,20 +147,23 @@ Le verifiche nel codice sono letture e ricerche mirate su `main`; nessun test au
 | C23 | Codex, OpenClaw, altri client MCP e applicazioni Python | parziale | assorbibile in unità residua | HARD-FINAL | collegamento reale di ogni client dichiarato | 98-34, 88-20, 77-03, DEC-0008b |
 | C24 | Secure MCP Tunnel e Grok | parziale | lavoro aggiuntivo | HRM-05 (SUP-07) | collegamento reale, se il client lo consente | 98-35, 77-01, 77-04 |
 | C25 | Dati e funzioni via REST, SDK e dashboard | no | lavoro aggiuntivo | da decidere (SUP-08) | stesse risposte di MCP, stessi permessi | 103-03, 104-03 |
-| C26 | Conformità MCP di ogni strumento | sì | soddisfatto nel software | FU-98-A | già in suite | 98-38, 88-03 |
+| C26 | Conformità MCP di ogni strumento e riuso del codice | parziale | assorbibile in unità residua | HARD-FINAL | un caso di catalogo per ogni strumento di ogni profilo; letture confrontate con REST (C27) | 98-38, 88-03 |
 | C66 | Adattatore Sites e plugin privato | parziale | assorbibile in unità residua | HRM-05 | collegamento reale nell'account del proprietario | DEC-0011b |
 
 ### Provider e operazioni
 
 | ID | Capacità | Software | Collocazione | Sede | Prova necessaria | Voci originali |
 |---|---|---|---|---|---|---|
-| C27 | Parità REST/SDK/MCP e operazioni senza chiamata | parziale | lavoro aggiuntivo | da decidere (SUP-01) | confronto campo per campo; vedi §4 per le 36 operazioni | 98-02, 98-04, 98-39, 88-07, 88-08, 88-17, 88-18, 88-19, 115-01, DEC-0007 |
+| C27 | Parità REST/SDK/MCP e operazioni senza chiamata | parziale | lavoro aggiuntivo | da decidere (SUP-01) | confronto campo per campo; vedi §4 per le 36 operazioni | 98-02, 98-04, 98-39, 88-18, 88-19, 115-01, DEC-0007 |
+| C68 | Portafoglio, posizioni ed esposizione dal provider | parziale | lavoro aggiuntivo | da decidere (SUP-01) | letture per agente e posizioni in scadenza, dopo autorizzazione all'accesso | 88-07, 88-08 |
+| C69 | Skill e funzioni avanzate del provider | parziale | lavoro aggiuntivo | da decidere (SUP-01) | solo quanto consentito dal piano e dal contratto | 88-17 |
 | C28 | Chiamate a basso livello controllate | no | lavoro aggiuntivo | da decidere (SUP-01) | solo lettura, elenco di percorsi, prove di aggiramento | 98-03 |
 | C29 | Webhook e avvisi del provider | no | lavoro aggiuntivo | da decidere (SUP-01) | registrazione, recapito firmato, cancellazione | 103-02 |
 | C30 | Rapporto dei limiti esterni e dei piani | parziale | lavoro aggiuntivo | HARD-FINAL (SUP-09) | causa di ogni indisponibilità, con fonte e data | 98-17, DEC-0001e |
 | C31 | Avvio dell'SDK senza effetti | parziale | lavoro aggiuntivo | HARD-FINAL (SUP-09) | prova registrata: zero richieste all'avvio | 88-28 |
 | C32 | Operazioni SIM: ordini, LIMIT, batch, cancellazione, uscite | parziale | in unità residua | 102-C | ricevute riconciliate con lo storico, esito per singola gamba | 98-16, 88-09, 88-12, 101-11 |
-| C33 | Fonti ufficiali e disponibilità senza Simmer | sì | soddisfatto nel software | MP-SIMMER-OPTIONAL | già in suite; scenario su VPS in HARD-FINAL | 88-01, 113-01 |
+| C33 | Funzionamento senza Simmer | sì | soddisfatto nel software | MP-SIMMER-OPTIONAL | già in suite; scenario su VPS pulita in HARD-FINAL | 113-01 |
+| C67 | Fonti ufficiali archiviate e aggiornate | sì | soddisfatto nel software | FU-98-B7 | audit documentale in CI; riscontro periodico con il provider | 88-01 |
 | C34 | Catalogo: sport, eventi, mercati, quote, limiti | parziale | in unità residua | P2 | letture reali paginate per profilo | 88-05, 88-06, DD01, DD02, DD03, DD04, DD08, RB01 |
 | C35 | Dati realtime e raccoglitore comune | parziale | assorbibile in unità residua | Q4 | feed diversi nello stesso programma, interruzioni e ripresa | 98-40, 103-01, 103-04 |
 | C36 | Kalshi: letture, Demo e dutching sui risultati esatti | parziale | in unità residua | R104-DEMO | ordine, fill e posizione in Demo; P&L per scenario | 104-01, 104-02, R101-19, RB20 |
@@ -166,7 +172,7 @@ Le verifiche nel codice sono letture e ricerche mirate su `main`; nessun test au
 | C39 | Reactor e Autoresearch | no | limite esterno | SUP-10 (SUP-10) | solo con piano superiore | 88-15, 88-16 |
 | C40 | Copia di strategie fra provider | parziale | in unità residua | P1 | bozza inattiva, differenze mostrate, nessun permesso ereditato | 88-30 |
 | C41 | Parità fra otto profili | parziale | in unità residua | HARD-FINAL | qualifica di ogni profilo virtuale; profili reali solo in lettura o disabilitati | 88-29 |
-| C42 | Adattatori di produzione disabilitati | no | in unità residua | WIRE-SX | prove offline con trasporto inerte | 98-14 |
+| C42 | Adattatori di produzione disabilitati | no | in unità residua | WIRE-SX;WIRE-SM;WIRE-KA;WIRE-PO | prove offline con trasporto inerte | 98-14 |
 
 ### Strategie
 
@@ -183,7 +189,8 @@ Le verifiche nel codice sono letture e ricerche mirate su `main`; nessun test au
 | C51 | Budget, esposizione e stake fisso | parziale | assorbibile in unità residua | Q4 | limiti rispettati con strategie simultanee e dopo riavvio | R101-13, RB12 |
 | C65 | Capitale condiviso, prenotazione e limiti globali | parziale | assorbibile in unità residua | Q4 | richieste concorrenti sullo stesso saldo: nessuna doppia allocazione, nessuno sforamento globale | DEC-0001a, DEC-0001b, DEC-0001c |
 | C52 | Stake percentuale e dimensionamento | parziale | lavoro aggiuntivo | Q4 (SUP-03) | base di calcolo definita; saldo assente = nessun ordine | R101-12, RB11, 88-14 |
-| C53 | Perdita giornaliera e consecutiva, durata, priorità, protezioni combinate | parziale | lavoro aggiuntivo | Q4 (SUP-03) | giorno e fuso definiti; ripresa solo secondo la regola | R101-14, RB10, RB13, RB17, RB22, E2E-15 |
+| C53 | Perdita giornaliera e consecutiva, durata, protezioni combinate | parziale | lavoro aggiuntivo | Q4 (SUP-03) | giorno e fuso definiti; ripresa solo secondo la regola | R101-14, RB10, RB13, E2E-15 |
+| C70 | Più regole: priorità, limiti, ripetizione, modifica della singola regola | parziale | lavoro aggiuntivo | Q4 (SUP-03) | ordine di esecuzione verificato; regola disattivata senza effetti sulle altre | RB17, RB22 |
 | C54 | Strategie simultanee e contabilità separata | parziale | in unità residua | Q4 | due strategie identiche e una posizione manuale restano separate | 101-04, 101-06, R101-21, R101-23, E2E-16 |
 | C55 | Ingressi, uscite, SL/TP, cashout | parziale | in unità residua | Q4 | uscite in simulazione su book reale, anche parziali | 101-08, R101-11, R101-15, R101-16, E2E-14 |
 | C56 | Trailing stop e hedging | parziale | assorbibile in unità residua | Q4 | simulazione: salti di prezzo, gamba mancante, nessuna garanzia | R101-17, RB19, 88-11 |
