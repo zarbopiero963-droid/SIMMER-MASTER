@@ -174,4 +174,7 @@ La differenza fra roadmap e prodotto finale è nel documento separato
 
 - Nessuna nuova chiamata autenticata, nessuna prova sulla VPS, Windows non provato.
 - La parità campo per campo con le API ufficiali resta NOT_RUN.
-- Le PR stimate nella matrice sono stime, non impegni.
+- Le PR stimate nella matrice sono una stima grezza, non un impegno. Per le 36
+  residue sommano a 34–43, ma solo 8–9 riguardano unità lavorabili ora senza nuovi
+  mandati (`P1`, `P2`, `Q4`, `PRODUCT-SETUP`, `PRODUCT-OPS`). Le altre 26–34 attendono
+  dipendenze, mandati, login o provider, e alcune potrebbero non essere realizzabili.

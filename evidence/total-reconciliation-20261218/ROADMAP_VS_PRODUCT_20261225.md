@@ -63,7 +63,7 @@ quando e con quale consenso. Manca l'unità che le collega.
 | esecuzione automatica reale delle strategie | obiettivo del proprietario | da definire: ordine per ordine oppure limiti firmati e revocabili |
 | firma isolata degli ordini Production | #113, M18 | `WIRE` esclude chiavi e firme reali |
 | certificazione con fondi reali | — | le unità `QUAL` la escludono |
-| trailing stop e hedging | #101, RB19 | assenti nel codice; RB19 li assegna a `R1`/`T1`, già integrate senza |
+| trailing stop e hedging in simulazione | #101, RB19 | requisiti originali ancora aperti: RB19 li assegna a `R1`/`T1`, integrate senza |
 
 ### Dipendono da altri
 
@@ -72,14 +72,18 @@ quando e con quale consenso. Manca l'unità che le collega.
   qualsiasi uso reale, senza aggirare restrizioni;
 - termini, piani, quote e disponibilità dei provider.
 
-## 5. Chi può fare che cosa
+## 5. Quattro capacità da non confondere
 
-Dot ha dichiarato in #181 di non poter realizzare o certificare integralmente gli
-adattatori `WIRE` e l'invio automatico reale. L'autore di questo documento può
-sviluppare e provare offline `LIVE-GUARD`, `EX`, `RC` e `WIRE` disabilitati, nel
-rispetto delle dipendenze. Nessuno dei due attiva il LIVE o invia ordini reali.
-La capacità di scrivere codice disabilitato **non garantisce** una futura operatività
-reale.
+| Capacità | Che cosa comprende | Situazione |
+|---|---|---|
+| Protezioni di diniego | consensi, limiti, revoca, kill switch, rifiuto di dati vecchi o esiti ambigui | parziale; `LIVE-GUARD` |
+| Contratti descrittivi | campi, precisione, commissioni e rifiuti previsti dal provider, senza invio | da completare; `EX` |
+| Riconciliazione offline | confronto a posteriori di ordini, fill, commissioni e regolamento su casi noti | da completare; `RC` |
+| Invio reale | firma e trasmissione di un ordine con denaro reale | assente, non autorizzato, fuori da questo documento |
+
+Le prime tre non portano alla quarta. I criteri delle unità `WIRE` restano quelli del
+DAG e restano aperti: questo documento non li riduce, non li assegna e non ne attesta
+la realizzabilità completa.
 
 ## 6. Decisioni riservate al proprietario
 
@@ -87,5 +91,7 @@ Nessuna è urgente e nessuna ferma il lavoro in corso. Si propone di affrontarle
 la certificazione PAPER H24:
 
 1. se inserire nella roadmap l'attivazione LIVE chiesta dalla #98;
-2. con quali limiti, consensi e provider;
-3. se trailing stop e hedging servono nella prima versione.
+2. con quali limiti, consensi e provider.
+
+Trailing stop e hedging in simulazione non richiedono una nuova scelta: sono requisiti
+originali e restano lacune da chiudere.
