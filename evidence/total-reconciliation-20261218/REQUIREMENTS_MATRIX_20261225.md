@@ -1,6 +1,6 @@
 # Matrice unica dei requisiti — riconciliazione consolidata
 
-25 dicembre 2026 · base `main` `1eee6d2ff90ca9f229b34d7e181a0a3c13fae037` · **STATO INTERMEDIO.** Parere di Dot preliminare; audit delle 285 righe non concluso. Gli esiti della revisione indipendente sono pubblicati nella PR che contiene questo file.
+25 dicembre 2026 · base `main` `1eee6d2ff90ca9f229b34d7e181a0a3c13fae037` · **STATO INTERMEDIO.** Integra l'audit dei moduli di Dot (`6f19471a739a5cca79b5deabceeec48fa0bbe89b`), che è preliminare e a livello di file. Gli esiti della revisione indipendente sono pubblicati nella PR che contiene questo file.
 
 Nasce dal mandato del proprietario del 25/12: una sola matrice, senza doppioni, con una sola stima. Unisce `REQUIREMENTS_GAP_20261225` (223 voci), il censimento parallelo in #88 (8071334560) e l'audit della #224. **Non aggiunge unità, non modifica il DAG, non attiva nulla.** LIVE OFF, scritture mainnet OFF, budget reale 0 €.
 
@@ -26,8 +26,8 @@ Le 223 voci originali descrivono **70 capacità distinte**. Ogni voce compare in
 |---|---:|
 | soddisfatto nel software | 4 |
 | in unità residua | 24 |
-| assorbibile in unità residua | 15 |
-| lavoro aggiuntivo | 23 |
+| assorbibile in unità residua | 20 |
+| lavoro aggiuntivo | 18 |
 | sospesa | 1 |
 | limite esterno | 1 |
 | esclusa | 1 |
@@ -44,8 +44,8 @@ Le 223 voci originali descrivono **70 capacità distinte**. Ogni voce compare in
 |---|---:|---:|---:|
 | Roadmap attuale residua (#224: 34–43) | 34 | 38 | 43 |
 | Audit semantico delle 285 righe | 1 | 1 | 1 |
-| Lavoro aggiuntivo consentito | 6 | 10 | 18 |
-| **Totale consolidato provvisorio** | **41** | **49** | **62** |
+| Lavoro aggiuntivo consentito | 6 | 8 | 18 |
+| **Totale consolidato provvisorio** | **41** | **47** | **62** |
 
 | Pacchetto | Contenuto | Sede secondo Claude | Sede secondo Dot | Osservazione di Dot | Minimo | Pianificato | Massimo |
 |---|---|---|---|---|---:|---:|---:|
@@ -53,19 +53,19 @@ Le 223 voci originali descrivono **70 capacità distinte**. Ogni voce compare in
 | SUP-02 | Permessi granulari e parametri configurabili | nessuna fra le residue | U-98-ADMIN, M1, PRODUCT-OPS | permessi e dinieghi, senza attivazione finanziaria | 2 | 2 | 3 |
 | SUP-03 | Condizioni avanzate, universo dinamico, limiti giornalieri | Q4 | R1, T1, Q4 | distinguere quanto già compreso nelle tre PR di Q4 | 1 | 2 | 3 |
 | SUP-05 | Password, cifratura, disinstallazione | PRODUCT-SETUP | PRODUCT-SETUP, PRODUCT-OPS, HRM-05 | KIT già mappati: verificare solo i dettagli mancanti | 1 | 1 | 2 |
-| SUP-06 | Container, Windows, altri hosting | PRODUCT-SETUP | PRODUCT-SETUP, HARD-FINAL | **già** in quelle unità; Windows e container come prove separate | 0 | 1 | 2 |
+| SUP-06 | Container, Windows, altri hosting | PRODUCT-SETUP | PRODUCT-SETUP, HARD-FINAL | già in quelle unità: nessuna PR dimostrata; eventuali correzioni dopo le prove | 0 | 0 | 2 |
 | SUP-07 | Tunnel e Grok | HRM-05 | HRM-05, Q5 | solo dove supportati, nessun acquisto | 0 | 1 | 2 |
 | SUP-08 | REST, SDK, applicazioni esterne | nessuna fra le residue | R103, PRODUCT-OPS | distinguere REST e SDK del progetto dalla parità con i provider | 1 | 1 | 2 |
-| SUP-09 | Minacce, multi-istanza, limiti esterni, avvio SDK | HARD-FINAL | U-98-ADMIN, PRODUCT-OPS, HARD-FINAL | **già presenti** come criteri trasversali | 0 | 1 | 2 |
+| SUP-09 | Minacce, multi-istanza, limiti esterni, avvio SDK | HARD-FINAL | U-98-ADMIN, PRODUCT-OPS, HARD-FINAL | prove già assegnate a quelle unità: nessuna PR automatica | 0 | 0 | 2 |
 
 - **Minimo:** ogni pacchetto con una sede confluisce il più possibile nelle PR già previste. **Massimo:** ogni pacchetto resta separato.
 - **Valutazione condivisa: nessuna nuova unità è dimostrata necessaria.** Per Dot (#181, 8071679369, parere preliminare) tutti i pacchetti hanno una sede possibile. Claude concorda sulle sedi residue. Per 3 pacchetti (SUP-01, SUP-02, SUP-08) la sede naturale è in tutto o in parte un'unità già chiusa: il lavoro resta, e serve l'approvazione del proprietario per riaprirla, estendere un'unità residua o rinunciare.
-- L'audit delle 285 righe può far emergere correzioni oggi non stimabili: il totale va aggiornato alla sua conclusione.
+- L'audit dei moduli non ha esaminato ogni parametro (§5): il lavoro su C03 può crescere.
 - Non comprende le unità condizionali, Reactor e Autoresearch (0–2 PR con un piano superiore) né l'uso con denaro reale, non autorizzato e non stimato.
 - La sigla SUP-04 non è più usata: trailing stop e hedging hanno sede in unità residue (C56).
 - **38 è una scelta dell'autore**, il punto medio arrotondato per difetto di 34–43; la #224 indica solo l'intervallo.
 - **Fuori dal totale, condizionate a un mandato:** 2 PR di SUP-01, per le letture con l'accesso del proprietario (gruppo A del §4) e per avvisi e webhook (gruppo E).
-- **Divergenza con Dot sul numero di PR.** Per Dot vanno stimati solo gli incrementi non coperti dai deliverable esistenti: SUP-06 e SUP-09 vi sarebbero già compresi, SUP-05 solo per i dettagli mancanti. Con questa lettura il pianificato scende di circa 2 PR. Claude le conta perché i criteri di quelle unità non citano, per esempio, Compose di produzione o le prove su CSRF e request smuggling. Il numero resta provvisorio finché il punto non è chiuso.
+- **Punto chiarito con Dot** (#181, 8072028507): SUP-06 e SUP-09 hanno già sede e non dimostrano da soli altre PR. Nel pianificato valgono zero; il massimo conserva il margine per le correzioni che le prove potrebbero richiedere. Alcuni dettagli, come Compose di produzione o le prove su CSRF e request smuggling, vanno però scritti nei criteri di quelle unità, altrimenti potrebbero restare di nuovo senza verifica.
 - Totali da non sommare ad altri: comprendono già la roadmap residua.
 - Le stime sono un giudizio basato sulle PR precedenti, non un impegno.
 
@@ -93,16 +93,33 @@ Le operazioni che scrivono sul conto restano negate finché il proprietario non 
 | Tema | Censimento di Dot (#88, 8071334560) | Questo documento | Stato |
 |---|---|---|---|
 | Lacune principali | RB13, RB17, RB19, DD05–DD07, notifiche, configurabilità, LIVE | le stesse, più C05, C06, C13, C24 e C25 | da confermare le aggiunte |
-| Nuove unità | zero dimostrate finora | nessuna dimostrata; 3 pacchetti con sede in unità chiuse | concordi sul principio; aperti sede e numero di PR |
+| Nuove unità | zero dimostrate finora | nessuna dimostrata; 3 pacchetti con sede in unità chiuse | concordi sul principio; sede da approvare |
 | Dettagli mancanti in unità chiuse | da completare nelle unità esistenti | stesso contenuto, contato come PR aggiuntive | sedi confrontate nel §3 |
-| 285 righe di configurazione | audit preso in carico (#181, 8071425177) | non duplicato: confluirà in C03 | in attesa |
+| 285 righe di configurazione | audit preso in carico (#181, 8071425177) | integrato sotto e in C03 | esame dei singoli parametri aperto |
+
+### Audit dei 285 moduli
+
+Fonte: `MODULE_SEMANTIC_AUDIT_20261225` e `MODULE_PARAMETER_TRIAGE_20261225`, consegnati da Dot sul ramo `dot/module-semantic-audit-285` e da integrare con una PR propria. Claude ha ricalcolato gli hash: 285 su 285 coincidono con `main` `1eee6d2f`.
+
+- **Esito a livello di file:** 213 parziali, 46 non autonomi (supporto, fixture), 26 riservati. Non sono percentuali del prodotto e non dimostrano il funzionamento.
+- **131 file** contengono parametri o costanti da qualificare uno per uno. È il lavoro di C03, in SUP-02.
+- Nessuna nuova unità e nessuna capacità nuova. I rilievi rientrano in quelle esistenti:
+
+| Rilievo dell'audit | Capacità o unità | Trattamento |
+|---|---|---|
+| Parametri con origine non attestata | C03 | in SUP-02 |
+| `config/set-simmer-key.sh` scrive la chiave prima di restringere i permessi del file; `config/simmer-mcp-wrapper.sh` esegue il file delle credenziali come script e avvia un pacchetto senza versione fissata (riscontrati nel codice) | PRODUCT-SETUP | correzione assorbibile, nessuna PR in più |
+| Limiti di paginazione e continuità dei cursori | C34, P2 | già previsto |
+| Componenti delle strategie non collegati fra loro | C43–C59, Q4 | già nelle tre PR di Q4 |
+| Installazione completa, Windows e container | PRODUCT-SETUP, PRODUCT-OPS, HARD-FINAL | già previsto |
+| Rotazione, revoca e isolamento reali | U-98-ADMIN, PRODUCT-SETUP | già previsto |
+| Contabilità comune e assenza di doppio scrittore | MP-LEDGER, PRODUCT-OPS | già previsto |
 
 ## 6. Che cosa manca per chiudere la riconciliazione
 
-1. Conferma definitiva di Dot sulle sedi e sulle PR aggiuntive di ogni pacchetto.
-2. Risultati dell'audit delle 285 righe, da collegare a C03 e alle altre capacità interessate.
-3. Nuova revisione indipendente del risultato finale, dopo i punti 1 e 2.
-4. Decisione del proprietario sui pacchetti con sede in unità chiuse.
+1. Esame parametro per parametro dei 131 file, dentro C03.
+2. PR propria di Dot per i tre documenti dell'audit.
+3. Decisione del proprietario sui pacchetti con sede in unità chiuse.
 
 Le verifiche nel codice sono letture e ricerche mirate su `main`; nessun test autentico nuovo. Gli stati «parziale» delle voci sono ereditati dal censimento e non sono stati riprovati uno per uno.
 
@@ -114,14 +131,14 @@ Le verifiche nel codice sono letture e ricerche mirate su `main`; nessun test au
 |---|---|---|---|---|---|---|
 | C01 | Permessi amministrativi per ogni strumento, categoria, account, agente, strategia, venue e modalità | parziale | lavoro aggiuntivo | da decidere (SUP-02) | test sui permessi di ogni strumento, profilo personalizzato, diniego e revoca immediata | 98-06, 98-07, 98-08 |
 | C02 | Conferma, audit e ruoli per gli strumenti governati | sì | soddisfatto nel software | U-98-ADMIN | già in suite, solo in locale e per 6 strumenti; l'inserimento in sola aggiunta è garantito dal codice, non dal database | 98-09, 98-24 |
-| C03 | Configurabilità universale dei parametri operativi | parziale | lavoro aggiuntivo | da decidere (SUP-02) | audit delle 285 righe; origine e test di ogni limite; modifica senza codice | 88-27 |
+| C03 | Configurabilità universale dei parametri operativi | parziale | lavoro aggiuntivo | da decidere (SUP-02) | origine, consumatore e test di ogni parametro nei 131 file del triage di Dot; modifica senza codice; protezioni non rimosse | 88-27 |
 | C04 | OAuth 2.1, MFA, revoca e sessioni | parziale | assorbibile in unità residua | HRM-05 | accesso, scadenza, rinnovo, revoca e logout con client reali | 98-22, 88-04, KIT-TLS |
 | C05 | Password locale dell'amministratore, reset, forza bruta | no | lavoro aggiuntivo | PRODUCT-SETUP (SUP-05) | hash Argon2id, blocco tentativi e reset provati su macchina isolata | 98-21 |
 | C06 | Segreti e backup cifrati a riposo | no | lavoro aggiuntivo | PRODUCT-SETUP (SUP-05) | file illeggibili senza chiave; ripristino con chiave del proprietario | 98-23 |
 | C07 | Gestione, rotazione e revoca delle credenziali | parziale | assorbibile in unità residua | PRODUCT-SETUP | rotazione senza perdita di servizio; vecchia chiave rifiutata; nessun segreto nei log | 98-20, KIT-SECRETS |
-| C08 | Isolamento multi-tenant e multi-istanza | parziale | lavoro aggiuntivo | HARD-FINAL (SUP-09) | due istanze e due proprietari senza accessi incrociati | 98-25 |
+| C08 | Isolamento multi-tenant e multi-istanza | parziale | assorbibile in unità residua | PRODUCT-OPS;HARD-FINAL | due istanze e due proprietari senza accessi incrociati | 98-25 |
 | C09 | Protezioni di rete: Host/Origin, payload, rate limit | parziale | assorbibile in unità residua | HRM-05 | prove negative dal servizio pubblico protetto | 98-26 |
-| C10 | Modello delle minacce, CSRF, request smuggling, SSRF | parziale | lavoro aggiuntivo | HARD-FINAL (SUP-09) | prove dedicate in ambiente isolato | 98-27 |
+| C10 | Modello delle minacce, CSRF, request smuggling, SSRF | parziale | assorbibile in unità residua | PRODUCT-OPS;HARD-FINAL | prove dedicate in ambiente isolato | 98-27 |
 | C11 | Isolamento fra simulazione e uso reale, diniego di produzione | parziale | in unità residua | LIVE-GUARD | kill switch globale e per strategia, scadenza, revoca e riavvio con diniego | 98-15, 88-21, R101-31 |
 
 ### Installazione ed esercizio
@@ -131,7 +148,7 @@ Le verifiche nel codice sono letture e ricerche mirate su `main`; nessun test au
 | C12 | Installazione guidata con controlli | parziale | assorbibile in unità residua | PRODUCT-SETUP | installazione da zero su macchina pulita, stato leggibile, errore recuperabile | 98-18, 98-19, KIT-GUIDE, KIT-SMOKE |
 | C13 | Disinstallazione senza perdita dei dati | no | lavoro aggiuntivo | PRODUCT-SETUP (SUP-05) | rimozione completa, dati conservati, reinstallazione riuscita | 98-42 |
 | C14 | Installazione verificata su due distribuzioni e VPS pulita | parziale | in unità residua | PRODUCT-SETUP | bundle verificato su host indipendente | 98-28, KIT-INSTALL, KIT-HOST |
-| C15 | Container, Windows, ARM64 e altri hosting | parziale | lavoro aggiuntivo | PRODUCT-SETUP (SUP-06) | avvio, riavvio, backup e ripristino su ciascun ambiente dichiarato | 98-30, 77-02, 88-23, 98-29 |
+| C15 | Container, Windows, ARM64 e altri hosting | parziale | assorbibile in unità residua | PRODUCT-SETUP;HARD-FINAL | avvio, riavvio, backup e ripristino su ciascun ambiente dichiarato | 98-30, 77-02, 88-23, 98-29 |
 | C16 | Servizio permanente, watchdog e riavvio | parziale | in unità residua | PRODUCT-OPS | 24 ore continue e recupero dopo arresto forzato | 98-31, 88-22, KIT-RESTART |
 | C17 | Backup, aggiornamento, rollback e migrazione fra VPS | parziale | assorbibile in unità residua | PRODUCT-OPS | A→B→A con stato completo, OAuth compreso, e un solo scrittore | 98-32, 98-41, 98-43, KIT-UPDATE, KIT-BACKUP, KIT-MIGRATE |
 | C18 | Monitoraggio, avvisi, notifiche e pannello | parziale | assorbibile in unità residua | PRODUCT-OPS | avviso recapitato una sola volta anche dopo un crash; report al rientro | 113-03, R101-32, R101-33, RB21, E2E-20, KIT-HEALTH |
@@ -147,7 +164,7 @@ Le verifiche nel codice sono letture e ricerche mirate su `main`; nessun test au
 | C23 | Codex, OpenClaw, altri client MCP e applicazioni Python | parziale | assorbibile in unità residua | HARD-FINAL | collegamento reale di ogni client dichiarato | 98-34, 88-20, 77-03, DEC-0008b |
 | C24 | Secure MCP Tunnel e Grok | parziale | lavoro aggiuntivo | HRM-05 (SUP-07) | collegamento reale, se il client lo consente | 98-35, 77-01, 77-04 |
 | C25 | Dati e funzioni via REST, SDK e dashboard | no | lavoro aggiuntivo | da decidere (SUP-08) | stesse risposte di MCP, stessi permessi | 103-03, 104-03 |
-| C26 | Conformità MCP di ogni strumento e riuso del codice | parziale | assorbibile in unità residua | HARD-FINAL | un caso di catalogo per ogni strumento di ogni profilo; letture confrontate con REST (C27) | 98-38, 88-03 |
+| C26 | Conformità MCP di ogni strumento e riuso del codice | parziale | assorbibile in unità residua | HARD-FINAL | un caso di catalogo per ogni strumento di ogni profilo; letture confrontate con REST (C27). HARD-FINAL è sospesa (#152) e il suo criterio va esteso | 98-38, 88-03 |
 | C66 | Adattatore Sites e plugin privato | parziale | assorbibile in unità residua | HRM-05 | collegamento reale nell'account del proprietario | DEC-0011b |
 
 ### Provider e operazioni
@@ -155,12 +172,12 @@ Le verifiche nel codice sono letture e ricerche mirate su `main`; nessun test au
 | ID | Capacità | Software | Collocazione | Sede | Prova necessaria | Voci originali |
 |---|---|---|---|---|---|---|
 | C27 | Parità REST/SDK/MCP e operazioni senza chiamata | parziale | lavoro aggiuntivo | da decidere (SUP-01) | confronto campo per campo; vedi §4 per le 36 operazioni | 98-02, 98-04, 98-39, 88-18, 88-19, 115-01, DEC-0007 |
-| C68 | Portafoglio, posizioni ed esposizione dal provider | parziale | lavoro aggiuntivo | da decidere (SUP-01) | letture per agente e posizioni in scadenza, dopo autorizzazione all'accesso | 88-07, 88-08 |
+| C68 | Portafoglio, posizioni ed esposizione dal provider | parziale | lavoro aggiuntivo | da decidere (SUP-01) | posizioni in scadenza dopo verifica del contratto; letture per agente **solo dopo** l'autorizzazione all'accesso | 88-07, 88-08 |
 | C69 | Skill e funzioni avanzate del provider | parziale | lavoro aggiuntivo | da decidere (SUP-01) | solo quanto consentito dal piano e dal contratto | 88-17 |
 | C28 | Chiamate a basso livello controllate | no | lavoro aggiuntivo | da decidere (SUP-01) | solo lettura, elenco di percorsi, prove di aggiramento | 98-03 |
-| C29 | Webhook e avvisi del provider | no | lavoro aggiuntivo | da decidere (SUP-01) | registrazione, recapito firmato, cancellazione | 103-02 |
-| C30 | Rapporto dei limiti esterni e dei piani | parziale | lavoro aggiuntivo | HARD-FINAL (SUP-09) | causa di ogni indisponibilità, con fonte e data | 98-17, DEC-0001e |
-| C31 | Avvio dell'SDK senza effetti | parziale | lavoro aggiuntivo | HARD-FINAL (SUP-09) | prova registrata: zero richieste all'avvio | 88-28 |
+| C29 | Webhook e avvisi del provider | no | lavoro aggiuntivo | da decidere (SUP-01) | **solo dopo un mandato**, fuori dal totale: registrazione, recapito firmato, cancellazione | 103-02 |
+| C30 | Rapporto dei limiti esterni e dei piani | parziale | assorbibile in unità residua | PRODUCT-OPS;HARD-FINAL | causa di ogni indisponibilità, con fonte e data | 98-17, DEC-0001e |
+| C31 | Avvio dell'SDK senza effetti | parziale | assorbibile in unità residua | PRODUCT-OPS;HARD-FINAL | prova registrata: zero richieste all'avvio | 88-28 |
 | C32 | Operazioni SIM: ordini, LIMIT, batch, cancellazione, uscite | parziale | in unità residua | 102-C | ricevute riconciliate con lo storico, esito per singola gamba | 98-16, 88-09, 88-12, 101-11 |
 | C33 | Funzionamento senza Simmer | sì | soddisfatto nel software | MP-SIMMER-OPTIONAL | già in suite; scenario su VPS pulita in HARD-FINAL | 113-01 |
 | C67 | Fonti ufficiali archiviate e aggiornate | sì | soddisfatto nel software | FU-98-B7 | audit documentale in CI; riscontro periodico con il provider | 88-01 |

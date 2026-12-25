@@ -7,10 +7,10 @@ Completa `ROADMAP_AUDIT_78_20261225.md` (PR #224, integrata), che parte dalle un
 
 ## 1. Risposta breve
 
-- Voci esaminate: **223**. Coperte da un'unità: **128**. Parzialmente coperte: **79**. Senza unità: **10**. Sospese o non applicabili: **5**. Escluse dal proprietario: **1**.
-- «Coperto» significa che un'unità esistente ne risponde, **non** che la funzione sia pronta: delle 128 coperte, solo 21 hanno oggi il software completo.
-- Delle voci parziali o mancanti: 26 hanno sede in unità residue, la cui stima è già nella #224, 56 richiedono lavoro **aggiuntivo**, 7 riguardano l'uso con denaro reale.
-- Lavoro aggiuntivo consentito: **8 pacchetti, circa 10–18 PR** in teoria.
+- Voci esaminate: **223**. Coperte da un'unità: **127**. Parzialmente coperte: **80**. Senza unità: **10**. Sospese o non applicabili: **5**. Escluse dal proprietario: **1**.
+- «Coperto» significa che un'unità esistente ne risponde, **non** che la funzione sia pronta: delle 127 coperte, solo 21 hanno oggi il software completo.
+- Delle voci parziali o mancanti: 27 hanno sede in unità residue, la cui stima è già nella #224, 56 richiedono lavoro **aggiuntivo**, 7 riguardano l'uso con denaro reale.
+- Lavoro aggiuntivo consentito: **8 pacchetti, circa 8–18 PR** in teoria.
 - Completare le 78 unità così come sono scritte non basta quindi a soddisfare tutti i requisiti originali.
 
 **Regola di classificazione.** Coperto: il criterio di un'unità ne risponde, anche se è ancora da sviluppare. Parziale: un'unità è indicata come sede, ma è chiusa senza la funzione o il suo criterio non la cita. Mancante: nessuna sede trovata nel DAG o nei registri.
@@ -20,7 +20,7 @@ Completa `ROADMAP_AUDIT_78_20261225.md` (PR #224, integrata), che parte dalle un
 | Fonte | Totale | Coperti | Parziali | Mancanti | Sospesi o non applicabili | Esclusi |
 |---|---:|---:|---:|---:|---:|---:|
 | #98 corpo | 38 | 14 | 16 | 7 | 1 | 0 |
-| #98 commenti | 4 | 2 | 2 | 0 | 0 | 0 |
+| #98 commenti | 4 | 1 | 3 | 0 | 0 | 0 |
 | #101 corpo | 10 | 9 | 0 | 0 | 0 | 1 |
 | #101 audit R101-01–35 | 35 | 25 | 10 | 0 | 0 | 0 |
 | #101 regole RB, scoperta DD, bozze DR | 40 | 22 | 18 | 0 | 0 | 0 |
@@ -30,7 +30,7 @@ Completa `ROADMAP_AUDIT_78_20261225.md` (PR #224, integrata), che parte dalle un
 | #88 percorsi di prodotto KIT | 13 | 11 | 2 | 0 | 0 | 0 |
 | Altre decisioni del proprietario | 14 | 7 | 6 | 0 | 1 | 0 |
 | Controllo incrociato #77, #103, #104, #113, #115 | 19 | 5 | 10 | 3 | 1 | 0 |
-| **Totale** | **223** | **128** | **79** | **10** | **5** | **1** |
+| **Totale** | **223** | **127** | **80** | **10** | **5** | **1** |
 
 Le voci **non sono funzioni uniche**: lo stesso bisogno compare in più issue (per esempio 98-35 e 77-01, R101-09 e RB09, KIT-MIGRATE e 98-32). I totali misurano la copertura delle fonti, non l'avanzamento. I pacchetti del §5 sono invece senza doppioni.
 
@@ -69,12 +69,12 @@ Le voci **non sono funzioni uniche**: lo stesso bisogno compare in più issue (p
 | SUP-02 | Permessi per ogni strumento e categoria, profili personalizzati, parametri configurabili | 2–3 | protezioni e limiti dei provider restano fissi | 98-06, 98-07, 98-08, 88-27 |
 | SUP-03 | Condizioni non previste da Q4: evento, orario, punteggio, variazione percentuale, perdita giornaliera e consecutiva, stake percentuale, universo dinamico | 2–3 | solo dati pubblicati dai provider; solo simulazione | R101-04, R101-06, R101-08, R101-09, R101-12, R101-14, R101-20, RB02, RB03, RB04, RB08, RB09, RB10, RB11, RB13, RB17, RB18, RB22, DD05, DD06, DD07, E2E-13, E2E-15, 88-14 |
 | SUP-05 | Password locale con reset e protezione da forza bruta, segreti e backup cifrati, disinstallazione | 1–2 | chiavi e fattori di accesso restano al proprietario | 98-21, 98-23, 98-42 |
-| SUP-06 | Compose di produzione, Windows e altri hosting | 1–2 | nessun host disponibile; alcuni a pagamento | 98-30, 88-23, 77-02 |
+| SUP-06 | Compose di produzione, Windows e altri hosting | 0–2 | nessun host disponibile; alcuni a pagamento | 98-30, 88-23, 77-02 |
 | SUP-07 | Secure MCP Tunnel e Grok | 1–2 | disponibilità e condizioni dei client; accessi del proprietario | 98-35, 77-01, 77-04 |
 | SUP-08 | Dati e funzioni via REST e SDK del progetto | 1–2 | risorse della VPS Basic | 103-03, 104-03 |
-| SUP-09 | Prove CSRF, request smuggling e SSRF, multi-istanza, rapporto dei limiti esterni, avvio sicuro dell'SDK | 1–2 | la verifica legale non è software | 98-17, 98-25, 98-27, 88-28, DEC-0001e |
+| SUP-09 | Prove CSRF, request smuggling e SSRF, multi-istanza, rapporto dei limiti esterni, avvio sicuro dell'SDK | 0–2 | la verifica legale non è software | 98-17, 98-25, 98-27, 88-28, DEC-0001e |
 
-Totale: **8 pacchetti, 10–18 PR**. Sono stime di massima, basate sulla dimensione delle PR precedenti. Le PR già stimate nella #224 non sono comprese. La matrice unica `REQUIREMENTS_MATRIX_20261225.md` dà la stima consolidata. Un pacchetto può diventare un'unità nuova o l'estensione di una esistente: decide il proprietario.
+Totale: **8 pacchetti, 8–18 PR**. Sono stime di massima, basate sulla dimensione delle PR precedenti. Le PR già stimate nella #224 non sono comprese. La matrice unica `REQUIREMENTS_MATRIX_20261225.md` dà la stima consolidata. Un pacchetto può diventare un'unità nuova o l'estensione di una esistente: decide il proprietario.
 
 ### 5.2 Da completare in unità residue, senza PR aggiuntive
 
@@ -83,7 +83,7 @@ Lacune con una sede residua nella #224 o nei registri. Non sono contate nel tota
 | Unità residua | Requisiti da completare lì |
 |---|---|
 | HRM-05 | 98-22, 98-26, DEC-0011b |
-| HARD-FINAL | 98-34, 88-20, DEC-0008b, 77-03 |
+| HARD-FINAL | 98-34, 98-38, 88-20, DEC-0008b, 77-03 |
 | Q4 | R101-07, R101-17, RB07, RB12, RB19, 88-11, DEC-0001b, 103-01 |
 | PRODUCT-SETUP | 98-18, 98-20, KIT-SECRETS |
 | PRODUCT-OPS | 98-41, R101-33, RB21, E2E-20, KIT-BACKUP, DEC-0011, 113-02, 113-03 |
@@ -124,7 +124,7 @@ Lo stesso giorno un secondo censimento indipendente è stato pubblicato in [#88]
 | Punto | Esito |
 |---|---|
 | Attivazione LIVE della #98 fuori dal DAG | concordi |
-| Configurabilità universale (88-27): 285 moduli censiti, nessuno esaminato nel merito | concordi; l'audit di quelle 285 righe è stato preso in carico (#181, 8071425177) |
+| Configurabilità universale (88-27): 285 moduli censiti, esaminati da Dot a livello di file, non parametro per parametro | concordi; consegna in #181, 8072028507 |
 | Uso con denaro reale | concordi: requisiti mancanti, nessuna stima |
 | RB13, RB17, trailing stop, hedging, DD05–DD07, notifiche: deboli o assenti nei criteri | concordi |
 | Nuove unità necessarie | concordi: nessuna dimostrata finora. **Divergenti** sul lavoro aggiuntivo, qui stimato in 8 pacchetti; il confronto aggiornato è in `REQUIREMENTS_MATRIX_20261225.md` |
@@ -202,7 +202,7 @@ Dalla revisione indipendente R2 (approvabile, sette rilievi non bloccanti):
 
 | ID | Requisito | Copertura | Unità | Software oggi | Lacuna | Limitazione |
 |---|---|---|---|---|---|---|
-| 98-38 | FU-98-A: conformità di ogni strumento esposto | coperto | FU-98-A | parziale | provati tre profili con fixture; confronto campo per campo non eseguito (88-18) | prove provider separate |
+| 98-38 | FU-98-A: conformità di ogni strumento esposto | parziale | FU-98-A, HARD-FINAL | parziale | provati tre profili con fixture; confronto campo per campo non eseguito (88-18) | prove provider separate |
 | 98-39 | FU-98-B7: «una scheda per operazione» dopo il registro | parziale | FU-98-B7, SIMMER-IMPORT-WRITE, SIMMER-SETTINGS-WRITE | parziale | registro consegnato; 4 operazioni hanno unità condizionali, 36 restano senza scheda | in parte richiede un piano superiore |
 | 98-40 | dati realtime, eventi e salute del collector esposti via MCP | coperto | R103, Q4 | parziale | flussi non collegati al collector comune | - |
 | 98-41 | persistenza OAuth e sua migrazione, con backup sigillato di chiavi e segreti | parziale | HRM-05, PRODUCT-OPS | parziale | prova solo in laboratorio; lo stack completo è NOT_RUN | segreti sotto controllo del proprietario |
