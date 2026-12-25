@@ -1,7 +1,7 @@
 import json
 import unittest
 
-from simmer_master.multiprovider.sx_discovery import read_toronto_catalog
+from simmer_master.multiprovider.sx_discovery import _read_context_snapshot, read_toronto_catalog
 from simmer_master.multiprovider.sx_v3_read import SXV3Read, TORONTO
 
 A = "0x" + "a" * 64
@@ -46,6 +46,19 @@ class TorontoDiscoveryTests(unittest.TestCase):
                 # Existing normalized D1 output stays stable.
                 self.assertEqual(result.rows, ({"marketHash":A,"sportXEventId":"L8"},))
                 self.assertEqual(self.requests[0][1]["eventId"],"L8")
+
+    def test_published_names_with_a_tab_are_not_silently_omitted(self):
+        names = {"outcomeOneName": "a\tb", "group1": "c\r\nd", "leagueLabel": "Sail GP\t"}
+        result = read_toronto_catalog(self.reader([(200, {"markets": [
+            {"marketHash": A, **names, "status": "ACTIVE\t", "sportLabel": "x\x1b"}]})]), filters={})
+        # A status is not a name, and other control characters stay refused.
+        self.assertEqual(result.rows, ({"marketHash": A, **names},))
+        for kind, filters, row in (
+                ("sports", {}, {"sportId": 1, "label": "a\t"}), ("leagues", {}, {"leagueId": 1, "sportId": 1, "label": "a\t"}),
+                ("events", {"leagueId": 8}, {"eventId": "L8", "leagueId": 8, "sportId": 1, "status": 1,
+                                             "participantOneName": "a\tb", "participantTwoName": "c\nd", "leagueLabel": "e\t"})):
+            with self.subTest(kind=kind):
+                self.assertEqual(_read_context_snapshot(self.reader([(200, [row])]), kind, filters, 30).rows, (row,))
 
     def test_market_event_conflicting_invalid_and_missing_identity(self):
         for identity in ({"sportXeventId":"L8","sportXEventId":"L9"},
