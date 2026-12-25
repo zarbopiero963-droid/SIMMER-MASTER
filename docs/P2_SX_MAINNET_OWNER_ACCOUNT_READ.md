@@ -26,6 +26,12 @@ SX_MAINNET_READ_API_KEY=...
 SX_MAINNET_EXPECTED_SAFE_ADDRESS=0x...
 ```
 
+In alternativa, senza copiare la chiave, indicare il file originale
+`sxbet real key.txt`, tra virgolette per gli spazi: il programma legge anche
+`sxbet safe wallet.txt` nella stessa cartella. Ognuno contiene solo il valore, su
+una riga. Valgono gli stessi controlli; se manca o non è sicuro uno dei due, non
+parte nulla.
+
 - **Indirizzo:** il **Safe** del conto, non il proxy e non l'indirizzo personale.
 - **File e cartella:** 0600 e 0700 dello stesso utente, percorso assoluto senza
   link simbolici; Linux. È diverso da `mainnet-read.env` del
