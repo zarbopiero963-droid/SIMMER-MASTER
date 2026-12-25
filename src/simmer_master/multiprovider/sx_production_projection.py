@@ -7,14 +7,26 @@ from decimal import Decimal
 import re
 
 
+# Published display names: SX Bet does publish some with a tab. Only ordinary
+# breaks are accepted, only here, and the value is retained exactly as published.
+NAMES=frozenset("label leagueLabel sportLabel outcomeLabel outcomeOneName outcomeTwoName outcomeVoidName "
+                "teamOneName teamTwoName participantOneName participantTwoName group1 group2".split())
+_BREAKS=str.maketrans("\t\n\r","   ")
+
+
+def without_breaks(value):
+    """The text to validate for a display name; never the text to return."""
+    return value.translate(_BREAKS) if type(value) is str else value
+
+
 def _fields(text="", ints="", numbers="", flags="", **nested):
-    return {**{k:"text" for k in text.split()},**{k:"int" for k in ints.split()},
+    return {**{k:"name" if k in NAMES else "text" for k in text.split()},**{k:"int" for k in ints.split()},
             **{k:"number" for k in numbers.split()},**{k:"bool" for k in flags.split()},**nested}
 
 
 _LEAGUE=_fields("label","leagueId sportId",flags="active",eventsByType=("map","int"))
 _FIXTURE=_fields("participantOneName participantTwoName externalEventId startDate leagueLabel eventId sportXeventId sportXEventId",
-                 numbers="status leagueId sportId",participants=["text"])
+                 numbers="status leagueId sportId",participants=["name"])
 _SCORE=_fields("currentPeriod extra periodTime sportXeventId sportXEventId createdAt updatedAt",
                ints="leagueId sportId teamOneScore teamTwoScore",
                periods=[_fields("label teamOneScore teamTwoScore",flags="isFinished")])
@@ -69,8 +81,9 @@ def _project(value,schema,depth=0):
         return {key:_project(v,schema[1],depth+1) for key,v in value.items()}
     if value is None and schema in {"nullable_number","nullable_text"}:
         return None
-    if schema in {"text","nullable_text"}:
-        if type(value) is str and len(value)<=65536 and not any(ord(c)<32 or ord(c)==127 for c in value):
+    if schema in {"text","nullable_text","name"}:
+        checked=without_breaks(value) if schema=="name" else value
+        if type(value) is str and len(value)<=65536 and not any(ord(c)<32 or ord(c)==127 for c in checked):
             return value
     elif schema=="int":
         if type(value) is int:

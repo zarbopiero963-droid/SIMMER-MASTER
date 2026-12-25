@@ -171,6 +171,20 @@ class AccountTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual((out["market_link"], "market" in out["not_returned"], "market" in out), (link, listed, not listed))
                 self.assertEqual((out["marketHash"], out["totalStake"]), (own, "300"))
 
+    async def test_a_published_name_with_a_tab_does_not_hide_the_page(self):
+        market = ROWS[POSITIONS]["market"]
+        names = {"leagueLabel": "Sail GP\t", "teamOneName": "a\r\nb", "outcomeVoidName": None}
+        [row] = (await self.one(Wire(page(POSITIONS, ROWS[POSITIONS] | {"market": market | names})), POSITIONS)).structured_content["positions"]
+        self.assertEqual({key: row["market"][key] for key in names}, names)
+        # Text is the published type; a number keeps leaving as a string, as before.
+        [row] = (await self.one(Wire(page(POSITIONS, ROWS[POSITIONS] | {"market": market | {"group1": 1.5}})), POSITIONS)).structured_content["positions"]
+        self.assertEqual(row["market"]["group1"], "1.5")
+        for change in ({"leagueLabel": "a\x1bb"}, {"leagueLabel": "a\ud800"}, {"leagueLabel": SAFE + "\tb"},
+                       {"leagueLabel": "a\t" * 257}, {"status": "ACTIVE\t"}, {"sportXeventId": "e\t"}):
+            with self.subTest(change=change):
+                self.refused(await self.one(Wire(page(POSITIONS, ROWS[POSITIONS] | {"market": market | change})), POSITIONS),
+                             "INVALID_RESPONSE")
+
     async def test_another_token_is_never_named_as_the_active_asset(self):
         for change in ({"tokenAddress": USER}, {"escrowAddress": USER}):
             [row] = (await self.one(Wire(page(LEDGER, ROWS[LEDGER] | change)), LEDGER)).structured_content["entries"]

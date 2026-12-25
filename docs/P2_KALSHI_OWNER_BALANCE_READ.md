@@ -24,8 +24,11 @@ Non è una firma di transazione e non può autorizzare ordini o trasferimenti.
 - **Permesso sufficiente:** solo `read::portfolio_balance`.
 - **Attenzione:** una chiave creata senza indicare i permessi riceve `read` e
   `write`, cioè accesso completo. Non usarla qui.
-- Il programma non può verificare i permessi della chiave: `key_scope` è sempre
-  `NOT_CHECKED`. Vanno controllati dal proprietario nel proprio conto.
+- **Permessi non verificati dal programma:** `key_scope` è sempre `NOT_CHECKED`.
+  Kalshi pubblica i permessi di ogni chiave con
+  [GET /api_keys](https://docs.kalshi.com/api-reference/api-keys/get-api-keys), ma
+  quella richiesta esige `read`, più ampio del permesso consigliato qui, ed elenca
+  tutte le chiavi del conto. Questo lettore non la invia.
 - Le chiavi Demo e Production sono separate; nomi e file Demo non vengono letti.
 
 ## Avvio locale esplicito
