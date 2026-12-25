@@ -14,6 +14,7 @@ from time import monotonic
 from urllib.parse import unquote_plus
 
 from .ledger import Account
+from .sx_production_projection import NAMES, without_breaks
 from .sx_safe import SXSafeRead, TORONTO_CHAIN_ID, WALLET_READ, WalletReadBinding
 from .sx_toronto_runtime import ReadConfig, _curl_get, _reject_secret_echo, _transport
 from .sx_toronto_orders_read import TorontoOrdersRead, OrdersReadBinding, ORDERS_READ, _HEX, _CLIENT
@@ -102,7 +103,8 @@ def _project_fields(row, fields):
             if key in _IDS and (type(v) is not str or not _ID.fullmatch(v)): raise ReadError('INVALID_RESPONSE')
             if key in _HASHES and not (key=='quarterlineMarketHash' and v is None) and (type(v) is not str or not re.fullmatch(_HEX,v)):
                 raise ReadError('INVALID_RESPONSE')
-            out[key]=_value(v)
+            checked=_value(without_breaks(v) if key in NAMES else v)
+            out[key]=v if key in NAMES and type(v) is str else checked
     return out
 
 

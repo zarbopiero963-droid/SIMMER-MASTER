@@ -74,6 +74,8 @@ dalla stessa chiave usata al punto 2.
   conta le righe già viste: non sommarle due volte. Per i movimenti è `null`,
   perché il provider non pubblica un identificativo.
 - **Importi:** stringhe in unità base, come pubblicate. Nessuna conversione, somma o totale.
+- **Nomi:** squadre, campionati ed esiti restano come pubblicati, compresi eventuali
+  tabulazioni o a capo.
 - **`null` e assente:** `null` è il valore pubblicato; i campi assenti sono elencati
   in `not_returned`, quelli interni con il punto (`odds.outcomeTwo`). Nessuno dei
   due significa zero. Per la scadenza degli ordini vale `expiryState`; nel saldo

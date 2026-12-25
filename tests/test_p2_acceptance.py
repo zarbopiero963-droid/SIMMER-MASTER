@@ -191,6 +191,35 @@ class KalshiSeriesTests(IsolatedAsyncioTestCase):
         for data in (result.structured_content, json.loads(result.content[0].text)):
             self.assertEqual(data["data"]["market"]["rules_primary"], text)
 
+    async def test_one_sx_name_with_a_tab_does_not_hide_the_whole_list(self):
+        # Shape read from the provider on 2026-12-25: one label in 1905 ends with a tab.
+        rows = [{"leagueId": 1, "label": "NBA", "sportId": 1, "active": True},
+                {"leagueId": 10008, "label": "Sail GP (Outright Winner)\t", "sportId": 29, "active": True}]
+
+        async def ask(op, args, data):
+            answers = Scripted(meta(), (200, sx_envelope(data)))
+            async with create_connected_server_and_client_session(build_server(reader("sx_bet", answers))) as client:
+                return await client.call_tool(tool("sx_bet", op), args)
+
+        result = await ask("get_leagues", {}, rows)
+        self.assertFalse(result.is_error, result.content)
+        for answer in (result.structured_content, json.loads(result.content[0].text)):
+            self.assertEqual(answer["data"], rows)
+        market = {"marketHash": HASH, "leagueLabel": "a\tb", "teamOneName": "c\r\nd", "group1": "e\n"}
+        fixture = {"eventId": "e", "leagueId": 2, "participants": ["f\tg"], "participantOneName": "f\tg"}
+        for op, args, data in (("get_popular_markets", {}, [market]),
+                               ("get_active_fixtures", {"leagueId": 2}, [fixture])):
+            with self.subTest(op=op):
+                result = await ask(op, args, data)
+                self.assertFalse(result.is_error, result.content)
+                self.assertEqual(result.structured_content["data"], data)
+        # Other control characters, and any break inside an identifier, stay refused.
+        for op, data in [("get_leagues", [rows[0] | {"label": f"a{c}b"}]) for c in "\0\x0b\x1b\x7f"] + [
+                ("get_popular_markets", [market | {"sportXeventId": "e\t"}]),
+                ("get_popular_markets", [market | {"status": "ACTIVE\n"}])]:
+            with self.subTest(op=op, data=data):
+                self.assertEqual([c.text for c in (await ask(op, {}, data)).content], ["INVALID_RESPONSE"])
+
     async def test_oversized_answer_keeps_the_legacy_client_error(self):
         with patch.object(kalshi, "MAX_RESPONSE", 8):
             result = await self.call({"series": [SERIES]})

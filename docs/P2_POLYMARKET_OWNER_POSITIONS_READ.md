@@ -84,8 +84,8 @@ Un solo GET HTTPS verso l'indirizzo fisso, TLS verificato, senza proxy
 d'ambiente, reindirizzamenti, cookie o credenziali; al massimo 2 MiB. Nessun
 nuovo tentativo automatico. Una volta connessa, la lettura si interrompe a
 10 secondi dall'inizio, intestazioni comprese. Resta esclusa la fase di
-connessione: risoluzione del nome, tentativi su più indirizzi e handshake TLS, con
-3 secondi per tentativo, possono superare i 10 secondi. Dopo un 429, o un 503 con
+connessione, che può superare i 10 secondi: la risoluzione del nome non ha un limite
+proprio; ogni indirizzo provato e l'handshake TLS hanno 3 secondi ciascuno. Dopo un 429, o un 503 con
 `Retry-After`, il processo attende almeno 60 secondi e rispetta `Retry-After`; il
 limite è per processo, non aggirarlo riavviando.
 
