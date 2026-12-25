@@ -412,6 +412,51 @@ class LocalSafetyRegressionTests(ServiceCase):
         self.assertEqual([row["kind"] for row in notices], ["SERVICE_STARTED"])
         self.assertEqual(self.world.gets, 0)
 
+    async def test_child_denial_before_outer_cancellation_is_durable(self):
+        for status, expected in ((401, "REVOKED"), (403, "REFUSED"), (451, "PERMANENT")):
+            with self.subTest(status=status):
+                engine = self.open("POLYMARKET", name=f"p{status}")
+                self.add(engine, "POLYMARKET", start=False)
+                program = self.service(polymarket=engine)
+                program.poll = 60  # the child fails before the outer task polls it
+                source = service_module.PolymarketSource(program, engine, POLY_REF, 60000)
+                source.tokens = {LONG: 1}
+                signalled = asyncio.Event()
+                async def fail(*args):
+                    signalled.set()
+                    raise FeedDenied("HANDSHAKE_REFUSED", status)
+                with patch.object(service_module.MarketFeed, "run", fail):
+                    task = asyncio.create_task(program._keep(source))
+                    key = ("polymarket", "fixture")
+                    program.sources[key] = (source, task)
+                    await asyncio.wait_for(signalled.wait(), 1)
+                    program._drop(key)
+                    await asyncio.gather(task, return_exceptions=True)
+                    program._verify()
+                incidents = engine.incidents()
+                self.assertEqual(len(incidents), 1)
+                self.assertEqual(incidents[0]["class"], expected)
+                self.assertIsNone(incidents[0]["closed_ms"])
+                self.assertEqual(source.view["state"], "DENIED")
+
+    async def test_retirement_denial_remains_authoritative_over_temporary_error(self):
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI", start=False)
+        program = self.service(kalshi=engine)
+        source = service_module.KalshiSource(program, engine, {"ticker": TICKER}, 60000)
+        source.tokens = {YES: 1}
+        attempts = 0
+        async def fail():
+            nonlocal attempts
+            attempts += 1
+            source._state("DENIED", "REST_DENIED", incident="REFUSED")
+            raise FeedError("TEMPORARY_FIXTURE")
+        with patch.object(source, "run", fail):
+            await asyncio.wait_for(program._keep(source), 1)
+        self.assertEqual(attempts, 1)
+        self.assertEqual(engine.incidents()[0]["class"], "REFUSED")
+        self.assertEqual(self.world.gets, 0)
+
     async def test_unavailable_observation_has_durable_incident(self):
         engine = self.open("KALSHI")
         self.add(engine, "KALSHI", start=False)

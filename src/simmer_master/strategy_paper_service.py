@@ -219,7 +219,17 @@ class PolymarketSource(_Source):
                         else:
                             self._offer(snapshot)
         finally:
-            await retire(stream)
+            try:
+                await retire(stream)
+            finally:
+                # The child can receive an explicit refusal just before the
+                # outer task is cancelled, before the next polling iteration.
+                # Preserve that diagnostic even when cancellation is re-raised.
+                failure = stream.exception() if stream.done() and not stream.cancelled() else None
+                if isinstance(failure, FeedDenied):
+                    incident, code = classify(failure)
+                    if incident in DENIALS and self.trouble != (incident, code):
+                        self._state("DENIED", code, incident=incident)
 
 
 class KalshiSource(_Source):
@@ -362,6 +372,10 @@ class PaperService:
                 raise
             except Exception as exc:  # one broken market must not stop the others; the type is shown
                 kind, code = classify(exc)
+            # A refusal observed while retiring a child is authoritative
+            # even if another exception initiated the outer cleanup.
+            if source.trouble is not None and source.trouble[0] in DENIALS:
+                return
             if time.monotonic() - began > 60:
                 pause = 2  # it had been working: this is a new outage
             wait = _RATE_PAUSE_S if kind == "RATE_LIMITED" else pause
