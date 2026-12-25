@@ -144,6 +144,8 @@ def _row(name, row, proxy, active):
         f"{key}.{inner}" for key, names in _NESTED.items() if type(row.get(key)) is dict
         for inner in names if inner not in row[key]]
     if name == "sm_sx_mainnet_account_positions_read":
+        if "marketHash" not in out:
+            raise ReadError("INVALID_RESPONSE")
         if no_market:
             out["market"] = None
         # An outright group has its own hash: the difference is shown, not judged.
