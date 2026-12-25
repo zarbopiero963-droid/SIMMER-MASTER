@@ -120,6 +120,20 @@ class DeadlineTests(unittest.TestCase):
                         {"return_value": Mock(get_extra_info=Mock(return_value=ours))})
             self.assertEqual(peer.recv(1), b"")
 
+    def test_expiry_interrupts_the_tls_socket_without_closing_it(self):
+        server, trusted = tls_context()
+        url, _ = self.serve(b"", tls=server)
+        plain = socket.create_connection(("127.0.0.1", int(url.rsplit(":", 1)[1].strip("/"))), 2)
+        with trusted.wrap_socket(plain, server_hostname="127.0.0.1") as ours:
+            limit = Deadline(60)
+            limit.trace("connection.start_tls.complete",
+                        {"return_value": Mock(get_extra_info=Mock(return_value=ours))})
+            limit._expire()
+            # Its descriptor stays reserved and its TLS state usable by the blocked read.
+            self.assertGreaterEqual(ours.fileno(), 0)
+            self.assertIsNotNone(ours.version())
+        limit._expire()  # already closed by its owner: nothing to report
+
     def test_a_complete_answer_and_a_plain_failure_are_unchanged(self):
         for name, _, read in self.readers():
             with self.subTest(reader=name):
@@ -139,7 +153,7 @@ class PauseTests(unittest.TestCase):
 
     def test_only_a_503_with_retry_after_pauses_the_next_reads(self):
         real = httpx.Client
-        for header, pause in (("180", 180), ("1", 60), ("not a date", 60), (None, 0)):
+        for header, pause in (("180", 180), ("1", 60), ("not a date", 60), ("", 60), (None, 0)):
             for request, url in self.DIRECT:
                 with self.subTest(url=url, header=header):
                     sent = []
@@ -166,6 +180,15 @@ class PauseTests(unittest.TestCase):
                         with self.assertRaises(ValueError):
                             gated("GET", url, ())
                         self.assertEqual(len(sent), 2)
+
+    def test_the_paper_reader_has_no_pause(self):
+        real = httpx.Client
+        for status in (429, 503):
+            with self.subTest(status=status):
+                def answer(_):
+                    return httpx.Response(status, headers={"Retry-After": "180"})
+                with patch.object(httpx, "Client", lambda **kw: real(transport=httpx.MockTransport(answer), **kw)):
+                    self.assertEqual(poly._direct_get("GET", poly.ROUTES["events"], ()), (status, b""))
 
 
 if __name__ == "__main__":
