@@ -101,6 +101,9 @@ mercato restano senza protezioni finché l'operatore, verificata la causa, non f
 e se la causa era locale, per esempio i certificati della macchina. Un riavvio del
 programma non basta.
 
+Finché l'incidente è aperto, le posizioni senza protezioni restano elencate in
+`status` (`unprotected`), con causa e inizio.
+
 Ogni avviso è una riga `NOTICE {…}` su standard error, conservata da systemd
 (`journalctl -u simmer-paper`), senza client AI. Dopo un crash può ripetersi, con lo
 stesso `seq`; non si perde. Invii esterni (posta, Telegram) non ci sono:

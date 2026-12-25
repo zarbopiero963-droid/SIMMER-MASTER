@@ -42,7 +42,10 @@ Comportamenti da conoscere:
 
 - la copertura è un nuovo ingresso: un incidente, il suo budget o la sospensione la
   bloccano. Se è ferma (`stop`) non vende da sola quando la principale chiude.
-  YES e NO usano la stessa liquidità reale, qui contata due volte;
+  YES e NO usano la stessa liquidità reale, qui contata due volte. Se chiudi la
+  copertura con `cashout` mentre è attiva, al book successivo ricompra: fermala prima.
+  Se i BID non bastano per uscire dalla principale, la perdita non è misurabile e la
+  copertura non parte;
 - **se i BID non coprono tutta la posizione, stop loss e take profit non
   vendono nulla**: l'esito è `EXIT_DEPTH_INSUFFICIENT` e si riprova sul book
   successivo;

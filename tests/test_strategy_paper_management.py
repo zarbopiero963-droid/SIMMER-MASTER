@@ -99,6 +99,10 @@ class IncidentTests(ManagedTests):
         for _ in range(5):
             self.step(2)
         self.assertEqual(self.engine.incidents()[0]["good_books"], 1)
+        for name in "abc":  # R1 N3: a strategy that has seen nothing does not make it a new book
+            self.add(name, ALWAYS)
+            self.assertEqual(self.step(2)[name], ["ENTRY_BLOCKED"])
+        self.assertEqual(self.engine.incidents()[0]["good_books"], 1)
 
     def test_an_incident_survives_a_restart_and_other_outcomes_go_on(self):
         self.add("s", ALWAYS)
@@ -169,6 +173,24 @@ class ProtectionTests(ManagedTests):
         self.engine.change("s", "stop", now_ms=1)
         with self.assertRaises(EngineError):
             self.engine.change("s", "suspend", now_ms=1)
+
+    def test_a_position_opened_on_the_book_that_closed_the_last_one_has_its_own_peak(self):
+        """R1 B1."""
+        self.add("s", ALWAYS, trailing_stop="0.25", positions=1)
+        self.step(1), self.step(2), self.step(3, bid="0.8", ask="0.9")
+        self.engine.ask_cashout("s", request="out", now_ms=3500, expires_after_s=60)
+        again = book(4, bid="0.5", ask="0.51")
+        self.engine.serve_cashouts(again, now_ms=4000)
+        self.assertEqual(self.engine.step(again, now_ms=4000)["results"][0]["outcome"], ["BUY_FILLED", "DECIDED"])
+
+    def test_a_budget_below_the_open_cost_frees_nothing(self):
+        """R1 N1."""
+        self.held(budget="10")
+        self.engine.change("s", "stop", now_ms=1)
+        self.engine.edit("s", recipe=ALWAYS, budget="0.1", max_quantity="30", max_positions=3, now_ms=3000)
+        with self.assertRaisesRegex(EngineError, "UNFUNDED"):
+            self.add("big", budget="99.5")  # 99 of cash
+        self.add("fits", budget="99")
 
     def test_only_a_stopped_strategy_is_edited_and_its_accounts_stay(self):
         self.held(budget="10")
@@ -250,6 +272,28 @@ class HedgeTests(ManagedTests):
         with self.ledger._connect() as con:
             self.assertEqual(con.execute("SELECT active FROM ps_hedges").fetchone(), (0,))
 
+    def test_a_new_position_never_inherits_the_hedge_or_the_loss_of_the_old_one(self):
+        """R1 B1 and B2."""
+        self.start()
+        self.go(3, "0.3")
+        self.assertEqual(self.of("h")["quantity"], "2")
+        self.engine.change("p", "stop", now_ms=3000)  # a rule that buys again
+        self.engine.edit("p", recipe=recipe(branch(cond("LTE", 500000), quantity=4), market="yes"), budget="10",
+                         max_quantity="4", max_positions=1, now_ms=3000)
+        self.engine.change("p", "start", now_ms=3000)
+        self.step(4, token="y", bid="0.4", ask="0.5")
+        self.engine.cashout("p", quantity="4", snapshot=book(5, token="y"), now_ms=5000, request="out")
+        self.assertIn("BUY_FILLED", self.step(5, token="y")["p"])  # the same book opens the next one
+        self.assertEqual(self.step(6, token="n", bids=(), ask="0.5")["h"], ["HEDGE_CLOSED_UNFILLED"])
+        receipts = self.ledger.state()["receipt_count"]
+        self.step(7, token="n", bids=(), ask="0.5")
+        self.assertEqual(self.ledger.state()["receipt_count"], receipts)  # R1 N5
+        self.assertEqual(self.step(8, token="n")["h"], ["HEDGE_CLOSED_FILLED"])
+        self.assertEqual(self.go(9)["h"], ["NO_ACTION"])
+        self.assertEqual((self.of("p")["quantity"], self.of("h")["quantity"]), ("4", "0"))
+        self.assertEqual(self.go(10, "0.3")["h"], ["HEDGE_FILLED"])  # and its own loss is covered
+        self.engine.report(), self.ledger.audit()
+
     def test_only_the_other_outcome_of_the_same_market_and_one_hedge(self):
         for wrong in ({"token": "f"}, {"token": "y"}, {"token": "tok"}, {"loss": "0"}, {"ratio": "1.1"}, {"budget": "0"}, {"budget": "91"},
                       {"parent": "none"}):
@@ -313,7 +357,8 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
         for name in ("h", "s"):
             await self.ask("remove", strategy=name)
         self.assertEqual((await self.ask("incidents"), len(await self.ask("markets"))), ([], 2))
-        self.assertEqual(await self.ask("status"), {"alive": False, "code": "NEVER_STARTED", "feeds": [], "without_feed": []})
+        self.assertEqual(await self.ask("status"), {"alive": False, "code": "NEVER_STARTED", "feeds": [], "without_feed": [],
+                                                    "unprotected": []})
         asked = [(row["client"], row["action"]) for row in await self.ask("events") if row["kind"] == "CLIENT_REQUEST"]
         self.assertEqual(asked[0], ("me", "add_market"))
         self.assertEqual(len(asked), 11)
@@ -351,9 +396,10 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(await self.ask("report"), code)
 
     async def test_another_accounts_feeds_are_not_shown(self):
-        value = {"feeds": [{"account": "k", "market": "A"}, {"account": "z", "market": "B"}], "without_feed": {"z": ["t"]}}
+        value = {"feeds": [{"account": "k", "market": "A"}, {"account": "z", "market": "B"}], "without_feed": {"z": ["t"]},
+                 "unprotected": {"z": [{"strategy": "s"}]}}
         with patch.object(mcp_module, "read_status", return_value=value):
-            self.assertEqual(await self.ask("status"), {"feeds": [{"account": "k", "market": "A"}], "without_feed": []})
+            self.assertEqual(await self.ask("status"), {"feeds": [{"account": "k", "market": "A"}], "without_feed": [], "unprotected": []})
 
     def test_the_grants_file_must_be_private_and_valid(self):
         self.grants.chmod(0o640)
@@ -362,8 +408,10 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
         self.grants.chmod(0o600)
         link = self.root / "link"
         link.symlink_to(self.grants)
-        with self.assertRaisesRegex(ServiceError, "PRIVATE"):
+        with self.assertRaises(OSError):
             permissions(link, "me", now_s=1)
+        with patch.object(mcp_module.os, "geteuid", return_value=os.geteuid() + 1), self.assertRaisesRegex(ServiceError, "PRIVATE"):
+            permissions(self.grants, "me", now_s=1)
         self.grant("everything")
         with self.assertRaisesRegex(ServiceError, "INVALID"):
             permissions(self.grants, "me", now_s=1)

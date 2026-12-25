@@ -19,6 +19,7 @@ from pathlib import Path
 import signal
 import sqlite3
 import sys
+from threading import Thread
 import time
 
 from .execution.paper import PaperLedger, PollEvidence, Snapshot
@@ -34,6 +35,7 @@ from .strategy_paper import DENIALS, EngineError, PaperStrategyEngine
 _READ_ERRORS = (poly.ReadError, KalshiReadError)
 _RESULT_EVERY_S, _RATE_PAUSE_S, _MAX_PAUSE_S, _MAX_FILE = 60, 300, 300, 256 * 1024
 _DOWN_AFTER = 10  # refused books in a row
+_NOTICE_WAIT_S = 2
 _CONFIG = {"version", "mode", "root", "poll_ms", "accounts"}
 _ACCOUNT = {"account", "provider", "opening_cash", "fee_rate", "freshness_ms"}
 EXIT_TEMPORARY, EXIT_CONFIG, EXIT_ACCOUNTING, EXIT_RUNNING = 1, 2, 3, 4
@@ -315,6 +317,7 @@ class PaperService:
         self.accounts, self.poll, self.readers = accounts, poll_ms / 1000, readers
         self.publish, self.notify, self.clock, self.open_socket = publish, notify, clock, open_socket
         self.started, self.sources, self.unbound, self.leaving = clock(), {}, {}, []
+        self.telling, self.notices, self.exposed = None, "OK", {}  # notices on their way, and holdings without protections
 
     def _drop(self, key):
         task = self.sources.pop(key)[1]
@@ -369,6 +372,7 @@ class PaperService:
             # Running is the consent to simulate, so a release from outside resumes. A halt still wins.
             self.guard(engine.arm)
             known, self.unbound[account] = self.guard(engine.markets), []
+            self.exposed[account] = self.guard(engine.exposed)
             for token, asked in self.guard(engine.watched).items():
                 bound = known.get(token)
                 if bound is None or bound["provider"] != provider:
@@ -395,19 +399,59 @@ class PaperService:
             self.sources[key] = (source, asyncio.create_task(asyncio.sleep(0) if denied else self._keep(source)))
 
     def _tell(self):
-        """Hand every new notice to the operator's channel, also those left by a crash."""
+        """Hand every new notice to the operator's channel, also those left by a crash, without waiting for it."""
+        if self.telling is not None:
+            if not self.telling.done():
+                return
+            task, self.telling = self.telling, None
+            task.result()  # an accounting error stops the program; a busy ledger is tried again
+        self.telling = asyncio.create_task(self._send())
+
+    async def _send(self):
+        """A channel that nobody reads, or that is closed, must never hold the protections up."""
+        loop = asyncio.get_running_loop()
         for account, (_, _, engine) in self.accounts.items():
             notices = self.guard(engine.undelivered)
-            for notice in notices:
-                self.notify({"account": account, **notice})
-            if notices:
+            if not notices:
+                continue
+            written = loop.create_future()
+
+            def write(account=account, notices=notices, written=written):
+                try:
+                    for notice in notices:
+                        self.notify({"account": account, **notice})
+                    done = True
+                except Exception:  # they stay in the ledger and are tried again
+                    done = False
+                with suppress(RuntimeError):  # the program has ended meanwhile
+                    loop.call_soon_threadsafe(lambda: written.done() or written.set_result(done))
+            self.notices = "WAITING"
+            Thread(target=write, daemon=True, name="notices").start()  # a daemon: a stuck write must not delay the exit
+            self.notices = "OK" if await written else "FAILED"
+            if self.notices == "OK":
                 self.guard(engine.delivered, notices[-1]["seq"])
+
+    async def _last_notices(self):
+        """A short wait for the notices of the stop itself; what remains is sent at the next start."""
+        for _ in range(2):  # one may be on its way, and it does not hold the last ones
+            with suppress(FeedError):
+                self._tell()
+            if self.telling is not None:
+                await asyncio.wait([self.telling], timeout=_NOTICE_WAIT_S)
+        if self.telling is not None:
+            self.telling.cancel()
+            await asyncio.wait([self.telling])
+            if not self.telling.cancelled():
+                with suppress(FeedError):
+                    self.telling.result()
 
     def status(self):
         return {"mode": "PAPER", "pid": os.getpid(), "started_ms": self.started, "heartbeat_ms": self.clock(),
                 "poll_ms": int(self.poll * 1000),
                 "feeds": [{"account": key[0], "market": source.name(), **source.view}
                           for key, (source, _) in sorted(self.sources.items())],
+                "notices": self.notices,
+                "unprotected": {account: rows for account, rows in self.exposed.items() if rows},
                 "without_feed": {account: tokens for account, tokens in self.unbound.items() if tokens}}
 
     async def run(self, stop):
@@ -431,7 +475,7 @@ class PaperService:
         self._verify()
         for _, _, engine in self.accounts.values():
             self.guard(engine.note, "SERVICE_STOPPED", now_ms=self.clock())
-        self._tell()
+        await self._last_notices()
 
 
 # Operator commands -------------------------------------------------------
@@ -476,7 +520,11 @@ def operate(engine, provider, request, *, now):
 
 def _load(path):
     with open(path, "rb") as stream:
-        raw = stream.read(_MAX_FILE + 1)
+        return _parse(stream)
+
+
+def _parse(stream):
+    raw = stream.read(_MAX_FILE + 1)
     if len(raw) > _MAX_FILE:
         raise ServiceError("FILE_TOO_LARGE")
     return json.loads(raw, object_pairs_hook=poly._unique, parse_constant=poly._constant)
@@ -545,7 +593,9 @@ def read_status(root, *, now):
 
 def print_notice(notice):
     """One JSON line on standard error: systemd keeps it in the journal. No AI client is involved."""
-    print("NOTICE " + json.dumps(notice, sort_keys=True), file=sys.stderr, flush=True)
+    line = ("NOTICE " + json.dumps(notice, sort_keys=True) + "\n").encode()
+    while line:  # not through sys.stderr: a thread stuck there would hold its lock when Python exits
+        line = line[os.write(2, line):]
 
 
 async def _serve(config, accounts):

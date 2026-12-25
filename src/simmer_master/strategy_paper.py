@@ -41,9 +41,10 @@ _ADDED = (
     "CREATE TABLE IF NOT EXISTS ps_last (strategy TEXT PRIMARY KEY, stamp INTEGER NOT NULL, bid TEXT, ask TEXT,"
     " change TEXT, peak TEXT, outcome TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS ps_hedges (strategy TEXT PRIMARY KEY, parent TEXT UNIQUE NOT NULL, loss TEXT NOT NULL,"
-    " ratio TEXT NOT NULL, active INTEGER NOT NULL)",  # active: book time of the parent's loss, or 0
+    " ratio TEXT NOT NULL, active INTEGER NOT NULL, closing INTEGER NOT NULL)",
+    # active: book time of the parent's loss, or 0. closing: the parent's position it was bought for is gone
     "CREATE TABLE IF NOT EXISTS ps_incidents (id INTEGER PRIMARY KEY, token TEXT NOT NULL, class TEXT NOT NULL,"
-    " code TEXT, opened INTEGER NOT NULL, closed INTEGER, clean INTEGER NOT NULL)",
+    " code TEXT, opened INTEGER NOT NULL, closed INTEGER, clean INTEGER NOT NULL, last INTEGER NOT NULL)",
     "CREATE TABLE IF NOT EXISTS ps_delivered (id INTEGER PRIMARY KEY CHECK(id=1), seq INTEGER NOT NULL)",
     "CREATE UNIQUE INDEX IF NOT EXISTS ps_incident_open ON ps_incidents(token) WHERE closed IS NULL",
 )
@@ -101,6 +102,8 @@ class PaperStrategyEngine:
                 raise EngineError("ENGINE_VERSION")
             for statement in _ADDED:
                 con.execute(statement)
+            # An account from before this table: its history is not news.
+            con.execute("INSERT OR IGNORE INTO ps_delivered SELECT 1,coalesce(max(seq),0) FROM ps_events")
             self._replay(con)
 
     # Operator actions ---------------------------------------------------
@@ -172,7 +175,8 @@ class PaperStrategyEngine:
 
     def _funded(self, con):
         # Profits stay reserved too: lost again, they must not eat another strategy's budget.
-        promised = sum((_decimal(json.loads(spec)["budget"]) + Fraction(realized) - Fraction(basis)
+        # A budget lowered below the cost still open frees nothing for the others.
+        promised = sum((max(_ZERO, _decimal(json.loads(spec)["budget"]) + Fraction(realized) - Fraction(basis))
                         for spec, realized, basis in con.execute(
                             "SELECT spec,realized,basis FROM ps_strategies WHERE state!='REMOVED'")), _ZERO)
         if promised > self._ledger._wallet(con)[0]:
@@ -219,7 +223,7 @@ class PaperStrategyEngine:
             self._insert(con, strategy, token, market, _json({
                 "recipe": {"market": market}, "budget": budget, "stop_loss": None, "take_profit": None,
                 "trailing_stop": None, "hedge": {"parent": owner["id"], "loss": loss, "ratio": ratio}}), now_ms)
-            con.execute("INSERT INTO ps_hedges VALUES (?,?,?,?,0)", (strategy, owner["id"], loss, ratio))
+            con.execute("INSERT INTO ps_hedges VALUES (?,?,?,?,0,0)", (strategy, owner["id"], loss, ratio))
 
     def change(self, strategy, verb, *, now_ms):
         """start, suspend, stop or remove. Nothing here sells; a strategy with holdings cannot be removed."""
@@ -345,8 +349,7 @@ class PaperStrategyEngine:
                             " WHERE id=?", (str(account[2]), strategy))
                 self._event(con, strategy, now_ms, "SETTLED",
                             detail={"quantity": row["qty"], "net": str(account[2] - Fraction(row["realized"]))})
-                con.execute("UPDATE ps_last SET peak=NULL,change=NULL WHERE strategy=?", (strategy,))
-                con.execute("UPDATE ps_hedges SET active=0 WHERE parent=?", (strategy,))
+                self._flat(con, strategy)
             for incident, in con.execute("SELECT id FROM ps_incidents WHERE token=? AND closed IS NULL", (token,)).fetchall():
                 self._close(con, incident, now_ms, "SETTLED")
             con.execute("UPDATE ps_cashouts SET status='SETTLED' WHERE token=? AND status='WAITING'", (token,))
@@ -383,8 +386,9 @@ class PaperStrategyEngine:
         with self._ledger._connect() as con:
             return con.execute(
                 f"SELECT 1 FROM ps_strategies WHERE token=? AND {_WORKING} AND (seen IS NULL OR seen<?)"
-                " UNION ALL SELECT 1 FROM ps_cashouts WHERE token=? AND status='WAITING' LIMIT 1",
-                (token, stamp, token)).fetchone() is not None
+                " UNION ALL SELECT 1 FROM ps_cashouts WHERE token=? AND status='WAITING'"
+                " UNION ALL SELECT 1 FROM ps_incidents WHERE token=? AND closed IS NULL AND last<? LIMIT 1",
+                (token, stamp, token, token, stamp)).fetchone() is not None
 
     # Incidents ----------------------------------------------------------
 
@@ -401,7 +405,8 @@ class PaperStrategyEngine:
                 con.execute("UPDATE ps_strategies SET pending=NULL WHERE token=? AND json_extract(pending,'$.side')='BUY'", (token,))
                 old = con.execute("SELECT id,class,code FROM ps_incidents WHERE token=? AND closed IS NULL", (token,)).fetchone()
                 if old is None:
-                    con.execute("INSERT INTO ps_incidents(token,class,code,opened,clean) VALUES (?,?,?,?,0)", (token, kind, code, now_ms))
+                    con.execute("INSERT INTO ps_incidents(token,class,code,opened,clean,last) SELECT ?,?,?,?,0,coalesce(max(seen),0)"
+                                " FROM ps_strategies WHERE token=?", (token, kind, code, now_ms, token))
                     new.append(token)
                 else:
                     con.execute("UPDATE ps_incidents SET class=?,code=?,clean=0 WHERE id=?", (kind, code, old[0]))
@@ -417,19 +422,21 @@ class PaperStrategyEngine:
         con.execute("UPDATE ps_incidents SET closed=? WHERE id=?", (now_ms, incident))
         self._event(con, None, now_ms, "INCIDENT_CLOSED", detail={"token": token, "how": how, "duration_ms": max(0, now_ms - opened)})
 
-    def _recovering(self, con, token, now_ms):
+    def _recovering(self, con, token, stamp, now_ms):
         """Whether entries are still blocked. The first good book also rebuilds and checks every account."""
-        found = con.execute("SELECT id,clean FROM ps_incidents WHERE token=? AND closed IS NULL", (token,)).fetchone()
+        found = con.execute("SELECT id,clean,last FROM ps_incidents WHERE token=? AND closed IS NULL", (token,)).fetchone()
         if found is None:
             return False
-        incident, clean = found
+        incident, clean, last = found
+        if stamp <= last:
+            return True  # the same book again proves nothing
         if not clean:
             self._replay(con)
             self._event(con, None, now_ms, "INCIDENT_RECONCILED", detail={"token": token})
         if clean + 1 >= _CLEAN:
             self._close(con, incident, now_ms, "RECOVERED")
             return False
-        con.execute("UPDATE ps_incidents SET clean=clean+1 WHERE id=?", (incident,))
+        con.execute("UPDATE ps_incidents SET clean=clean+1,last=? WHERE id=?", (stamp, incident))
         return True
 
     def incidents(self, *, limit=100):
@@ -438,6 +445,13 @@ class PaperStrategyEngine:
         with self._ledger._connect() as con:
             return [dict(zip(("id", "token", "class", "code", "opened_ms", "closed_ms", "good_books"), row)) for row in con.execute(
                 "SELECT * FROM ps_incidents ORDER BY closed IS NOT NULL,id DESC LIMIT ?", (limit,))]
+
+    def exposed(self):
+        """Holdings whose protections cannot work now, for as long as the incident of their outcome is open."""
+        with self._ledger._connect() as con:
+            return [dict(zip(("strategy", "token", "quantity", "class", "code", "since_ms"), row)) for row in con.execute(
+                "SELECT s.id,s.token,s.qty,i.class,i.code,i.opened FROM ps_strategies s JOIN ps_incidents i"
+                " ON i.token=s.token AND i.closed IS NULL WHERE s.qty!='0' ORDER BY s.id")]
 
     def note(self, kind, *, now_ms, **detail):
         """Persist an operating fact (service or feed) next to the trades it explains."""
@@ -468,9 +482,7 @@ class PaperStrategyEngine:
             results = []
             ids = [row[0] for row in con.execute(
                 f"SELECT id FROM ps_strategies WHERE token=? AND {_WORKING} ORDER BY id", (snapshot.token,))]
-            fresh = con.execute("SELECT 1 FROM ps_strategies WHERE id IN (%s) AND (seen IS NULL OR seen<?) LIMIT 1"
-                                % ",".join("?" * len(ids)), (*ids, snapshot.event_ms)).fetchone() if ids else None
-            blocked = bool(fresh) and self._recovering(con, snapshot.token, now_ms)
+            blocked = self._recovering(con, snapshot.token, snapshot.event_ms, now_ms)
             # Shared depth is served in turn. The digest matters: round-second
             # timestamps alone would always put the same strategy first.
             turn = int(_digest(snapshot.event_ms), 16) % len(ids) if ids else 0
@@ -497,16 +509,20 @@ class PaperStrategyEngine:
         return outcome
 
     def _hedge(self, con, row, spec, snapshot, bids, asks, now_ms, blocked):
-        """Follow the parent: hold the opposite outcome while the protection is active, nothing when it is flat."""
+        """Follow the parent: hold the opposite outcome while the protection is active, nothing of a position that is gone."""
         stamp, held = snapshot.event_ms, Fraction(row["qty"])
         con.execute("UPDATE ps_strategies SET seen=? WHERE id=?", (stamp, row["id"]))
         parent = self._row(con, spec["hedge"]["parent"])
-        active = con.execute("SELECT active FROM ps_hedges WHERE strategy=?", (row["id"],)).fetchone()[0]
+        active, closing = con.execute("SELECT active,closing FROM ps_hedges WHERE strategy=?", (row["id"],)).fetchone()
         key = _digest(["ps-hedge-v1", row["id"], stamp])
-        if not Fraction(parent["qty"]):
-            if not held:
-                return ["NO_ACTION"]
-            return ["HEDGE_CLOSED_" + self._fill(con, row, "SELL", held, snapshot, now_ms, key, "HEDGE_CLOSED")["status"]]
+        if closing and held:  # also when the parent has bought again meanwhile
+            con.execute("SAVEPOINT ps_close")
+            sold = self._fill(con, row, "SELL", held, snapshot, now_ms, key, "HEDGE_CLOSED")["status"]
+            if sold == "UNFILLED":  # no bid: one receipt per book would say nothing
+                con.execute("ROLLBACK TO ps_close")
+            con.execute("RELEASE ps_close")
+            return ["HEDGE_CLOSED_" + sold]
+        con.execute("UPDATE ps_hedges SET closing=0 WHERE strategy=?", (row["id"],))
         missing = Fraction(parent["qty"]) * _decimal(spec["hedge"]["ratio"]) - held
         if not active or stamp < active or missing <= 0:  # never on a book older than the loss
             return ["NO_ACTION"]
@@ -542,9 +558,6 @@ class PaperStrategyEngine:
                            _digest(["ps-exit-v1", row["id"], stamp]), reason)
             if reason:
                 outcome.append(reason)
-        if not Fraction(self._row(con, row["id"])["qty"]):  # flat: the next position starts a new peak
-            con.execute("UPDATE ps_last SET peak=NULL,change=NULL WHERE strategy=?", (row["id"],))
-            con.execute("UPDATE ps_hedges SET active=0 WHERE parent=?", (row["id"],))
         if row["state"] != "RUNNING":
             con.execute("UPDATE ps_strategies SET seen=?,pending=NULL WHERE id=?", (stamp, row["id"]))
             return outcome or ["SUSPENDED"]
@@ -624,9 +637,17 @@ class PaperStrategyEngine:
         entries = 0 if not account[0] else row["entries"] + (side == "BUY" and filled > 0)
         con.execute("UPDATE ps_strategies SET qty=?,basis=?,realized=?,fees=?,entries=? WHERE id=?",
                     (*map(str, account), entries, row["id"]))
-        self._event(con, row["id"], now_ms, reason, receipt["sequence"],
-                    {"side": side, "status": receipt["status"], "quantity": receipt["quantity"]})
+        if side == "SELL" and not account[0]:
+            self._flat(con, row["id"])  # here, because the same book can open the next position
+        self._event(con, row["id"], now_ms, reason, receipt["sequence"], {
+            "side": side, "book_ms": snapshot.event_ms, **{name: receipt[name] for name in ("status", "quantity", "gross", "fee")}})
         return receipt
+
+    @staticmethod
+    def _flat(con, strategy):
+        """The position is gone: the next one starts a new peak, and its hedge has nothing left to cover."""
+        con.execute("UPDATE ps_last SET peak=NULL,change=NULL WHERE strategy=?", (strategy,))
+        con.execute("UPDATE ps_hedges SET active=0,closing=1 WHERE parent=?", (strategy,))
 
     # Reports ------------------------------------------------------------
 

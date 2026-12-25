@@ -2,6 +2,7 @@
 import asyncio
 from contextlib import asynccontextmanager, redirect_stderr, redirect_stdout
 from datetime import datetime, timezone
+import fcntl
 from fractions import Fraction as F
 import io
 import json
@@ -12,6 +13,7 @@ import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+import threading
 import time
 import unittest
 from unittest.mock import Mock, patch
@@ -431,10 +433,14 @@ class KalshiTests(ServiceCase):
                 view = program.status()["feeds"][0]
                 self.assertEqual((view["incident"], type(view["next_try_ms"])), ("TEMPORARY", int))
                 self.assertTrue(self.strategy(engine)["incident"])
+                await self.until(lambda: "kalshi" in program.status()["unprotected"])  # shown until it is over
+                self.assertIn(("s", YES, "TEMPORARY"), [(row["strategy"], row["token"], row["class"])
+                                                        for row in program.status()["unprotected"]["kalshi"]])
                 fills = engine._ledger.state()["receipt_count"]
                 self.world.kalshi["yes_dollars"][0][0] = "0.1000"
                 self.world.http = 200
                 await self.until(lambda: engine.incidents()[0]["closed_ms"])
+                await self.until(lambda: not program.status()["unprotected"])
         self.assertEqual(self.strategy(engine)["quantity"], "0")
         kinds = self.kinds(engine)
         self.assertEqual(kinds.count("STOP_LOSS"), 1)
@@ -477,8 +483,15 @@ class KalshiTests(ServiceCase):
             await self.until(lambda: program.sources)
             await asyncio.sleep(10 * FAST)
             self.assertEqual(self.world.gets, seen)
+            self.assertEqual([row["strategy"] for row in program.status()["unprotected"]["kalshi"]], ["s"])
+            fills = engine._ledger.state()["receipt_count"]
             for verb in ("suspend", "start"):
                 engine.change("s", verb, now_ms=now())
+            # The operator's start proves access and feed again, then the accounts, and only then trades.
+            await self.until(lambda: "INCIDENT_RECONCILED" in self.kinds(engine))
+            self.assertGreater(self.world.gets, seen)
+            back = self.kinds(engine).index("INCIDENT_RECONCILED")
+            self.assertEqual([row for row in engine.events()[:back] if row["receipt"]][fills:], [])
             await self.until(lambda: [row["closed_ms"] for row in engine.incidents() if row["token"] == YES][0])
 
     async def test_a_busy_ledger_cannot_hide_a_denial(self):
@@ -519,9 +532,32 @@ class KalshiTests(ServiceCase):
         program = self.service(kalshi=engine)
         program.notify = told.append
         with patch.object(engine, "delivered", side_effect=sqlite3.DatabaseError), self.assertRaises(AccountingStopped):
-            program._tell()
-        program._tell(), program._tell()
+            await program._last_notices()
+        await program._last_notices()
         self.assertEqual([row["kind"] for row in told], ["HALTED", "HALTED"])
+
+    async def test_a_channel_that_nobody_reads_or_is_closed_stops_nothing(self):
+        """R1 B5."""
+        release = threading.Event()
+        self.addCleanup(release.set)
+        for name, notify, seen in (("stuck", lambda _: release.wait(30), "WAITING"), ("closed", Mock(side_effect=BrokenPipeError), "FAILED")):
+            with self.subTest(name), patch.object(service_module, "_NOTICE_WAIT_S", 0.05):
+                self.world.kalshi["yes_dollars"][0][0] = "0.4000"
+                engine = self.open("KALSHI", name)
+                self.add(engine, "KALSHI", stop_loss="0.5")
+                program = self.service(kalshi=engine)
+                program.notify = notify
+                async with self.running(program):
+                    await self.until(lambda: self.strategy(engine)["quantity"] == "2")
+                    self.world.kalshi["yes_dollars"][0][0] = "0.1000"
+                    await self.until(lambda: "STOP_LOSS" in self.kinds(engine))
+                    await self.until(lambda: program.status()["notices"] == seen)
+                self.assertEqual(self.kinds(engine)[-1], "SERVICE_STOPPED")
+                self.assertEqual(engine.undelivered()[0]["kind"], "SERVICE_STARTED")  # nothing is lost
+                told, program = [], self.service(kalshi=engine)
+                program.notify = told.append
+                await program._last_notices()
+                self.assertEqual((told[0]["kind"], told[-1]["kind"], program.notices), ("SERVICE_STARTED", "SERVICE_STOPPED", "OK"))
 
     async def test_a_moving_or_closed_market_gives_no_book(self):
         engine = self.open("KALSHI")
@@ -674,15 +710,35 @@ class KalshiTests(ServiceCase):
                 await self.service()._keep(source)
                 self.assertEqual((waited, source.view["state"], source.view["next_try_ms"]), ([], "DENIED", None))
 
-    async def test_every_denial_of_a_polymarket_read_closes_the_feed(self):
-        for status in (401, 403, 451):
-            with self.subTest(status):
-                self.world.http, engine = 200, self.open("POLYMARKET", f"p{status}")
-                self.add(engine, "POLYMARKET")
-                async with self.running(self.service(polymarket=engine)):
-                    await self.until(lambda: "FEED_UP" in self.kinds(engine), tick=True)
-                    self.world.http = status
-                    await self.until(lambda: "FEED_DENIED" in self.kinds(engine), tick=True)
+    async def test_every_denial_of_a_read_closes_the_feed(self):
+        for provider in ("POLYMARKET", "KALSHI"):
+            for status, kind in ((401, "REVOKED"), (403, "REFUSED"), (451, "PERMANENT")):
+                with self.subTest(provider=provider, status=status):
+                    self.world.http, engine = 200, self.open(provider, f"{provider.lower()}{status}")
+                    self.add(engine, provider)
+                    async with self.running(self.service(**{provider.lower(): engine})):
+                        await self.until(lambda: "FEED_UP" in self.kinds(engine), tick=True)
+                        self.world.http = status
+                        await self.until(lambda: "FEED_DENIED" in self.kinds(engine), tick=True)
+                        seen = self.world.gets
+                        await asyncio.sleep(10 * FAST)
+                    self.assertEqual((self.world.gets, engine.incidents()[0]["class"]), (seen, kind))
+
+    async def test_a_holding_of_a_stopped_strategy_does_not_keep_an_incident_open(self):
+        """R1 N2."""
+        for provider in ("POLYMARKET", "KALSHI"):
+            with self.subTest(provider):
+                self.world.http, engine = 200, self.open(provider, provider.lower())
+                self.add(engine, provider)
+                async with self.running(self.service(**{provider.lower(): engine})):
+                    await self.until(lambda: self.strategy(engine)["quantity"] == "2", tick=True)
+                    engine.change("s", "stop", now_ms=now())
+                    self.world.http = 503
+                    await self.until(engine.incidents, tick=True)
+                    self.world.http = 200
+                    await self.until(lambda: engine.incidents()[0]["closed_ms"], tick=True)
+                    await asyncio.sleep(10 * FAST)
+                self.assertEqual(self.kinds(engine).count("INCIDENT_OPENED"), 1)
 
     async def test_an_unverified_certificate_is_a_denial_for_both_providers(self):
         from simmer_master.multiprovider.polymarket_public import ReadError
@@ -1035,6 +1091,35 @@ class CommandTests(ServiceCase):
         events = json.loads(self.request(path, action="events")[1])["result"]
         self.assertEqual([(row["kind"], row.get("after_crash")) for row in events],
                          [("SERVICE_STARTED", False), ("SERVICE_STARTED", True), ("SERVICE_STOPPED", None)])
+
+    def test_a_full_pipe_does_not_stop_the_program_or_its_end(self):
+        """R1 B5, with the real process and standard error."""
+        path = self.config()
+        read, write = os.pipe()
+        self.addCleanup(os.close, read)
+        fcntl.fcntl(write, fcntl.F_SETPIPE_SZ, 4096)
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
+        child = subprocess.Popen([sys.executable, "-B", "-m", "simmer_master.strategy_paper_service", "run", "--config", path],
+                                 env=env, stderr=write)
+        os.close(write)
+        self.addCleanup(lambda: child.poll() is None and child.kill())
+
+        def status(check):
+            limit = time.monotonic() + 30
+            while time.monotonic() < limit:
+                value = read_status(self.root, now=now())
+                if value["alive"] and check(value):
+                    return value
+                time.sleep(0.05)
+            self.fail("not reached")
+        status(lambda value: value["pid"] == child.pid)
+        for _ in range(40):
+            self.request(path, action="halt"), self.request(path, action="release")
+        stuck = status(lambda value: value["notices"] == "WAITING")
+        time.sleep(0.5)
+        status(lambda value: value["notices"] == "WAITING" and value["heartbeat_ms"] > stuck["heartbeat_ms"])
+        child.send_signal(signal.SIGTERM)
+        self.assertEqual(child.wait(20), 0)
 
     def test_only_a_busy_ledger_lets_the_service_manager_try_again(self):
         path = self.config()

@@ -19,7 +19,7 @@ from .mcp import sdk_compat
 from .multiprovider.polymarket_market_stream import now_ms
 from .strategy_config import identifier
 from .strategy_paper import EngineError
-from .strategy_paper_service import ServiceError, _busy, _load, load_config, open_accounts, operate, read_status
+from .strategy_paper_service import ServiceError, _busy, _parse, load_config, open_accounts, operate, read_status
 
 _TEXT = {"type": "string", "minLength": 1, "maxLength": 128}
 _NUMBER = {"type": "string", "pattern": r"^[0-9]{1,18}(\.[0-9]{1,18})?$", "description": "Exact decimal as text"}
@@ -60,10 +60,12 @@ _PREFIX = "sm_paper_"
 
 def permissions(path, client, *, now_s):
     """{account: permissions} from the owner's private file, read again at every call: removing a line revokes it."""
-    info = os.lstat(path)
-    if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.geteuid():
-        raise ServiceError("GRANTS_NOT_PRIVATE")
-    value, granted = _load(path), {}
+    # The file that is checked is the one that is read, and a link is refused (O_NOFOLLOW).
+    with open(path, "rb", opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW | os.O_NONBLOCK)) as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_mode & 0o077 or info.st_uid != os.geteuid():
+            raise ServiceError("GRANTS_NOT_PRIVATE")
+        value, granted = _parse(stream), {}
     if type(value) is not dict or set(value) != {"version", "grants"} or value["version"] != 1 or type(value["grants"]) is not list:
         raise ServiceError("INVALID_GRANTS")
     for row in value["grants"]:
@@ -112,7 +114,8 @@ def management_server(config, grants, client, *, clock=time.time):
             status = read_status(current["root"], now=now_ms())
             # Other accounts are none of this client's business.
             return status | {"feeds": [row for row in status.get("feeds", []) if row["account"] == account],
-                             "without_feed": status.get("without_feed", {}).get(account, [])}
+                             "without_feed": status.get("without_feed", {}).get(account, []),
+                             "unprotected": status.get("unprotected", {}).get(account, [])}
         provider, _, engine = open_accounts(current, account)[account]
         if ACTIONS[action][0] != "read":  # who asked, written before it is done
             engine.note("CLIENT_REQUEST", now_ms=now_ms(), client=client, action=action)
