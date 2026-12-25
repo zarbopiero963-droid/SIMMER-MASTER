@@ -54,7 +54,7 @@ Le voci **non sono funzioni uniche**: lo stesso bisogno compare in più issue (p
 1. Il registro delle assegnazioni del 18/12 (`E_REQUIREMENT_PRIMARY_ASSIGNMENT.csv`, 236 righe) contiene le operazioni dei provider, le prove HARD REAL, le schede previsionali V3, le lacune F01–F09 e le liste di #113 e #115. **Non contiene una famiglia per #77, #98, #101, #103, #104 né per le decisioni permanenti della #88.** Il file `.md` collegato lo segnala come «da chiudere».
 2. I registri di dettaglio della #101 (R101, RB, DD, DR, E2E) e i percorsi KIT della #88 esistono solo nei commenti. RB13 e RB19 furono assegnati a unità poi chiuse senza quelle funzioni.
 3. Alcune unità sono state integrate con un perimetro più stretto del requisito: `U-98-ADMIN` (6 strumenti), `FU-98-B7` (registro, non chiamate), `T1` (fixture), `R101` (schema ristretto).
-4. 50 operazioni Simmer non invocabili hanno come responsabile un'unità già integrata. Per 36 (21 di sola lettura) manca la chiamata; le altre 14 (5 di sola lettura) sono negate per decisione del proprietario.
+4. 50 operazioni Simmer non invocabili hanno come responsabile un'unità già integrata. Per 36 (21 GET) manca la chiamata; le altre 14 (5 GET) sono negate per decisione del proprietario.
 5. La matrice del 21/12 confronta 99 requisiti su 8 profili di provider; la sua parte KIT copre installazione, segreti, aggiornamenti e recupero. Nessuna delle due copre l'amministrazione granulare né l'attivazione LIVE. Le unità WIRE furono approvate come «predisposizione tecnica disabilitata, non abilitazione».
 
 6. La decisione SM-DEC-0010 del 4/12 chiedeva già un registro unico di tutte le lacune. I registri successivi hanno seguito operazioni e gate, non i requisiti funzionali delle issue.

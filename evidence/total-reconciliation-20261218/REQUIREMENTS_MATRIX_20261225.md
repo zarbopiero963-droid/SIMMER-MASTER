@@ -1,6 +1,6 @@
 # Matrice unica dei requisiti — riconciliazione consolidata
 
-25 dicembre 2026 · base `main` `1eee6d2ff90ca9f229b34d7e181a0a3c13fae037` · **BOZZA: in attesa del parere di Dot e della revisione indipendente**.
+25 dicembre 2026 · base `main` `1eee6d2ff90ca9f229b34d7e181a0a3c13fae037` · **BOZZA: parere di Dot preliminare, revisione indipendente in corso**.
 
 Nasce dal mandato del proprietario del 25/12: una sola matrice, senza doppioni, con una sola stima. Unisce `REQUIREMENTS_GAP_20261225` (223 voci), il censimento parallelo in #88 (8071334560) e l'audit della #224. **Non aggiunge unità, non modifica il DAG, non attiva nulla.** LIVE OFF, scritture mainnet OFF, budget reale 0 €.
 
@@ -16,7 +16,7 @@ Integrare un'unità non significa soddisfare il requisito. Vanno lette insieme.
 | Capacità distinte non iniziate | 7 su 62 (11%) |
 | Voci originali soddisfatte nel software | 22 su 210 |
 
-Sono contate 62 capacità su 66: restano fuori quelle sospese, escluse, bloccate da limiti esterni o legate al denaro reale. «Soddisfatta nel software» vuol dire codice e test presenti, **non** certificazione con provider o client reali. Nessuna percentuale è una certificazione.
+Sono contate 62 capacità su 66: restano fuori quelle sospese, escluse, bloccate da limiti esterni o legate al denaro reale. «Soddisfatta nel software» vuol dire codice e test presenti, **non** certificazione né prova end-to-end con provider o client reali. Nessuna percentuale è una certificazione.
 
 ## 2. Dove si completa ogni capacità
 
@@ -47,22 +47,23 @@ Le 223 voci originali descrivono **66 capacità distinte**. Ogni voce compare in
 | Lavoro aggiuntivo individuato qui | 6 | 12 | 20 |
 | **Totale consolidato** | **41** | **51** | **64** |
 
-| Pacchetto | Contenuto | Sede proposta | Minimo | Pianificato | Massimo |
-|---|---|---|---:|---:|---:|
-| SUP-01 | Operazioni Simmer e SX Bet, chiamate controllate, webhook | nessuna adatta: decide il proprietario | 1 | 3 | 4 |
-| SUP-02 | Permessi granulari e parametri configurabili | nessuna adatta: decide il proprietario | 2 | 2 | 3 |
-| SUP-03 | Condizioni avanzate, universo dinamico, limiti giornalieri | Q4 | 1 | 2 | 3 |
-| SUP-05 | Password, cifratura, disinstallazione | PRODUCT-SETUP | 1 | 1 | 2 |
-| SUP-06 | Container, Windows, altri hosting | PRODUCT-SETUP | 0 | 1 | 2 |
-| SUP-07 | Tunnel e Grok | HRM-05 | 0 | 1 | 2 |
-| SUP-08 | REST, SDK, applicazioni esterne | nessuna adatta: decide il proprietario | 1 | 1 | 2 |
-| SUP-09 | Minacce, multi-istanza, limiti esterni, avvio SDK | HARD-FINAL | 0 | 1 | 2 |
+| Pacchetto | Contenuto | Sede secondo Claude | Sede secondo Dot | Minimo | Pianificato | Massimo |
+|---|---|---|---|---:|---:|---:|
+| SUP-01 | Operazioni Simmer e SX Bet, chiamate controllate, webhook | nessuna fra le residue | FU-98-B7 e B7-PROJECTION per il registro; P2 solo per quanto già previsto | 1 | 3 | 4 |
+| SUP-02 | Permessi granulari e parametri configurabili | nessuna fra le residue | U-98-ADMIN, M1, PRODUCT-OPS | 2 | 2 | 3 |
+| SUP-03 | Condizioni avanzate, universo dinamico, limiti giornalieri | Q4 | R1, T1, Q4 | 1 | 2 | 3 |
+| SUP-05 | Password, cifratura, disinstallazione | PRODUCT-SETUP | PRODUCT-SETUP, PRODUCT-OPS, HRM-05 | 1 | 1 | 2 |
+| SUP-06 | Container, Windows, altri hosting | PRODUCT-SETUP | PRODUCT-SETUP, HARD-FINAL | 0 | 1 | 2 |
+| SUP-07 | Tunnel e Grok | HRM-05 | HRM-05, Q5 | 0 | 1 | 2 |
+| SUP-08 | REST, SDK, applicazioni esterne | nessuna fra le residue | R103, PRODUCT-OPS | 1 | 1 | 2 |
+| SUP-09 | Minacce, multi-istanza, limiti esterni, avvio SDK | HARD-FINAL | U-98-ADMIN, PRODUCT-OPS, HARD-FINAL | 0 | 1 | 2 |
 
 - **Minimo:** ogni pacchetto con una sede confluisce il più possibile nelle PR già previste. **Massimo:** ogni pacchetto resta separato.
-- Solo 3 pacchetti non hanno una sede residua adatta: SUP-01, SUP-02 e SUP-08. Per questi il proprietario potrà decidere fra nuova unità, estensione o rinuncia. Le sedi proposte sono un parere dell'autore, da confrontare con quello di Dot.
+- **Valutazione condivisa: nessuna nuova unità è dimostrata necessaria.** Per Dot (#181, 8071679369, parere preliminare) tutti i pacchetti hanno una sede possibile. Claude concorda sulle sedi residue. Per 3 pacchetti (SUP-01, SUP-02, SUP-08) la sede naturale è in tutto o in parte un'unità già chiusa: il lavoro resta, e serve l'approvazione del proprietario per riaprirla, estendere un'unità residua o rinunciare.
 - L'audit delle 285 righe può far emergere correzioni oggi non stimabili: il totale va aggiornato alla sua conclusione.
 - Non comprende le unità condizionali, Reactor e Autoresearch (0–2 PR con un piano superiore) né l'uso con denaro reale, non autorizzato e non stimato.
 - La sigla SUP-04 non è più usata: trailing stop e hedging hanno sede in unità residue (C56).
+- Totali da non sommare ad altri: comprendono già la roadmap residua.
 - Le stime sono un giudizio basato sulle PR precedenti, non un impegno.
 
 ## 4. Le 36 operazioni Simmer assegnate a unità chiuse
@@ -80,6 +81,8 @@ Nessuna è stata dimenticata per errore di programmazione: il codice le **blocca
 | G · Kalshi via Simmer | POST /trade/kalshi/quote, submit | 2 | Solo contratto: vietato l'invio | 0: contratto offline in EX-SM | EX-SM |
 | H · Diagnostica | POST /troubleshoot | 1 | Solo versione locale | compresa nella PR del gruppo C | SUP-01 |
 
+Sono 21 GET e 15 altri metodi. **GET non significa sola lettura sicura**: per `briefing` e `context` il codice non esclude effetti presso il provider. Le altre 14 operazioni negate per decisione del proprietario sono separate e non vanno sbloccate.
+
 Le operazioni che scrivono sul conto restano negate finché il proprietario non dà un mandato specifico. Lo stato viene dal registro `B_PROVIDER_OPERATIONS.csv` e da letture mirate del codice, non da chiamate al provider.
 
 ## 5. Confronto fra i due censimenti
@@ -87,16 +90,16 @@ Le operazioni che scrivono sul conto restano negate finché il proprietario non 
 | Tema | Censimento di Dot (#88, 8071334560) | Questo documento | Stato |
 |---|---|---|---|
 | Lacune principali | RB13, RB17, RB19, DD05–DD07, notifiche, configurabilità, LIVE | le stesse, più C05, C06, C13, C24 e C25 | da confermare le aggiunte |
-| Nuove unità | zero dimostrate finora | 3 pacchetti senza sede residua | aperto |
-| Dettagli mancanti in unità chiuse | da completare nelle unità esistenti | stesso contenuto, contato come PR aggiuntive | da concordare la sede |
+| Nuove unità | zero dimostrate finora | nessuna dimostrata; 3 pacchetti con sede in unità chiuse | concordi; sede da approvare |
+| Dettagli mancanti in unità chiuse | da completare nelle unità esistenti | stesso contenuto, contato come PR aggiuntive | sedi confrontate nel §3 |
 | 285 righe di configurazione | audit preso in carico (#181, 8071425177) | non duplicato: confluirà in C03 | in attesa |
 
 ## 6. Che cosa manca per chiudere la riconciliazione
 
-1. Parere di Dot sulla sede di ogni pacchetto.
+1. Conferma definitiva di Dot sulle sedi e sulle PR aggiuntive di ogni pacchetto.
 2. Risultati dell'audit delle 285 righe, da collegare a C03 e alle altre capacità interessate.
 3. Revisione indipendente in una sessione separata.
-4. Decisione del proprietario sui pacchetti senza sede.
+4. Decisione del proprietario sui pacchetti con sede in unità chiuse.
 
 Le verifiche nel codice sono letture e ricerche mirate su `main`; nessun test autentico nuovo. Gli stati «parziale» delle voci sono ereditati dal censimento e non sono stati riprovati uno per uno.
 
