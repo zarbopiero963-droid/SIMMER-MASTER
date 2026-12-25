@@ -89,11 +89,16 @@ dalla stessa chiave usata al punto 2.
 
 | Codice | Significato |
 |---|---|
-| `OWNER_PIN_MISMATCH` | il conto della chiave non è quello del file, oppure il proxy non è distribuito |
+| `OWNER_PIN_MISMATCH` | il conto della chiave non è quello del file, il proxy non è distribuito, oppure una riga appartiene a un altro wallet |
 | `OWNER_READ_SCOPE_DENIED` | tool o argomento non previsto: nessuna richiesta inviata |
 | `CURSOR_UNAVAILABLE` | cursore scaduto o di un altro tool: ripartire dalla prima pagina |
 | `PAGINATION_DRIFT` | il provider ha ripetuto un cursore: ripartire dalla prima pagina |
 | `PROVIDER_UNAUTHENTICATED`, `PROVIDER_DENIED` | chiave rifiutata, oppure permesso mancante |
+| `PROVIDER_BAD_REQUEST` | richiesta rifiutata; a metà lettura il cursore può non essere più valido: ripartire dalla prima pagina |
+| `PROVIDER_RATE_LIMIT` | limite del provider o pausa in corso: vedi «Limiti di chiamata» |
+| `PROVIDER_UNAVAILABLE`, `PROVIDER_NOT_FOUND`, `PROVIDER_HTTP_ERROR` | il provider non ha fornito la pagina |
+| `TRANSPORT_TIMEOUT`, `TRANSPORT_FAILED` | connessione scaduta o non riuscita |
+| `OWNER_READ_UNAVAILABLE` | errore imprevisto del programma: segnalare solo il codice |
 | `INVALID_RESPONSE` | risposta fuori dal contratto: nessun dato mostrato |
 | `PRODUCTION_CHAIN_MISMATCH` | ambiente diverso da Mainnet: chiave non inviata |
 

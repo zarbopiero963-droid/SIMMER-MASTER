@@ -151,21 +151,25 @@ class AccountTests(unittest.IsolatedAsyncioTestCase):
         order = {k: v for k, v in ROWS[ORDERS].items() if k != "inactiveReason"} | {"clientOrderId": "mine"}
         [row] = (await self.one(Wire(page(ORDERS, order)), ORDERS)).structured_content["orders"]
         self.assertEqual((row["clientOrderId"], row["not_returned"], "inactiveReason" in row), ("mine", ["inactiveReason"], False))
+        market = ROWS[POSITIONS]["market"] | {"line": None}
+        [row] = (await self.one(Wire(page(POSITIONS, ROWS[POSITIONS] | {"market": market})), POSITIONS)).structured_content["positions"]
+        self.assertEqual((row["market"]["line"], "market.line" in row["not_returned"]), (None, False))
         for name, change, absent in ((POSITIONS, {"odds": {"outcomeOne": "4"}}, "odds.outcomeTwo"),
                                      (TRADES, {"settlement": {"outcome": 0}}, "settlement.settleDate")):
             data = (await self.one(Wire(page(name, ROWS[name] | change)), name)).structured_content
             self.assertIn(absent, data[mod.READS[name].rows][0]["not_returned"])
 
     async def test_a_position_without_its_own_market_stays_readable(self):
-        bare = {k: v for k, v in ROWS[POSITIONS].items() if k != "market"}
+        own = "0x" + "fA" * 32
+        bare = {k: v for k, v in ROWS[POSITIONS].items() if k != "market"} | {"marketHash": own}
         for row, link, listed in ((bare, "NOT_PROVIDED", True), (bare | {"market": None}, "NOT_PROVIDED", False),
                                   (bare | {"market": {"type": 1}}, "NOT_PROVIDED", False),
                                   (bare | {"market": {"marketHash": OTHER}}, "DIFFERENT_HASH", False),
-                                  (bare | {"market": {"marketHash": HASH.upper().replace("0X", "0x")}}, "SAME_HASH", False)):
+                                  (bare | {"market": {"marketHash": own.lower()}}, "SAME_HASH", False)):
             with self.subTest(market=row.get("market", "absent")):
                 [out] = (await self.one(Wire(page(POSITIONS, row)), POSITIONS)).structured_content["positions"]
                 self.assertEqual((out["market_link"], "market" in out["not_returned"], "market" in out), (link, listed, not listed))
-                self.assertEqual((out["marketHash"], out["totalStake"]), (HASH, "300"))
+                self.assertEqual((out["marketHash"], out["totalStake"]), (own, "300"))
 
     async def test_another_token_is_never_named_as_the_active_asset(self):
         for change in ({"tokenAddress": USER}, {"escrowAddress": USER}):
@@ -242,10 +246,12 @@ class AccountTests(unittest.IsolatedAsyncioTestCase):
             self.refused(await self.one(Wire(page(TRADES, nextKey=key)), TRADES), "INVALID_RESPONSE")
 
     async def test_malformed_answers(self):
+        nameless = {k: v for k, v in ROWS[POSITIONS].items() if k != "marketHash"}
         good = {name: encode(page(name, ROWS[name])).decode() for name in mod.NAMES}
         cases = [(TRADES, answer) for answer in (b"[]", b"no", b"\xff", b"[" * 100000, b'{"status":"success","data":null}',
                  good[TRADES].replace('"success"', '"failure"').encode(), good[TRADES].replace('"UNLISTED"', "NaN").encode(),
                  good[TRADES].replace('"externalUserId"', '"wallet"').encode())]
+        cases += [(POSITIONS, page(POSITIONS, nameless)), (POSITIONS, page(POSITIONS, nameless | {"market": None}))]
         for name in mod.NAMES[1:]:
             row = ROWS[name]
             cases += [(name, {}), (name, page(name, 5)), (name, {mod.READS[name].rows: {}}),
