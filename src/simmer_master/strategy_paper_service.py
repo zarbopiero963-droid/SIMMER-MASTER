@@ -96,7 +96,7 @@ class _Source:
     def _state(self, state, code=None, *, incident="TEMPORARY", retry_ms=None):
         """Change state; a change between working and not working is also recorded."""
         self.view.update(state=state, code=code, next_try_ms=retry_ms)
-        if state in ("DOWN", "DENIED"):
+        if state in ("DOWN", "DENIED", "WAITING", "CLOSED"):
             self.trouble, self.view["incident"] = (incident, code), incident
             with suppress(FeedError):  # a busy ledger: recorded before the next book
                 self._report()
@@ -142,7 +142,7 @@ class _Source:
         if not self.told:
             self.told = True
             self.service.guard(self.engine.note, "RESULT_UNUSABLE", now_ms=self.service.clock(), market=self.name())
-        self.view.update(state="CLOSED", code="RESULT_UNUSABLE")
+        self._state("CLOSED", "RESULT_UNUSABLE", incident="TEMPORARY")
 
 
 class PolymarketSource(_Source):
@@ -202,7 +202,7 @@ class PolymarketSource(_Source):
                 for asset in list(self.tokens):
                     state, book, _ = feed.snapshot_view(asset)
                     if book is None:
-                        if self.view["state"] == "UP" or self.view["state"] == "WAITING":
+                        if self.view["state"] in ("STARTING", "UP", "WAITING"):
                             self._state("WAITING", state)  # silent market: no current book to evaluate
                         else:
                             self.view["code"] = state
@@ -317,10 +317,12 @@ class PaperService:
         self.accounts, self.poll, self.readers = accounts, poll_ms / 1000, readers
         self.publish, self.notify, self.clock, self.open_socket = publish, notify, clock, open_socket
         self.started, self.sources, self.unbound, self.leaving = clock(), {}, {}, []
+        self.retired = {}  # retain diagnostic evidence until the task is fully retired
         self.telling, self.notices, self.exposed = None, "OK", {}  # notices on their way, and holdings without protections
 
     def _drop(self, key):
-        task = self.sources.pop(key)[1]
+        source, task = self.sources.pop(key)
+        self.retired[task] = source
         task.cancel()
         self.leaving.append(task)
 
@@ -329,6 +331,12 @@ class PaperService:
         for task in [*self.leaving, *(task for _, task in self.sources.values())]:
             if task.done() and not task.cancelled():
                 task.result()
+        for task in self.leaving:
+            if task.done() and task in self.retired:
+                # A denial can arrive during close. Do not lose pending
+                # evidence when removing the completed task from bookkeeping.
+                self.retired[task]._report()
+                del self.retired[task]
         self.leaving = [task for task in self.leaving if not task.done()]
 
     @staticmethod
@@ -381,6 +389,10 @@ class PaperService:
                 key = (account, json.dumps(bound["reference"], sort_keys=True))
                 wanted.setdefault(key, (engine, bound["reference"], freshness, SOURCES[provider], {}))[4][token] = asked
         for key in [key for key in self.sources if key not in wanted]:
+            # Refusal/availability evidence must not disappear when an
+            # observation is no longer requested. A busy ledger leaves the
+            # source tracked until the evidence is durable.
+            self.sources[key][0]._report()
             self._drop(key)
         for key, (engine, reference, freshness, kind, tokens) in wanted.items():
             asked = max(tokens.values())
@@ -457,7 +469,13 @@ class PaperService:
     async def run(self, stop):
         """Starting the program is the operator's consent to PAPER fills; a halt stays in force."""
         for _, _, engine in self.accounts.values():
-            self.guard(engine.note, "SERVICE_STARTED", now_ms=self.started)
+            engine.disarm()
+        for _, _, engine in self.accounts.values():
+            if self.guard(engine.note, "SERVICE_STARTED", now_ms=self.started) is False:
+                # The previous run may have lost a refusal before shutdown.
+                # Refuse all provider activity and simulated ledger changes;
+                # operator diagnosis is required, not an automatic retry.
+                raise AccountingStopped("UNCLEAN_SERVICE_STATE")
         try:
             while not stop.is_set():
                 with suppress(FeedError):  # ledger busy: try again next round
@@ -467,11 +485,14 @@ class PaperService:
                 with suppress(TimeoutError):
                     await asyncio.wait_for(stop.wait(), self.poll)
         finally:
-            for key in list(self.sources):
-                self._drop(key)
             for _, _, engine in self.accounts.values():
                 engine.disarm()  # first: nothing may fill while the feeds are closing
+            for key in list(self.sources):
+                self._drop(key)
             await asyncio.gather(*self.leaving, return_exceptions=True)
+        # Never write SERVICE_STOPPED if a refusal is still pending.
+        # If this fails, the durable startup marker keeps the next run
+        # closed until the operator diagnoses the uncertain state.
         self._verify()
         for _, _, engine in self.accounts.values():
             self.guard(engine.note, "SERVICE_STOPPED", now_ms=self.clock())

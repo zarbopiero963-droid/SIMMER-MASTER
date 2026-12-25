@@ -527,7 +527,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
 class RealHandshakeTests(unittest.IsolatedAsyncioTestCase):
     """The real client against a local TLS server; the provider is never contacted."""
 
-    async def outcome(self, answer, *, trusted=True):
+    async def outcome(self, answer, *, trusted=True, include_status=False):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         cert, key = Path(folder.name) / "c.pem", Path(folder.name) / "k.pem"
@@ -554,7 +554,8 @@ class RealHandshakeTests(unittest.IsolatedAsyncioTestCase):
                 async with open_market_socket():
                     self.fail("no handshake was offered")
             except FeedError as exc:
-                return type(exc), str(exc)
+                result = (type(exc), str(exc))
+                return result + (getattr(exc, "http_status", None),) if include_status else result
             finally:
                 server.close()
 
@@ -569,6 +570,13 @@ class RealHandshakeTests(unittest.IsolatedAsyncioTestCase):
             with self.subTest(answer=answer):
                 self.assertEqual(await self.outcome(answer), expected)
         self.assertEqual(await self.outcome(b"", trusted=False), (FeedDenied, "HANDSHAKE_UNVERIFIED"))
+
+    async def test_refusal_status_survives_the_local_tls_handshake(self):
+        for status in (401, 403, 451):
+            with self.subTest(status=status):
+                answer = f"HTTP/1.1 {status} X\r\n\r\n".encode()
+                self.assertEqual(await self.outcome(answer, include_status=True),
+                                 (FeedDenied, "HANDSHAKE_REFUSED", status))
 
     async def test_the_pause_starts_again_after_a_connection_that_worked(self):
         feed, pauses, clock = StreamTests(), [], [0.0]

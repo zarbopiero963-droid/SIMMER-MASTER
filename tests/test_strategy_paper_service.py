@@ -398,6 +398,97 @@ class PolymarketTests(ServiceCase):
         self.assertEqual((self.strategy(engine)["quantity"], self.kinds(engine).count("RESULT_UNUSABLE")), ("2", 1))
 
 
+class LocalSafetyRegressionTests(ServiceCase):
+    async def test_first_notice_checkpoint_excludes_historical_rows_but_preserves_new_ones(self):
+        engine = self.open("KALSHI")
+        engine.note("SERVICE_STARTED", now_ms=now())
+        engine.note("SERVICE_STOPPED", now_ms=now())
+        with engine._ledger._connect() as con:
+            con.execute("DELETE FROM ps_delivered")  # emulate an older local fixture ledger
+        engine = self.open("KALSHI")
+        self.assertEqual(engine.undelivered(), [])
+        engine.note("SERVICE_STARTED", now_ms=now())
+        notices = engine.undelivered()
+        self.assertEqual([row["kind"] for row in notices], ["SERVICE_STARTED"])
+        self.assertEqual(self.world.gets, 0)
+
+    async def test_unavailable_observation_has_durable_incident(self):
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI", start=False)
+        source = service_module.KalshiSource(self.service(kalshi=engine), engine, {"ticker": TICKER}, 60000)
+        source.tokens = {YES: 1}
+        source._state("WAITING", "NO_CURRENT_OBSERVATION")
+        first = engine.incidents()
+        self.assertEqual(len(first), 1)
+        self.assertIsNone(first[0]["closed_ms"])
+        source._state("WAITING", "NO_CURRENT_OBSERVATION")
+        self.assertEqual(engine.incidents(), first)
+        source._unusable()
+        second = engine.incidents()
+        self.assertEqual(len(second), 1)
+        self.assertEqual(second[0]["id"], first[0]["id"])
+        self.assertEqual(second[0]["code"], "RESULT_UNUSABLE")
+        self.assertIsNone(second[0]["closed_ms"])
+        self.assertEqual(self.world.gets, 0)
+
+    async def test_unclean_service_with_bound_market_cannot_read_or_change_local_accounting(self):
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI", start=False)
+        engine.note("SERVICE_STARTED", now_ms=now())
+        before = engine._ledger.state()["receipt_count"]
+        for _ in range(2):
+            program = self.service(kalshi=engine)
+            with self.assertRaisesRegex(AccountingStopped, "UNCLEAN_SERVICE_STATE"):
+                await asyncio.wait_for(program.run(asyncio.Event()), 1)
+            self.assertEqual(self.world.gets, 0)
+            self.assertEqual(engine._ledger.state()["receipt_count"], before)
+            self.assertFalse(program.sources)
+        self.assertEqual(self.kinds(engine).count("SERVICE_STOPPED"), 0)
+        self.assertTrue(engine.events()[-1]["recovery_required"])
+
+    async def test_pending_refusal_is_retained_and_uncertain_shutdown_is_not_clean(self):
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI", start=False)
+        program = self.service(kalshi=engine)
+        source = service_module.KalshiSource(program, engine, {"ticker": TICKER}, 60000)
+        source.tokens = {YES: 1}
+        source.trouble = ("REFUSED", "REST_DENIED")
+        source.view.update(state="DENIED", code="REST_DENIED")
+        task = asyncio.create_task(asyncio.sleep(0))
+        key = ("kalshi", "fixture")
+        program.sources[key] = (source, task)
+        error = sqlite3.OperationalError("database is locked")
+        error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+        with patch.object(engine, "incident", side_effect=error):
+            with self.assertRaisesRegex(FeedError, "LEDGER_BUSY"):
+                program._arrange()
+            self.assertIn(key, program.sources)
+            stop = asyncio.Event()
+            stop.set()
+            with self.assertRaisesRegex(FeedError, "LEDGER_BUSY"):
+                await program.run(stop)
+        self.assertNotIn("SERVICE_STOPPED", self.kinds(engine))
+        with self.assertRaisesRegex(AccountingStopped, "UNCLEAN_SERVICE_STATE"):
+            await asyncio.wait_for(self.service(kalshi=engine).run(asyncio.Event()), 1)
+        self.assertEqual(self.world.gets, 0)
+
+    async def test_individual_record_tamper_fails_before_queued_local_changes(self):
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI", name="first", start=False)
+        self.add(engine, "KALSHI", name="second", start=False)
+        engine.arm()
+        with engine._ledger._connect() as con:
+            con.execute("UPDATE ps_strategies SET realized='1' WHERE id='first'")
+            con.execute("UPDATE ps_strategies SET realized='-1' WHERE id='second'")
+            before = con.execute("SELECT id,qty,basis,realized,fees FROM ps_strategies ORDER BY id").fetchall()
+        self.assertEqual(self.world.gets, 0)
+        with self.assertRaisesRegex(EngineError, "ENGINE_RECONCILIATION"):
+            engine.serve_cashouts(None, now_ms=now())
+        with engine._ledger._connect() as con:
+            self.assertEqual(con.execute("SELECT id,qty,basis,realized,fees FROM ps_strategies ORDER BY id").fetchall(), before)
+        self.assertEqual(self.world.gets, 0)
+
+
 class KalshiTests(ServiceCase):
     async def test_a_second_provider_trades_and_settles(self):
         engine = self.open("KALSHI")

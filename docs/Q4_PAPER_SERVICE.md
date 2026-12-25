@@ -53,6 +53,8 @@ massimo 64 caratteri `a-z 0-9 _ -`. Un legame non si modifica.
 Se la prova manca, il book non arriva alle strategie: il rifiuto è contato e, dopo
 dieci di fila, il feed è `DOWN` con il motivo. `WAITING` indica un mercato senza un
 book recente: nessuna valutazione, quindi nemmeno stop loss e take profit.
+L’indisponibilità in WAITING (anche all’avvio) o CLOSED senza risultato utilizzabile
+è registrata come incidente nel ledger locale, senza dichiarare il feed UP.
 
 Un nuovo provider è una classe in `SOURCES`; motore e ledger non cambiano.
 Restano comuni l'esito binario e il prezzo tra 0 e 1.
@@ -68,14 +70,16 @@ Restano comuni l'esito binario e il prezzo tra 0 e 1.
 | Richiesta impossibile (451, mercato non supportato, identità diversa) | incidente `PERMANENT`: come sopra |
 | Orologio locale arretrato (Kalshi) | i book precedenti all'ultimo usato sono rifiutati e il feed è `DOWN` con `BOOK_OLDER_THAN_LAST` finché l'ora non lo supera. Serve un orologio sincronizzato |
 | Errore in un mercato | si ferma e riprova solo quel mercato |
-| Crash o riavvio | il ledger riprende; l'evento `SERVICE_STARTED` porta `after_crash` |
+| Crash o riavvio | il ledger conserva i dati; l'evento `SERVICE_STARTED` porta `after_crash`. Con mercati già associati e arresto non confermato, stato incerto: `UNCLEAN_SERVICE_STATE`, nessuna nuova lettura o modifica contabile automatica; verifica locale dell'operatore richiesta |
 | Seconda istanza | esce con codice 4 |
 | Ledger occupato all'avvio | codice 1: systemd riprova |
 | Ledger illeggibile, non scrivibile o che non quadra | il programma si ferma (codice 3) e systemd non lo riavvia |
 | `halt` | persistente, anche dopo i riavvii: niente fill e cashout in attesa annullati. Il regolamento continua |
 
-Avviare il programma equivale ad `arm()`: è il consenso dell'operatore ai soli
-fill simulati. Un `halt` precedente resta valido.
+L'avvio non autorizza alcuna operazione reale. In presenza di un arresto
+precedente non confermato e mercati associati, il programma resta fermo: non è
+dimostrato che tutti i dinieghi siano stati persistiti. Un `halt` precedente resta
+valido. Il recupero manuale verificato di uno stato incerto è ancora da qualificare.
 
 ## Incidenti e ripresa
 
@@ -102,7 +106,11 @@ e se la causa era locale, per esempio i certificati della macchina. Un riavvio d
 programma non basta.
 
 Finché l'incidente è aperto, le posizioni senza protezioni restano elencate in
-`status` (`unprotected`), con causa e inizio.
+`status` (`unprotected`), con causa e inizio. Un arresto pulito non viene dichiarato
+finché un diniego pendente non sia persistito. Se la coerenza individuale del
+registro locale non è confermata dalle ricevute, la modifica contabile viene rifiutata.
+In caso di arresto incerto la consultazione diagnostica del registro resta separata
+dalla disponibilità del servizio; la riconciliazione verificata resta obbligatoria.
 
 Ogni avviso è una riga `NOTICE {…}` su standard error, conservata da systemd
 (`journalctl -u simmer-paper`), senza client AI. Dopo un crash può ripetersi, con lo

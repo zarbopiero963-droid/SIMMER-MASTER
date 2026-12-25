@@ -53,14 +53,20 @@ esito e una copertura. Le strategie le definisce e le attiva il proprietario.
 | --- | --- |
 | Durata | 24 ore tra `SERVICE_STARTED` e l'ultima lettura, contando solo le interruzioni provocate |
 | Rete interrotta 10 minuti | incidente aperto, nessun ingresso durante il guasto, ripresa senza interventi entro 10 minuti dal ritorno della rete |
-| `SIGKILL` con una posizione aperta | riavvio di systemd, `after_crash: true`, stesse quote e stessi conti |
-| Riavvio della VPS | come sopra |
+| `SIGKILL` con una posizione aperta | dati e conti integri, `after_crash: true`, nessuna lettura o modifica in stato di incertezza; recupero verificato ancora da qualificare (non è PASS automatico) |
+| Riavvio della VPS | come sopra, dopo arresto non confermato la ripresa verificata resta NOT_RUN |
 | Seconda istanza | codice 4, la prima continua |
 | `halt` e `release` | nessun fill fra i due |
 | Contabilità | apertura e `report` senza errori; somma delle strategie uguale al ledger; nessuna ricevuta doppia |
 | Protezioni | ogni stop loss, take profit o trailing stop scattato corrisponde al book della sua ricevuta (`events`: `book_ms`, `quantity`, `gross`, `fee`) |
 | Copertura dei feed | almeno il 95% dei minuti senza incidenti aperti, tolti i guasti provocati e quelli documentati del provider |
-| Risorse | memoria a fine prova non oltre 1,5 volte quella dopo la prima ora (`systemctl show simmer-paper -p MemoryCurrent`) |
+| Risorse | memoria a fine prova non oltre 1,5 volte quella dopo la prima ora e almeno 1,5 GiB di RAM disponibile per tutto il collaudo; arresto protettivo sotto soglia, non PASS H24 |
+
+Il requisito originario di recupero automatico dopo un guasto recuperabile e di
+funzionamento con quattro provider non è eliminato: il blocco conservativo in
+caso di arresto incerto è una protezione, non un PASS di recupero automatico.
+La prova di ripresa verificata e il recapito esterno degli avvisi rimangono
+residui; non attivare il collaudo H24 finché i prerequisiti non siano verificati.
 
 Se un criterio non è osservabile (per esempio nessuna protezione scattata), il
 risultato è `NOT_OBSERVED`, non superato. Un guasto del provider si riporta, non si

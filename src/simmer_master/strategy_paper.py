@@ -294,6 +294,9 @@ class PaperStrategyEngine:
         with self._ledger._connect() as con:
             if not self._ready(con):
                 return served
+            # Refuse local ledger modifications if individual receipt-derived
+            # balances are inconsistent, including when aggregate sums agree.
+            self._replay(con)
             for request, strategy, quantity, expires in con.execute(
                     "SELECT request,strategy,quantity,expires FROM ps_cashouts WHERE token=? AND status='WAITING'"
                     " ORDER BY rowid", (snapshot.token,)).fetchall():
@@ -461,7 +464,13 @@ class PaperStrategyEngine:
             if kind == "SERVICE_STARTED":
                 last = con.execute("SELECT kind FROM ps_events WHERE kind LIKE 'SERVICE_%' ORDER BY seq DESC LIMIT 1").fetchone()
                 detail["after_crash"] = last == ("SERVICE_STARTED",)
+                # With a bound source, a missing clean-stop marker cannot prove
+                # that a provider refusal was recorded before the crash.
+                # Preserve the uncertainty; no automatic recovery of reads.
+                if detail["after_crash"] and con.execute("SELECT 1 FROM ps_markets LIMIT 1").fetchone():
+                    detail["recovery_required"] = True
             self._event(con, None, _ts(now_ms), kind, detail=detail)
+            return not detail.get("recovery_required", False) if kind == "SERVICE_STARTED" else None
 
     # Evaluation ---------------------------------------------------------
 
