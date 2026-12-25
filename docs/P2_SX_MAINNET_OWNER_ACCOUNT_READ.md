@@ -105,7 +105,8 @@ dalla stessa chiave usata al punto 2.
 `OWNER_READ_CONFIGURATION_DENIED` compare invece all'avvio, su stderr con uscita 2:
 percorso, nome, permessi o contenuto del file non validi, oppure ambiente non in
 modalità SIM. Nessuna richiesta inviata. `--check-private-read` indica quale
-controllo del file non è passato.
+controllo del file non è passato. Lo stesso codice compare anche interrompendo il
+lettore con Ctrl+C: in quel caso possono esserci state letture precedenti.
 
 ## Limiti di chiamata
 

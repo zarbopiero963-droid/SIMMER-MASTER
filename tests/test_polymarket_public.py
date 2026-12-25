@@ -3,7 +3,7 @@ from datetime import datetime, timezone, timedelta
 from decimal import Decimal
 import json
 import unittest
-from unittest.mock import patch, MagicMock
+from unittest.mock import ANY, patch, MagicMock
 
 import httpx
 
@@ -309,7 +309,8 @@ class DirectTransportTests(unittest.TestCase):
         z = self.reader.read("events")
         self.assertEqual(z.source, "POLYMARKET_PUBLIC_REST_HTTPS")
         self.http.stream.assert_called_once_with("GET", GAMMA + "/events/keyset",
-                                                params=(("closed", "false"), ("limit", "20"), ("version", "v1")))
+                                                params=(("closed", "false"), ("limit", "20"), ("version", "v1")),
+                                                extensions={"trace": ANY})
         kwargs = self.Client.call_args.kwargs
         self.assertTrue(kwargs["verify"])
         self.assertFalse(kwargs["trust_env"])
