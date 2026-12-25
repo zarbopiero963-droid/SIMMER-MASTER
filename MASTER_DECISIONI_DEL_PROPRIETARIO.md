@@ -623,3 +623,13 @@ intercambiabili, SQLite/PostgreSQL con migrazione lossless e writer esclusivo.
 Far riferimento al [piano operativo](roadmap/UNIVERSAL_PORTABILITY.md), senza
 allentare autorizzazioni, riscrivere baseline o promuovere prove locali.
 Nessuna spesa, esposizione o deployment esterno; LIVE OFF e HRM-05 aperto.
+
+## Riferimento documentale · mandato generale del 25 dicembre 2026
+
+Il [registro permanente degli 11 punti](roadmap/MANDATO_COMPLETAMENTO_FUNZIONALE_20261225.md)
+conserva il mandato integrale del proprietario, l'indice dei requisiti con
+rinvio alla matrice canonica #226, stati, evidenze e prove residue, e il
+collegamento al DAG approvato. Fonte: [#88, mandato originale](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88#issuecomment-8078674578).
+È un archivio documentale, non una nuova unità o una modifica delle 78
+unità approvate. Nessuna certificazione implicita; requisito LIVE storico
+non soddisfatto, LIVE OFF, MAINNET WRITE OFF e budget reale €0.
