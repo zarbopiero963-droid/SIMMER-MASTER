@@ -8,7 +8,7 @@ import tempfile
 from threading import Event, Thread, Timer, enumerate as threads
 from time import monotonic
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
@@ -17,7 +17,7 @@ from cryptography.x509.oid import NameOID
 import httpx
 
 from simmer_master.multiprovider import kalshi_public as kalshi, polymarket_public as poly, production_public as p2
-from simmer_master.multiprovider.public_read_limits import RateLimitedGET
+from simmer_master.multiprovider.public_read_limits import Deadline, RateLimitedGET
 
 HEAD = b"HTTP/1.1 200 OK\r\n"
 LIMIT = 0.4
@@ -109,6 +109,16 @@ class DeadlineTests(unittest.TestCase):
                 url, gone = self.serve(HEAD, b"X: 1\r\n", tls=server)
                 with patch.object(httpx, "Client", lambda **kw: real(**kw | {"verify": trusted})):
                     self.assert_cut(module, read, url, gone)
+
+    def test_a_connection_completed_after_the_deadline_is_cut_at_once(self):
+        ours, peer = socket.socketpair()
+        with ours, peer:
+            peer.settimeout(2)
+            limit = Deadline(60)
+            limit._expire()
+            limit.trace("connection.connect_tcp.complete",
+                        {"return_value": Mock(get_extra_info=Mock(return_value=ours))})
+            self.assertEqual(peer.recv(1), b"")
 
     def test_a_complete_answer_and_a_plain_failure_are_unchanged(self):
         for name, _, read in self.readers():
