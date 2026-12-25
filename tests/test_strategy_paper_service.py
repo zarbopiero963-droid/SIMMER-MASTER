@@ -51,6 +51,7 @@ class World:
         self.resolved, self.http, self.gets, self.sockets = None, 200, 0, 0
         self.rest_asks = None
         self.queue, self.drop = [], False
+        self.first_get = None
         self.kalshi = {"yes_dollars": [["0.4000", "100.00"]], "no_dollars": [["0.5000", "100.00"]]}
         self.market = {"ticker": TICKER, "event_ticker": "KXTEST-26", "market_type": "binary", "status": "active"}
         self.moving = False
@@ -80,6 +81,8 @@ class World:
 
     def kal(self, method, url, pairs):
         assert method == "GET"
+        self.first_get = self.first_get or now()
+        time.sleep(0.002)
         self.gets += 1
         if self.http != 200:
             return self.http, b""
@@ -225,6 +228,60 @@ class PolymarketTests(ServiceCase):
             self.assertEqual(self.world.gets, seen)
         self.assertIn("FEED_DENIED", self.kinds(engine))
 
+    async def test_a_start_reopens_a_refused_feed_even_with_a_position(self):
+        """R1 B2: the stop loss must work again without restarting the program."""
+        engine = self.open("POLYMARKET")
+        self.add(engine, "POLYMARKET", stop_loss="0.5")
+        program = self.service(polymarket=engine)
+        async with self.running(program):
+            await self.until(lambda: self.strategy(engine)["quantity"] == "2", tick=True)
+            for verb in ("stop", "start"):  # before the refusal: not a request to try again
+                engine.change("s", verb, now_ms=now())
+            await asyncio.sleep(20 * FAST)
+            self.world.http = 403
+            await self.until(lambda: program.status()["feeds"][0]["state"] == "DENIED", tick=True)
+            self.world.http, self.world.bids = 200, [level("0.1")]
+            for _ in range(20):
+                self.world.stamp = now()
+                await asyncio.sleep(FAST)
+            self.assertEqual(self.strategy(engine)["quantity"], "2")  # nothing is retried by itself
+            self.assertEqual(self.kinds(engine).count("FEED_DENIED"), 1)
+            for verb in ("stop", "start"):  # in the same round
+                engine.change("s", verb, now_ms=now())
+            await self.until(lambda: self.strategy(engine)["quantity"] == "0", tick=True)
+        self.assertIn("STOP_LOSS", self.kinds(engine))
+
+    async def test_a_condition_written_in_capitals_is_the_same_condition(self):
+        """R1 B3."""
+        engine = self.open("POLYMARKET")
+        with patch.dict(POLY_REF, condition="0x" + "AB" * 32):
+            self.add(engine, "POLYMARKET")
+        self.assertEqual(engine.markets()[LONG]["reference"]["condition"], "0x" + "ab" * 32)
+
+    async def test_a_result_of_another_condition_is_a_visible_error(self):
+        engine = self.open("POLYMARKET")
+        self.add(engine, "POLYMARKET")
+        with patch.object(service_module, "_checked", return_value={"condition_id": "0x" + "ab" * 32, "state": "RESOLVED"}):
+            program = self.service(polymarket=engine)
+            async with self.running(program):
+                await self.until(lambda: "FEED_DOWN" in self.kinds(engine))
+                self.assertEqual(program.status()["feeds"][0]["code"], "CONDITION_MISMATCH")
+        self.assertNotIn("MARKET_SETTLED", self.kinds(engine))
+
+    async def test_a_result_is_found_on_a_silent_feed(self):
+        engine = self.open("POLYMARKET")
+        self.add(engine, "POLYMARKET")
+        program = self.service(polymarket=engine)
+        async with self.running(program):
+            await self.until(lambda: self.strategy(engine)["quantity"] == "2", tick=True)
+            await self.until(lambda: not engine.wants(LONG, self.world.stamp), tick=True)
+            await self.until(lambda: not engine.wants(LONG, self.world.stamp))  # the last book is used, no other follows
+            with patch.object(service_module, "_RESULT_EVERY_S", 0):
+                self.world.resolved = [0, 10**6]
+                async with asyncio.timeout(8):  # before the heartbeat would reconnect and find it
+                    await self.until(lambda: self.strategy(engine)["state"] == "STOPPED")
+        self.assertEqual(self.strategy(engine)["realized_net"], "-1")
+
     async def test_a_wrong_outcome_id_never_trades(self):
         engine = self.open("POLYMARKET")
         self.add(engine, "POLYMARKET", token="7" * 77)
@@ -261,6 +318,8 @@ class KalshiTests(ServiceCase):
         self.assertEqual((F(self.strategy(engine)["realized_net"]), F(self.strategy(engine, "no")["realized_net"])), (1, F("-1.2")))
         self.assertEqual(self.kinds(engine).count("FEED_UP"), 1)  # many books, one change of state
         receipt = engine._ledger.receipt(1)
+        self.assertLessEqual(engine.events()[0]["at_ms"], receipt["source_timestamp_ms"])
+        self.assertLess(receipt["source_timestamp_ms"], receipt["source_evidence"]["confirmed_at_ms"] - 5)  # before three reads
         self.assertEqual((receipt["source_evidence"]["kind"], receipt["source_hash"]), ("PUBLIC_POLL_V1", None))
         engine._ledger.audit()
 
@@ -272,9 +331,78 @@ class KalshiTests(ServiceCase):
         async with self.running(program):
             await self.until(lambda: program.sources and program.status()["feeds"][0]["refused"] > 2)
             self.assertEqual(program.status()["feeds"][0]["code"], "BOOK_CHANGED_BETWEEN_READS")
-            self.world.moving, self.world.market["status"] = False, "closed"
+            self.world.moving = False
+            self.world.market["status"] = "determined"
             await self.until(lambda: program.status()["feeds"][0]["state"] == "CLOSED")
         self.assertIsNone(self.strategy(engine)["last_book_ms"])
+
+    async def test_a_feed_with_only_refused_books_is_not_up(self):
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI", rules=[branch(cond("GTE", 1000000))])
+        program = self.service(kalshi=engine)
+        async with self.running(program):
+            await self.until(lambda: "FEED_UP" in self.kinds(engine))
+            self.world.moving = True
+            await self.until(lambda: "FEED_DOWN" in self.kinds(engine))
+            self.assertEqual(program.status()["feeds"][0]["code"], "BOOK_CHANGED_BETWEEN_READS")
+            self.world.moving = False
+            await self.until(lambda: self.kinds(engine).count("FEED_UP") == 2)
+
+    async def test_scattered_refusals_do_not_add_up_to_an_outage(self):
+        source = service_module.KalshiSource(self.service(kalshi=self.open("KALSHI")), self.open("KALSHI", "b"),
+                                             {"ticker": TICKER}, 60000)
+        for turn in range(30):
+            source._refuse("BOOK_CHANGED_BETWEEN_READS")
+            if turn % 5 == 0:
+                source._offer(Snapshot(YES, now(), None, None, now(), (("0.4", "1"),), (("0.5", "1"),), (("0.4", "1"),),
+                                       (("0.5", "1"),), "OPEN", None, PollEvidence("KALSHI_PUBLIC_REST", TICKER)))
+            self.assertNotEqual(source.view["state"], "DOWN")
+
+    async def test_books_before_the_last_one_used_are_not_accepted(self):
+        """R1 B5: the local clock was ahead and has been corrected."""
+        engine, ahead = self.open("KALSHI"), [30000]
+        self.add(engine, "KALSHI", rules=[branch(cond("GTE", 1000000))])
+        program = self.service(kalshi=engine)
+        program.clock = lambda: now() + ahead[0]
+        async with self.running(program):
+            await self.until(lambda: "FEED_UP" in self.kinds(engine))
+            ahead[0] = 0
+            await self.until(lambda: "FEED_DOWN" in self.kinds(engine))
+            view = program.status()["feeds"][0]
+            await asyncio.sleep(0.05)
+            later = program.status()["feeds"][0]
+            self.assertEqual((later["state"], later["code"], later["accepted"]), ("DOWN", "BOOK_OLDER_THAN_LAST", view["accepted"]))
+            ahead[0] = 60000
+            await self.until(lambda: program.status()["feeds"][0]["state"] == "UP")
+
+    async def test_an_accounting_error_of_a_leaving_feed_is_not_lost(self):
+        """R1 B4: one outcome settles, the other fails once."""
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI")
+        self.add(engine, "KALSHI", name="no", token=NO)
+        self.world.market |= {"status": "finalized", "result": "yes"}
+        real, broken = engine.settle, []
+
+        def settle(token, **kw):
+            if engine.report() and token == NO and not broken:
+                broken.append(1)
+                raise sqlite3.DatabaseError
+            return real(token, **kw)
+        with patch.object(engine, "settle", settle), self.assertRaises(AccountingStopped):
+            await asyncio.wait_for(self.service(kalshi=engine).run(asyncio.Event()), 5)
+        self.assertNotIn("SERVICE_STOPPED", self.kinds(engine))
+
+    async def test_a_failure_while_stopping_is_not_a_clean_stop(self):
+        program, stop = self.service(kalshi=self.open("KALSHI")), asyncio.Event()
+
+        async def fails():
+            raise AccountingStopped("LEDGER_FAILED")
+        task = asyncio.create_task(fails())
+        await asyncio.sleep(0)
+        program.leaving.append(task)
+        stop.set()
+        with self.assertRaises(AccountingStopped):
+            await program.run(stop)
 
     async def test_a_contradictory_or_absent_result_does_not_settle(self):
         for fields in ({"result": ""}, {"result": "yes", "settlement_value_dollars": "0.3000"}, {"result": "scalar"}):
@@ -448,6 +576,21 @@ class PollEvidenceTests(unittest.TestCase):
                 self.poll(**bad)
 
 
+    def test_a_book_of_another_market_at_the_same_instant_is_ambiguous(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        ledger = PaperLedger(Path(folder.name).resolve(), "a", mode="PAPER", opening_cash="9", fee_rate="0", freshness_ms=500)
+        rows = ((("0.4", "1"),), (("0.5", "1"),))
+        for key, market in (("a", "M"), ("b", "N")):
+            order = dict(key=key * 16, token="t", side="BUY", quantity="1", limit_price="1", now_ms=1000, snapshot=Snapshot(
+                "t", 1000, None, None, 1000, *rows, *rows, "OPEN", None, PollEvidence("KALSHI_PUBLIC_REST", market)))
+            if market == "M":
+                ledger.execute(**order)
+            else:
+                with self.assertRaisesRegex(ValueError, "ambiguous"):
+                    ledger.execute(**order)
+
+
 class EngineAdditionsTests(ServiceCase):
     def bought(self):
         engine = self.open("KALSHI")
@@ -498,6 +641,17 @@ class EngineAdditionsTests(ServiceCase):
         with self.assertRaisesRegex(EngineError, "ENGINE_HALTED"):
             ask("later", at=7000)
 
+    def test_an_exit_without_bids_waits_and_never_sells_more_than_is_left(self):
+        engine = self.bought()
+        engine.ask_cashout("s", request="one", quantity="1.5", now_ms=3000, expires_after_s=60)
+        engine.ask_cashout("s", request="two", quantity="1.5", now_ms=3000, expires_after_s=60)
+        none = Snapshot(YES, 4000, None, None, 4000, (), (("0.5", "1"),), (), (("0.5", "1"),), "OPEN", None,
+                        PollEvidence("KALSHI_PUBLIC_REST", TICKER))
+        self.assertEqual(engine.serve_cashouts(none, now_ms=4000), [])
+        self.assertEqual(engine._ledger.state()["receipt_count"], 1)
+        self.assertEqual(engine.serve_cashouts(self.at(5), now_ms=5000), [("one", "FILLED"), ("two", "FILLED")])
+        self.assertEqual(self.strategy(engine)["quantity"], "0")
+
     def test_settlement_is_exact_final_and_allowed_while_halted(self):
         engine = self.bought()
         for outcome, payout in (("RESOLVED", None), ("VOID", "1"), ("RESOLVED", "1.1"), ("OTHER", "1")):
@@ -517,7 +671,7 @@ class EngineAdditionsTests(ServiceCase):
         engine.ask_cashout("s", request="r", now_ms=3000, expires_after_s=60)
         self.assertTrue(engine.wants(YES, 2000))
         engine.change("s", "stop", now_ms=3000)
-        self.assertEqual(engine.watched(), {YES: False})  # still held, so its result is still needed
+        self.assertEqual(set(engine.watched()), {YES})  # still held, so its result is still needed
         with engine._ledger._connect() as con:
             con.execute("UPDATE ps_strategies SET fees='1'")
         with self.assertRaisesRegex(EngineError, "^ENGINE_RECONCILIATION$"):
@@ -598,13 +752,25 @@ class CommandTests(ServiceCase):
         self.assertEqual(self.call("run", "--config", path), (4, "ALREADY_RUNNING\n"))
         first.kill()
         first.wait(10)
-        self.assertEqual(read_status(self.root, now=now())["code"], "NOT_RUNNING")
+        dead = read_status(self.root, now=now())
+        self.assertEqual((dead["alive"], dead["code"]), (False, "NOT_RUNNING"))
+        with single_instance(self.root, shared=True):  # another status command at the same moment
+            self.assertFalse(read_status(self.root, now=now())["alive"])
         second = start()
         second.send_signal(signal.SIGTERM)
         self.assertEqual(second.wait(10), 0)
         events = json.loads(self.request(path, action="events")[1])["result"]
         self.assertEqual([(row["kind"], row.get("after_crash")) for row in events],
                          [("SERVICE_STARTED", False), ("SERVICE_STARTED", True), ("SERVICE_STOPPED", None)])
+
+    def test_only_a_busy_ledger_lets_the_service_manager_try_again(self):
+        path = self.config()
+        for number, expected in ((sqlite3.SQLITE_BUSY, 1), (sqlite3.SQLITE_LOCKED, 1), (sqlite3.SQLITE_FULL, 3), (sqlite3.SQLITE_IOERR, 3)):
+            error = sqlite3.OperationalError("x")
+            error.sqlite_errorcode = number
+            for target, name in ((service_module, "open_accounts"), (PaperStrategyEngine, "note")):
+                with self.subTest(number=number, name=name), patch.object(target, name, side_effect=error):
+                    self.assertEqual(self.call("run", "--config", path)[0], expected)
 
     def test_a_silent_program_is_not_alive(self):
         (self.root / "paper-service.json").write_text(json.dumps({"heartbeat_ms": 1000, "poll_ms": 1000}))

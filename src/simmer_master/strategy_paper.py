@@ -36,6 +36,7 @@ _ADDED = (
     " provider TEXT NOT NULL, reference TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS ps_cashouts (request TEXT PRIMARY KEY, strategy TEXT NOT NULL, token TEXT NOT NULL,"
     " quantity TEXT, expires INTEGER NOT NULL, status TEXT NOT NULL)",
+    "CREATE INDEX IF NOT EXISTS ps_events_kind ON ps_events(kind,strategy,seq)",
 )
 _NOTES = {"SERVICE_STARTED", "SERVICE_STOPPED", "FEED_UP", "FEED_DOWN", "FEED_DENIED", "RESULT_UNUSABLE"}
 _STATES = {"start": ({"STOPPED"}, "RUNNING"), "stop": ({"RUNNING"}, "STOPPED"), "remove": ({"STOPPED"}, "REMOVED")}
@@ -207,7 +208,10 @@ class PaperStrategyEngine:
             return "WAITING"
 
     def serve_cashouts(self, snapshot, *, now_ms):
-        """Fill queued exits on this book, each at most once; partial depth is a final answer."""
+        """Fill queued exits on this book, each at most once.
+
+        A partial sale is final. With no bid at all the request waits until it expires.
+        """
         now_ms, served = _ts(now_ms), []
         with self._ledger._connect() as con:
             if not self._ready(con):
@@ -230,6 +234,10 @@ class PaperStrategyEngine:
                     except ValueError:
                         con.execute("ROLLBACK TO ps_asked")
                         break  # this book is not usable: wait for another one
+                    else:
+                        if status == "UNFILLED":
+                            con.execute("ROLLBACK TO ps_asked")
+                            continue
                     finally:
                         con.execute("RELEASE ps_asked")
                 con.execute("UPDATE ps_cashouts SET status=? WHERE request=?", (status, request))
@@ -268,10 +276,21 @@ class PaperStrategyEngine:
             return receipt
 
     def watched(self):
-        """Tokens that still need a feed: a running strategy, or something held."""
+        """Tokens that still need a feed (a running strategy, or something held), with their last start.
+
+        A later start is a new explicit request, also for a feed that a provider refused.
+        """
         with self._ledger._connect() as con:
-            return {token: bool(running) for token, running in con.execute(
-                "SELECT token,max(state='RUNNING') FROM ps_strategies WHERE state='RUNNING' OR qty!='0' GROUP BY token")}
+            return {token: started or 0 for token, started in con.execute(
+                "SELECT token,max((SELECT max(seq) FROM ps_events e WHERE e.kind='RUNNING' AND e.strategy=s.id))"
+                " FROM ps_strategies s WHERE token IN"
+                " (SELECT token FROM ps_strategies WHERE state='RUNNING' OR qty!='0') GROUP BY token")}
+
+    def behind(self, token, stamp):
+        """Whether a later book was already used, so this one cannot be evaluated."""
+        with self._ledger._connect() as con:
+            return con.execute("SELECT 1 FROM ps_strategies WHERE token=? AND seen>? UNION ALL"
+                               " SELECT 1 FROM books WHERE token=? AND stamp>? LIMIT 1", (token, stamp, token, stamp)).fetchone() is not None
 
     def wants(self, token, stamp):
         """Whether a book of this time could still change anything."""

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -32,13 +33,20 @@ from .strategy_paper import EngineError, PaperStrategyEngine
 
 _READ_ERRORS = (poly.ReadError, KalshiReadError)
 _RESULT_EVERY_S, _RATE_PAUSE_S, _MAX_PAUSE_S, _MAX_FILE = 60, 300, 300, 256 * 1024
+_DOWN_AFTER = 10  # refused books in a row
 _CONFIG = {"version", "mode", "root", "poll_ms", "accounts"}
 _ACCOUNT = {"account", "provider", "opening_cash", "fee_rate", "freshness_ms"}
-EXIT_CONFIG, EXIT_ACCOUNTING, EXIT_RUNNING = 2, 3, 4
+EXIT_TEMPORARY, EXIT_CONFIG, EXIT_ACCOUNTING, EXIT_RUNNING = 1, 2, 3, 4
 
 
 class ServiceError(ValueError):
     """Fixed diagnostics only."""
+
+
+def _busy(exc):
+    """Another process holds the ledger for a moment: nothing is wrong with it."""
+    return isinstance(exc, sqlite3.OperationalError) and (getattr(exc, "sqlite_errorcode", 0) & 0xFF) in (
+        sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
 
 
 class AccountingStopped(RuntimeError):
@@ -52,7 +60,7 @@ class _Source:
 
     def __init__(self, service, engine, reference, freshness_ms):
         self.service, self.engine, self.reference, self.freshness = service, engine, reference, freshness_ms
-        self.tokens, self.told = {}, False
+        self.tokens, self.told, self.asked, self.streak = {}, False, 0, 0
         self.view = {"state": "STARTING", "code": None, "accepted": 0, "refused": 0, "restarts": 0, "last_ok_ms": None}
 
     def _state(self, state, code=None):
@@ -67,13 +75,20 @@ class _Source:
     def _refuse(self, code):
         self.view["refused"] += 1
         self.view["code"] = code
+        self.streak += 1
+        if self.streak == _DOWN_AFTER:
+            self._state("DOWN", code)
 
     def _offer(self, snapshot):
         now = self.service.clock()
+        if self.service.guard(self.engine.behind, snapshot.token, snapshot.event_ms):
+            self.view["refused"] += 1
+            return self._state("DOWN", "BOOK_OLDER_THAN_LAST")  # typically the local clock went back
         self.service.guard(self.engine.serve_cashouts, snapshot, now_ms=now)
         status = self.service.guard(self.engine.step, snapshot, now_ms=now)["status"]
         if status == "NO_QUALIFIED_BOOK":
             return self._refuse(status)
+        self.streak = 0
         self.view["accepted"] += 1
         self.view["last_ok_ms"] = now
         self._state("UP", None if status == "EVALUATED" else status)
@@ -101,16 +116,19 @@ class PolymarketSource(_Source):
 
     @staticmethod
     def check(token, reference):
+        """The reference in its one canonical form, or an error."""
         if (type(reference) is not dict or set(reference) != {"condition", "protocol_version"}
                 or reference["protocol_version"] not in ("v1", "v2")):
             raise ServiceError("INVALID_MARKET")
-        poly._bytes32(reference["condition"])
         poly._asset(token)
+        return reference | {"condition": poly._bytes32(reference["condition"])}
 
     async def _result(self, assets):
         rest, condition = self.service.readers["POLYMARKET"], self.reference["condition"]
         data = await asyncio.to_thread(_checked, rest, "resolution", condition=condition)
-        if data.get("condition_id") != condition or data.get("state") != "RESOLVED":
+        if data.get("condition_id") != condition:
+            raise FeedError("CONDITION_MISMATCH")
+        if data.get("state") != "RESOLVED":
             return False
         payouts = (data.get("record") or {}).get("payouts")
         if not payouts or sum(payouts) != 10**6:
@@ -178,6 +196,7 @@ class KalshiSource(_Source):
             raise ServiceError("INVALID_MARKET")
         if token not in KalshiSource.pair(reference["ticker"]):
             raise ServiceError("INVALID_MARKET")
+        return reference
 
     @staticmethod
     def pair(ticker):
@@ -259,14 +278,26 @@ class PaperService:
                  open_socket=open_market_socket):
         self.accounts, self.poll, self.readers = accounts, poll_ms / 1000, readers
         self.publish, self.clock, self.open_socket = publish, clock, open_socket
-        self.started, self.sources, self.unbound = clock(), {}, {}
+        self.started, self.sources, self.unbound, self.leaving = clock(), {}, {}, []
+
+    def _drop(self, key):
+        task = self.sources.pop(key)[1]
+        task.cancel()
+        self.leaving.append(task)
+
+    def _verify(self):
+        """An accounting error of any feed stops the program, also of one that is no longer needed."""
+        for task in [*self.leaving, *(task for _, task in self.sources.values())]:
+            if task.done() and not task.cancelled():
+                task.result()
+        self.leaving = [task for task in self.leaving if not task.done()]
 
     @staticmethod
     def guard(call, *args, **kw):
         try:
             return call(*args, **kw)
         except sqlite3.OperationalError as exc:
-            if (exc.sqlite_errorcode & 0xFF) in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED):
+            if _busy(exc):
                 raise FeedError("LEDGER_BUSY") from None
             raise AccountingStopped("LEDGER_FAILED") from None
         except (sqlite3.Error, ValueError, OSError):
@@ -302,30 +333,32 @@ class PaperService:
 
     def _arrange(self):
         """Match running feeds to what the ledgers need now, including outside edits."""
+        self._verify()
         wanted = {}
         for account, (provider, freshness, engine) in self.accounts.items():
             # Running is the consent to simulate, so a release from outside resumes. A halt still wins.
             self.guard(engine.arm)
             known, self.unbound[account] = self.guard(engine.markets), []
-            for token in self.guard(engine.watched):
+            for token, asked in self.guard(engine.watched).items():
                 bound = known.get(token)
                 if bound is None or bound["provider"] != provider:
                     self.unbound[account].append(token)
                     continue
                 key = (account, json.dumps(bound["reference"], sort_keys=True))
-                wanted.setdefault(key, (engine, bound["reference"], freshness, SOURCES[provider], {}))[4][token] = True
+                wanted.setdefault(key, (engine, bound["reference"], freshness, SOURCES[provider], {}))[4][token] = asked
         for key in [key for key in self.sources if key not in wanted]:
-            self.sources.pop(key)[1].cancel()
+            self._drop(key)
         for key, (engine, reference, freshness, kind, tokens) in wanted.items():
-            if key not in self.sources:
-                source = kind(self, engine, reference, freshness)
-                source.tokens = tokens
-                self.sources[key] = (source, asyncio.create_task(self._keep(source)))
-            elif set(self.sources[key][0].tokens) != set(tokens):
-                self.sources.pop(key)[1].cancel()  # started again with the new outcomes on the next round
-        for source, task in self.sources.values():
-            if task.done() and not task.cancelled():
-                task.result()
+            asked = max(tokens.values())
+            if key in self.sources:
+                source, task = self.sources[key]
+                if set(source.tokens) == set(tokens) and not (task.done() and asked > source.asked):
+                    source.asked = asked
+                    continue
+                self._drop(key)  # new outcomes, or a start given after the provider's refusal
+            source = kind(self, engine, reference, freshness)
+            source.tokens, source.asked = tokens, asked
+            self.sources[key] = (source, asyncio.create_task(self._keep(source)))
 
     def status(self):
         return {"mode": "PAPER", "pid": os.getpid(), "started_ms": self.started, "heartbeat_ms": self.clock(),
@@ -346,12 +379,12 @@ class PaperService:
                 with suppress(TimeoutError):
                     await asyncio.wait_for(stop.wait(), self.poll)
         finally:
-            tasks = [task for _, task in self.sources.values()]
-            for task in tasks:
-                task.cancel()
-            await asyncio.gather(*tasks, return_exceptions=True)
+            for key in list(self.sources):
+                self._drop(key)
+            await asyncio.gather(*self.leaving, return_exceptions=True)
             for _, _, engine in self.accounts.values():
                 engine.disarm()
+        self._verify()
         for _, _, engine in self.accounts.values():
             self.guard(engine.note, "SERVICE_STOPPED", now_ms=self.clock())
 
@@ -378,7 +411,7 @@ def operate(engine, provider, request, *, now):
     if not needed <= set(values) <= needed | optional:
         raise ServiceError("INVALID_REQUEST")
     if action == "add_market":
-        SOURCES[provider].check(values["token"], values["reference"])
+        values["reference"] = SOURCES[provider].check(values["token"], values["reference"])
         return engine.register_market(**values, provider=provider, now_ms=now)
     if action == "create":
         return engine.create(values.pop("strategy"), **values, now_ms=now)
@@ -424,7 +457,7 @@ def open_accounts(config, only=None):
 
 
 @contextmanager
-def single_instance(root, *, tries=1):
+def single_instance(root, *, tries=1, shared=False):
     """The kernel drops this lock with the process, so a crash never leaves it behind."""
     fd = os.open(private_dir(root) / "paper-service.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
@@ -432,7 +465,7 @@ def single_instance(root, *, tries=1):
         while not mine and tries:
             tries -= 1
             try:
-                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(fd, (fcntl.LOCK_SH if shared else fcntl.LOCK_EX) | fcntl.LOCK_NB)
                 mine = True
             except BlockingIOError:
                 if tries:
@@ -456,7 +489,7 @@ def read_status(root, *, now):
         value = _load(Path(root) / "paper-service.json")
     except FileNotFoundError:
         return {"alive": False, "code": "NEVER_STARTED"}
-    with single_instance(root) as free:
+    with single_instance(root, shared=True) as free:  # shared: two status commands are not a program
         running = not free
     late = now - value["heartbeat_ms"] > max(30000, 3 * value["poll_ms"])
     return {"alive": running and not late, "code": "NOT_RUNNING" if not running else "HEARTBEAT_LATE" if late else None, **value}
@@ -466,6 +499,8 @@ async def _serve(config, accounts):
     stop, loop = asyncio.Event(), asyncio.get_running_loop()
     for number in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(number, stop.set)
+    # Reads of one provider are serial: slow ones must not take every thread from another.
+    loop.set_default_executor(ThreadPoolExecutor(64, thread_name_prefix="public-read"))
     await PaperService(accounts, poll_ms=config["poll_ms"], readers=direct_readers(),
                        publish=lambda value: write_status(config["root"], value)).run(stop)
 
@@ -503,8 +538,10 @@ def main(argv=None):
         code, result = str(exc), EXIT_ACCOUNTING
     except (ServiceError, EngineError) as exc:
         code, result = str(exc), EXIT_ACCOUNTING if str(exc) == "ENGINE_RECONCILIATION" else EXIT_CONFIG
-    except sqlite3.Error:
-        code, result = "LEDGER_UNAVAILABLE", EXIT_ACCOUNTING
+    except FeedError as exc:  # only a busy ledger reaches this point
+        code, result = str(exc), EXIT_TEMPORARY
+    except sqlite3.Error as exc:
+        code, result = ("LEDGER_BUSY", EXIT_TEMPORARY) if _busy(exc) else ("LEDGER_UNAVAILABLE", EXIT_ACCOUNTING)
     except (ValueError, KeyError, TypeError, OSError):
         code, result = "INVALID_CONFIGURATION_OR_REQUEST", EXIT_CONFIG
     print(code, file=sys.stderr)

@@ -22,7 +22,12 @@ simmer-master-paper-service request --config C --account A --file R.json
 Un conto PAPER appartiene a un solo provider e ha contante, commissione e
 freschezza propri. Le richieste (`R.json`, campo `action`) valgono anche mentre
 il programma gira: `add_market`, `create`, `start`, `stop`, `remove`, `cashout`,
-`halt`, `release`, `report`, `events`.
+`halt`, `release`, `report`, `events`. `status` e `request` vanno eseguiti con
+l'utente del servizio: il ledger di un altro utente è rifiutato.
+
+Un `cashout` vende sul primo book valido con offerte, una volta sola: una vendita
+parziale è definitiva e il resto richiede una nuova richiesta. Senza offerte la
+richiesta aspetta fino alla scadenza.
 
 `add_market` lega un nome locale all'esito del provider: gli identificativi
 Polymarket hanno fino a 78 cifre, il nome di mercato di una regola R1 ammette al
@@ -44,7 +49,8 @@ massimo 64 caratteri `a-z 0-9 _ -`. Un legame non si modifica.
   solo offerte di acquisto: il prezzo di vendita di un esito è uno meno
   l'offerta sull'esito opposto.
 
-Se la prova manca, il book non arriva alle strategie: il rifiuto è contato.
+Se la prova manca, il book non arriva alle strategie: il rifiuto è contato e, dopo
+dieci di fila, il feed è `DOWN` con il motivo.
 
 Un nuovo provider è una classe in `SOURCES`; motore e ledger non cambiano.
 Restano comuni l'esito binario e il prezzo tra 0 e 1.
@@ -53,12 +59,14 @@ Restano comuni l'esito binario e il prezzo tra 0 e 1.
 
 | Fatto | Comportamento |
 | --- | --- |
-| Connessione persa, errore del provider | ripresa con attese crescenti, fino a 300 s |
+| Connessione persa, anche durante l'handshake; errore del provider | ripresa con attese crescenti, fino a 300 s |
 | Limite di frequenza (429) | tutti i mercati del provider fermi almeno 60 s, il feed riparte dopo 300 s |
-| Rifiuto (401, 403, policy, TLS) | feed `DENIED`: non insiste. Riparte con stop e start della strategia, o del programma |
+| Rifiuto (401, 403, policy, certificato o risposta non validi) | feed `DENIED`: non insiste. Riparte con stop e start di una strategia dell'esito, anche con una posizione aperta, o riavviando il programma. **Fino ad allora stop loss e take profit di quel mercato non lavorano** |
+| Orologio locale arretrato (Kalshi) | i book precedenti all'ultimo usato sono rifiutati e il feed è `DOWN` con `BOOK_OLDER_THAN_LAST` finché l'ora non lo supera. Serve un orologio sincronizzato |
 | Errore in un mercato | si ferma e riprova solo quel mercato |
 | Crash o riavvio | il ledger riprende; l'evento `SERVICE_STARTED` porta `after_crash` |
 | Seconda istanza | esce con codice 4 |
+| Ledger occupato all'avvio | codice 1: systemd riprova |
 | Ledger illeggibile, non scrivibile o che non quadra | il programma si ferma (codice 3) e systemd non lo riavvia |
 | `halt` | persistente, anche dopo i riavvii: niente fill e cashout in attesa annullati. Il regolamento continua |
 
