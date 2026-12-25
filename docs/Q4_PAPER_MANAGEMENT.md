@@ -43,7 +43,8 @@ Stato: **NOT_RUN**. Si esegue sulla VPS, con ChatGPT, Claude e server MCP scolle
 
 **Prova breve** (circa un'ora): almeno un mercato attivo per provider pubblico
 disponibile (Polymarket e Kalshi); entrambi i feed `UP`; almeno un book accettato per
-esito; nessuna richiesta diversa da GET pubbliche e socket pubblico.
+esito; connessioni solo verso gli host pubblici dei due
+provider (`ss -tnp` a campione).
 
 **Collaudo**: almeno 24 ore consecutive, almeno due strategie simultanee sullo stesso
 esito e una copertura. Le strategie le definisce e le attiva il proprietario.
@@ -57,9 +58,9 @@ esito e una copertura. Le strategie le definisce e le attiva il proprietario.
 | Seconda istanza | codice 4, la prima continua |
 | `halt` e `release` | nessun fill fra i due |
 | Contabilità | apertura e `report` senza errori; somma delle strategie uguale al ledger; nessuna ricevuta doppia |
-| Protezioni | ogni stop loss, take profit o trailing stop scattato corrisponde al book della sua ricevuta |
+| Protezioni | ogni stop loss, take profit o trailing stop scattato corrisponde al book della sua ricevuta (`events`: `book_ms`, `quantity`, `gross`, `fee`) |
 | Copertura dei feed | almeno il 95% dei minuti senza incidenti aperti, tolti i guasti provocati e quelli documentati del provider |
-| Risorse | memoria a fine prova non oltre 1,5 volte quella dopo la prima ora |
+| Risorse | memoria a fine prova non oltre 1,5 volte quella dopo la prima ora (`systemctl show simmer-paper -p MemoryCurrent`) |
 
 Se un criterio non è osservabile (per esempio nessuna protezione scattata), il
 risultato è `NOT_OBSERVED`, non superato. Un guasto del provider si riporta, non si

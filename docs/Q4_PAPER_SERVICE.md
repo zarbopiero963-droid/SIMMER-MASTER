@@ -106,7 +106,8 @@ Finché l'incidente è aperto, le posizioni senza protezioni restano elencate in
 
 Ogni avviso è una riga `NOTICE {…}` su standard error, conservata da systemd
 (`journalctl -u simmer-paper`), senza client AI. Dopo un crash può ripetersi, con lo
-stesso `seq`; non si perde. Invii esterni (posta, Telegram) non ci sono:
+stesso `seq`; non si perde. Un canale bloccato o chiuso non ferma il programma: `status`
+mostra `notices` `WAITING` o `FAILED` e gli avvisi restano nel ledger. Invii esterni (posta, Telegram) non ci sono:
 richiederebbero una credenziale.
 
 ## Regolamento
