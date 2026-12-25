@@ -231,10 +231,11 @@ class AccountTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaisesRegex(public.ReadError, "^CURSOR_UNAVAILABLE$"):
             await reader.read(TRADES, {"cursor": token})
         reader = mod.AccountReader(CRED, request=Wire(*[more] * (mod.MAX_CURSORS + 5)).get)
+        tokens = []
         for _ in range(mod.MAX_CURSORS + 5):
-            newest = (await reader.read(TRADES))["next_cursor"]
+            tokens.append((await reader.read(TRADES))["next_cursor"])
             self.now += mod.MIN_CALL_GAP
-        self.assertEqual((len(reader._cursors), next(reversed(reader._cursors))), (mod.MAX_CURSORS, newest))
+        self.assertEqual(list(reader._cursors), tokens[-mod.MAX_CURSORS:])  # the oldest go first
         data = (await self.one(Wire(page(TRADES, nextKey=None)), TRADES)).structured_content
         self.assertEqual((data["page_state"], data["next_cursor"]), ("END_NOT_PROVEN", None))
         for key in ("", 5, "a b", "\u00e9", "x" * 4097):
