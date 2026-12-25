@@ -33,8 +33,10 @@ SX_MAINNET_EXPECTED_SAFE_ADDRESS=0x...
   il file dell'altro.
 - **Chiave:** quella già esistente, mai quella Toronto. Non generarne una nuova:
   [disattiva la precedente](https://docs.sx.bet/api-reference/api-key).
-- **Permessi della chiave:** bastano quelli di sola lettura. Con permessi più ampi
-  il programma chiama comunque solo gli indirizzi `GET` elencati sopra, ma il file
+- **Permessi della chiave:** [tre, tutti di lettura](https://docs.sx.bet/developers/api-key-permissions):
+  *Wallet: read* per l'identità, quindi per ogni tool; *Account: read* per saldo,
+  posizioni, scommesse e movimenti; *Orders: read* per gli ordini. Con permessi più
+  ampi il programma chiama comunque solo gli indirizzi `GET` elencati sopra, ma il file
   consentirebbe altro a chi lo legge: non usarlo per un servizio permanente.
 
 Controllo locale del file, senza contattare il provider:
@@ -73,10 +75,27 @@ dalla stessa chiave usata al punto 2.
   perché il provider non pubblica un identificativo.
 - **Importi:** stringhe in unità base, come pubblicate. Nessuna conversione, somma o totale.
 - **`null` e assente:** `null` è il valore pubblicato; i campi assenti sono elencati
-  in `not_returned`. Nessuno dei due significa zero. Gli ordini usano invece
-  `expiryState` per la scadenza.
+  in `not_returned`, quelli interni con il punto (`odds.outcomeTwo`). Nessuno dei
+  due significa zero. Per la scadenza degli ordini vale `expiryState`; nel saldo
+  ogni importo ha uno stato: `VALUE`, `NULL` o `MISSING`.
+- **`market_link` nelle posizioni:** `DIFFERENT_HASH` se il mercato incorporato ha un
+  hash diverso dalla riga, come può accadere per un gruppo outright; `NOT_PROVIDED`
+  se manca. Altri campi in un formato non previsto rifiutano l'intera pagina.
+- **`line`:** numero se intero, testo se decimale, per non arrotondarla.
 - **Non restituiti:** chiave, Safe, proxy, indirizzo personale, hash delle
-  transazioni, cursore originale e campi non elencati.
+  transazioni e campi non elencati. Il cursore del provider è sostituito da un token locale.
+
+## Codici di errore
+
+| Codice | Significato |
+|---|---|
+| `OWNER_PIN_MISMATCH` | il conto della chiave non è quello del file, oppure il proxy non è distribuito |
+| `OWNER_READ_SCOPE_DENIED` | tool o argomento non previsto: nessuna richiesta inviata |
+| `CURSOR_UNAVAILABLE` | cursore scaduto o di un altro tool: ripartire dalla prima pagina |
+| `PAGINATION_DRIFT` | il provider ha ripetuto un cursore: ripartire dalla prima pagina |
+| `PROVIDER_UNAUTHENTICATED`, `PROVIDER_DENIED` | chiave rifiutata, oppure permesso mancante |
+| `INVALID_RESPONSE` | risposta fuori dal contratto: nessun dato mostrato |
+| `PRODUCTION_CHAIN_MISMATCH` | ambiente diverso da Mainnet: chiave non inviata |
 
 ## Limiti di chiamata
 

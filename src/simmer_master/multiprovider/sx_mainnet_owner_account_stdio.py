@@ -25,7 +25,7 @@ from ..mcp import sdk_compat
 from .production_public import ReadError, SX_ORIGIN, SXMainnetPublicRead, _now
 from .sx_mainnet_owner_balance_stdio import (METADATA, MIN_CALL_GAP, _address, _asset, _balances, _CODES as _BALANCE_CODES,
                                              _error, _fetch, _Parser, _serve)
-from .sx_toronto_account_read import _FIELDS, _project_fields
+from .sx_toronto_account_read import _FIELDS, _MARKET, _SETTLEMENT, _project_fields
 from .sx_toronto_orders_read import _project as _project_order
 from .sx_toronto_runtime import _ADDRESS, _API_KEY, _private_fields
 from .sx_v3_read import _finite, _unique
@@ -52,7 +52,8 @@ class _Read:
     fixed: tuple = ()
     argument: str | None = None
     query: str | None = None
-    choices: MappingProxyType = MappingProxyType({})
+    # A factory: Python 3.11 refuses an unhashable default, 3.12 does not.
+    choices: MappingProxyType = field(default_factory=lambda: MappingProxyType({}))
     required: bool = False
 
 
@@ -75,6 +76,7 @@ READS = MappingProxyType({
         choices=_same("DEPOSIT", "WITHDRAWAL", "SETTLEMENT", "PAYOUT", "FEE", "REFUND", "ADJUSTMENT")),
 })
 NAMES = tuple(READS)
+_NESTED = MappingProxyType({"market": _MARKET, "odds": ("outcomeOne", "outcomeTwo"), "settlement": _SETTLEMENT})
 _URLS = frozenset(SX_ORIGIN + spec.path for spec in READS.values())
 
 
@@ -131,15 +133,23 @@ def _row(name, row, proxy, active):
         order = _project_order(SimpleNamespace(account=SimpleNamespace(account=proxy)), row)
         if order["status"] != "ACTIVE":
             raise ReadError("INVALID_RESPONSE")
-        return order
+        # The shared projection turns these two into null when they are absent.
+        absent = [key for key in ("clientOrderId", "inactiveReason") if key not in row]
+        return {key: value for key, value in order.items() if key not in absent} | {"not_returned": absent}
     fields = _FIELDS[{"positions": "getPositionsV3", "trades": "getTradesV3", "entries": "getLedgerV3"}[READS[name].rows]]
-    out = _project_fields(row, fields)
+    no_market = "market" in row and row["market"] is None
+    out = _project_fields({k: v for k, v in row.items() if not (no_market and k == "market")}, fields)
     # An absent field and a published null stay different, and neither is zero.
-    out["not_returned"] = [key for key in fields if key not in row]
+    out["not_returned"] = [key for key in fields if key not in row] + [
+        f"{key}.{inner}" for key, names in _NESTED.items() if type(row.get(key)) is dict
+        for inner in names if inner not in row[key]]
     if name == "sm_sx_mainnet_account_positions_read":
-        inner = row.get("market")
-        if type(inner) is not dict or str(inner.get("marketHash", row.get("marketHash"))).lower() != str(row.get("marketHash")).lower():
-            raise ReadError("INVALID_RESPONSE")
+        if no_market:
+            out["market"] = None
+        # An outright group has its own hash: the difference is shown, not judged.
+        inner = (out.get("market") or {}).get("marketHash")
+        out["market_link"] = ("NOT_PROVIDED" if inner is None
+                              else "SAME_HASH" if inner.lower() == out["marketHash"].lower() else "DIFFERENT_HASH")
     if name == "sm_sx_mainnet_account_ledger_read":
         pair = _address(row.get("tokenAddress")), _address(row.get("escrowAddress"))
         out |= {"token_address": pair[0], "escrow_address": pair[1], **_asset(*pair, active)}

@@ -135,7 +135,8 @@ class AccountTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_published_values_null_and_absent_stay_different(self):
         [row] = (await self.one(Wire(page(POSITIONS, ROWS[POSITIONS])), POSITIONS)).structured_content["positions"]
-        self.assertEqual((row["pnl"], row["maxLoss"], row["market"]["line"], row["not_returned"]), (None, "-100", "2.5", []))
+        self.assertEqual((row["pnl"], row["maxLoss"], row["market"]["line"], row["market_link"]), (None, "-100", "2.5", "SAME_HASH"))
+        self.assertEqual(row["not_returned"], ["market." + k for k in mod._MARKET if k not in ROWS[POSITIONS]["market"]])
         [row] = (await self.one(Wire(page(TRADES, ROWS[TRADES])), TRADES)).structured_content["trades"]
         self.assertEqual((row["settlement"], row["ceRefundAmount"], row["ownOrderIds"]), (None, "0", [OTHER]))
         entry = {k: v for k, v in ROWS[LEDGER].items() if k != "escrowedAmount"}
@@ -146,6 +147,30 @@ class AccountTests(unittest.IsolatedAsyncioTestCase):
                          ("5", "-5", "USDC", 6))
         [row] = (await self.one(Wire(page(ORDERS, ROWS[ORDERS])), ORDERS)).structured_content["orders"]
         self.assertEqual((row["remainingSize"], row["expiryState"], row["settlement"]), ("1000000", "VALUE", "NOT_INFERRED"))
+        self.assertEqual((row["inactiveReason"], row["not_returned"], "clientOrderId" in row), (None, ["clientOrderId"], False))
+        order = {k: v for k, v in ROWS[ORDERS].items() if k != "inactiveReason"} | {"clientOrderId": "mine"}
+        [row] = (await self.one(Wire(page(ORDERS, order)), ORDERS)).structured_content["orders"]
+        self.assertEqual((row["clientOrderId"], row["not_returned"], "inactiveReason" in row), ("mine", ["inactiveReason"], False))
+        for name, change, absent in ((POSITIONS, {"odds": {"outcomeOne": "4"}}, "odds.outcomeTwo"),
+                                     (TRADES, {"settlement": {"outcome": 0}}, "settlement.settleDate")):
+            data = (await self.one(Wire(page(name, ROWS[name] | change)), name)).structured_content
+            self.assertIn(absent, data[mod.READS[name].rows][0]["not_returned"])
+
+    async def test_a_position_without_its_own_market_stays_readable(self):
+        bare = {k: v for k, v in ROWS[POSITIONS].items() if k != "market"}
+        for row, link, listed in ((bare, "NOT_PROVIDED", True), (bare | {"market": None}, "NOT_PROVIDED", False),
+                                  (bare | {"market": {"type": 1}}, "NOT_PROVIDED", False),
+                                  (bare | {"market": {"marketHash": OTHER}}, "DIFFERENT_HASH", False),
+                                  (bare | {"market": {"marketHash": HASH.upper().replace("0X", "0x")}}, "SAME_HASH", False)):
+            with self.subTest(market=row.get("market", "absent")):
+                [out] = (await self.one(Wire(page(POSITIONS, row)), POSITIONS)).structured_content["positions"]
+                self.assertEqual((out["market_link"], "market" in out["not_returned"], "market" in out), (link, listed, not listed))
+                self.assertEqual((out["marketHash"], out["totalStake"]), (HASH, "300"))
+
+    async def test_another_token_is_never_named_as_the_active_asset(self):
+        for change in ({"tokenAddress": USER}, {"escrowAddress": USER}):
+            [row] = (await self.one(Wire(page(LEDGER, ROWS[LEDGER] | change)), LEDGER)).structured_content["entries"]
+            self.assertEqual((row["asset_identity"], row["asset_symbol"], row["asset_decimals"]), ("UNVERIFIED", None, None))
 
     async def test_no_rows_is_a_checked_owner_with_an_empty_page(self):
         for name in mod.NAMES[1:]:
@@ -190,6 +215,12 @@ class AccountTests(unittest.IsolatedAsyncioTestCase):
         # A provider that hands back a cursor already used would loop for ever.
         *_, last = await self.calls(Wire(more, more), (TRADES, {}), (TRADES, follow))
         self.refused(last, "PAGINATION_DRIFT")
+        # The whole path is remembered, not just the previous page; ids ignore case.
+        rows = [ROWS[TRADES] | {"tradeId": "0x" + c * 64} for c in "abA"]
+        steps = [page(TRADES, row, nextKey=key) for row, key in zip([*rows, rows[1]], ("k1", "k2", "k3", "k1"))]
+        *done, last = await self.calls(Wire(*steps), (TRADES, {}), *[(TRADES, follow)] * 3)
+        self.refused(last, "PAGINATION_DRIFT")
+        self.assertEqual([d.structured_content["rows_repeated_from_earlier_pages"] for d in done], [0, 0, 1])
         wire = Wire(more)
         _, last = await self.calls(wire, (TRADES, {}), (ORDERS, follow))
         self.refused(last, "CURSOR_UNAVAILABLE")
@@ -201,9 +232,9 @@ class AccountTests(unittest.IsolatedAsyncioTestCase):
             await reader.read(TRADES, {"cursor": token})
         reader = mod.AccountReader(CRED, request=Wire(*[more] * (mod.MAX_CURSORS + 5)).get)
         for _ in range(mod.MAX_CURSORS + 5):
-            await reader.read(TRADES)
+            newest = (await reader.read(TRADES))["next_cursor"]
             self.now += mod.MIN_CALL_GAP
-        self.assertEqual(len(reader._cursors), mod.MAX_CURSORS)
+        self.assertEqual((len(reader._cursors), next(reversed(reader._cursors))), (mod.MAX_CURSORS, newest))
         data = (await self.one(Wire(page(TRADES, nextKey=None)), TRADES)).structured_content
         self.assertEqual((data["page_state"], data["next_cursor"]), ("END_NOT_PROVEN", None))
         for key in ("", 5, "a b", "\u00e9", "x" * 4097):
@@ -221,7 +252,7 @@ class AccountTests(unittest.IsolatedAsyncioTestCase):
             if name != LEDGER:
                 cases += [(name, page(name, row, row)), (name, page(name, row | {mod.READS[name].row_id: None}))]
         cases += [(name, page(name, ROWS[name] | change)) for name, change in (
-            (POSITIONS, {"market": None}), (POSITIONS, {"market": {"marketHash": OTHER}}), (POSITIONS, {"totalStake": 300}),
+            (POSITIONS, {"market": 5}), (POSITIONS, {"market": {"marketHash": "0x1"}}), (POSITIONS, {"totalStake": 300}),
             (POSITIONS, {"isOutcomeOneMaxWin": "true"}), (POSITIONS, {"betTime": "x" + SAFE}),
             (ORDERS, {"status": "INACTIVE"}), (ORDERS, {"remainingSize": "3000000"}), (ORDERS, {"totalBetSize": "1e6"}),
             (ORDERS, {"eventId": "L" + PROXY[2:].lower()}), (ORDERS, {"eventId": "L" + USER[2:]}), (TRADES, {"totalStake": "1e6"}), (TRADES, {"fillCount": "2"}),
