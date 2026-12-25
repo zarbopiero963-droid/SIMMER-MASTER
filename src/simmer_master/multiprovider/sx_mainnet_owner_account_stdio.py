@@ -82,6 +82,8 @@ READS = MappingProxyType({
 NAMES = tuple(READS)
 _NESTED = MappingProxyType({"market": _MARKET, "odds": ("outcomeOne", "outcomeTwo"), "settlement": _SETTLEMENT})
 _URLS = frozenset(SX_ORIGIN + spec.path for spec in READS.values())
+# Without a label, a wallet private key or an address must never be sent as the API key.
+_WALLET_VALUE = re.compile(r"(?:0x)?(?:[0-9a-f]{40}|[0-9a-f]{64})", re.ASCII | re.IGNORECASE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,7 +109,10 @@ def _bare(path, filename):
 
 def load(path):
     if Path(path).name == KEY_FILE:
-        return Credentials(_bare(path, KEY_FILE), _bare(Path(path).with_name(SAFE_FILE), SAFE_FILE).lower())
+        key = _bare(path, KEY_FILE)
+        if _WALLET_VALUE.fullmatch(key):
+            raise ValueError("SX_MAINNET_READ_ENV_INVALID")
+        return Credentials(key, _bare(Path(path).with_name(SAFE_FILE), SAFE_FILE).lower())
     fields = _private_fields(path, FILE, {KEY, SAFE})
     return Credentials(fields.get(KEY, ""), fields.get(SAFE, "").lower())
 

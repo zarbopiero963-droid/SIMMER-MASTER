@@ -433,6 +433,16 @@ class EntryTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(ValueError):
                 mod.load(path)
 
+    def test_a_wallet_value_in_the_unlabelled_key_file_is_refused(self):
+        self.write(SAFE, mod.SAFE_FILE)
+        for digits in ("aB" * 32, "1f" * 20):
+            for value in (digits, "0x" + digits, "0X" + digits, digits + "\n"):
+                with self.subTest(size=len(value)), self.assertRaisesRegex(ValueError, "^SX_MAINNET_READ_ENV_INVALID$"):
+                    mod.load(self.write(value, mod.KEY_FILE))
+        for value in ("a" * 39, "a" * 41, "a" * 63, "a" * 65, "g" * 64, "0x" + "a" * 32):
+            with self.subTest(accepted=len(value)):
+                self.assertEqual(mod.load(self.write(value, mod.KEY_FILE)).key, value)
+
     def test_wrong_configuration_never_echoes_the_value(self):
         for args in ([], [KEY], ["--credentials-file", KEY]):
             done = subprocess.run([sys.executable, "-m", mod.__name__, *args], env=self.env, capture_output=True,

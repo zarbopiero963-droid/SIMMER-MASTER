@@ -11,7 +11,8 @@ from unittest.mock import patch
 from simmer_master.ops.replay_worker import ReplayWorker
 from simmer_master.sim_catalog_book_archive import SimCatalogBookArchive
 from simmer_master.sim_catalog_history_store import SimCatalogHistoryStore, _NAME as HISTORY
-from simmer_master.storage.journal import DB, JournalDenied, verify_files
+from simmer_master.storage import journal
+from simmer_master.storage.journal import DB, JournalDenied, side_file, verify_files
 
 
 class SideFileTests(unittest.TestCase):
@@ -62,7 +63,13 @@ class SideFileTests(unittest.TestCase):
                     if path == gone:
                         gone.unlink(missing_ok=True)
                     return real(path)
-                for vanishing in (unlinked_during, unlinked_before):
+
+                def unlinked_after(path, *, gone=side):
+                    info = real(path)
+                    if path == gone:  # alive when described, removed right after
+                        gone.unlink()
+                    return info
+                for vanishing in (unlinked_during, unlinked_before, unlinked_after):
                     side.touch(mode=0o600)
                     with patch.object(Path, "lstat", vanishing), connect(store):
                         pass
@@ -70,6 +77,13 @@ class SideFileTests(unittest.TestCase):
                 side.chmod(0o644)
                 with self.assertRaises(ValueError), connect(store):
                     pass
+
+    def test_windows_keeps_the_strict_answer(self):
+        wal = self.root / (DB + "-wal")
+        with self.seen_as("-wal", st_nlink=0):
+            self.assertIsNone(side_file(wal))
+            with patch.object(journal, "os", SimpleNamespace(name="nt")):
+                self.assertEqual(side_file(wal).st_nlink, 0)
 
     def test_the_database_itself_must_still_exist(self):
         with self.seen_as("", st_nlink=0), self.assertRaises(JournalDenied):
