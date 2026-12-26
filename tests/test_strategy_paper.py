@@ -407,6 +407,34 @@ class EngineTests(unittest.TestCase):
         self.assertEqual((self.of("s")["quantity"], self.ledger.state()["receipt_count"]), ("0", 0))
         self.assertEqual(self.step(3), {"s": ["BUY_FILLED"]})
 
+    def test_evaluation_denial_is_a_persistent_fixed_notice(self):
+        for name in ("fixture_a", "fixture_b"):
+            self.add(name)
+        before_report, before_ledger = self.engine.report(), self.ledger.state()
+        last = self.engine.events()[-1]["seq"]
+        self.engine.delivered(last)
+        with patch.object(PaperStrategyEngine, "_evaluate", side_effect=ValueError("PRIVATE_FIXTURE_SENTINEL")):
+            for stamp in (1, 1, 2, 1):
+                self.assertEqual(self.step(stamp), {"fixture_a": ["DENIED"], "fixture_b": ["DENIED"]})
+            self.assertEqual(self.engine.report(), before_report)
+            self.assertEqual(self.ledger.state(), before_ledger)
+            self.engine = self.reopen()
+            self.engine.arm()
+            self.assertEqual(self.step(1), {"fixture_a": ["DENIED"], "fixture_b": ["DENIED"]})
+        events = self.engine.events(after=last)
+        self.assertEqual(len(events), 4)
+        self.assertEqual({(e["strategy"], e["book_ms"]) for e in events},
+                         {(name, stamp) for name in ("fixture_a", "fixture_b") for stamp in (1000, 2000)})
+        for event in events:
+            self.assertEqual(event["kind"], "EVALUATION_DENIED")
+            self.assertIsNone(event["receipt"])
+            self.assertEqual(set(event), {"seq", "strategy", "at_ms", "kind", "receipt", "book_ms"})
+        self.assertNotIn("PRIVATE_FIXTURE_SENTINEL", repr(events))
+        self.assertEqual(self.engine.events(after=last, notices=True), events)
+        self.assertEqual(self.engine.undelivered(), events)
+        self.assertEqual(self.engine.report(), before_report)
+        self.assertEqual(self.ledger.state(), before_ledger)
+
     def test_fees_are_charged_on_exit_too(self):
         self.root = self.root / "exit-fees"
         self.root.mkdir(mode=0o700)

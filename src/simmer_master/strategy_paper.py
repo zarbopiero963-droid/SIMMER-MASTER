@@ -56,7 +56,7 @@ _WORKING = "state IN ('RUNNING','SUSPENDED')"
 # What an operator wants to know without asking.
 _NOTICES = ("SERVICE_STARTED", "SERVICE_STOPPED", "FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "INCIDENT_CLOSED",
             "STOP_LOSS", "TAKE_PROFIT", "TRAILING_STOP", "HEDGE", "HEDGE_CLOSED", "CASHOUT", "RULE", "SETTLED",
-            "RESULT_UNUSABLE", "HALTED", "RELEASED")
+            "RESULT_UNUSABLE", "HALTED", "RELEASED", "EVALUATION_DENIED")
 DENIALS = ("REFUSED", "REVOKED", "PERMANENT")  # only an operator's new start asks the provider again
 INCIDENTS = ("TEMPORARY", "RATE_LIMITED", *DENIALS)
 _CLEAN = 3  # good books in a row before entries are allowed again after an incident
@@ -530,6 +530,12 @@ class PaperStrategyEngine:
                     con.execute("ROLLBACK TO ps_strategy")
                     outcome = ["DENIED"]
                 con.execute("RELEASE ps_strategy")
+                if outcome == ["DENIED"]:
+                    # Fixed diagnostic after rollback. Never record the exception text.
+                    detail = {"book_ms": snapshot.event_ms}
+                    if con.execute("SELECT 1 FROM ps_events WHERE kind=? AND strategy=? AND detail=? LIMIT 1",
+                                   ("EVALUATION_DENIED", strategy, _json(detail))).fetchone() is None:
+                        self._event(con, strategy, now_ms, "EVALUATION_DENIED", detail=detail)
                 results.append({"strategy": strategy, "outcome": outcome})
             self._reconcile(con)
             return {"status": "EVALUATED", "results": results}
