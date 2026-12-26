@@ -301,6 +301,28 @@ class PortableBundle(unittest.TestCase):
         sidecar.write_bytes(duplicate)
         with self.assertRaisesRegex(ValueError, "Duplicate manifest key"):
             installer.verify_inventory(target, hashlib.sha256(duplicate).hexdigest())
+        nested = b"[" * 2000 + b"0" + b"]" * 2000
+        sidecar.write_bytes(nested)
+        denied = io.StringIO()
+        with patch.object(sys, "argv", ["install.py", "--verify-inventory", str(target), hashlib.sha256(nested).hexdigest()]), contextlib.redirect_stdout(denied):
+            with self.assertRaises(SystemExit) as exc:
+                installer.main()
+        self.assertEqual(exc.exception.code, 2)
+        self.assertEqual(json.loads(denied.getvalue())["result"], "INVENTORY_BLOCKED")
+        self.assertNotIn(str(target), denied.getvalue())
+        # Parser recursion behavior differs across Python builds; the CLI must
+        # redact this specific exception even when the decoder raises it.
+        denied = io.StringIO()
+        with patch.object(installer, "verify_inventory", side_effect=RecursionError("private-fixture-value")), \
+                patch.object(sys, "argv", ["install.py", "--verify-inventory", str(target), pin]), contextlib.redirect_stdout(denied):
+            try:
+                with self.assertRaises(SystemExit) as exc:
+                    installer.main()
+            except RecursionError:
+                self.fail("Unredacted recursion error escaped")
+        self.assertEqual(exc.exception.code, 2)
+        self.assertEqual(json.loads(denied.getvalue())["result"], "INVENTORY_BLOCKED")
+        self.assertNotIn("private-fixture-value", denied.getvalue())
         self.assertEqual(sentinel.read_bytes(), b"outside remains untouched")
 
     @unittest.skipUnless(sys.platform == "linux", "Linux descriptor inventory")

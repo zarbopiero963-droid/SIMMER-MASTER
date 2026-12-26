@@ -399,7 +399,7 @@ def main() -> None:
         args = parser.parse_args(sys.argv[2:])
         try:
             report = verify_inventory(args.release, args.expected_inventory_sha256)
-        except (ValueError, OSError):
+        except (ValueError, OSError, RecursionError):
             # Never include paths, raw inventory content or user values in CLI errors.
             print(json.dumps({"result": "INVENTORY_BLOCKED", "uninstall_authorized": False,
                               "service_started": False, "state_deleted": False}, sort_keys=True))
