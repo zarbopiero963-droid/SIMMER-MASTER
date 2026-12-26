@@ -548,8 +548,10 @@ class PortableBundle(unittest.TestCase):
         root = self.root / "managed-real"
         cli = Path(installer.__file__).resolve()
         def command(*args, expected=0):
+            # Reproduce a permissive inherited mask matching the CI failure:
+            # the managed CLI must impose private creation permissions itself.
             proc = subprocess.run([sys.executable, "-B", str(cli), *map(str, args)],
-                                  capture_output=True, text=True, timeout=120,
+                                  capture_output=True, text=True, timeout=120, umask=0o002,
                                   env={"PATH": os.environ["PATH"], "HOME": str(self.root)})
             self.assertEqual(proc.returncode, expected, proc.stderr[-1000:])
             return json.loads(proc.stdout.splitlines()[-1])
@@ -561,6 +563,8 @@ class PortableBundle(unittest.TestCase):
         def add(name):
             return command("--managed-install", root, name, self.root, manifest)["inventory_sha256"]
         a, b = add("a"), add("b")
+        for release_id in ("a", "b"):
+            self.assertEqual(stat.S_IMODE((root / "releases" / release_id / "venv").stat().st_mode), 0o700)
         before = {name: installer.digest(root / "protected" / name / "dummy") for name in installer._MANAGED_PROTECTED}
         command("--managed-select", root, "active", "b")
         command("--managed-select", root, "rollback", "b")

@@ -857,4 +857,10 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    # This standalone Linux managed CLI owns its process. Make venv/ensurepip
+    # and pip's inherited creation permissions private before any artifact
+    # operation, rather than weakening the inventory checks. Leave the legacy
+    # CLI and imported library callers' process-global umask unchanged.
+    if sys.platform == "linux" and sys.argv[1:2] and sys.argv[1].startswith("--managed-"):
+        os.umask(0o077)
     main()

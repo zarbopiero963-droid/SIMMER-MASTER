@@ -211,9 +211,16 @@ L'archivio creato ex novo ha directory separate `releases`, `quarantine` e
 `protected/{config,state,backup}`. Registro/lock privati, identità delle
 directory e delle release, pin, schema chiuso e lock esclusivo cooperativo
 impediscono il normale uso concorrente. Il vecchio installer rifiuta i
-percorsi con marcatore di archivio gestito. Il controllo dei dati protetti è
-sui metadati (nessuna lettura del contenuto); alias, symlink, hardlink,
-mount o tipi non supportati nel perimetro protetto sono negati. La release
+percorsi con marcatore di archivio gestito. L'esecuzione standalone della CLI
+`--managed-*` su Linux imposta una umask privata 077 nel proprio processo,
+prima di qualsiasi operazione, anche quando il chiamante eredita una umask
+permissiva. Anche venv e pip ereditano questa protezione: non vengono
+allentati i controlli dell'inventario. La CLI legacy e le chiamate Python
+importate non modificano la umask del processo chiamante; chi invoca le
+funzioni gestite direttamente deve fornire un ambiente con permessi
+compatibili, altrimenti i controlli rifiutano l'artefatto.
+Il controllo dei dati protetti è sui metadati (nessuna lettura del contenuto);
+alias, symlink, hardlink, mount o tipi non supportati nel perimetro protetto sono negati. La release
 non selezionata è verificata con l'inventario già esistente, spostata senza
 sovrascritture nella quarantena privata sullo stesso filesystem e rimossa
 solo per le voci previste nell'inventario, senza seguire link. Se un controllo
