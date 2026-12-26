@@ -102,6 +102,44 @@ Il profilo alternativo `TORONTO_UNIFIED_READ` richiede rebind esplicito del
 file di lettura e pin del proxy del proprietario, senza trasferire il pin,
 credenziali o grant. Il restore non modifica i profili legacy.
 
+## Opzione esplicita per filesystem senza rename atomico
+
+Il protocollo predefinito resta `atomic-v1`, con pubblicazione atomica
+dell'intera directory mediante `RENAME_NOREPLACE`. Non esiste fallback
+automatico. Su un filesystem che rifiuta questa operazione si può scegliere
+esplicitamente `marked-directory-v2`, che ha una proprietà diversa:
+pubblicazione **logica**, non visibilità atomica dell'intera directory.
+
+```text
+simmer-master-product-ops backup --config-dir CONFIG --destination PRIVATE_PARENT/BACKUP_NEW --publication-mode marked-directory-v2
+simmer-master-product-ops restore --backup-dir BACKUP_NEW --expected-sha256 SHA256_ATTESO --destination PRIVATE_PARENT/RESTORE_NEW --backup-publication-mode marked-directory-v2 --destination-publication-mode marked-directory-v2
+```
+
+Entrambe le destinazioni devono essere nuove e sotto un parent del
+proprietario privato 0700, esclusivamente controllato durante l'operazione.
+V2 crea con `mkdir` esclusivo la destinazione 0700 e il payload 0600
+`setup-backup.v2.json` (o `setup.draft.v2.json` per il restore) con
+`O_EXCL` e `O_NOFOLLOW`. Dopo sincronizzazione e controllo di contenuto,
+identità e layout, crea **per ultimo** una directory vuota privata
+`COMPLETE-<sha256>`; poi sincronizza e verifica nuovamente file, marker,
+directory e parent. Il digest è quello del payload v1 già validato, non
+un'attestazione di provenienza. Il reader V2 esplicito richiede layout
+esatto, marker vuoto e privato, digest atteso indipendentemente fornito,
+identità stabile e schema originale chiuso. I nomi distinti impediscono
+al reader V1 di accettare V2 anche se il marker manca.
+
+Non riprendere, cancellare automaticamente, sovrascrivere o utilizzare
+destinazioni incomplete o incerte. La creazione del marker non equivale
+alla sincronizzazione finale: se una fase successiva fallisce, non viene
+emessa una ricevuta di successo, anche quando il layout sia già visibile.
+V2 non promette atomicità contro crash o perdita di alimentazione né
+isolamento da processi ostili dello stesso UID. Il supporto effettivo del
+filesystem va qualificato con fixture private. Gli artefatti non includono
+segreti, database o token; la bozza rimane inattiva, priva di pin e percorso
+credenziali. La scelta del protocollo in ingresso e in uscita di restore
+è indipendente: il lettore predefinito resta V1 e l'output predefinito è
+ancora una bozza V1. Nessuna nuova autorizzazione, operazione o esposizione.
+
 ## Residui PRODUCT-OPS
 
 La prima tranche non qualifica i database, il ripristino PostgreSQL/issuer,

@@ -19,6 +19,11 @@ from . import product_setup as setup
 
 BACKUP = "setup-backup.json"
 DRAFT = "setup.draft.json"
+MARKED_BACKUP = "setup-backup.v2.json"
+MARKED_DRAFT = "setup.draft.v2.json"
+ATOMIC_PUBLICATION = "atomic-v1"
+MARKED_PUBLICATION = "marked-directory-v2"
+_PUBLICATIONS = (ATOMIC_PUBLICATION, MARKED_PUBLICATION)
 _LIMIT = 16384
 _KIND = "TORONTO_PRIVATE_SETUP_DRAFT_V1"
 _MANIFEST = "manifest.json"
@@ -735,40 +740,201 @@ def _new_private_file(directory, name, raw, *, limit=_LIMIT):
         os.close(parent)
 
 
-def backup(directory, destination):
+def _publication_mode(mode):
+    if type(mode) is not str or mode not in _PUBLICATIONS:
+        raise setup.SetupError("PUBLICATION_MODE_INVALID")
+    return mode
+
+
+def _marked_path(directory):
+    target = Path(directory)
+    if not target.is_absolute() or target.root != "/" or ".." in target.parts or len(target.parts) < 3:
+        raise setup.SetupError("DESTINATION_PATH")
+    return target
+
+
+def _check_parent(target, parent):
+    anchor = setup._directory(target.parent)
+    try:
+        if _inode(os.fstat(anchor)) != _inode(os.fstat(parent)):
+            raise setup.SetupError("PUBLICATION_PARENT_CHANGED")
+    finally:
+        os.close(anchor)
+
+
+def _verify_marked(parent, dirname, child, filename, fd, raw, marker, marker_fd):
+    _private_entry(parent, dirname, child, directory=True)
+    if set(os.listdir(child)) != {filename, marker}:
+        raise setup.SetupError("PUBLICATION_DIRECTORY_CHANGED")
+    _private_entry(child, marker, marker_fd, directory=True)
+    if os.listdir(marker_fd):
+        raise setup.SetupError("PUBLICATION_MARKER_NOT_EMPTY")
+    before = _private_entry(child, filename, fd, directory=False)
+    observed = os.pread(fd, len(raw) + 1, 0)
+    after = _private_entry(child, filename, fd, directory=False)
+    if (observed != raw or after.st_size != len(raw)
+            or (before.st_size, before.st_mtime_ns, before.st_ctime_ns) !=
+               (after.st_size, after.st_mtime_ns, after.st_ctime_ns)):
+        raise setup.SetupError("PUBLICATION_CONTENT_CHANGED")
+    _private_entry(child, marker, marker_fd, directory=True)
+    _private_entry(parent, dirname, child, directory=True)
+    if os.listdir(marker_fd) or set(os.listdir(child)) != {filename, marker}:
+        raise setup.SetupError("PUBLICATION_DIRECTORY_CHANGED")
+
+
+def _new_marked_private_file(directory, name, raw, *, limit=_LIMIT):
+    """Explicit marker-last publication; not atomic whole-directory visibility.
+
+    A v1 reader rejects the distinct v2 payload name even before the marker
+    exists. Never resume or overwrite an existing destination. An incomplete
+    or uncertain result is left private for inspection. The owner must have
+    exclusive control of the parent; this is not protection against same-UID
+    modification or a guarantee against power loss.
+    """
+    if name not in (MARKED_BACKUP, MARKED_DRAFT) or type(raw) is not bytes or not raw or len(raw) > limit:
+        raise setup.SetupError("PUBLICATION_SIZE_OR_NAME")
+    target = _marked_path(directory)
+    marker = "COMPLETE-" + hashlib.sha256(raw).hexdigest()
+    parent = setup._directory(target.parent)
+    try:
+        try:
+            os.mkdir(target.name, mode=0o700, dir_fd=parent)
+        except FileExistsError:
+            raise setup.SetupError("DESTINATION_EXISTS") from None
+        created = os.stat(target.name, dir_fd=parent, follow_symlinks=False)
+        child = os.open(target.name, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=parent)
+        try:
+            if _inode(created) != _inode(_private_entry(parent, target.name, child, directory=True)) or os.listdir(child):
+                raise setup.SetupError("PUBLICATION_DIRECTORY_CHANGED")
+            fd = os.open(name, os.O_RDWR | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                         0o600, dir_fd=child)
+            try:
+                os.fchmod(fd, 0o600)
+                with os.fdopen(os.dup(fd), "wb") as handle:
+                    handle.write(raw)
+                    handle.flush()
+                    os.fsync(handle.fileno())
+                os.fsync(child)
+                os.fsync(parent)
+                _verify_staged(parent, target.name, child, name, fd, raw)
+                _check_parent(target, parent)
+                # The marker is the only logical commit point; mkdir is
+                # exclusive and the marker contains no partial byte payload.
+                os.mkdir(marker, mode=0o700, dir_fd=child)
+                marker_created = os.stat(marker, dir_fd=child, follow_symlinks=False)
+                marker_fd = os.open(marker, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=child)
+                try:
+                    if _inode(marker_created) != _inode(_private_entry(child, marker, marker_fd, directory=True)):
+                        raise setup.SetupError("PUBLICATION_IDENTITY_CHANGED")
+                    _verify_marked(parent, target.name, child, name, fd, raw, marker, marker_fd)
+                    os.fsync(marker_fd)
+                    os.fsync(child)
+                    os.fsync(parent)
+                    _verify_marked(parent, target.name, child, name, fd, raw, marker, marker_fd)
+                    _check_parent(target, parent)
+                finally:
+                    os.close(marker_fd)
+            finally:
+                os.close(fd)
+        finally:
+            os.close(child)
+    finally:
+        os.close(parent)
+
+
+def _read_marked_backup(directory, expected_sha256):
+    target = _marked_path(directory)
+    marker = "COMPLETE-" + expected_sha256
+    parent = setup._directory(target.parent)
+    try:
+        child = setup._directory(target)
+        try:
+            _private_entry(parent, target.name, child, directory=True)
+            if set(os.listdir(child)) != {MARKED_BACKUP, marker}:
+                raise setup.SetupError("BACKUP_DIRECTORY_LAYOUT")
+            marker_fd = os.open(marker, os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=child)
+            try:
+                _private_entry(child, marker, marker_fd, directory=True)
+                if os.listdir(marker_fd):
+                    raise setup.SetupError("PUBLICATION_MARKER_NOT_EMPTY")
+                fd = os.open(MARKED_BACKUP, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW | os.O_CLOEXEC,
+                             dir_fd=child)
+                try:
+                    before = _private_entry(child, MARKED_BACKUP, fd, directory=False)
+                    if not 0 < before.st_size <= _LIMIT:
+                        raise setup.SetupError("FILE_SIZE")
+                    raw = os.pread(fd, _LIMIT + 1, 0)
+                    after = _private_entry(child, MARKED_BACKUP, fd, directory=False)
+                    if (len(raw) != before.st_size or
+                        (before.st_size, before.st_mtime_ns, before.st_ctime_ns) !=
+                        (after.st_size, after.st_mtime_ns, after.st_ctime_ns)):
+                        raise setup.SetupError("PUBLICATION_CONTENT_CHANGED")
+                    if not compare_digest(hashlib.sha256(raw).hexdigest(), expected_sha256):
+                        raise setup.SetupError("BACKUP_DIGEST_MISMATCH")
+                    _verify_marked(parent, target.name, child, MARKED_BACKUP, fd, raw, marker, marker_fd)
+                    _check_parent(target, parent)
+                    return raw
+                finally:
+                    os.close(fd)
+            finally:
+                os.close(marker_fd)
+        finally:
+            os.close(child)
+    finally:
+        os.close(parent)
+
+
+def backup(directory, destination, *, publication_mode=ATOMIC_PUBLICATION):
     _guard()
+    mode = _publication_mode(publication_mode)
     cfg = _setup_config(directory)
     raw = _json_bytes(_bundle(cfg))
     _validate_bundle(raw)
-    _new_private_file(destination, BACKUP, raw)
+    if mode == MARKED_PUBLICATION:
+        _new_marked_private_file(destination, MARKED_BACKUP, raw)
+    else:
+        _new_private_file(destination, BACKUP, raw)
     return _status(mode="PRIVATE_SETUP_BACKUP", profile=cfg.profile,
                    backup_sha256=hashlib.sha256(raw).hexdigest(),
                    secret_files_included=False, credentials="NOT_INSPECTED",
-                   source_provenance="NOT_ATTESTED_BY_DIGEST")
+                   source_provenance="NOT_ATTESTED_BY_DIGEST",
+                   **({"publication_mode": mode} if mode == MARKED_PUBLICATION else {}))
 
 
-def restore(backup_directory, expected_sha256, destination):
+def restore(backup_directory, expected_sha256, destination, *,
+            backup_publication_mode=ATOMIC_PUBLICATION, destination_publication_mode=ATOMIC_PUBLICATION):
     _guard()
+    input_mode = _publication_mode(backup_publication_mode)
+    output_mode = _publication_mode(destination_publication_mode)
     if type(expected_sha256) is not str or not setup._SHA.fullmatch(expected_sha256):
         raise setup.SetupError("BACKUP_PIN_INVALID")
-    fd = setup._directory(backup_directory)
-    try:
-        if set(os.listdir(fd)) != {BACKUP}:
-            raise setup.SetupError("BACKUP_DIRECTORY_LAYOUT")
-        raw = setup._file(fd, BACKUP, _LIMIT, secret=True)
-    finally:
-        os.close(fd)
+    if input_mode == MARKED_PUBLICATION:
+        raw = _read_marked_backup(backup_directory, expected_sha256)
+    else:
+        fd = setup._directory(backup_directory)
+        try:
+            if set(os.listdir(fd)) != {BACKUP}:
+                raise setup.SetupError("BACKUP_DIRECTORY_LAYOUT")
+            raw = setup._file(fd, BACKUP, _LIMIT, secret=True)
+        finally:
+            os.close(fd)
     if not compare_digest(hashlib.sha256(raw).hexdigest(), expected_sha256):
         raise setup.SetupError("BACKUP_DIGEST_MISMATCH")
     obj = _validate_bundle(raw)
-    # The filename is deliberately NOT setup.json, and the draft has no pin
-    # or credential path. No OAuth grant, service or release is restored.
-    _new_private_file(destination, DRAFT, _json_bytes(obj["configuration"]))
+    # Neither draft filename is setup.json; neither has a pin or credential
+    # path. No OAuth grant, service or release is restored.
+    draft = _json_bytes(obj["configuration"])
+    if output_mode == MARKED_PUBLICATION:
+        _new_marked_private_file(destination, MARKED_DRAFT, draft)
+    else:
+        _new_private_file(destination, DRAFT, draft)
     return _status(mode="INERT_SETUP_DRAFT_RESTORED", profile=obj["configuration"]["profile"],
                    credentials="NOT_INSPECTED_OR_TRANSFERRED", activation="BLOCKED_DRAFT",
                    independent_owner_rebind_required=True,
                    read_profile_rebind_required=obj["read_profile_rebind_required"],
-                   artifact_repin_required=True, source_provenance="NOT_ATTESTED_BY_DIGEST")
+                   artifact_repin_required=True, source_provenance="NOT_ATTESTED_BY_DIGEST",
+                   **({"backup_publication_mode": input_mode, "destination_publication_mode": output_mode}
+                      if MARKED_PUBLICATION in (input_mode, output_mode) else {}))
 
 
 class _PrivateParser(argparse.ArgumentParser):
@@ -833,10 +999,13 @@ def main(argv=None):
     b = subs.add_parser("backup")
     b.add_argument("--config-dir", required=True)
     b.add_argument("--destination", required=True)
+    b.add_argument("--publication-mode", choices=_PUBLICATIONS, default=ATOMIC_PUBLICATION)
     r = subs.add_parser("restore")
     r.add_argument("--backup-dir", required=True)
     r.add_argument("--expected-sha256", required=True)
     r.add_argument("--destination", required=True)
+    r.add_argument("--backup-publication-mode", choices=_PUBLICATIONS, default=ATOMIC_PUBLICATION)
+    r.add_argument("--destination-publication-mode", choices=_PUBLICATIONS, default=ATOMIC_PUBLICATION)
     args = None
     try:
         args = parser.parse_args(argv)
@@ -898,9 +1067,11 @@ def main(argv=None):
                 args.current_dir, args.candidate_dir, current_sha256=args.current_sha256,
                 candidate_sha256=args.candidate_sha256)
         elif args.action == "backup":
-            report = backup(args.config_dir, args.destination)
+            report = backup(args.config_dir, args.destination, publication_mode=args.publication_mode)
         else:
-            report = restore(args.backup_dir, args.expected_sha256, args.destination)
+            report = restore(args.backup_dir, args.expected_sha256, args.destination,
+                             backup_publication_mode=args.backup_publication_mode,
+                             destination_publication_mode=args.destination_publication_mode)
         print(json.dumps(report, sort_keys=True))
         if args.action == "inspect-log-footprint" and report.get("footprint_assessment") != "WITHIN_LIMIT":
             return 2

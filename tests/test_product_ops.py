@@ -278,6 +278,195 @@ class PrivateOpsTests(unittest.TestCase):
                     ops.restore(b, receipt["backup_sha256"], r)
                 self.assertEqual(f.read_bytes(), raw)
 
+    def test_marked_publication_explicit_roundtrip_and_modes(self):
+        for profile in (setup.CATALOG, setup.ACCOUNT, setup.UNIFIED):
+            with self.subTest(profile=profile):
+                self.write_config(profile)
+                b = self.root / ("marked-" + profile)
+                r = self.root / ("marked-restore-" + profile)
+                with patch.object(ops, "_rename_noreplace", side_effect=OSError(22, "unsupported")) as atomic:
+                    receipt = ops.backup(self.config, b, publication_mode=ops.MARKED_PUBLICATION)
+                    restored = ops.restore(b, receipt["backup_sha256"], r,
+                                           backup_publication_mode=ops.MARKED_PUBLICATION,
+                                           destination_publication_mode=ops.MARKED_PUBLICATION)
+                    atomic.assert_not_called()
+                digest = receipt["backup_sha256"]
+                self.assertEqual(set(x.name for x in b.iterdir()), {ops.MARKED_BACKUP, "COMPLETE-" + digest})
+                self.assertEqual(stat.S_IMODE((b / ops.MARKED_BACKUP).stat().st_mode), 0o600)
+                self.assertEqual(stat.S_IMODE((b / ("COMPLETE-" + digest)).stat().st_mode), 0o700)
+                raw = (r / ops.MARKED_DRAFT).read_bytes()
+                self.assertEqual(set(x.name for x in r.iterdir()), {ops.MARKED_DRAFT, "COMPLETE-" + hashlib.sha256(raw).hexdigest()})
+                self.assertFalse((r / setup.CONFIG_FILE).exists())
+                cfg = json.loads(raw)
+                self.assertIsNone(cfg["read_env_path"])
+                self.assertIsNone(cfg["artifact_sha256"])
+                self.assertEqual(restored["activation"], "BLOCKED_DRAFT")
+                self.assertEqual(receipt["publication_mode"], ops.MARKED_PUBLICATION)
+                self.redact(receipt)
+                self.redact(restored)
+                with self.assertRaisesRegex(setup.SetupError, "BACKUP_DIRECTORY_LAYOUT"):
+                    ops.restore(b, digest, self.root / ("default-reader-" + profile))
+
+    def test_marked_and_atomic_modes_cross_restore_only_explicit(self):
+        legacy = ops.backup(self.config, self.backup)
+        with self.assertRaisesRegex(setup.SetupError, "BACKUP_DIRECTORY_LAYOUT"):
+            ops.restore(self.backup, legacy["backup_sha256"], self.restored,
+                        backup_publication_mode=ops.MARKED_PUBLICATION)
+        ops.restore(self.backup, legacy["backup_sha256"], self.restored,
+                    destination_publication_mode=ops.MARKED_PUBLICATION)
+        self.assertTrue((self.restored / ops.MARKED_DRAFT).is_file())
+        b = self.root / "marked"
+        r = self.root / "atomic-draft"
+        marked = ops.backup(self.config, b, publication_mode=ops.MARKED_PUBLICATION)
+        ops.restore(b, marked["backup_sha256"], r, backup_publication_mode=ops.MARKED_PUBLICATION)
+        self.assertEqual(set(x.name for x in r.iterdir()), {ops.DRAFT})
+
+    def test_atomic_default_still_denies_unsupported_rename(self):
+        with patch.object(ops, "_rename_noreplace", side_effect=OSError(22, "unsupported")), \
+                patch.object(ops, "_new_marked_private_file") as marked:
+            with self.assertRaises(OSError):
+                ops.backup(self.config, self.backup)
+            marked.assert_not_called()
+        self.assertFalse(self.backup.exists())
+
+    def test_marked_incomplete_never_readable_as_either_mode(self):
+        b = self.backup
+        with patch.object(ops, "_verify_staged", side_effect=setup.SetupError("FIXTURE_INTERRUPTED")):
+            with self.assertRaisesRegex(setup.SetupError, "FIXTURE_INTERRUPTED"):
+                ops.backup(self.config, b, publication_mode=ops.MARKED_PUBLICATION)
+        self.assertEqual(set(x.name for x in b.iterdir()), {ops.MARKED_BACKUP})
+        digest = hashlib.sha256((b / ops.MARKED_BACKUP).read_bytes()).hexdigest()
+        for mode in (ops.ATOMIC_PUBLICATION, ops.MARKED_PUBLICATION):
+            with self.subTest(mode=mode), self.assertRaisesRegex(setup.SetupError, "BACKUP_DIRECTORY_LAYOUT"):
+                ops.restore(b, digest, self.restored, backup_publication_mode=mode)
+        self.assertFalse(self.restored.exists())
+
+    def test_marked_invalid_layout_marker_and_digest(self):
+        receipt = ops.backup(self.config, self.backup, publication_mode=ops.MARKED_PUBLICATION)
+        digest = receipt["backup_sha256"]
+        marker = self.backup / ("COMPLETE-" + digest)
+        (marker / "extra").write_text("fixture")
+        with self.assertRaisesRegex(setup.SetupError, "PUBLICATION_MARKER_NOT_EMPTY"):
+            ops.restore(self.backup, digest, self.restored, backup_publication_mode=ops.MARKED_PUBLICATION)
+        (marker / "extra").unlink()
+        marker.chmod(0o755)
+        with self.assertRaisesRegex(setup.SetupError, "PUBLICATION_IDENTITY_CHANGED"):
+            ops.restore(self.backup, digest, self.restored, backup_publication_mode=ops.MARKED_PUBLICATION)
+        marker.chmod(0o700)
+        marker.rmdir()
+        marker.symlink_to(self.config, target_is_directory=True)
+        with self.assertRaises(OSError):
+            ops.restore(self.backup, digest, self.restored, backup_publication_mode=ops.MARKED_PUBLICATION)
+        marker.unlink()
+        marker.mkdir(mode=0o700)
+        payload = self.backup / ops.MARKED_BACKUP
+        payload.write_bytes(payload.read_bytes() + b" ")
+        with self.assertRaisesRegex(setup.SetupError, "BACKUP_DIGEST_MISMATCH"):
+            ops.restore(self.backup, digest, self.restored, backup_publication_mode=ops.MARKED_PUBLICATION)
+        self.assertFalse(self.restored.exists())
+
+    def test_marked_digest_rejects_other_canonical_valid_config(self):
+        receipt = ops.backup(self.config, self.backup, publication_mode=ops.MARKED_PUBLICATION)
+        payload = self.backup / ops.MARKED_BACKUP
+        data = json.loads(payload.read_bytes())
+        data["configuration"]["subject"] = "different-fixture-owner"
+        raw = ops._json_bytes(data)
+        ops._validate_bundle(raw)
+        payload.write_bytes(raw)
+        with self.assertRaisesRegex(setup.SetupError, "BACKUP_DIGEST_MISMATCH"):
+            ops.restore(self.backup, receipt["backup_sha256"], self.restored,
+                        backup_publication_mode=ops.MARKED_PUBLICATION)
+        self.assertFalse(self.restored.exists())
+
+    def test_marked_exclusive_payload_open_resists_preexisting_file(self):
+        real_open = os.open
+        def race(path, flags, *args, **kwargs):
+            if path == ops.MARKED_BACKUP and flags & os.O_CREAT:
+                f = real_open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600, dir_fd=kwargs["dir_fd"])
+                try:
+                    os.write(f, b"sentinel")
+                finally:
+                    os.close(f)
+            return real_open(path, flags, *args, **kwargs)
+        with patch.object(ops.os, "open", side_effect=race):
+            with self.assertRaises(FileExistsError):
+                ops.backup(self.config, self.backup, publication_mode=ops.MARKED_PUBLICATION)
+        self.assertEqual((self.backup / ops.MARKED_BACKUP).read_bytes(), b"sentinel")
+
+    def test_marked_existing_destination_and_postmarker_failure(self):
+        self.backup.mkdir(mode=0o700)
+        sentinel = self.backup / "sentinel"
+        sentinel.write_bytes(b"untouched")
+        with self.assertRaisesRegex(setup.SetupError, "DESTINATION_EXISTS"):
+            ops.backup(self.config, self.backup, publication_mode=ops.MARKED_PUBLICATION)
+        self.assertEqual(sentinel.read_bytes(), b"untouched")
+        self.assertEqual(set(x.name for x in self.backup.iterdir()), {"sentinel"})
+        r = self.root / "uncertain"
+        with patch.object(ops, "_verify_marked", side_effect=setup.SetupError("FIXTURE_UNCERTAIN")):
+            with self.assertRaisesRegex(setup.SetupError, "FIXTURE_UNCERTAIN"):
+                ops.backup(self.config, r, publication_mode=ops.MARKED_PUBLICATION)
+        self.assertTrue(r.is_dir())
+        with self.assertRaisesRegex(setup.SetupError, "DESTINATION_EXISTS"):
+            ops.backup(self.config, r, publication_mode=ops.MARKED_PUBLICATION)
+
+    def test_marked_fsync_after_marker_does_not_report_success(self):
+        real = os.fsync
+        calls = 0
+        def fail_marker(fd):
+            nonlocal calls
+            calls += 1
+            if calls == 4:
+                raise OSError(5, "fixture")
+            return real(fd)
+        with patch.object(ops.os, "fsync", side_effect=fail_marker):
+            with self.assertRaises(OSError):
+                ops.backup(self.config, self.backup, publication_mode=ops.MARKED_PUBLICATION)
+        self.assertTrue(self.backup.is_dir())
+        self.assertEqual(len([p for p in self.backup.iterdir() if p.name.startswith("COMPLETE-")]), 1)
+        with self.assertRaisesRegex(setup.SetupError, "DESTINATION_EXISTS"):
+            ops.backup(self.config, self.backup, publication_mode=ops.MARKED_PUBLICATION)
+
+    def test_marked_payload_hardlink_rejected(self):
+        receipt = ops.backup(self.config, self.backup, publication_mode=ops.MARKED_PUBLICATION)
+        payload = self.backup / ops.MARKED_BACKUP
+        os.link(payload, self.root / "hardlink")
+        with self.assertRaisesRegex(setup.SetupError, "PUBLICATION_IDENTITY_CHANGED"):
+            ops.restore(self.backup, receipt["backup_sha256"], self.restored,
+                        backup_publication_mode=ops.MARKED_PUBLICATION)
+        self.assertFalse(self.restored.exists())
+
+    def test_marked_replaced_marker_inode_is_denied(self):
+        original = ops._verify_marked
+        calls = 0
+        def replace_marker(parent, dirname, child, filename, fd, raw, marker, marker_fd):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                target = self.backup / marker
+                target.rename(self.root / "old-marker")
+                target.mkdir(mode=0o700)
+            return original(parent, dirname, child, filename, fd, raw, marker, marker_fd)
+        with patch.object(ops, "_verify_marked", side_effect=replace_marker):
+            with self.assertRaisesRegex(setup.SetupError, "PUBLICATION_IDENTITY_CHANGED"):
+                ops.backup(self.config, self.backup, publication_mode=ops.MARKED_PUBLICATION)
+
+    def test_marked_cli_explicit_and_draft_inactive(self):
+        stream = io.StringIO()
+        with contextlib.redirect_stdout(stream):
+            code = ops.main(["backup", "--config-dir", str(self.config), "--destination", str(self.backup),
+                             "--publication-mode", ops.MARKED_PUBLICATION])
+        self.assertEqual(code, 0)
+        receipt = json.loads(stream.getvalue())
+        self.redact(receipt)
+        stream = io.StringIO()
+        with contextlib.redirect_stdout(stream):
+            code = ops.main(["restore", "--backup-dir", str(self.backup), "--expected-sha256", receipt["backup_sha256"],
+                             "--destination", str(self.restored), "--backup-publication-mode", ops.MARKED_PUBLICATION,
+                             "--destination-publication-mode", ops.MARKED_PUBLICATION])
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(stream.getvalue())["activation"], "BLOCKED_DRAFT")
+        self.assertFalse((self.restored / setup.CONFIG_FILE).exists())
+
     def test_unified_restore_requires_rebinding(self):
         self.write_config(setup.UNIFIED)
         receipt=ops.backup(self.config,self.backup)
