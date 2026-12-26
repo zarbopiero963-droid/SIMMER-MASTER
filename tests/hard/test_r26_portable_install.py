@@ -547,12 +547,68 @@ class PortableBundle(unittest.TestCase):
         manifest = self.seal()
         root = self.root / "managed-real"
         cli = Path(installer.__file__).resolve()
+
+        def diagnose_install_failure(release_id):
+            # This diagnostic is confined to this test's empty-wheel fixtures. Never
+            # retry the pending archive, report only fixed phases/metadata, not paths,
+            # raw process output or exception strings.
+            release = root / "releases" / release_id
+            existence = {name: (release / name).exists() for name in (
+                ".verified_wheels", "venv", "venv/bin/python", installer._INVENTORY, installer._RECEIPT)}
+            if existence["venv"]:
+                existence["venv_mode"] = oct(stat.S_IMODE((release / "venv").lstat().st_mode))
+            env = {"PATH": os.environ["PATH"], "HOME": str(self.root)}
+            diagnostic_root = self.root / "managed-diagnostic"
+            init = subprocess.run([sys.executable, "-B", str(cli), "--managed-init", str(diagnostic_root)],
+                                  capture_output=True, text=True, timeout=120, umask=0o002, env=env)
+            if init.returncode:
+                return {"original": existence, "init_exit": init.returncode}
+            for name in installer._MANAGED_PROTECTED:
+                sentinel = diagnostic_root / "protected" / name / "dummy"
+                sentinel.write_bytes(("fixture-" + name).encode())
+                sentinel.chmod(0o600)
+            probe = '''import json, os, runpy, subprocess, sys
+cli = sys.argv[1]
+sys.argv = sys.argv[1:]
+def trace(frame, event, arg):
+    if event == 'exception' and frame.f_code.co_filename == cli and frame.f_code.co_name == '_managed_main':
+        kind, exc, tb = arg
+        if kind is not SystemExit:
+            chain = []
+            details = {}
+            while tb:
+                f = tb.tb_frame
+                if f.f_code.co_filename == cli:
+                    chain.append([f.f_code.co_name, tb.tb_lineno])
+                    if f.f_code.co_name == 'visit' and 'info' in f.f_locals:
+                        i = f.f_locals['info']
+                        details.update(mode=oct(i.st_mode), uid_matches=(i.st_uid == os.geteuid()), nlink=i.st_nlink, same_device=(i.st_dev == f.f_locals.get('device')))
+                tb = tb.tb_next
+            if isinstance(exc, OSError):
+                details['errno'] = exc.errno
+            if isinstance(exc, subprocess.CalledProcessError):
+                details['returncode'] = exc.returncode
+                c = exc.cmd if isinstance(exc.cmd, (list, tuple)) else []
+                details['stage'] = 'ensurepip' if 'ensurepip' in c else 'pip_install' if 'pip' in c and 'install' in c else 'pip_check' if 'pip' in c and 'check' in c else 'other_subprocess'
+            print('DIAG=' + json.dumps({'class': kind.__name__, 'frames': chain, 'details': details}, sort_keys=True), file=sys.stderr, flush=True)
+    return trace
+sys.settrace(trace)
+runpy.run_path(cli, run_name='__main__')
+'''
+            diag = subprocess.run([sys.executable, "-B", "-c", probe, str(cli), "--managed-install",
+                                   str(diagnostic_root), "a", str(self.root), manifest],
+                                  capture_output=True, text=True, timeout=120, umask=0o002, env=env)
+            rows = [line[5:] for line in diag.stderr.splitlines() if line.startswith("DIAG=") and len(line) <= 4096]
+            return {"original": existence, "exit": diag.returncode, "trace": json.loads(rows[-1]) if rows else None}
+
         def command(*args, expected=0):
             # Reproduce a permissive inherited mask matching the CI failure:
             # the managed CLI must impose private creation permissions itself.
             proc = subprocess.run([sys.executable, "-B", str(cli), *map(str, args)],
                                   capture_output=True, text=True, timeout=120, umask=0o002,
                                   env={"PATH": os.environ["PATH"], "HOME": str(self.root)})
+            if proc.returncode != expected and expected == 0 and args[0] == "--managed-install":
+                self.fail(f"managed install exit {proc.returncode}; diagnostic={diagnose_install_failure(args[2])}")
             self.assertEqual(proc.returncode, expected, proc.stderr[-1000:])
             return json.loads(proc.stdout.splitlines()[-1])
         self.assertEqual(command("--managed-init", root)["result"], "MANAGED_STORE_CREATED")
