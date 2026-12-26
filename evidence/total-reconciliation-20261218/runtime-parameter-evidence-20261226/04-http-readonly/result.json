@@ -1,0 +1,81 @@
+{
+  "main_sha": "152e2705d928b1f439ebce29d09dcc35d19f573d",
+  "python": "3.12.16",
+  "sources": {
+    "request_context.py": "3930b263807e6a1a51e94a9d265aaa6d4ceb09a2ae1099688c66cdc746570825",
+    "toronto_http.py": "be399d9c3e94820ad8d8b906b5ea41ff18718a42df1277d8a348c72182a0fe6a"
+  },
+  "scenarios": [
+    {
+      "scenario": "clock_atomic_initial",
+      "result": "PASS"
+    },
+    {
+      "scenario": "clock_atomic_denied_no_debit",
+      "result": "PASS"
+    },
+    {
+      "scenario": "clock_fractional_wait",
+      "result": "PASS"
+    },
+    {
+      "scenario": "clock_backward_no_refill",
+      "result": "PASS"
+    },
+    {
+      "scenario": "clock_fractional_admit",
+      "result": "PASS"
+    },
+    {
+      "scenario": "clock_second_admit",
+      "result": "PASS"
+    },
+    {
+      "scenario": "clock_capacity_bound",
+      "result": "PASS"
+    },
+    {
+      "scenario": "toronto_cap_default",
+      "result": "PASS"
+    },
+    {
+      "scenario": "toronto_status_65535",
+      "result": "PASS"
+    },
+    {
+      "scenario": "toronto_guard_65535",
+      "result": "PASS"
+    },
+    {
+      "scenario": "toronto_status_65536",
+      "result": "PASS"
+    },
+    {
+      "scenario": "toronto_guard_65536",
+      "result": "PASS"
+    },
+    {
+      "scenario": "toronto_status_65537",
+      "result": "PASS"
+    },
+    {
+      "scenario": "toronto_guard_65537",
+      "result": "PASS"
+    },
+    {
+      "scenario": "toronto_status_65543",
+      "result": "PASS"
+    },
+    {
+      "scenario": "toronto_guard_65543",
+      "result": "PASS"
+    }
+  ],
+  "count": 16,
+  "network": "NOT_RUN",
+  "financial": "NOT_RUN",
+  "service": "NOT_RUN",
+  "h24": "NOT_RUN",
+  "auth": "SYNTHETIC_ALWAYS_DENY_STUB",
+  "generic_http_max_body": "NOT_RUN"
+}

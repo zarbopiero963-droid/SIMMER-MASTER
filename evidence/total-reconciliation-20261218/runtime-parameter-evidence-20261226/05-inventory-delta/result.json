@@ -1,0 +1,72 @@
+{
+  "candidate": "d6163afe6aa9545e891b2988a7959683702e5428",
+  "source_sha256": "830a0602b8a02349f6ceeebf6096a90e810109e56f49acd8b002e076e13849f9",
+  "python": "3.12.16",
+  "scenarios": [
+    {
+      "scenario": "fixed_default_bounds",
+      "result": "PASS"
+    },
+    {
+      "scenario": "entry_mock_exact",
+      "result": "PASS"
+    },
+    {
+      "scenario": "entry_mock_over",
+      "result": "PASS"
+    },
+    {
+      "scenario": "entry_no_content",
+      "result": "PASS"
+    },
+    {
+      "scenario": "depth_default_exact",
+      "result": "PASS"
+    },
+    {
+      "scenario": "depth_default_over",
+      "result": "PASS"
+    },
+    {
+      "scenario": "total_mock_exact",
+      "result": "PASS"
+    },
+    {
+      "scenario": "total_mock_over",
+      "result": "PASS"
+    },
+    {
+      "scenario": "total_no_content",
+      "result": "PASS"
+    },
+    {
+      "scenario": "sidecar_mock_exact",
+      "result": "PASS"
+    },
+    {
+      "scenario": "sidecar_mock_over",
+      "result": "PASS"
+    },
+    {
+      "scenario": "sidecar_failure_no_ready",
+      "result": "PASS"
+    },
+    {
+      "scenario": "receipt_actual_exact",
+      "result": "PASS"
+    },
+    {
+      "scenario": "receipt_actual_over",
+      "result": "PASS"
+    },
+    {
+      "scenario": "file_mock_exact",
+      "result": "PASS"
+    }
+  ],
+  "count": 15,
+  "network": "NOT_RUN",
+  "financial": "NOT_RUN",
+  "service": "NOT_RUN",
+  "h24": "NOT_RUN"
+}

@@ -1,0 +1,117 @@
+{
+  "main_sha": "152e2705d928b1f439ebce29d09dcc35d19f573d",
+  "python": "3.12.16",
+  "sources": {
+    "review_plan.py": "769b0d3c19dc83057de2b3526fa53b0027539d82a3464e7cf98f08e6bcf84a23",
+    "profiles.json": "d7044964e088426f89cb51797f7f55f36a8c0b54b7c556c3119e2a85bb976ae9",
+    "readonly_listener.py": "f8484d70d95abe57c486ae1d6e83c2a072ca7bed3a27d1328cdc0c565d6d6272",
+    "remote_bootstrap.py": "c9f6481e2e32f999ffc9b609fcceea89ce8d4ffa2e5a782d8c3ff156bb2cab52"
+  },
+  "scenarios": [
+    {
+      "scenario": "hosting_raw_pin_exact",
+      "result": "PASS"
+    },
+    {
+      "scenario": "hosting_raw_whitespace_pin",
+      "result": "PASS"
+    },
+    {
+      "scenario": "hosting_raw_non_deployable",
+      "result": "PASS"
+    },
+    {
+      "scenario": "hosting_raw_empty",
+      "result": "PASS"
+    },
+    {
+      "scenario": "hosting_raw_malformed",
+      "result": "PASS"
+    },
+    {
+      "scenario": "hosting_raw_duplicate",
+      "result": "PASS"
+    },
+    {
+      "scenario": "hosting_raw_not_bytes",
+      "result": "PASS"
+    },
+    {
+      "scenario": "hosting_raw_no_fallback",
+      "result": "PASS"
+    },
+    {
+      "scenario": "listener_fds_default",
+      "result": "PASS"
+    },
+    {
+      "scenario": "listener_fds_4095",
+      "result": "PASS"
+    },
+    {
+      "scenario": "listener_fds_calls_4095",
+      "result": "PASS"
+    },
+    {
+      "scenario": "listener_fds_4096",
+      "result": "PASS"
+    },
+    {
+      "scenario": "listener_fds_calls_4096",
+      "result": "PASS"
+    },
+    {
+      "scenario": "listener_fds_over",
+      "result": "PASS"
+    },
+    {
+      "scenario": "listener_fds_calls_4097",
+      "result": "PASS"
+    },
+    {
+      "scenario": "listener_rows_default",
+      "result": "PASS"
+    },
+    {
+      "scenario": "listener_rows_8191",
+      "result": "PASS"
+    },
+    {
+      "scenario": "listener_rows_8192",
+      "result": "PASS"
+    },
+    {
+      "scenario": "listener_rows_over",
+      "result": "PASS"
+    },
+    {
+      "scenario": "counter_bucket_default",
+      "result": "PASS"
+    },
+    {
+      "scenario": "counter_511_entries",
+      "result": "PASS"
+    },
+    {
+      "scenario": "counter_512_entries",
+      "result": "PASS"
+    },
+    {
+      "scenario": "counter_513_overflow",
+      "result": "PASS"
+    },
+    {
+      "scenario": "counter_existing_updated",
+      "result": "PASS"
+    },
+    {
+      "scenario": "counter_snapshot_detached",
+      "result": "PASS"
+    }
+  ],
+  "count": 25,
+  "network": "NOT_RUN",
+  "financial": "NOT_RUN",
+  "service": "NOT_RUN",
+  "h24": "NOT_RUN"
+}
