@@ -494,6 +494,11 @@ class PaperStrategyEngine:
                 bids, asks = self._book(snapshot, getattr(snapshot, "token", None), now_ms)
             except ValueError:
                 return {"status": "NO_QUALIFIED_BOOK", "results": []}
+            try:
+                # The local rule clock uses datetime, whose range is smaller than _ts.
+                _EPOCH + timedelta(milliseconds=snapshot.event_ms)
+            except OverflowError:
+                return {"status": "NO_QUALIFIED_BOOK", "results": []}
             results = []
             ids = [row[0] for row in con.execute(
                 f"SELECT id FROM ps_strategies WHERE token=? AND {_WORKING} ORDER BY id", (snapshot.token,))]

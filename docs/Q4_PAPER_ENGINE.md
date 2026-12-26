@@ -55,6 +55,8 @@ Comportamenti da conoscere:
 - una decisione scade sia secondo l'orario del book sia secondo l'orologio.
 
 Un lato del book mancante rende la regola UNKNOWN: non diventa mai zero.
+Un book con timestamp non rappresentabile dall’orologio locale è rifiutato
+con `NO_QUALIFIED_BOOK`, senza modificare lo stato.
 
 `PaperRuntime` (R101) resta il componente a chiamate esplicite: ora rifiuta gli
 ingressi e le uscite automatici se le condizioni configurate non sono vere o non
