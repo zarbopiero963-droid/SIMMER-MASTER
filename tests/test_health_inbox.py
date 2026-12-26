@@ -314,6 +314,52 @@ class TestHealthInbox(unittest.TestCase):
         self.assertFalse((self.directory / ".health-inbox-stage").exists())
         self.assertEqual(len(inbox.report(self.directory)["records"]), 1)
 
+    def test_existing_operations_reconfirm_after_uncertain_directory_sync(self):
+        real_fsync = os.fsync
+        for action in ("initialize", "record", "acknowledge", "resolve"):
+            with self.subTest(action=action):
+                directory = self.directory / action
+                directory.mkdir(mode=0o700)
+                state = directory / "health-inbox.json"
+                if action != "initialize":
+                    inbox.initialize(directory)
+                if action in ("acknowledge", "resolve"):
+                    inbox.record(directory, _KIND)
+                call = {"initialize": lambda: inbox.initialize(directory),
+                        "record": lambda: inbox.record(directory, _KIND),
+                        "acknowledge": lambda: inbox.acknowledge(directory, 1),
+                        "resolve": lambda: inbox.resolve(directory, 1)}[action]
+                def fail_directory(fd):
+                    if stat.S_ISDIR(os.fstat(fd).st_mode):
+                        raise OSError("synthetic directory sync failure")
+                    real_fsync(fd)
+                with patch.object(inbox.os, "fsync", side_effect=fail_directory):
+                    with self.assertRaisesRegex(inbox.HealthInboxError, "^HEALTH_INBOX_IO$"):
+                        call()
+                    before = state.read_bytes()
+                    visible = inbox.report(directory)
+                    with patch.object(inbox.os, "replace", side_effect=AssertionError("NO_REWRITE")):
+                        with self.assertRaisesRegex(inbox.HealthInboxError, "^HEALTH_INBOX_IO$"):
+                            call()
+                if action == "initialize":
+                    self.assertEqual(visible["records"], [])
+                else:
+                    self.assertEqual(len(visible["records"]), 1)
+                    self.assertEqual(visible["records"][0]["incident_id"], 1)
+                    self.assertEqual(visible["records"][0]["acknowledged"], action == "acknowledge")
+                    self.assertEqual(visible["records"][0]["resolved"], action == "resolve")
+                directory_syncs = []
+                def track(fd):
+                    directory_syncs.append(stat.S_ISDIR(os.fstat(fd).st_mode))
+                    real_fsync(fd)
+                with patch.object(inbox.os, "fsync", side_effect=track), \
+                        patch.object(inbox.os, "replace", side_effect=AssertionError("NO_REWRITE")):
+                    result = call()
+                self.assertEqual(directory_syncs, [False, True])
+                self.assertEqual(result, None if action == "initialize" else visible["records"][0])
+                self.assertEqual(state.read_bytes(), before)
+                self.assertEqual(inbox.report(directory), visible)
+
     def test_crash_after_replace_retry_does_not_duplicate(self):
         self.initialize()
         context = multiprocessing.get_context("fork")

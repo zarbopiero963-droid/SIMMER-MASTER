@@ -6,10 +6,11 @@ import json
 import os
 from pathlib import Path
 import socket
+import stat
 import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from simmer_master.ops import product_ops as ops, product_setup as setup
 
@@ -779,6 +780,245 @@ class PrivateOpsTests(unittest.TestCase):
         self.redact(summary)
 
 
+    def health_fixture(self):
+        directory = self.root / "private-health-inbox"
+        directory.mkdir(mode=0o700)
+        return directory
+
+    def health_cli(self, action, directory, *extra):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), \
+                patch.object(setup, "_file", side_effect=AssertionError("NO_CONFIG_ACCESS")), \
+                patch.object(ops, "_setup_config", side_effect=AssertionError("NO_CONFIG_ACCESS")):
+            code = ops.main([action, "--health-inbox-dir", str(directory), *extra])
+        output = [json.loads(line) for line in stdout.getvalue().splitlines()]
+        errors = [json.loads(line) for line in stderr.getvalue().splitlines()]
+        for row in output + errors:
+            self.redact(row)
+        return code, output, errors
+
+    def health_observe_cli(self, directory, *, values, clock, output=None):
+        stdout, stderr = output if output is not None else io.StringIO(), io.StringIO()
+        filesystem = self.root / "private-resource-filesystem"
+        filesystem.mkdir(mode=0o700, exist_ok=True)
+        args = ["observe-resources", "--filesystem-dir", str(filesystem),
+                "--duration-seconds", "1", "--interval-seconds", "1",
+                "--max-gap-seconds", "2", "--min-ram-mib", "1", "--min-disk-mib", "1"]
+        if directory is not None:
+            args += ["--health-inbox-dir", str(directory)]
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), \
+                patch.object(setup, "_file", side_effect=AssertionError("NO_CONFIG_ACCESS")), \
+                patch.object(ops, "_setup_config", side_effect=AssertionError("NO_CONFIG_ACCESS")), \
+                patch.object(ops, "_sample_resources", side_effect=values) as samples, \
+                patch.object(ops, "_boottime_ns", side_effect=clock), \
+                patch.object(ops.time, "sleep", side_effect=AssertionError("NO_REAL_WAIT")):
+            code = ops.main(args)
+        result = [json.loads(line) for line in stdout.getvalue().splitlines()]
+        errors = [json.loads(line) for line in stderr.getvalue().splitlines()]
+        for row in result + errors:
+            self.redact(row)
+        return code, result, errors, samples.call_count
+
+    def test_health_inbox_cli_explicit_initialize_report_ack_resolve(self):
+        directory = self.health_fixture()
+        code, result, errors = self.health_cli("health-inbox-report", directory)
+        self.assertEqual((code, result), (2, []))
+        self.assertEqual(errors[0]["code"], "HEALTH_INBOX_NOT_INITIALIZED")
+        code, result, errors = self.health_cli("health-inbox-init", directory)
+        self.assertEqual((code, errors), (0, []))
+        self.assertEqual(result[0]["result"]["records"], [])
+        self.assertEqual(result[0]["external_delivery"], "NOT_RUN")
+        self.assertEqual(result[0]["h24"], "NOT_RUN")
+        self.health_observe_cli(directory, values=[(0, 0)], clock=[0, 0, 0])
+        code, result, errors = self.health_cli("health-inbox-report", directory)
+        self.assertEqual((code, errors), (0, []))
+        record = result[0]["result"]["records"][0]
+        self.assertEqual(record["incident_id"], 1)
+        self.assertFalse(record["acknowledged"])
+        self.assertFalse(record["resolved"])
+        code, result, errors = self.health_cli("health-inbox-ack", directory,
+                                              "--incident-id", "1")
+        self.assertEqual((code, errors), (0, []))
+        self.assertTrue(result[0]["result"]["acknowledged"])
+        self.assertFalse(result[0]["result"]["resolved"])
+        code, result, errors = self.health_cli("health-inbox-resolve", directory,
+                                              "--incident-id", "1")
+        self.assertEqual((code, errors), (0, []))
+        self.assertTrue(result[0]["result"]["resolved"])
+        code, result, errors = self.health_cli("health-inbox-resolve", directory,
+                                              "--incident-id", "private-value")
+        self.assertEqual((code, result), (2, []))
+        self.assertEqual(errors[0]["code"], "ARGUMENTS_INVALID")
+        self.assertNotIn("private-value", str(errors))
+
+    def test_health_observer_all_terminal_reason_mappings_and_durable_dedup(self):
+        directory = self.health_fixture()
+        self.assertEqual(self.health_cli("health-inbox-init", directory)[0], 0)
+        good = (2 * 1024**3, 3 * 1024**3)
+        cases = [
+            ([(0, 0)], [0, 0, 0], "RESOURCE_BELOW_THRESHOLD", "RESOURCE_BELOW_THRESHOLD", 1),
+            ([good], [0, 0, 3*10**9], "OBSERVATION_GAP", "OBSERVATION_GAP", 2),
+            ([(None, good[1])], [0, 0, 0], "COUNTER_UNAVAILABLE", "DIAGNOSTIC_UNAVAILABLE", 3),
+            ([good], [10, 11, 9], "CLOCK_INVALID", "DIAGNOSTIC_UNAVAILABLE", 3),
+        ]
+        for values, clock, reason, kind, expected_id in cases:
+            with self.subTest(reason=reason):
+                for _ in range(2):
+                    code, rows, errors, calls = self.health_observe_cli(
+                        directory, values=values, clock=clock)
+                    self.assertEqual((code, errors, calls), (2, [], 1))
+                    sample, summary = rows
+                    self.assertEqual(sample["reason"], reason)
+                    self.assertEqual(summary["reason"], reason)
+                    self.assertEqual(summary["observation"], "STOP_REQUIRED")
+                    self.assertFalse(summary["automatic_workload_stop"])
+                    self.assertEqual(summary["h24"], "NOT_RUN")
+                    self.assertEqual(sample["health_inbox"], summary["health_inbox"])
+                    self.assertEqual(summary["health_inbox"]["registration"], "DURABLE_RECORD_CONFIRMED")
+                    incident = summary["health_inbox"]["incident"]
+                    self.assertEqual((incident["kind"], incident["incident_id"]), (kind, expected_id))
+        code, result, errors = self.health_cli("health-inbox-report", directory)
+        self.assertEqual((code, errors), (0, []))
+        self.assertEqual(len(result[0]["result"]["records"]), 3)
+
+    def test_health_observer_healthy_no_auto_resolution_or_new_incident(self):
+        directory = self.health_fixture()
+        self.assertEqual(self.health_cli("health-inbox-init", directory)[0], 0)
+        self.health_observe_cli(directory, values=[(0, 0)], clock=[0, 0, 0])
+        before = ops.health_inbox.report(directory)
+        good = (2 * 1024**3, 3 * 1024**3)
+        code, rows, errors, calls = self.health_observe_cli(directory,
+            values=[good, good], clock=[0, 0, 0, 10**9, 10**9, 10**9])
+        self.assertEqual((code, errors, calls), (0, [], 2))
+        self.assertEqual(rows[-1]["observation"], "OBSERVATION_COMPLETE")
+        self.assertEqual(rows[-1]["health_inbox"], {"registration": "NO_INCIDENT_REQUIRED"})
+        self.assertEqual(ops.health_inbox.report(directory), before)
+
+    def test_health_observer_without_opt_in_no_inbox_calls_or_output_change(self):
+        directory = self.health_fixture()
+        self.assertEqual(self.health_cli("health-inbox-init", directory)[0], 0)
+        before = (directory / "health-inbox.json").read_bytes()
+        with patch.object(ops.health_inbox, "report", side_effect=AssertionError("NO_INBOX")), \
+                patch.object(ops.health_inbox, "record", side_effect=AssertionError("NO_INBOX")), \
+                patch.object(ops.health_inbox, "initialize", side_effect=AssertionError("NO_INBOX")):
+            code, rows, errors, calls = self.health_observe_cli(
+                None, values=[(0, 0)], clock=[0, 0, 0])
+        self.assertEqual((code, errors, calls), (2, [], 1))
+        self.assertEqual(rows[-1]["reason"], "RESOURCE_BELOW_THRESHOLD")
+        self.assertEqual(rows[-1]["observation"], "STOP_REQUIRED")
+        self.assertTrue(all("health_inbox" not in row for row in rows))
+        self.assertEqual((directory / "health-inbox.json").read_bytes(), before)
+
+    def test_health_observer_invalid_storage_blocks_before_first_sample(self):
+        directory = self.health_fixture()
+        code, result, errors, calls = self.health_observe_cli(
+            directory, values=[], clock=[])
+        self.assertEqual((code, result, calls), (2, [], 0))
+        self.assertEqual(errors[0]["health_inbox"], "NOT_CONFIRMED")
+        self.assertEqual(errors[0]["code"], "HEALTH_INBOX_NOT_INITIALIZED")
+        self.assertEqual(self.health_cli("health-inbox-init", directory)[0], 0)
+        state = directory / "health-inbox.json"
+        state.write_bytes(b'{"schema":1,"records":[],"free_text":"synthetic-private"}')
+        before = state.read_bytes()
+        code, result, errors, calls = self.health_observe_cli(
+            directory, values=[], clock=[])
+        self.assertEqual((code, result, calls), (2, [], 0))
+        self.assertEqual(errors[0]["code"], "HEALTH_INBOX_INVALID")
+        self.assertNotIn("synthetic-private", str(errors))
+        self.assertEqual(state.read_bytes(), before)
+
+    def test_health_observer_invalid_policy_does_not_invent_incident(self):
+        directory = self.health_fixture()
+        self.assertEqual(self.health_cli("health-inbox-init", directory)[0], 0)
+        before = (directory / "health-inbox.json").read_bytes()
+        with patch.object(ops, "_sample_resources",
+                          side_effect=AssertionError("NO_SAMPLE")) as samples:
+            code, rows, errors = self.health_cli("observe-resources", directory,
+                "--filesystem-dir", str(directory), "--duration-seconds", "1",
+                "--interval-seconds", "1", "--max-gap-seconds", "2",
+                "--min-ram-mib", "0", "--min-disk-mib", "1")
+        self.assertEqual((code, rows), (2, []))
+        self.assertEqual(errors[0]["code"], "RESOURCE_THRESHOLD_INVALID")
+        self.assertEqual((directory / "health-inbox.json").read_bytes(), before)
+        samples.assert_not_called()
+
+    def test_health_observer_capacity_failure_no_false_success(self):
+        directory = self.health_fixture()
+        self.assertEqual(self.health_cli("health-inbox-init", directory)[0], 0)
+        self.health_observe_cli(directory, values=[(0, 0)], clock=[0, 0, 0])
+        before = (directory / "health-inbox.json").read_bytes()
+        good = (2*1024**3, 3*1024**3)
+        with patch.object(ops.health_inbox, "_MAX_INCIDENTS", 1):
+            code, rows, errors, calls = self.health_observe_cli(
+                directory, values=[good], clock=[0, 0, 3*10**9])
+        self.assertEqual((code, rows, calls), (2, [], 1))
+        self.assertEqual(errors[0]["code"], "HEALTH_INBOX_CAPACITY")
+        self.assertEqual(errors[0]["health_inbox"], "NOT_CONFIRMED")
+        self.assertNotIn("DURABLE_RECORD_CONFIRMED", str(errors))
+        self.assertEqual((directory / "health-inbox.json").read_bytes(), before)
+
+    def test_health_observer_retry_confirms_directory_sync_before_emitting(self):
+        directory = self.health_fixture()
+        self.assertEqual(self.health_cli("health-inbox-init", directory)[0], 0)
+        state = directory / "health-inbox.json"
+        real_fsync = os.fsync
+        def fail_directory(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError("synthetic directory sync failure")
+            real_fsync(fd)
+        with patch.object(ops.health_inbox.os, "fsync", side_effect=fail_directory):
+            for retry in range(2):
+                code, rows, errors, calls = self.health_observe_cli(
+                    directory, values=[(0, 0)], clock=[0, 0, 0])
+                self.assertEqual((code, rows, calls), (2, [], 1))
+                self.assertEqual(len(errors), 1)
+                self.assertEqual(errors[0]["code"], "HEALTH_INBOX_IO")
+                self.assertEqual(errors[0]["health_inbox"], "NOT_CONFIRMED")
+                self.assertNotIn("DURABLE_RECORD_CONFIRMED", str(errors))
+                visible = ops.health_inbox.report(directory)["records"]
+                self.assertEqual(len(visible), 1)
+                self.assertEqual(visible[0]["incident_id"], 1)
+                if retry == 0:
+                    before = state.read_bytes()
+                self.assertEqual(state.read_bytes(), before)
+        synced = []
+        def track(fd):
+            synced.append(stat.S_ISDIR(os.fstat(fd).st_mode))
+            real_fsync(fd)
+        with patch.object(ops.health_inbox.os, "fsync", side_effect=track), \
+                patch.object(ops.health_inbox.os, "replace", side_effect=AssertionError("NO_REWRITE")):
+            code, rows, errors, calls = self.health_observe_cli(
+                directory, values=[(0, 0)], clock=[0, 0, 0])
+        self.assertEqual(synced, [False, True])
+        self.assertEqual((code, errors, calls), (2, [], 1))
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["health_inbox"]["registration"], "DURABLE_RECORD_CONFIRMED")
+        self.assertEqual(rows[-1]["health_inbox"]["registration"], "DURABLE_RECORD_CONFIRMED")
+        self.assertEqual(rows[-1]["health_inbox"]["incident"], visible[0])
+        self.assertEqual(state.read_bytes(), before)
+
+    def test_health_observer_persists_before_terminal_output_and_retry_dedups(self):
+        directory = self.health_fixture()
+        self.assertEqual(self.health_cli("health-inbox-init", directory)[0], 0)
+        observed = []
+
+        class BrokenOutput(io.StringIO):
+            def write(self, text):
+                observed.extend(ops.health_inbox.report(directory)["records"])
+                raise OSError("synthetic output interruption")
+
+        code, rows, errors, calls = self.health_observe_cli(
+            directory, values=[(0, 0)], clock=[0, 0, 0], output=BrokenOutput())
+        self.assertEqual((code, rows, calls), (2, [], 1))
+        self.assertEqual(errors[0]["code"], "PRIVATE_OPERATION_FAILED")
+        self.assertEqual(len(observed), 1)
+        self.assertEqual(observed[0]["kind"], "RESOURCE_BELOW_THRESHOLD")
+        code, rows, errors, calls = self.health_observe_cli(
+            directory, values=[(0, 0)], clock=[0, 0, 0])
+        self.assertEqual((code, errors, calls), (2, [], 1))
+        self.assertEqual(rows[-1]["health_inbox"]["incident"], observed[0])
+        self.assertEqual(ops.health_inbox.report(directory)["records"], observed)
+
     def test_backup_symlink_and_hardlink_rejected_by_restore(self):
         receipt = ops.backup(self.config, self.backup)
         src = self.backup / ops.BACKUP
@@ -792,6 +1032,80 @@ class PrivateOpsTests(unittest.TestCase):
         with self.assertRaises(setup.SetupError):
             ops.restore(self.backup, receipt["backup_sha256"], self.restored)
         self.assertFalse(self.restored.exists())
+
+
+@unittest.skipUnless(os.name == "posix", "private POSIX inbox")
+class NeutralWrapperContract(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.inbox = self.root / "private"
+        self.inbox.mkdir(mode=0o700)
+        self.fs = self.root / "synthetic-fs"
+        self.fs.mkdir(mode=0o700)
+        self.emitted = []
+        for module, name in [(setup, "_file"), (ops, "_setup_config"), (setup, "_assemble"),
+                             (ops, "_sample_resources"), (socket, "socket"), (subprocess, "Popen")]:
+            capture = patch.object(module, name, side_effect=AssertionError("PROHIBITED_OPERATION"))
+            mock = capture.start()
+            self.addCleanup(capture.stop)
+            self.addCleanup(mock.assert_not_called)
+
+    def invoke(self, fake):
+        with patch.object(ops, "observe_resources", side_effect=fake):
+            return ops._observe_with_health_inbox(self.fs, self.inbox, emit=self.emitted.append)
+
+    def test_preflight_invalid_storage_blocks_mock_observer(self):
+        mock = Mock(return_value={"reason": None, "observation": "OBSERVATION_COMPLETE"})
+        with patch.object(ops, "observe_resources", mock):
+            with self.assertRaisesRegex(ops.health_inbox.HealthInboxError, "HEALTH_INBOX_NOT_INITIALIZED"):
+                ops._observe_with_health_inbox(self.fs, self.inbox, emit=self.emitted.append)
+        mock.assert_not_called()
+        self.assertEqual(self.emitted, [])
+
+    def test_unknown_terminal_rejected_without_writing(self):
+        ops.health_inbox.initialize(self.inbox)
+        def fake(directory, *, emit):
+            emit({"reason": "UNKNOWN_SYNTHETIC_REASON"})
+            return {"reason": "UNKNOWN_SYNTHETIC_REASON", "observation": "STOP_REQUIRED"}
+        with self.assertRaisesRegex(setup.SetupError, "HEALTH_INBOX_OBSERVATION_INVALID"):
+            self.invoke(fake)
+        self.assertEqual(self.emitted, [])
+        self.assertEqual(ops.health_inbox.report(self.inbox)["records"], [])
+
+    def test_second_terminal_rejected_without_second_record(self):
+        ops.health_inbox.initialize(self.inbox)
+        def fake(directory, *, emit):
+            emit({"reason": "RESOURCE_BELOW_THRESHOLD"})
+            emit({"reason": "OBSERVATION_GAP"})
+            return {"reason": "OBSERVATION_GAP", "observation": "STOP_REQUIRED"}
+        with self.assertRaisesRegex(setup.SetupError, "HEALTH_INBOX_OBSERVATION_INVALID"):
+            self.invoke(fake)
+        self.assertEqual(len(self.emitted), 1)
+        self.assertEqual([r["kind"] for r in ops.health_inbox.report(self.inbox)["records"]],
+                         ["RESOURCE_BELOW_THRESHOLD"])
+
+    def test_summary_reason_mismatch_rejected_preserving_durable_record(self):
+        ops.health_inbox.initialize(self.inbox)
+        def fake(directory, *, emit):
+            emit({"reason": "RESOURCE_BELOW_THRESHOLD"})
+            return {"reason": "OBSERVATION_GAP", "observation": "STOP_REQUIRED"}
+        with self.assertRaisesRegex(setup.SetupError, "HEALTH_INBOX_OBSERVATION_INVALID"):
+            self.invoke(fake)
+        self.assertEqual(len(self.emitted), 1)
+        self.assertEqual([r["kind"] for r in ops.health_inbox.report(self.inbox)["records"]],
+                         ["RESOURCE_BELOW_THRESHOLD"])
+
+    def test_summary_stop_without_terminal_rejected(self):
+        ops.health_inbox.initialize(self.inbox)
+        def fake(directory, *, emit):
+            emit({"reason": None})
+            return {"reason": None, "observation": "STOP_REQUIRED"}
+        with self.assertRaisesRegex(setup.SetupError, "HEALTH_INBOX_OBSERVATION_INVALID"):
+            self.invoke(fake)
+        self.assertEqual(ops.health_inbox.report(self.inbox)["records"], [])
+        self.assertEqual(self.emitted, [{"reason": None}])
 
 
 if __name__ == "__main__":
