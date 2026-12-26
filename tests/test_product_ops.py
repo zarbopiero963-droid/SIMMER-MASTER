@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import socket
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -955,6 +956,46 @@ class PrivateOpsTests(unittest.TestCase):
         self.assertEqual(errors[0]["health_inbox"], "NOT_CONFIRMED")
         self.assertNotIn("DURABLE_RECORD_CONFIRMED", str(errors))
         self.assertEqual((directory / "health-inbox.json").read_bytes(), before)
+
+    def test_health_observer_retry_confirms_directory_sync_before_emitting(self):
+        directory = self.health_fixture()
+        self.assertEqual(self.health_cli("health-inbox-init", directory)[0], 0)
+        state = directory / "health-inbox.json"
+        real_fsync = os.fsync
+        def fail_directory(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError("synthetic directory sync failure")
+            real_fsync(fd)
+        with patch.object(ops.health_inbox.os, "fsync", side_effect=fail_directory):
+            for retry in range(2):
+                code, rows, errors, calls = self.health_observe_cli(
+                    directory, values=[(0, 0)], clock=[0, 0, 0])
+                self.assertEqual((code, rows, calls), (2, [], 1))
+                self.assertEqual(len(errors), 1)
+                self.assertEqual(errors[0]["code"], "HEALTH_INBOX_IO")
+                self.assertEqual(errors[0]["health_inbox"], "NOT_CONFIRMED")
+                self.assertNotIn("DURABLE_RECORD_CONFIRMED", str(errors))
+                visible = ops.health_inbox.report(directory)["records"]
+                self.assertEqual(len(visible), 1)
+                self.assertEqual(visible[0]["incident_id"], 1)
+                if retry == 0:
+                    before = state.read_bytes()
+                self.assertEqual(state.read_bytes(), before)
+        synced = []
+        def track(fd):
+            synced.append(stat.S_ISDIR(os.fstat(fd).st_mode))
+            real_fsync(fd)
+        with patch.object(ops.health_inbox.os, "fsync", side_effect=track), \
+                patch.object(ops.health_inbox.os, "replace", side_effect=AssertionError("NO_REWRITE")):
+            code, rows, errors, calls = self.health_observe_cli(
+                directory, values=[(0, 0)], clock=[0, 0, 0])
+        self.assertEqual(synced, [False, True])
+        self.assertEqual((code, errors, calls), (2, [], 1))
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(rows[0]["health_inbox"]["registration"], "DURABLE_RECORD_CONFIRMED")
+        self.assertEqual(rows[-1]["health_inbox"]["registration"], "DURABLE_RECORD_CONFIRMED")
+        self.assertEqual(rows[-1]["health_inbox"]["incident"], visible[0])
+        self.assertEqual(state.read_bytes(), before)
 
     def test_health_observer_persists_before_terminal_output_and_retry_dedups(self):
         directory = self.health_fixture()

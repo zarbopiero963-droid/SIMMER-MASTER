@@ -161,6 +161,31 @@ def _read(fd):
         os.close(opened)
 
 
+def _confirm_durable(path, fd, previous):
+    # A previous replace may be visible although its directory fsync failed.
+    # Reconfirm the exact state inode and directory under the same lock.
+    _check_directory(path, fd)
+    opened = os.open(_STATE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                     dir_fd=fd)
+    try:
+        def check():
+            info = os.fstat(opened)
+            _check_file(info)
+            if (not _same_inode(previous, info)
+                    or previous.st_size != info.st_size
+                    or previous.st_mtime_ns != info.st_mtime_ns
+                    or previous.st_ctime_ns != info.st_ctime_ns):
+                _fail("HEALTH_INBOX_FILE_CHANGED")
+            _named_file(fd, _STATE, info)
+        check()
+        os.fsync(opened)
+        os.fsync(fd)
+        check()
+        _check_directory(path, fd)
+    finally:
+        os.close(opened)
+
+
 def _remove_stage(fd):
     # Only the reserved private regular staging file may be discarded, under lock.
     # An interrupted pre-replace write is never interpreted as committed state.
@@ -224,11 +249,13 @@ def initialize(directory):
     """Explicitly create an empty inbox; do not overwrite valid or corrupt state."""
     with _locked(directory) as fd:
         try:
-            _read(fd)
+            _, previous = _read(fd)
         except HealthInboxError as exc:
             if str(exc) != "HEALTH_INBOX_NOT_INITIALIZED":
                 raise
             _persist(directory, fd, {"schema": _SCHEMA, "records": []}, None)
+        else:
+            _confirm_durable(directory, fd, previous)
 
 
 def report(directory):
@@ -247,6 +274,7 @@ def record(directory, kind):
         rows = state["records"]
         for row in rows:
             if row["kind"] == kind and not row["resolved"]:
+                _confirm_durable(directory, fd, previous)
                 return row.copy()
         if len(rows) >= _MAX_INCIDENTS:
             _fail("HEALTH_INBOX_CAPACITY")
@@ -268,6 +296,8 @@ def _mark(directory, incident_id, field):
         if not row[field]:
             row[field] = True
             _persist(directory, fd, state, previous)
+        else:
+            _confirm_durable(directory, fd, previous)
         return row.copy()
 
 
