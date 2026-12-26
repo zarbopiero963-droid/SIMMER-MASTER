@@ -31,6 +31,48 @@ Il report non certifica l'origine o la veridicità di un incidente: il
 chiamante fornisce un codice locale. Non contiene timestamp, nomi di host,
 identità, dati di account o segreti. La sequenza ID ordina gli episodi.
 Non è una coda di recapito e non asserisce consegna, rilevamento automatico,
-report dopo un incontro con un utente, autenticazione, H24 o Windows.
+report automatico al rientro dell'operatore, autenticazione, H24 o Windows.
 Integrazione con i produttori di diagnostica, recapito esterno e
 certificazione congiunta restano esplicitamente NOT_RUN / da completare.
+
+## Consultazione locale tramite PRODUCT-OPS
+
+Usare una directory dedicata esistente con i permessi sopra indicati.
+L'inizializzazione esplicita non modifica servizi o configurazioni.
+
+```text
+simmer-master-product-ops health-inbox-init --health-inbox-dir PRIVATE_INBOX
+simmer-master-product-ops health-inbox-report --health-inbox-dir PRIVATE_INBOX
+simmer-master-product-ops health-inbox-ack --health-inbox-dir PRIVATE_INBOX --incident-id 1
+simmer-master-product-ops health-inbox-resolve --health-inbox-dir PRIVATE_INBOX --incident-id 1
+```
+
+L'opzione facoltativa `--health-inbox-dir PRIVATE_INBOX` del solo comando
+`observe-resources` collega l'osservazione locale delle risorse al registro.
+Usare il percorso assoluto e una directory già inizializzata. Senza l'opzione
+l'osservatore conserva esattamente il precedente comportamento senza
+scritture. Nessun altro comando di supervisione è collegato al registro.
+
+I motivi terminali dell'osservatore sono tradotti esclusivamente così:
+
+| Motivo dell'osservazione | Tipo incidente locale |
+| --- | --- |
+| RESOURCE_BELOW_THRESHOLD | RESOURCE_BELOW_THRESHOLD |
+| OBSERVATION_GAP | OBSERVATION_GAP |
+| COUNTER_UNAVAILABLE | DIAGNOSTIC_UNAVAILABLE |
+| CLOCK_INVALID | DIAGNOSTIC_UNAVAILABLE |
+
+Il codice è registrato prima di emettere il relativo campione terminale.
+Il report di quel campione e il riepilogo indicano
+`DURABLE_RECORD_CONFIRMED` con l'episodio locale; un'osservazione senza
+incidente indica `NO_INCIDENT_REQUIRED` nel riepilogo, senza risolvere
+incidenti precedenti. Il risultato originale di osservazione e il suo exit
+code restano invariati. In caso di errore del registro il comando termina
+bloccato (exit 2) senza una dichiarazione di registrazione riuscita:
+una scrittura fallita può avere esito locale incerto, verificare con report.
+Non si registra un incidente per il solo fatto che un argomento è invalido.
+
+Questa integrazione non osserva la disponibilità effettiva di un servizio,
+non avvia né arresta servizi, non legge configurazioni o credenziali,
+non consegna notifiche esterne e non certifica H24. Non automatizza il
+recupero o la risoluzione. Il report è consultabile localmente dall'operatore.

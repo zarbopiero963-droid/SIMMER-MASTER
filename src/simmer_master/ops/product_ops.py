@@ -14,6 +14,7 @@ import stat
 import sys
 import time
 
+from . import health_inbox
 from . import product_setup as setup
 
 BACKUP = "setup-backup.json"
@@ -368,6 +369,59 @@ def observe_resources(directory, *, duration_seconds, interval_seconds,
     finally:
         os.close(fd)
 
+
+
+# Fixed outcomes of the foreground resource observer only.
+_HEALTH_REASON_KIND = {
+    "RESOURCE_BELOW_THRESHOLD": "RESOURCE_BELOW_THRESHOLD",
+    "OBSERVATION_GAP": "OBSERVATION_GAP",
+    "COUNTER_UNAVAILABLE": "DIAGNOSTIC_UNAVAILABLE",
+    "CLOCK_INVALID": "DIAGNOSTIC_UNAVAILABLE",
+}
+
+
+def _observe_with_health_inbox(directory, inbox_directory, *, emit, **policy):
+    """Explicit local opt-in; record a terminal observation before exposing it."""
+    # Require explicit prior initialization and validate storage before observation.
+    health_inbox.report(inbox_directory)
+    incident = None
+    terminal_reason = None
+
+    def capture(sample):
+        nonlocal incident, terminal_reason
+        reason = sample["reason"]
+        if reason is not None:
+            if reason not in _HEALTH_REASON_KIND or incident is not None:
+                raise setup.SetupError("HEALTH_INBOX_OBSERVATION_INVALID")
+            incident = health_inbox.record(inbox_directory, _HEALTH_REASON_KIND[reason])
+            terminal_reason = reason
+            sample = sample | {"health_inbox": {
+                "registration": "DURABLE_RECORD_CONFIRMED", "incident": incident}}
+        emit(sample)
+
+    summary = observe_resources(directory, emit=capture, **policy)
+    if (summary["reason"] != terminal_reason
+            or (summary["observation"] == "STOP_REQUIRED") != (incident is not None)):
+        raise setup.SetupError("HEALTH_INBOX_OBSERVATION_INVALID")
+    return summary | {"health_inbox": (
+        {"registration": "DURABLE_RECORD_CONFIRMED", "incident": incident}
+        if incident is not None else {"registration": "NO_INCIDENT_REQUIRED"})}
+
+
+def _health_inbox_action(action, directory, incident_id=None):
+    if action == "health-inbox-init":
+        health_inbox.initialize(directory)
+        result = health_inbox.report(directory)
+    elif action == "health-inbox-report":
+        result = health_inbox.report(directory)
+    elif action == "health-inbox-ack":
+        result = health_inbox.acknowledge(directory, incident_id)
+    elif action == "health-inbox-resolve":
+        result = health_inbox.resolve(directory, incident_id)
+    else:
+        raise setup.SetupError("ARGUMENTS_INVALID")
+    return _status(mode="PRIVATE_LOCAL_HEALTH_INBOX", result=result,
+                   action=action, external_delivery="NOT_RUN", h24="NOT_RUN")
 
 
 _OBSERVATION_FILE = "resource-observation.jsonl"
@@ -734,9 +788,16 @@ def main(argv=None):
     diag.add_argument("--min-disk-mib", type=int)
     observe = subs.add_parser("observe-resources")
     observe.add_argument("--filesystem-dir", required=True)
+    observe.add_argument("--health-inbox-dir")
     for name in ("duration-seconds", "interval-seconds", "max-gap-seconds",
                  "min-ram-mib", "min-disk-mib"):
         observe.add_argument("--" + name, type=int, required=True)
+    for action in ("health-inbox-init", "health-inbox-report",
+                   "health-inbox-ack", "health-inbox-resolve"):
+        health = subs.add_parser(action)
+        health.add_argument("--health-inbox-dir", required=True)
+        if action in ("health-inbox-ack", "health-inbox-resolve"):
+            health.add_argument("--incident-id", type=int, required=True)
     subs.add_parser("observe-cgroup")
     footprint = subs.add_parser("inspect-log-footprint")
     footprint.add_argument("--log-dir", required=True)
@@ -785,11 +846,19 @@ def main(argv=None):
             report = diagnose(args.config_dir, args.release_dir, min_ram_mib=args.min_ram_mib,
                               min_disk_mib=args.min_disk_mib)
         elif args.action == "observe-resources":
-            report = observe_resources(
-                args.filesystem_dir, duration_seconds=args.duration_seconds,
-                interval_seconds=args.interval_seconds, max_gap_seconds=args.max_gap_seconds,
-                min_ram_mib=args.min_ram_mib, min_disk_mib=args.min_disk_mib,
-                emit=lambda sample: print(json.dumps(sample, sort_keys=True), flush=True))
+            policy = dict(duration_seconds=args.duration_seconds,
+                          interval_seconds=args.interval_seconds, max_gap_seconds=args.max_gap_seconds,
+                          min_ram_mib=args.min_ram_mib, min_disk_mib=args.min_disk_mib,
+                          emit=lambda sample: print(json.dumps(sample, sort_keys=True), flush=True))
+            if args.health_inbox_dir is None:
+                report = observe_resources(args.filesystem_dir, **policy)
+            else:
+                report = _observe_with_health_inbox(args.filesystem_dir, args.health_inbox_dir,
+                                                   **policy)
+        elif args.action in ("health-inbox-init", "health-inbox-report",
+                             "health-inbox-ack", "health-inbox-resolve"):
+            report = _health_inbox_action(args.action, args.health_inbox_dir,
+                                          getattr(args, "incident_id", None))
         elif args.action == "assess-readonly-recovery":
             from .readonly_recovery import assess_pinned_evidence
             report = _status(mode="PRIVATE_READONLY_RECOVERY_ASSESSMENT",
@@ -844,6 +913,11 @@ def main(argv=None):
             return 2
         return 2 if report.get("thresholds") and any(v in ("BELOW_THRESHOLD", "NOT_VERIFIABLE")
                         for v in report["thresholds"].values()) else 0
+    except health_inbox.HealthInboxError as exc:
+        # A failed write may have reached disk before the error. Never report success.
+        report = _status(mode="BLOCKED", code=str(exc), health_inbox="NOT_CONFIRMED")
+        print(json.dumps(report, sort_keys=True), file=sys.stderr)
+        return 2
     except setup.SetupError as exc:
         report = _status(mode="BLOCKED", code=str(exc))
         if args is not None and args.action == "supervise-readonly-workload":
