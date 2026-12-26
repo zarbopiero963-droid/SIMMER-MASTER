@@ -56,7 +56,9 @@ Comportamenti da conoscere:
 
 Un lato del book mancante rende la regola UNKNOWN: non diventa mai zero.
 Un book con timestamp non rappresentabile dall’orologio locale è rifiutato
-con `NO_QUALIFIED_BOOK`, senza modificare lo stato.
+da `step` con `NO_QUALIFIED_BOOK`. I percorsi di uscita locale rifiutano
+anch’essi tali input prima di qualsiasi modifica dipendente dal book. Le
+scadenze indipendenti dal book restano basate su un orologio valido.
 
 `PaperRuntime` (R101) resta il componente a chiamate esplicite: ora rifiuta gli
 ingressi e le uscite automatici se le condizioni configurate non sono vere o non
