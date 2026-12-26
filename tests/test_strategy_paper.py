@@ -1,5 +1,6 @@
 """Offline PAPER engine: rules, budgets, shared depth, restart. No provider."""
 from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from fractions import Fraction as F
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -211,6 +212,22 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(self.engine.step(snapshot, now_ms=now)["status"], "NO_QUALIFIED_BOOK")
         self.assertEqual(self.engine.step(book(2, token="other"), now_ms=2000)["results"], [])
         self.assertEqual(self.engine.report(), before)
+
+    def test_book_outside_local_datetime_range_changes_nothing(self):
+        self.add("fixture", recipe(branch(cond("GT", 1000000))))
+        last_valid_ms = 253402300799999  # 9999-12-31T23:59:59.999Z
+        before = self.engine.report(), self.ledger.state(), self.engine.events()
+        for stamp in (last_valid_ms + 1, 2**53 - 1):
+            with self.subTest(stamp=stamp):
+                invalid = replace(book(1), event_ms=stamp, rest_event_ms=stamp)
+                self.assertEqual(self.engine.step(invalid, now_ms=stamp),
+                                 {"status": "NO_QUALIFIED_BOOK", "results": []})
+                self.assertEqual((self.engine.report(), self.ledger.state(), self.engine.events()), before)
+        valid = replace(book(1), event_ms=last_valid_ms, rest_event_ms=last_valid_ms)
+        self.assertEqual(self.engine.step(valid, now_ms=last_valid_ms),
+                         {"status": "EVALUATED", "results": [{"strategy": "fixture", "outcome": ["NO_ACTION"]}]})
+        self.assertEqual(self.of("fixture")["last_book_ms"], last_valid_ms)
+        self.assertEqual(self.ledger.state(), before[1])
 
     def test_restart_needs_arming_and_continues_without_repeating(self):
         self.add("s")
