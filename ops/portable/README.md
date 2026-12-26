@@ -37,6 +37,39 @@ impostare e verificare separatamente ACL private per l'utente di esecuzione.
 Una directory nata da
 installazione fallita non è pronta e non viene riutilizzata.
 
+## Inventario opzionale di integrità della release (Linux, nessuna rimozione)
+
+Per una **nuova release** su Linux, il proprietario può optare per un inventario
+locale degli artefatti d'installazione, senza modificare il formato della ricevuta
+tradizionale:
+
+```text
+python ops/portable/install.py BUNDLE SHA256_MANIFEST_ATTESO NUOVA_DIRECTORY_RELEASE --record-inventory
+python ops/portable/install.py --verify-inventory DIRECTORY_RELEASE SHA256_INVENTARIO_ATTESO
+```
+
+Conservare il digest stampato dall'installazione riuscita **separatamente** dalla
+release, in un registro privato attendibile. Non ricavare il pin a posteriori dal
+file locale da verificare. L'inventario è creato solo al termine della nuova
+installazione, prima della ricevuta, e rimane privato. Verifica proprietario,
+identità, mount, struttura, metadati e hash dei soli artefatti registrati;
+link ispezionati senza seguire la destinazione. File sconosciuti o alterati,
+metadati non coerenti, pin mancanti/errati, hardlink e mount ambigui bloccano la
+verifica. I limiti di dimensione, profondità e numero di voci sono protezioni
+obbligatorie. I controlli presuppongono root e UID corrente fidati e un albero
+non modificato da un concorrente con gli stessi privilegi. L'inventario è
+legato alla release locale, non un'identità portabile su altri host; la
+verifica può legittimamente fallire dopo modifiche o aggiornamenti.
+
+Il solo esito `INTEGRITY_MATCH_ONLY` **non** prova che la release sia inattiva,
+non autorizza rimozione e non costituisce disinstallazione. Non rimuove file,
+non seleziona release, non ferma servizi e non legge dati esterni. Stato,
+configurazioni e backup devono rimanere fuori dalla release. Windows continua
+ad usare l'installazione preesistente: l'inventario opzionale richiede i
+controlli descriptor/mount Linux, ACL e reparse nativi restano non qualificati.
+La rimozione sicura, l'inattività effettiva e reinstallazione con conservazione
+dati sono gate C13 distinti, da verificare prima di dichiarare C13 soddisfatto.
+
 ## Pacchetto da CI per i controlli locali
 
 Il workflow `private-setup-bundle.yml` parte **solo a mano** e solo da `main`.
