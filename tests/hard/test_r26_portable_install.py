@@ -63,6 +63,13 @@ class PortableBundle(unittest.TestCase):
             installer.install(self.root, self.seal(), target)
         self.assertEqual(marker.read_bytes(), b"preserve")
 
+    def test_existing_file_target_legacy_error_and_content_unchanged(self):
+        target = self.root / "existing-file"
+        target.write_bytes(b"outside remains untouched")
+        with self.assertRaises(FileExistsError):
+            installer.install(self.root, self.seal(), target)
+        self.assertEqual(target.read_bytes(), b"outside remains untouched")
+
     @unittest.skipUnless(os.name == "posix", "POSIX permission bits")
     def test_receipt_is_private_whatever_the_umask(self):
         want = self.seal()
@@ -388,3 +395,271 @@ class PortableBundle(unittest.TestCase):
                         installer.install(self.root, want, target)
                 self.assertEqual(receipt.read_bytes(), b"preserve")
         self.assertEqual(outside.read_bytes(), b"preserve")
+
+    def _managed_fixture(self):
+        root = self.root / "managed"
+        installer.managed_init(root)
+        for name in installer._MANAGED_PROTECTED:
+            sentinel = root / "protected" / name / "dummy"
+            sentinel.write_bytes(("fixture-" + name).encode())
+            sentinel.chmod(0o600)
+        return root
+
+    def _managed_add(self, root, name):
+        def make_venv(path):
+            path.mkdir(mode=0o700)
+            (path / "bin").mkdir(mode=0o700)
+            (path / "bin" / "python").symlink_to(sys.executable)
+            (path / "artifact").write_bytes(b"dummy artifact")
+        with patch.object(installer.venv, "EnvBuilder") as env, patch.object(installer.subprocess, "run"):
+            env.return_value.create.side_effect = make_venv
+            return installer.managed_install(root, name, self.root, self.seal())["inventory_sha256"]
+
+    def _managed_state(self, root):
+        return json.loads((root / installer._MANAGED_REGISTRY).read_bytes())
+
+    def _assert_protected(self, root):
+        for name in installer._MANAGED_PROTECTED:
+            self.assertEqual((root / "protected" / name / "dummy").read_bytes(), ("fixture-" + name).encode())
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux local managed artifact store")
+    def test_managed_selected_wrong_pin_confirmation_and_legacy_bypass(self):
+        root = self._managed_fixture()
+        pin = self._managed_add(root, "only-release")
+        target = root / "releases" / "only-release"
+        for slot in ("active", "rollback"):
+            installer.managed_select(root, slot, "only-release")
+            with self.assertRaisesRegex(ValueError, "MANAGED_SELECTED_OR_PIN"):
+                installer.managed_remove(root, "only-release", pin, "only-release")
+            installer.managed_select(root, slot, "none")
+        for badpin, confirm in (("0" * 64, "only-release"), (pin, "other")):
+            with self.assertRaises(ValueError):
+                installer.managed_remove(root, "only-release", badpin, confirm)
+        for bad in ("../outside", "a/b", "Mixed", "none", "", "x" * 64):
+            with self.assertRaises(ValueError):
+                installer.managed_remove(root, bad, pin, bad)
+        with patch.object(installer.venv, "EnvBuilder") as env, patch.object(installer.subprocess, "run") as run:
+            with self.assertRaisesRegex(ValueError, "Use the managed store"):
+                installer.install(self.root, self.seal(), root / "releases" / "bypass")
+            env.assert_not_called()
+            run.assert_not_called()
+        self.assertIsNone(self._managed_state(root)["pending"])
+        self.assertEqual(installer.verify_inventory(target, pin)["result"], "INTEGRITY_MATCH_ONLY")
+        self._assert_protected(root)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux local managed artifact store")
+    def test_managed_unknown_or_tampered_release_denied_before_rename(self):
+        for tag in ("extra", "changed", "hardlink"):
+            with self.subTest(tag=tag):
+                root = self.root / f"managed-{tag}"
+                installer.managed_init(root)
+                pin = self._managed_add(root, "a")
+                target = root / "releases" / "a" / "venv"
+                artifact = target / "artifact"
+                if tag == "extra":
+                    (target / "user-file").write_bytes(b"never remove")
+                elif tag == "changed":
+                    artifact.write_bytes(b"changed")
+                else:
+                    (self.root / "hardlink-sentinel").hardlink_to(artifact)
+                with patch.object(installer, "_managed_rename_noreplace") as rename:
+                    with self.assertRaises((ValueError, OSError)):
+                        installer.managed_remove(root, "a", pin, "a")
+                    rename.assert_not_called()
+                self.assertIsNone(self._managed_state(root)["pending"])
+                self.assertTrue(target.is_dir())
+                if tag == "extra":
+                    self.assertEqual((target / "user-file").read_bytes(), b"never remove")
+                if tag == "hardlink":
+                    self.assertEqual((self.root / "hardlink-sentinel").read_bytes(), b"dummy artifact")
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux local managed artifact store")
+    def test_managed_unrecorded_layout_and_protected_link_fail_closed(self):
+        root = self._managed_fixture()
+        pin = self._managed_add(root, "a")
+        other = root / "releases" / "unrecorded"
+        other.mkdir(mode=0o700)
+        with self.assertRaisesRegex(ValueError, "MANAGED_RELEASE_LAYOUT"):
+            installer.managed_remove(root, "a", pin, "a")
+        other.rmdir()
+        link = root / "protected" / "backup" / "alias"
+        link.symlink_to(root / "releases" / "a" / "venv" / "artifact")
+        with self.assertRaisesRegex(ValueError, "MANAGED_PROTECTED_ENTRY"):
+            installer.managed_remove(root, "a", pin, "a")
+        self.assertTrue(link.is_symlink())
+        link.unlink()
+        self._assert_protected(root)
+        self.assertIsNone(self._managed_state(root)["pending"])
+        self.assertTrue((root / "releases" / "a").exists())
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux local managed artifact store")
+    def test_managed_lease_blocks_concurrent_writer_and_corrupt_registry(self):
+        import fcntl
+        root = self._managed_fixture()
+        pin = self._managed_add(root, "a")
+        registry = root / installer._MANAGED_REGISTRY
+        raw = registry.read_bytes()
+        with (root / installer._MANAGED_LOCK).open("rb") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.assertRaisesRegex(ValueError, "MANAGED_BUSY"):
+                installer.managed_remove(root, "a", pin, "a")
+        self.assertEqual(registry.read_bytes(), raw)
+        registry.write_bytes(b'{"schema":1,"schema":1}')
+        with self.assertRaises(ValueError):
+            installer.managed_remove(root, "a", pin, "a")
+        self.assertEqual(registry.read_bytes(), b'{"schema":1,"schema":1}')
+        self.assertTrue((root / "releases" / "a").is_dir())
+        self._assert_protected(root)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux local managed artifact store")
+    def test_managed_interrupted_quarantine_remains_pending_no_retry(self):
+        root = self._managed_fixture()
+        pin = self._managed_add(root, "a")
+        bpin = self._managed_add(root, "b")
+        # Simulated interruption in synthetic store after actual atomic rename,
+        # before any recursive removal. Pending state prevents automatic cleanup.
+        with patch.object(installer, "_managed_remove_verified", side_effect=OSError("dummy failure")):
+            with self.assertRaises(OSError):
+                installer.managed_remove(root, "a", pin, "a")
+        self.assertFalse((root / "releases" / "a").exists())
+        self.assertTrue((root / "quarantine" / "a" / "venv" / "artifact").is_file())
+        self.assertEqual(self._managed_state(root)["pending"], {"action": "REMOVE", "release": "a"})
+        for call in (lambda: installer.managed_remove(root, "a", pin, "a"),
+                     lambda: installer.managed_remove(root, "b", bpin, "b"),
+                     lambda: installer.managed_select(root, "active", "b")):
+            with self.assertRaisesRegex(ValueError, "MANAGED_REGISTRY_OR_PENDING"):
+                call()
+        self.assertEqual(installer.verify_inventory(root / "releases" / "b", bpin)["result"], "INTEGRITY_MATCH_ONLY")
+        self._assert_protected(root)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux local managed artifact store")
+    def test_managed_real_empty_wheel_cli_install_remove_reinstall(self):
+        import subprocess
+        import zipfile
+        # Empty wheel, with no importable application and no dependencies.
+        wheel = self.wh / self.name
+        dist = "simmer_master-0.2.0.dist-info/"
+        with zipfile.ZipFile(wheel, "w") as archive:
+            archive.writestr(dist + "METADATA", "Metadata-Version: 2.1\nName: simmer-master\nVersion: 0.2.0\n")
+            archive.writestr(dist + "WHEEL", "Wheel-Version: 1.0\nGenerator: fixture\nRoot-Is-Purelib: true\nTag: py3-none-any\n")
+            archive.writestr(dist + "RECORD", "")
+        self.wheels[self.name] = installer.digest(wheel)
+        manifest = self.seal()
+        root = self.root / "managed-real"
+        cli = Path(installer.__file__).resolve()
+        def command(*args, expected=0):
+            proc = subprocess.run([sys.executable, "-B", str(cli), *map(str, args)],
+                                  capture_output=True, text=True, timeout=120,
+                                  env={"PATH": os.environ["PATH"], "HOME": str(self.root)})
+            self.assertEqual(proc.returncode, expected, proc.stderr[-1000:])
+            return json.loads(proc.stdout.splitlines()[-1])
+        self.assertEqual(command("--managed-init", root)["result"], "MANAGED_STORE_CREATED")
+        for name in installer._MANAGED_PROTECTED:
+            sentinel = root / "protected" / name / "dummy"
+            sentinel.write_bytes(("fixture-" + name).encode())
+            sentinel.chmod(0o600)
+        def add(name):
+            return command("--managed-install", root, name, self.root, manifest)["inventory_sha256"]
+        a, b = add("a"), add("b")
+        before = {name: installer.digest(root / "protected" / name / "dummy") for name in installer._MANAGED_PROTECTED}
+        command("--managed-select", root, "active", "b")
+        command("--managed-select", root, "rollback", "b")
+        denied = command("--managed-remove", root, "b", b, "--confirm-remove", "b", expected=2)
+        self.assertEqual(denied["result"], "MANAGED_BLOCKED_OR_INCOMPLETE")
+        self.assertEqual(command("--managed-remove", root, "a", a, "--confirm-remove", "a"),
+                         {"result": "MANAGED_ARTIFACT_REMOVED", "host_service_status": "NOT_VERIFIED",
+                          "service_started": False, "state_deleted": False})
+        self.assertFalse((root / "releases" / "a").exists())
+        self.assertEqual(list((root / "quarantine").iterdir()), [])
+        self.assertEqual(command("--verify-inventory", root / "releases" / "b", b)["result"], "INTEGRITY_MATCH_ONLY")
+        new_a = add("a")
+        self.assertNotEqual(a, new_a)
+        self.assertEqual(command("--verify-inventory", root / "releases" / "a", new_a)["result"], "INTEGRITY_MATCH_ONLY")
+        self.assertEqual(command("--verify-inventory", root / "releases" / "b", b)["result"], "INTEGRITY_MATCH_ONLY")
+        self.assertEqual({name: installer.digest(root / "protected" / name / "dummy") for name in installer._MANAGED_PROTECTED}, before)
+        self.assertEqual(self._managed_state(root)["selected"], {"active": "b", "rollback": "b"})
+        self.assertIsNone(self._managed_state(root)["pending"])
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux local managed artifact store")
+    def test_managed_protected_directory_replacement_detected_before_removal(self):
+        root = self._managed_fixture()
+        pin = self._managed_add(root, "a")
+        protected = root / "protected" / "state"
+        old = self.root / "saved-state"
+        original = installer.verify_inventory
+        def changed(path, expected):
+            result = original(path, expected)
+            protected.rename(old)
+            protected.mkdir(mode=0o700)
+            return result
+        with patch.object(installer, "verify_inventory", side_effect=changed), \
+                patch.object(installer, "_managed_rename_noreplace") as rename:
+            with self.assertRaises((ValueError, OSError)):
+                installer.managed_remove(root, "a", pin, "a")
+            rename.assert_not_called()
+        self.assertIsNone(self._managed_state(root)["pending"])
+        self.assertEqual((old / "dummy").read_bytes(), b"fixture-state")
+        self.assertTrue((root / "releases" / "a").exists())
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux local managed artifact store")
+    def test_managed_partial_synthetic_removal_does_not_clear_pending(self):
+        root = self._managed_fixture()
+        pin = self._managed_add(root, "a")
+        original_unlink = os.unlink
+        def fail_second(name, *args, **kwargs):
+            if name == "python" and kwargs.get("dir_fd") is not None:
+                raise OSError("synthetic interruption after artifact removal")
+            return original_unlink(name, *args, **kwargs)
+        with patch.object(installer.os, "unlink", side_effect=fail_second):
+            with self.assertRaises(OSError):
+                installer.managed_remove(root, "a", pin, "a")
+        quarantined = root / "quarantine" / "a" / "venv"
+        self.assertFalse((quarantined / "artifact").exists())
+        self.assertTrue((quarantined / "bin" / "python").is_symlink())
+        self.assertIsNotNone(self._managed_state(root)["pending"])
+        with self.assertRaisesRegex(ValueError, "MANAGED_REGISTRY_OR_PENDING"):
+            installer.managed_remove(root, "a", pin, "a")
+        self._assert_protected(root)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux local managed artifact store")
+    def test_managed_rename_unavailable_does_not_remove_release(self):
+        root = self._managed_fixture()
+        pin = self._managed_add(root, "a")
+        with patch.object(installer, "_managed_rename_noreplace", side_effect=ValueError("MANAGED_RENAME_UNSUPPORTED")), \
+                patch.object(installer, "_managed_remove_verified") as remove:
+            with self.assertRaisesRegex(ValueError, "MANAGED_RENAME_UNSUPPORTED"):
+                installer.managed_remove(root, "a", pin, "a")
+            remove.assert_not_called()
+        self.assertEqual(installer.verify_inventory(root / "releases" / "a", pin)["result"], "INTEGRITY_MATCH_ONLY")
+        self.assertEqual(list((root / "quarantine").iterdir()), [])
+        self.assertEqual(self._managed_state(root)["pending"], {"action": "REMOVE", "release": "a"})
+        self._assert_protected(root)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux local managed artifact store")
+    def test_managed_registry_and_release_limits_are_fail_closed(self):
+        root = self._managed_fixture()
+        self.assertEqual(installer._MANAGED_RELEASES, 128)
+        self.assertEqual(installer._MANAGED_LIMIT, 1048576)
+        # Synthetic registry identities, not 128 installed releases: test schema bound only.
+        with installer._managed_lease(root) as (_, fd, mount, dirs, state, _):
+            identities = {name: installer._managed_identity(os.fstat(child)) for name, child in dirs.items()}
+            state["releases"] = {f"r{i}": {"pin": "a" * 64, "root": [abs(os.fstat(fd).st_dev) + 1, i + 1]}
+                                 for i in range(128)}
+            installer._managed_validate(state, fd, mount, identities)
+            state["releases"]["overflow"] = {"pin": "b" * 64, "root": [abs(os.fstat(fd).st_dev) + 1, 129]}
+            with self.assertRaisesRegex(ValueError, "MANAGED_REGISTRY_OR_PENDING"):
+                installer._managed_validate(state, fd, mount, identities)
+        registry = root / installer._MANAGED_REGISTRY
+        raw = registry.read_bytes()
+        at_cap = raw + b" " * (installer._MANAGED_LIMIT - len(raw))
+        registry.write_bytes(at_cap)
+        with installer._release_root(root) as (fd, mount):
+            self.assertEqual(installer._read_known(fd, installer._MANAGED_REGISTRY, installer._MANAGED_LIMIT, mount), at_cap)
+        # Even the byte cap does not make noncanonical registry contents valid.
+        with self.assertRaises(ValueError):
+            installer.managed_select(root, "active", "none")
+        registry.write_bytes(at_cap + b" ")
+        with self.assertRaises(ValueError):
+            installer.managed_select(root, "active", "none")
+        self.assertEqual(registry.stat().st_size, installer._MANAGED_LIMIT + 1)
+        self._assert_protected(root)

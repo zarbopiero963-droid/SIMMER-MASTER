@@ -342,7 +342,26 @@ def verify_inventory(target: Path, expected_sha256: str):
                 "service_started": False, "state_deleted": False}
 
 
+def _deny_managed_ancestry(target):
+    # The legacy entrypoint may not bypass a dedicated managed store's lease.
+    for directory in target.parents:
+        try:
+            (directory / _MANAGED_MARKER).lstat()
+        except FileNotFoundError:
+            continue
+        except OSError:
+            raise ValueError("Managed store ancestry cannot be verified") from None
+        raise ValueError("Use the managed store entrypoint")
+
+
 def install(bundle: Path, expected: str, target: Path, *, record_inventory=False) -> str | None:
+    target = target.absolute()
+    require_release_parent(target)
+    _deny_managed_ancestry(target)
+    return _install(bundle, expected, target, record_inventory=record_inventory)
+
+
+def _install(bundle: Path, expected: str, target: Path, *, record_inventory=False) -> str | None:
     if record_inventory:
         _inventory_linux()
     target = target.absolute()
@@ -391,7 +410,420 @@ def install(bundle: Path, expected: str, target: Path, *, record_inventory=False
         raise
 
 
+# C13: private artifact-only local store. Not a runtime or host-service manager.
+_MANAGED_MARKER = ".managed-store-v1"
+_MANAGED_REGISTRY = "registry.json"
+_MANAGED_LOCK = ".lifecycle.lock"
+_MANAGED_TEMP = ".registry-next"
+_MANAGED_KIND = "ARTIFACT_ONLY_LOCAL_STORE_V1"
+_MANAGED_ID = re.compile(r"[a-z0-9][a-z0-9_-]{0,62}")
+_MANAGED_LIMIT = 1024 * 1024
+_MANAGED_RELEASES = 128
+_MANAGED_PROTECTED = ("backup", "config", "state")
+
+
+def _managed_identity(info):
+    return [info.st_dev, info.st_ino]
+
+
+def _managed_id(value):
+    if type(value) is not str or not _MANAGED_ID.fullmatch(value) or value == "none":
+        raise ValueError("MANAGED_ID")
+    return value
+
+
+def _managed_pin(value):
+    if type(value) is not str or not SHA.fullmatch(value):
+        raise ValueError("MANAGED_PIN")
+    return value
+
+
+def _managed_private_dir(parent, name, mount):
+    info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.geteuid()
+            or stat.S_IMODE(info.st_mode) != 0o700 or info.st_dev != os.fstat(parent).st_dev):
+        raise ValueError("MANAGED_DIRECTORY")
+    return _opened(parent, name, os.O_DIRECTORY, info, mount)
+
+
+def _managed_create_file(parent, name, raw):
+    fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC,
+                 0o600, dir_fd=parent)
+    with os.fdopen(fd, "wb") as stream:
+        os.fchmod(stream.fileno(), 0o600)
+        stream.write(raw)
+        stream.flush()
+        os.fsync(stream.fileno())
+
+
+def _managed_write_registry(root, mount, previous, state):
+    raw = _canonical(state)
+    if len(raw) > _MANAGED_LIMIT:
+        raise ValueError("MANAGED_REGISTRY_LIMIT")
+    if _read_known(root, _MANAGED_REGISTRY, _MANAGED_LIMIT, mount) != previous:
+        raise ValueError("MANAGED_REGISTRY_CHANGED")
+    _managed_create_file(root, _MANAGED_TEMP, raw)
+    if _read_known(root, _MANAGED_REGISTRY, _MANAGED_LIMIT, mount) != previous:
+        raise ValueError("MANAGED_REGISTRY_CHANGED")
+    os.replace(_MANAGED_TEMP, _MANAGED_REGISTRY, src_dir_fd=root, dst_dir_fd=root)
+    os.fsync(root)
+    return raw
+
+
+def _managed_dirs(root, mount, stack):
+    dirs = {}
+    for name in ("releases", "quarantine", "protected"):
+        fd = _managed_private_dir(root, name, mount)
+        stack.callback(os.close, fd)
+        dirs[name] = fd
+    if _names(dirs["protected"], 3) != list(_MANAGED_PROTECTED):
+        raise ValueError("MANAGED_PROTECTED_LAYOUT")
+    for name in _MANAGED_PROTECTED:
+        fd = _managed_private_dir(dirs["protected"], name, mount)
+        stack.callback(os.close, fd)
+        dirs["protected/" + name] = fd
+    identities = {name: _managed_identity(os.fstat(fd)) for name, fd in dirs.items()}
+    if len({tuple(v) for v in identities.values()} | {tuple(_managed_identity(os.fstat(root)))}) != 7:
+        raise ValueError("MANAGED_DIRECTORY_ALIAS")
+    return dirs, identities
+
+
+def managed_init(root):
+    """Explicitly create a new private, artifact-only store. No import of existing paths."""
+    _inventory_linux()
+    root = Path(root).absolute()
+    require_release_parent(root)
+    _deny_managed_ancestry(root)
+    root.mkdir(mode=0o700, parents=False, exist_ok=False)
+    with _release_root(root) as (fd, mount), contextlib.ExitStack() as stack:
+        marker = _canonical({"kind": _MANAGED_KIND, "root": _managed_identity(os.fstat(fd))})
+        _managed_create_file(fd, _MANAGED_MARKER, marker)
+        _managed_create_file(fd, _MANAGED_LOCK, b"PRIVATE LOCAL LIFECYCLE\n")
+        for name in ("releases", "quarantine", "protected"):
+            os.mkdir(name, 0o700, dir_fd=fd)
+        protected = _managed_private_dir(fd, "protected", mount)
+        try:
+            for name in _MANAGED_PROTECTED:
+                os.mkdir(name, 0o700, dir_fd=protected)
+            os.fsync(protected)
+        finally:
+            os.close(protected)
+        dirs, identities = _managed_dirs(fd, mount, stack)
+        for child in dirs.values():
+            os.fsync(child)
+        state = {"schema": 1, "kind": _MANAGED_KIND, "root": _managed_identity(os.fstat(fd)),
+                 "mount": mount, "dirs": identities, "selected": {"active": None, "rollback": None},
+                 "releases": {}, "pending": None}
+        _managed_create_file(fd, _MANAGED_REGISTRY, _canonical(state))
+        os.fsync(fd)
+    return {"result": "MANAGED_STORE_CREATED", "service_started": False, "state_deleted": False}
+
+
+def _managed_root_check(path, root, mount):
+    with _release_root(path) as (other, other_mount):
+        if _managed_identity(os.fstat(other)) != _managed_identity(os.fstat(root)) or other_mount != mount:
+            raise ValueError("MANAGED_ROOT_CHANGED")
+
+
+def _managed_current(path, root, mount, dirs):
+    _managed_root_check(path, root, mount)
+    with contextlib.ExitStack() as stack:
+        _, current = _managed_dirs(root, mount, stack)
+        expected = {name: _managed_identity(os.fstat(fd)) for name, fd in dirs.items()}
+        if current != expected:
+            raise ValueError("MANAGED_DIRECTORY_CHANGED")
+
+
+def _managed_validate(state, root, mount, identities):
+    keys = {"schema", "kind", "root", "mount", "dirs", "selected", "releases", "pending"}
+    if (type(state) is not dict or set(state) != keys or type(state["schema"]) is not int
+            or state["schema"] != 1 or state["kind"] != _MANAGED_KIND
+            or _canonical(state["root"]) != _canonical(_managed_identity(os.fstat(root)))
+            or type(state["mount"]) is not int or state["mount"] != mount
+            or _canonical(state["dirs"]) != _canonical(identities)
+            or type(state["selected"]) is not dict or set(state["selected"]) != {"active", "rollback"}
+            or type(state["releases"]) is not dict or len(state["releases"]) > _MANAGED_RELEASES
+            or state["pending"] is not None):
+        raise ValueError("MANAGED_REGISTRY_OR_PENDING")
+    seen = {tuple(x) for x in identities.values()} | {tuple(state["root"])}
+    for name, release in state["releases"].items():
+        _managed_id(name)
+        if (type(release) is not dict or set(release) != {"pin", "root"}
+                or type(release["root"]) is not list or len(release["root"]) != 2
+                or any(type(x) is not int or x <= 0 for x in release["root"])
+                or tuple(release["root"]) in seen):
+            raise ValueError("MANAGED_REGISTRY_RELEASE")
+        seen.add(tuple(release["root"]))
+        _managed_pin(release["pin"])
+    for value in state["selected"].values():
+        if value is not None and _managed_id(value) not in state["releases"]:
+            raise ValueError("MANAGED_SELECTOR")
+
+
+@contextlib.contextmanager
+def _managed_lease(path):
+    _inventory_linux()
+    import fcntl
+    root_path = Path(path).absolute()
+    with _release_root(root_path) as (root, mount), contextlib.ExitStack() as stack:
+        lock_info = os.stat(_MANAGED_LOCK, dir_fd=root, follow_symlinks=False)
+        if (not stat.S_ISREG(lock_info.st_mode) or lock_info.st_uid != os.geteuid()
+                or stat.S_IMODE(lock_info.st_mode) != 0o600 or lock_info.st_nlink != 1):
+            raise ValueError("MANAGED_LOCK")
+        lock = _opened(root, _MANAGED_LOCK, os.O_RDONLY | os.O_NONBLOCK, lock_info, mount)
+        stack.callback(os.close, lock)
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ValueError("MANAGED_BUSY") from None
+        if _fingerprint(os.stat(_MANAGED_LOCK, dir_fd=root, follow_symlinks=False)) != _fingerprint(os.fstat(lock)):
+            raise ValueError("MANAGED_LOCK_CHANGED")
+        _managed_root_check(root_path, root, mount)
+        layout = sorted([_MANAGED_MARKER, _MANAGED_LOCK, _MANAGED_REGISTRY, "releases", "quarantine", "protected"])
+        if _names(root, len(layout)) != layout:
+            raise ValueError("MANAGED_LAYOUT")
+        marker = _read_known(root, _MANAGED_MARKER, 256, mount)
+        if marker != _canonical({"kind": _MANAGED_KIND, "root": _managed_identity(os.fstat(root))}):
+            raise ValueError("MANAGED_MARKER")
+        dirs, identities = _managed_dirs(root, mount, stack)
+        raw = _read_known(root, _MANAGED_REGISTRY, _MANAGED_LIMIT, mount)
+        state = json.loads(raw, object_pairs_hook=unique)
+        if _canonical(state) != raw:
+            raise ValueError("MANAGED_REGISTRY_CANONICAL")
+        _managed_validate(state, root, mount, identities)
+        if _names(dirs["quarantine"], 0) or _names(dirs["releases"], _MANAGED_RELEASES) != sorted(state["releases"]):
+            raise ValueError("MANAGED_RELEASE_LAYOUT")
+        for name, release in state["releases"].items():
+            fd = _managed_private_dir(dirs["releases"], name, mount)
+            try:
+                if _managed_identity(os.fstat(fd)) != release["root"]:
+                    raise ValueError("MANAGED_RELEASE_IDENTITY")
+            finally:
+                os.close(fd)
+        yield root_path, root, mount, dirs, state, raw
+
+
+def _managed_preserved(dirs, mount):
+    # Only metadata of protected files; no reading or hashing of user contents.
+    # Refuse symlinks, hardlinks, other mounts, unsupported types, and excessive trees.
+    records = []
+    def visit(fd, prefix, depth):
+        if depth > _INVENTORY_DEPTH:
+            raise ValueError("MANAGED_PROTECTED_BOUND")
+        for name in _names(fd, _INVENTORY_ENTRIES - len(records)):
+            if len(records) >= _INVENTORY_ENTRIES:
+                raise ValueError("MANAGED_PROTECTED_BOUND")
+            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            if (info.st_uid != os.geteuid() or info.st_dev != os.fstat(fd).st_dev
+                    or not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode))
+                    or (stat.S_ISREG(info.st_mode) and info.st_nlink != 1)):
+                raise ValueError("MANAGED_PROTECTED_ENTRY")
+            child = _opened(fd, name, os.O_DIRECTORY if stat.S_ISDIR(info.st_mode) else os.O_PATH, info, mount)
+            try:
+                records.append((prefix + "/" + name, _fingerprint(info)))
+                if stat.S_ISDIR(info.st_mode):
+                    visit(child, prefix + "/" + name, depth + 1)
+            finally:
+                os.close(child)
+    for name in _MANAGED_PROTECTED:
+        fd = dirs["protected/" + name]
+        records.append((name, _fingerprint(os.fstat(fd))))
+        visit(fd, name, 1)
+    return records
+
+
+def managed_install(root, release_id, bundle, manifest_pin):
+    name = _managed_id(release_id)
+    _managed_pin(manifest_pin)
+    with _managed_lease(root) as (path, fd, mount, dirs, state, raw):
+        if name in state["releases"] or len(state["releases"]) >= _MANAGED_RELEASES:
+            raise ValueError("MANAGED_RELEASE_EXISTS_OR_LIMIT")
+        before = _managed_preserved(dirs, mount)
+        # Validate before leaving persistent pending; actual install revalidates the wheelhouse.
+        read_bundle(Path(bundle), manifest_pin)
+        _managed_current(path, fd, mount, dirs)
+        state["pending"] = {"action": "INSTALL", "release": name}
+        raw = _managed_write_registry(fd, mount, raw, state)
+        _managed_current(path, fd, mount, dirs)
+        target = path / "releases" / name
+        pin = _install(Path(bundle), manifest_pin, target, record_inventory=True)
+        verify_inventory(target, pin)
+        child = _managed_private_dir(dirs["releases"], name, mount)
+        try:
+            identity = _managed_identity(os.fstat(child))
+        finally:
+            os.close(child)
+        if before != _managed_preserved(dirs, mount):
+            raise ValueError("MANAGED_PROTECTED_CHANGED")
+        _managed_current(path, fd, mount, dirs)
+        state["releases"][name] = {"pin": pin, "root": identity}
+        state["pending"] = None
+        os.fsync(dirs["releases"])
+        _managed_write_registry(fd, mount, raw, state)
+    return {"result": "MANAGED_ARTIFACT_INSTALLED", "inventory_sha256": pin,
+            "service_started": False, "state_deleted": False}
+
+
+def managed_select(root, slot, release_id):
+    if slot not in ("active", "rollback"):
+        raise ValueError("MANAGED_SELECTOR")
+    name = None if release_id == "none" else _managed_id(release_id)
+    with _managed_lease(root) as (path, fd, mount, dirs, state, raw):
+        if name is not None:
+            if name not in state["releases"]:
+                raise ValueError("MANAGED_SELECTOR")
+            verify_inventory(path / "releases" / name, state["releases"][name]["pin"])
+        _managed_current(path, fd, mount, dirs)
+        state["selected"][slot] = name
+        _managed_write_registry(fd, mount, raw, state)
+    return {"result": "MANAGED_SELECTION_METADATA_ONLY", "service_started": False, "state_deleted": False}
+
+
+def _managed_rename_noreplace(source, name, dest):
+    # Linux atomic no-overwrite rename. Unsupported libc/kernel fails closed.
+    import ctypes
+    try:
+        rename = ctypes.CDLL(None, use_errno=True).renameat2
+    except AttributeError:
+        raise ValueError("MANAGED_RENAME_UNSUPPORTED") from None
+    rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    rename.restype = ctypes.c_int
+    if rename(source, os.fsencode(name), dest, os.fsencode(name), 1) != 0:
+        raise OSError(ctypes.get_errno(), "MANAGED_RENAME_FAILED")
+
+
+def _managed_remove_verified(target, pin, expected_root):
+    # Called only in the dedicated quarantine with the caller holding the lifecycle lease.
+    verify_inventory(target, pin)
+    with _release_root(target) as (root, mount):
+        raw = _read_known(root, _INVENTORY, _INVENTORY_LIMIT, mount)
+        if hashlib.sha256(raw).hexdigest() != pin or _managed_identity(os.fstat(root)) != expected_root:
+            raise ValueError("MANAGED_PIN_CHANGED")
+        data = json.loads(raw, object_pairs_hook=unique)
+        if data["root"] != expected_root or _names(root, 3) != sorted(["venv", _RECEIPT, _INVENTORY]):
+            raise ValueError("MANAGED_RELEASE_LAYOUT")
+        records = {record["path"]: record for record in data["entries"]}
+        children = {name: [] for name, record in records.items() if record["kind"] == "dir"}
+        for name in records:
+            if name != "venv":
+                children[name.rpartition("/")[0]].append(name)
+        def visit(parent, name, path):
+            record = records[path]
+            info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+            if _fingerprint(info) != record["metadata"]:
+                raise ValueError("MANAGED_ENTRY_CHANGED")
+            checked = _opened(parent, name, os.O_DIRECTORY if record["kind"] == "dir" else os.O_PATH, info, mount)
+            try:
+                if record["kind"] == "dir":
+                    expected_names = sorted(p.rpartition("/")[2] for p in children[path])
+                    if _names(checked, len(expected_names)) != expected_names:
+                        raise ValueError("MANAGED_UNKNOWN_ENTRY")
+                    for entry in sorted(children[path]):
+                        visit(checked, entry.rpartition("/")[2], entry)
+                    named = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                    if (_names(checked, 0) or _managed_identity(named) != _managed_identity(os.fstat(checked))
+                            or not stat.S_ISDIR(named.st_mode) or _mount(checked) != mount):
+                        raise ValueError("MANAGED_DIRECTORY_CHANGED")
+                    os.fsync(checked)
+                    os.rmdir(name, dir_fd=parent)
+                else:
+                    if _fingerprint(os.stat(name, dir_fd=parent, follow_symlinks=False)) != record["metadata"]:
+                        raise ValueError("MANAGED_ENTRY_CHANGED")
+                    os.unlink(name, dir_fd=parent)
+                os.fsync(parent)
+            finally:
+                os.close(checked)
+        receipt = _read_known(root, _RECEIPT, 16384, mount)
+        if hashlib.sha256(receipt).hexdigest() != data["receipt_sha256"]:
+            raise ValueError("MANAGED_RECEIPT_CHANGED")
+        known = {name: _fingerprint(os.stat(name, dir_fd=root, follow_symlinks=False)) for name in (_INVENTORY, _RECEIPT)}
+        visit(root, "venv", "venv")
+        if _names(root, 2) != sorted(known):
+            raise ValueError("MANAGED_UNKNOWN_ENTRY")
+        for name, fingerprint in known.items():
+            if _fingerprint(os.stat(name, dir_fd=root, follow_symlinks=False)) != fingerprint:
+                raise ValueError("MANAGED_METADATA_CHANGED")
+            os.unlink(name, dir_fd=root)
+        if _names(root, 0):
+            raise ValueError("MANAGED_ROOT_NOT_EMPTY")
+        os.fsync(root)
+        return _managed_identity(os.fstat(root))
+
+
+def managed_remove(root, release_id, pin, confirmation):
+    name = _managed_id(release_id)
+    _managed_pin(pin)
+    if type(confirmation) is not str or confirmation != name:
+        raise ValueError("MANAGED_CONFIRMATION")
+    with _managed_lease(root) as (path, fd, mount, dirs, state, raw):
+        release = state["releases"].get(name)
+        if release is None or name in state["selected"].values() or release["pin"] != pin:
+            raise ValueError("MANAGED_SELECTED_OR_PIN")
+        before = _managed_preserved(dirs, mount)
+        verify_inventory(path / "releases" / name, pin)
+        _managed_current(path, fd, mount, dirs)
+        # The registry is explicitly left pending if anything after this point fails.
+        state["pending"] = {"action": "REMOVE", "release": name}
+        raw = _managed_write_registry(fd, mount, raw, state)
+        _managed_current(path, fd, mount, dirs)
+        _managed_rename_noreplace(dirs["releases"], name, dirs["quarantine"])
+        os.fsync(dirs["releases"])
+        os.fsync(dirs["quarantine"])
+        identity = _managed_remove_verified(path / "quarantine" / name, pin, release["root"])
+        _managed_current(path, fd, mount, dirs)
+        named = os.stat(name, dir_fd=dirs["quarantine"], follow_symlinks=False)
+        if identity != _managed_identity(named) or identity != release["root"] or not stat.S_ISDIR(named.st_mode):
+            raise ValueError("MANAGED_QUARANTINE_CHANGED")
+        os.rmdir(name, dir_fd=dirs["quarantine"])
+        os.fsync(dirs["quarantine"])
+        if _names(dirs["quarantine"], 0) or before != _managed_preserved(dirs, mount):
+            raise ValueError("MANAGED_PROTECTED_CHANGED")
+        _managed_current(path, fd, mount, dirs)
+        del state["releases"][name]
+        state["pending"] = None
+        _managed_write_registry(fd, mount, raw, state)
+    return {"result": "MANAGED_ARTIFACT_REMOVED", "host_service_status": "NOT_VERIFIED",
+            "service_started": False, "state_deleted": False}
+
+
+def _managed_main(argv):
+    parser = argparse.ArgumentParser(description="Explicit local artifact-only store administration; no host service authority")
+    action = argv[0]
+    parser.add_argument("root", type=Path)
+    if action == "--managed-install":
+        parser.add_argument("release_id")
+        parser.add_argument("bundle", type=Path)
+        parser.add_argument("manifest_pin")
+    elif action == "--managed-select":
+        parser.add_argument("slot", choices=("active", "rollback"))
+        parser.add_argument("release_id")
+    elif action == "--managed-remove":
+        parser.add_argument("release_id")
+        parser.add_argument("inventory_pin")
+        parser.add_argument("--confirm-remove", required=True)
+    elif action != "--managed-init":
+        parser.error("Unsupported managed operation")
+    args = parser.parse_args(argv[1:])
+    try:
+        if action == "--managed-init":
+            result = managed_init(args.root)
+        elif action == "--managed-install":
+            result = managed_install(args.root, args.release_id, args.bundle, args.manifest_pin)
+        elif action == "--managed-select":
+            result = managed_select(args.root, args.slot, args.release_id)
+        else:
+            result = managed_remove(args.root, args.release_id, args.inventory_pin, args.confirm_remove)
+    except (ValueError, OSError, RecursionError, subprocess.SubprocessError):
+        print(json.dumps({"result": "MANAGED_BLOCKED_OR_INCOMPLETE", "host_service_status": "NOT_VERIFIED",
+                          "service_started": False, "state_deleted": False}, sort_keys=True))
+        raise SystemExit(2) from None
+    print(json.dumps(result, sort_keys=True))
+
+
 def main() -> None:
+    if sys.argv[1:2] and sys.argv[1].startswith("--managed-"):
+        _managed_main(sys.argv[1:])
+        return
     if sys.argv[1:2] == ["--verify-inventory"]:
         parser = argparse.ArgumentParser(description="Verify a fresh release inventory; no removal or service control")
         parser.add_argument("release", type=Path)

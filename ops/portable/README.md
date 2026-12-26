@@ -174,3 +174,78 @@ del vecchio writer, lasciare il ripristino in pausa. Non riattivare la
 sorgente usando un backup precedente all'ultimo checkpoint del
 destinatario. Nessuna credenziale, richiesta provider o certificazione
 finanziaria viene trasferita o dimostrata da questo collaudo.
+
+## Archivio locale gestito degli artefatti (C13, solo Linux)
+
+Questa modalità amministrativa è **un archivio di release non in esecuzione**,
+non un gestore dei servizi dell'host. Non usarla per release avviate da
+systemd, Docker/Compose, MCP, scheduler, processi manuali o altri manager.
+Non importa directory preesistenti e non autorizza la rimozione generica di
+una release installata in passato. Nessun servizio viene avviato o fermato.
+L'operatore deve mantenere esclusivo il controllo locale dell'archivio e non
+avviare né modificare le release al di fuori della procedura.
+
+Esempio per una **nuova** directory privata, con bundle di provenienza
+affidabile e pin conservati indipendentemente. Il pin dimostra integrità,
+non la provenienza o innocuità del wheel: l’installer usa venv/pip e un
+pacchetto può contenere hook eseguibili. Non installare bundle non fidati:
+
+```text
+python ops/portable/install.py --managed-init NUOVO_ARCHIVIO
+python ops/portable/install.py --managed-install ARCHIVIO RELEASE_ID BUNDLE SHA256_MANIFEST
+python ops/portable/install.py --managed-select ARCHIVIO active RELEASE_ID
+python ops/portable/install.py --managed-select ARCHIVIO rollback RELEASE_ID
+python ops/portable/install.py --managed-remove ARCHIVIO RELEASE_DA_RIMUOVERE SHA256_INVENTARIO --confirm-remove RELEASE_DA_RIMUOVERE
+```
+
+I due selettori sono esclusivamente metadati locali di conservazione: non
+attivano un servizio. `none` rimuove la selezione del relativo slot.
+La rimozione richiede un ID esatto non selezionato e il pin inventario
+restituito all'installazione, custodito separatamente; non si deduce dal
+registro un'autorizzazione dell'utente. Il comando è irreversibile per la
+release indicata e non viene eseguito automaticamente. Non richiede chiavi
+provider, non utilizza credenziali e non opera sulle directory di un host
+esterno.
+
+L'archivio creato ex novo ha directory separate `releases`, `quarantine` e
+`protected/{config,state,backup}`. Registro/lock privati, identità delle
+directory e delle release, pin, schema chiuso e lock esclusivo cooperativo
+impediscono il normale uso concorrente. Il vecchio installer rifiuta i
+percorsi con marcatore di archivio gestito. Il controllo dei dati protetti è
+sui metadati (nessuna lettura del contenuto); alias, symlink, hardlink,
+mount o tipi non supportati nel perimetro protetto sono negati. La release
+non selezionata è verificata con l'inventario già esistente, spostata senza
+sovrascritture nella quarantena privata sullo stesso filesystem e rimossa
+solo per le voci previste nell'inventario, senza seguire link. Se un controllo
+fallisce prima della rimozione, nessuna cancellazione inizia; se fallisce
+in seguito, lo stato resta `pending` e si blocca il riutilizzo: nessun retry
+o cleanup automatico, occorre ispezione manuale. Un esito interrotto può
+lasciare una release parzialmente rimossa in quarantena. Non modificare
+manualmente registro o quarantena per aggirare il blocco.
+
+Il perimetro è una directory Linux locale privata, con `renameat2` non
+sovrascrivente e filesystem che supporta lock e fsync. La procedura non è
+una sandbox contro processi ostili dello stesso UID, non certifica l'assenza
+di processi/selector esterni, drift concorrenziale non cooperativo, crash
+fisico, runtime H24, Windows/ACL o filesystem remoti. `host_service_status`
+rimane `NOT_VERIFIED`. Il test di installazione/rimozione/reinstallazione usa
+un wheel vuoto sintetico, nessuna chiave, servizio o percorso dell'utente.
+C13 generale rimane da completare per release in esecuzione, ambienti non
+gestiti e altri sistemi operativi.
+
+Parametri nuovi e invarianti (censimento incrementale, non nuove unità):
+
+| Campo | Categoria | Controllo |
+| --- | --- | --- |
+| `ROOT` | amministrativo | directory locale nuova, privata, non importabile |
+| `RELEASE_ID` | amministrativo | ASCII minuscolo, 1–63 caratteri, niente percorsi; `none` riservato |
+| `slot` | amministrativo | `active`/`rollback` solo metadati |
+| `BUNDLE`, pin manifest/inventario | amministrativo | bundle fidato, SHA-256 esatto; pin inventario indipendente |
+| `--confirm-remove` | autorizzazione locale esplicita | conferma esatta dell'ID, nessuna cancellazione automatica |
+| `_MANAGED_LIMIT` | protezione fissa | registro massimo 1 MiB |
+| `_MANAGED_RELEASES` | protezione fissa | massimo 128 release registrate |
+| layout, marker, lock, schema, mount, identità, pin | invarianti | non esposti come opzioni modificabili |
+
+I limiti di 1 MiB/128 sono invarianti fisse di questa tranche: le prove
+sono su byte del registro e schema con identità sintetiche, non su 128
+release realmente installate o un archivio operativo alla capacità massima.
