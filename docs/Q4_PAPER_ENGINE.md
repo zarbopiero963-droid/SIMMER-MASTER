@@ -59,6 +59,10 @@ Un book con timestamp non rappresentabile dall’orologio locale è rifiutato
 da `step` con `NO_QUALIFIED_BOOK`. I percorsi di uscita locale rifiutano
 anch’essi tali input prima di qualsiasi modifica dipendente dal book. Le
 scadenze indipendenti dal book restano basate su un orologio valido.
+Un errore di valutazione locale già respinto con rollback registra
+`EVALUATION_DENIED` negli avvisi persistenti, una volta per identificativo e
+timestamp del book, senza testo dell'eccezione né ricevuta. È una diagnosi
+storica, non una conferma di protezione operativa o di consegna esterna.
 
 `PaperRuntime` (R101) resta il componente a chiamate esplicite: ora rifiuta gli
 ingressi e le uscite automatici se le condizioni configurate non sono vere o non
