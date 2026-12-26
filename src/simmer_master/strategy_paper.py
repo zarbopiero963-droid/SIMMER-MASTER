@@ -67,6 +67,21 @@ class EngineError(ValueError):
     """Fixed diagnostics; never echoes a caller value."""
 
 
+def _local_timestamp(value):
+    value = _ts(value)
+    try:
+        _EPOCH + timedelta(milliseconds=value)
+    except OverflowError:
+        raise EngineError("ENGINE_TIMESTAMP_RANGE") from None
+
+
+def _book_clock(snapshot, now_ms):
+    if type(snapshot) is not Snapshot:
+        raise EngineError("ENGINE_SNAPSHOT")
+    for value in (now_ms, snapshot.event_ms, snapshot.rest_event_ms):
+        _local_timestamp(value)
+
+
 def _specification(recipe, budget, max_quantity, max_positions, stop_loss, take_profit, trailing_stop):
     market, branches = compile_replay_strategy(recipe)
     cash, cap = _decimal(budget), _decimal(max_quantity)
@@ -297,6 +312,10 @@ class PaperStrategyEngine:
             # Refuse local ledger modifications if individual receipt-derived
             # balances are inconsistent, including when aggregate sums agree.
             self._replay(con)
+            try:
+                _local_timestamp(now_ms)
+            except EngineError:
+                return served
             for request, strategy, quantity, expires in con.execute(
                     "SELECT request,strategy,quantity,expires FROM ps_cashouts WHERE token=? AND status='WAITING'"
                     " ORDER BY rowid", (snapshot.token,)).fetchall():
@@ -310,6 +329,8 @@ class PaperStrategyEngine:
                     wanted = held if quantity is None else min(held, _decimal(quantity))
                     con.execute("SAVEPOINT ps_asked")
                     try:
+                        # Only this branch depends on the book; expiry uses the valid clock.
+                        _book_clock(snapshot, now_ms)
                         status = self._fill(con, row, "SELL", wanted, snapshot, now_ms,
                                             _digest(["ps-asked-cashout-v1", request]), "CASHOUT")["status"]
                     except ValueError:
@@ -493,11 +514,6 @@ class PaperStrategyEngine:
             try:
                 bids, asks = self._book(snapshot, getattr(snapshot, "token", None), now_ms)
             except ValueError:
-                return {"status": "NO_QUALIFIED_BOOK", "results": []}
-            try:
-                # The local rule clock uses datetime, whose range is smaller than _ts.
-                _EPOCH + timedelta(milliseconds=snapshot.event_ms)
-            except OverflowError:
                 return {"status": "NO_QUALIFIED_BOOK", "results": []}
             results = []
             ids = [row[0] for row in con.execute(
@@ -783,8 +799,8 @@ class PaperStrategyEngine:
             raise EngineError("ENGINE_RECONCILIATION")
 
     def _book(self, snapshot, token, now_ms):
-        if type(snapshot) is not Snapshot:
-            raise EngineError("ENGINE_SNAPSHOT")
+        # The local clock domain is smaller than the shared _ts domain.
+        _book_clock(snapshot, now_ms)
         return snapshot.normalized(token, now_ms=now_ms, freshness_ms=self._ledger.freshness)
 
     @staticmethod

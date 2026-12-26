@@ -229,6 +229,44 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.of("fixture")["last_book_ms"], last_valid_ms)
         self.assertEqual(self.ledger.state(), before[1])
 
+    def _local_state(self):
+        with self.ledger._connect() as con:
+            requests = con.execute("SELECT * FROM ps_cashouts ORDER BY request").fetchall()
+        return self.engine.report(), self.ledger.state(), self.engine.events(), requests
+
+    def test_unrepresentable_book_and_clock_cannot_change_queued_state(self):
+        self.add("fixture")
+        self.step(1), self.step(2)
+        last_valid_ms = 253402300799999
+        self.engine.ask_cashout("fixture", request="fixture-request", now_ms=last_valid_ms, expires_after_s=60)
+        before = self._local_state()
+        invalid = replace(book(3), event_ms=last_valid_ms + 1, rest_event_ms=last_valid_ms + 1)
+        self.assertEqual(self.engine.serve_cashouts(invalid, now_ms=last_valid_ms + 1), [])
+        self.assertEqual(self.engine.step(invalid, now_ms=last_valid_ms + 1),
+                         {"status": "NO_QUALIFIED_BOOK", "results": []})
+        self.assertEqual(self._local_state(), before)
+        self.assertEqual(self.engine.serve_cashouts(invalid, now_ms=last_valid_ms), [])
+        self.assertEqual(self._local_state(), before)
+        with self.assertRaisesRegex(EngineError, "ENGINE_TIMESTAMP_RANGE"):
+            self.engine.cashout("fixture", quantity="1", snapshot=invalid, now_ms=last_valid_ms + 1,
+                                request="fixture-direct")
+        self.assertEqual(self._local_state(), before)
+        self.engine = self.reopen()
+        self.engine.arm()
+        self.assertEqual(self._local_state(), before)
+
+    def test_clock_only_expiry_is_independent_of_rejected_book(self):
+        self.add("fixture")
+        self.step(1), self.step(2)
+        self.engine.ask_cashout("fixture", request="fixture-expiry", now_ms=3000, expires_after_s=1)
+        before = self._local_state()
+        invalid = replace(book(3), event_ms=253402300800000, rest_event_ms=253402300800000)
+        self.assertEqual(self.engine.serve_cashouts(invalid, now_ms=253402300800000), [])
+        self.assertEqual(self._local_state(), before)
+        self.assertEqual(self.engine.serve_cashouts(invalid, now_ms=4000), [("fixture-expiry", "EXPIRED")])
+        self.assertEqual((self.engine.report(), self.ledger.state(), self.engine.events()), before[:3])
+        self.assertEqual(self.engine.serve_cashouts(invalid, now_ms=4000), [])
+
     def test_restart_needs_arming_and_continues_without_repeating(self):
         self.add("s")
         self.step(1)
