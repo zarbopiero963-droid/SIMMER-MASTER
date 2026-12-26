@@ -1,0 +1,130 @@
+{
+  "main_sha": "638d38d848edd65325bdeb9588492ddfd86c9bb3",
+  "source_file": "product_ops.py",
+  "ops_sha256": "16c01cc143342f6435140b0a3e572d7197d511611612a53eb0a575a3e43fea13",
+  "setup_sha256": "450973d6a7c972f16fefdf39331d54bc7d2d769f60da38241b2b0d0021223b96",
+  "python": "3.12.16",
+  "scenarios": [
+    {
+      "scenario": "threshold_None",
+      "result": "PASS"
+    },
+    {
+      "scenario": "threshold_1",
+      "result": "PASS"
+    },
+    {
+      "scenario": "threshold_1048576",
+      "result": "PASS"
+    },
+    {
+      "scenario": "invalid_threshold_0",
+      "result": "PASS"
+    },
+    {
+      "scenario": "invalid_threshold_-1",
+      "result": "PASS"
+    },
+    {
+      "scenario": "invalid_threshold_1048577",
+      "result": "PASS"
+    },
+    {
+      "scenario": "invalid_threshold_True",
+      "result": "PASS"
+    },
+    {
+      "scenario": "invalid_threshold_1.0",
+      "result": "PASS"
+    },
+    {
+      "scenario": "invalid_threshold_'1'",
+      "result": "PASS"
+    },
+    {
+      "scenario": "assessment_(None, None)",
+      "result": "PASS"
+    },
+    {
+      "scenario": "assessment_(None, 1)",
+      "result": "PASS"
+    },
+    {
+      "scenario": "assessment_(-1, 1)",
+      "result": "PASS"
+    },
+    {
+      "scenario": "assessment_(0, 1)",
+      "result": "PASS"
+    },
+    {
+      "scenario": "assessment_(1, 1)",
+      "result": "PASS"
+    },
+    {
+      "scenario": "assessment_(2, 1)",
+      "result": "PASS"
+    },
+    {
+      "scenario": "diagnose_MATCHED_LOCAL_INSTALL_RECEIPT",
+      "result": "PASS"
+    },
+    {
+      "scenario": "diagnose_route_MATCHED_LOCAL_INSTALL_RECEIPT",
+      "result": "PASS"
+    },
+    {
+      "scenario": "diagnose_NOT_VERIFIED",
+      "result": "PASS"
+    },
+    {
+      "scenario": "diagnose_route_NOT_VERIFIED",
+      "result": "PASS"
+    },
+    {
+      "scenario": "diagnose_invalid_min_ram_mib",
+      "result": "PASS"
+    },
+    {
+      "scenario": "diagnose_no_config_min_ram_mib",
+      "result": "PASS"
+    },
+    {
+      "scenario": "diagnose_invalid_min_disk_mib",
+      "result": "PASS"
+    },
+    {
+      "scenario": "diagnose_no_config_min_disk_mib",
+      "result": "PASS"
+    },
+    {
+      "scenario": "observation_limit_exact",
+      "result": "PASS"
+    },
+    {
+      "scenario": "incremental_at_limit_other_validation",
+      "result": "PASS"
+    },
+    {
+      "scenario": "incremental_over_limit",
+      "result": "PASS"
+    },
+    {
+      "scenario": "bulk_over_limit",
+      "result": "PASS"
+    },
+    {
+      "scenario": "bulk_over_limit_before_parse",
+      "result": "PASS"
+    },
+    {
+      "scenario": "bulk_exact_line_cap_other_validation",
+      "result": "PASS"
+    }
+  ],
+  "count": 29,
+  "network": "NOT_RUN",
+  "financial": "NOT_RUN",
+  "service": "NOT_RUN",
+  "h24": "NOT_RUN"
+}

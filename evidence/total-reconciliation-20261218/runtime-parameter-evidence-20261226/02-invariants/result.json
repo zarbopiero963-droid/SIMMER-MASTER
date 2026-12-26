@@ -1,0 +1,101 @@
+{
+  "main_sha": "638d38d848edd65325bdeb9588492ddfd86c9bb3",
+  "python": "3.12.16",
+  "sources": {
+    "product_ops.py": "16c01cc143342f6435140b0a3e572d7197d511611612a53eb0a575a3e43fea13",
+    "product_setup.py": "450973d6a7c972f16fefdf39331d54bc7d2d769f60da38241b2b0d0021223b96",
+    "cgroup_observation.py": "4ea05e7f1a9ad8b00961d46ab555a8af42a8242bf616cacdbf19f371b33c2d34",
+    "readonly_recovery.py": "83bfa276641d8106fbdd50937ce5275cad8afb0544852a957ac79cf7317cb79a"
+  },
+  "scenarios": [
+    {
+      "scenario": "existing:test_product_ops.PrivateOpsTests.test_pin_mismatch_bad_schema_and_noncanonical",
+      "result": "PASS"
+    },
+    {
+      "scenario": "existing:test_log_footprint.LogFootprintTests.test_entry_limit",
+      "result": "PASS"
+    },
+    {
+      "scenario": "existing:test_log_footprint.LogFootprintTests.test_metadata_only_and_cli",
+      "result": "PASS"
+    },
+    {
+      "scenario": "existing:test_cgroup_observation.CgroupDiagnosticsTests.test_parse_metrics_reject",
+      "result": "PASS"
+    },
+    {
+      "scenario": "existing:test_cgroup_observation.CgroupDiagnosticsTests.test_metric_fd_pin_symlink_and_bound",
+      "result": "PASS"
+    },
+    {
+      "scenario": "existing:test_readonly_recovery.RecoveryAssessmentTest.test_invalid_clock_or_values",
+      "result": "PASS"
+    },
+    {
+      "scenario": "existing:test_readonly_recovery.RecoveryAssessmentTest.test_gap_and_window_not_false_early",
+      "result": "PASS"
+    },
+    {
+      "scenario": "existing:test_readonly_recovery.RecoveryAssessmentTest.test_freshness_boundary_and_cooldown",
+      "result": "PASS"
+    },
+    {
+      "scenario": "existing:test_readonly_recovery.RecoveryAssessmentTest.test_pure_assessment_no_io_or_process",
+      "result": "PASS"
+    },
+    {
+      "scenario": "backup_limit_fixed",
+      "result": "PASS"
+    },
+    {
+      "scenario": "backup_limit_exact",
+      "result": "PASS"
+    },
+    {
+      "scenario": "backup_limit_above",
+      "result": "PASS"
+    },
+    {
+      "scenario": "log_entry_limit_fixed",
+      "result": "PASS"
+    },
+    {
+      "scenario": "log_entry_limit_exact",
+      "result": "PASS"
+    },
+    {
+      "scenario": "log_entry_limit_above",
+      "result": "PASS"
+    },
+    {
+      "scenario": "log_no_content",
+      "result": "PASS"
+    },
+    {
+      "scenario": "cgroup_read_limit_fixed",
+      "result": "PASS"
+    },
+    {
+      "scenario": "recovery_sample_limit_fixed",
+      "result": "PASS"
+    },
+    {
+      "scenario": "recovery_sample_limit_exact",
+      "result": "PASS"
+    },
+    {
+      "scenario": "recovery_sample_limit_above",
+      "result": "PASS"
+    },
+    {
+      "scenario": "timeunit_ns_fixed",
+      "result": "PASS"
+    }
+  ],
+  "count": 21,
+  "network": "NOT_RUN",
+  "financial": "NOT_RUN",
+  "service": "NOT_RUN",
+  "h24": "NOT_RUN"
+}
