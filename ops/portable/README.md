@@ -219,6 +219,16 @@ allentati i controlli dell'inventario. La CLI legacy e le chiamate Python
 importate non modificano la umask del processo chiamante; chi invoca le
 funzioni gestite direttamente deve fornire un ambiente con permessi
 compatibili, altrimenti i controlli rifiutano l'artefatto.
+Alcuni strumenti copiano file preservando i mode, quindi la sola umask non
+basta. Soltanto durante una nuova installazione gestita, prima del sigillo,
+due passaggi descriptor-relative validano l'intero venv e rimuovono i soli
+bit di scrittura gruppo/altri dai file regolari privati già generati. Nessun
+link è seguito, hardlink, tipi speciali e mount estranei sono negati prima
+della modifica; le directory devono già rispettare i limiti di sicurezza.
+L'inventario rigoroso successivo rimane invariato. Nessuna correzione di
+release esistenti, percorsi esterni, dati protetti o installazione legacy;
+in caso di errore l'installazione rimane pending, anche se alcuni file appena
+creati hanno già ricevuto permessi più restrittivi.
 Il controllo dei dati protetti è sui metadati (nessuna lettura del contenuto);
 alias, symlink, hardlink, mount o tipi non supportati nel perimetro protetto sono negati. La release
 non selezionata è verificata con l'inventario già esistente, spostata senza

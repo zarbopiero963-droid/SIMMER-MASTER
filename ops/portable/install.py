@@ -267,6 +267,74 @@ def _read_known(root, name, limit, mount):
     return raw
 
 
+def _tighten_fresh_managed_venv(target, identity):
+    # Only new owned artifact files; never follow links or touch recorded releases.
+    with _release_root(target) as (root, mount):
+        root_info = os.fstat(root)
+        if (root_info.st_dev, root_info.st_ino) != identity or _names(root, 3) != ["venv"]:
+            raise ValueError("Managed fresh release identity or layout changed")
+        device = root_info.st_dev
+
+        def scan(expected=None):
+            seen, total = {}, 0
+
+            def visit(parent, name, path, depth):
+                nonlocal total
+                if len(seen) >= _INVENTORY_ENTRIES or depth > _INVENTORY_DEPTH or len(path.encode("utf-8")) > 4096:
+                    raise ValueError("Release inventory bound")
+                info = os.stat(name, dir_fd=parent, follow_symlinks=False)
+                mode = info.st_mode
+                regular, directory, link = stat.S_ISREG(mode), stat.S_ISDIR(mode), stat.S_ISLNK(mode)
+                if (not (regular or directory or link) or info.st_uid != os.geteuid()
+                        or info.st_dev != device or (not directory and info.st_nlink != 1)
+                        or (directory and stat.S_IMODE(mode) & 0o022)
+                        or (path == "venv" and not directory)):
+                    raise ValueError("Managed fresh release unsafe entry")
+                if regular:
+                    total += info.st_size
+                    if not 0 <= info.st_size <= _INVENTORY_FILE or total > _INVENTORY_TOTAL:
+                        raise ValueError("Release inventory byte limit")
+                if link and not 0 <= info.st_size <= 4096:
+                    raise ValueError("Release inventory link limit")
+                fingerprint = _fingerprint(info)
+                if expected is not None and expected.get(path) != fingerprint:
+                    raise ValueError("Managed fresh release changed")
+                seen[path] = fingerprint
+                checked = _opened(parent, name, os.O_PATH, info, mount)
+                os.close(checked)
+                if directory:
+                    fd = _opened(parent, name, os.O_DIRECTORY, info, mount)
+                    try:
+                        for child in _names(fd, _INVENTORY_ENTRIES - len(seen)):
+                            visit(fd, child, path + "/" + child, depth + 1)
+                        if _fingerprint(os.fstat(fd)) != fingerprint:
+                            raise ValueError("Managed fresh release directory changed")
+                    finally:
+                        os.close(fd)
+                elif regular and expected is not None and stat.S_IMODE(mode) & 0o022:
+                    fd = _opened(parent, name, os.O_RDONLY | os.O_NONBLOCK, info, mount)
+                    try:
+                        os.fchmod(fd, stat.S_IMODE(mode) & ~0o022)
+                        wanted = fingerprint.copy()
+                        wanted[3] = mode & ~0o022
+                        after = _fingerprint(os.fstat(fd))
+                        # ctime necessarily changes; preserve other metadata and exact inode.
+                        if (after[:-1] != wanted[:-1] or _mount(fd) != mount
+                                or _fingerprint(os.stat(name, dir_fd=parent, follow_symlinks=False)) != after):
+                            raise ValueError("Managed fresh release chmod identity changed")
+                    finally:
+                        os.close(fd)
+
+            visit(root, "venv", "venv", 1)
+            if expected is not None and seen != expected:
+                raise ValueError("Managed fresh release entry set changed")
+            return seen
+
+        scan(scan())
+        if _names(root, 3) != ["venv"]:
+            raise ValueError("Managed fresh release layout changed")
+
+
 def _mint_inventory(target, receipt_bytes):
     # Called only by the opt-in fresh installer before it publishes its receipt.
     with _release_root(target) as (root, mount):
@@ -361,7 +429,9 @@ def install(bundle: Path, expected: str, target: Path, *, record_inventory=False
     return _install(bundle, expected, target, record_inventory=record_inventory)
 
 
-def _install(bundle: Path, expected: str, target: Path, *, record_inventory=False) -> str | None:
+def _install(bundle: Path, expected: str, target: Path, *, record_inventory=False, managed_fresh_permissions=False) -> str | None:
+    if managed_fresh_permissions and not record_inventory:
+        raise ValueError("Managed fresh permissions require an inventory")
     if record_inventory:
         _inventory_linux()
     target = target.absolute()
@@ -370,6 +440,9 @@ def _install(bundle: Path, expected: str, target: Path, *, record_inventory=Fals
     # Reserve the final path before creating the venv. Relocating a venv can
     # invalidate entry points; no pointer is switched or older release edited.
     target.mkdir(mode=0o700, parents=False, exist_ok=False)
+    if managed_fresh_permissions:
+        info = target.lstat()
+        fresh_identity = (info.st_dev, info.st_ino)
     try:
         # Keep a private local copy and reverify it before pip reads any bytes.
         staged = target / ".verified_wheels"
@@ -390,6 +463,8 @@ def _install(bundle: Path, expected: str, target: Path, *, record_inventory=Fals
                        check=True, env=env)
         subprocess.run([str(env_python), "-I", "-m", "pip", "--disable-pip-version-check", "check"], check=True, env=env)
         shutil.rmtree(staged)
+        if managed_fresh_permissions:
+            _tighten_fresh_managed_venv(target, fresh_identity)
         # Keep the existing receipt schema and default wire bytes unchanged.
         receipt_text = json.dumps({"manifest_sha256": expected,
             "application_wheel": app, "network": "NO_INDEX", "service_started": False}, sort_keys=True) + "\n"
@@ -646,7 +721,7 @@ def managed_install(root, release_id, bundle, manifest_pin):
         raw = _managed_write_registry(fd, mount, raw, state)
         _managed_current(path, fd, mount, dirs)
         target = path / "releases" / name
-        pin = _install(Path(bundle), manifest_pin, target, record_inventory=True)
+        pin = _install(Path(bundle), manifest_pin, target, record_inventory=True, managed_fresh_permissions=True)
         verify_inventory(target, pin)
         child = _managed_private_dir(dirs["releases"], name, mount)
         try:

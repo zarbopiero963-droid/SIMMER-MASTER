@@ -423,6 +423,76 @@ class PortableBundle(unittest.TestCase):
             self.assertEqual((root / "protected" / name / "dummy").read_bytes(), ("fixture-" + name).encode())
 
     @unittest.skipUnless(sys.platform == "linux", "Linux local managed artifact store")
+    def test_managed_fresh_copied_mode_tightens_only_new_regular_files(self):
+        root = self._managed_fixture()
+        external = self.root / "external-dummy"
+        external.write_bytes(b"outside")
+        external.chmod(0o777)
+        def make_venv(path):
+            path.mkdir(mode=0o700)
+            (path / "bin").mkdir(mode=0o700)
+            (path / "bin" / "python").symlink_to(sys.executable)
+            (path / "bin" / "outside-link").symlink_to(external)
+            for name, mode in (("copied", 0o777), ("data", 0o666), ("private", 0o700)):
+                item = path / "bin" / name
+                item.write_bytes(b"fixture")
+                item.chmod(mode)
+        with patch.object(installer.venv, "EnvBuilder") as env, patch.object(installer.subprocess, "run"):
+            env.return_value.create.side_effect = make_venv
+            try:
+                pin = installer.managed_install(root, "a", self.root, self.seal())["inventory_sha256"]
+            except (ValueError, OSError):
+                self.fail("New copied-mode fixture must seal after tightening")
+        target = root / "releases" / "a"
+        for name, mode in (("copied", 0o755), ("data", 0o644), ("private", 0o700)):
+            self.assertEqual(stat.S_IMODE((target / "venv" / "bin" / name).stat().st_mode), mode)
+        self.assertEqual(stat.S_IMODE(external.stat().st_mode), 0o777)
+        self.assertEqual(external.read_bytes(), b"outside")
+        self.assertEqual(installer.verify_inventory(target, pin)["result"], "INTEGRITY_MATCH_ONLY")
+        self._assert_protected(root)
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux local managed artifact store")
+    def test_managed_fresh_preflight_denies_alias_special_mount_before_chmod(self):
+        for case in ("hardlink", "fifo", "mount"):
+            with self.subTest(case=case):
+                root = self.root / ("managed-unsafe-" + case)
+                installer.managed_init(root)
+                external = self.root / ("external-" + case)
+                external.write_bytes(b"outside")
+                external.chmod(0o777)
+                target = root / "releases" / "a"
+                def make_venv(path):
+                    path.mkdir(mode=0o700)
+                    safe = path / "a-copied"
+                    safe.write_bytes(b"fixture")
+                    safe.chmod(0o777)
+                    bad = path / "z-bad"
+                    if case == "hardlink":
+                        bad.hardlink_to(external)
+                    elif case == "fifo":
+                        os.mkfifo(bad, 0o600)
+                    else:
+                        bad.write_bytes(b"mock-only")
+                        bad.chmod(0o777)
+                original_mount = installer._mount
+                def mocked_mount(fd):
+                    result = original_mount(fd)
+                    bad = target / "venv" / "z-bad"
+                    if case == "mount" and bad.exists() and os.fstat(fd).st_ino == bad.stat().st_ino:
+                        return result + 1
+                    return result
+                with patch.object(installer.venv, "EnvBuilder") as env, patch.object(installer.subprocess, "run"), patch.object(installer, "_mount", side_effect=mocked_mount):
+                    env.return_value.create.side_effect = make_venv
+                    with self.assertRaises((ValueError, OSError)):
+                        installer.managed_install(root, "a", self.root, self.seal())
+                self.assertEqual(stat.S_IMODE((target / "venv" / "a-copied").stat().st_mode), 0o777)
+                self.assertEqual(stat.S_IMODE(external.stat().st_mode), 0o777)
+                self.assertEqual(external.read_bytes(), b"outside")
+                self.assertFalse((target / installer._INVENTORY).exists())
+                self.assertFalse((target / installer._RECEIPT).exists())
+                self.assertEqual(self._managed_state(root)["pending"], {"action": "INSTALL", "release": "a"})
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux local managed artifact store")
     def test_managed_selected_wrong_pin_confirmation_and_legacy_bypass(self):
         root = self._managed_fixture()
         pin = self._managed_add(root, "only-release")
