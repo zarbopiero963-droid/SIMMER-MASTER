@@ -119,6 +119,13 @@ class NoticeEngineTests(unittest.TestCase):
         self.assertEqual((states, program.status()["notices"]), (["WAITING", "FAILED", "FAILED"], "FAILED"))
         self.assertEqual([len(item.undelivered()) for item in engines.values()], [1, 0, 0])
 
+    def test_only_notices_reach_the_operator(self):
+        item, seen = engine(self.root, "a"), []
+        item.note("CLIENT_REQUEST", now_ms=1000)  # in the ledger, but nothing an operator must be told
+        note(item, 1)
+        asyncio.run(service({"a": item}, lambda row: seen.append(row["kind"]))._send())
+        self.assertEqual((seen, [row["kind"] for row in item.events()]), (["HALTED"], ["CLIENT_REQUEST", "HALTED"]))
+
     def test_a_full_batch_and_its_rest_with_a_failure_anywhere(self):
         for position in (1, 100, 101, 130):
             with self.subTest(position=position):
