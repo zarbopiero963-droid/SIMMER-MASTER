@@ -75,7 +75,16 @@ dati sono gate C13 distinti, da verificare prima di dichiarare C13 soddisfatto.
 Il workflow `private-setup-bundle.yml` parte **solo a mano** e solo da `main`.
 Costruisce la wheelhouse Linux x86-64 per **Python 3.11**, prova l'installazione
 senza rete e un controllo offline, poi carica il pacchetto per 7 giorni. Non
-usa segreti, non pubblica un rilascio e non avvia servizi.
+usa segreti, non pubblica un rilascio e non avvia servizi. La procedura
+`build-setup-bundle.sh` avvia i processi Python del build, sigillo,
+installazione e verifica con ambiente esplicito, HOME locale e
+`PIP_CONFIG_FILE=/dev/null`; il download usa l'indice HTTPS pubblico
+PyPI, senza prompt, keyring o cache. Non eredita configurazione pip,
+Python, proxy o variabili di credenziali del chiamante. Il sigillo e
+l'installer vengono invocati dall'archivio del commit. PATH, interprete,
+strumenti di build, checkout e host devono comunque essere fidati:
+questa è una separazione dell'ambiente dei processi figli, non una
+sandbox di build o un'attestazione di provenienza/hash-lock della filiera.
 
 - **Non è privato:** il repository è pubblico e altri possono scaricare il
   pacchetto. Contiene solo codice e dipendenze già pubblici.
