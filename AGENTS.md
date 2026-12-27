@@ -178,6 +178,14 @@ Prima di una pausa o esaurimento quota, pubblicare il lavoro consentito sul prop
 
 Se sono disponibili due agenti, assegnare dinamicamente attività indipendenti secondo il DAG, evitare attese inutili e duplicazioni. Con un solo agente, continuare in sequenza senza dipendere da un modello, strumento o presenza simultanea; la revisione resta indipendente. Valutare le prime coppie di PR su tempi effettivi, conflitti, rilavorazioni, qualità e unità chiuse, non su numero di PR aperte.
 
+### 4.2 Continuità quando una PR è bloccata
+
+Una PR bloccata non ferma le attività indipendenti. Registrare in #181 il blocco e il suo perimetro, la motivazione, il responsabile e il prossimo controllo; la PR resta sospesa e mantiene la propria priorità appena l’iter consentito lo permette.
+
+Un’altra PR può avanzare prima di quella bloccata solo se, prima del merge, in #181 risultano registrati l’ordine alternativo e la sua motivazione e sono verificati: assenza di dipendenze nel DAG, assenza di file e contratti condivisi, interazioni semantiche tra le due modifiche (non basta che i file siano diversi). Restano validi i limiti di PR contemporanee, i merge sequenziali, la CI pre e post-merge e la revisione indipendente. Se `main` cambia, la PR sospesa si riallinea e si rivalida sul nuovo SHA secondo il §4.
+
+L’ordine alternativo non riprende né sostituisce un’operazione interrotta, non aggira un controllo e non concede nuovi permessi.
+
 ## 5. Autonomia degli agenti
 
 Nel perimetro approvato, gli agenti procedono autonomamente con:
@@ -253,6 +261,25 @@ Il revisore opera nella sessione indipendente prevista dal §7 e restituisce all
 Tutti i controlli obbligatori della piattaforma e del progetto restano invariati. Se sono richieste approvazioni o la pubblicazione diretta del revisore, rispettarle; non ripetere una richiesta pendente o negata attraverso una sessione o uno strumento differente. Nessun merge senza rapporto indipendente verificabile pubblicato su GitHub, verdetto positivo sullo SHA finale e CI verde come da §18.
 
 Convalida del flusso (23/12/2026, disposizione esplicita del proprietario, #88/#97): nella PR #176 sono stati pubblicati integralmente il [rapporto R1 NON APPROVABILE](https://github.com/zarbopiero963-droid/SIMMER-MASTER/pull/176#issuecomment-7987492495) e il [rapporto R2 APPROVABILE](https://github.com/zarbopiero963-droid/SIMMER-MASTER/pull/176#issuecomment-7987729141), con verifica di corrispondenza dei testi. In entrambe le pubblicazioni non è stata richiesta una conferma aggiuntiva; ciò non garantisce che una futura operazione non richieda approvazione. I blocker R1 sono stati corretti e riesaminati prima del merge. Nessun altro requisito di governance è modificato.
+
+### 7.2 Custodia e stato del rapporto indipendente
+
+Prima della pubblicazione, se la piattaforma lo consente, conservare il rapporto originale in un artefatto durevole e autorizzato, associato a PR, SHA candidato, identificazione funzionale del revisore, data, verdetto, prove e limiti. Registrare un riferimento verificabile e, quando disponibile, l’impronta SHA-256 dei byte originali. Non conservare né trasferire segreti o dati privati.
+
+Per ogni SHA candidato distinguere quattro stati separati:
+
+| Stato | Valori |
+|---|---|
+| Revisione | `NON_AVVIATA`, `IN_CORSO`, `POSITIVA`, `NEGATIVA`, `BLOCCATA` |
+| Pubblicazione | `NON_PUBBLICATA`, `IN_ATTESA`, `PUBBLICATA_VERIFICATA`, `BLOCCATA` |
+| CI | `NON_VERIFICATA`, `IN_CORSO`, `VERDE`, `ROSSA` |
+| Integrazione | `NON_INTEGRATA`, `BLOCCATA`, `INTEGRATA` con SHA risultante su `main` e CI post-merge |
+
+Lo SHA candidato e lo SHA risultante su `main` si registrano distinti. Impronta, custodia privata e riepilogo non sostituiscono la pubblicazione integrale verificata del §7.1. Ogni cambio del candidato invalida gli stati precedenti.
+
+Se un controllo della piattaforma interrompe, nega o lascia in attesa la pubblicazione o l’integrazione, registrare il blocco; non ripetere l’operazione attraverso un altro agente, una sessione o uno strumento, né delegarla. Il merge interessato resta sospeso e si applica il §4.2. Solo il proprietario può autorizzare per iscritto un altro agente a eseguire una nuova integrazione: l’autorizzazione si registra in #181 prima del merge, richiede tutti i criteri del §18 e non annulla un controllo della piattaforma, che se si ripresenta ferma anche il nuovo tentativo. Una nuova revisione autonoma non autorizza il recupero dell’operazione interrotta.
+
+Non dichiarare pubblicato, approvato o integrato ciò che non è stato verificato.
 
 ## 8. Integrità dei test
 
