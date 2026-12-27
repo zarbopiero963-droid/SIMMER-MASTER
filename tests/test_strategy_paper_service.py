@@ -153,6 +153,7 @@ class ServiceCase(unittest.IsolatedAsyncioTestCase):
         program = PaperService({name: (name.upper(), 60000, engine) for name, engine in engines.items()},
                                poll_ms=1000, readers=self.world.readers(), open_socket=self.world.socket)
         program.poll = FAST
+        self.program = program
         return program
 
     @asynccontextmanager
@@ -166,12 +167,17 @@ class ServiceCase(unittest.IsolatedAsyncioTestCase):
             await asyncio.wait_for(asyncio.gather(task, return_exceptions=True), 5)
 
     async def until(self, check, *, tick=False):
+        """``tick`` publishes a new book once the previous one was examined, or after half a second: on a
+        busy machine a book that moves during its own REST check would only produce incidents."""
         limit = time.monotonic() + 30  # generous: CI machines are slow
+        examined, moved = None, 0
         while time.monotonic() < limit:
             if check():
                 return
             if tick:
-                self.world.stamp = now()
+                seen = [(feed["accepted"], feed["refused"]) for feed in self.program.status()["feeds"]]
+                if seen != examined or time.monotonic() - moved > 0.5:
+                    self.world.stamp, examined, moved = now(), seen, time.monotonic()
             await asyncio.sleep(0.004)
         self.fail("condition never reached")
 
