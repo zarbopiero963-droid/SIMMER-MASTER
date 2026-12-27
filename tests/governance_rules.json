@@ -1,6 +1,6 @@
 {
   "_doc": "Registro delle regole permanenti di AGENTS.md verificate da tests/test_governance_drift.py (FU-AGENTS-03, #88). Si aggiorna solo nella stessa PR che modifica AGENTS.md, nei casi del par. 20.",
-  "agents_md_sha256": "71c8c9f6bd39b73c5988a8f201f20e5e57547c8ea96d770314c85337c1d59f01",
+  "agents_md_sha256": "009a4dec70f21649b4eaebfb77318054c8a8841f82919f230d4e4761be04d1df",
   "sections": [
     {
       "number": 0,
@@ -132,7 +132,11 @@
       "Codex coordina entrambi gli sviluppatori, verifica stato e codice",
       "#181 è il registro condiviso obbligatorio per assegnazioni, avanzamenti, blocchi e consegne.",
       "l'esito del coordinamento non sostituisce i controlli o il revisore indipendente",
-      "Un agente indisponibile non blocca il lavoro indipendente e consentito dell'altro"
+      "Un agente indisponibile non blocca il lavoro indipendente e consentito dell'altro",
+      "Una PR bloccata non ferma le attività indipendenti e consentite.",
+      "Una PR aperta e sospesa occupa ancora il posto del suo autore nei limiti del §4",
+      "in #181 risultano registrati l’ordine alternativo e la sua motivazione",
+      "L’ordine alternativo non riprende né sostituisce un’operazione interrotta, non aggira un controllo e non concede nuovi permessi."
     ],
     "6": [
       "**BLOCKER IN SCOPE**",
@@ -148,7 +152,16 @@
       "**rapporto integrale originale**",
       "Tutti i controlli obbligatori della piattaforma e del progetto restano invariati.",
       "Nessun merge senza rapporto indipendente verificabile pubblicato su GitHub",
-      "chi ha implementato una modifica o scritto i test inclusi in quel candidato non ne è revisore indipendente."
+      "chi ha implementato una modifica o scritto i test inclusi in quel candidato non ne è revisore indipendente.",
+      "Per ogni SHA candidato distinguere quattro stati separati",
+      "non sostituiscono la pubblicazione integrale verificata del §7.1.",
+      "non ripetere l’operazione attraverso un altro agente, una sessione o uno strumento, né delegarla.",
+      "Ogni cambio del candidato invalida gli stati precedenti.",
+      "`MERGE_ESEGUITO` da solo non conclude l’integrazione.",
+      "Non ritentare per verificare se il controllo si ripresenta",
+      "non recupera un’operazione interrotta, non trasferisce permessi e non annulla un controllo.",
+      "Una nuova revisione autonoma non autorizza il recupero dell’operazione interrotta.",
+      "Non dichiarare pubblicato, approvato o integrato ciò che non è stato verificato."
     ],
     "8": [
       "eliminare test per ottenere una CI verde;",
