@@ -138,7 +138,7 @@ class SingleJournalTest(unittest.TestCase):
         db.execute("PRAGMA application_id=7")
         db.close()
         self.denied("JOURNAL_FILE_NOT_RECOGNIZED", SXSingleJournal, empty)
-        for pragma in ("user_version=2", "application_id=7"):
+        for pragma in ("user_version=3", "application_id=7"):
             other = self.path.with_name(pragma)
             SXSingleJournal(other)
             db = sqlite3.connect(other)

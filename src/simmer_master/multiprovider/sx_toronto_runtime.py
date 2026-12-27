@@ -112,13 +112,23 @@ def load_read_env(path):
 
 
 def _curl_get(url, key):
-    """Ordinary HTTPS GET; the credential travels in stdin config, not argv."""
-    args = ["/usr/bin/curl", "-q", "--config", "-", "--request", "GET",
+    return _curl(url, key, "GET")
+
+
+def _curl(url, key, method, data=None):
+    """Ordinary HTTPS call, tried once; credential and body travel in stdin config, not argv.
+
+    With ``data`` the answer's body is kept whatever its status: a refused write must say why.
+    """
+    args = ["/usr/bin/curl", "-q", "--config", "-", "--request", method,
             "--silent", "--globoff", "--proto", "=https", "--max-redirs", "0",
             "--noproxy", "*", "--connect-timeout", "5", "--max-time", str(_TIMEOUT),
             "--max-filesize", str(MAX_RESPONSE_BYTES), "--header", "Accept: application/json",
             "--write-out", "\n%{http_code}\n%header{retry-after}", "--url", url]
     config = b"" if key is None else f'header = "x-sx-api-key: {key}"\n'.encode("ascii")
+    if data is not None:
+        quoted = data.replace("\\", "\\\\").replace('"', '\\"')
+        config += f'header = "Content-Type: application/json"\ndata-raw = "{quoted}"\n'.encode("ascii")
     # Do not inherit environment options for proxies, TLS, netrc, curl or credentials.
     try:
         with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -152,11 +162,11 @@ def _curl_get(url, key):
     body, code, retry_after = parts
     if len(body) > MAX_RESPONSE_BYTES or len(code) != 3 or not code.isdigit() or not 100 <= int(code) <= 599:
         raise ReadError("TORONTO_TRANSPORT_FAILED")
-    if code != b"200":
+    if code != b"200" and data is None:
         return int(code), b"", _retry_delay(retry_after) if code == b"429" else None
     if key is not None:
         _reject_secret_echo(body, key)
-    return 200, bytes(body), None
+    return int(code), bytes(body), None
 
 
 def _retry_delay(header):

@@ -1,9 +1,10 @@
 """Durable local record of SX Bet Toronto single orders. No transport, no signing.
 
-Retrospective only: the caller registers an intent already handed over elsewhere
-and later supplies acknowledgements and order/fills views, reduced by
-``sx_v3_order_fixture``. Nothing here authorizes, builds, sends or resends an
-order, and provenance of the evidence is the caller's responsibility.
+``record_intent`` registers an intent already handed over elsewhere; ``claim``
+consumes, once and before the send, the operator's permission for a new one.
+Acknowledgements and order/fills views come later and are reduced by
+``sx_v3_order_fixture``. Nothing here builds, sends or resends an order, and
+provenance of the evidence is the caller's responsibility.
 """
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass
@@ -25,7 +26,7 @@ from .sx_v3_read import TORONTO
 
 ODDS_SCALE = 10**20
 _APPLICATION_ID = 0x53584A31
-_SCHEMA_VERSION = 1
+_SCHEMA_VERSION = 2
 _ORDER_ID = re.compile(r"0x[0-9a-fA-F]{64}")
 _UNBOUND = "unbound"
 _NO_REVISION = datetime.min.replace(tzinfo=timezone.utc)
@@ -43,6 +44,10 @@ _SCHEMA = (
     "PRIMARY KEY(scope,id), FOREIGN KEY(scope,strategy) REFERENCES budget(scope,strategy), "
     "UNIQUE(namespace,client_id), UNIQUE(namespace,order_key))",
 )
+# Version 2. One row per permission consumed: it is never deleted, whatever the outcome.
+_CLAIMS = ("CREATE TABLE claim (scope TEXT NOT NULL, id TEXT NOT NULL, grant_id TEXT NOT NULL, "
+           "grant_terms TEXT NOT NULL, stake INTEGER NOT NULL, answer TEXT, "
+           "PRIMARY KEY(scope,id), FOREIGN KEY(scope,id) REFERENCES intent(scope,id))")
 
 
 class JournalError(ValueError):
@@ -79,6 +84,26 @@ class SingleIntent:
             self.account, TORONTO_CHAIN_ID, self.intent_id, self.client_order_id, order_id,
             self.market_hash, self.user_address, self.wallet, self.outcome_one, self.stake,
             self.tif, self.post_only, self.min_resting, sent_ms)
+
+
+@dataclass(frozen=True, slots=True)
+class SendGrant:
+    """The operator's cumulative permission. Its terms are fixed by the first claim that uses it."""
+    grant_id: str
+    strategy: str
+    max_orders: int
+    max_stake: int
+    max_total_stake: int
+    not_after_ms: int
+
+    def __post_init__(self):
+        _identifier(self.grant_id)
+        _identifier(self.strategy)
+        for value in (self.max_orders, self.max_stake, self.max_total_stake, self.not_after_ms):
+            _integer(value, 1, MAX_UNITS)
+
+    def terms(self):
+        return _dump([self.strategy, self.max_orders, self.max_stake, self.max_total_stake, self.not_after_ms])
 
 
 def _dump(value):
@@ -245,9 +270,13 @@ class SXSingleJournal:
                         db.execute("PRAGMA user_version").fetchone()[0])
             if identity == (_APPLICATION_ID, _SCHEMA_VERSION):
                 return
+            if identity == (_APPLICATION_ID, 1):  # additive: nothing recorded changes
+                db.execute(_CLAIMS)
+                db.execute(f"PRAGMA user_version={_SCHEMA_VERSION}")
+                return
             if identity != (0, 0) or db.execute("SELECT 1 FROM sqlite_master LIMIT 1").fetchone():
                 raise JournalError("JOURNAL_FILE_NOT_RECOGNIZED")
-            for statement in _SCHEMA:
+            for statement in (*_SCHEMA, _CLAIMS):
                 db.execute(statement)
             db.execute(f"PRAGMA application_id={_APPLICATION_ID}")
             db.execute(f"PRAGMA user_version={_SCHEMA_VERSION}")
@@ -333,14 +362,59 @@ class SXSingleJournal:
                     raise JournalError("INTENT_REUSED_WITH_DIFFERENT_INPUT")
                 return _status(row)
             self._totals(db, scope, intent.strategy)
-            try:
-                db.execute("INSERT INTO intent (scope,id,namespace,strategy,client_id,payload,stake,sent_ms,held) "
-                           "VALUES (?,?,?,?,?,?,?,?,?)",
-                           (scope, intent.intent_id, self._namespace(intent.account), intent.strategy,
-                            intent.client_order_id, payload, intent.stake, sent_ms, intent.stake))
-            except sqlite3.IntegrityError:
-                raise JournalError("CLIENT_ORDER_ID_REUSED") from None
+            self._insert(db, scope, intent, payload, sent_ms)
             return "ESITO_INCERTO"
+
+    def _insert(self, db, scope, intent, payload, sent_ms):
+        try:
+            db.execute("INSERT INTO intent (scope,id,namespace,strategy,client_id,payload,stake,sent_ms,held) "
+                       "VALUES (?,?,?,?,?,?,?,?,?)",
+                       (scope, intent.intent_id, self._namespace(intent.account), intent.strategy,
+                        intent.client_order_id, payload, intent.stake, sent_ms, intent.stake))
+        except sqlite3.IntegrityError:
+            raise JournalError("CLIENT_ORDER_ID_REUSED") from None
+
+    def claim(self, intent, grant, *, order_id, now_ms, allowed):
+        """Consume the permission for one send, durably and before it. It is never given back.
+
+        Refusals leave no trace. After a return the order may have been sent,
+        even if the process dies at once: an intent can be claimed only once and
+        what follows is reconciliation. ``allowed`` is the kill switch, asked last.
+        """
+        if type(intent) is not SingleIntent or type(grant) is not SendGrant:
+            raise ValueError("Explicit single intent and grant required")
+        _integer(now_ms, 0, MAX_UNITS)
+        scope, payload = self._scope(intent.account), _intent_payload(intent)
+        with self._tx() as db:
+            if db.execute("SELECT 1 FROM intent WHERE scope=? AND id=?", (scope, intent.intent_id)).fetchone():
+                raise JournalError("INTENT_ALREADY_CLAIMED")
+            used = db.execute("SELECT grant_terms,stake FROM claim WHERE scope=? AND grant_id=?",
+                              (scope, grant.grant_id)).fetchall()
+            if any(row["grant_terms"] != grant.terms() for row in used):
+                raise JournalError("GRANT_IS_IMMUTABLE")
+            if intent.strategy != grant.strategy or now_ms > grant.not_after_ms:
+                raise JournalError("GRANT_NOT_VALID")
+            if (intent.stake > grant.max_stake or len(used) >= grant.max_orders
+                    or sum(row["stake"] for row in used) + intent.stake > grant.max_total_stake):
+                raise JournalError("GRANT_EXHAUSTED")
+            if self._totals(db, scope, intent.strategy)["available"] < intent.stake:
+                raise JournalError("BUDGET_EXCEEDED")
+            self._insert(db, scope, intent, payload, now_ms)
+            self._bind_order(db, self._row(db, scope, intent.intent_id), order_id)
+            db.execute("INSERT INTO claim (scope,id,grant_id,grant_terms,stake) VALUES (?,?,?,?,?)",
+                       (scope, intent.intent_id, grant.grant_id, grant.terms(), intent.stake))
+            if allowed() is not True:
+                raise JournalError("KILL_SWITCH")
+
+    def record_answer(self, account, intent_id, answer):
+        """Keep the first thing learnt about the send itself, as a code. It closes nothing."""
+        scope = self._scope(account)
+        if type(answer) is not str or re.fullmatch(r"[A-Z0-9_]{1,64}", answer) is None:
+            raise JournalError("INVALID_ANSWER")
+        with self._tx() as db:
+            if not db.execute("UPDATE claim SET answer=coalesce(answer,?) WHERE scope=? AND id=?",
+                              (answer, scope, intent_id)).rowcount:
+                raise JournalError("UNKNOWN_CLAIM")
 
     @staticmethod
     def _bind_order(db, row, order_id):
@@ -463,7 +537,9 @@ class SXSingleJournal:
     def intent(self, account, intent_id):
         with self._tx() as db:
             row = self._row(db, self._scope(account), intent_id)
-            return {"intent_id": row["id"], "strategy": row["strategy"], "status": _status(row),
+            claim = db.execute("SELECT grant_id,answer FROM claim WHERE scope=? AND id=?",
+                               (row["scope"], intent_id)).fetchone()
+            return {"grant_id": claim and claim["grant_id"], "send_answer": claim and claim["answer"], "intent_id": row["id"], "strategy": row["strategy"], "status": _status(row),
                     "detail": row["result"], "create_ack": row["ack"], "cancel_ack": row["cancel_ack"],
                     "order_id": row["order_id"], "client_order_id": row["client_id"],
                     "stake": row["stake"], "held": row["held"], "realized_pnl": row["realized"],
