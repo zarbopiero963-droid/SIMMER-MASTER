@@ -42,15 +42,46 @@ Write-Output 'FIXTURE_ACL_PRIVATE'
 """
 ACL_CHILD_CHECK = r"""
 $ErrorActionPreference = 'Stop'
-$sid = [System.Security.Principal.WindowsIdentity]::GetCurrent().User
+$identity = [System.Security.Principal.WindowsIdentity]::GetCurrent()
+$user = $identity.User.Value
+$admin = 'S-1-5-32-544'
 $actual = Get-Acl -LiteralPath $env:R26_FIXTURE_PRIVATE
+$owner = $actual.GetOwner([System.Security.Principal.SecurityIdentifier]).Value
 $rules = @($actual.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))
-if ($actual.GetOwner([System.Security.Principal.SecurityIdentifier]) -ne $sid -or
-    $rules.Count -lt 1 -or @($rules | Where-Object {
-        $_.IdentityReference -ne $sid -or $_.AccessControlType -ne 'Allow'
-    }).Count -ne 0) { throw 'FIXTURE_CHILD_ACL_NOT_PRIVATE' }
-Write-Output 'FIXTURE_CHILD_ACL_PRIVATE'
+# Windows token default owner may be built-in Administrators on an elevated
+# runner. Never grant, modify, or accept any other principal here.
+$legacy = $env:R26_FIXTURE_NATIVE_MKDIR_ACL -eq '0'
+$allowed = @($rules | Where-Object {
+    $_.AccessControlType -ne 'Allow' -or
+    ($_.IdentityReference.Value -ne $user -and ($legacy -or $_.IdentityReference.Value -ne $admin))
+}).Count -eq 0
+$userFull = @($rules | Where-Object {
+    $_.IdentityReference.Value -eq $user -and $_.AccessControlType -eq 'Allow' -and
+    ($_.FileSystemRights -band [System.Security.AccessControl.FileSystemRights]::FullControl) -eq
+        [System.Security.AccessControl.FileSystemRights]::FullControl
+}).Count -ge 1
+$inherited = @($rules | Where-Object { -not $_.IsInherited }).Count -eq 0
+[ordered]@{
+    owner_user = ($owner -eq $user)
+    owner_admin_default = ($owner -eq $admin -and $identity.Owner.Value -eq $admin)
+    rules_allowed = ($rules.Count -gt 0 -and $allowed)
+    user_full_control = $userFull
+    all_inherited = $inherited
+    rule_count = $rules.Count
+} | ConvertTo-Json -Compress
 """
+DISTRIBUTION_CHECK = """
+from importlib.metadata import distribution
+from pathlib import Path
+import sys
+d = distribution('simmer-master')
+assert d.version == '0.0.0'
+assert Path(d.locate_file('')).resolve().is_relative_to(Path(sys.prefix).resolve())
+assert d.read_text('METADATA') == 'Metadata-Version: 2.1\\nName: simmer-master\\nVersion: 0.0.0\\n'
+assert d.read_text('WHEEL') == 'Wheel-Version: 1.0\\nGenerator: fixture\\nRoot-Is-Purelib: true\\nTag: py3-none-any\\n'
+print('FIXTURE_DISTRIBUTION_MATCH')
+"""
+
 
 
 def fixture_bundle(root):
@@ -94,6 +125,29 @@ class ArtifactOnlyFixture(unittest.TestCase):
         self.assertEqual(run.returncode, 0, "native fixture ACL precondition failed")
         self.assertEqual(run.stdout.strip(), marker)
 
+    def assert_child_acl(self, path):
+        # 0o700 is specially handled on Windows as of CPython 3.11.10 /
+        # 3.12.4; older interpreters rely on the private parent's inherited ACL.
+        native = sys.version_info >= (3, 13) or (
+            sys.version_info[:2] == (3, 12) and sys.version_info.micro >= 4) or (
+            sys.version_info[:2] == (3, 11) and sys.version_info.micro >= 10)
+        env = self.bin_env | {"R26_FIXTURE_PRIVATE": str(path),
+                              "R26_FIXTURE_NATIVE_MKDIR_ACL": "1" if native else "0"}
+        run = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ACL_CHILD_CHECK],
+                             env=env, cwd=self.private, capture_output=True, text=True, timeout=30)
+        self.assertEqual(run.returncode, 0, "native fixture child ACL inspection failed")
+        acl = json.loads(run.stdout)
+        self.assertEqual(set(acl), {"owner_user", "owner_admin_default", "rules_allowed",
+                                    "user_full_control", "all_inherited", "rule_count"})
+        self.assertTrue(all(type(acl[k]) is bool for k in acl if k != "rule_count"))
+        self.assertTrue(type(acl["rule_count"]) is int and acl["rule_count"] > 0)
+        # Redacted booleans only: neither SID, account name, nor directory path.
+        print("FIXTURE_CHILD_ACL", json.dumps(acl, sort_keys=True))
+        self.assertTrue(acl["owner_user"] or acl["owner_admin_default"], acl)
+        self.assertTrue(acl["rules_allowed"] and acl["user_full_control"], acl)
+        if not native:
+            self.assertTrue(acl["all_inherited"], acl)
+
     def test_real_empty_wheel_install_receipt_and_existing_target(self):
         # Linux also exercises the fixture generator, not the Windows ACL checks.
         target = self.private / "new release"
@@ -106,9 +160,12 @@ class ArtifactOnlyFixture(unittest.TestCase):
         self.assertFalse((target / ".verified_wheels").exists())
         python = target / "venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
         self.assertEqual(self.invoke(python, "-I", "-m", "pip", "--disable-pip-version-check", "check").returncode, 0)
+        installed = self.invoke(python, "-I", "-c", DISTRIBUTION_CHECK)
+        self.assertEqual(installed.returncode, 0, "fixture distribution not installed or metadata mismatch")
+        self.assertEqual(installed.stdout.strip(), "FIXTURE_DISTRIBUTION_MATCH")
         if os.name == "nt":
-            self.assert_acl(target, ACL_CHILD_CHECK, "FIXTURE_CHILD_ACL_PRIVATE")
-            self.assert_acl(receipt, ACL_CHILD_CHECK, "FIXTURE_CHILD_ACL_PRIVATE")
+            self.assert_child_acl(target)
+            self.assert_child_acl(receipt)
         deny = self.invoke(sys.executable, "-I", INSTALLER, self.bundle, self.pin, target)
         self.assertNotEqual(deny.returncode, 0)
         self.assertEqual(receipt.read_bytes(), original)
