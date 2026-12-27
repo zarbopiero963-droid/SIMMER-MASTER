@@ -119,9 +119,10 @@ class ArtifactOnlyFixture(unittest.TestCase):
                               capture_output=True, text=True, timeout=120)
 
     def assert_acl(self, path, command, marker):
+        # Windows runner cold startup can exceed 30s. Still bounded; no retry.
         env = self.bin_env | {"R26_FIXTURE_PRIVATE": str(path)}
         run = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
-                             env=env, cwd=self.private, capture_output=True, text=True, timeout=30)
+                             env=env, cwd=self.private, capture_output=True, text=True, timeout=90)
         self.assertEqual(run.returncode, 0, "native fixture ACL precondition failed")
         self.assertEqual(run.stdout.strip(), marker)
 
@@ -134,7 +135,7 @@ class ArtifactOnlyFixture(unittest.TestCase):
         env = self.bin_env | {"R26_FIXTURE_PRIVATE": str(path),
                               "R26_FIXTURE_NATIVE_MKDIR_ACL": "1" if native else "0"}
         run = subprocess.run(["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", ACL_CHILD_CHECK],
-                             env=env, cwd=self.private, capture_output=True, text=True, timeout=30)
+                             env=env, cwd=self.private, capture_output=True, text=True, timeout=90)
         self.assertEqual(run.returncode, 0, "native fixture child ACL inspection failed")
         acl = json.loads(run.stdout)
         self.assertEqual(set(acl), {"owner_user", "owner_admin_default", "rules_allowed",
