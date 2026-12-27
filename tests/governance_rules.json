@@ -1,6 +1,6 @@
 {
   "_doc": "Registro delle regole permanenti di AGENTS.md verificate da tests/test_governance_drift.py (FU-AGENTS-03, #88). Si aggiorna solo nella stessa PR che modifica AGENTS.md, nei casi del par. 20.",
-  "agents_md_sha256": "09cc59808eeae5f4bfbbaf4f4eebdb1a09961b3486ff8fe70919c7f9766cade7",
+  "agents_md_sha256": "71c8c9f6bd39b73c5988a8f201f20e5e57547c8ea96d770314c85337c1d59f01",
   "sections": [
     {
       "number": 0,
@@ -119,7 +119,20 @@
       "Escludere dalla concorrenza attività che condividono qualsiasi file",
       "Nessuna modifica concorrente dello stesso artefatto, anche se generato.",
       "Dichiarare in #181 l’ordine di integrazione e il responsabile unico del singolo passaggio",
-      "Registrare e verificare in #181 ogni cambio di ordine o subentro prima del merge."
+      "Registrare e verificare in #181 ogni cambio di ordine o subentro prima del merge.",
+      "solo dopo il merge della PR documentale dedicata e la sua CI post-merge verde",
+      "Fino a quel momento resta ammessa **una sola PR applicativa**",
+      "Dot e Claude Code sono sviluppatori operativi alla pari, esclusivamente nel perimetro già autorizzato",
+      "**due PR applicative contemporanee al massimo, una per sviluppatore**",
+      "Nessun nuovo permesso operativo sui provider, nessuna delega o aggiramento delle operazioni riservate al titolare",
+      "Roadmap, attività sospese e mandato restano invariati; LIVE OFF, MAINNET WRITE OFF, budget reale 0 €.",
+      "nessuna interruzione, riavvio, modifica o carico concorrente VPS, soglia RAM 1,5 GiB invariata",
+      "Dopo ogni merge, la seconda PR eventualmente aperta va riallineata a `main`",
+      "ripetere test, CI e revisione indipendente in sessione separata sul nuovo SHA esatto",
+      "Codex coordina entrambi gli sviluppatori, verifica stato e codice",
+      "#181 è il registro condiviso obbligatorio per assegnazioni, avanzamenti, blocchi e consegne.",
+      "l'esito del coordinamento non sostituisce i controlli o il revisore indipendente",
+      "Un agente indisponibile non blocca il lavoro indipendente e consentito dell'altro"
     ],
     "6": [
       "**BLOCKER IN SCOPE**",
@@ -166,6 +179,11 @@
       "**CONFERMATO**",
       "Un rifiuto locale dopo l'invio non dimostra che l'ordine non sia stato eseguito.",
       "Non ripetere automaticamente ordini con esito incerto"
+    ],
+    "17": [
+      "44 PR residue stimate (36 base + 8 riserva, #246 già inclusa)",
+      "Codex aggiorna il saldo dopo ogni integrazione verificata dalla CI post-merge",
+      "Ogni cinque integrazioni riconciliare stime, sovrapposizioni e riserve"
     ],
     "18": [
       "la CI è verde sul commit finale;",
