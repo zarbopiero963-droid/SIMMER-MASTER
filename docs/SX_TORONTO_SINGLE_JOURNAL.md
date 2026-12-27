@@ -1,8 +1,8 @@
 # SX Bet Toronto — registro durevole dell'ordine singolo
 
-Tranche L1 (#115, #181). Modulo: `simmer_master.multiprovider.sx_single_journal`.
+Tranche L1 (#115, #181). Modulo: `simmer_master.multiprovider.sx_single_journal`. L'invio è descritto in [SX_TORONTO_SINGLE_SEND.md](SX_TORONTO_SINGLE_SEND.md).
 
-Il registro conserva a posteriori gli intenti di ordine singolo e ciò che viene osservato dopo, con contabilità separata per strategia. **È retrospettivo e non esecutivo:** non autorizza, non firma, non costruisce un payload, non contatta il provider, non reinvia e non espone strumenti MCP. Accetta solo account con profilo Toronto. L1 resta **RESIDUA**.
+Il registro conserva a posteriori gli intenti di ordine singolo e ciò che viene osservato dopo, con contabilità separata per strategia. **Non è esecutivo:** non firma, non costruisce un payload, non contatta il provider, non reinvia e non espone strumenti MCP. Con `claim` consuma, una sola volta e prima dell'invio, il permesso dell'operatore. Accetta solo account con profilo Toronto. L1 resta **RESIDUA**.
 
 ## Uso
 
@@ -31,7 +31,7 @@ RIFIUTATO (AGENTS.md §11) riguarda i blocchi prima dell'invio, che questo regis
 - **Fill tardivi.** Un fill dopo la chiusura viene registrato.
 - **Regolamento.** Il provider conserva gli ordini inattivi per circa 10–20 minuti. Con uno stato terminale già **accettato**, `observe(order=None, …)` riusa quello stato e aggiorna solo i fill. Senza stato terminale accettato, un ordine assente non prova nulla.
 
-Sono garanzie del registro locale, non un'idempotenza del provider. Il file deve essere privato (`0600`), di proprietà del processo e senza collegamenti simbolici o fisici. Anche la cartella deve essere privata: il registro non la controlla.
+Sono garanzie del registro locale, non un'idempotenza del provider. Lo schema 2 aggiunge la tabella dei permessi consumati. Un registro dello schema 1 viene aggiornato all'apertura, nella stessa transazione, senza modificare i dati; le versioni precedenti del programma rifiutano poi il file aggiornato. Il file deve essere privato (`0600`), di proprietà del processo e senza collegamenti simbolici o fisici. Anche la cartella deve essere privata: il registro non la controlla.
 
 ## Limiti e lavoro residuo
 
@@ -45,4 +45,4 @@ Sono garanzie del registro locale, non un'idempotenza del provider. Il file deve
 - Un ordine terminale senza fill chiude a zero anche se un ACK dichiarava un'esecuzione o se `remainingSize` è inferiore allo stake: vale la vista che il chiamante dichiara completa. Un fill tardivo viene comunque registrato.
 - `min_resting` e la griglia delle quote dipendono dai metadati dinamici: la validazione spetta alla tranche che costruisce l'ordine.
 - L'impegno copre l'intero stake fino al regolamento e non anticipa i rimborsi di capital efficiency.
-- Restano fuori: consumo unico dell'invio, grant, revoca e kill switch per Toronto, costruzione e firma dell'ordine, trasporto, strumenti MCP, collegamento allo scheduler, parlay, quarter-line e bet credit.
+- Restano fuori: strumenti MCP, collegamento allo scheduler, parlay, quarter-line e bet credit.
