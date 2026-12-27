@@ -180,9 +180,9 @@ Se sono disponibili due agenti, assegnare dinamicamente attività indipendenti s
 
 ### 4.2 Continuità quando una PR è bloccata
 
-Una PR bloccata non ferma le attività indipendenti. Registrare in #181 il blocco e il suo perimetro, la motivazione, il responsabile e il prossimo controllo; la PR resta sospesa e mantiene la propria priorità appena l’iter consentito lo permette.
+Una PR bloccata non ferma le attività indipendenti e consentite. Registrare in #181 il blocco e il suo perimetro, la motivazione, il responsabile e il prossimo controllo; la PR resta sospesa e riprende la propria priorità appena l’iter consentito lo permette. Una PR aperta e sospesa occupa ancora il posto del suo autore nei limiti del §4: finché resta aperta, lo stesso autore può preparare il lavoro successivo senza aprire un’altra PR applicativa.
 
-Un’altra PR può avanzare prima di quella bloccata solo se, prima del merge, in #181 risultano registrati l’ordine alternativo e la sua motivazione e sono verificati: assenza di dipendenze nel DAG, assenza di file e contratti condivisi, interazioni semantiche tra le due modifiche (non basta che i file siano diversi). Restano validi i limiti di PR contemporanee, i merge sequenziali, la CI pre e post-merge e la revisione indipendente. Se `main` cambia, la PR sospesa si riallinea e si rivalida sul nuovo SHA secondo il §4.
+Un’altra PR può avanzare prima di quella bloccata solo se, prima del merge, in #181 risultano registrati l’ordine alternativo e la sua motivazione e sono verificati: assenza di dipendenze nel DAG, assenza di file e contratti condivisi, assenza di interazioni semantiche incompatibili tra le due modifiche (non basta che i file siano diversi). Restano validi i limiti di PR contemporanee, i merge sequenziali, la CI pre e post-merge e la revisione indipendente. Se `main` cambia, la PR sospesa si riallinea e si rivalida sul nuovo SHA secondo il §4.
 
 L’ordine alternativo non riprende né sostituisce un’operazione interrotta, non aggira un controllo e non concede nuovi permessi.
 
@@ -264,20 +264,20 @@ Convalida del flusso (23/12/2026, disposizione esplicita del proprietario, #88/#
 
 ### 7.2 Custodia e stato del rapporto indipendente
 
-Prima della pubblicazione, se la piattaforma lo consente, conservare il rapporto originale in un artefatto durevole e autorizzato, associato a PR, SHA candidato, identificazione funzionale del revisore, data, verdetto, prove e limiti. Registrare un riferimento verificabile e, quando disponibile, l’impronta SHA-256 dei byte originali. Non conservare né trasferire segreti o dati privati.
+Prima della pubblicazione, se la piattaforma lo consente, conservare il rapporto originale in un artefatto durevole, in un luogo già autorizzato dal proprietario per il progetto, associato a PR, SHA candidato, identificazione funzionale del revisore, data, verdetto, prove e limiti. Registrare un riferimento verificabile e, quando disponibile, l’impronta SHA-256 dei byte originali. Non conservare né trasferire segreti o dati privati. Se la custodia non è possibile, dichiararlo: il §7.1 resta invariato.
 
-Per ogni SHA candidato distinguere quattro stati separati:
+Per ogni SHA candidato distinguere quattro stati separati, registrati in #181 dal responsabile del passaggio (sono distinti dagli stati della coda del §4.1):
 
 | Stato | Valori |
 |---|---|
 | Revisione | `NON_AVVIATA`, `IN_CORSO`, `POSITIVA`, `NEGATIVA`, `BLOCCATA` |
 | Pubblicazione | `NON_PUBBLICATA`, `IN_ATTESA`, `PUBBLICATA_VERIFICATA`, `BLOCCATA` |
-| CI | `NON_VERIFICATA`, `IN_CORSO`, `VERDE`, `ROSSA` |
-| Integrazione | `NON_INTEGRATA`, `BLOCCATA`, `INTEGRATA` con SHA risultante su `main` e CI post-merge |
+| CI | `NON_VERIFICATA`, `IN_CORSO`, `VERDE`, `ROSSA`, `NON_CONCLUSA` (annullata, scaduta o saltata) |
+| Integrazione | `NON_INTEGRATA`, `IN_ATTESA`, `BLOCCATA`, `MERGE_ESEGUITO` con SHA risultante su `main`, `POST_MERGE_VERIFICATO` |
 
-Lo SHA candidato e lo SHA risultante su `main` si registrano distinti. Impronta, custodia privata e riepilogo non sostituiscono la pubblicazione integrale verificata del §7.1. Ogni cambio del candidato invalida gli stati precedenti.
+Solo `VERDE` soddisfa il requisito di CI. `POST_MERGE_VERIFICATO` richiede la CI post-merge verde sullo SHA risultante; `MERGE_ESEGUITO` da solo non conclude l’integrazione. Lo SHA candidato e lo SHA risultante su `main` si registrano distinti. Impronta, custodia privata e riepilogo non sostituiscono la pubblicazione integrale verificata del §7.1. Ogni cambio del candidato invalida gli stati precedenti.
 
-Se un controllo della piattaforma interrompe, nega o lascia in attesa la pubblicazione o l’integrazione, registrare il blocco; non ripetere l’operazione attraverso un altro agente, una sessione o uno strumento, né delegarla. Il merge interessato resta sospeso e si applica il §4.2. Solo il proprietario può autorizzare per iscritto un altro agente a eseguire una nuova integrazione: l’autorizzazione si registra in #181 prima del merge, richiede tutti i criteri del §18 e non annulla un controllo della piattaforma, che se si ripresenta ferma anche il nuovo tentativo. Una nuova revisione autonoma non autorizza il recupero dell’operazione interrotta.
+Se un controllo della piattaforma interrompe, nega o lascia in attesa la pubblicazione o l’integrazione, registrare il blocco; non ripetere l’operazione attraverso un altro agente, una sessione o uno strumento, né delegarla. Il merge interessato resta sospeso e si applica il §4.2. Non ritentare per verificare se il controllo si ripresenta: il blocco si chiarisce o si risolve per la via ordinaria prevista dalla piattaforma. Il subentro organizzativo registrato secondo il §4 riguarda attività già consentite: non recupera un’operazione interrotta, non trasferisce permessi e non annulla un controllo. Una nuova revisione autonoma non autorizza il recupero dell’operazione interrotta.
 
 Non dichiarare pubblicato, approvato o integrato ciò che non è stato verificato.
 
