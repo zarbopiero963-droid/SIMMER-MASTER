@@ -113,10 +113,22 @@ In caso di arresto incerto la consultazione diagnostica del registro resta separ
 dalla disponibilità del servizio; la riconciliazione verificata resta obbligatoria.
 
 Ogni avviso è una riga `NOTICE {…}` su standard error, conservata da systemd
-(`journalctl -u simmer-paper`), senza client AI. Dopo un crash può ripetersi, con lo
-stesso `seq`; non si perde. Un canale bloccato o chiuso non ferma il programma: `status`
-mostra `notices` `WAITING` o `FAILED` e gli avvisi restano nel ledger. Invii esterni (posta, Telegram) non ci sono:
-richiederebbero una credenziale.
+(`journalctl -u simmer-paper`), senza client AI. Un callback locale ritornato
+normalmente viene confermato nel prefisso contiguo del conto, anche se un
+avviso successivo fallisce. In caso di errore o conferma incerta non si
+avanza il cursore oltre il prefisso confermato. Il canale resta
+at-least-once: un crash tra consegna e conferma, una conferma non persistita
+o un callback che consegna ma poi solleva un errore può ripetere l'avviso
+con la stessa coppia conto/`seq`. Non è una garanzia exactly-once verso stderr
+o un destinatario esterno. Uno stato iniziale non ancora ispezionato è
+`WAITING`; il risultato diagnostico per conto resta separato, e nel
+campo aggregato `notices` (schema invariato) `FAILED` prevale su `WAITING`,
+che prevale su `OK`. Un errore non viene cancellato dal successo di un
+altro conto né durante un tentativo non ancora confermato. `OK` indica
+l'ultimo controllo/conferma del canale, non la completezza di tutta la
+coda. Un canale bloccato o chiuso non ferma il programma. Invii esterni
+(posta, Telegram) non ci sono: richiederebbero una credenziale e
+un protocollo idempotente verificato.
 
 ## Regolamento
 

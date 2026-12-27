@@ -338,7 +338,11 @@ class PaperService:
         self.publish, self.notify, self.clock, self.open_socket = publish, notify, clock, open_socket
         self.started, self.sources, self.unbound, self.leaving = clock(), {}, {}, []
         self.retired = {}  # retain diagnostic evidence until the task is fully retired
-        self.telling, self.notices, self.exposed = None, "OK", {}  # notices on their way, and holdings without protections
+        self.telling, self.exposed = None, {}
+        # A newly started process has not inspected its local notification
+        # queues. Keep per-account diagnostic health, not a financial state.
+        self._notice_states = dict.fromkeys(accounts, "WAITING")
+        self.notices = "WAITING" if accounts else "OK"
 
     def _drop(self, key):
         source, task = self.sources.pop(key)
@@ -443,29 +447,57 @@ class PaperService:
             task.result()  # an accounting error stops the program; a busy ledger is tried again
         self.telling = asyncio.create_task(self._send())
 
+    def _notice_state(self, account, state):
+        self._notice_states[account] = state
+        values = self._notice_states.values()
+        self.notices = "FAILED" if "FAILED" in values else "WAITING" if "WAITING" in values else "OK"
+
     async def _send(self):
-        """A channel that nobody reads, or that is closed, must never hold the protections up."""
+        """Confirm only definitely completed local callbacks; never hold up the program."""
         loop = asyncio.get_running_loop()
         for account, (_, _, engine) in self.accounts.items():
-            notices = self.guard(engine.undelivered)
+            try:
+                notices = self.guard(engine.undelivered)
+            except FeedError as exc:
+                if str(exc) != "LEDGER_BUSY":
+                    raise
+                self._notice_state(account, "FAILED")
+                continue
             if not notices:
+                self._notice_state(account, "OK")
                 continue
             written = loop.create_future()
 
             def write(account=account, notices=notices, written=written):
+                last = None
                 try:
                     for notice in notices:
                         self.notify({"account": account, **notice})
-                    done = True
-                except Exception:  # they stay in the ledger and are tried again
-                    done = False
+                        # Record only a callback that returned normally.
+                        last = notice["seq"]
+                    complete = True
+                except Exception:
+                    complete = False
+                result = (last, complete)
                 with suppress(RuntimeError):  # the program has ended meanwhile
-                    loop.call_soon_threadsafe(lambda: written.done() or written.set_result(done))
-            self.notices = "WAITING"
-            Thread(target=write, daemon=True, name="notices").start()  # a daemon: a stuck write must not delay the exit
-            self.notices = "OK" if await written else "FAILED"
-            if self.notices == "OK":
-                self.guard(engine.delivered, notices[-1]["seq"])
+                    loop.call_soon_threadsafe(lambda: written.done() or written.set_result(result))
+            # Retain a previous failure while its retry is in flight.
+            if self._notice_states[account] != "FAILED":
+                self._notice_state(account, "WAITING")
+            Thread(target=write, daemon=True, name="notices").start()
+            last, complete = await written
+            # A confirmed prefix can be persisted even though a later callback
+            # failed. It remains at-least-once if acknowledgement itself fails
+            # or if the process stops in the delivery/confirmation window.
+            if last is not None:
+                try:
+                    self.guard(engine.delivered, last)
+                except FeedError as exc:
+                    if str(exc) != "LEDGER_BUSY":
+                        raise
+                    self._notice_state(account, "FAILED")
+                    continue
+            self._notice_state(account, "OK" if complete else "FAILED")
 
     async def _last_notices(self):
         """A short wait for the notices of the stop itself; what remains is sent at the next start."""
