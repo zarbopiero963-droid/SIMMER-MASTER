@@ -242,12 +242,13 @@ class PaperLedger:
             raise ValueError("PAPER inspection requires rollback journal mode")
 
     @contextmanager
-    def _connect(self, *, initializing=False):
-        with _LOCAL_CONNECTIONS, self._local_connection(initializing=initializing) as con:
+    def _connect(self, *, initializing=False, wait_s=5.0):
+        """``wait_s``: patience with another process that holds the file; every ledger here waits meanwhile."""
+        with _LOCAL_CONNECTIONS, self._local_connection(initializing=initializing, wait_s=wait_s) as con:
             yield con
 
     @contextmanager
-    def _local_connection(self, *, initializing):
+    def _local_connection(self, *, initializing, wait_s):
         for directory in (self.root, self.path):
             if (private_dir(directory).stat().st_uid != os.geteuid()
                     or directory.resolve(strict=True) != directory):
@@ -268,7 +269,7 @@ class PaperLedger:
                     if (self.path / (_DB + suffix)).exists():
                         raise ValueError("PAPER inspection requires rollback journal mode")
             con = sqlite3.connect(db.as_uri() + ("?mode=ro" if read_only else "?mode=rw"),
-                                  uri=True, isolation_level=None)
+                                  uri=True, isolation_level=None, timeout=wait_s)
             if read_only:
                 self._inspection_header(db, fd)
                 if con.execute("PRAGMA journal_mode").fetchone() != ("delete",):

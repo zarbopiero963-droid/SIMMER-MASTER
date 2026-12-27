@@ -57,6 +57,8 @@ _WORKING = "state IN ('RUNNING','SUSPENDED')"
 _NOTICES = ("SERVICE_STARTED", "SERVICE_STOPPED", "FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "INCIDENT_CLOSED",
             "STOP_LOSS", "TAKE_PROFIT", "TRAILING_STOP", "HEDGE", "HEDGE_CLOSED", "CASHOUT", "RULE", "SETTLED",
             "RESULT_UNUSABLE", "HALTED", "RELEASED", "EVALUATION_DENIED")
+# Patience with a ledger another process holds: feeds and protections wait meanwhile, notices are tried again.
+_NOTICE_READ_S, _NOTICE_CONFIRM_S = 0.05, 0.5
 DENIALS = ("REFUSED", "REVOKED", "PERMANENT")  # only an operator's new start asks the provider again
 INCIDENTS = ("TEMPORARY", "RATE_LIMITED", *DENIALS)
 _CLEAN = 3  # good books in a row before entries are allowed again after an incident
@@ -716,20 +718,24 @@ class PaperStrategyEngine:
 
     def undelivered(self):
         """Notices not yet confirmed with delivered(); a crash in between repeats them, never loses them."""
-        with self._ledger._connect() as con:
+        with self._ledger._connect(wait_s=_NOTICE_READ_S) as con:
             last = con.execute("SELECT seq FROM ps_delivered").fetchone() or (0,)
-        return self.events(after=last[0], notices=True)
+            return self._events(con, last[0], 100, True)
 
     def delivered(self, seq):
-        with self._ledger._connect() as con:
+        with self._ledger._connect(wait_s=_NOTICE_CONFIRM_S) as con:
             con.execute("INSERT INTO ps_delivered VALUES (1,?) ON CONFLICT(id) DO UPDATE SET seq=max(seq,excluded.seq)", (seq,))
 
     def events(self, *, after=0, limit=100, notices=False):
         if type(after) is not int or after < 0 or type(limit) is not int or not 1 <= limit <= 100 or type(notices) is not bool:
             raise EngineError("ENGINE_PAGE")
-        kinds = " AND kind IN (%s)" % ",".join("?" * len(_NOTICES)) if notices else ""
         with self._ledger._connect() as con:
-            return [{"seq": seq, "strategy": strategy, "at_ms": stamp, "kind": kind, "receipt": receipt,
+            return self._events(con, after, limit, notices)
+
+    @staticmethod
+    def _events(con, after, limit, notices):
+        kinds = " AND kind IN (%s)" % ",".join("?" * len(_NOTICES)) if notices else ""
+        return [{"seq": seq, "strategy": strategy, "at_ms": stamp, "kind": kind, "receipt": receipt,
                      **json.loads(detail)} for seq, strategy, stamp, kind, receipt, detail in con.execute(
                          f"SELECT * FROM ps_events WHERE seq>?{kinds} ORDER BY seq LIMIT ?",
                          (after, *(_NOTICES if notices else ()), limit))]
