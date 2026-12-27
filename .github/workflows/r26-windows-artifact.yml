@@ -1,0 +1,35 @@
+name: R26 Windows artifact-only
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'ops/portable/**'
+      - 'tests/hard/test_r26_windows_artifact.py'
+      - '.github/workflows/r26-windows-artifact.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'ops/portable/**'
+      - 'tests/hard/test_r26_windows_artifact.py'
+      - '.github/workflows/r26-windows-artifact.yml'
+permissions:
+  contents: read
+jobs:
+  native-windows-artifact:
+    # Standard ephemeral public-repository runner, no artifact upload.
+    if: github.event.repository.private == false
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.11'
+      - name: Native private fixture and empty-wheel offline install
+        shell: pwsh
+        run: |
+          if ($env:RUNNER_OS -ne 'Windows') { throw 'WINDOWS_NATIVE_REQUIRED' }
+          python -I tests/hard/test_r26_windows_artifact.py -v
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

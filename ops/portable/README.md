@@ -107,6 +107,34 @@ sandbox di build o un'attestazione di provenienza/hash-lock della filiera.
 Il digest prova che il pacchetto è quello di quella run. Non attesta la
 provenienza delle dipendenze pubbliche scaricate, che non sono bloccate per hash.
 
+## Gate Windows nativo, soltanto artefatto fittizio
+
+Il workflow `r26-windows-artifact.yml` usa il runner Windows standard
+effimero su repository pubblico e non carica artefatti. Se il repository
+diventa privato, il job non viene eseguito: un esito saltato non vale come
+qualificazione. Python 3.11, wheel vuoto senza codice applicativo né
+dipendenze, venv e pip offline, ricevuta, rifiuto di pin errato e
+destinazione già esistente. Su Windows la prova crea una directory fixture
+con ACL privata e la verifica nativamente, verifica metadata della distribuzione realmente installata nel venv e ACL
+effettive della release/ricevuta. La regola fixture ammette l'owner utente
+o il gruppo Administrators quando è il default owner del token, come
+documentato da Windows; nessun altro principal. Per CPython Windows prima
+del backport 0o700 (3.11.10/3.12.4) richiede ACE ereditate solo dell'utente;
+con il backport sono ammessi anche Administrators come da documentazione,
+sempre con controllo pieno dell'utente e nessun altro ACE. Riferimenti:
+[Windows TOKEN_OWNER](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-token_owner),
+[Python os.mkdir](https://docs.python.org/3.11/library/os.html#os.mkdir).
+La prova rifiuta una junction nativa
+nell'antenato e l'inventario Linux prima di creare la release. Nessuna
+directory dell'utente, credenziale, programma installato in produzione,
+accesso provider o servizio. Non dimostra che l'installer applichi ACL a
+percorsi arbitrari: quelle restano un prerequisito esterno da verificare.
+Non certifica l'intera installazione Windows del programma, le dipendenze
+native, la migrazione, il servizio Windows o il C13 gestito Linux.
+La prova effettiva Windows è distinta dal test di fixture eseguito su Linux.
+Il vincolo pip `--no-index` e l'ambiente ridotto non sono isolamento di
+rete a livello OS; nessuna garanzia di egress generale.
+
 ## Linux / Windows: avvio, stop, readiness e backup
 
 Usare il Python del venv: `release/venv/bin/python` su Linux, oppure
