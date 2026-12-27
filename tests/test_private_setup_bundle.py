@@ -49,7 +49,12 @@ jobs:
 """
 
 FAKE = r"""#!/usr/bin/env bash
-. "$CONFIG"
+. "${0%/*}/config"
+for key in CONFIG LEAK PIP_INDEX_URL PIP_EXTRA_INDEX_URL PIP_FIND_LINKS PIP_TRUSTED_HOST PIP_CERT PYTHONPATH PYTHONHOME HTTPS_PROXY ALL_PROXY SYNTHETIC_CREDENTIAL XDG_CONFIG_HOME; do
+  if [[ -v "$key" ]]; then echo INHERITED_BUILD_VARIABLE >&2; exit 7; fi
+done
+if [[ "${PIP_CONFIG_FILE:-}" != /dev/null ]]; then echo BUILD_CONFIG_NOT_DISABLED >&2; exit 7; fi
+echo "$HOME|$PIP_CONFIG_FILE" >> "$LOG.env"
 case "$*" in
   *"pip wheel"*) step=wheel;;
   *seal.py*) step=seal;;
@@ -145,7 +150,15 @@ class PrivateSetupBundleTests(unittest.TestCase):
                     out = Path(folder, "out-" + step)
                     log = Path(folder, "log-" + step)
                     self.configure(tools, log, step, REPORT)
-                    run = self.script(repo, str(out), tools=str(tools) + ":", CONFIG=str(tools / "config"), LEAK="1")
+                    run = self.script(repo, str(out), tools=str(tools) + ":", CONFIG=str(tools / "config"), LEAK="1",
+                                      PIP_INDEX_URL="https://synthetic.invalid/simple",
+                                      PIP_EXTRA_INDEX_URL="https://synthetic.invalid/extra",
+                                      PIP_FIND_LINKS="/synthetic-links", PIP_TRUSTED_HOST="synthetic.invalid",
+                                      PIP_CERT="/synthetic-cert", PYTHONPATH="/synthetic-python",
+                                      PYTHONHOME="/synthetic-home", HTTPS_PROXY="http://synthetic.invalid",
+                                      ALL_PROXY="http://synthetic.invalid", SYNTHETIC_CREDENTIAL="fixture-only",
+                                      XDG_CONFIG_HOME="/synthetic-config")
+                    self.assertTrue(log.exists(), run.stderr)
                     self.assertEqual(log.read_text().split(), steps[:index + 1])
                     self.assertEqual(run.returncode == 0, step == "none", run.stderr)
                     self.assertEqual(run.stdout, f"commit={commit}\nmanifest_sha256=digest\nwheels=1\n" if step == "none" else "")
@@ -154,8 +167,11 @@ class PrivateSetupBundleTests(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in (out / "source").iterdir()), [".gitignore", "marker.txt"])
             self.assertEqual(out.stat().st_mode & 0o777, 0o700)
             args = Path(str(log) + ".args").read_text()
-            self.assertIn(f"wheel --quiet --disable-pip-version-check {out}/source --wheel-dir {out}/bundle/wheels\n", args)
-            self.assertIn(f"install.py {out}/bundle digest {out}/release\n", args)
+            self.assertIn(f"-I -m pip wheel --isolated --no-input --keyring-provider disabled --no-cache-dir --quiet --disable-pip-version-check --index-url https://pypi.org/simple {out}/source --wheel-dir {out}/bundle/wheels\n", args)
+            self.assertIn(f"-E -s -B {out}/source/ops/portable/seal.py {out}/bundle\n", args)
+            self.assertIn(f"-I - {out}/check.json\n", args)
+            self.assertEqual(Path(str(log) + ".env").read_text().splitlines(), [f"{out}|/dev/null"] * 4)
+            self.assertIn(f"-E -s -B {out}/source/ops/portable/install.py {out}/bundle digest {out}/release\n", args)
             self.assertIn(f"setup --check-public-profile SX_MAINNET_PUBLIC --release-dir {out}/release --artifact-sha256 digest\n", args)
             for wrong in ({"artifact": "RECEIPT_MISMATCH"}, {"descriptor_check": "FAIL"}, {"local_launch_ready": True}):
                 self.configure(tools, Path(folder, "log-wrong"), "none", REPORT | wrong)

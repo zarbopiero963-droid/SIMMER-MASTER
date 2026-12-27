@@ -13,13 +13,21 @@ mkdir -m 700 "$out"
 mkdir -p "$out/bundle/wheels" "$out/source"
 # Build from the exact commit: no build directory left in the checkout.
 git archive "$commit" | tar -x -C "$out/source"
-python -m pip wheel --quiet --disable-pip-version-check "$out/source" --wheel-dir "$out/bundle/wheels" >&2
-manifest="$(python -B ops/portable/seal.py "$out/bundle")"
-python -B ops/portable/install.py "$out/bundle" "$manifest" "$out/release" >&2
+# Do not pass caller pip/Python/proxy configuration or unrelated credentials
+# to the build. The selected interpreter and its PATH remain trusted.
+clean_python() {
+  env -i HOME="$out" PATH="$PATH" PIP_CONFIG_FILE=/dev/null LC_ALL=C python "$@"
+}
+clean_python -I -m pip wheel --isolated --no-input --keyring-provider disabled --no-cache-dir \
+  --quiet --disable-pip-version-check --index-url https://pypi.org/simple \
+  "$out/source" --wheel-dir "$out/bundle/wheels" >&2
+# -E/-s retain the script directory for seal.py's local install import.
+manifest="$(clean_python -E -s -B "$out/source/ops/portable/seal.py" "$out/bundle")"
+clean_python -E -s -B "$out/source/ops/portable/install.py" "$out/bundle" "$manifest" "$out/release" >&2
 setup="$out/release/venv/bin/simmer-master-setup"
 env -i HOME="$out" PATH=/usr/bin:/bin "$setup" --check-public-profile SX_MAINNET_PUBLIC \
   --release-dir "$out/release" --artifact-sha256 "$manifest" > "$out/check.json" 2>&1 || { cat "$out/check.json" >&2; exit 1; }
-python - "$out/check.json" <<'PY' >&2
+clean_python -I - "$out/check.json" <<'PY' >&2
 import json, sys
 report = json.load(open(sys.argv[1], encoding="utf-8"))
 assert report["artifact"] == "MATCHED_LOCAL_INSTALL_RECEIPT" and report["descriptor_check"] == "PASS"
