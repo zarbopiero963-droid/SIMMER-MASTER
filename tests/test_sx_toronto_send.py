@@ -157,6 +157,21 @@ class SendTests(unittest.TestCase):
         self.refused("BUDGET_EXCEEDED", intent=self.intent("c", stake=45_000_000),
                      grant=self.grant(grant_id="h", max_stake=10**9, max_total_stake=10**9))
 
+    def test_the_number_of_orders_counts_on_its_own(self):
+        grant = self.grant(max_total_stake=50_000_000)
+        self.reply = lambda _: (503, b"")
+        for name in ("a", "b"):
+            self.sender().send(self.intent(name), grant, ttl_s=60)
+        self.calls.clear()
+        self.refused("GRANT_EXHAUSTED", intent=self.intent("c"), grant=grant)
+
+    def test_the_first_answer_is_kept(self):
+        self.sender().send(self.intent(), self.grant(), ttl_s=60)
+        self.journal.record_answer(self.account, "i1", "LATER")
+        self.assertEqual(self.report()["send_answer"], "HTTP_200")
+        with self.assertRaisesRegex(JournalError, "INVALID_ANSWER"):
+            self.journal.record_answer(self.account, "i1", "free text")
+
     def test_another_network_signer_or_rule_is_refused(self):
         self.metadata = metadata(chainId=4162, domain__chainId=4162)
         self.refused("NOT_TORONTO")
