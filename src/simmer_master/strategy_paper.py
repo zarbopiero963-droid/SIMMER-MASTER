@@ -72,6 +72,10 @@ DENIALS = ("REFUSED", "REVOKED", "PERMANENT")  # only an operator's new start as
 INCIDENTS = ("TEMPORARY", "RATE_LIMITED", *DENIALS)
 _CLEAN = 3  # good books in a row before entries are allowed again after an incident
 _EXITS = {"STOP_LOSS", "TAKE_PROFIT", "TRAILING_STOP"}
+# Optional settings, all exact decimals above zero, with the most each can be.
+SETTINGS = {"stop_loss": 1, "take_profit": None, "trailing_stop": 1, "min_price": 1, "max_price": 1,
+            "stake": None, "stake_share": 1, "max_daily_loss": None}
+_DAY_MS = 86_400_000
 
 
 class EngineError(ValueError):
@@ -93,16 +97,21 @@ def _book_clock(snapshot, now_ms):
         _local_timestamp(value)
 
 
-def _specification(recipe, budget, max_quantity, max_positions, stop_loss, take_profit, trailing_stop, max_price):
+def _specification(recipe, budget, max_quantity, max_positions, **settings):
     market, branches = compile_replay_strategy(recipe)
     cash, cap = _decimal(budget), _decimal(max_quantity)
     if cash <= 0 or cap <= 0 or type(max_positions) is not int or not 1 <= max_positions <= 10000:
         raise EngineError("ENGINE_LIMITS")
-    for value, top in ((stop_loss, 1), (take_profit, None), (trailing_stop, 1), (max_price, 1)):
-        if value is not None and (_decimal(value) <= 0 or top is not None and _decimal(value) > top):
+    if not settings.keys() <= SETTINGS.keys():
+        raise EngineError("ENGINE_LIMITS")
+    settings = {name: settings.get(name) for name in SETTINGS}
+    for name, value in settings.items():
+        if value is not None and (_decimal(value) <= 0 or SETTINGS[name] is not None and _decimal(value) > SETTINGS[name]):
             raise EngineError("ENGINE_LIMITS")
-    return market, branches, _json({"recipe": recipe, "budget": budget, "max_quantity": max_quantity, "max_positions": max_positions,
-                                    "stop_loss": stop_loss, "take_profit": take_profit, "trailing_stop": trailing_stop, "max_price": max_price})
+    low, high = settings["min_price"], settings["max_price"]
+    if None not in (low, high) and _decimal(low) > _decimal(high) or None not in (settings["stake"], settings["stake_share"]):
+        raise EngineError("ENGINE_LIMITS")
+    return market, branches, _json({"recipe": recipe, "budget": budget, "max_quantity": max_quantity, "max_positions": max_positions, **settings})
 
 
 def _group_specification(recipe, budget, market_budget, max_markets, **settings):
@@ -111,8 +120,8 @@ def _group_specification(recipe, budget, market_budget, max_markets, **settings)
         raise EngineError("ENGINE_GROUP")
     if _decimal(market_budget) > _decimal(budget):
         raise EngineError("ENGINE_LIMITS")
-    _specification(recipe | {"market": "m"}, market_budget, **settings)
-    return {"recipe": recipe, "budget": budget, "market_budget": market_budget, "max_markets": max_markets, **settings}
+    whole = json.loads(_specification(recipe | {"market": "m"}, market_budget, **settings)[2])
+    return whole | {"recipe": recipe, "budget": budget, "market_budget": market_budget, "max_markets": max_markets}
 
 
 class PaperStrategyEngine:
@@ -183,20 +192,41 @@ class PaperStrategyEngine:
             return {token: {"market": market, "provider": provider, "reference": json.loads(reference)}
                     for market, token, provider, reference in con.execute("SELECT * FROM ps_markets")}
 
-    def create(self, strategy, *, token, recipe, budget, max_quantity, max_positions, now_ms,
-               stop_loss=None, take_profit=None, trailing_stop=None, max_price=None):
+    def create(self, strategy, *, token, recipe, budget, max_quantity, max_positions, now_ms, **settings):
         """Register a stopped strategy. Its budget is taken from the account's free cash.
 
         budget caps the cost still open plus losses (profits do not raise it), max_quantity the shares held,
         max_positions the entries opened since the strategy was last flat. max_price is the most a share may cost:
-        a rule decides on one book and buys on a later one, whose price only this limit controls.
+        a rule decides on one book and buys on a later one, whose price only this limit and min_price control.
+        The other settings are those of SETTINGS; what each does is in docs/Q4_PAPER_ENGINE.md.
         """
         strategy, token = identifier(strategy), match(_TOKEN, token)
-        market, _, spec = _specification(recipe, budget, max_quantity, max_positions, stop_loss, take_profit, trailing_stop, max_price)
+        market, _, spec = _specification(recipe, budget, max_quantity, max_positions, **settings)
         with self._ledger._connect() as con:
             self._insert(con, strategy, token, market, spec, now_ms)
 
-    def _insert(self, con, strategy, token, market, spec, now_ms):
+    def duplicate(self, strategy, *, source, now_ms, market=None):
+        """A new stopped strategy with the settings of another one, on its market or on another registered one.
+
+        Holdings, results, hedge and group are not copied. The budget is taken from the free cash again."""
+        strategy = identifier(strategy)
+        with self._ledger._connect() as con:
+            row = self._row(con, source)
+            spec, token = json.loads(row["spec"]), row["token"]
+            if "hedge" in spec:
+                raise EngineError("ENGINE_HEDGE")
+            spec.pop("group", None)
+            if market is not None:
+                bound = con.execute("SELECT token FROM ps_markets WHERE market=?", (identifier(market),)).fetchone()
+                if bound is None:
+                    raise EngineError("ENGINE_MARKET")
+                if not self._ruled(market):
+                    raise EngineError("ENGINE_MARKET_NAME")
+                token = bound[0]
+                spec["recipe"]["market"] = market
+            self._insert(con, strategy, token, spec["recipe"]["market"], _json(spec), now_ms, {"source": row["id"]})
+
+    def _insert(self, con, strategy, token, market, spec, now_ms, detail=None):
         bound = con.execute("SELECT token FROM ps_markets WHERE market=?", (market,)).fetchone()
         if token != (bound[0] if bound else market):
             raise EngineError("ENGINE_MARKET")
@@ -208,7 +238,7 @@ class PaperStrategyEngine:
         con.execute("INSERT INTO ps_strategies VALUES (?,?,?,'STOPPED','0','0','0','0',0,NULL,NULL,NULL)",
                     (strategy, token, spec))
         self._funded(con)
-        self._event(con, strategy, _ts(now_ms), "CREATED")
+        self._event(con, strategy, _ts(now_ms), "CREATED", detail=detail)
 
     def _funded(self, con):
         # Profits stay reserved too: lost again, they must not eat another strategy's budget.
@@ -223,10 +253,9 @@ class PaperStrategyEngine:
         if promised > self._ledger._wallet(con)[0]:
             raise EngineError("ENGINE_BUDGET_UNFUNDED")
 
-    def edit(self, strategy, *, recipe, budget, max_quantity, max_positions, now_ms,
-             stop_loss=None, take_profit=None, trailing_stop=None, max_price=None):
+    def edit(self, strategy, *, recipe, budget, max_quantity, max_positions, now_ms, **settings):
         """Replace every setting of a stopped strategy. Its outcome, holdings and accounts do not change."""
-        market, _, spec = _specification(recipe, budget, max_quantity, max_positions, stop_loss, take_profit, trailing_stop, max_price)
+        market, _, spec = _specification(recipe, budget, max_quantity, max_positions, **settings)
         with self._ledger._connect() as con:
             row = self._row(con, strategy)
             old = json.loads(row["spec"])
@@ -244,26 +273,32 @@ class PaperStrategyEngine:
 
     # Groups: one configuration, several markets, one budget ---------------
 
-    def create_group(self, group, *, recipe, budget, market_budget, max_markets, max_quantity, max_positions, now_ms,
-                     stop_loss=None, take_profit=None, trailing_stop=None, max_price=None):
+    def create_group(self, group, *, recipe, budget, market_budget, max_markets, now_ms, **settings):
         """Register a stopped group without markets. `budget` caps cost still open plus losses of all its markets
         together, `market_budget` those of one; the other limits apply to each market."""
         group = identifier(group)
-        spec = _group_specification(recipe, budget, market_budget, max_markets, max_quantity=max_quantity, max_positions=max_positions,
-                                    stop_loss=stop_loss, take_profit=take_profit, trailing_stop=trailing_stop, max_price=max_price)
+        spec = _group_specification(recipe, budget, market_budget, max_markets, **settings)
         with self._ledger._connect() as con:
-            if con.execute("SELECT 1 FROM ps_groups WHERE id=?", (group,)).fetchone():
-                raise EngineError("ENGINE_GROUP_EXISTS")
-            self._replay(con)
-            con.execute("INSERT INTO ps_groups VALUES (?,?,'STOPPED')", (group, _json(spec)))
-            self._funded(con)
-            self._event(con, None, _ts(now_ms), "GROUP_CREATED", detail={"group": group})
+            self._insert_group(con, group, spec, now_ms)
 
-    def edit_group(self, group, *, recipe, budget, market_budget, max_markets, max_quantity, max_positions, now_ms,
-                   stop_loss=None, take_profit=None, trailing_stop=None, max_price=None):
+    def duplicate_group(self, group, *, source, now_ms):
+        """A new stopped group with the settings of another one. Its markets and their search are not copied."""
+        group = identifier(group)
+        with self._ledger._connect() as con:
+            name, spec, _ = self._group(con, source)
+            self._insert_group(con, group, spec, now_ms, {"source": name})
+
+    def _insert_group(self, con, group, spec, now_ms, detail=None):
+        if con.execute("SELECT 1 FROM ps_groups WHERE id=?", (group,)).fetchone():
+            raise EngineError("ENGINE_GROUP_EXISTS")
+        self._replay(con)
+        con.execute("INSERT INTO ps_groups VALUES (?,?,'STOPPED')", (group, _json(spec)))
+        self._funded(con)
+        self._event(con, None, _ts(now_ms), "GROUP_CREATED", detail={"group": group, **(detail or {})})
+
+    def edit_group(self, group, *, recipe, budget, market_budget, max_markets, now_ms, **settings):
         """Replace the settings of a stopped group and of all its markets; holdings and accounts do not change."""
-        spec = _group_specification(recipe, budget, market_budget, max_markets, max_quantity=max_quantity, max_positions=max_positions,
-                                    stop_loss=stop_loss, take_profit=take_profit, trailing_stop=trailing_stop, max_price=max_price)
+        spec = _group_specification(recipe, budget, market_budget, max_markets, **settings)
         with self._ledger._connect() as con:
             group, before, state = self._group(con, group)
             rows = [row for row in self._members(con, group) if row["state"] != "REMOVED"]
@@ -885,7 +920,7 @@ class PaperStrategyEngine:
                 outcome.append("ENTRY_BLOCKED")
             else:
                 key = _digest(["ps-rule-v1", row["id"], pending["decided_ms"]])
-                outcome.append(self._attempt(con, row, spec, pending, snapshot, now_ms, key))
+                outcome.append(self._attempt(con, row, spec, pending, snapshot, asks, now_ms, key))
             row = self._row(con, row["id"])
         covered = con.execute("SELECT 1 FROM ps_hedges WHERE parent=?", (row["id"],)).fetchone()
         if Fraction(row["qty"]) and (covered or any(spec.get(name) for name in ("stop_loss", "take_profit", "trailing_stop"))):
@@ -944,13 +979,23 @@ class PaperStrategyEngine:
             return "TRAILING_STOP"
         return "TAKE_PROFIT" if spec["take_profit"] and change >= _decimal(spec["take_profit"]) else None
 
-    def _attempt(self, con, row, spec, pending, snapshot, now_ms, key):
+    def _attempt(self, con, row, spec, pending, snapshot, asks, now_ms, key):
         side, wanted, held = pending["side"], Fraction(pending["quantity"]), Fraction(row["qty"])
         if side == "SELL":
             if not held:
                 return "NOTHING_TO_SELL"
             sold = self._fill(con, row, side, min(wanted, held), snapshot, now_ms, key, "RULE")
             return "SELL_" + sold["status"]
+        if spec.get("max_daily_loss") and -self._today(con, row, spec, now_ms) >= _decimal(spec["max_daily_loss"]):
+            return "DAILY_LOSS"
+        if spec.get("min_price") and asks and asks[0][0] < _decimal(spec["min_price"]):
+            return "MIN_PRICE"
+        stake = (_decimal(spec["stake"]) if spec.get("stake") else
+                 _decimal(spec["stake_share"]) * self._allowance(spec, row["realized"]) if spec.get("stake_share") else None)
+        if stake is not None:
+            wanted = self._affordable(con, row, int(wanted), stake, snapshot, now_ms)
+            if not wanted:
+                return "STAKE_TOO_SMALL"
         if held + wanted > _decimal(spec["max_quantity"]):
             return "MAX_QUANTITY"
         if row["entries"] >= spec["max_positions"]:
@@ -963,10 +1008,44 @@ class PaperStrategyEngine:
         con.execute("RELEASE ps_buy")
         return over or "BUY_" + bought["status"]
 
+    def _affordable(self, con, row, wanted, stake, snapshot, now_ms):
+        """The most whole shares, up to `wanted`, that cost no more than `stake` on this very book, fees included."""
+        limit, low = self._buy_limit(row), 0
+        while low < wanted:
+            middle = (low + wanted + 1) // 2
+            con.execute("SAVEPOINT ps_stake")
+            try:
+                trial = self._ledger._match(con, _digest(["ps-stake-trial-v1", row["id"], snapshot.event_ms, middle]), row["token"], "BUY",
+                                            Fraction(middle), limit, self._intent(row["token"], "BUY", middle, limit), snapshot, now_ms)
+            finally:
+                con.execute("ROLLBACK TO ps_stake")
+                con.execute("RELEASE ps_stake")
+            if Fraction(trial["gross"]) + Fraction(trial["fee"]) <= stake:
+                low = middle
+            else:
+                wanted = middle - 1
+        return low
+
+    @staticmethod
+    def _today(con, row, spec, now_ms):
+        """Net result realized since midnight UTC, by the whole group or by the strategy with its hedge."""
+        first = con.execute("SELECT min(seq) FROM ps_events WHERE stamp>=?", (now_ms - now_ms % _DAY_MS,)).fetchone()[0]
+        if first is None:
+            return _ZERO
+        before = PaperStrategyEngine._accounts(con, first - 1)
+        return sum((Fraction(realized) - before[name][2] for name, realized in con.execute(
+            "SELECT id,realized FROM ps_strategies WHERE json_extract(spec,'$.group')=:name" if "group" in spec else
+            "SELECT id,realized FROM ps_strategies WHERE id=:name OR json_extract(spec,'$.hedge.parent')=:name",
+            {"name": spec.get("group", row["id"])})), _ZERO)
+
+    @staticmethod
+    def _buy_limit(row):
+        limit = json.loads(row["spec"]).get("max_price")
+        return _HIGHEST if limit is None else _decimal(limit)
+
     def _fill(self, con, row, side, quantity, snapshot, now_ms, key, reason):
         # Every exit takes what the book gives; only an entry has a price that is too high.
-        limit = json.loads(row["spec"]).get("max_price") if side == "BUY" else None
-        limit = _LOWEST if side == "SELL" else _HIGHEST if limit is None else _decimal(limit)
+        limit = self._buy_limit(row) if side == "BUY" else _LOWEST
         receipt = self._ledger._match(con, key, row["token"], side, quantity, limit,
                                       self._intent(row["token"], side, quantity, limit), snapshot, now_ms)
         filled, gross, fee = (Fraction(receipt[name]) for name in ("quantity", "gross", "fee"))
@@ -1008,7 +1087,7 @@ class PaperStrategyEngine:
                             ("book_ms", "bid", "ask", "exit_change", "peak_per_share", "outcome"), last[row["id"]]))
                         if row["id"] in last else None,
                         "settings": {name: json.loads(row["spec"]).get(name) for name in (
-                            "recipe", "max_quantity", "max_positions", "stop_loss", "take_profit", "trailing_stop", "hedge", "max_price")},
+                            "recipe", "max_quantity", "max_positions", "hedge", *SETTINGS)},
                         "group": json.loads(row["spec"]).get("group"), "incident": row["token"] in unsafe} for row in rows],
                     "groups": [self._group_report(con, name) for name, in con.execute("SELECT id FROM ps_groups ORDER BY id").fetchall()]}
 
@@ -1113,7 +1192,8 @@ class PaperStrategyEngine:
         self._reconcile(con)
         return accounts
 
-    def _accounts(self, con, through=2**63 - 1):
+    @staticmethod
+    def _accounts(con, through=2**63 - 1):
         """{strategy: [quantity, basis, realized, fees]} as they were after one event."""
         accounts, tokens = {}, {}
         for strategy, token in con.execute("SELECT id,token FROM ps_strategies"):
@@ -1123,13 +1203,13 @@ class PaperStrategyEngine:
             receipt = json.loads(payload)
             if receipt["side"] == "SETTLE":  # one receipt closes the market for every strategy
                 for name in [name for name, token in tokens.items() if token == receipt["token"]]:
-                    self._post_result(accounts[name], receipt["payout"])
+                    PaperStrategyEngine._post_result(accounts[name], receipt["payout"])
                 continue
             filled, gross, fee = (Fraction(receipt[name]) for name in ("quantity", "gross", "fee"))
             account = accounts.get(strategy)
             if account is None or receipt["side"] == "SELL" and filled > account[0]:
                 raise EngineError("ENGINE_RECONCILIATION")
-            self._post(account, receipt["side"], filled, gross, fee)
+            PaperStrategyEngine._post(account, receipt["side"], filled, gross, fee)
         return accounts
 
     @staticmethod
