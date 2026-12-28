@@ -1,0 +1,38 @@
+# SX Bet Toronto — riconciliazione degli ordini singoli
+
+Tranche L1 (#115, #181), voce 2 della sequenza. Modulo: `simmer_master.multiprovider.sx_toronto_reconcile`.
+
+Rilegge dal provider gli ordini già presenti nel [registro](SX_TORONTO_SINGLE_JOURNAL.md) e gli consegna le evidenze. **Usa solo richieste GET** con la chiave di lettura (`read.env`): non invia, non annulla e non reinvia. Stato: **OFFLINE** con provider simulato; la prova autentica è `NOT_RUN` e L1 resta **RESIDUA**.
+
+## Uso
+
+```
+python -m simmer_master.multiprovider.sx_toronto_reconcile --read-env FILE/read.env --journal FILE.sqlite3
+```
+
+Esegue un solo giro e stampa un rapporto JSON senza indirizzi né chiavi. La frequenza la decide chi lo avvia. Un registro inesistente viene rifiutato, non creato.
+
+## Un giro
+
+1. Ricava il titolare dalla chiave di lettura e verifica che la rete sia Toronto. Considera solo gli intenti di quell'account non ancora definitivi (`unresolved`).
+2. Cerca ogni ordine con il suo identificativo o, se manca, con il `clientOrderId`.
+3. Legge poi **tutte** le pagine dei fill di quell'ordine. L'ordine viene letto prima: se è già chiuso, i fill non possono più aumentare.
+4. Consegna ordine e fill a `observe`, con l'orario preso prima della prima richiesta. Stati e contabilità li decide il registro.
+
+| Campo `read` | Significato |
+|---|---|
+| `READ` | Evidenza completa consegnata al registro. Non significa ordine eseguito: vale `status` |
+| `ORDER_NOT_FOUND` | Il provider non restituisce l'ordine. Non prova nulla: dopo 10–20 minuti dalla chiusura risponde allo stesso modo di un ordine mai esistito. I fill, se l'identificativo è noto, vengono letti comunque |
+| `FILLS_INCOMPLETE` | L'ordine dichiara più eseguito dei fill pubblicati: resta valido lo stato precedente fino al giro successivo |
+| `NOT_READ` | Giro interrotto prima: chiave rifiutata, limite di richieste o servizio non disponibile |
+| Altri codici | Lettura non riuscita o evidenza rifiutata: il registro non cambia |
+
+Un errore su un ordine non ferma gli altri. Con 401, 403, 429 e 503 il giro si interrompe. Le richieste sono distanziate di almeno un secondo.
+
+## Limiti
+
+- Se un ordine si chiude e il provider lo dimentica prima del primo giro utile, il registro conserva i fill ma non può provare la chiusura: l'intento resta aperto, con lo stake impegnato, e serve un esame manuale. Conviene un giro almeno ogni pochi minuti finché esistono ordini aperti.
+- Un rifiuto esplicito all'invio (HTTP 400) o un ordine mai trovato restano incerti: la regola per chiuderli richiede evidenze autentiche.
+- Un fill regolato con commissione non pubblicata (`settleFeeAmount` nullo) resta non definitivo.
+- Gli ordini presenti sul conto ma assenti dal registro non vengono cercati né modificati. Gli intenti registrati con un account diverso dal titolare della chiave non vengono riconciliati.
+- Restano fuori: strumenti MCP, scheduler, realtime, parlay e quarter-line.

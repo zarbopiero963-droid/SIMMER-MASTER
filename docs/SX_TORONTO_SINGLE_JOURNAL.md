@@ -1,6 +1,6 @@
 # SX Bet Toronto — registro durevole dell'ordine singolo
 
-Tranche L1 (#115, #181). Modulo: `simmer_master.multiprovider.sx_single_journal`. L'invio è descritto in [SX_TORONTO_SINGLE_SEND.md](SX_TORONTO_SINGLE_SEND.md).
+Tranche L1 (#115, #181). Modulo: `simmer_master.multiprovider.sx_single_journal`. L'invio è descritto in [SX_TORONTO_SINGLE_SEND.md](SX_TORONTO_SINGLE_SEND.md), la rilettura dal provider in [SX_TORONTO_RECONCILE.md](SX_TORONTO_RECONCILE.md).
 
 Il registro conserva a posteriori gli intenti di ordine singolo e ciò che viene osservato dopo, con contabilità separata per strategia. **Non è esecutivo:** non firma, non costruisce un payload, non contatta il provider, non reinvia e non espone strumenti MCP. Con `claim` consuma, una sola volta e prima dell'invio, il permesso dell'operatore. Accetta solo account con profilo Toronto. L1 resta **RESIDUA**.
 

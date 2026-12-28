@@ -27,12 +27,12 @@ Usare un portafoglio creato solo per le prove. La chiave non compare in rapporti
 
 | Risultato | Significato |
 |---|---|
-| Eccezione `SendRefused` | RIFIUTATO prima dell'invio: nulla è partito, nulla è stato consumato |
+| Eccezione `SendRefused` | RIFIUTATO prima dell'invio: nulla è partito. Di norma nulla è stato consumato; se il disco segnala un errore proprio mentre salva la prenotazione, il permesso può restare consumato e lo stesso intento non riparte |
 | `INVIATO` | Il provider ha accettato la richiesta. Non è un'esecuzione |
 | `ESITO_INCERTO` | Nessuna risposta, errore HTTP o risposta non riferita a questo ordine |
 | `ESITO_NON_REGISTRATO` | La richiesta è partita, ma il registro non ha potuto conservare la risposta. L'esito resta incerto e il permesso consumato |
 
-Dopo il passo 3 il permesso è consumato, anche se il processo si interrompe subito. Lo stesso intento non può più partire: resta la riconciliazione, cercando l'ordine con il suo identificativo. Il provider dichiara di rifiutare un identificativo già inviato (`DUPLICATE`), ma il programma non si affida a questa garanzia.
+Dopo il passo 3 il permesso è consumato, anche se il processo si interrompe subito. Lo stesso intento non può più partire: resta la [riconciliazione](SX_TORONTO_RECONCILE.md), che cerca l'ordine con il suo identificativo. Il provider dichiara di rifiutare un identificativo già inviato (`DUPLICATE`), ma il programma non si affida a questa garanzia.
 
 **Identità.** L'account deve essere quello canonico delle letture Toronto: proxy wallet in minuscolo, come account e come portafoglio, valuta `USDC`. Un identificativo di intento o un `clientOrderId` già presente nel registro non può essere inviato, qualunque sia l'account con cui è stato registrato, anche a posteriori con `record_intent`. Il permesso si conta sull'intero registro: non riparte cambiando account.
 
@@ -48,4 +48,4 @@ Dopo il passo 3 il permesso è consumato, anche se il processo si interrompe sub
 - Le garanzie valgono per un solo file di registro. Due registri non condividono intenti, budget e permessi: usarne uno solo per ogni chiave.
 - Il wallet dichiarato non viene verificato rispetto al firmatario: un wallet sbagliato non duplica l'invio, ma impedisce la riconciliazione.
 - L'orario è quello del computer: un orologio sbagliato falsa le scadenze.
-- Restano fuori: strumenti MCP, collegamento allo scheduler, riconciliazione automatica, parlay, quarter-line e bet credit.
+- Restano fuori: strumenti MCP, collegamento allo scheduler, parlay, quarter-line e bet credit.

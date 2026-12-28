@@ -87,6 +87,17 @@ class SendTests(unittest.TestCase):
         again = TorontoOrder(sent["marketHash"], 2_000_000, 40 * 10**18, int(sent["salt"]), NOW + 60, sent["maker"], True)
         self.assertEqual((again.order_id, self.signer.sign(again)), (report["order_id"], sent["orderSignature"]))
 
+    def test_the_client_order_id_is_the_one_of_the_intent(self):
+        self.assertEqual(self.sender().send(self.intent(client_order_id="mine"), self.grant(), ttl_s=60), "INVIATO")
+        self.assertEqual(self.calls[0][1][0]["clientOrderId"], "mine")
+
+    def test_a_change_of_the_kill_switch_reaches_the_disk(self):
+        steps, sync, replace = [], os.fsync, os.replace
+        with patch("os.fsync", lambda fd: (steps.append(os.fstat(fd).st_ino), sync(fd))), \
+                patch("os.replace", lambda *a: (steps.append("replace"), replace(*a))):
+            self.assertEqual(self.switch.set(True), "HALTED")
+        self.assertEqual(steps, [self.switch.path.stat().st_ino, "replace", self.root.stat().st_ino])
+
     def test_an_intent_is_never_sent_twice(self):
         def lost(*_):
             self.calls.append("lost")

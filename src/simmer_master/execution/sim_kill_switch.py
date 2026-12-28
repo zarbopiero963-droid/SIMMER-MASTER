@@ -108,6 +108,12 @@ class AutomationKillSwitch:
             if os.path.exists(tmp):
                 os.unlink(tmp)
             raise
+        # The rename is durable only once its directory is: a confirmed halt must survive a power loss.
+        directory = os.open(self.path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
         return self.state()
 
 
