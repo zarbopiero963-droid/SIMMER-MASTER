@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import contextlib
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -435,6 +436,21 @@ def _deny_managed_ancestry(target):
         raise ValueError("Use the managed store entrypoint")
 
 
+class _BootstrapUnavailable(ValueError):
+    """The selected interpreter has no discoverable ensurepip module."""
+
+
+def _require_bootstrap() -> None:
+    # Detect a known missing prerequisite before reserving a release or
+    # persisting a pending install. Discovery is not proof pip will work.
+    try:
+        available = importlib.util.find_spec("ensurepip") is not None
+    except (ImportError, ValueError):
+        available = False
+    if not available:
+        raise _BootstrapUnavailable("PYTHON_ENSUREPIP_UNAVAILABLE")
+
+
 def install(bundle: Path, expected: str, target: Path, *, record_inventory=False) -> str | None:
     target = target.absolute()
     require_release_parent(target)
@@ -450,6 +466,7 @@ def _install(bundle: Path, expected: str, target: Path, *, record_inventory=Fals
     target = target.absolute()
     require_release_parent(target)
     app, wheels = read_bundle(bundle, expected)
+    _require_bootstrap()
     # Reserve the final path before creating the venv. Relocating a venv can
     # invalidate entry points; no pointer is switched or older release edited.
     target.mkdir(mode=0o700, parents=False, exist_ok=False)
@@ -729,6 +746,7 @@ def managed_install(root, release_id, bundle, manifest_pin):
         before = _managed_preserved(dirs, mount)
         # Validate before leaving persistent pending; actual install revalidates the wheelhouse.
         read_bundle(Path(bundle), manifest_pin)
+        _require_bootstrap()
         _managed_current(path, fd, mount, dirs)
         state["pending"] = {"action": "INSTALL", "release": name}
         raw = _managed_write_registry(fd, mount, raw, state)
@@ -901,7 +919,9 @@ def _managed_main(argv):
             result = managed_select(args.root, args.slot, args.release_id)
         else:
             result = managed_remove(args.root, args.release_id, args.inventory_pin, args.confirm_remove)
-    except (ValueError, OSError, RecursionError, subprocess.SubprocessError):
+    except (ValueError, OSError, RecursionError, subprocess.SubprocessError) as exc:
+        if isinstance(exc, _BootstrapUnavailable):
+            print("PYTHON_ENSUREPIP_UNAVAILABLE", file=sys.stderr)
         print(json.dumps({"result": "MANAGED_BLOCKED_OR_INCOMPLETE", "host_service_status": "NOT_VERIFIED",
                           "service_started": False, "state_deleted": False}, sort_keys=True))
         raise SystemExit(2) from None
@@ -938,8 +958,12 @@ def main() -> None:
         app, wheels = read_bundle(opt.bundle.resolve(strict=True), opt.manifest_sha256)
         print(json.dumps({"application_wheel": app, "verified_wheels": len(wheels), "installed": False}))
     else:
-        pin = install(opt.bundle.resolve(strict=True), opt.manifest_sha256, opt.new_release.absolute(),
-                      record_inventory=opt.record_inventory)
+        try:
+            pin = install(opt.bundle.resolve(strict=True), opt.manifest_sha256, opt.new_release.absolute(),
+                          record_inventory=opt.record_inventory)
+        except _BootstrapUnavailable:
+            print("PYTHON_ENSUREPIP_UNAVAILABLE", file=sys.stderr)
+            raise SystemExit(2) from None
         if pin is not None:
             print(json.dumps({"inventory_sha256": pin, "service_started": False, "uninstall_authorized": False}))
 
