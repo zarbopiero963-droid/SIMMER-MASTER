@@ -120,6 +120,25 @@ class PortableBundle(unittest.TestCase):
             installer.install(self.root, self.seal(), target)
         self.assertEqual(target.read_bytes(), b"outside remains untouched")
 
+    def test_missing_ensurepip_denies_install_before_writes_but_not_verification(self):
+        want = self.seal()
+        for fault in (None, ImportError("fixture"), ValueError("fixture")):
+            with self.subTest(fault=type(fault).__name__):
+                target = self.root / "not-created"
+                with patch("importlib.util.find_spec", side_effect=fault, return_value=None), \
+                        patch.object(installer.venv, "EnvBuilder") as env:
+                    self.assertEqual(installer.read_bundle(self.root, want), (self.name, self.wheels))
+                    stdout, stderr = io.StringIO(), io.StringIO()
+                    with patch.object(sys, "argv", ["install.py", str(self.root), want, str(target)]), \
+                            contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                        with self.assertRaises(SystemExit) as exc:
+                            installer.main()
+                    self.assertEqual(exc.exception.code, 2)
+                    self.assertEqual(stderr.getvalue(), "PYTHON_ENSUREPIP_UNAVAILABLE\n")
+                    self.assertEqual(stdout.getvalue(), "")
+                    self.assertFalse(target.exists())
+                    env.assert_not_called()
+
     @unittest.skipUnless(os.name == "posix", "POSIX permission bits")
     def test_receipt_is_private_whatever_the_umask(self):
         want = self.seal()
@@ -471,6 +490,32 @@ class PortableBundle(unittest.TestCase):
     def _assert_protected(self, root):
         for name in installer._MANAGED_PROTECTED:
             self.assertEqual((root / "protected" / name / "dummy").read_bytes(), ("fixture-" + name).encode())
+
+    @unittest.skipUnless(sys.platform == "linux", "Linux local managed artifact store")
+    def test_missing_ensurepip_does_not_leave_managed_pending(self):
+        root = self._managed_fixture()
+        manifest = self.seal()
+        registry = root / installer._MANAGED_REGISTRY
+        before = registry.read_bytes()
+        for fault in (None, ImportError("fixture"), ValueError("fixture")):
+            with self.subTest(fault=type(fault).__name__):
+                stdout, stderr = io.StringIO(), io.StringIO()
+                with patch("importlib.util.find_spec", side_effect=fault, return_value=None), \
+                        patch.object(installer.venv, "EnvBuilder") as env, \
+                        contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                    with self.assertRaises(SystemExit) as exc:
+                        installer._managed_main(["--managed-install", str(root), "a", str(self.root), manifest])
+                self.assertEqual(exc.exception.code, 2)
+                self.assertEqual(stderr.getvalue(), "PYTHON_ENSUREPIP_UNAVAILABLE\n")
+                self.assertEqual(json.loads(stdout.getvalue()), {
+                    "result": "MANAGED_BLOCKED_OR_INCOMPLETE", "host_service_status": "NOT_VERIFIED",
+                    "service_started": False, "state_deleted": False})
+                env.assert_not_called()
+                self.assertEqual(registry.read_bytes(), before)
+                self.assertIsNone(self._managed_state(root)["pending"])
+                self.assertFalse((root / "releases" / "a").exists())
+                self.assertEqual(list((root / "quarantine").iterdir()), [])
+                self._assert_protected(root)
 
     @unittest.skipUnless(sys.platform == "linux", "Linux local managed artifact store")
     def test_managed_fresh_copied_mode_tightens_only_new_regular_files(self):
