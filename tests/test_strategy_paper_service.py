@@ -318,9 +318,11 @@ class PolymarketTests(ServiceCase):
                     await self.until(lambda: {self.strategy(engine, name)["quantity"] for name in "st"} == {"2"}, tick=True)
                     with patch.object(service_module, "_CONFIRM_EVERY_S", 0.001):
                         vars(self.world).update(change)
-                        accepted = program.status()["feeds"][0]["accepted"]
+                        before = program.status()["feeds"][0]
                         await self.until(lambda: program.status()["feeds"][0]["state"] == "DOWN")
-                        self.assertGreater(program.status()["feeds"][0]["accepted"], accepted + 2)
+                        after = program.status()["feeds"][0]
+                        self.assertGreater(after["accepted"], before["accepted"] + 2)
+                        self.assertLess(after["refused"], before["refused"] + 15)  # ten in a row, not some other trouble later
                         vars(self.world).update(rest_asks=None, rest_error=None)
                         await self.until(lambda: program.status()["feeds"][0]["state"] == "UP")
 
