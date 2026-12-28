@@ -170,5 +170,5 @@ class TorontoSender:
             return "UNKNOWN"
         try:
             return self._journal.record_cancel_ack(account, intent_id, data)
-        except ValueError:
+        except (OSError, sqlite3.Error, ValueError):  # the request left: asking again is safe
             return "UNKNOWN"

@@ -79,6 +79,7 @@ class SendTests(unittest.TestCase):
         self.assertEqual((method, sent["maker"], sent["expiry"], sent["totalBetSize"], sent["percentageOdds"],
                           sent["timeInForce"], sent["postOnly"], sent["clientOrderId"], sent["isMakerBettingOutcomeOne"]),
                          ("POST", self.signer.address, NOW + 60, "2000000", str(40 * 10**18), "GTC", True, "i1", True))
+        self.assertIs(type(sent["salt"]), str)  # up to 256 bits: a JSON number would lose digits
         report = self.report()
         self.assertEqual((report["grant_id"], report["send_answer"], report["create_ack"], report["held"]),
                          ("g", "HTTP_200", "SUBMITTED", 2_000_000))
@@ -215,6 +216,30 @@ class SendTests(unittest.TestCase):
             self.refused("CLIENT_ORDER_ID_REUSED", grant=self.grant(grant_id="other"),
                          intent=self.intent("i9", client_order_id="i1", account=account, wallet=wallet))
 
+    def test_an_intent_recorded_elsewhere_is_not_sent_again(self):
+        """``record_intent`` accepts any label: the same order may already be known under another account."""
+        other = "0x" + "6b" * 20
+        cases = ((self.account, WALLET), (Account(TORONTO, WALLET.upper().replace("0X", "0x"), WALLET, "USDC"), WALLET),
+                 (Account(TORONTO, "test-account", "portfolio", "USDC"), WALLET),
+                 (Account(TORONTO, self.signer.address, WALLET, "USDC"), WALLET),
+                 (Account(TORONTO, other, other, "USDC"), other), (Account(TORONTO, WALLET, "portfolio", "USDC"), WALLET))
+        for first_version in (False, True):
+            for number, (account, wallet) in enumerate(cases):
+                with self.subTest(account=account.account, first_version=first_version):
+                    self.path = self.root / f"{first_version}{number}.sqlite3"
+                    self.journal = SXSingleJournal(self.path)
+                    for one in {account, self.account}:
+                        self.journal.open_budget(one, "s", 50_000_000)
+                    self.journal.record_intent(self.intent(account=account, wallet=wallet), sent_ms=1)
+                    if first_version:
+                        with closing(sqlite3.connect(self.path, isolation_level=None)) as db:
+                            db.execute("DROP TABLE claim")
+                            db.execute("PRAGMA user_version=1")
+                        self.journal = SXSingleJournal(self.path)
+                    self.refused("INTENT_ALREADY_CLAIMED")
+                    self.refused("INTENT_ALREADY_CLAIMED", intent=self.intent(client_order_id="new"))
+                    self.refused("CLIENT_ORDER_ID_REUSED", intent=self.intent("new", client_order_id="i1"))
+
     def test_one_grant_covers_the_whole_ledger(self):
         other = Account(TORONTO, "0x" + "6b" * 20, "0x" + "6b" * 20, "USDC")
         self.journal.open_budget(other, "s", 50_000_000)
@@ -241,6 +266,16 @@ class SendTests(unittest.TestCase):
         self.assertEqual((len(self.calls), self.report()["status"], self.report()["send_answer"]), (1, "ESITO_INCERTO", None))
         self.calls.clear()
         self.refused("INTENT_ALREADY_CLAIMED")
+        for name, error in (("a", sqlite3.OperationalError("database is locked")), ("b", FileNotFoundError())):
+            with patch.object(self.journal, "record_answer", side_effect=error):
+                self.assertEqual(self.sender().send(self.intent(name), self.grant(grant_id=name), ttl_s=60),
+                                 "ESITO_NON_REGISTRATO")
+            with patch.object(self.journal, "record_cancel_ack", side_effect=error):
+                self.reply = lambda _: (200, {"data": {"cancelled": []}})
+                self.assertEqual(self.sender().cancel(self.account, name), "UNKNOWN")
+
+    def test_a_grant_lasts_until_its_last_moment(self):
+        self.assertEqual(self.sender().send(self.intent(), self.grant(not_after_ms=NOW * 1000), ttl_s=60), "INVIATO")
 
     def test_every_time_in_force_is_sent_as_asked(self):
         for tif in ("GTC", "IOC", "FOK"):
@@ -292,7 +327,7 @@ class SendTests(unittest.TestCase):
             self.report()  # a refusal leaves no trace
 
     def test_cancel_works_while_halted_and_proves_nothing_alone(self):
-        self.sender().send(self.intent(), self.grant(), ttl_s=60)
+        self.sender().send(self.intent(user_address="0x" + self.signer.address[2:].upper()), self.grant(), ttl_s=60)
         self.switch.set(True)
         order_id = self.report()["order_id"]
         self.reply = lambda _: (200, {"data": {"cancelled": [{"orderId": order_id}]}})
@@ -389,6 +424,12 @@ class TransportTests(unittest.TestCase):
                 result, received = self.exchange(status, b'{"message":"WHY"}', method, data)
                 self.assertEqual(result[:2], (status, b'{"message":"WHY"}'))
                 self.assertEqual(received, [(method, API_KEY, "application/json", data.encode())])  # once, no redirect
+
+    def test_an_answer_repeating_the_key_is_not_kept(self):
+        for status in (200, 400):
+            with self.assertRaises(runtime.ReadError) as caught:
+                self.exchange(status, b'{"message":"%b"}' % API_KEY.encode(), "POST", "{}")
+            self.assertNotIn(API_KEY, str(caught.exception))
 
     def test_reads_are_unchanged(self):
         for status, body in ((200, b"{}"), (400, b"")):

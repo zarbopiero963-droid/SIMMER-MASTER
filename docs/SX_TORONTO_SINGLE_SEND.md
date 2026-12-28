@@ -34,15 +34,16 @@ Usare un portafoglio creato solo per le prove. La chiave non compare in rapporti
 
 Dopo il passo 3 il permesso è consumato, anche se il processo si interrompe subito. Lo stesso intento non può più partire: resta la riconciliazione, cercando l'ordine con il suo identificativo. Il provider dichiara di rifiutare un identificativo già inviato (`DUPLICATE`), ma il programma non si affida a questa garanzia.
 
-**Identità.** L'account deve essere quello canonico delle letture Toronto: proxy wallet in minuscolo, come account e come portafoglio, valuta `USDC`. Identificativo dell'intento e `clientOrderId` sono unici per firmatario, qualunque sia l'account dichiarato. Il permesso si conta sull'intero registro: non riparte cambiando account.
+**Identità.** L'account deve essere quello canonico delle letture Toronto: proxy wallet in minuscolo, come account e come portafoglio, valuta `USDC`. Un identificativo di intento o un `clientOrderId` già presente nel registro non può essere inviato, qualunque sia l'account con cui è stato registrato, anche a posteriori con `record_intent`. Il permesso si conta sull'intero registro: non riparte cambiando account.
 
 `cancel` chiede l'annullamento di un ordine registrato, firmato dalla stessa chiave. Funziona anche con il kill switch attivo, perché riduce soltanto l'esposizione. La conferma non chiude l'ordine: serve l'osservazione.
 
 ## Limiti
 
-- Il kill switch ferma i nuovi invii. Non annulla gli ordini già presenti e non può richiamare una richiesta appena partita. Fra l'ultimo controllo e la richiesta c'è solo il salvataggio del registro, che un altro lettore può rallentare di qualche secondo.
+- Il kill switch ferma i nuovi invii. Non annulla gli ordini già presenti e non può richiamare una richiesta appena partita. Fra l'ultimo controllo e la richiesta c'è solo il salvataggio del registro, che un altro lettore può rallentare di qualche secondo. Vale anche per le scadenze: in quella finestra il permesso o l'ordine può scadere.
 - Un rifiuto esplicito del provider (HTTP 400) resta `ESITO_INCERTO`, con il codice in `send_answer` e lo stake impegnato, finché la riconciliazione non definisce una regola basata su evidenze autentiche.
 - La scadenza usa il ritardo più lungo pubblicato, quindi può essere più severa del necessario per un singolo mercato.
 - Le garanzie valgono per un solo file di registro. Due registri non condividono intenti, budget e permessi: usarne uno solo per ogni chiave.
+- Il wallet dichiarato non viene verificato rispetto al firmatario: un wallet sbagliato non duplica l'invio, ma impedisce la riconciliazione.
 - L'orario è quello del computer: un orologio sbagliato falsa le scadenze.
 - Restano fuori: strumenti MCP, collegamento allo scheduler, riconciliazione automatica, parlay, quarter-line e bet credit.

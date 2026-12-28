@@ -45,11 +45,9 @@ _SCHEMA = (
     "UNIQUE(namespace,client_id), UNIQUE(namespace,order_key))",
 )
 # Version 2. One row per permission consumed: it is never deleted, whatever the outcome.
-# One send per signer and id: the signer is what the provider sees, whatever label the account carries.
-_CLAIMS = ("CREATE TABLE claim (scope TEXT NOT NULL, id TEXT NOT NULL, signer TEXT NOT NULL, client_id TEXT NOT NULL, "
-           "grant_id TEXT NOT NULL, grant_terms TEXT NOT NULL, stake INTEGER NOT NULL, answer TEXT, "
-           "PRIMARY KEY(scope,id), UNIQUE(signer,id), UNIQUE(signer,client_id), "
-           "FOREIGN KEY(scope,id) REFERENCES intent(scope,id))")
+_CLAIMS = ("CREATE TABLE claim (scope TEXT NOT NULL, id TEXT NOT NULL, grant_id TEXT NOT NULL, "
+           "grant_terms TEXT NOT NULL, stake INTEGER NOT NULL, answer TEXT, "
+           "PRIMARY KEY(scope,id), FOREIGN KEY(scope,id) REFERENCES intent(scope,id))")
 
 
 class JournalError(ValueError):
@@ -388,19 +386,18 @@ class SXSingleJournal:
         if type(intent) is not SingleIntent or type(grant) is not SendGrant:
             raise ValueError("Explicit single intent and grant required")
         scope, payload = self._scope(intent.account), _intent_payload(intent)
-        signer, wallet = intent.user_address.lower(), intent.wallet.lower()
+        wallet = intent.wallet.lower()
         if intent.account != Account(TORONTO, wallet, wallet, "USDC"):  # the identity every Toronto read uses
             raise JournalError("ACCOUNT_NOT_CANONICAL")
         with self._tx() as db:
             now_ms = clock_ms()
             _integer(now_ms, 0, MAX_UNITS)
-            if (db.execute("SELECT 1 FROM intent WHERE scope=? AND id=?", (scope, intent.intent_id)).fetchone()
-                    or db.execute("SELECT 1 FROM claim WHERE signer=? AND id=?", (signer, intent.intent_id)).fetchone()):
+            # The whole ledger, not one account. Recorded intents may carry any label for the same
+            # signer, and a grant names no account: neither may be used again under another one.
+            if db.execute("SELECT 1 FROM intent WHERE id=?", (intent.intent_id,)).fetchone():
                 raise JournalError("INTENT_ALREADY_CLAIMED")
-            if db.execute("SELECT 1 FROM claim WHERE signer=? AND client_id=?",
-                          (signer, intent.client_order_id)).fetchone():
+            if db.execute("SELECT 1 FROM intent WHERE client_id=?", (intent.client_order_id,)).fetchone():
                 raise JournalError("CLIENT_ORDER_ID_REUSED")
-            # The whole ledger, not one account: a grant names none, so it is never worth more than its terms.
             used = db.execute("SELECT grant_terms,stake FROM claim WHERE grant_id=?", (grant.grant_id,)).fetchall()
             if any(row["grant_terms"] != grant.terms() for row in used):
                 raise JournalError("GRANT_IS_IMMUTABLE")
@@ -413,9 +410,8 @@ class SXSingleJournal:
                 raise JournalError("BUDGET_EXCEEDED")
             self._insert(db, scope, intent, payload, now_ms)
             self._bind_order(db, self._row(db, scope, intent.intent_id), order_id)
-            db.execute("INSERT INTO claim (scope,id,signer,client_id,grant_id,grant_terms,stake) VALUES (?,?,?,?,?,?,?)",
-                       (scope, intent.intent_id, signer, intent.client_order_id, grant.grant_id, grant.terms(),
-                        intent.stake))
+            db.execute("INSERT INTO claim (scope,id,grant_id,grant_terms,stake) VALUES (?,?,?,?,?)",
+                       (scope, intent.intent_id, grant.grant_id, grant.terms(), intent.stake))
             if allowed() is not True:
                 raise JournalError("KILL_SWITCH")
 
