@@ -176,10 +176,9 @@ def restore(config, source, *, now_ms):
         if any(os.path.lexists(root / name) for name in names.values()):
             raise BackupError("LEDGER_EXISTS")
         _begin(root)
-    for left in root.glob(_SCRATCH + "*"):  # of an interrupted restore: only a restore makes them, one at a time
-        if left.is_symlink() or not left.is_dir():
-            raise BackupError("RESTORE_INCOMPLETE")  # not made by a restore
-        shutil.rmtree(left)
+    leftovers = list(root.glob(_SCRATCH + "*"))  # of an interrupted restore: only a restore makes them, one at a time
+    if any(left.is_symlink() or not left.is_dir() for left in leftovers):
+        raise BackupError("RESTORE_INCOMPLETE")  # not made by a restore
     scratch = Path(tempfile.mkdtemp(prefix=_SCRATCH, dir=root))
     try:
         placed = {}
@@ -202,7 +201,10 @@ def restore(config, source, *, now_ms):
             # What happened after the copy is not in it: the program must not go on as if it had only been stopped.
             engine.note("SERVICE_RESTORED", now_ms=now_ms, backup_ms=manifest["created_ms"])
             placed[name] = _checksum(scratch / name / _DB)
-        _withdraw(root, scratch, set(placed))  # only now: the new copies are whole
+        # Only now, with whole new copies: what was placed before can be the last good one.
+        _withdraw(root, scratch, set(placed))
+        for left in leftovers:
+            shutil.rmtree(left)
         if any(os.path.lexists(root / name) for name in placed):  # made by a client that had passed the check before the mark
             raise BackupError("LEDGER_EXISTS")
         _mark(root, scratch, placed)

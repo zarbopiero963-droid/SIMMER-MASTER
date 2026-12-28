@@ -348,6 +348,29 @@ class BackupTests(unittest.TestCase):
         restore(self.moved, self.copy, now_ms=3)
         self.whole()
 
+    def test_a_damaged_copy_never_costs_the_last_good_one(self):
+        """#272 R1-8: killed after taking back what it had placed, the whole ledger is only in the working folder."""
+        backup(self.config, self.copy, now_ms=1)
+        good = {path: path.read_bytes() for path in self.copy.glob("paper-v1-*/" + _DB)}
+        self.killed(2)
+
+        def prepare(kill):
+            module._mark = lambda *_: kill()  # everything taken back, nothing placed yet
+        self.dying(prepare)
+        root = self.home / "new"
+        def aside():
+            return list(root.glob(".paper-restore-*/undone-*/paper-v1-*/" + _DB))
+        self.assertEqual(len(aside()), 1)
+        for path in good:
+            path.write_bytes(b"x")
+        with self.assertRaisesRegex(BackupError, "^BACKUP_DAMAGED$"):
+            restore(self.moved, self.copy, now_ms=3)
+        self.assertEqual(len(aside()), 1)
+        for path, data in good.items():
+            path.write_bytes(data)
+        restore(self.moved, self.copy, now_ms=4)
+        self.assertEqual(list(root.glob(".paper-restore-*")), [])
+
     def test_a_mark_that_cannot_be_read_stays(self):
         """#271 R2-3"""
         backup(self.config, self.copy, now_ms=1)

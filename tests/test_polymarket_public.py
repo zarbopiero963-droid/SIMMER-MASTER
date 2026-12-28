@@ -272,7 +272,7 @@ class PublicReadTests(unittest.TestCase):
         self.deny("INVALID_RESPONSE", "resolution", condition=CONDITION)
 
     def test_game_facts_are_exact_or_absent(self):
-        event = {"live": True, "ended": False, "score": "10-2", "elapsed": "85", "updatedAt": "2026-12-28T16:41:43.918153Z"}
+        event = {"live": True, "ended": False, "period": "2H", "score": "10-2", "elapsed": "85", "updatedAt": "2026-12-28T16:41:43.918153Z"}
         calls = []
 
         def game(rows):
@@ -283,17 +283,20 @@ class PublicReadTests(unittest.TestCase):
 
         def row(**change):
             return market_row(tags=[{"id": "9", "slug": "soccer"}], events=[event | change])
-        self.assertEqual(game([row()]), {"tags": {"soccer"}, "live": True, "score": (10, 2), "elapsed": 85, "updated_ms": 1798476103918})
+        self.assertEqual(game([row()]), {"tags": {"soccer"}, "live": True, "period": "2H", "score": (10, 2), "elapsed": 85, "updated_ms": 1798476103918})
         self.assertEqual(calls, [(GAMMA + "/markets/keyset", {"closed": "any", "condition_ids": CONDITION, "include_tag": "true",
                                                               "limit": "2", "version": "v2"})])
         for change, field in (({"score": "1:0"}, "score"), ({"score": "1-0 "}, "score"), ({"score": 1}, "score"), ({"score": "-1-0"}, "score"),
-                              ({"elapsed": "HT"}, "elapsed"), ({"elapsed": 85}, "elapsed"), ({"elapsed": ""}, "elapsed"),
+                              ({"elapsed": "HT"}, "elapsed"), ({"elapsed": 85}, "elapsed"), ({"elapsed": ""}, "elapsed"), ({"elapsed": "120"}, "elapsed"), ({"elapsed": "999"}, "elapsed"),
+                              ({"period": "PEN"}, "period"), ({"period": "ET"}, "period"), ({"period": ["2H"]}, "period"), ({"period": None}, "period"),
                               ({"updatedAt": "today"}, "updated_ms")):
             with self.subTest(change):
                 self.assertIsNone(game([row(**change)])[field])
-        for change in ({"live": "true"}, {"live": None}, {"ended": True}):
+        for change in ({"live": "true"}, {"live": None}, {"ended": True}, {"ended": "false"}, {"ended": None}, {"finishedTimestamp": "2026-12-28T20:00:00Z"}):
             with self.subTest(change):
                 self.assertFalse(game([row(**change)])["live"])
+        self.assertEqual([game([row(elapsed=minute, period=period)])["elapsed"] for minute, period in (("1", "1H"), ("90", "2H"), ("119", "2H"))], [1, 90, 119])
+        self.assertEqual(game([row(elapsed="", period="HT")])["score"], (10, 2))
         for rows in ([], [row(), row()], [row() | {"conditionId": OTHER}]):
             with self.subTest(len(rows)), self.assertRaisesRegex(ReadError, "INSTRUMENT_MISMATCH"):
                 game(rows)

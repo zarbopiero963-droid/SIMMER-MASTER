@@ -109,12 +109,14 @@ def uses_game(recipe):
     return any(_reads(branch.condition.root) for branch in compile_replay_strategy({"market": "m"} | recipe, GAME_FIELDS)[1])
 
 
-def _reads(node):
-    return node.field in GAME_FIELDS or any(map(_reads, node.children))
+def _reads(node, ops=None):
+    return node.field in GAME_FIELDS and (ops is None or node.op in ops) or any(_reads(child, ops) for child in node.children)
 
 
 def _specification(recipe, budget, max_quantity, max_positions, **settings):
     market, branches = compile_replay_strategy(recipe, GAME_FIELDS)
+    if any(_reads(branch.condition.root, {"CROSS_ABOVE", "CROSS_BELOW"}) for branch in branches):
+        raise EngineError("ENGINE_GAME_CROSS")  # several books see the same score: a crossing would be lost
     cash, cap = _decimal(budget), _decimal(max_quantity)
     if cash <= 0 or cap <= 0 or type(max_positions) is not int or not 1 <= max_positions <= 10000:
         raise EngineError("ENGINE_LIMITS")
@@ -1356,8 +1358,9 @@ class PaperStrategyEngine:
     def wants_game(self, tokens):
         """Whether a running strategy on these outcomes has a condition on the game."""
         with self._ledger._connect() as con:
-            return any(uses_game(json.loads(spec)["recipe"]) for token in tokens for spec, in con.execute(
-                "SELECT spec FROM ps_strategies WHERE token=? AND state='RUNNING'", (token,)))
+            specs = [json.loads(spec) for token in tokens for spec, in con.execute(
+                "SELECT spec FROM ps_strategies WHERE token=? AND state='RUNNING'", (token,))]
+        return any("hedge" not in spec and uses_game(spec["recipe"]) for spec in specs)  # a hedge has no rules
 
     @staticmethod
     def _row(con, strategy):

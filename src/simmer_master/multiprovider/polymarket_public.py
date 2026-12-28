@@ -32,7 +32,8 @@ _STAMP = re.compile(r"[0-9]{1,20}")
 _UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|\+00:00)")
 _GAME_START = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\+00")
 _SCORE = re.compile(r"([0-9]{1,3})-([0-9]{1,3})")
-_MINUTE = re.compile(r"[0-9]{1,3}")
+_MINUTE = re.compile(r"[0-9]{1,2}|1[01][0-9]")
+_PERIODS = "1H", "HT", "2H"  # seen in play; what is written in extra time and penalties is not known
 _STATUS = frozenset({"initialized", "posed", "proposed", "challenged", "reproposed",
                      "disputed", "resolved", "active", "arbitration"})
 _DIRECT_QUERIES = MappingProxyType({
@@ -341,11 +342,12 @@ def _facts(row, condition):
     tags = frozenset(_text(_object(tag)["slug"], 256) for tag in _array(row["tags"], 1000))
     events = _array(row.get("events") or [], 1000)
     if len(events) != 1:  # which game would it be?
-        return {"tags": tags, "live": None, "score": None, "elapsed": None, "updated_ms": None}
+        return {"tags": tags, "live": None, "period": None, "score": None, "elapsed": None, "updated_ms": None}
     event = _object(events[0])
     score, elapsed, live, ended = (event.get(name) for name in ("score", "elapsed", "live", "ended"))
     found = _SCORE.fullmatch(score) if type(score) is str else None
-    return {"tags": tags, "live": live is True and ended is not True,
+    return {"tags": tags, "live": live is True and ended is False and not event.get("finishedTimestamp"),
+            "period": event["period"] if event.get("period") in _PERIODS else None,
             "score": tuple(map(int, found.groups())) if found else None,
             "elapsed": int(elapsed) if type(elapsed) is str and _MINUTE.fullmatch(elapsed) else None,
             "updated_ms": _start(event.get("updatedAt"))}
