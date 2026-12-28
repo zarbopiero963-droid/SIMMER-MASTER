@@ -150,6 +150,7 @@ class PaperStrategyEngine:
         # In memory on purpose: after a restart, or a halt from anywhere, an operator
         # must arm it again. Holds the number of halts seen when it was armed.
         self._armed = None
+        self._morning = None, {}  # midnight UTC and the results realized before it
         with ledger._connect() as con:
             names = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if "ps_engine" not in names:
@@ -1017,11 +1018,12 @@ class PaperStrategyEngine:
             return "MIN_PRICE"
         stake = (_decimal(spec["stake"]) if spec.get("stake") else
                  _decimal(spec["stake_share"]) * self._allowance(spec, row["realized"]) if spec.get("stake_share") else None)
+        got = wanted
         if stake is not None:
-            wanted = self._affordable(con, row, int(wanted), stake, snapshot, now_ms)
+            wanted, got = self._affordable(con, row, int(wanted), stake, snapshot, now_ms)
             if not wanted:
                 return "STAKE_TOO_SMALL"
-        if held + wanted > _decimal(spec["max_quantity"]):
+        if held + got > _decimal(spec["max_quantity"]):
             return "MAX_QUANTITY"
         if row["entries"] >= spec["max_positions"]:
             return "MAX_POSITIONS"
@@ -1034,8 +1036,9 @@ class PaperStrategyEngine:
         return over or "BUY_" + bought["status"]
 
     def _affordable(self, con, row, wanted, stake, snapshot, now_ms):
-        """The most whole shares, up to `wanted`, that cost no more than `stake` on this very book, fees included."""
-        limit, low = self._buy_limit(row), 0
+        """The most whole shares, up to `wanted`, that cost no more than `stake` on this very book, fees included,
+        and how many of them the book really gives."""
+        limit, low, got = self._buy_limit(row), 0, _ZERO
         while low < wanted:
             middle = (low + wanted + 1) // 2
             con.execute("SAVEPOINT ps_stake")
@@ -1046,19 +1049,21 @@ class PaperStrategyEngine:
                 con.execute("ROLLBACK TO ps_stake")
                 con.execute("RELEASE ps_stake")
             if Fraction(trial["gross"]) + Fraction(trial["fee"]) <= stake:
-                low = middle
+                low, got = middle, Fraction(trial["quantity"])
             else:
                 wanted = middle - 1
-        return low
+        return low, got
 
-    @staticmethod
-    def _today(con, row, spec, now_ms):
+    def _today(self, con, row, spec, now_ms):
         """Net result realized since midnight UTC, by the whole group or by the strategy with its hedge."""
-        first = con.execute("SELECT min(seq) FROM ps_events WHERE stamp>=?", (now_ms - now_ms % _DAY_MS,)).fetchone()[0]
-        if first is None:
-            return _ZERO
-        before = PaperStrategyEngine._accounts(con, first - 1)
-        return sum((Fraction(realized) - before[name][2] for name, realized in con.execute(
+        midnight = now_ms - now_ms % _DAY_MS
+        if self._morning[0] != midnight:  # what happened before today does not change: one replay a day is enough
+            first = con.execute("SELECT min(seq) FROM ps_events WHERE stamp>=?", (midnight,)).fetchone()[0]
+            if first is None:
+                return _ZERO
+            self._morning = midnight, {name: account[2] for name, account in self._accounts(con, first - 1).items()}
+        before = self._morning[1]
+        return sum((Fraction(realized) - before.get(name, _ZERO) for name, realized in con.execute(
             "SELECT id,realized FROM ps_strategies WHERE json_extract(spec,'$.group')=:name" if "group" in spec else
             "SELECT id,realized FROM ps_strategies WHERE id=:name OR json_extract(spec,'$.hedge.parent')=:name",
             {"name": spec.get("group", row["id"])})), _ZERO)
