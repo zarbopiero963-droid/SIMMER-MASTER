@@ -85,6 +85,29 @@ class RealWritePathTests(unittest.TestCase):
         self.assertEqual([(p["action"], p["venue"], p["dry_run"]) for p in posts],
                          [("buy", "sim", False), ("sell", "sim", False), ("sell", "sim", False)])
 
+    def test_a_429_on_any_real_get_is_never_free(self):
+        """#256 R1 A1: the product's preflight and the suite's own client, as they really refuse."""
+        self.run_real()
+        transport, total, stopped = World.transport, len(self.world.gets), 0
+        for limited in range(1, total + 1):
+            with self.subTest(get=limited):
+                self.setUp()
+                handle = transport(self.world).handle_request
+
+                def answer(request, handle=handle, world=self.world, limited=limited):
+                    response = handle(request)
+                    return httpx.Response(429) if len(world.gets) == limited else response
+                served = httpx.MockTransport(answer)
+                self.ctx.provider._transport = served
+                with patch.object(self.world, "transport", return_value=served):
+                    results, posts = self.run_real()
+                if results.get("SW-FREE-01") == "BLOCKED":  # refused by the gate, before the run
+                    stopped += 1
+                    self.assertEqual(posts, [])
+                else:
+                    self.assertEqual(results.get("SW-FREE-01"), "FAIL")
+        self.assertTrue(0 < stopped < total / 3)
+
     def test_an_uncertain_order_says_why(self):
         """D14: the authentic run of 28/12 could not tell a timeout from an answer that was not understood."""
         def slow(request):

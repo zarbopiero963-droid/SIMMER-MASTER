@@ -8,6 +8,7 @@ import anyio
 import httpx
 
 from simmer_master.execution.sim_order import (
+    _cause,
     HttpResponse, Order, ProviderSimPost, SimOrders, project, _read_sim_write_settings,
 )
 from simmer_master.portfolio import PortfolioReads, safe_position_ref
@@ -464,10 +465,29 @@ class TestProviderSimTransport(unittest.TestCase):
         self.assertEqual(project(sold(b"1.9"), request), ("trade-a", None, None))
         for shares, changes, field in ((b"1.96955630886116", {}, "shares_sold"), (b"null", {}, "shares_sold"),
                                        (b"1.9", {"shares_bought": 1}, "shares_bought"), (b"1.9", {"new_price": None}, "new_price"),
-                                       (b"1.9", {"venue": "kalshi"}, "venue"), (b"1.9", {"trade_id": "a/b"}, "trade_id")):
+                                       (b"1.9", {"venue": "kalshi"}, "venue"), (b"1.9", {"success": False}, "success"),
+                                       (b"1.9", {"market_id": "b"}, "market_id"), (b"1.9", {"side": "no"}, "side"), (b"1.9", {"trade_id": "a/b"}, "trade_id")):
             with self.subTest(field=field), self.assertRaises(ProviderError) as raised:
                 project(sold(shares, **changes), request)
             self.assertEqual((raised.exception.code, raised.exception.phase), ("BLOCKED_PROVIDER_CONTRACT", "response_" + field))
+
+    def test_a_purchase_is_compared_as_the_json_number_it_is(self):
+        def bought(cost):
+            row = {"success": True, "trade_id": "trade-a", "market_id": "market-a", "side": "yes", "action": "buy",
+                   "venue": "sim", "dry_run": False, "new_price": 0.5, "fill_status": "filled", "shares_bought": 3}
+            return HttpResponse(200, {"content-type": "application/json"},
+                                json.dumps(row)[:-1].encode() + b',"cost":' + cost + b"}")
+        request = order("buy", "1.9695563088611553")
+        self.assertEqual(project(bought(b"1.9695563088611554"), request), ("trade-a", "3", None))
+        self.assertEqual(project(bought(b"1.9"), request), ("trade-a", None, None))
+        for cost in (b"1.969556308861156", b"0", b"null"):
+            with self.subTest(cost=cost), self.assertRaises(ProviderError) as raised:
+                project(bought(cost), request)
+            self.assertEqual(raised.exception.phase, "response_cost")
+
+    def test_the_reason_of_an_uncertain_order_never_quotes_an_error(self):
+        self.assertEqual(_cause(ValueError("private text")), "LOCAL_ERROR")
+        self.assertEqual(_cause(ProviderError("TIMEOUT", "private text", phase="private text")), "TIMEOUT")
 
     def test_an_order_waits_as_long_as_the_provider_advises(self):
         self.assertEqual(ProviderSimPost().timeout, 30)
@@ -526,6 +546,25 @@ class TestProviderSimTransport(unittest.TestCase):
                 handler.assert_called_once()
                 journal.claim_sim_attempt.assert_called_once()
                 journal.reconcile.assert_not_called()
+
+    def test_a_receipt_already_bound_elsewhere_is_an_uncertain_order(self):
+        from simmer_master.execution.sim_order import AmbiguousOrder
+        for bind in (dict(return_value=False), dict(side_effect=ValueError("private text"))):
+            journal = Mock()
+            journal.prepare.return_value = "op-a"
+            journal.sim_intent_checkpoint.return_value = (0, "PREPARED")
+            journal.claim_sim_attempt.return_value = True
+            journal.bind_sim_acknowledgement.configure_mock(**bind)
+            app = SimOrders(journal=journal, pin="agent-a", api_key="fixture-bearer",
+                            identity=lambda: {"agent_id": "agent-a"}, permit=order(), post=ProviderSimPost())
+            answer = httpx.Response(200, json=dict(success=True, trade_id="trade-a", market_id="market-a", side="yes",
+                                                   cost=1.25, shares_bought=2, new_price=0.6))
+            with self.subTest(bind=bind), patch("simmer_master.execution.sim_order._verify_provider_sim_scope"), \
+                 patch("httpx.AsyncHTTPTransport", return_value=httpx.MockTransport(lambda _: answer)), \
+                 self.assertRaises(AmbiguousOrder) as raised:
+                app.call(market_id="market-a", side="yes", action="buy", venue="sim", dry_run=False,
+                         idempotency_key="test-key-00000001", amount="1.25")
+            self.assertEqual(raised.exception.cause, "RECEIPT_NOT_BOUND")
 
     def test_only_observed_provider_status_survives_ambiguous_commit(self):
         from simmer_master.execution.sim_order import AmbiguousOrder

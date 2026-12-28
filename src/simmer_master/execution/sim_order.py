@@ -173,8 +173,8 @@ def export_sim_operator_config(limits: SimOrderLimits) -> bytes:
     return json.dumps(result, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
 
 
-def _preflight_denied(reason):
-    raise ProviderError("BLOCKED_AUTHORIZATION", reason, phase="local_preflight")
+def _preflight_denied(reason, cause=None):
+    raise ProviderError("BLOCKED_AUTHORIZATION", reason, phase="local_preflight") from cause
 
 
 def _require_live_disabled(document, *, source, required):
@@ -208,7 +208,11 @@ def _read_sim_write_settings(pin, key):
 
     def fetch(client, path):
         with client.stream("GET", PROVIDER_ORIGIN + path, headers=headers) as response:
-            if response.status_code != 200 or response.headers.get("content-encoding", "identity").lower() != "identity":
+            if response.status_code != 200:
+                # The refusal stays local; the provider's status is only its chained cause.
+                _preflight_denied("Could not verify SIM write settings from the provider.",
+                                  _status_error(HttpResponse(response.status_code, dict(response.headers), b"")))
+            if response.headers.get("content-encoding", "identity").lower() != "identity":
                 _preflight_denied("Could not verify SIM write settings from the provider.")
             data = bytearray()
             for chunk in response.iter_raw():
@@ -409,10 +413,14 @@ def _project(response, request, *, provider_pin=None):
     row = _json_object(response)
     # Scope is observed, never copied from the caller. A server that omits an
     # echo can only supply a provisional history lookup reference.
-    if (row.get("success") is not True or row.get("market_id") != request.market
-            or row.get("side") != request.side
-            or (provider_pin is not None and "agent_id" in row and row["agent_id"] != provider_pin)):
-        deny("BLOCKED_PROVIDER_CONTRACT")
+    if row.get("success") is not True:
+        _unread("success")
+    if row.get("market_id") != request.market:
+        _unread("market_id")
+    if row.get("side") != request.side:
+        _unread("side")
+    if provider_pin is not None and "agent_id" in row and row["agent_id"] != provider_pin:
+        _unread("agent_id")
     expected = {"venue": "sim", "action": request.action, "dry_run": request.dry_run}
     missing_scope = False
     for field, value in expected.items():
@@ -444,8 +452,11 @@ def _project(response, request, *, provider_pin=None):
     if request.action == "sell":
         full = full and Decimal(quantity) == Decimal(request.quantity)
     else:
-        spend = Decimal(_field(row, "cost", positive=True, max_value=Decimal(request.quantity)))
-        full = full and spend == Decimal(request.quantity)
+        spend = _field(row, "cost", positive=True)
+        same = _same_number(spend, request.quantity)
+        if not same and Decimal(spend) > Decimal(request.quantity):
+            _unread("cost")
+        full = full and same
     return trade_id, quantity if full and not missing_scope else None, None
 
 

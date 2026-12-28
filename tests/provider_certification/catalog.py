@@ -154,7 +154,7 @@ CATALOG = (
       depends_on="PR #99", derived_from="SW-LIFE-01"),
     C("SW-RECON-02", 8, "SIM_WRITE", "SIM balance delta equals the cost/proceeds of the run's trades",
       "REST", "GET /api/sdk/portfolio, GET /api/sdk/trades",
-      "Exact equality -> PASS; equal only within 0.005 (a rounded balance) -> NOT_VERIFIABLE; otherwise FAIL, numbers recorded",
+      "Exact equality of balances with more than two decimals -> PASS; within 0.01 (two rounded balances) -> NOT_VERIFIABLE; balance not re-read -> BLOCKED; otherwise FAIL, numbers recorded",
       depends_on="PR #99", derived_from="SW-LIFE-03"),
     # 9. Parity
     C("C09-OFF-01", 9, "OFFLINE", "SDK read adapter preserves the scoped contract",

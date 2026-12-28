@@ -32,9 +32,10 @@ from .safety import BuyBudget, CertificationRefused, require_live_off, require_n
 ORDER_CASES = ("SW-LIFE-01", "SW-IDEM-01", "SW-LIFE-02", "SW-LIFE-03")
 # Positions are published with 10 decimals, trades with more (authentic run of 28/12).
 POSITION_STEP = Decimal("0.0000000001")
-# How far a balance published with two decimals can be from the exact one.
-BALANCE_ROUNDING = Decimal("0.005")
-BALANCE_READS, BALANCE_WAIT_S = 6, 10  # after a trade the balance follows late (28/12)
+# A balance published with two decimals can be 0.005 from the exact one, and two of them are compared.
+BALANCE_ROUNDING = Decimal("0.01")
+# After a trade the balance follows late (28/12). The product reads it at most 6 times a minute.
+BALANCE_READS, BALANCE_WAIT_S = 5, 15
 DERIVED = ("SW-KILL-02", "SW-PAUSE-01", "SW-RECON-01", "SW-RECON-02", "SW-FREE-01")
 
 
@@ -86,7 +87,7 @@ def rate_limited(exc):
     seen = set()
     while exc is not None and id(exc) not in seen:
         seen.add(id(exc))
-        if getattr(exc, "code", None) == "RATE_LIMITED" or getattr(exc, "status", None) == 429:
+        if getattr(exc, "status", None) == 429:  # not RATE_LIMITED alone: the product's own read budget says that too
             return True
         exc = exc.__cause__ or exc.__context__
     return False
@@ -211,6 +212,8 @@ class SimWriteRun:
                 return None, exc, {"order_accepted": None if posts[0] else False, "code": code,
                                    "cause": getattr(exc, "cause", None),
                                    "trade_posts_built": posts[0]}
+            finally:
+                self.pacer.done()
         return result, None, {"order_accepted": True, "receipt_ref": result["receipt_ref"],
                               "trade_posts_built": posts[0]}
 
@@ -417,10 +420,18 @@ class SimWriteRun:
         balances = [final["balance"]]
         while abs(Decimal(balances[-1]) - expected) > BALANCE_ROUNDING and len(balances) < BALANCE_READS:
             self.pacer.sleep(BALANCE_WAIT_S)
-            balances.append(self.ctx.reads.portfolio(venue="sim")["sim"]["balance"])
+            try:
+                balances.append(self.ctx.reads.portfolio(venue="sim")["sim"]["balance"])
+            except Exception as exc:
+                self.rate_limited |= rate_limited(exc)
+                self.ctx.log.record("SW-RECON-02", "BLOCKED", evidence={"balance_reads": balances, "costs": costs,
+                                                                        "expected_from_trades": str(expected)},
+                                    note=f"balance not re-read ({getattr(exc, 'code', type(exc).__name__)})")
+                return
         gap = abs(Decimal(balances[-1]) - expected)
         # A rounded balance cannot show equality, and it is not a wrong one either.
-        verdict = "PASS" if not gap else "NOT_VERIFIABLE" if gap <= BALANCE_ROUNDING else "FAIL"
+        rounded = any(Decimal(b).normalize().as_tuple().exponent >= -2 for b in (self.balance_start, balances[-1]))
+        verdict = "FAIL" if gap > BALANCE_ROUNDING else "NOT_VERIFIABLE" if gap or rounded else "PASS"
         self.ctx.log.record("SW-RECON-02", verdict,
                             evidence={"balance_start": self.balance_start, "balance_end": balances[-1],
                                       "balance_reads": balances, "expected_from_trades": str(expected), "costs": costs},
@@ -438,8 +449,10 @@ class SimWriteRun:
                      and all(self.seen.get(t) == row for t, row in self.receipts.items()))
             self.ctx.log.record("SW-RECON-01", "PASS" if exact else "FAIL",
                                 evidence={"writes": [(c, len(m), len(n)) for c, _, m, n in self.writes]})
+        # Every GET of the suite's own client leaves its status, whatever was raised afterwards.
+        self.rate_limited |= any(seen.status == 429 for seen in self.ctx.provider.observations)
         if "SW-FREE-01" in self.auth.cases and (self.writes or self.rate_limited):
-            gaps = [b - a for a, b in zip(self.pacer.history, self.pacer.history[1:])]
+            gaps = self.pacer.gaps
             within = self.budget.used <= self.budget.maximum and all(g >= 120 for g in gaps)
             if self.rate_limited or not within:
                 verdict = "FAIL"

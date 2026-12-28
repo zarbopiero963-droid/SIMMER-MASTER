@@ -226,7 +226,8 @@ class PortfolioReads:
                 used.add(key)
                 asof = row.get("resolves_at") if include_resolves_at else None
                 if zoneless_is_unknown and type(asof) is str and _ZONELESS.fullmatch(asof):
-                    asof = None  # a real date of an unknown zone: no deadline is derived from it
+                    _provider_timestamp(asof + "Z")  # it must be a date that exists
+                    asof = None  # of an unknown zone: no deadline is derived from it
                 output.append((market,side,shares,_provider_timestamp(asof)[0] if asof is not None else None))
         return output
 
