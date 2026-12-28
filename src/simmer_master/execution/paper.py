@@ -67,6 +67,20 @@ def _book(bids, asks):
     return bids, asks
 
 
+def _common(first, second, *, descending):
+    """Levels, best first, that both reads offer: down to every price, the smaller of the two total quantities.
+
+    For any size, a trade on it is never better than the same trade on either read.
+    """
+    both, rows = _ZERO, []
+    for price in sorted({p for p, _ in first + second}, reverse=descending):
+        total = min(sum((q for p, q in read if (p >= price if descending else p <= price)), _ZERO) for read in (first, second))
+        if total > both:
+            rows.append((price, total - both))
+            both = total
+    return tuple(rows)
+
+
 def _source_identity(snapshot):
     evidence, poll = snapshot.sequence_evidence, snapshot.poll_evidence
     if poll is not None:
@@ -94,8 +108,9 @@ class PollEvidence:
 
     The snapshot times are local: just before the first read, just after the
     second. This is weaker than two channels; the receipt names the source.
-    ``common``: the two reads differed and the levels are what both offered, not
-    a book the source ever published; the receipt says so.
+    ``common``: the two reads differed, ``ws_`` holds the first and ``rest_`` the
+    second. What counts is what both offered, not a book the source ever
+    published; the receipt says so.
     """
     source: str
     market: str
@@ -159,10 +174,19 @@ class Snapshot:
         elif self.ws_hash is not None and self.rest_hash is not None:
             if match(_TOKEN, self.ws_hash) != match(_TOKEN, self.rest_hash):
                 raise ValueError("PAPER source hashes differ")
-        ws = _book(self.ws_bids, self.ws_asks)
-        if ws != _book(self.rest_bids, self.rest_asks):
+        reads = self.reads()
+        if len(reads) == 2:
+            return tuple(_common(*sides, descending=not turn) for turn, sides in enumerate(zip(*reads, strict=True)))
+        if reads[0] != _book(self.rest_bids, self.rest_asks):
             raise ValueError("PAPER source levels differ")
-        return ws
+        return reads[0]
+
+    def reads(self):
+        """The books a trade must be possible on: one, or the two that differed."""
+        first = _book(self.ws_bids, self.ws_asks)
+        if self.poll_evidence is None or not self.poll_evidence.common:
+            return (first,)
+        return first, _book(self.rest_bids, self.rest_asks)
 
 
 class PaperLedger:
@@ -401,7 +425,8 @@ class PaperLedger:
             # Visible quantity at a surviving price does not prove that our
             # hypothetical fills were replenished. Carry consumed depth,
             # preserving cumulative debt across temporary size reductions.
-            for side_name, levels_at_side in (("BUY", asks), ("SELL", bids)):
+            # Of two reads that differ, a price still in one of them survives.
+            for side_name, levels_at_side in ((name, read[turn]) for read in snapshot.reads() for turn, name in ((1, "BUY"), (0, "SELL"))):
                 for price, size in levels_at_side:
                     level_key = side_name + ":" + str(price)
                     if evidence is None and level_key in previous:
@@ -417,12 +442,12 @@ class PaperLedger:
         fills = []
         levels = asks if side == "BUY" else bids
         quantum = Fraction(1, 10**18)
-        for price, size in levels:
+        # What is left of each read after our own earlier fills; of two, only what both still offer.
+        left = [tuple((price, max(_ZERO, size - Fraction(consumed.get(side + ":" + str(price), "0")))) for price, size in read[side == "BUY"])
+                for read in snapshot.reads()]
+        for price, available in left[0] if len(left) == 1 else _common(*left, descending=side == "SELL"):
             if (side == "BUY" and price > limit) or (side == "SELL" and price < limit):
                 break
-            level_key = side + ":" + str(price)
-            debt = Fraction(consumed.get(level_key, "0"))
-            available = max(_ZERO, size - debt)
             capacity = qty - filled
             per_share_fee = self.rate * price * (1 - price)
             if side == "BUY":
@@ -431,13 +456,22 @@ class PaperLedger:
             take = min(available, capacity)
             if take <= 0:
                 continue
-            consumed[level_key] = str(debt + take)
             fills.append({"price": str(price), "quantity": str(take)})
             filled += take
             gross += price * take
             fee += per_share_fee * take
             if filled == qty:
                 break
+        eaten = {}  # the same trade on each read would have used up these: none of them is offered again
+        for read in left:
+            rest = filled
+            for price, available in read:
+                take = min(available, rest)
+                eaten[price], rest = max(take, eaten.get(price, _ZERO)), rest - take
+        for price, amount in eaten.items():
+            if amount:
+                level_key = side + ":" + str(price)
+                consumed[level_key] = str(Fraction(consumed.get(level_key, "0")) + amount)
         if evidence is not None:
             if len(consumed) - 1 > _MAX_SEQUENCE_DEBT:
                 raise ValueError("PAPER sequence depth history limit")

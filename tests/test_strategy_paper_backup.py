@@ -466,8 +466,10 @@ class BackupTests(unittest.TestCase):
         working, = (self.home / "new").glob(".paper-restore-*")
         shutil.copytree(self.copy, working / "mine")
         there = self.files("new")
-        with self.assertRaisesRegex(BackupError, "^SOURCE_IN_WORKING_FOLDER$"):
-            restore(self.moved, working / "mine", now_ms=3)
+        (self.home / "way").symlink_to(self.home / "new")
+        for same in (working / "mine", self.home / "new" / ".." / "new" / working.name / "mine", self.home / "way" / working.name / "mine"):
+            with self.subTest(same), self.assertRaisesRegex(BackupError, "^SOURCE_IN_WORKING_FOLDER$"):
+                restore(self.moved, same, now_ms=3)
         self.assertEqual(self.files("new"), there)
         (working / "mine").rename(self.home / "mine")
         restore(self.moved, self.home / "mine", now_ms=4)

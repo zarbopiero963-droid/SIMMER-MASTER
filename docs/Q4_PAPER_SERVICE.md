@@ -53,7 +53,10 @@ li rifiuta (`ENGINE_MARKET_NAME`) e un legame non si modifica: usare solo quei c
   succede di continuo in partita, si usa **solo ciò che c'era in entrambe**: per
   ogni quantità, mai un prezzo migliore di quello di una delle due. Quel book è
   derivato, il provider non l'ha pubblicato così: la ricevuta lo nomina
-  `PUBLIC_POLL_COMMON_V1`. Se non c'era nulla in comune il book è rifiutato
+  `PUBLIC_POLL_COMMON_V1`. Ciò che il conto ha già consumato si sottrae prima a ciascuna
+  lettura, e lo scambio conta come consumo su entrambe. Il verso è prudente: prezzo di
+  vendita e di acquisto derivati possono essere peggiori di quelli di entrambe le letture,
+  quindi uno stop loss può scattare un po' prima e un take profit un po' dopo. Se non c'era nulla in comune il book è rifiutato
   (`BOOK_CHANGED_BETWEEN_READS`). Gli orari sono locali, presi prima della prima
   lettura e dopo la seconda. È una prova più debole di due canali. Kalshi pubblica
   solo offerte di acquisto: il prezzo di vendita di un esito è uno meno
@@ -288,7 +291,8 @@ non è in questa tabella viene rifiutato.
   15 secondi circa e solo se una strategia attiva usa questi campi. Una partita alla volta, su un canale separato: una
   risposta lenta non ritarda prezzi e protezioni.
 - **Kalshi non pubblica l'ora del dato.** Il programma usa il dato solo dopo aver visto avanzare il minuto tra due
-  letture, e lo considera vecchio quanto l'ultimo avanzamento. All'avvio serve quindi circa un minuto. Dopo
+  letture, e lo considera vecchio quanto l'ultimo avanzamento. All'avvio serve quindi circa un minuto. Una
+  risposta inutilizzabile, una pausa oltre 180 secondi o l'orologio locale portato indietro non provano un avanzamento. Dopo
   180 secondi di minuto fermo la condizione è sconosciuta: succede sempre nell'intervallo, dopo i primi tre minuti. Un
   ritardo costante della fonte non si può riconoscere.
   Prove su ordine casa-trasferta e formati: `evidence/kalshi-soccer-20261228/README.md`.
