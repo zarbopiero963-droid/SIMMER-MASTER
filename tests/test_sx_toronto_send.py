@@ -240,6 +240,12 @@ class SendTests(unittest.TestCase):
                     self.refused("INTENT_ALREADY_CLAIMED", intent=self.intent(client_order_id="new"))
                     self.refused("CLIENT_ORDER_ID_REUSED", intent=self.intent("new", client_order_id="i1"))
 
+    def test_a_commit_reaches_the_disk_before_the_request(self):
+        """After FULL only, a power loss could undo the claim of a request already sent."""
+        with self.journal._tx() as db:
+            self.assertEqual(db.execute("PRAGMA synchronous").fetchone()[0], 3)  # EXTRA
+            self.assertEqual(db.execute("PRAGMA journal_mode").fetchone()[0], "delete")
+
     def test_one_grant_covers_the_whole_ledger(self):
         other = Account(TORONTO, "0x" + "6b" * 20, "0x" + "6b" * 20, "USDC")
         self.journal.open_budget(other, "s", 50_000_000)

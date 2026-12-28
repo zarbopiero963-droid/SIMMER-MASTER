@@ -40,6 +40,8 @@ Dopo il passo 3 il permesso è consumato, anche se il processo si interrompe sub
 
 ## Limiti
 
+- Non si può revocare un singolo permesso: finisce con la scadenza o con il kill switch, che ferma tutto. Il registro ne fissa i termini al primo uso, ma non prova che venga dall'operatore: chi collegherà uno scheduler dovrà garantirlo.
+- Il registro chiede al sistema di salvare su disco la prenotazione prima della richiesta. La garanzia vale per un disco locale che rispetta la richiesta, non per file system di rete.
 - Il kill switch ferma i nuovi invii. Non annulla gli ordini già presenti e non può richiamare una richiesta appena partita. Fra l'ultimo controllo e la richiesta c'è solo il salvataggio del registro, che un altro lettore può rallentare di qualche secondo. Vale anche per le scadenze: in quella finestra il permesso o l'ordine può scadere.
 - Un rifiuto esplicito del provider (HTTP 400) resta `ESITO_INCERTO`, con il codice in `send_answer` e lo stake impegnato, finché la riconciliazione non definisce una regola basata su evidenze autentiche.
 - La scadenza usa il ritardo più lungo pubblicato, quindi può essere più severa del necessario per un singolo mercato.

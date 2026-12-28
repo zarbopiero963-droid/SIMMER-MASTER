@@ -291,7 +291,9 @@ class SXSingleJournal:
         db.row_factory = sqlite3.Row
         try:
             db.execute("PRAGMA foreign_keys=ON")
-            db.execute("PRAGMA synchronous=FULL")
+            # Not FULL: it leaves the end of a commit out of the directory, and a machine stopping
+            # right after a send could then bring back a ledger that does not know it.
+            db.execute("PRAGMA synchronous=EXTRA")
             db.execute("BEGIN IMMEDIATE")
             yield db
             db.commit()
