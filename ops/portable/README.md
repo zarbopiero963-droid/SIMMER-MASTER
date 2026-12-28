@@ -94,8 +94,13 @@ sandbox di build o un'attestazione di provenienza/hash-lock della filiera.
   creare un ambiente con pip. Verificare entrambi con
   `python3.11 -c 'import venv, ensurepip'` prima dell'installazione.
   Con un'altra versione o senza questi prerequisiti il pacchetto non è
-  pronto per l'installazione; una cartella creata da un tentativo fallito
-  non va riutilizzata.
+  pronto per l'installazione. Se il modulo `ensurepip` non è rilevabile,
+  l'installer/CLI gestita rifiuta con `PYTHON_ENSUREPIP_UNAVAILABLE` (exit 2)
+  prima di creare una release o registrare un'installazione pending;
+  la verifica del solo bundle resta disponibile. La rilevabilità non
+  garantisce che l'avvio di pip riesca: una cartella creata da un tentativo
+  fallito dopo il controllo non va riutilizzata e un pending esistente
+  non viene cancellato automaticamente.
 
 1. Leggere `commit` e `manifest_sha256` dal riepilogo della run, **non** dal
    pacchetto scaricato. Il commit deve essere quello approvato di `main`.
