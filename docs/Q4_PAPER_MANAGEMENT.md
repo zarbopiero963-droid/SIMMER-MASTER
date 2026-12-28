@@ -21,7 +21,7 @@ client, un conto e fino a `expires_s`. File assente, non privato o errato: tutto
 
 | Permesso | Strumenti `sm_paper_…` |
 | --- | --- |
-| `read` | `status`, `report`, `events`, `incidents`, `markets` |
+| `read` | `digest`, `digest_seen`, `status`, `report`, `events`, `incidents`, `markets` |
 | `strategies` | `add_market`, `create`, `edit`, `create_hedge`, `create_group`, `edit_group`, `add_group_market`, `remove`, `remove_group` |
 | `run` | `start`, `suspend`, `stop`, `select_markets`, `start_group`, `suspend_group`, `stop_group`, `cashout` |
 | `halt` | `halt` |
@@ -36,6 +36,24 @@ non conceda `run`.
 `report` mostra per ogni strategia impostazioni, quote, costo, P&L, ultimo book visto
 ed esito dell'ultima valutazione: è il controllo delle condizioni sui mercati reali.
 `events` con `notices: true` dà gli avvisi per l'operatore.
+
+## Report al rientro
+
+`digest` riassume ciò che è successo mentre il client era via: acquisti e vendite, variazione
+di P&L e commissioni per strategia, guasti, riavvii dopo un arresto anomalo. In più dice
+sempre che cosa non va adesso: posizioni senza protezioni, incidenti aperti, blocco
+generale, programma fermo (`program`).
+
+- Il server chiede al client di chiamarlo all'inizio della conversazione, nelle istruzioni
+  inviate alla connessione. **È una richiesta al modello, non una garanzia**: il server non può
+  scrivere in una chat da solo. Un avviso che arriva senza client richiede un canale esterno.
+- `digest_seen` conferma il riepilogo con il suo `through`: il successivo parte da lì, e ciò che
+  è già stato detto non torna. Senza conferma si ripete, quindi non si perde nulla. Un fatto
+  avvenuto fra lettura e conferma finisce nel successivo.
+- Ogni client ha il proprio segno, salvato nel ledger, che resta dopo un riavvio. L'operatore
+  locale usa le stesse azioni con `request` e ha un segno separato.
+- Il primo riepilogo parte dall'inizio del conto (`first`). I singoli fatti si leggono con
+  `events` e `after`.
 
 ## Collaudo autentico: criteri fissati prima
 

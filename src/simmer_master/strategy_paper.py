@@ -52,6 +52,8 @@ _ADDED = (
     "CREATE TABLE IF NOT EXISTS ps_groups (id TEXT PRIMARY KEY, spec TEXT NOT NULL, state TEXT NOT NULL)",
     # Which future markets a group takes by itself. The provider's filters are checked by its source.
     "CREATE TABLE IF NOT EXISTS ps_selections (id TEXT PRIMARY KEY, spec TEXT NOT NULL)",
+    # Up to where each client has confirmed the summary of what happened while it was away.
+    "CREATE TABLE IF NOT EXISTS ps_digests (client TEXT PRIMARY KEY, seq INTEGER NOT NULL)",
     "CREATE UNIQUE INDEX IF NOT EXISTS ps_incident_open ON ps_incidents(token) WHERE closed IS NULL",
 )
 _NOTES = {"SERVICE_STARTED", "SERVICE_STOPPED", "FEED_UP", "FEED_DOWN", "FEED_DENIED", "RESULT_UNUSABLE", "CLIENT_REQUEST",
@@ -733,9 +735,13 @@ class PaperStrategyEngine:
     def exposed(self):
         """Holdings whose protections cannot work now, for as long as the incident of their outcome is open."""
         with self._ledger._connect() as con:
-            return [dict(zip(("strategy", "token", "quantity", "class", "code", "since_ms"), row)) for row in con.execute(
-                "SELECT s.id,s.token,s.qty,i.class,i.code,i.opened FROM ps_strategies s JOIN ps_incidents i"
-                " ON i.token=s.token AND i.closed IS NULL WHERE s.qty!='0' ORDER BY s.id")]
+            return self._exposed(con)
+
+    @staticmethod
+    def _exposed(con):
+        return [dict(zip(("strategy", "token", "quantity", "class", "code", "since_ms"), row)) for row in con.execute(
+            "SELECT s.id,s.token,s.qty,i.class,i.code,i.opened FROM ps_strategies s JOIN ps_incidents i"
+            " ON i.token=s.token AND i.closed IS NULL WHERE s.qty!='0' ORDER BY s.id")]
 
     def note(self, kind, *, now_ms, **detail):
         """Persist an operating fact (service or feed) next to the trades it explains."""
@@ -1019,6 +1025,46 @@ class PaperStrategyEngine:
                     _ZERO, self._allowance({"budget": spec["market_budget"]}, result) - spent))}
                     for spent, result, names in self._market_accounts(con, group).values()]}
 
+    def digest(self, client, *, now_ms):
+        """What happened since the summary this client last confirmed with digest_seen(). Reading confirms nothing."""
+        now_ms = _ts(now_ms)
+        with self._ledger._connect() as con:
+            new = self._replay(con)
+            seen = con.execute("SELECT seq FROM ps_digests WHERE client=?", (client,)).fetchone()
+            after = seen[0] if seen else 0
+            through = con.execute("SELECT coalesce(max(seq),0) FROM ps_events").fetchone()[0]
+            window = "seq>? AND seq<=?"
+            counts = dict(con.execute(f"SELECT kind,count(*) FROM ps_events WHERE {window} GROUP BY kind ORDER BY kind", (after, through)))
+            old, changed = self._accounts(con, after), []
+            for name, token, state in con.execute("SELECT id,token,state FROM ps_strategies ORDER BY id").fetchall():
+                kinds = dict(con.execute(f"SELECT kind,count(*) FROM ps_events WHERE {window} AND strategy=? GROUP BY kind ORDER BY kind",
+                                         (after, through, name)))
+                if kinds or old[name] != new[name]:
+                    changed.append({"strategy": name, "token": token, "state": state, "events": kinds,
+                                    "quantity": str(new[name][0]), "quantity_before": str(old[name][0]),
+                                    "realized_net_change": str(new[name][2] - old[name][2]), "fees_change": str(new[name][3] - old[name][3])})
+            unclean = con.execute(f"SELECT count(*) FROM ps_events WHERE {window} AND kind='SERVICE_STARTED'"
+                                  " AND json_extract(detail,'$.after_crash')", (after, through)).fetchone()[0]
+            return {"first": seen is None, "after": after, "through": through, "to_ms": now_ms,
+                    "from_ms": con.execute("SELECT max(stamp) FROM ps_events WHERE seq=?", (after,)).fetchone()[0],
+                    "events": counts, "strategies": changed,
+                    "realized_net_change": str(sum((new[name][2] - old[name][2] for name in new), _ZERO)),
+                    "fees_change": str(sum((new[name][3] - old[name][3] for name in new), _ZERO)),
+                    "starts_after_crash": unclean, "halted": bool(con.execute("SELECT halted FROM ps_engine").fetchone()[0]),
+                    "open_incidents": [dict(zip(("token", "class", "code", "opened_ms"), row)) for row in con.execute(
+                        "SELECT token,class,code,opened FROM ps_incidents WHERE closed IS NULL ORDER BY id")],
+                    "unprotected": self._exposed(con)}
+
+    def digest_seen(self, client, through):
+        """The client has the summary up to this event: the next one starts after it. It never goes back."""
+        if type(through) is not int or through < 0:
+            raise EngineError("ENGINE_PAGE")
+        with self._ledger._connect() as con:
+            if through > con.execute("SELECT coalesce(max(seq),0) FROM ps_events").fetchone()[0]:
+                raise EngineError("ENGINE_PAGE")
+            con.execute("INSERT INTO ps_digests VALUES (?,?) ON CONFLICT(client) DO UPDATE SET seq=max(seq,excluded.seq)", (client, through))
+            return {"after": con.execute("SELECT seq FROM ps_digests WHERE client=?", (client,)).fetchone()[0]}
+
     def undelivered(self, *, wait_s=_NOTICE_READ_S):
         """Notices not yet confirmed with delivered(); a crash in between repeats them, never loses them."""
         with self._ledger._connect(wait_s=max(wait_s, _NOTICE_READ_S)) as con:
@@ -1060,11 +1106,20 @@ class PaperStrategyEngine:
 
     def _replay(self, con):
         """Rebuild every strategy's account from its own receipts; run when opened, changed or reported."""
+        accounts = self._accounts(con)
+        for strategy, *stored in con.execute("SELECT id,qty,basis,realized,fees FROM ps_strategies"):
+            if [Fraction(value) for value in stored] != accounts[strategy]:
+                raise EngineError("ENGINE_RECONCILIATION")
+        self._reconcile(con)
+        return accounts
+
+    def _accounts(self, con, through=2**63 - 1):
+        """{strategy: [quantity, basis, realized, fees]} as they were after one event."""
         accounts, tokens = {}, {}
         for strategy, token in con.execute("SELECT id,token FROM ps_strategies"):
             accounts[strategy], tokens[strategy] = [_ZERO] * 4, token
         for strategy, payload in con.execute("SELECT e.strategy,r.payload FROM ps_events e JOIN receipts r"
-                                             " ON r.seq=e.receipt ORDER BY e.seq"):
+                                             " ON r.seq=e.receipt WHERE e.seq<=? ORDER BY e.seq", (through,)):
             receipt = json.loads(payload)
             if receipt["side"] == "SETTLE":  # one receipt closes the market for every strategy
                 for name in [name for name, token in tokens.items() if token == receipt["token"]]:
@@ -1075,10 +1130,7 @@ class PaperStrategyEngine:
             if account is None or receipt["side"] == "SELL" and filled > account[0]:
                 raise EngineError("ENGINE_RECONCILIATION")
             self._post(account, receipt["side"], filled, gross, fee)
-        for strategy, *stored in con.execute("SELECT id,qty,basis,realized,fees FROM ps_strategies"):
-            if [Fraction(value) for value in stored] != accounts[strategy]:
-                raise EngineError("ENGINE_RECONCILIATION")
-        self._reconcile(con)
+        return accounts
 
     @staticmethod
     def _post_result(account, payout):

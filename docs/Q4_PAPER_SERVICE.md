@@ -25,7 +25,7 @@ freschezza propri. Le richieste (`R.json`, campo `action`) valgono anche mentre
 il programma gira: `add_market`, `create`, `edit`, `create_hedge`, `create_group`,
 `edit_group`, `add_group_market`, `select_markets`, `start_group`, `suspend_group`, `stop_group`, `remove_group`, `start`,
 `suspend`, `stop`, `remove`, `cashout`, `halt`, `release`, `report`, `events`,
-`incidents`, `markets`. Da ChatGPT o Claude: [gestione MCP](Q4_PAPER_MANAGEMENT.md). `status` e `request` vanno eseguiti con
+`incidents`, `markets`, `digest`, `digest_seen`. Da ChatGPT o Claude: [gestione MCP](Q4_PAPER_MANAGEMENT.md). `status` e `request` vanno eseguiti con
 l'utente del servizio: il ledger di un altro utente è rifiutato.
 
 Un `cashout` vende sul primo book valido con offerte, una volta sola: una vendita

@@ -720,12 +720,12 @@ _REQUESTS = {
     "cashout": ({"strategy", "request", "expires_after_s"}, {"quantity"}),
     "halt": (set(), set()), "release": (set(), set()),
     "report": (set(), set()), "events": (set(), {"after", "limit", "notices"}), "incidents": (set(), {"limit"}),
-    "markets": (set(), set()),
+    "markets": (set(), set()), "digest": (set(), set()), "digest_seen": ({"through"}, set()),
 }
 
 
-def operate(engine, provider, request, *, now):
-    """One explicit PAPER request, safe while the program is running."""
+def operate(engine, provider, request, *, now, client=""):
+    """One explicit PAPER request, safe while the program is running. client "" is the local operator."""
     if type(request) is not dict or type(request.get("action")) is not str or request["action"] not in _REQUESTS:
         raise ServiceError("INVALID_REQUEST")
     values = dict(request)
@@ -750,6 +750,10 @@ def operate(engine, provider, request, *, now):
         return engine.ask_cashout(values.pop("strategy"), **values, now_ms=now)
     if action in ("halt", "release"):
         return getattr(engine, action)(now_ms=now)
+    if action == "digest":
+        return engine.digest(client, now_ms=now)
+    if action == "digest_seen":
+        return engine.digest_seen(client, values["through"])
     return getattr(engine, action)(**values)
 
 
