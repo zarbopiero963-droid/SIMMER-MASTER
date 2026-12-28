@@ -640,6 +640,7 @@ class LocalSafetyRegressionTests(ServiceCase):
             {"op": "GTE", "field": "game_minute", "value": 60}, {"op": "EQ", "field": "goals_difference", "value": 1},
             {"op": "EQ", "field": "goals_home", "value": 1}, {"op": "EQ", "field": "goals_away", "value": 0},
             {"op": "EQ", "field": "goals_total", "value": 1}]}}
+        self.enterContext(self.fast())
         engine = await self.play(rule, until=lambda e: self.strategy(e)["quantity"] == "2", game=self.match(updated=now() - 1000))
         self.assertNotIn("GAME_UNAVAILABLE", self.kinds(engine))
         seen = self.world.game_gets
