@@ -367,6 +367,7 @@ class LimitTests(EngineTests):
         self.assertEqual(self.step(1), {"s": ["DECIDED"]})
         self.engine.switch_rule("s", rule="last", on=False, now_ms=1000)  # not whose decision is waiting
         self.engine.switch_rule("s", rule="last", on=True, now_ms=1000)
+        self.engine.switch_rule("s", rule="first", on=True, now_ms=1000)  # it was already
         self.assertTrue(self.of("s")["waiting"])
         self.engine.switch_rule("s", rule="first", on=False, now_ms=1000)
         self.assertFalse(self.of("s")["waiting"])  # withdrawn with it
@@ -379,12 +380,15 @@ class LimitTests(EngineTests):
         self.assertEqual(F(self.of("s")["quantity"]), 3)
         for rule in ("first", "unknown"):
             self.engine.switch_rule("s", rule=rule, on=True, now_ms=4000)
+        self.engine.switch_rule("s", rule="first", on=False, now_ms=4000)
+        self.assertTrue(self.of("s")["waiting"])
+        self.engine.switch_rule("s", rule="first", on=True, now_ms=4000)
         self.assertTrue(self.of("s")["waiting"])  # the third had decided again
         self.assertEqual(self.of("s")["settings"]["off"], [])
         self.step(5), self.step(6)  # ONCE was consumed by its own decision, before it was switched off
         self.assertEqual(F(self.of("s")["quantity"]), 6)
         self.assertEqual([row["kind"] for row in self.engine.events(limit=100) if row["kind"].startswith("RULE_O")],
-                         ["RULE_OFF", "RULE_ON", "RULE_OFF", "RULE_OFF", "RULE_ON", "RULE_ON"])
+                         ["RULE_OFF", "RULE_ON", "RULE_ON", "RULE_OFF", "RULE_OFF", "RULE_ON", "RULE_ON", "RULE_OFF", "RULE_ON"])
 
     def test_a_rule_of_a_group_is_switched_for_all_its_markets(self):
         for market, token in (("one", "11"), ("two", "22")):
