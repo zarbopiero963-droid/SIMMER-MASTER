@@ -7,7 +7,6 @@ import anyio
 import httpx
 from mcp import ClientSession
 from mcp_wire_clients import streamable_http_client
-from pydantic import AnyUrl
 
 from simmer_master.mcp.http import HOST, application
 from simmer_master.mcp.oauth import LocalGrant, OAuthGrant

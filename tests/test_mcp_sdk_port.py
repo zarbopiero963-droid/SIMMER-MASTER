@@ -15,11 +15,9 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
 
 from mcp import types, ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
-from mcp.server import Server
 from mcp_wire_clients import create_connected_server_and_client_session
 
 from simmer_master import mcp_stdio as gateway

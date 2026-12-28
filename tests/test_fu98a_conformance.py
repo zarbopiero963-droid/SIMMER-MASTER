@@ -1,7 +1,6 @@
 """Cross-wire MCP conformance with isolated SDK clients (U16 / FU-98-A)."""
 import hashlib
 import json
-import os
 from pathlib import Path
 import sys
 import tempfile
@@ -14,7 +13,6 @@ from jsonschema import Draft202012Validator
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp_wire_clients import streamable_http_client
-from pydantic import AnyUrl
 
 from hard.test_pr16_http import HEADERS, TOKEN, running
 from simmer_master.mcp.http import application

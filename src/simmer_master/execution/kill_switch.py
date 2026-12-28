@@ -1,10 +1,7 @@
-"""Local SIM automation kill switch, independent of the provider pause.
+"""Local kill switch for automated orders, independent of every provider.
 
-Simmer Support (15/12/2026, MASTER CONTROL #88) states that the account-wide
-``trading_paused`` flag does not stop SIM orders or SIM automatic exits. This
-module is the project's own, operator-controlled stop for SIM *automations*
-(strategy-grant orders and strategy cashouts). It is not the LIVE block: LIVE is
-structurally impossible in ``sim_order`` regardless of this switch.
+The project's own, operator-controlled stop. It never enables LIVE, which stays
+blocked regardless of this switch.
 
 State file (trusted local configuration, never an MCP argument)::
 
@@ -21,15 +18,11 @@ The owner initializes the switch explicitly with ``--resume`` (automations
 allowed) or ``--halt``; only a valid file with ``automation_halted: false``
 lets automations run.
 
-Manual single-intent SIM orders are never blocked by this switch, so manual SIM
-use stays available. The switch is not engaged permanently: the operator
-releases it with ``--resume``.
-
 Usage::
 
-    python -m simmer_master.execution.sim_kill_switch FILE --status
-    python -m simmer_master.execution.sim_kill_switch FILE --halt
-    python -m simmer_master.execution.sim_kill_switch FILE --resume
+    python -m simmer_master.execution.kill_switch FILE --status
+    python -m simmer_master.execution.kill_switch FILE --halt
+    python -m simmer_master.execution.kill_switch FILE --resume
 """
 from __future__ import annotations
 

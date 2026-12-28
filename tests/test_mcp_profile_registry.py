@@ -3,7 +3,6 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from mcp import types
 from simmer_master import mcp_stdio as gateway
 import unittest
 

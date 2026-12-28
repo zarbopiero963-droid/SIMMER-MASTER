@@ -1,8 +1,5 @@
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from decimal import Decimal, localcontext
-from hashlib import sha256
-import json
 from pathlib import Path
 import sys
 import tempfile
@@ -91,51 +88,6 @@ class Orders(unittest.TestCase):
         p=reopened.cancel_preview(order_ref=f["ref"],venue="sim",dry_run=True,idempotency_key=KEY)
         self.assertEqual(p["state"],"preview")
         self.assertEqual(len(reopened.open()["records"]),1)
-
-    def _fixture_checkpoints(self, *, consume=True, bind=True):
-        legs = batch_plan(**dict(BATCH, dry_run=False))
-        operations = {}
-        for (key, order), receipt in zip(legs, ("receipt-buy", "receipt-sell")):
-            intent = sha256(order.wire()).hexdigest()
-            op = self.journal.prepare(key, intent, venue="sim")
-            operations[key] = op
-            if consume:
-                self.assertTrue(self.journal.claim_sim_attempt(op, intent))
-                if bind:
-                    digest = sha256(("simmer-sim-trade:" + receipt).encode()).hexdigest()
-                    self.assertTrue(self.journal.bind_sim_acknowledgement(op, intent, digest))
-        return legs, operations
-
-    def _fixture_buy(self, **overrides):
-        return dict({"market_id": "market-a", "action": "buy", "side": "yes", "venue": "sim",
-                     "state": "observed_fill", "receipt": "receipt-buy", "spent": "2",
-                     "filled_shares": "4"}, **overrides)
-
-    def _assert_fixture_intent_mismatch(self, journal, legs, key, stored_key, stored_intent, receipt):
-        op = journal.prepare(stored_key, stored_intent, venue="sim")
-        self.assertTrue(journal.claim_sim_attempt(op, stored_intent))
-        self.assertTrue(journal.bind_sim_acknowledgement(op, stored_intent, receipt))
-        with self.subTest(stored_key=stored_key), self.assertRaises(ProviderError) as err:
-            reconcile_simulated_checkpoints(legs, [self._fixture_buy()], journal=journal,
-                                            operations={key: op})
-        self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
-
-    def _fixture_accounting_inputs(self):
-        legs, operations = self._fixture_checkpoints()
-        bought = self._fixture_buy()
-        sold = dict(market_id="market-b", action="sell", side="no", venue="sim",
-                    state="observed_partial", receipt="receipt-sell", filled_shares="1.25")
-        ledger = {}
-        for (key, order), receipt, shares, gross, fee, pos0, pos1, cash0, cash1 in (
-            (legs[0], "receipt-buy", "4", "1.875", "0.125", "0", "4", "10", "8"),
-            (legs[1], "receipt-sell", "1.25", "0.7", "0.1", "3.25", "2", "8", "8.6"),
-        ):
-            binding = FillBinding(self.journal.scope, operations[key],
-                                  sha256(order.wire()).hexdigest(), receipt)
-            ledger[key] = FillObservation(binding, "sim", order.market, order.side, order.action,
-                                          shares, gross, fee, pos0, pos1, cash0, cash1, "1"*64,
-                                          "filled" if order.action == "buy" else "partial", 1)
-        return legs, operations, [sold, bought], ledger
 
     def test_r08_cancel_remainder_preserves_partial_fill_and_replay(self):
         order = self.book.submit(KEY, BASE, available="1", quote="0.5")

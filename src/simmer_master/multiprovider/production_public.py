@@ -6,9 +6,7 @@ execution. Callbacks are trusted fixture boundaries, not MCP request arguments.
 """
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-from decimal import Decimal
 from hashlib import sha256
-import json
 from types import MappingProxyType
 from urllib.parse import urlencode
 

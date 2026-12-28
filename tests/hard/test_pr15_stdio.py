@@ -12,7 +12,6 @@ from jsonschema import Draft202012Validator
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.exceptions import MCPError
-from pydantic import AnyUrl
 
 from simmer_master.mcp.registry import canonical, pack
 from simmer_master.mcp.resources import URI

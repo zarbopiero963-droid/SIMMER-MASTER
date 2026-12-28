@@ -1,7 +1,6 @@
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import hmac
-import json
 import os
 from pathlib import Path
 import sqlite3
@@ -9,7 +8,6 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from urllib.parse import urlsplit
 
 import anyio
 from mcp import ClientSession,StdioServerParameters

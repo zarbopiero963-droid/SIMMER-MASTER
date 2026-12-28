@@ -13,7 +13,6 @@ import anyio
 import httpx
 from mcp import ClientSession
 from mcp_wire_clients import streamable_http_client
-from pydantic import AnyUrl
 import uvicorn
 
 from simmer_master.mcp.http import HOST, application, MAX_BODY

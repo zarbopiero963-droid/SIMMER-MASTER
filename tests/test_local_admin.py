@@ -25,37 +25,40 @@ class LocalAdminTests(unittest.TestCase):
         self.scope = dict(account="account1", agent="agent1", strategy="strategy1", venue="sim",
                           mode="SIM", tool="sm_admin_dashboard", client=self.client.client)
 
-    def test_operational_scope_serializes_reissue_across_expiry_and_pending(self):
-        scope = dict(self.scope, tool="sm_sim_order")
-        def proposal():
-            return self.store.propose(self.owner, "issue", scope=scope, expires=self.now + 60)
-        first = self.store.propose(self.owner, "issue", scope=scope, expires=self.now + 1)
-        confirm_displayed(self.store, self.owner, first)
-        other = proposal()
-        with self.assertRaises(AdminDenied):
-            confirm_displayed(self.store, self.owner, other)
-        with self.store.admit(self.client, scope, first, lambda: None, operation="original"):
-            self.now += 2
-            with self.assertRaises(AdminDenied):
-                confirm_displayed(self.store, self.owner, other)
-            rev = self.store.propose(self.owner, "revoke", grant_id=first)
-            self.assertEqual(confirm_displayed(self.store, self.owner, rev)["state"], "PENDING")
-        again = AdminStore(self.store.path, clock=self.store.clock)
-        self.assertEqual(again.confirmation_preview(self.owner, rev)["scope"], scope)
-        self.assertEqual(again.confirmation_preview(self.owner, rev)["state"], "PENDING")
-        with self.assertRaises(AdminDenied):
-            confirm_displayed(again, self.owner, other)
-        again.confirm(self.owner, rev)
-        confirm_displayed(again, self.owner, other)
-        self.assertEqual(again.pin(self.client, scope), other)
-        with self.assertRaises(AdminDenied), again.admit(self.client, scope, first, lambda: None):
-            self.fail("stale pin")
+    def recorded(self, scope, grant, seconds):
+        """A grant written by the version that still governed the removed tools."""
+        import sqlite3
+        from simmer_master.mcp.admin import exact_scope
+        with sqlite3.connect(self.store.path) as db:
+            db.execute("INSERT INTO grants VALUES (?,?,?,NULL)", (grant, exact_scope(scope), self.now + seconds))
+        return grant
+
+    def test_removed_provider_tools_get_no_grant_and_recorded_ones_authorize_nothing(self):
+        import json
+        import sqlite3
+        from simmer_master.mcp.admin import exact_scope
+        for tool, mode in (("sm_sim_order", "SIM"), ("sm_sim_close_position", "SIM"),
+                           ("sm_operation_status", "READ_ONLY"), ("sm_sdk_adapter_status", "OFFLINE")):
+            with self.subTest(tool=tool):
+                scope = dict(self.scope, tool=tool, mode=mode)
+                with self.assertRaises(AdminDenied):
+                    self.store.propose(self.owner, "issue", scope=scope, expires=self.now + 60)
+                with sqlite3.connect(self.store.path) as db:  # proposed before the update, confirmed after it
+                    db.execute("INSERT INTO proposals VALUES (?,?,'issue',?,?,NULL)", (
+                        "old-" + tool, "local-owner", json.dumps([exact_scope(scope), self.now + 60]), self.now + 60))
+                with self.assertRaises(AdminDenied):
+                    confirm_displayed(self.store, self.owner, "old-" + tool)
+                grant = self.recorded(scope, "grant-" + tool, 60)
+                self.assertFalse(self.store.authorized(self.client, scope))
+                with self.assertRaises(AdminDenied):
+                    LocalProfile(self.store, self.client).dispatch(scope, tool)
+                revoke = self.store.propose(self.owner, "revoke", grant_id=grant)
+                self.assertEqual(confirm_displayed(self.store, self.owner, revoke), grant)
 
     def test_legacy_pending_requires_preview_then_survives_deadline(self):
         import sqlite3
         scope = dict(self.scope, tool="sm_sim_order")
-        grant = confirm_displayed(self.store, self.owner, self.store.propose(
-            self.owner, "issue", scope=scope, expires=self.now + 180))
+        grant = self.recorded(scope, "old", 180)
         revoke = self.store.propose(self.owner, "revoke", grant_id=grant)
         with sqlite3.connect(self.store.path) as db:
             db.execute("INSERT INTO pending_revokes VALUES (?,?)", (grant, revoke))
@@ -72,18 +75,17 @@ class LocalAdminTests(unittest.TestCase):
 
     def test_stale_revoke_preview_does_not_retire_unseen_successor(self):
         scope = dict(self.scope, tool="sm_sim_order")
-        old = confirm_displayed(self.store, self.owner, self.store.propose(
-            self.owner, "issue", scope=scope, expires=self.now + 1))
+        old = self.recorded(scope, "old", 1)
         rev = self.store.propose(self.owner, "revoke", grant_id=old)
         preview = self.store.confirmation_preview(self.owner, rev)
         displayed = tuple(row["grant_id"] for row in preview["affected_grants"])
         self.assertEqual(displayed, (old,))
         self.now += 2
-        successor = confirm_displayed(self.store, self.owner, self.store.propose(
-            self.owner, "issue", scope=scope, expires=self.now + 30))
+        successor = self.recorded(scope, "successor", 30)
         with self.assertRaisesRegex(AdminDenied, "impact changed"):
             self.store.confirm(self.owner, rev, displayed_peers=displayed)
-        self.assertEqual(self.store.pin(self.client, scope), successor)
+        again = self.store.confirmation_preview(self.owner, rev)
+        self.assertEqual([row["grant_id"] for row in again["affected_grants"]], [old, successor])
         self.assertNotIn("revoke_pending", {r["action"] for r in self.store.audit(self.owner)})
         self.assertEqual(confirm_displayed(self.store, self.owner, rev), old)
         self.assertFalse(self.store.authorized(self.client, scope))
@@ -102,22 +104,14 @@ class LocalAdminTests(unittest.TestCase):
         with self.assertRaises(AdminDenied):
             self.store.confirmation_preview(self.client, preview)
         self.assertFalse(self.store.authorized(self.client, scope))
-        with self.assertRaises(AdminDenied):
-            self.store.pin(self.client, scope)
-        for key in ("old-a", "old-b"):
-            with self.assertRaises(AdminDenied), self.store.admit(self.client, scope, key, lambda: None):
-                self.fail("ambiguous legacy grant admitted")
         with sqlite3.connect(self.store.path) as db:
             db.execute("UPDATE grants SET expires=? WHERE id='old-a'", (self.now - 1,))
         self.assertEqual(self.store.confirmation_preview(self.owner, preview)["state"], "EXPIRED")
         with self.store._effect_lock("old-a") as locked:
             self.assertTrue(locked)
-            with self.assertRaises(AdminDenied), self.store.admit(self.client, scope, "old-b", lambda: None):
-                self.fail("equivalent expired operation still in flight")
             proposal = self.store.propose(self.owner, "revoke", grant_id="old-b")
             before = self.store.confirmation_preview(self.owner, proposal)
             self.assertEqual(before["state"], "ACTIVE")
-            self.assertIn("in-flight", before["admission_note"])
             self.assertEqual(confirm_displayed(self.store, self.owner, proposal)["state"], "PENDING")
         sibling = self.store.confirmation_preview(self.owner, preview)
         self.assertEqual((sibling["state"], sibling["row_state"]), ("PENDING", "EXPIRED"))
@@ -125,72 +119,13 @@ class LocalAdminTests(unittest.TestCase):
         self.assertEqual(confirm_displayed(self.store, self.owner, proposal), "old-b")
         final = self.store.confirmation_preview(self.owner, preview)
         self.assertEqual((final["state"], final["affected_grants"]), ("REVOKED", []))
-        for key in ("old-a", "old-b"):
-            with self.assertRaises(AdminDenied), self.store.admit(self.client, scope, key, lambda: None):
-                self.fail("equivalent grant survived completed revocation")
-
-    def test_only_successful_claim_authorizes_recovery_for_one_client(self):
-        op = "shared-op"
-        other = Principal("loser", "operator")
-        def setup(client):
-            scope = dict(self.scope, tool="sm_sim_order", client=client.client)
-            grant = confirm_displayed(self.store, self.owner, self.store.propose(
-                self.owner, "issue", scope=scope, expires=self.now + 60))
-            confirm_displayed(self.store, self.owner, self.store.propose(
-                self.owner, "issue", scope=dict(scope, mode="READ_ONLY", tool="sm_operation_status"),
-                expires=self.now + 60))
-            return scope, grant
-        good, won = setup(self.client)
-        bad, lost = setup(other)
-        with self.store.admit(self.client, good, won, lambda: None, operation=op):
-            pass
-        def rejected():
-            raise RuntimeError("Journal rejected competing claim")
-        with self.assertRaises(RuntimeError), self.store.admit(other, bad, lost, rejected, operation=op):
-            self.fail("losing claim reached transport")
-        self.assertTrue(self.store.recovery_allowed(self.client, good, op))
-        self.assertFalse(self.store.recovery_allowed(other, bad, op))
-        by_client = {row["client"]: row["claim_recorded"] for row in self.store.audit(self.owner)
-                     if row.get("operation") == op}
-        self.assertEqual(by_client, {self.client.client: True, other.client: False})
-
-    def test_pending_revoke_blocks_new_effects_and_can_finish_after_reopen(self):
-        from simmer_master.mcp.admin import OperationalGate
-        gate = OperationalGate(self.store, Principal("client", "operator"),
-                               account="agent", agent="agent", strategy="strategy")
-        scope = dict(gate.scope, tool="sm_sim_order")
-        grant = confirm_displayed(self.store, self.owner, self.store.propose(
-            self.owner, "issue", scope=scope, expires=int(self.store.clock()) + 90))
-        authorize = gate.pin("sm_sim_order")
-        seen = []
-        with authorize(lambda: seen.append("first"), "op-one"):
-            reopened = AdminStore(self.store.path, clock=self.store.clock)
-            proposal = reopened.propose(self.owner, "revoke", grant_id=grant)
-            self.assertEqual(confirm_displayed(reopened, self.owner, proposal),
-                             {"state": "PENDING", "grant_id": grant})
-            self.assertFalse(gate.allows("sm_sim_order"))
-            with self.assertRaises(AdminDenied), authorize(lambda: seen.append("second"), "op-two"):
-                self.fail("revocation pending unexpectedly admitted an effect")
-        self.assertEqual(confirm_displayed(reopened, self.owner, proposal), grant)
-        self.assertEqual(seen, ["first"])
-        self.assertEqual([x.get("operation") for x in reopened.audit(self.owner) if x["action"] == "admit"], ["op-one"])
-        self.assertFalse(gate.recovery_allowed("op-one"))
-        recovery_scope = dict(gate.scope, mode="READ_ONLY", tool="sm_operation_status")
-        confirm_displayed(reopened, self.owner, reopened.propose(self.owner, "issue", scope=recovery_scope,
-                                                      expires=int(self.store.clock()) + 90))
-        self.assertTrue(gate.recovery_allowed("op-one"))
-        self.assertFalse(gate.recovery_allowed("op-two"))
 
     def test_operational_lock_is_shared_and_released_after_process_exit(self):
         import select
         import subprocess
         import sys
-        from simmer_master.mcp.admin import OperationalGate
-        gate = OperationalGate(self.store, Principal("client", "operator"),
-                               account="agent", agent="agent", strategy="strategy")
-        scope = dict(gate.scope, tool="sm_sim_order")
-        grant = confirm_displayed(self.store, self.owner, self.store.propose(
-            self.owner, "issue", scope=scope, expires=self.now + 90))
+        scope = dict(self.scope, tool="sm_sim_order")
+        grant = self.recorded(scope, "old", 90)
         code = ("from simmer_master.mcp.admin import AdminStore; import sys; "
                 "s=AdminStore(sys.argv[1]); "
                 "with_lock=s._effect_lock(sys.argv[2]); "
@@ -202,7 +137,7 @@ class LocalAdminTests(unittest.TestCase):
             self.assertEqual(proc.stdout.readline().strip(), "True")
             proposal = self.store.propose(self.owner, "revoke", grant_id=grant)
             self.assertEqual(confirm_displayed(self.store, self.owner, proposal)["state"], "PENDING")
-            self.assertFalse(gate.allows("sm_sim_order"))
+            self.assertFalse(self.store.authorized(self.client, scope))
             proc.kill()
             proc.wait(timeout=5)
             self.assertEqual(confirm_displayed(self.store, self.owner, proposal), grant)

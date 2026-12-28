@@ -2,7 +2,7 @@
 import json
 from datetime import datetime, timezone
 from unittest import TestCase
-from unittest.mock import patch, MagicMock
+from unittest.mock import patch
 
 from simmer_master.multiprovider import production_public as p2
 from simmer_master.multiprovider import polymarket_public as poly

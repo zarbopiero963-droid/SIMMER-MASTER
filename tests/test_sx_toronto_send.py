@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from simmer_master.execution.sim_kill_switch import AutomationKillSwitch
+from simmer_master.execution.kill_switch import AutomationKillSwitch
 from simmer_master.multiprovider import sx_single_journal as module
 from simmer_master.multiprovider import sx_toronto_runtime as runtime
 from simmer_master.multiprovider.ledger import Account
