@@ -25,6 +25,26 @@ Che cosa fa:
   a ogni book, finché serve. Senza `max_price`
   l'acquisto accetta qualunque prezzo; `report` lo mostra come `null`. Le vendite non
   hanno un limite;
+- `min_price` (facoltativo, 0–1): nessun acquisto della regola se il miglior prezzo è più basso
+  (`MIN_PRICE`), anche quando quel livello è già stato consumato da un'altra strategia. In quote decimali (1/prezzo), `max_price` fissa la quota **minima** e
+  `min_price` quella **massima**;
+- `stake` (facoltativo): spesa massima di ogni ingresso, commissioni comprese. Si compra il
+  massimo numero di quote intere che sta nella spesa, sui livelli reali del book al momento
+  dell'acquisto; `quantity` della regola resta il tetto e `max_quantity` si confronta con le
+  quote che il book concede davvero. Se la spesa non basta per una quota: `STAKE_TOO_SMALL`. `stake_share` (0–1) è la stessa cosa in percentuale del `budget` meno le
+  perdite nette realizzate dalla strategia: gli utili non aumentano la base, e il
+  risultato della copertura non conta. In un gruppo la base è `market_budget`. Uno solo dei due;
+- `max_daily_loss` (facoltativo): quando la perdita netta **realizzata** dalla mezzanotte UTC
+  raggiunge la soglia, nessun nuovo ingresso della regola fino alla mezzanotte UTC successiva
+  (`DAILY_LOSS`). Conta la strategia con la sua copertura, o tutto il gruppo; un utile dello
+  stesso giorno compensa. Le perdite non realizzate non contano. Protezioni, vendite e
+  coperture continuano. È ricalcolata dalle ricevute, quindi resta dopo un riavvio.
+  Limite: la giornata comincia dal primo evento datato dopo la mezzanotte, perciò un orologio
+  saltato avanti oltre la mezzanotte e poi corretto può spostarne l'inizio;
+- `duplicate` crea una strategia ferma con le impostazioni di un'altra, sullo stesso mercato o
+  su un altro già registrato; `duplicate_group` copia le impostazioni di un gruppo. Quote,
+  risultati, copertura, mercati e ricerca automatica non si copiano, e il budget va di nuovo
+  coperto dal contante libero. Si può copiare anche una strategia rimossa. Una strategia di un gruppo copiata diventa autonoma;
 - **gruppi** (`create_group`): una sola configurazione per più mercati. La regola non
   indica il mercato; `add_group_market` ne aggiunge uno già registrato, con una
   strategia propria (quote, costo, P&L, protezioni e book separati). `budget` è il

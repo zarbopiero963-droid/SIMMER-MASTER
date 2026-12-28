@@ -22,7 +22,7 @@ client, un conto e fino a `expires_s`. File assente, non privato o errato: tutto
 | Permesso | Strumenti `sm_paper_…` |
 | --- | --- |
 | `read` | `digest`, `digest_seen`, `status`, `report`, `events`, `incidents`, `markets` |
-| `strategies` | `add_market`, `create`, `edit`, `create_hedge`, `create_group`, `edit_group`, `add_group_market`, `remove`, `remove_group` |
+| `strategies` | `add_market`, `create`, `edit`, `duplicate`, `duplicate_group`, `create_hedge`, `create_group`, `edit_group`, `add_group_market`, `remove`, `remove_group` |
 | `run` | `start`, `suspend`, `stop`, `select_markets`, `start_group`, `suspend_group`, `stop_group`, `cashout` |
 | `halt` | `halt` |
 | `release` | `release` |
@@ -46,7 +46,8 @@ volta sola, anche se la ripresa è stata automatica). In più dice sempre che co
 adesso: incidenti aperti, blocco generale (`halted`), programma fermo (`program`) e, in
 `unprotected`, le quote le cui protezioni non possono agire, con il motivo: `INCIDENT`,
 `STOPPED` (strategia ferma), `HEDGE_NOT_RUNNING` (copertura ferma o sospesa) o
-`HEDGE_INCIDENT` (incidente sull'esito della copertura, che non può comprare). Con il blocco o il
+`HEDGE_INCIDENT` (incidente sull'esito della copertura, che non può comprare; compare anche
+se la copertura è già completa). Con il blocco o il
 programma fermo nessuna protezione agisce, anche se la strategia non è elencata. Una
 strategia attiva a cui non è stata data alcuna protezione non è un guasto e non compare.
 

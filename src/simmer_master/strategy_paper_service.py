@@ -32,7 +32,7 @@ from .multiprovider.polymarket_market_stream import (
 from .multiprovider.production_public import KalshiProductionPublicRead
 from .multiprovider.public_read_limits import RateLimitedGET
 from .storage.journal import private_dir
-from .strategy_paper import DENIALS, EngineError, PaperStrategyEngine
+from .strategy_paper import DENIALS, SETTINGS, EngineError, PaperStrategyEngine
 
 _READ_ERRORS = (poly.ReadError, KalshiReadError)
 _RESULT_EVERY_S, _RATE_PAUSE_S, _MAX_PAUSE_S, _MAX_FILE = 60, 300, 300, 256 * 1024
@@ -669,7 +669,8 @@ class PaperService:
         begun = []
         try:
             for engine in held or engines:  # one refusal stops the program: the other accounts did not start
-                self.guard(engine.note, "SERVICE_STARTED", now_ms=self.started)
+                if self.guard(engine.note, "SERVICE_STARTED", now_ms=self.started) is False and not held:
+                    raise AccountingStopped("UNCLEAN_SERVICE_STATE")  # its first market was added since the check
                 begun.append(engine)
         except (FeedError, AccountingStopped):
             for engine in () if held else begun:  # nothing ran: they must not look interrupted
@@ -717,12 +718,13 @@ class PaperService:
 
 # Operator commands -------------------------------------------------------
 
-_OPTIONAL = {"stop_loss", "take_profit", "trailing_stop", "max_price"}
+_OPTIONAL = set(SETTINGS)
 _GROUP = {"group", "recipe", "budget", "market_budget", "max_markets", "max_quantity", "max_positions"}
 _REQUESTS = {
     "add_market": ({"market", "token", "reference"}, set()),
     "create": ({"strategy", "token", "recipe", "budget", "max_quantity", "max_positions"}, _OPTIONAL),
     "edit": ({"strategy", "recipe", "budget", "max_quantity", "max_positions"}, _OPTIONAL),
+    "duplicate": ({"strategy", "source"}, {"market"}), "duplicate_group": ({"group", "source"}, set()),
     "create_hedge": ({"strategy", "parent", "token", "loss", "ratio", "budget"}, {"max_price"}),
     "create_group": (_GROUP, _OPTIONAL), "edit_group": (_GROUP, _OPTIONAL),
     "add_group_market": ({"group", "market"}, set()), "select_markets": ({"group", "selection"}, set()),
@@ -747,11 +749,11 @@ def operate(engine, provider, request, *, now, client=""):
     if action == "add_market":
         values["reference"] = SOURCES[provider].check(values["token"], values["reference"])
         return engine.register_market(**values, provider=provider, now_ms=now)
-    if action in ("create", "edit", "create_hedge"):
+    if action in ("create", "edit", "duplicate", "create_hedge"):
         return getattr(engine, action)(values.pop("strategy"), **values, now_ms=now)
     if action == "select_markets" and values["selection"] is not None:
         SOURCES[provider].check_selection(values["selection"])
-    if action in ("create_group", "edit_group", "add_group_market", "select_markets"):
+    if action in ("create_group", "edit_group", "duplicate_group", "add_group_market", "select_markets"):
         return getattr(engine, action)(values.pop("group"), **values, now_ms=now)
     if action.endswith("_group"):
         return engine.change_group(values["group"], action.removesuffix("_group"), now_ms=now)

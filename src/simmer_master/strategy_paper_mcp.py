@@ -18,7 +18,7 @@ from mcp.server.stdio import stdio_server
 from .mcp import sdk_compat
 from .multiprovider.polymarket_market_stream import now_ms
 from .strategy_config import identifier
-from .strategy_paper import EngineError
+from .strategy_paper import SETTINGS, EngineError
 from .strategy_paper_service import ServiceError, _busy, _parse, load_config, open_accounts, operate, read_status
 
 _TEXT = {"type": "string", "minLength": 1, "maxLength": 128}
@@ -27,8 +27,12 @@ _COUNT = {"type": "integer", "minimum": 1, "maximum": 100}
 _SETTINGS = {"recipe": {"type": "object", "description": "R1 rules; their market is the local market name"},
              "budget": _NUMBER, "max_quantity": _NUMBER, "max_positions": {"type": "integer", "minimum": 1, "maximum": 10000},
              "stop_loss": _NUMBER, "take_profit": _NUMBER, "trailing_stop": _NUMBER,
-             "max_price": _NUMBER | {"description": "Most a share may cost, 0-1; without it a purchase takes any price"}}
-_OPTIONAL = ("stop_loss", "take_profit", "trailing_stop", "max_price")
+             "max_price": _NUMBER | {"description": "Most a share may cost, 0-1 (lowest decimal odds 1/price); without it a purchase takes any price"},
+             "min_price": _NUMBER | {"description": "No purchase while the best price is below this, 0-1 (highest decimal odds 1/price)"},
+             "stake": _NUMBER | {"description": "Most one entry may cost, fees included; the rule's quantity stays the most it buys"},
+             "stake_share": _NUMBER | {"description": "As stake, but a share 0-1 of the budget (in a group, of market_budget) less this strategy's own losses. Not together with stake"},
+             "max_daily_loss": _NUMBER | {"description": "No new entry once the net loss realized since midnight UTC reaches this, for the strategy with its hedge or the whole group"}}
+_OPTIONAL = tuple(SETTINGS)
 _GROUP = {"group": _TEXT, **_SETTINGS, "market_budget": _NUMBER, "max_markets": _COUNT,
           "recipe": {"type": "object", "description": "R1 rules without a market: every market of the group fills it in"}}
 _NAME = {"strategy": _TEXT}
@@ -51,6 +55,10 @@ ACTIONS = {
                _OPTIONAL),
     "edit": ("strategies", "Replace every setting of a stopped strategy.", {**_NAME, **_SETTINGS},
              _OPTIONAL),
+    "duplicate": ("strategies", "Create a stopped strategy with the settings of another one, on its market or on another registered one.",
+                  {**_NAME, "source": _TEXT, "market": _TEXT}, ("market",)),
+    "duplicate_group": ("strategies", "Create a stopped group with the settings of another one, without its markets.",
+                        {"group": _TEXT, "source": _TEXT}, ()),
     "create_hedge": ("strategies", "Create a stopped strategy that buys the opposite outcome after its parent's loss.",
                      {**_NAME, "parent": _TEXT, "token": _TEXT, "loss": _NUMBER, "ratio": _NUMBER, "budget": _NUMBER,
                       "max_price": _SETTINGS["max_price"]}, ("max_price",)),
