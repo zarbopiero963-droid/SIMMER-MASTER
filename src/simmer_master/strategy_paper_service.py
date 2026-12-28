@@ -101,6 +101,7 @@ class _Source:
         self.tokens, self.told, self.asked, self.streak, self.noted = {}, False, 0, 0, None
         self.trouble, self.recorded = None, None  # incident to record, and the one already recorded
         self.game = None  # what the provider last told of the game, if a rule asks for it
+        self.offered = set()  # outcomes this feed has already given a book of
         self.start = None  # (when it was read, published start of the game), likewise
         self.gameless, self.game_notes = None, {}  # why there is none, already recorded; code -> when it was last recorded
         self.view = {"state": "STARTING", "code": None, "accepted": 0, "refused": 0, "restarts": 0, "last_ok_ms": None,
@@ -138,6 +139,9 @@ class _Source:
     def _offer(self, snapshot):
         now = self.service.clock()
         self._report()
+        if snapshot.token not in self.offered:
+            self.offered.add(snapshot.token)
+            self.engine.forget_prices([snapshot.token])
         if self.service.guard(self.engine.behind, snapshot.token, snapshot.event_ms):
             self.view["refused"] += 1
             return self._state("DOWN", "BOOK_OLDER_THAN_LAST")  # typically the local clock went back

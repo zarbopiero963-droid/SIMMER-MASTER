@@ -27,7 +27,8 @@ _CLOCK = {"type": "string", "pattern": r"^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$
 _COUNT = {"type": "integer", "minimum": 1, "maximum": 100}
 _SETTINGS = {"recipe": {"type": "object", "description": "R1 rules; their market is the local market name. Fields: bid_micros, ask_micros,"
                         " spread_micros, bid_qty, ask_qty; for football on Polymarket also game_minute, goals_home, goals_away, goals_total,"
-                        " goals_difference (home minus away); for any sport minutes_to_start, below zero after the published start"},
+                        " goals_difference (home minus away); for any sport minutes_to_start, below zero after the published start;"
+                        " bid_change_5m, _15m, _60m and ask_change_5m, _15m, _60m, in per cent"},
              "budget": _NUMBER, "max_quantity": _NUMBER, "max_positions": {"type": "integer", "minimum": 1, "maximum": 10000},
              "stop_loss": _NUMBER, "take_profit": _NUMBER, "trailing_stop": _NUMBER,
              "max_price": _NUMBER | {"description": "Most a share may cost, 0-1 (lowest decimal odds 1/price); without it a purchase takes any price"},

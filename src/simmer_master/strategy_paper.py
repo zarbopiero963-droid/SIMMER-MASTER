@@ -6,7 +6,7 @@ owns its budget, quantity, basis and P&L, while the simulated depth is shared.
 """
 from __future__ import annotations
 
-from collections import Counter
+from collections import Counter, deque
 from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 import json
@@ -27,7 +27,7 @@ _HIGHEST, _LOWEST = Fraction(1), Fraction(1, 10**18)
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # To be raised by every change that an older program would misread, such as a limit it does not know:
 # it then refuses the account instead of trading without that limit. 2: the settings added after the first release.
-# 3: daily target, losses in a row, longest holding and hours of entry. 4: the start of the game in a rule.
+# 3: daily target, losses in a row, longest holding and hours of entry. 4: the start of the game and the change of a price in a rule.
 _VERSION = 4
 _SCHEMA = (
     "CREATE TABLE ps_engine (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, halted INTEGER NOT NULL, halts INTEGER NOT NULL)",
@@ -114,9 +114,15 @@ _LIVE_FIELDS = ("game_minute", "goals_home", "goals_away", "goals_total", "goals
 GAME_FIELDS = {name: Field("decimal", timedelta(seconds=GAME_MAX_AGE_S)) for name in (*_LIVE_FIELDS, "minutes_to_start")}
 
 
+# How much the best price has moved, in per cent of what it was that long ago. Only while the feed never stopped.
+_WINDOWS = {"5m": 300_000, "15m": 900_000, "60m": 3_600_000}
+RULE_FIELDS = GAME_FIELDS | {f"{side}_change_{window}": Field("decimal", timedelta(seconds=GAME_MAX_AGE_S))
+                             for side in ("bid", "ask") for window in _WINDOWS}
+
+
 def uses_game(recipe, fields=GAME_FIELDS):
     """Whether any condition of a valid recipe reads the game."""
-    return any(_reads(branch.condition.root, fields=fields) for branch in compile_replay_strategy({"market": "m"} | recipe, GAME_FIELDS)[1])
+    return any(_reads(branch.condition.root, fields=fields) for branch in compile_replay_strategy({"market": "m"} | recipe, RULE_FIELDS)[1])
 
 
 def _reads(node, ops=None, fields=GAME_FIELDS):
@@ -166,7 +172,7 @@ def _closed(hours, now_ms):
 
 
 def _specification(recipe, budget, max_quantity, max_positions, **settings):
-    market, branches = compile_replay_strategy(recipe, GAME_FIELDS)
+    market, branches = compile_replay_strategy(recipe, RULE_FIELDS)
     if any(_reads(branch.condition.root, {"CROSS_ABOVE", "CROSS_BELOW"}) for branch in branches):
         raise EngineError("ENGINE_GAME_CROSS")  # several books see the same score: a crossing would be lost
     cash, cap = _decimal(budget), _decimal(max_quantity)
@@ -210,6 +216,7 @@ class PaperStrategyEngine:
         # In memory on purpose: after a restart, or a halt from anywhere, an operator
         # must arm it again. Holds the number of halts seen when it was armed.
         self._armed = None
+        self._prices = {}  # token -> best prices as they were seen, without a gap; in memory on purpose, like the arming
         self._morning = None, {}  # midnight UTC and the results realized before it
         with ledger._connect() as con:
             names = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -805,6 +812,7 @@ class PaperStrategyEngine:
         if kind not in INCIDENTS:
             raise EngineError("ENGINE_NOTE")
         now_ms = _ts(now_ms)
+        self.forget_prices(tokens)
         with self._ledger._connect() as con:
             return [token for token in tokens if self._incident(con, token, kind, code, now_ms)]
 
@@ -946,7 +954,7 @@ class PaperStrategyEngine:
                 bids, asks = self._book(snapshot, getattr(snapshot, "token", None), now_ms)
             except ValueError:
                 return {"status": "NO_QUALIFIED_BOOK", "results": []}
-            game, results = self._game_fields(game) | self._start_field(start, snapshot.event_ms, now_ms), []
+            game, results = self._game_fields(game) | self._start_field(start, snapshot.event_ms, now_ms) | self._changes(snapshot, bids, asks, now_ms), []
             ids = [row[0] for row in con.execute(
                 f"SELECT id FROM ps_strategies WHERE token=? AND {_WORKING} ORDER BY id", (snapshot.token,))]
             blocked = self._recovering(con, snapshot.token, snapshot.event_ms, now_ms)
@@ -1035,7 +1043,7 @@ class PaperStrategyEngine:
         if row["state"] != "RUNNING":
             con.execute("UPDATE ps_strategies SET seen=?,pending=NULL WHERE id=?", (stamp, row["id"]))
             return outcome or ["SUSPENDED"]
-        _, branches = compile_replay_strategy(spec["recipe"], GAME_FIELDS)
+        _, branches = compile_replay_strategy(spec["recipe"], RULE_FIELDS)
         stream = (OfflineRuleStream.from_checkpoint(branches, json.loads(row["rules"])) if row["rules"]
                   else OfflineRuleStream(branches))
         at = _EPOCH + timedelta(milliseconds=stamp)
@@ -1463,6 +1471,30 @@ class PaperStrategyEngine:
         stamp, values = game
         at = _EPOCH + timedelta(milliseconds=stamp)
         return {name: Observation(value, at) for name, value in values.items() if name in GAME_FIELDS}
+
+    def forget_prices(self, tokens):
+        """The feed of these outcomes starts, or was interrupted: what the price was meanwhile is not known."""
+        for token in tokens:
+            self._prices.pop(token, None)
+
+    def _changes(self, snapshot, bids, asks, now_ms):
+        seen = self._prices.setdefault(snapshot.token, deque())
+        if seen and now_ms < seen[-1][0]:
+            seen.clear()  # the local clock went back
+        now = {"bid": bids[0][0] if bids else None, "ask": asks[0][0] if asks else None}
+        if not seen or seen[-1][1] != now:  # until the next one, the price is this
+            seen.append((now_ms, now))
+        while len(seen) > 1 and seen[1][0] <= now_ms - max(_WINDOWS.values()):
+            seen.popleft()
+        values, at = {}, _EPOCH + timedelta(milliseconds=snapshot.event_ms)
+        for window, length in _WINDOWS.items():
+            then = next((prices for stamp, prices in reversed(seen) if stamp <= now_ms - length), {})
+            for side, price in now.items():
+                if price and then.get(side):
+                    millionths = round((price / then[side] - 1) * 10**8)
+                    values[f"{side}_change_{window}"] = Observation(
+                        f"{'-' * (millionths < 0)}{abs(millionths) // 10**6}.{abs(millionths) % 10**6:06d}", at)
+        return values
 
     @staticmethod
     def _start_field(start, book_ms, now_ms):

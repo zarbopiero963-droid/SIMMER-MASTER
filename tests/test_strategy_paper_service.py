@@ -255,6 +255,15 @@ class PolymarketTests(ServiceCase):
             await self.until(lambda: program.sources and program.status()["feeds"][0]["refused"] > 2, tick=True)
         self.assertIsNone(self.strategy(engine)["last_book_ms"])
 
+    async def test_a_feed_that_opens_does_not_know_the_earlier_prices(self):
+        engine = self.open("POLYMARKET")
+        self.add(engine, "POLYMARKET", rules=[branch(cond("GTE", 1000000))])
+        engine._prices[LONG] = ["from an earlier feed"]
+        async with self.running(self.service(polymarket=engine)):
+            await self.until(lambda: self.strategy(engine)["last_book_ms"] is not None, tick=True)
+            await self.until(lambda: self.program.status()["feeds"][0]["accepted"] > 3, tick=True)
+            self.assertEqual(len(engine._prices[LONG]), 1)  # the same price since then
+
     async def test_a_silent_socket_does_not_blind_what_is_held(self):
         """#277 R1 N1: the book does not move, so nothing else would ask REST whether it is still true."""
         engine = self.open("POLYMARKET")

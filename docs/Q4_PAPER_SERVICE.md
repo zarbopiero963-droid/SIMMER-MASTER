@@ -331,6 +331,7 @@ non è in questa tabella viene rifiutato.
 | --- | --- | --- | --- | --- | --- |
 | `bid_micros`, `ask_micros`, `spread_micros` | prezzo, milionesimi | sì | sì | sì | nessun feed PAPER |
 | `bid_qty`, `ask_qty` | quantità al miglior prezzo | sì | sì | sì | nessun feed PAPER |
+| `bid_change_5m`, `_15m`, `_60m`; `ask_change_5m`, `_15m`, `_60m` | variazione percentuale del miglior prezzo rispetto a 5, 15, 60 minuti prima | sì | sì | sì | nessun feed PAPER |
 | `game_minute` | minuto pubblicato | sì | sì | mai vero né falso | nessun feed PAPER |
 | `goals_home`, `goals_away` | gol casa, gol trasferta | sì | sì | mai vero né falso | nessun feed PAPER |
 | `goals_total`, `goals_difference` | somma; casa meno trasferta | sì | sì | mai vero né falso | nessun feed PAPER |
@@ -360,6 +361,11 @@ non è in questa tabella viene rifiutato.
   **Due eccezioni, come per ogni altra lettura.** Se il provider rifiuta l'accesso (401, 403, 451) si ferma il feed di
   quel mercato. Se impone un limite di frequenza (429, o 503 con `Retry-After`) la pausa vale per tutti i mercati di
   quel provider. In entrambi i casi si fermano anche le protezioni e la posizione compare tra quelle non protette.
+- **Variazioni di prezzo:** `ask_change_15m` maggiore o uguale a 10 vuol dire che il miglior prezzo di acquisto è salito di almeno il 10% in un quarto d'ora
+  (da 0,40 a 0,44; in quote decimali è una **discesa**, da 2,50 a 2,27). È relativa al prezzo di allora, non in punti, ed è arrotondata a sei decimali.
+  Serve l'intera finestra di osservazione continua: dopo un avvio, un incidente o una riapertura del feed la condizione è sconosciuta
+  finché non sono passati di nuovo 5, 15 o 60 minuti. Conta l'ora in cui il programma ha visto il prezzo. Pochi rifiuti isolati, che
+  non aprono un incidente, non azzerano la finestra. Su prezzi molto bassi un solo centesimo è già una variazione grande.
 - **`minutes_to_start`** è l'orario in calendario, non il fischio d'inizio: con un ritardo diventa negativo a partita non
   cominciata, e se il provider sposta la partita segue il nuovo orario. Esempio: solo nell'ultima ora prima dell'inizio, `BETWEEN` 0 e 60. Fonte Polymarket:
   orario del mercato, solo se il suo unico evento pubblica lo stesso; letto ogni 15 secondi circa. Fonte Kalshi: `start_date`
