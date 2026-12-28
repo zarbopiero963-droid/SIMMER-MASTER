@@ -1565,7 +1565,7 @@ class KalshiTests(ServiceCase):
     async def test_depth_already_bought_is_not_offered_again_by_a_book_that_changes_now_and_then(self):
         """#274 R1 B1: the same two shares, always there in the first read, are bought once."""
         engine = self.open("KALSHI")
-        self.add(engine, "KALSHI")
+        self.add(engine, "KALSHI", rules=[branch(cond("LTE", 600000))])  # it would buy again, also at 0.51
         self.world.kalshi = {"yes_dollars": [["0.4000", "100.00"]], "no_dollars": [["0.5000", "2.00"]]}
         elsewhere = {"yes_dollars": [["0.4000", "100.00"]], "no_dollars": [["0.4900", "2.00"]]}
         program = self.service(kalshi=engine)

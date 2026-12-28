@@ -270,8 +270,8 @@ compare `RESULT_UNUSABLE`. Le strategie del mercato regolato si fermano.
 
 ## Limiti
 
-- Tutte le prove sono offline, con trasporti iniettati. **Nessun feed autentico è
-  stato letto e il funzionamento H24 non è dimostrato**: serve il collaudo di
+- I test sono offline, con trasporti iniettati. Il 28/12/2026 il programma ha seguito partite vere con dati pubblici,
+  su Polymarket e Kalshi, per meno di un'ora alla volta. **Il funzionamento H24 non è dimostrato**: serve il collaudo di
   almeno 24 ore sulla VPS con i client AI scollegati.
 - La liquidità consumata è ricordata per esito. Comprare YES e vendere NO usa la
   stessa liquidità reale, ma qui conta due volte.
@@ -408,7 +408,8 @@ Polymarket: il 28/12/2026 il filtro è stato eseguito su dati pubblici veri, con
 leghe di calcio, 99 mercati vincitore riconosciuti; con `totals` e i nomi, 237 scelti e 75 esclusi. È una
 lettura singola, senza ledger né strategie: non prova il funzionamento continuo.
 
-Kalshi: provata solo offline. Con una lettura autentica vanno verificati, sui campionati scelti: la
-copertura delle milestone; che `start_date` sia l'inizio della partita; che
-`primary_event_tickers` leghi l'evento alla partita anche per le serie diverse dal vincitore;
-i valori di `type`; la stabilità del testo dell'esito (`yes_sub_title`).
+Kalshi: il 28/12/2026 il filtro è stato eseguito su dati pubblici veri, una volta: tre serie di calcio, tipo
+`soccer_tournament_multi_leg`, esito `Tie`, 26 ore: 18 partite scelte, 36 mercati di altri esiti e 45 eventi fuori orario
+esclusi. Restano da verificare, sui campionati scelti: che `start_date` sia l'inizio effettivo della partita; che
+`primary_event_tickers` leghi l'evento alla partita anche per le serie diverse dal vincitore; la stabilità nel tempo del
+testo dell'esito (`yes_sub_title`).
