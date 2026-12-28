@@ -111,7 +111,7 @@ assert request("/mcp")[0]==401
 assert request("/mcp","fixture-invalid")[0]==401
 status,body=request("/mcp","fixture-private-valid-token")
 assert status==200, status
-assert [x["name"] for x in json.loads(body)["result"]["tools"]]==["sm_get_health"]
+assert [x["name"] for x in json.loads(body)["result"]["tools"]]==["sm_capabilities"]
 try:
     opener.open("http://127.0.0.1:443/mcp",timeout=2)
 except (urllib.error.HTTPError, OSError) as exc:

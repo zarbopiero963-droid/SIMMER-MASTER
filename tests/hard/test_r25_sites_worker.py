@@ -26,6 +26,6 @@ class SitesLoopbackTests(unittest.TestCase):
                 with anyio.fail_after(10):
                     proc = await anyio.run_process([node, str(script), base.rsplit(":", 1)[1]], check=False)
                 self.assertEqual(proc.returncode, 0, proc.stderr.decode())
-                self.assertIn(b"provider fixture only", proc.stdout)
+                self.assertIn(b"local fixture only", proc.stdout)
 
         anyio.run(run)

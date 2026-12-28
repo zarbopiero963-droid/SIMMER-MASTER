@@ -4,8 +4,9 @@ The worker translates the managed Sites stateless MCP 2026-07-28
 `server/discover`, `tools/list` and `tools/call` surface into a bounded call to
 the separate Python gateway's MCP Streamable HTTP 2025-11-25 JSON profile.
 It does not implement a provider, wallet, ledger, scheduler or trade path.
-Only `sm_get_health` is exposed; SIM and LIVE are unavailable. A missing route
-fails closed. Provider and fixture provenance are not interchangeable.
+Only `sm_capabilities` is exposed: it shows that the gateway answers, not that a
+provider does. SIM and LIVE are unavailable. A missing route fails closed. A reply
+claiming provider provenance is refused.
 
 ## Build and evidence
 
@@ -24,8 +25,7 @@ secret is committed or included in the offline package.
 
 The Python HARD loopback test invokes the bundled Worker source via Node,
 then reaches the real Python Streamable HTTP server with a test-only route,
-read grant and upstream fixture. This is not a Sites, Android, OAuth issuer,
-Simmer endpoint, or HRM-05 certification.
+read grant. This is not a Sites, Android, OAuth issuer or HRM-05 certification.
 
 ## Required before any private deployment
 
@@ -41,11 +41,11 @@ Simmer endpoint, or HRM-05 certification.
    gateway grant. `SIMMER_R25_RESOURCE` is the canonical HTTPS `/mcp` resource.
    Never fall back to Internet fetch; do not expose the Python host or bypass
    plan or workspace permissions. No incoming credential/identity is
-   forwarded and the provider key stays in Python alone.
+   forwarded.
 3. After the owner authorizes publication, publish privately with MCP enabled.
    In ChatGPT choose Plugins → Personal → Created by you, install/connect the
    canonical plugin if needed; mention it in a fresh chat. Invoke
-   `sm_get_health` and match the trace identifier in the real Python gateway
+   `sm_capabilities` and match the trace identifier in the real Python gateway
    to the authentic response. Separately repeat on Android if available.
    Record client version, SHA and provenance, and test denial/revocation.
    Keep HRM-05 **OPEN / NOT_RUN** until this happens.
