@@ -26,7 +26,7 @@ ops/mcp-vps/gateway.py,ops,python,82728f7389e8e70b77e6beb39ccec8421367049a9e230b
 ops/mcp-vps/nginx-mcp.conf.example,ops,deployment_or_script,2fd77b7f10971d5289b61ba62f8a5b597e7e9d7612005001471abe2d1cc5ecf6,,,,PENDING_SEMANTIC_REVIEW
 ops/mcp-vps/oauth.example.json,ops,contract_or_config,3ddf0d26c85da91f63e2756ca0761a3c7b43db1cd4cb0e66fde4d750606c71af,,,,PENDING_SEMANTIC_REVIEW
 ops/mcp-vps/preflight.py,ops,python,68a32372c252b2a1a9bd967d707abfe0b80c4ce53471bedf34043d19af5e4501,report,,,PENDING_SEMANTIC_REVIEW
-ops/mcp-vps/prove-systemd.sh,ops,deployment_or_script,a80542c5ca45c8723aef819030382a73536f837599b5b24d09d293c3cdb252d4,,,,PENDING_SEMANTIC_REVIEW
+ops/mcp-vps/prove-systemd.sh,ops,deployment_or_script,0599e282ec34f2273a3c2af3f82e36a39858cdf0b795e886f3a86e6d2edb2bcb,,,,PENDING_SEMANTIC_REVIEW
 ops/mcp-vps/simmer-mcp.service,ops,deployment_or_script,21119edf677dbc1096a51dfb66698f408af12c105470e8b50512cb774052b5a3,,,,PENDING_SEMANTIC_REVIEW
 ops/paper/config.example.json,ops,contract_or_config,abda0a0431daad67659a4205d178b6cc17960e1fa8cb40497564bf040cf76eb7,,,,PENDING_SEMANTIC_REVIEW
 ops/paper/grants.example.json,ops,contract_or_config,abde03181693643dd96d437e990c27e8e6d1e911f177c3bf3d4d1d356159f7c2,,,,PENDING_SEMANTIC_REVIEW
