@@ -23,6 +23,9 @@ _ZERO = Fraction(0)
 # No price condition of its own: the visible book is the limit.
 _HIGHEST, _LOWEST = Fraction(1), Fraction(1, 10**18)
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+# To be raised by every change that an older program would misread, such as a limit it does not know:
+# it then refuses the account instead of trading without that limit. 2: the settings added after the first release.
+_VERSION = 2
 _SCHEMA = (
     "CREATE TABLE ps_engine (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, halted INTEGER NOT NULL, halts INTEGER NOT NULL)",
     "CREATE TABLE ps_strategies (id TEXT PRIMARY KEY, token TEXT NOT NULL, spec TEXT NOT NULL, state TEXT NOT NULL,"
@@ -161,14 +164,15 @@ class PaperStrategyEngine:
                     raise EngineError("ENGINE_ACCOUNT_IN_USE")
                 for statement in _SCHEMA:
                     con.execute(statement)
-                con.execute("INSERT INTO ps_engine VALUES (1,1,0,0)")
-            elif con.execute("SELECT version FROM ps_engine").fetchall() != [(1,)]:
+                con.execute("INSERT INTO ps_engine VALUES (1,?,0,0)", (_VERSION,))
+            elif con.execute("SELECT version FROM ps_engine").fetchall() not in ([(n,)] for n in range(1, _VERSION + 1)):
                 raise EngineError("ENGINE_VERSION")
             for statement in _ADDED:
                 con.execute(statement)
             # An account from before this table: its history is not news.
             con.execute("INSERT OR IGNORE INTO ps_delivered SELECT 1,coalesce(max(seq),0) FROM ps_events")
             self._replay(con)
+            con.execute("UPDATE ps_engine SET version=? WHERE version<>?", (_VERSION, _VERSION))
 
     # Operator actions ---------------------------------------------------
 

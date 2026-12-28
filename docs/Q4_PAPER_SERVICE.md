@@ -198,6 +198,23 @@ Eseguire `restore` **prima** di avviare il programma o un client MCP: aprendo un
 lo creano vuoto e `restore` risponde `LEDGER_EXISTS`. In quel caso fermare tutto, verificare che
 il ledger sia vuoto e spostare altrove la sua cartella `paper-v1-…`.
 
+**Aggiornare il programma:**
+
+1. Fermare il servizio e i client MCP; un client ancora aperto continua con il programma vecchio.
+2. Eseguire `backup` **con il programma vecchio**: quello nuovo segna la copia come sua e il vecchio non la riaprirebbe.
+3. Installare la versione nuova accanto alla vecchia, puntarci `current` e riavviare. I ledger si aggiornano da soli
+   alla prima apertura; se i conti non tornano restano come prima e il programma non parte.
+4. Controllare `status` e il report. Dopo un arresto regolare le strategie che erano attive riprendono da sole.
+
+**Tornare alla versione vecchia:** una versione che non conosce alcune impostazioni, come il prezzo o la perdita
+massima, le ignorerebbe. Per questo un ledger già aperto da questa versione è rifiutato da quelle precedenti
+(`ENGINE_VERSION`, codice di uscita 2, nessun riavvio automatico). Per tornare indietro: fermare tutto, spostare altrove le
+cartelle `paper-v1-…`, rimettere il programma vecchio ed eseguire `restore` con la sua copia, poi `recover --confirm`.
+Ciò che è avvenuto dopo l'aggiornamento non c'è. Una versione precedente alla #271 non ha `backup` né `restore`.
+
+Il giro completo (backup vecchio, aggiornamento, rifiuto del programma vecchio, ritorno con la copia) è provato offline il
+28/12/2026 con il programma della #271 e un conto con un mercato registrato.
+
 Il 28/12/2026 una prima versione è stata provata sulla VPS su un ledger nato da book pubblici veri:
 backup e ripristino in un'altra cartella, conti uguali. L'interruzione a metà è provata solo offline. Un backup sulla stessa macchina
 non protegge dalla perdita della macchina.
