@@ -155,9 +155,24 @@ class PortfolioTests(unittest.TestCase):
         out = self.f.portfolio.positions(venue="sim")
         self.assertEqual(len(out["positions"]), 1)
         self.assertNotIn("2026-01-01T04", repr(out))
-        with self.assertRaises(ProviderError) as err:
-            self.f.portfolio.expiring(hours=4)
-        self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
+        unknown = self.f.portfolio.expiring(hours=4)
+        self.assertEqual((unknown["records"], unknown["status"], unknown["page"]["truncated"]), ([], "unverified", True))
+        self.assertNotIn("2026-01-01T04", repr(unknown))
+        self.f.payloads["/api/sdk/positions"]["positions"].append(dict(POSITION, market_id="known"))
+        self.assertEqual([row["record_id"] for row in self.f.portfolio.expiring(hours=4)["records"]], ["known:yes"])
+        for wrong in ("2026-01-01", "2026-01-01 04:00:00", "2026-01-01T04:00:00+9", "x",
+                      "2026-13-45T25:61:61", "2026-02-30T00:00:00", "0000-00-00T99:99:99"):
+            self.f.payloads["/api/sdk/positions"] = {"positions": [dict(POSITION, resolves_at=wrong)]}
+            with self.subTest(wrong), self.assertRaises(ProviderError) as err:
+                self.f.portfolio.expiring(hours=4)
+            self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
+        # Only expiring() counts it as unknown.
+        self.f.payloads["/api/sdk/positions"] = {"positions": [dict(POSITION, resolves_at="2026-01-01T04:00:00Z")]}
+        pin, raw = self.f.reads._read_explicit_sim_projection("/api/sdk/positions", venue="sim")
+        self.assertEqual(len(self.f.portfolio._decode_positions(pin, raw)), 1)
+        raw["positions"][0]["resolves_at"] = "2026-01-01T04:00:00"
+        with self.assertRaises(ProviderError):
+            self.f.portfolio._decode_positions(pin, raw)
 
     def test_expiring_invalid_window_makes_no_request(self):
         for hours in (False, True, 0, 169, 1.0, "4"):

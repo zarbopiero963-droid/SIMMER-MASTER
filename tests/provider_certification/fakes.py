@@ -22,7 +22,7 @@ class World:
                          "wallet_address": "0x" + "ab" * 20}
         self.user = {"trading_paused": paused}
         self.identity = identity or {"agent_id": PIN, "real_trading_enabled": True, "status": "active"}
-        self.balance = Decimal("1000")
+        self.balance = Decimal("1000.125")  # more than two decimals: not a rounded figure
         self.positions = {(OTHER, "no"): Decimal("3")}
         self.trades = [{"trade_id": "t-old-%d" % i, "market_id": OTHER, "side": "no", "action": "buy",
                         "shares": "1", "cost": "0.5"} for i in range(5)]

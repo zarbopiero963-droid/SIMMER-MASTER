@@ -114,6 +114,9 @@ def _optional_trade_field(row, name, kind, value, unit=None):
     return [{"field_id": name, "kind": kind, "value": value, "unit": unit}]
 
 
+_ZONELESS = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?", re.ASCII)
+
+
 def _provider_timestamp(value):
     stamp = timestamp(value)
     try:
@@ -198,7 +201,8 @@ class PortfolioReads:
         return self._decode_positions(pin, raw, require_owner=require_owner)
 
     @staticmethod
-    def _decode_positions(pin, raw, *, require_owner=False, include_zero=False, include_resolves_at=True):
+    def _decode_positions(pin, raw, *, require_owner=False, include_zero=False, include_resolves_at=True,
+                          zoneless_is_unknown=False):
         verify_sim_projection_scope(raw)
         verify_no_populated_other_venue(raw)
         entries = raw.get("positions")
@@ -221,6 +225,9 @@ class PortfolioReads:
                     reject("BLOCKED_PROVIDER_CONTRACT")
                 used.add(key)
                 asof = row.get("resolves_at") if include_resolves_at else None
+                if zoneless_is_unknown and type(asof) is str and _ZONELESS.fullmatch(asof):
+                    _provider_timestamp(asof + "Z")  # it must be a date that exists
+                    asof = None  # of an unknown zone: no deadline is derived from it
                 output.append((market,side,shares,_provider_timestamp(asof)[0] if asof is not None else None))
         return output
 
@@ -253,7 +260,9 @@ class PortfolioReads:
         end_key = (now_key[0] + timedelta(hours=hours), now_key[1])
         rows = []
         unknown = False
-        for market,side,shares,deadline in self._positions():
+        # The same read as positions(): SIM rows only, whatever the account-wide flag says.
+        pin, raw = self.client._read_explicit_sim_projection("/api/sdk/positions", venue="sim")
+        for market,side,shares,deadline in self._decode_positions(pin, raw, zoneless_is_unknown=True):
             if deadline is None:
                 unknown = True
                 continue

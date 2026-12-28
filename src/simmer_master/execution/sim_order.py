@@ -31,10 +31,12 @@ def deny(code):
 
 
 class AmbiguousOrder(ProviderError):
-    def __init__(self, operation_id, *, http_status=None):
+    """``cause`` says why the outcome is unknown, for the operator: a fixed code, and for an answer
+    that was not understood the name of the field. It never says that the order was refused."""
+    def __init__(self, operation_id, *, http_status=None, cause=None):
         super().__init__("AMBIGUOUS_COMMIT", "No repeat SIM write; use the local operation status.",
                          status=http_status, phase="provider_response" if http_status is not None else None)
-        self.operation_id = operation_id
+        self.operation_id, self.cause = operation_id, cause
 
 
 def ref(value):
@@ -171,8 +173,8 @@ def export_sim_operator_config(limits: SimOrderLimits) -> bytes:
     return json.dumps(result, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("ascii")
 
 
-def _preflight_denied(reason):
-    raise ProviderError("BLOCKED_AUTHORIZATION", reason, phase="local_preflight")
+def _preflight_denied(reason, cause=None):
+    raise ProviderError("BLOCKED_AUTHORIZATION", reason, phase="local_preflight") from cause
 
 
 def _require_live_disabled(document, *, source, required):
@@ -206,7 +208,11 @@ def _read_sim_write_settings(pin, key):
 
     def fetch(client, path):
         with client.stream("GET", PROVIDER_ORIGIN + path, headers=headers) as response:
-            if response.status_code != 200 or response.headers.get("content-encoding", "identity").lower() != "identity":
+            if response.status_code != 200:
+                # The refusal stays local; the provider's status is only its chained cause.
+                _preflight_denied("Could not verify SIM write settings from the provider.",
+                                  _status_error(HttpResponse(response.status_code, dict(response.headers), b"")))
+            if response.headers.get("content-encoding", "identity").lower() != "identity":
                 _preflight_denied("Could not verify SIM write settings from the provider.")
             data = bytearray()
             for chunk in response.iter_raw():
@@ -279,7 +285,7 @@ class SimPost:
     qualifies the authenticated provider profile and does not send previews.
     """
     def __init__(self, *, timeout=10, transport=None):
-        if type(timeout) not in (int,float) or not 0 < timeout <= 20:
+        if type(timeout) not in (int,float) or not 0 < timeout <= 30:
             raise ValueError("Invalid SIM order timeout")
         self.timeout, self.transport = timeout, transport
 
@@ -346,7 +352,8 @@ async def _fixed_sim_post(wire, key, timeout, *, fixture_transport=None, capture
 
 class ProviderSimPost(SimPost):
     """Fixed SIM HTTPS transport with separately verified provider settings."""
-    def __init__(self, *, timeout=10):
+    def __init__(self, *, timeout=30):
+        # The provider's own advice for trades. On 28/12 it took 7 s only to record one, and more to answer.
         super().__init__(timeout=timeout)
 
 
@@ -372,8 +379,32 @@ def _number(value, *, positive=False, max_value=None):
     return encoded
 
 
+def _unread(field):
+    """A fixed field name, never what the provider wrote in it."""
+    raise ProviderError("BLOCKED_PROVIDER_CONTRACT", "SIM order was not authorized or verified.", phase="response_" + field)
+
+
+def _field(row, field, **limits):
+    try:
+        return _number(row.get(field), **limits)
+    except ProviderError:
+        _unread(field)
+
+
+def _cause(exc):
+    if not isinstance(exc, ProviderError):
+        return "LOCAL_ERROR"
+    phase = exc.phase if type(exc.phase) is str and exc.phase.startswith("response_") else None
+    return exc.code + (":" + phase.removeprefix("response_") if phase else "")
+
+
 def project(response, request):
     return _project(response, request)
+
+
+def _same_number(value, other):
+    """Both travel as JSON numbers: beyond a double their digits are not a difference."""
+    return float(value) == float(other)
 
 
 def _project(response, request, *, provider_pin=None):
@@ -382,41 +413,50 @@ def _project(response, request, *, provider_pin=None):
     row = _json_object(response)
     # Scope is observed, never copied from the caller. A server that omits an
     # echo can only supply a provisional history lookup reference.
-    if (row.get("success") is not True or row.get("market_id") != request.market
-            or row.get("side") != request.side
-            or (provider_pin is not None and "agent_id" in row and row["agent_id"] != provider_pin)):
-        deny("BLOCKED_PROVIDER_CONTRACT")
+    if row.get("success") is not True:
+        _unread("success")
+    if row.get("market_id") != request.market:
+        _unread("market_id")
+    if row.get("side") != request.side:
+        _unread("side")
+    if provider_pin is not None and "agent_id" in row and row["agent_id"] != provider_pin:
+        _unread("agent_id")
     expected = {"venue": "sim", "action": request.action, "dry_run": request.dry_run}
     missing_scope = False
     for field, value in expected.items():
         if field not in row and provider_pin is not None and request.dry_run is False:
             missing_scope = True
         elif type(row.get(field)) is not type(value) or row[field] != value:
-            deny("BLOCKED_PROVIDER_CONTRACT")
+            _unread(field)
     if request.dry_run:
         if row.get("trade_id") is not None:
             deny("BLOCKED_PROVIDER_CONTRACT")
         return None, None, None
     trade_id = row.get("trade_id")
     if type(trade_id) is not str or not re.fullmatch(r"[A-Za-z0-9_-]{1,128}", trade_id):
-        deny("BLOCKED_PROVIDER_CONTRACT")
+        _unread("trade_id")
     # A BUY commits a spend, not a share count; price determines the latter.
     # A SELL is explicitly bounded by the quantity the operator authorized.
     field = "shares_bought" if request.action == "buy" else "shares_sold"
     opposite = "shares_sold" if request.action == "buy" else "shares_bought"
-    if opposite in row and _number(row[opposite]) != "0":
-        deny("BLOCKED_PROVIDER_CONTRACT")
-    quantity = _number(row.get(field), positive=True,
-                       max_value=Decimal(request.quantity) if request.action == "sell" else None)
+    if row.get(opposite) is not None and _field(row, opposite) != "0":  # null: not published
+        _unread(opposite)
+    quantity = _field(row, field, positive=True)
+    if request.action == "sell" and _same_number(quantity, request.quantity):
+        quantity = request.quantity
+    elif request.action == "sell" and Decimal(quantity) > Decimal(request.quantity):
+        _unread(field)
     # Do not call post-trade market price an execution price.
-    _number(row.get("new_price"), max_value=Decimal(1))
+    _field(row, "new_price", max_value=Decimal(1))
     full = row.get("fill_status") == "filled"
     if request.action == "sell":
         full = full and Decimal(quantity) == Decimal(request.quantity)
     else:
-        spend = Decimal(_number(row.get("cost"), positive=True,
-                                max_value=Decimal(request.quantity)))
-        full = full and spend == Decimal(request.quantity)
+        spend = _field(row, "cost", positive=True)
+        same = _same_number(spend, request.quantity)
+        if not same and Decimal(spend) > Decimal(request.quantity):
+            _unread("cost")
+        full = full and same
     return trade_id, quantity if full and not missing_scope else None, None
 
 
@@ -554,7 +594,7 @@ class SimOrders:
                                     admission=local_claim if admit is None else lambda: admit(claim, op))
             trade_id, quantity, price = _project(
                 response, request, provider_pin=self.pin if type(self.post) is ProviderSimPost else None)
-        except Exception:
+        except Exception as exc:
             if not admitted:
                 raise
             # Even a timeout, response drift or HTTP error ends this write
@@ -568,7 +608,7 @@ class SimOrders:
             # kept as a lookup key for read-only reconciliation (ESITO INCERTO).
             if type(self.post) is ProviderSimPost:
                 self._keep_uncertain_reference(op, intent, response)
-            raise AmbiguousOrder(op, http_status=observed) from None
+            raise AmbiguousOrder(op, http_status=observed, cause=_cause(exc)) from None
         receipt = ref(("simmer-sim-trade:" + trade_id).encode("ascii"))
         if type(self.post) is ProviderSimPost:
             # INVIATO: the accepted reference is bound exclusively to this
@@ -580,7 +620,7 @@ class SimOrders:
             except Exception:
                 bound = False
             if not bound:
-                raise AmbiguousOrder(op) from None
+                raise AmbiguousOrder(op, cause="RECEIPT_NOT_BOUND") from None
         try:
             # The fixture callback is not valid provider evidence. The
             # authenticated fill/ledger binding must be qualified separately.

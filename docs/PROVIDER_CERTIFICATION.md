@@ -41,7 +41,7 @@ La CI esegue **solo** la modalità OFFLINE. I runner B e C rifiutano di partire 
 - Limiti della suite, sotto qualunque autorizzazione:
   - al massimo 3 tentativi BUY per run, sonde comprese (default 1);
   - al massimo 10 $SIM per BUY;
-  - almeno **125 s** tra due scritture (cooldown SIM 120 s, #88).
+  - almeno **125 s** fra la risposta a una scrittura e la successiva (cooldown SIM 120 s, #88).
 - Segreti: la chiave e l'Agent ID si leggono **solo** dal file credenziali tramite `simmer_master.credentials` (mai da `SIMMER_API_KEY` nell'ambiente del runner) e non vengono mai stampati. Il file è dati, non uno script: non si esegue né si fa `source`. Il loader apre il file con `O_NOFOLLOW` e verifica sul descrittore: file regolare, proprietario l'utente corrente, nessun permesso di gruppo/altri, directory padre privata, al massimo 4 KiB, esattamente le righe `Simmer key:` e `Agent ID:`. Gli errori sono codici fissi (`CREDENTIALS_MISSING`, `CREDENTIALS_UNREADABLE`, `CREDENTIALS_UNSAFE`, `CREDENTIALS_FORMAT`). SDK e MCP ricevono la chiave solo in un ambiente minimo del processo figlio. Le evidenze sono redatte: chiave, `Bearer …`, indirizzi `0x…` e campi con key/secret/token/wallet/address vengono sostituiti. Directory 0700, file 0600, sempre **fuori dal repository** (il runner rifiuta una directory dentro il checkout).
 - Qualunque anomalia ferma tutte le scritture successive. Un esito incerto (`AMBIGUOUS_COMMIT`, timeout) diventa **BLOCKED**: lo stato si riconcilia in sola lettura e non si ritenta mai.
 
@@ -87,7 +87,7 @@ Sequenza:
 4. **SW-IDEM-01**: stesso ordine (stessa chiave di idempotenza) ripetuto (consuma uno slot BUY e il cooldown). PASS solo se il rifiuto è quello locale (`AmbiguousOrder` / `AMBIGUOUS_COMMIT` senza status del provider), se durante la ripetizione il percorso di scrittura non ha costruito alcun transport per il POST (conteggio = 0) e se lo storico è invariato; qualunque altro esito, anche un rifiuto del provider, è FAIL. L'idempotenza vale per il singolo intento d'ordine, non per mercato o lato: due intenti con chiavi diverse sullo stesso mercato sono due ordini distinti (#101, coperto offline).
 5. **SW-LIFE-02**: vendita di metà delle azioni comprate dal run; PASS solo se il trade abbinato pubblica le azioni richieste, cioè lo stesso numero JSON in doppia precisione, senza tolleranza, e la posizione cala di altrettanto, fino a un passo dell'ultimo decimale pubblicato.
 6. **SW-LIFE-03**: vendita del resto; stesse condizioni, e PASS solo se la posizione pubblicata torna esattamente a zero. Un residuo, anche minimo, è FAIL: viene registrato e mai venduto.
-7. Riconciliazioni SW-RECON-01/02 (una discrepanza è FAIL; se un invio, sonde comprese, non è stato riletto o ha esito incerto SW-RECON-01 è BLOCKED, mai PASS; SW-RECON-02 è FAIL se lo storico finale non contiene esattamente i trade del run) e SW-FREE-01 (PASS solo se tutti gli intervalli tra i tentativi sono ≥ 120 s, entro budget e senza 429; con un solo tentativo NOT_VERIFIABLE).
+7. Riconciliazioni SW-RECON-01/02 (una discrepanza è FAIL; se un invio, sonde comprese, non è stato riletto o ha esito incerto SW-RECON-01 è BLOCKED, mai PASS; SW-RECON-02 è FAIL se lo storico finale non contiene esattamente i trade del run) e SW-FREE-01 (PASS solo se tutti gli intervalli dalla fine di un tentativo all'inizio del successivo sono ≥ 120 s, entro budget e senza 429, letture comprese; con un solo tentativo NOT_VERIFIABLE).
 
 Lo switch del run è un file locale nella directory delle evidenze: certifica il meccanismo, non il file dello switch configurato in produzione.
 
@@ -104,9 +104,11 @@ Come si correlano le scritture: il repository restituisce `receipt_ref = sha256(
 
 Nello storico l'identificativo del trade è il campo `id`: è la forma osservata nella certificazione autentica READ_ONLY del 17/12, mentre l'OpenAPI acquisita non tipizza la risposta (`DOCS_UNVERIFIED`). `trade_id` compare solo nella risposta del POST. Il lettore richiede `id`; una riga con anche `trade_id` è accettata solo se i due valori coincidono, altrimenti viene rifiutata come ambigua (issue #102, 102-A). Che il `trade_id` del POST coincida con l'`id` dello storico non è ancora provato: lo stabilisce soltanto la certificazione SIM_WRITE autentica (102-C).
 
-**Precisione osservata (run `sw-20261228-01`, 28/12).** Lo stesso BUY risulta di 4,050559169717788 azioni nello storico e di 4,0505591697 nella posizione, che pubblica 10 decimali. Posizione e trade si confrontano quindi fino all'ultimo decimale pubblicato (`POSITION_STEP`); il run considera proprie le azioni secondo il minore dei due valori. Il saldo (SW-RECON-02) resta confrontato con uguaglianza esatta: come il provider arrotonda l'addebito non è ancora noto, e una differenza deve risultare FAIL.
+**Precisione osservata (run `sw-20261228-01`, 28/12).** Lo stesso BUY risulta di 4,050559169717788 azioni nello storico e di 4,0505591697 nella posizione, che pubblica 10 decimali. Posizione e trade si confrontano quindi fino all'ultimo decimale pubblicato (`POSITION_STEP`); il run considera proprie le azioni secondo il minore dei due valori.
 
-**`resolves_at`** nelle posizioni SIM arriva senza fuso (`2029-02-13T23:30:00`). Il fuso non viene presunto: lettura delle posizioni, chiusura e contabilità non usano la scadenza e non la interpretano; `sm_positions_expiring`, che la usa, continua a rifiutare la risposta.
+**Saldo ed esito incerto (run `sw-20261228-02`, 28/12).** Il saldo pubblicato è arrotondato (9998.0 per 9998,0000019300583743) e si aggiorna in ritardo dopo un trade. SW-RECON-02 lo rilegge fino a 4 volte ogni 15 s, entro il limite locale di 6 letture al minuto. Gli arrotondamenti sono due, iniziale e finale: oltre 0,01 è FAIL, entro 0,01 è NOT_VERIFIABLE; PASS richiede cifre uguali e saldi pubblicati con più di due decimali. Una rilettura fallita è BLOCKED. Il BUY del run è stato eseguito, ma l'attesa di 10 s è scaduta prima della risposta: ora è di 30 s e l'evidenza conserva il motivo di un esito incerto (`cause`). La causa di quel run è dedotta dai tempi, non registrata.
+
+**`resolves_at`** nelle posizioni SIM arriva senza fuso (`2029-02-13T23:30:00`). Il fuso non viene presunto: lettura delle posizioni, chiusura e contabilità non usano la scadenza e non la interpretano; `sm_positions_expiring`, che la usa, conta quelle posizioni come scadenza sconosciuta e, se non ne resta nessuna con il fuso, risponde `unverified`; una data malformata o inesistente resta un rifiuto.
 
 Ogni tentativo, sonde comprese, passa dallo stesso punto di invio. L'evidenza ne riporta l'esito: accettato con la ricevuta, rifiutato in locale senza invio, oppure incerto (`order_accepted` nullo). Se la rilettura fallisce il caso è BLOCKED e non viene ripetuto. Fra due scritture il mercato deve restare come il run l'ha lasciato, e un trade già letto non può sparire o cambiare: altrimenti il caso è FAIL e il run si ferma.
 
@@ -182,8 +184,8 @@ Un caso non eseguito è `NOT_RUN`, uno non dimostrabile è `NOT_VERIFIABLE`: nes
 | --- | --- | --- | --- | --- | --- |
 | C08-OFF-01 | OFFLINE | Ledger reconciliation oracle and managed accounting isolation | LOCAL — `settlement_sim, storage` | Tests green | Evidenza: `tests/test_sim_ledger_reconciliation_oracle.py`, `tests/r06_managed_accounting_test.py` |
 | RO-RECON-01 | READ_ONLY | Every open SIM position has trades in the agent's SIM history | REST via PortfolioReads — `GET /api/sdk/positions, GET /api/sdk/trades` | Each position market appears in the bounded history scan, else reported (not inferred) |  |
-| SW-RECON-01 | SIM_WRITE | Each write receipt correlates to exactly one provider trade | LOCAL + REST — `receipt_ref = sha256('simmer-sim-trade:'+trade_id)` | Exactly one match per write | Richiede PR #99; Derivato da SW-LIFE-01 |
-| SW-RECON-02 | SIM_WRITE | SIM balance delta equals the cost/proceeds of the run's trades | REST — `GET /api/sdk/portfolio, GET /api/sdk/trades` | Exact equality -> PASS; a mismatch is a FAIL with the numbers recorded | Richiede PR #99; Derivato da SW-LIFE-03 |
+| SW-RECON-01 | SIM_WRITE | Each write receipt correlates to exactly one provider trade | LOCAL + REST — `receipt_ref = sha256('simmer-sim-trade:'+trade_id)` | Exactly one match per write, still there unchanged in the last history read | Richiede PR #99; Derivato da SW-LIFE-01 |
+| SW-RECON-02 | SIM_WRITE | SIM balance delta equals the cost/proceeds of the run's trades | REST — `GET /api/sdk/portfolio, GET /api/sdk/trades` | Exact equality of balances with more than two decimals -> PASS; within 0.01 (two rounded balances) -> NOT_VERIFIABLE; balance not re-read -> BLOCKED; otherwise FAIL, numbers recorded | Richiede PR #99; Derivato da SW-LIFE-03 |
 
 ### 9. REST/SDK/MCP parity
 
@@ -201,7 +203,7 @@ Un caso non eseguito è `NOT_RUN`, uno non dimostrabile è `NOT_VERIFIABLE`: nes
 | --- | --- | --- | --- | --- | --- |
 | RO-FREE-01 | READ_ONLY | Rate-limit headers observed on authenticated reads | REST — `all READ_ONLY GETs` | Rate-limit headers observed and no 429 -> PASS; no header -> NOT_VERIFIABLE |  |
 | RO-FREE-02 | READ_ONLY | Account trading limits are recorded as published | REST — `GET /api/sdk/settings` | sdk_max_trade_amount, sdk_daily_limit, sdk_daily_spent recorded raw | Whether these limits apply to $SIM is undocumented: recorded, not interpreted. |
-| SW-FREE-01 | SIM_WRITE | The suite respects the 120 s SIM cooldown and its BUY budget | LOCAL — `Pacer, BuyBudget` | No 429; attempts (probes included) within budget and >= 120 s apart; one attempt -> NOT_VERIFIABLE | Richiede PR #99; Derivato da SW-LIFE-03 |
+| SW-FREE-01 | SIM_WRITE | The suite respects the 120 s SIM cooldown and its BUY budget | LOCAL — `Pacer, BuyBudget` | No 429 on orders or reads; attempts (probes included) within budget and >= 120 s apart; one attempt -> NOT_VERIFIABLE | Richiede PR #99; Derivato da SW-LIFE-03 |
 | C10-NV-01 | NOT_VERIFIABLE | Provider refusal at the 51st BUY or inside the cooldown | REST — `POST /api/sdk/trade` | - | Not provoked: it would consume the daily BUY allowance. Limits recorded from Support (#88). |
 
 ### 11. Crash recovery e continuità H24

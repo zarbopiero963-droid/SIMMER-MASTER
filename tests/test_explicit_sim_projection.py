@@ -25,11 +25,11 @@ class ExplicitSimProjectionTests(unittest.TestCase):
                          {"agent_id": "different-agent", "real_trading_enabled": True}):
             f = self.owner()
             f.payloads["/api/sdk/agents/me"] = identity
-            for call in (f.portfolio.portfolio, f.portfolio.positions):
-                with self.subTest(identity=identity, call=call.__name__), self.assertRaises(ProviderError) as err:
-                    call(venue="sim")
+            for call in (lambda: f.portfolio.portfolio(venue="sim"), lambda: f.portfolio.positions(venue="sim"), f.portfolio.expiring):
+                with self.subTest(identity=identity), self.assertRaises(ProviderError) as err:
+                    call()
                 self.assertEqual(err.exception.code, "SCOPE_DENIED")
-            self.assertEqual(f.calls, [("/api/sdk/agents/me", {})] * 2)
+            self.assertEqual(f.calls, [("/api/sdk/agents/me", {})] * 3)
         f = self.owner()
         with self.assertRaises(ProviderError) as err:
             f.reads._read_explicit_sim_projection("/api/sdk/trades", venue="sim")
@@ -38,12 +38,20 @@ class ExplicitSimProjectionTests(unittest.TestCase):
 
     def test_account_guard_unchanged_for_internal_and_other_readers(self):
         f = self.owner()
-        for call in (f.reads._verify_sim_identity, f.portfolio.expiring,
+        for call in (f.reads._verify_sim_identity,
                      lambda: f.portfolio._positions(require_owner=True)):
             with self.assertRaises(ProviderError) as err:
                 call()
             self.assertEqual(err.exception.code, "SCOPE_DENIED")
-        self.assertEqual(f.calls, [("/api/sdk/agents/me", {})] * 3)
+        self.assertEqual(f.calls, [("/api/sdk/agents/me", {})] * 2)
+
+    def test_expiring_reads_exactly_what_positions_reads(self):
+        """D13: same account, same SIM filter; it was refused only because of the account-wide flag."""
+        f = self.owner()
+        self.assertEqual(len(f.portfolio.expiring(hours=4)["records"]), 1)
+        f.portfolio.positions(venue="sim")
+        self.assertEqual(f.calls[:2], f.calls[2:])
+        self.assertEqual(f.calls[1], ("/api/sdk/positions", {"venue": ["sim"], "status": ["active"]}))
 
     def test_no_fallback_on_upstream_error_timeout_or_wrong_shape(self):
         def timeout(_query):
