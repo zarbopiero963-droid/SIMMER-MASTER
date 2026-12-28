@@ -41,6 +41,28 @@ Che cosa fa:
   coperture continuano. È ricalcolata dalle ricevute, quindi resta dopo un riavvio.
   Limite: la giornata comincia dal primo evento datato dopo la mezzanotte, perciò un orologio
   saltato avanti oltre la mezzanotte e poi corretto può spostarne l'inizio;
+- `daily_target` (facoltativo): quando l'utile netto **realizzato** dalla mezzanotte UTC raggiunge
+  la soglia, nessun nuovo ingresso della regola fino alla mezzanotte successiva
+  (`DAILY_TARGET`). Si conta come `max_daily_loss`;
+- `max_losses` (facoltativo): dopo questo numero di posizioni chiuse in perdita una di seguito
+  all'altra, nessun nuovo ingresso della regola (`LOSSES_IN_A_ROW`) finché un operatore non avvia
+  di nuovo la strategia (`stop` o `suspend`, poi `start`). Non riprende da sola, nemmeno a
+  mezzanotte o dopo un riavvio del programma. Conta il risultato netto di ogni posizione da
+  quando si apre a quando è tutta venduta o il mercato si conclude; una posizione chiusa senza
+  perdita azzera il conto. In un gruppo la serie è una sola per tutti i mercati, in ordine di
+  chiusura, e la azzera solo `start_group`. Le coperture non contano;
+- `max_hold_minutes` (facoltativo): vende tutto quando la posizione è aperta da almeno questi
+  minuti (`MAX_HOLD`), contati dal primo acquisto; gli acquisti successivi non li fanno
+  ripartire. È una protezione come lo stop loss: vale anche con la strategia sospesa, serve un
+  book che assorba tutta la quantità e dopo la vendita la regola può comprare di nuovo;
+- `entry_hours` (facoltativo): la regola compra solo nella fascia indicata, per esempio
+  `{"from": "18:00", "to": "23:30", "zone": "Europe/Rome", "days": [6, 7]}`. Fuori fascia:
+  `OUTSIDE_HOURS`, e la regola non si consuma, come durante un incidente. `from` è compreso, `to`
+  no; `to` può essere `24:00`. Con `to` prima di `from` la fascia passa la mezzanotte e appartiene
+  al giorno in cui si apre. `days`: 1 lunedì – 7 domenica; assente, tutti. L'ora legale segue il
+  fuso indicato: l'ora ripetuta a ottobre vale due volte, quella saltata a marzo non esiste. È
+  l'ora dell'orologio della macchina, non il minuto di gioco. Se il fuso non è più noto alla
+  macchina nessun ingresso (`ENTRY_HOURS_UNKNOWN`). Vendite, protezioni e coperture continuano;
 - `duplicate` crea una strategia ferma con le impostazioni di un'altra, sullo stesso mercato o
   su un altro già registrato; `duplicate_group` copia le impostazioni di un gruppo. Quote,
   risultati, copertura, mercati e ricerca automatica non si copiano, e il budget va di nuovo
