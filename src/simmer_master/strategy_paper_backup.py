@@ -9,6 +9,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -20,6 +21,7 @@ from .strategy_paper import PaperStrategyEngine
 _MANIFEST = "manifest.json"
 _UNFINISHED = "paper-restore.unfinished"
 _SCRATCH = ".paper-restore-"
+_SCRATCH_NAME = re.compile(re.escape(_SCRATCH) + "[a-z0-9_]{8}")  # as made by mkdtemp
 _POLICY = ("account", "provider", "opening_cash", "fee_rate", "freshness_ms")
 
 
@@ -130,30 +132,46 @@ def _begin(root):
     _sync(root)
 
 
-def _mark(root, scratch, placed):
-    """Replace the mark at once: what this restore is about to put in place, by checksum."""
+def _mark(root, scratch, made, placed):
+    """Replace the mark at once: the working folders of the restores, and what is about to be in place, by checksum."""
     file = scratch / _UNFINISHED
     with open(os.open(file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as stream:
-        json.dump(placed, stream)
+        json.dump({"scratch": made, "placed": placed}, stream)
     _sync(file)
     os.rename(file, root / _UNFINISHED)
     _sync(root)
 
 
-def _withdraw(root, scratch, names):
-    """Take back what an interrupted restore had put here, if unchanged since. Anything else stays, and so does the mark."""
+def _marked(root, names):
+    """What the restores before this one have written of themselves: only that is theirs to move or to remove."""
     try:
         verify_files(root, _UNFINISHED)
-        placed = json.loads((root / _UNFINISHED).read_bytes() or b"{}")
-        good = type(placed) is dict and placed.keys() <= names
+        mark = json.loads((root / _UNFINISHED).read_bytes() or b'{"scratch": [], "placed": {}}')
+        good = (type(mark) is dict and mark.keys() == {"scratch", "placed"} and type(mark["placed"]) is dict
+                and mark["placed"].keys() <= names and type(mark["scratch"]) is list
+                and all(type(name) is str and _SCRATCH_NAME.fullmatch(name) for name in mark["scratch"]))
     except (OSError, ValueError):
         good = False
-    there = [name for name in placed if os.path.lexists(root / name)] if good else []
-    if not good or any(not (root / name).is_dir() or os.listdir(root / name) != [_DB]
-                       or _checksum(root / name / _DB) != placed[name] for name in there):
+    if not good:
         raise BackupError("RESTORE_INCOMPLETE")
+    made = [name for name in mark["scratch"] if os.path.lexists(root / name)]
+    if any((root / name).is_symlink() or not (root / name).is_dir() for name in made):
+        raise BackupError("RESTORE_INCOMPLETE")
+    return made, mark["placed"]
+
+
+def _unchanged(root, placed):
+    """The accounts an interrupted restore had put here. If one has changed since, it stays, and so does the mark."""
+    there = [name for name in placed if os.path.lexists(root / name)]
+    if any(not (root / name).is_dir() or os.listdir(root / name) != [_DB]
+           or _checksum(root / name / _DB) != placed[name] for name in there):
+        raise BackupError("RESTORE_INCOMPLETE")
+    return there
+
+
+def _withdraw(root, scratch, placed):
     aside = Path(tempfile.mkdtemp(prefix="undone-", dir=scratch))
-    for name in there:
+    for name in _unchanged(root, placed):
         os.rename(root / name, aside / name)  # at once: never half a folder
     _sync(root)
 
@@ -176,11 +194,11 @@ def restore(config, source, *, now_ms):
         if any(os.path.lexists(root / name) for name in names.values()):
             raise BackupError("LEDGER_EXISTS")
         _begin(root)
-    leftovers = list(root.glob(_SCRATCH + "*"))  # of an interrupted restore: only a restore makes them, one at a time
-    if any(left.is_symlink() or not left.is_dir() for left in leftovers):
-        raise BackupError("RESTORE_INCOMPLETE")  # not made by a restore
-    scratch = Path(tempfile.mkdtemp(prefix=_SCRATCH, dir=root))
+    leftovers, before = _marked(root, set(names.values()))
+    _unchanged(root, before)
+    scratch, whole = Path(tempfile.mkdtemp(prefix=_SCRATCH, dir=root)), False
     try:
+        _mark(root, scratch, [*leftovers, scratch.name], before)  # from now on the next restore knows it as ours
         placed = {}
         for row in rows:
             name = names[row["account"]]
@@ -202,16 +220,20 @@ def restore(config, source, *, now_ms):
             engine.note("SERVICE_RESTORED", now_ms=now_ms, backup_ms=manifest["created_ms"])
             placed[name] = _checksum(scratch / name / _DB)
         # Only now, with whole new copies: what was placed before can be the last good one.
-        _withdraw(root, scratch, set(placed))
-        for left in leftovers:
-            shutil.rmtree(left)
+        whole = True
+        _withdraw(root, scratch, before)
+        for name in leftovers:
+            shutil.rmtree(root / name)
         if any(os.path.lexists(root / name) for name in placed):  # made by a client that had passed the check before the mark
             raise BackupError("LEDGER_EXISTS")
-        _mark(root, scratch, placed)
+        _mark(root, scratch, [scratch.name], placed)
         for name in placed:
             _publish(scratch / name, root / name)
-    finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+    except BaseException:
+        if not whole:  # otherwise it can hold the last good copy: the next restore removes it, once it has its own
+            shutil.rmtree(scratch, ignore_errors=True)
+        raise
+    shutil.rmtree(scratch, ignore_errors=True)
     os.unlink(root / _UNFINISHED)
     _sync(root)
     return {"backup_ms": manifest["created_ms"], "accounts": [row["account"] for row in rows]}

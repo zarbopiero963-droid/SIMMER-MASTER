@@ -120,8 +120,8 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(read_status(self.moved["root"], now=1), {"alive": False, "code": "RESTORE_INCOMPLETE"})
         self.assertEqual({path: path.read_bytes() for path in (self.home / "new").rglob("*") if path.is_file()}, there)
 
-    def whole(self):
-        self.assertEqual(sorted(path.name for path in (self.home / "new").iterdir()), sorted(PaperLedger.folder(name) for name in "ab"))
+    def whole(self, spare=()):
+        self.assertEqual(sorted(path.name for path in (self.home / "new").iterdir() if path.name not in spare), sorted(PaperLedger.folder(name) for name in "ab"))
         engines = self.open(self.moved)
         self.assertEqual(engines["a"].report()["strategies"][0]["quantity"], "2")
         self.assertEqual({engine.events()[-1]["kind"] for engine in engines.values()}, {"SERVICE_RESTORED"})
@@ -154,6 +154,7 @@ class BackupTests(unittest.TestCase):
         with self.assertRaisesRegex(BackupError, "^BACKUP_DAMAGED$"):
             restore(self.moved, self.copy, now_ms=2)
         self.closed()
+        self.assertEqual(len(list((self.home / "new").glob(".paper-restore-*"))), 1)  # of the dead one, not of this one too
         self.assertEqual(sum(path.name.startswith("paper-v1-") for path in (self.home / "new").iterdir()), 1)  # #271 R3-3: not lost
         restore(self.moved, self.copy.with_name("good"), now_ms=3)
         self.whole()
@@ -272,7 +273,7 @@ class BackupTests(unittest.TestCase):
                     setattr(os, name, counted(getattr(os, name)))
             return prepare
         for resumed in (False, True):
-            seen, number = {"nothing": 0, "closed": 0, "whole": 0}, 0
+            seen, number, orphans = {"nothing": 0, "closed": 0, "whole": 0}, 0, 0
             while True:
                 number += 1
                 if resumed:
@@ -282,10 +283,16 @@ class BackupTests(unittest.TestCase):
                     seen["nothing"] += 1  # not begun
                 elif module.unfinished(new):
                     seen["closed"] += 1
-                    if number % 5 == 0:
+                    if number % 5 == 0 or number < 12:
                         self.closed()
+                        mark = (new / "paper-restore.unfinished").read_text()
+                        spare = [path.name for path in new.glob(".paper-restore-*") if path.name not in mark]
+                        self.assertLessEqual(len(spare), 1)  # dead before it could write its name: no account in it
+                        self.assertFalse([path for name in spare for path in (new / name).rglob("*") if path.is_dir()])
+                        orphans += len(spare)
                         restore(self.moved, self.copy, now_ms=3)
-                        self.whole()
+                        self.assertEqual([path.name for path in new.glob(".paper-restore-*")], spare)
+                        self.whole(spare)
                 else:
                     seen["whole"] += 1
                     self.whole()
@@ -294,6 +301,7 @@ class BackupTests(unittest.TestCase):
                 if not died:
                     break
             with self.subTest(resumed=resumed):
+                self.assertGreater(orphans, 0)
                 self.assertGreater(seen["closed"], 30)
                 self.assertLessEqual(seen["nothing"], 0 if resumed else 3)
 
@@ -332,14 +340,10 @@ class BackupTests(unittest.TestCase):
             restore(self.moved, self.copy, now_ms=3)
         other.unlink()
         other.mkdir(0o700)
-        stray = root / ".paper-restore-x"
-        stray.symlink_to(self.copy)
-        with self.assertRaisesRegex(BackupError, "^RESTORE_INCOMPLETE$"):
-            restore(self.moved, self.copy, now_ms=3)
-        stray.unlink()
         self.assertEqual((ours / _DB).read_bytes(), good)
         ours.rename(self.home / "first")
-        (root / "paper-restore.unfinished").write_text("")  # the same, had it died before naming any account
+        mark = root / "paper-restore.unfinished"
+        mark.write_text(json.dumps(json.loads(mark.read_text()) | {"placed": {}}))  # the same, had it died before naming any account
         with self.assertRaisesRegex(BackupError, "^LEDGER_EXISTS$"):
             restore(self.moved, self.copy, now_ms=3)
         self.assertTrue(other.is_dir())
@@ -355,7 +359,8 @@ class BackupTests(unittest.TestCase):
         self.killed(2)
 
         def prepare(kill):
-            module._mark = lambda *_: kill()  # everything taken back, nothing placed yet
+            real = module._mark
+            module._mark = lambda *args: real(*args) if len(args[2]) == 2 else kill()  # everything taken back, nothing placed yet
         self.dying(prepare)
         root = self.home / "new"
         def aside():
@@ -371,14 +376,118 @@ class BackupTests(unittest.TestCase):
         restore(self.moved, self.copy, now_ms=4)
         self.assertEqual(list(root.glob(".paper-restore-*")), [])
 
+    def test_a_failure_after_taking_back_keeps_the_whole_copy(self):
+        """#272 R2-1: a full disk, not a kill, when the ledger is only in the working folder."""
+        for name in ("rmtree", "_mark", "_publish"):
+            with self.subTest(name):
+                backup(self.config, self.copy, now_ms=1)
+                self.killed(2)
+                real, calls = {"rmtree": shutil.rmtree}.get(name) or getattr(module, name), []
+
+                def full(*args, **kw):
+                    calls.append(args)
+                    if len(calls) == {"_mark": 2}.get(name, 1):
+                        raise OSError("disk full")
+                    return real(*args, **kw)
+                with patch.object(shutil if name == "rmtree" else module, name, full), self.assertRaises(OSError):
+                    restore(self.moved, self.copy, now_ms=3)
+                self.closed()
+                kept = [path for path in (self.home / "new").glob(".paper-restore-*/paper-v1-*/" + _DB)]
+                self.assertGreaterEqual(len(kept), 2)
+                shutil.rmtree(self.copy)  # and then the backup is lost
+                for path in kept:
+                    con = sqlite3.connect(path)
+                    self.assertEqual(con.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                    con.close()
+                backup(self.config, self.copy, now_ms=4)
+                restore(self.moved, self.copy, now_ms=5)
+                self.whole()
+                shutil.rmtree(self.copy)
+                for path in list((self.home / "new").iterdir()):
+                    shutil.rmtree(path)
+
+    def test_what_a_restore_did_not_make_is_never_removed(self):
+        """Codex, #181 8161260426: same prefix, or the very form of a working folder; the backup itself can be there."""
+        backup(self.config, self.copy, now_ms=1)
+        root = self.home / "new"
+        source = root / ".paper-restore-aaaaaaaa"
+        shutil.copytree(self.copy, source)
+        for name in (".paper-restore-", ".paper-restore-mine", ".paper-restore-bbbbbbbb"):
+            (root / name / "sub").mkdir(parents=True)
+            (root / name / "sub" / "sentinel").write_bytes(os.urandom(64))
+        (root / ".paper-restore-file").write_bytes(b"x")
+        (root / ".paper-restore-link").symlink_to(self.copy)
+        foreign = {path.name for path in root.iterdir()}
+
+        def others():
+            return {path: path.is_symlink() and os.readlink(path) or path.is_file() and path.read_bytes()
+                    for path in root.rglob("*") if path.relative_to(root).parts[0] in foreign}
+        there = others()
+
+        def again():
+            self.assertEqual(others(), there)
+            for path in list(root.iterdir()):
+                if path.name not in foreign:
+                    shutil.rmtree(path) if path.is_dir() else path.unlink()
+        for used in (self.copy, source):
+            restore(self.moved, used, now_ms=2)
+            self.whole(foreign)
+            again()
+            real = module._sync
+            for fail in range(1, 40):
+                calls = []
+
+                def sync(path):
+                    calls.append(path)
+                    if len(calls) == fail:
+                        raise OSError("disk full")
+                    real(path)
+                with patch.object(module, "_sync", sync):
+                    try:
+                        restore(self.moved, used, now_ms=2)
+                    except OSError:
+                        self.assertEqual(others(), there)
+                        if module.unfinished(root):  # not so when only the very last step failed
+                            restore(self.moved, used, now_ms=3)
+                        done = False
+                    else:
+                        done = True
+                self.whole({path.name for path in root.glob(".paper-restore-*") if not list(path.glob("paper-v1-*"))} | foreign)
+                again()
+                if done:
+                    break
+            self.assertTrue(done)
+            self.assertGreater(fail, 10)
+
+    def test_a_mark_naming_what_is_not_a_working_folder_is_not_believed(self):
+        backup(self.config, self.copy, now_ms=1)
+        self.killed(2)
+        root = self.home / "new"
+        mark = root / "paper-restore.unfinished"
+        good = json.loads(mark.read_text())
+        (self.home / "victim").mkdir()
+        (root / ".paper-restore-bbbbbbbb").symlink_to(self.home / "victim")
+        (root / ".paper-restore-cccccccc").write_text("x")
+        for name in ("../victim", str(self.home / "victim"), ".", "", 1, None, next(iter(good["placed"])), ".paper-restore-aaaaaaaa/..",
+                     ".paper-restore-bbbbbbbb", ".paper-restore-cccccccc"):
+            mark.write_text(json.dumps(good | {"scratch": [*good["scratch"], name]}))
+            there = self.files("new")
+            with self.subTest(name), self.assertRaisesRegex(BackupError, "^RESTORE_INCOMPLETE$"):
+                restore(self.moved, self.copy, now_ms=3)
+            self.assertEqual(self.files("new"), there)
+        self.assertTrue((self.home / "victim").is_dir())
+
     def test_a_mark_that_cannot_be_read_stays(self):
         """#271 R2-3"""
         backup(self.config, self.copy, now_ms=1)
         self.killed(2)
         mark = self.home / "new" / "paper-restore.unfinished"
         good = mark.read_text()
-        name = next(iter(json.loads(good)))
-        for text in ("[]", "null", '{"x', '{"other": "%s"}' % ("0" * 64), json.dumps({name: "x"}), json.dumps({name: 1})):
+        mine = json.loads(good)
+        name, digest = next(iter(mine["placed"].items()))
+        for text in ("[]", "null", "{}", '{"x', json.dumps({name: digest}), json.dumps({"placed": mine["placed"]}), json.dumps(mine | {"more": 1}),
+                     json.dumps(mine | {"scratch": {}}), json.dumps(mine | {"scratch": None}), json.dumps(mine | {"placed": []}),
+                     *(json.dumps(mine | {"placed": placed}) for placed in ({"other": "0" * 64}, {name: "x"}, {name: 1}))):
             mark.write_text(text)
             with self.subTest(text), self.assertRaisesRegex(BackupError, "^RESTORE_INCOMPLETE$"):
                 restore(self.moved, self.copy, now_ms=3)
@@ -406,8 +515,9 @@ class BackupTests(unittest.TestCase):
             self.assertLess({_DB, "manifest.json"}, set(seen[:seen.index("-> one")]))
             seen.clear()
             restore(self.moved, self.copy, now_ms=2)
-        self.assertEqual(seen[:2], ["paper-restore.unfinished", "new"])  # the mark before all the rest
-        mark = seen.index("-> paper-restore.unfinished")
+        self.assertEqual(seen[:5], ["paper-restore.unfinished", "new"] + ["paper-restore.unfinished", "-> paper-restore.unfinished", "new"])  # before all the rest
+        self.assertEqual(seen.count("-> paper-restore.unfinished"), 2)  # the working folder, then the accounts
+        mark = len(seen) - 1 - seen[::-1].index("-> paper-restore.unfinished")
         self.assertEqual(seen[mark - 1:mark + 3], ["paper-restore.unfinished", "-> paper-restore.unfinished", "new", _DB])
         self.assertEqual(seen.count(_DB), 2)
         self.assertEqual(seen[-2:], ["new", "new"])  # the last account, then the end of the mark
@@ -418,7 +528,8 @@ class BackupTests(unittest.TestCase):
         seen.clear()
         with patch.object(module, "_sync", sync), patch.object(module.os, "rename", named):
             restore(self.moved, self.copy, now_ms=3)
-        mark = seen.index("-> paper-restore.unfinished")
+        self.assertEqual(seen.count("-> paper-restore.unfinished"), 2)  # the working folder, then the accounts
+        mark = len(seen) - 1 - seen[::-1].index("-> paper-restore.unfinished")
         self.assertEqual(seen[mark - 3:mark], ["-> " + ours, "new", "paper-restore.unfinished"])  # taken back, and on disk, before the new list
 
     def test_the_consent_to_recover_from_crashes_is_not_for_a_restore(self):

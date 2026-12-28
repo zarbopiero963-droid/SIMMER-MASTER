@@ -319,6 +319,107 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaisesRegex(FeedError, "RECONCILIATION_REQUIRED"):
                 await self.feed.paper_snapshot("56")
 
+    def moving(self, *moves):
+        """Around each read of the book: what the stream tells before the answer, and what the answer is."""
+        original, asked, moves = asyncio.to_thread, [], list(moves)
+
+        async def read(fn, rest, *args, **kw):
+            if args[:1] != ("book",):
+                asked.append("gate")
+                if self.gate is not None:
+                    self.gate()
+                return await original(fn, rest, *args, **kw)
+            asked.append("book")
+            if moves:
+                moves.pop(0)()
+            return await original(fn, rest, *args, **kw)
+        return patch("asyncio.to_thread", read), asked
+
+    async def test_a_book_that_moves_is_confirmed_as_soon_as_the_two_sources_agree(self):
+        """In a game being played the book changes during the checks; only their agreement at the end counts."""
+        def both(seq, size):
+            def move():
+                self.send(delta(seq, size=size, stamp=STAMP + seq))
+                self.books["56"].update(timestamp=str(STAMP + seq))
+                self.books["56"]["bids"][0]["size"] = size
+            return move
+
+        def stream_only(seq, size):
+            return lambda: self.send(delta(seq, size=size, stamp=STAMP + seq))
+        self.send(whole(hash="", seq=0, epoch="epoch1"))
+        self.gate = None
+        patched, asked = self.moving(both(1, "31"))  # moved while the checks ran
+        with patched:
+            shot = await self.feed.paper_snapshot("56")
+        self.assertEqual((shot.sequence_evidence.sequence, shot.event_ms, shot.ws_bids[0][1]), (1, STAMP + 1, "31"))
+        self.assertEqual(asked, ["gate", "gate", "book"])  # the book last, and once
+        shot.normalized("56", now_ms=self.now, freshness_ms=100)
+        patched, asked = self.moving(stream_only(2, "32"), stream_only(3, "33"), both(4, "34"))
+        with patched:
+            shot = await self.feed.paper_snapshot("56")
+        self.assertEqual((shot.sequence_evidence.sequence, asked.count("book")), (4, 3))
+        patched, asked = self.moving(stream_only(5, "35"), stream_only(6, "36"), stream_only(7, "37"), both(8, "38"))
+        with patched, self.assertRaisesRegex(FeedError, "RECONCILIATION_REQUIRED"):
+            await self.feed.paper_snapshot("56")
+        self.assertEqual(asked.count("book"), 3)  # and no more
+        self.send(delta(8, size="38", stamp=STAMP + 8))
+        with self.assertRaises(ValueError):  # what was confirmed before is not the book of now
+            shot.normalized("56", now_ms=self.now, freshness_ms=100)
+
+    async def test_what_ends_during_the_checks_is_never_confirmed(self):
+        def again():
+            self.gen = self.feed.begin()
+            self.send(whole(hash="", seq=0, epoch="epoch2"))
+        self.feed = self.fixture(include_resolution=True)
+        resolved = {"event_type": "market_resolved", "market": CONDITION, "assets_ids": ["56", "57"], "winning_asset_id": "56",
+                    "winning_outcome": "Yes", "timestamp": str(STAMP)}
+        for name, happens in (("a new connection", again), ("the connection", self.feed.end), ("the market", lambda: self.send(resolved))):
+            for moment in ("gate", "book"):
+                with self.subTest(name, moment=moment):
+                    self.feed.lifecycle = None
+                    self.gen = self.feed.begin()
+                    self.send(whole(hash="", seq=0, epoch="epoch1"))
+                    self.gate = happens if moment == "gate" else None
+                    patched, _ = self.moving(*([happens] if moment == "book" else []))
+                    with patched, self.assertRaisesRegex(FeedError, "RECONCILIATION_REQUIRED"):
+                        await self.feed.paper_snapshot("56")
+
+    async def test_a_market_that_does_not_trade_is_refused_before_its_book_is_read(self):
+        self.gate = None
+        market, result = self.rows[ROUTES["markets"]]["markets"][0], self.rows[ROUTES["resolution"]]["data"]
+        good, posed = dict(market), result[0]
+        self.send(whole(hash="", seq=0, epoch="epoch1"))
+        for name, change in (("closed", {"closed": True}), ("active", {"active": False}), ("orders", {"acceptingOrders": False}),
+                             ("book", {"enableOrderBook": False}), ("resolved", None)):
+            with self.subTest(name):
+                market.update(good | (change or {}))
+                result[0] = posed if change else resolution()
+                patched, asked = self.moving()
+                with patched, self.assertRaisesRegex(FeedError, "RECONCILIATION_REQUIRED"):
+                    await self.feed.paper_snapshot("56")
+                self.assertNotIn("book", asked)
+        market.update(good)
+        result[0] = posed
+        self.feed = self.fixture()
+        self.gen = self.feed.begin()
+        patched, asked = self.moving()
+        with patched, self.assertRaisesRegex(FeedError, "RECONCILIATION_REQUIRED"):
+            await self.feed.paper_snapshot("56")
+        self.assertEqual(asked, [])  # without a book of the stream nothing is asked
+        self.send(whole(hash="", seq=0, epoch="epoch1"))
+        await self.feed.paper_snapshot("56")
+
+    async def test_without_a_sequence_nothing_may_happen_during_the_read(self):
+        self.send(whole())
+        self.gate = None
+        patched, asked = self.moving(lambda: self.send({"event_type": "best_bid_ask"}))
+        with patched:
+            await self.feed.paper_snapshot("56")
+        self.assertEqual(asked.count("book"), 2)
+        self.books["56"].pop("hash")  # with no sequence and no second hash nothing vouches for the book
+        with self.assertRaisesRegex(FeedError, "RECONCILIATION_REQUIRED"):
+            await self.feed.paper_snapshot("56")
+
     async def test_transition_recovers_legacy_fill_even_when_old_book_forgot_level(self):
         asks = [{"price": "0.45", "size": "1"}]
         def frame(stamp, asks, epoch=None, seq=None):

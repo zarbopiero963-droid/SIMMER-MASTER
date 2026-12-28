@@ -45,7 +45,8 @@ li rifiuta (`ENGINE_MARKET_NAME`) e un legame non si modifica: usare solo quei c
 ## Come nasce un book valido
 
 - **Polymarket**: il book del socket deve coincidere con una lettura REST
-  indipendente, per livelli, hash e orario del provider (regola U39, invariata).
+  indipendente, per livelli, hash e orario del provider (regola U39, invariata). Si controllano prima stato ed
+  esito del mercato, poi si legge il book, fino a tre volte: su una partita in corso cambia più volte al secondo.
 - **Kalshi**: il canale pubblico non dà orario né socket senza credenziali. Si
   fanno due letture complete, con lo stato del mercato in mezzo: devono essere
   uguali. Gli orari sono locali, presi prima della prima e dopo la seconda. È una
@@ -132,19 +133,23 @@ simmer-master-paper-service restore --config C --source CARTELLA_DEL_BACKUP
   stessi conti con gli stessi valori. Come ogni altro comando va eseguito con l'utente del
   servizio, proprietario della cartella: altrimenti `run`, `recover` e `restore` rispondono
   `NOT_THE_OWNER_OF_THE_LEDGERS`, `request` e `backup` `INVALID_CONFIGURATION_OR_REQUEST`. Serve spazio per
-  due copie dei ledger, perché una copia precedente viene tolta solo dopo aver controllato la nuova.
+  due copie dei ledger, tre se si ripete dopo un'interruzione: ciò che c'era viene tolto solo dopo aver controllato
+  la copia nuova.
 - Ripristina tutti i conti o nessuno. Appena comincia scrive `paper-restore.unfinished` nella
   cartella dei ledger e lo toglie solo a ripristino riuscito. Se si interrompe o fallisce, anche
   per una copia danneggiata, tutti i comandi, `status` compreso, e il server MCP di gestione
   rispondono `RESTORE_INCOMPLETE`: nessun conto può nascere vuoto. Il server di sola ispezione non
   crea conti: legge quelli già rimessi. Ripetere `restore`, con la stessa copia o
   con una buona: toglie solo ciò che aveva messo e ricomincia.
+- Rimuove solo le cartelle temporanee `.paper-restore-…` di cui ha scritto il nome in `paper-restore.unfinished`.
+  Ogni altra cartella resta com'è, anche con un nome simile. Un'interruzione proprio all'inizio può quindi lasciarne
+  una senza ledger, che si può cancellare a mano.
 - Se `restore` risponde ancora `RESTORE_INCOMPLETE` o `LEDGER_EXISTS`, c'è una cartella
   `paper-v1-…` che non ha creato lui o che è cambiata: non la tocca. Fermare programma e client
   MCP, spostarla altrove, ripetere `restore`. Se il blocco resta, il segno è illeggibile o di
   un'altra configurazione: spostare anche `paper-restore.unfinished` e ripetere **subito** `restore`,
   prima di ogni altro comando. Per rinunciare al ripristino e ripartire da conti
-  vuoti, spostare altrove le cartelle `paper-v1-…` e `paper-restore.unfinished`.
+  vuoti, spostare altrove le cartelle `paper-v1-…`, `.paper-restore-…` e `paper-restore.unfinished`.
 - Dopo un ripristino il programma non riparte da solo: serve `recover --confirm`, come dopo un
   arresto anomalo, anche se è attivo `--recover-after-crash` (`RESTORED_NEEDS_RECOVER`). Vale
   se almeno un mercato è registrato; il primo `recover --confirm` o arresto regolare toglie il
@@ -278,11 +283,14 @@ non è in questa tabella viene rifiutato.
 - Un dato assente, scritto in un'altra forma (per esempio `45+2`) o aggiornato dal provider da più di
   180 secondi rende la condizione **sconosciuta**: la regola non decide. Lo stesso vale prima dell'inizio e a
   partita finita. Il perché è nell'evento `GAME_UNAVAILABLE`, che si legge con `events`: `SPORT_UNSUPPORTED`,
-  `GAME_NOT_LIVE`, `GAME_PERIOD_UNSUPPORTED`, `GAME_TIME_UNKNOWN`, `GAME_TOO_OLD` o il codice dell'errore di lettura.
+  `GAME_NOT_LIVE`, `GAME_PERIOD_UNSUPPORTED`, `GAME_TIME_UNKNOWN`, `GAME_TOO_OLD`,
+  `GAME_TIME_AHEAD` (orario del provider nel futuro) o il codice dell'errore di lettura. Lo stesso motivo si registra
+  al massimo una volta ogni 10 minuti per mercato.
   Se manca solo il minuto o solo il punteggio non c'è un evento.
 - Stop loss, take profit, trailing stop e coperture non dipendono dalla partita e continuano se la lettura fallisce.
-  **Eccezione:** se il provider rifiuta l'accesso o impone un limite (401, 403, 429, 451), si ferma tutto il feed di quel
-  mercato, protezioni comprese, come per ogni altra lettura. La posizione compare tra quelle non protette.
+  **Due eccezioni, come per ogni altra lettura.** Se il provider rifiuta l'accesso (401, 403, 451) si ferma il feed di
+  quel mercato. Se impone un limite di frequenza (429, o 503 con `Retry-After`) la pausa vale per tutti i mercati
+  Polymarket. In entrambi i casi si fermano anche le protezioni e la posizione compare tra quelle non protette.
 - **Ordine dei rami:** si valutano dall'alto e un ramo sconosciuto ferma quelli sotto. Mettere le regole sulla partita
   dopo quelle sul solo prezzo, altrimenti queste non scattano finché la partita non è in corso.
 - `CROSS_ABOVE` e `CROSS_BELOW` su questi campi sono rifiutati (`ENGINE_GAME_CROSS`): usare `GTE` o `LTE` dentro `ONCE`.
