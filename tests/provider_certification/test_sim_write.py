@@ -67,6 +67,290 @@ class SimWriteTests(unittest.TestCase):
         self.assertNotIn(KEY, lines)
         self.assertIn("t-new-1", lines)
 
+    def test_lifecycle_with_the_precision_of_the_authentic_provider(self):
+        # 28/12: 1 $SIM bought 4.050559169717788 shares; the position showed 4.0505591697.
+        world, reads, bought = self.world, self.ctx.reads, Decimal("4.050559169717788")
+        original, positions = world.execute, reads.positions
+
+        def execute(args):
+            trade = original(args)
+            if args["action"] == "buy":
+                world.positions[(MARKET, "yes")] = bought
+                world.trades[-1]["shares"] = str(bought)
+            return trade
+        for rounding in ("ROUND_HALF_EVEN", "ROUND_UP", "ROUND_DOWN"):
+            def published(**args):
+                page = positions(**args)
+                for row in page["positions"]:
+                    row["shares"] = str(Decimal(row["shares"]).quantize(Decimal("1e-10"), rounding=rounding))
+                return page
+            with self.subTest(rounding=rounding), patch.object(world, "execute", execute), \
+                    patch.object(reads, "positions", published):
+                world.trades = [t for t in world.trades if t["market_id"] != MARKET]
+                world.positions.pop((MARKET, "yes"), None)
+                world.posts.clear()
+                self.log.results.clear()
+                self.pacer.history.clear()
+                results = run_sim_write(self.ctx, authorization(), journal_dir=self.root / rounding,
+                                        kill_switch_path=self.root / (rounding + ".json"), pacer=self.pacer,
+                                        deps=fake_deps(world), now=NOW)
+                self.assertEqual({c for c in ALL if results[c] != "PASS"}, set())
+                sold = sum(Decimal(p["shares"]) for p in world.posts if p["action"] == "sell")
+                self.assertTrue(0 <= bought - sold < Decimal("1e-10"), sold)
+
+    def test_an_accepted_order_that_cannot_be_re_read_is_reported_as_sent(self):
+        world, reads, positions = self.world, self.ctx.reads, self.ctx.reads.positions
+
+        def unreadable(**args):
+            if world.posts:
+                raise FakeProviderError("BLOCKED_PROVIDER_CONTRACT")
+            return positions(**args)
+        with patch.object(reads, "positions", unreadable):
+            results = self.run_suite()
+        self.assertEqual(results["SW-LIFE-01"], "BLOCKED")
+        self.assertEqual([p["action"] for p in world.posts], ["buy"])
+        rows = [json.loads(line) for line in (self.root / "evidence/evidence.jsonl").read_text().splitlines()]
+        row = next(r for r in rows if r["case_id"] == "SW-LIFE-01")
+        self.assertIn("order accepted", row["note"])
+        self.assertTrue(row["evidence"]["order_accepted"] and row["evidence"]["receipt_ref"])
+        self.assertEqual(row["state_before"]["position"], "0")
+
+    def evidence_of(self, case_id):
+        rows = [json.loads(line) for line in (self.root / "evidence/evidence.jsonl").read_text().splitlines()]
+        return next(r for r in rows if r["case_id"] == case_id)
+
+    def alter(self, action, *, shares=None, position=None, nth=1):
+        """After the nth order of this kind, publish other trade shares or move the position."""
+        world, original, seen = self.world, self.world.execute, []
+
+        def execute(args):
+            trade = original(args)
+            seen.extend([1] * (args["action"] == action))
+            if args["action"] == action and len(seen) == nth:
+                if shares is not None:
+                    world.trades[-1]["shares"] = str(Decimal(world.trades[-1]["shares"]) + Decimal(shares))
+                if position is not None:
+                    world.positions[(MARKET, "yes")] += Decimal(position)
+            return trade
+        world.execute = execute
+
+    def test_buy_differing_by_one_published_step_is_a_fail(self):
+        self.alter("buy", position="1e-10")
+        self.assertEqual(self.run_suite()["SW-LIFE-01"], "FAIL")
+        self.assertEqual([p["action"] for p in self.world.posts], ["buy"])
+
+    def test_the_run_owns_the_smaller_of_trade_and_position(self):
+        self.alter("buy", position="-9e-11")
+        self.run_suite()
+        self.assertEqual(sum(Decimal(p["shares"]) for p in self.world.posts[1:]), 3 - Decimal("9e-11"))
+
+    def test_a_buy_without_a_published_position_is_a_fail(self):
+        self.alter("buy", shares="-2.99999999995", position="-3")  # 5e-11 shares, position 0
+        self.assertEqual(self.run_suite()["SW-LIFE-01"], "FAIL")
+
+    def test_sell_trade_must_publish_exactly_the_requested_shares(self):
+        for case_id, nth in (("SW-LIFE-02", 1), ("SW-LIFE-03", 2)):
+            for shares in ("-0.75", "1e-10"):
+                with self.subTest(case_id=case_id, shares=shares):
+                    self.setUp()
+                    self.alter("sell", shares=shares, nth=nth)  # the position still moves as requested
+                    self.assertEqual(self.run_suite()[case_id], "FAIL")
+                    self.assertEqual(len(self.world.posts), 1 + nth)
+
+    def test_partial_sell_position_may_differ_by_one_step_only(self):
+        for position, verdict in (("1e-10", "PASS"), ("-1e-10", "PASS"), ("2e-10", "FAIL"), ("-2e-10", "FAIL")):
+            with self.subTest(position=position):
+                self.setUp()
+                self.alter("sell", position=position)
+                self.assertEqual(self.run_suite()["SW-LIFE-02"], verdict)
+
+    def test_any_residue_is_not_a_full_close(self):
+        self.alter("sell", position="1e-10", nth=2)
+        results = self.run_suite()
+        self.assertEqual(results["SW-LIFE-03"], "FAIL")
+        self.assertEqual(Decimal(self.evidence_of("SW-LIFE-03")["evidence"]["residual"]), Decimal("1e-10"))
+        self.assertEqual(len(self.world.posts), 3)  # the residue is never sold
+
+    def test_an_unread_sell_does_not_let_the_reconciliation_pass(self):
+        positions = self.ctx.reads.positions
+
+        def unreadable(**args):
+            if len(self.world.posts) == 2:
+                raise FakeProviderError("BLOCKED_PROVIDER_CONTRACT")
+            return positions(**args)
+        with patch.object(self.ctx.reads, "positions", unreadable):
+            results = self.run_suite()
+        self.assertEqual((results["SW-LIFE-01"], results["SW-LIFE-02"], results["SW-RECON-01"]),
+                         ("PASS", "BLOCKED", "BLOCKED"))
+        self.assertEqual(self.evidence_of("SW-RECON-01")["evidence"]["not_reconciled"], ["SW-LIFE-02"])
+
+    def test_an_uncertain_order_stays_visible_when_the_read_fails_too(self):
+        positions, reads = self.ctx.reads.positions, []
+
+        def unreadable(**args):
+            reads.append(1)
+            if len(reads) > 4:  # isolation, kill switch before and after, BUY before
+                raise FakeProviderError("UPSTREAM_UNAVAILABLE")
+            return positions(**args)
+        with patch.object(self.ctx.reads, "positions", unreadable):
+            results = self.run_suite(fail_with=FakeProviderError("AMBIGUOUS_COMMIT"))
+        self.assertEqual((results["SW-LIFE-01"], results["SW-RECON-01"]), ("BLOCKED", "BLOCKED"))
+        row = self.evidence_of("SW-LIFE-01")
+        self.assertIn("AMBIGUOUS_COMMIT: outcome uncertain", row["note"])
+        self.assertIn("UPSTREAM_UNAVAILABLE", row["note"])
+        self.assertIsNone(row["evidence"]["order_accepted"])
+
+    def test_foreign_activity_after_an_accepted_order_keeps_its_receipt(self):
+        world, original = self.world, self.world.execute
+
+        def execute(args):
+            trade = original(args)
+            world.positions[(OTHER, "no")] += 1
+            return trade
+        world.execute = execute
+        self.assertEqual(self.run_suite()["SW-LIFE-01"], "FAIL")
+        row = self.evidence_of("SW-LIFE-01")
+        self.assertIn("pre-existing positions changed; order accepted", row["note"])
+        self.assertTrue(row["evidence"]["order_accepted"] and row["evidence"]["receipt_ref"])
+        self.assertEqual([p["action"] for p in world.posts], ["buy"])
+
+    def around(self, *, before=None, after=None, nth=1):
+        """Act on the world around the nth executed order."""
+        original, seen = self.world.execute, []
+
+        def execute(args):
+            seen.append(1)
+            if before and len(seen) == nth:
+                before(args)
+            trade = original(args)
+            if after and len(seen) == nth:
+                after(args)
+            return trade
+        self.world.execute = execute
+
+    def test_sell_shares_are_compared_as_the_json_numbers_they_are(self):
+        # Two spellings of the same double (review R2, M1); the next double is another quantity.
+        from provider_certification.cert_sim_write import SimWriteRun
+        requested, spelled, following = "1.9695563088611553", "1.9695563088611554", "1.9695563088611556"
+        self.assertEqual(float(requested), float(spelled))
+        self.assertNotEqual(float(requested), float(following))
+        for published, verdict in ((spelled, "PASS"), (following, "FAIL"), (None, "FAIL"), ("n/a", "FAIL"),
+                                   ("NaN", "FAIL")):
+            with self.subTest(published=published):
+                self.setUp()
+                self.world.positions[(MARKET, "yes")] = Decimal(requested)
+                run = SimWriteRun(self.ctx, authorization(), deps=fake_deps(self.world), journal_dir=self.root / "j",
+                                  kill_switch_path=self.root / "k.json", pacer=self.pacer, now=NOW)
+                run.last, run.owned = run.snapshot(), Decimal(requested)
+                run.protected = run.last["outside_sha256"]
+                self.around(after=lambda args: self.world.trades[-1].update(shares=published))
+                try:
+                    run.sell_case("SW-LIFE-03", requested, "sell-x", full=True)
+                except Exception as stop:
+                    self.assertEqual(type(stop).__name__, "StopRun")
+                self.assertEqual(self.log.results["SW-LIFE-03"], verdict)
+
+    def test_a_second_new_trade_next_to_a_sell_is_a_fail(self):
+        self.around(nth=2, after=lambda args: self.world.trades.append(
+            dict(self.world.trades[-1], trade_id="t-foreign")))
+        results = self.run_suite()
+        self.assertEqual((results["SW-LIFE-02"], results["SW-RECON-01"]), ("FAIL", "FAIL"))
+
+    def test_foreign_trades_between_two_writes_stop_the_run_even_if_they_cancel_out(self):
+        world, sleep, slept = self.world, self.pacer.sleep, []
+
+        def meanwhile(seconds):
+            slept.append(1)
+            if len(slept) == 3:  # the cooldown before the first SELL
+                for n, action in enumerate(("buy", "sell")):
+                    world.trades.append({"trade_id": f"t-foreign-{n}", "market_id": MARKET, "side": "yes",
+                                         "action": action, "shares": "1", "cost": "0.5"})
+            sleep(seconds)
+        self.pacer.sleep = meanwhile
+        results = self.run_suite()
+        self.assertEqual(results["SW-LIFE-02"], "FAIL")
+        self.assertIn("market changed between two writes", self.evidence_of("SW-LIFE-02")["note"])
+        self.assertEqual([p["action"] for p in world.posts], ["buy"])
+
+    def test_a_trade_already_read_cannot_disappear_or_change(self):
+        for change in (lambda t: self.world.trades.remove(t), lambda t: t.update(cost="0.01")):
+            with self.subTest():
+                self.setUp()
+                self.around(nth=2, after=lambda args: change(
+                    next(t for t in self.world.trades if t["trade_id"] == "t-new-1")))
+                results = self.run_suite()
+                self.assertEqual(results["SW-LIFE-02"], "FAIL")
+                self.assertIn("disappeared or changed", self.evidence_of("SW-LIFE-02")["note"])
+                self.assertEqual(len(self.world.posts), 2)
+
+    def test_balance_never_reconciles_on_an_incomplete_history(self):
+        # Codex, #181: a missing receipt was skipped and the rest could still add up.
+        from provider_certification.cert_sim_write import SimWriteRun
+        rows = {"b": {"action": "buy", "cost": "1"}, "s": {"action": "sell", "cost": "0.4"}}
+        for kept, balance, verdict in (("bs", "9.4", "PASS"), ("bs", "9.5", "FAIL"), ("s", "10.4", "FAIL"),
+                                       ("", "10", "FAIL"), ("bsx", "9.4", "FAIL")):
+            with self.subTest(kept=kept):
+                self.setUp()
+                run = SimWriteRun(self.ctx, authorization(), deps=fake_deps(self.world), journal_dir=self.root / "j",
+                                  kill_switch_path=self.root / "k.json", pacer=self.pacer, now=NOW)
+                run.balance_start = "10"
+                run.writes = [("SW-LIFE-01", "r1", ["b"], ["b"]), ("SW-LIFE-03", "r2", ["s"], ["s"])]
+                run._balance_reconciliation({"balance": balance, "trades": {
+                    k: rows.get(k, {"action": "buy", "cost": "0"}) for k in kept}})
+                self.assertEqual(self.log.results["SW-RECON-02"], verdict)
+
+    def test_a_probe_that_was_sent_is_never_reconciled_nor_free(self):
+        limited = FakeProviderError("RATE_LIMITED", status=429)
+        results = self.run_suite(broken_idempotency=limited)
+        self.assertEqual({c: results[c] for c in ("SW-IDEM-01", "SW-RECON-01", "SW-FREE-01")},
+                         {"SW-IDEM-01": "FAIL", "SW-RECON-01": "BLOCKED", "SW-FREE-01": "FAIL"})
+
+    def test_a_rate_limited_first_order_is_not_free(self):
+        results = self.run_suite(fail_with=FakeProviderError("OTHER", status=429))
+        self.assertEqual((results["SW-LIFE-01"], results["SW-FREE-01"]), ("BLOCKED", "FAIL"))
+
+    def test_an_automated_order_that_escapes_the_switch_leaves_its_receipt(self):
+        positions = self.ctx.reads.positions
+
+        def unreadable(**args):
+            if self.world.posts:
+                raise FakeProviderError("UPSTREAM_UNAVAILABLE")
+            return positions(**args)
+        for reader, verdict, reconciled in ((positions, "FAIL", "PASS"), (unreadable, "BLOCKED", "BLOCKED")):
+            with self.subTest(verdict=verdict), patch.object(self.ctx.reads, "positions", reader):
+                results = self.run_suite(ignore_kill_switch=True)
+                self.assertEqual((results["SW-KILL-01"], results["SW-RECON-01"]), (verdict, reconciled))
+                row = self.evidence_of("SW-KILL-01")
+                self.assertTrue(row["evidence"]["order_accepted"] and row["evidence"]["receipt_ref"])
+                self.assertEqual(len(self.world.posts), 1)
+            self.setUp()
+            positions = self.ctx.reads.positions
+
+    def test_an_uncertain_order_that_can_be_read_keeps_its_outcome(self):
+        results = self.run_suite(fail_with=FakeProviderError("AMBIGUOUS_COMMIT"))
+        row = self.evidence_of("SW-LIFE-01")
+        self.assertEqual((results["SW-LIFE-01"], results["SW-RECON-01"]), ("BLOCKED", "BLOCKED"))
+        self.assertIn("AMBIGUOUS_COMMIT: outcome uncertain; reconciled read-only", row["note"])
+        self.assertEqual((row["evidence"]["order_accepted"], row["evidence"]["trade_posts_built"]), (None, 1))
+
+    def test_an_unexpected_error_after_a_send_is_an_uncertain_order(self):
+        results = self.run_suite(fail_with=RuntimeError("private detail"))
+        row = self.evidence_of("SW-LIFE-01")
+        self.assertEqual(results["SW-LIFE-01"], "BLOCKED")
+        self.assertIn("RuntimeError: outcome uncertain", row["note"])
+        self.assertNotIn("private detail", json.dumps(row))
+
+    def test_a_local_refusal_says_that_nothing_was_sent(self):
+        deps = fake_deps(self.world)
+        parse = deps.Order.parse
+        deps.Order = SimpleNamespace(parse=lambda args: dict(parse(args), amount="9"))  # permit does not match
+        results = run_sim_write(self.ctx, authorization(), journal_dir=self.root / "j",
+                                kill_switch_path=self.root / "k.json", pacer=self.pacer, deps=deps, now=NOW)
+        row = self.evidence_of("SW-LIFE-01")
+        self.assertEqual(results["SW-LIFE-01"], "BLOCKED")
+        self.assertIn("BLOCKED_AUTHORIZATION: refused locally, nothing sent", row["note"])
+        self.assertIs(row["evidence"]["order_accepted"], False)
+
     def test_pause_case_is_not_verifiable_when_the_account_is_not_paused(self):
         self.world = World(paused=False)
         self.ctx.provider = ReadOnlyProvider(KEY, transport=self.world.transport())

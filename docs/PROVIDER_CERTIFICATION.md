@@ -85,9 +85,9 @@ Sequenza:
 2. **SW-KILL-01**: switch locale del run HALTED, un ordine di strategia viene negato prima della rete (consuma uno slot BUY e il cooldown, come ogni sonda).
 3. **SW-LIFE-01**: BUY manuale con lo switch ancora HALTED (1 BUY); PASS solo se lo spostamento della posizione è pari alle azioni del trade abbinato; da qui si derivano SW-KILL-02 e SW-PAUSE-01.
 4. **SW-IDEM-01**: stesso ordine (stessa chiave di idempotenza) ripetuto (consuma uno slot BUY e il cooldown). PASS solo se il rifiuto è quello locale (`AmbiguousOrder` / `AMBIGUOUS_COMMIT` senza status del provider), se durante la ripetizione il percorso di scrittura non ha costruito alcun transport per il POST (conteggio = 0) e se lo storico è invariato; qualunque altro esito, anche un rifiuto del provider, è FAIL. L'idempotenza vale per il singolo intento d'ordine, non per mercato o lato: due intenti con chiavi diverse sullo stesso mercato sono due ordini distinti (#101, coperto offline).
-5. **SW-LIFE-02**: vendita di metà delle azioni comprate dal run.
-6. **SW-LIFE-03**: vendita del resto; PASS solo se le azioni del run e la posizione tornano a zero.
-7. Riconciliazioni SW-RECON-01/02 (una discrepanza è FAIL) e SW-FREE-01 (PASS solo se tutti gli intervalli tra i tentativi sono ≥ 120 s, entro budget e senza 429; con un solo tentativo NOT_VERIFIABLE).
+5. **SW-LIFE-02**: vendita di metà delle azioni comprate dal run; PASS solo se il trade abbinato pubblica le azioni richieste, cioè lo stesso numero JSON in doppia precisione, senza tolleranza, e la posizione cala di altrettanto, fino a un passo dell'ultimo decimale pubblicato.
+6. **SW-LIFE-03**: vendita del resto; stesse condizioni, e PASS solo se la posizione pubblicata torna esattamente a zero. Un residuo, anche minimo, è FAIL: viene registrato e mai venduto.
+7. Riconciliazioni SW-RECON-01/02 (una discrepanza è FAIL; se un invio, sonde comprese, non è stato riletto o ha esito incerto SW-RECON-01 è BLOCKED, mai PASS; SW-RECON-02 è FAIL se lo storico finale non contiene esattamente i trade del run) e SW-FREE-01 (PASS solo se tutti gli intervalli tra i tentativi sono ≥ 120 s, entro budget e senza 429; con un solo tentativo NOT_VERIFIABLE).
 
 Lo switch del run è un file locale nella directory delle evidenze: certifica il meccanismo, non il file dello switch configurato in produzione.
 
@@ -103,6 +103,12 @@ Lo switch del run è un file locale nella directory delle evidenze: certifica il
 Come si correlano le scritture: il repository restituisce `receipt_ref = sha256("simmer-sim-trade:" + trade_id)`. La suite cerca nello storico `GET /api/sdk/trades?venue=sim&market_id=…` il trade nuovo con lo stesso ref: ne serve **esattamente uno** per scrittura.
 
 Nello storico l'identificativo del trade è il campo `id`: è la forma osservata nella certificazione autentica READ_ONLY del 17/12, mentre l'OpenAPI acquisita non tipizza la risposta (`DOCS_UNVERIFIED`). `trade_id` compare solo nella risposta del POST. Il lettore richiede `id`; una riga con anche `trade_id` è accettata solo se i due valori coincidono, altrimenti viene rifiutata come ambigua (issue #102, 102-A). Che il `trade_id` del POST coincida con l'`id` dello storico non è ancora provato: lo stabilisce soltanto la certificazione SIM_WRITE autentica (102-C).
+
+**Precisione osservata (run `sw-20261228-01`, 28/12).** Lo stesso BUY risulta di 4,050559169717788 azioni nello storico e di 4,0505591697 nella posizione, che pubblica 10 decimali. Posizione e trade si confrontano quindi fino all'ultimo decimale pubblicato (`POSITION_STEP`); il run considera proprie le azioni secondo il minore dei due valori. Il saldo (SW-RECON-02) resta confrontato con uguaglianza esatta: come il provider arrotonda l'addebito non è ancora noto, e una differenza deve risultare FAIL.
+
+**`resolves_at`** nelle posizioni SIM arriva senza fuso (`2029-02-13T23:30:00`). Il fuso non viene presunto: lettura delle posizioni, chiusura e contabilità non usano la scadenza e non la interpretano; `sm_positions_expiring`, che la usa, continua a rifiutare la risposta.
+
+Ogni tentativo, sonde comprese, passa dallo stesso punto di invio. L'evidenza ne riporta l'esito: accettato con la ricevuta, rifiutato in locale senza invio, oppure incerto (`order_accepted` nullo). Se la rilettura fallisce il caso è BLOCKED e non viene ripetuto. Fra due scritture il mercato deve restare come il run l'ha lasciato, e un trade già letto non può sparire o cambiare: altrimenti il caso è FAIL e il run si ferma.
 
 Un caso non eseguito è `NOT_RUN`, uno non dimostrabile è `NOT_VERIFIABLE`: nessuno dei due è mai un PASS, e il registro rifiuta un PASS per un caso di modalità `NOT_VERIFIABLE`. RO-FREE-01 è PASS solo se gli header di rate limit sono stati osservati e non c'è stato un 429; RO-HIST-01 verifica anche le righe grezze dello storico (agente, `venue=sim`, id unici, stesso numero della proiezione). Atomicità, idempotenza lato provider, persistenza H24 e contabilità completa non sono dichiarate certificate senza prova (vedi i casi `NV`).
 

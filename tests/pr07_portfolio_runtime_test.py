@@ -147,6 +147,18 @@ class PortfolioTests(unittest.TestCase):
         self.assertEqual([row["record_id"] for row in out["records"]], ["exact:yes"])
         self.assertFalse(out["page"]["truncated"])
 
+    def test_an_open_position_stays_readable_when_its_expiry_has_no_offset(self):
+        # Shape of the first authentic open SIM position (28/12/2026). The holding
+        # is readable; the expiry is never promoted to a known time.
+        self.f.payloads["/api/sdk/positions"] = {"positions": [
+            dict(POSITION, resolves_at="2026-01-01T04:00:00")]}
+        out = self.f.portfolio.positions(venue="sim")
+        self.assertEqual(len(out["positions"]), 1)
+        self.assertNotIn("2026-01-01T04", repr(out))
+        with self.assertRaises(ProviderError) as err:
+            self.f.portfolio.expiring(hours=4)
+        self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
+
     def test_expiring_invalid_window_makes_no_request(self):
         for hours in (False, True, 0, 169, 1.0, "4"):
             with self.subTest(hours=hours), self.assertRaises(ProviderError) as err:

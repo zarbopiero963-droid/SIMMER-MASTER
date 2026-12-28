@@ -472,7 +472,8 @@ def proj(self,path,venue):
     pos=2 if after and case!="sell" else 2 if not after and case=="sell" else 0
     return pin, ({"sim":{"balance":10 if not after else Decimal("8.75")}} if path.endswith("portfolio")
                  else {"positions":[{"venue":"sim","market_id":intent.market,"agent_id":pin,
-                                     "shares_yes":pos,"shares_no":0}]})
+                                     "shares_yes":pos,"shares_no":0,
+                                     "resolves_at":"2029-02-13T23:30:00"}]})
 def history(self, **filters):
     assert self is r and filters["venue"]=="sim" and filters["market_id"]==intent.market
     note("history")
@@ -798,6 +799,11 @@ class ProviderAccountingObservation(unittest.TestCase):
         self.assertLess(r.balance_read_utc, r.position_read_utc)
         self.assertEqual(self.f.calls, [("/api/sdk/agents/me", {}), ("/api/sdk/portfolio", {"venue": ["sim"]}),
             ("/api/sdk/agents/me", {}), ("/api/sdk/positions", {"venue": ["sim"], "status": ["active"]})])
+
+    def test_an_expiry_without_offset_does_not_hide_the_holding(self):
+        self.f.payloads["/api/sdk/positions"] = {"positions": [dict(self.pos, resolves_at="2029-02-13T23:30:00")]}
+        self.intent = type(self.intent)(self.market, "yes", "buy", "2.5", "fixture-key-0001", False)
+        self.assertEqual(str(self.observe().snapshot.holding.value), "9/2")
 
     def test_no_position_or_balance_are_unknown(self):
         self.f.payloads["/api/sdk/positions"] = {"positions": []}

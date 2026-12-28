@@ -386,6 +386,27 @@ class TestProviderSimTransport(unittest.TestCase):
         self.assertEqual(raised.exception.code, "BLOCKED_AUTHORIZATION")
         self.assertEqual(orders.journal.mock_calls, [])
 
+    def test_close_needs_a_position_whose_owner_is_attested(self):
+        row = dict(market_id="market-a", venue="sim", shares_yes=2, shares_no=0)
+        for owner, refused in ((None, "refused"), ("agent-a", None)):
+            portfolio = object.__new__(PortfolioReads)
+            portfolio.client = Mock(fixture_mode=False, _sim_pin="agent-a", _api_key="fixture-bearer")
+            portfolio.client._read_explicit_sim_projection.return_value = (
+                "agent-a", {"positions": [row | ({"agent_id": owner} if owner else {})]})
+            orders = SimOrders(journal=Mock(), pin="agent-a", api_key="fixture-bearer",
+                               identity=Mock(), permit=order("sell"), post=ProviderSimPost())
+            closer = SimClose(portfolio, orders)
+            with self.subTest(owner=owner), patch("simmer_master.settlement_sim._require_lane"), \
+                    patch.object(SimOrders, "_call", return_value="sent") as call:
+                args = dict(position_ref=safe_position_ref("agent-a", "market-a", "yes"), venue="sim",
+                            dry_run=False, close_all=True, idempotency_key="test-key-00000001")
+                if refused is None:
+                    self.assertEqual(closer.call(**args), "sent")
+                    continue
+                with self.assertRaises(ProviderError):
+                    closer.call(**args)
+                call.assert_not_called()
+
     def test_provider_order_cannot_confirm_with_fixture_digest(self):
         request = order()
         journal, attest = Mock(), Mock(return_value="f" * 64)

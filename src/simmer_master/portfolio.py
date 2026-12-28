@@ -232,7 +232,8 @@ class PortfolioReads:
             # No documented provider cursor or snapshot contract.
             reject("BLOCKED_PROVIDER_CONTRACT")
         pin, raw = self.client._read_explicit_sim_projection("/api/sdk/positions", venue=venue)
-        found = self._decode_positions(pin, raw)
+        # Expiry is neither published here nor interpreted: SIM rows carry it without an offset.
+        found = self._decode_positions(pin, raw, include_resolves_at=False)
         rows = [dict(market_id=m,side=s,shares=q,pnl_sim=None,
                      position_ref=safe_position_ref(self.client._sim_pin,m,s))
                 for m,s,q,_ in found[:page_size]]
