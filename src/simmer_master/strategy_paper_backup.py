@@ -14,10 +14,12 @@ import sqlite3
 import tempfile
 
 from .execution.paper import _DB, PaperLedger
-from .storage.journal import private_dir, verify_files
+from .storage.journal import private_dir, side_file, verify_files
 from .strategy_paper import PaperStrategyEngine
 
 _MANIFEST = "manifest.json"
+_UNFINISHED = "paper-restore.unfinished"
+_SCRATCH = ".paper-restore-"
 _POLICY = ("account", "provider", "opening_cash", "fee_rate", "freshness_ms")
 
 
@@ -70,11 +72,18 @@ def backup(config, destination, *, now_ms):
     parent = private_dir(target.parent)
     if os.path.lexists(target):
         raise BackupError("DESTINATION_EXISTS")
+    if unfinished(config["root"]):
+        raise BackupError("RESTORE_INCOMPLETE")
     scratch = Path(tempfile.mkdtemp(prefix=".paper-backup-", dir=parent))
     try:
         accounts = []
         for row in config["accounts"]:
-            source = _ledger(config["root"], row)
+            try:
+                source = _ledger(config["root"], row)
+            except sqlite3.OperationalError:
+                if side_file(Path(config["root"]).absolute() / PaperLedger.folder(row["account"]) / (_DB + "-journal")) is None:
+                    raise
+                raise BackupError("RECOVER_FIRST") from None  # a write was cut off: it is undone when the program opens the ledger
             copy = scratch / source.path.name
             copy.mkdir(mode=0o700)
             os.close(os.open(copy / _DB, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
@@ -92,25 +101,74 @@ def backup(config, destination, *, now_ms):
     return {"created_ms": now_ms, "accounts": accounts}
 
 
+def unfinished(root):
+    """Whether a restore began here and did not end: no ledger may be opened, or a missing account would be born empty."""
+    return os.path.lexists(Path(root) / _UNFINISHED)
+
+
+def _read(path):
+    """The fields of a manifest, every one of its own type."""
+    try:
+        manifest = json.loads(path.read_bytes())
+        good = (type(manifest) is dict and set(manifest) == {"version", "mode", "created_ms", "accounts"}
+                and type(manifest["version"]) is int and manifest["version"] == 1 and manifest["mode"] == "PAPER"
+                and type(manifest["created_ms"]) is int and manifest["created_ms"] >= 0
+                and all(type(row) is dict and set(row) == {*_POLICY, "events", "sha256"} and type(row["events"]) is int
+                        and type(row["account"]) is str and type(row["sha256"]) is str for row in manifest["accounts"])
+                and len({row["account"] for row in manifest["accounts"]}) == len(manifest["accounts"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        good = False
+    if not good:
+        raise BackupError("BACKUP_INVALID")
+    return manifest
+
+
+def _mark(root, scratch, placed):
+    """On disk before the first account appears: what this restore will put in place, by checksum."""
+    file = scratch / _UNFINISHED
+    with open(os.open(file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as stream:
+        json.dump(placed, stream)
+    _sync(file)
+    os.rename(file, root / _UNFINISHED)
+    _sync(root)
+
+
+def _withdraw(root, scratch):
+    """Undo a restore that did not end. Only what it put here, unchanged since: anything else stays, and so does the mark."""
+    if not unfinished(root):
+        return
+    verify_files(root, _UNFINISHED)
+    aside = Path(tempfile.mkdtemp(prefix="undone-", dir=scratch))
+    for name, checksum in json.loads((root / _UNFINISHED).read_bytes()).items():
+        if os.path.lexists(root / name):
+            if not (root / name / _DB).is_file() or _checksum(root / name / _DB) != checksum:
+                raise BackupError("RESTORE_INCOMPLETE")
+            os.rename(root / name, aside / name)  # at once: never half a folder
+    _sync(root)
+    os.unlink(root / _UNFINISHED)
+    _sync(root)
+
+
 def restore(config, source, *, now_ms):
     """Put a copy in the place of ledgers that do not exist. The program then asks for recover, as after a crash.
 
-    The caller must hold the lock of the program.
+    The caller must hold the lock of the program. After an interruption, the next restore undoes what that one had placed.
     """
     source, root = private_dir(source), private_dir(config["root"])
-    try:
-        manifest = json.loads((source / _MANIFEST).read_bytes())
-        known = {row["account"]: row for row in manifest["accounts"]}
-        good = manifest["version"] == 1 and manifest["mode"] == "PAPER" and len(known) == len(manifest["accounts"])
-    except (OSError, ValueError, KeyError, TypeError):
-        raise BackupError("BACKUP_INVALID") from None
+    if root.stat().st_uid != os.geteuid():
+        raise BackupError("NOT_THE_OWNER_OF_THE_LEDGERS")  # the program could not open what is written here
+    manifest = _read(source / _MANIFEST)
+    known = {row["account"]: row for row in manifest["accounts"]}
     rows = config["accounts"]
-    if not good or set(known) != {row["account"] for row in rows} or any(
-            known[row["account"]].get(name) != row[name] for row in rows for name in _POLICY):
+    if set(known) != {row["account"] for row in rows} or any(
+            known[row["account"]][name] != row[name] for row in rows for name in _POLICY):
         raise BackupError("BACKUP_OF_ANOTHER_CONFIGURATION")
-    scratch = Path(tempfile.mkdtemp(prefix=".paper-restore-", dir=root))
-    placed = []
+    for left in root.glob(_SCRATCH + "*"):  # of an interrupted restore: only a restore makes them, one at a time
+        shutil.rmtree(left)
+    scratch = Path(tempfile.mkdtemp(prefix=_SCRATCH, dir=root))
     try:
+        _withdraw(root, scratch)
+        placed = {}
         for row in rows:
             name = PaperLedger.folder(row["account"])
             if os.path.lexists(root / name):
@@ -118,22 +176,29 @@ def restore(config, source, *, now_ms):
             private_dir(source / name)
             verify_files(source / name, _DB)
             (scratch / name).mkdir(mode=0o700)
-            with open(source / name / _DB, "rb") as old, open(
-                    os.open(scratch / name / _DB, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as new:
-                shutil.copyfileobj(old, new)
+            try:
+                with open(source / name / _DB, "rb") as old, open(
+                        os.open(scratch / name / _DB, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as new:
+                    shutil.copyfileobj(old, new)
+            except FileNotFoundError:
+                raise BackupError("BACKUP_INVALID") from None
             if _checksum(scratch / name / _DB) != known[row["account"]]["sha256"]:
                 raise BackupError("BACKUP_DAMAGED")
-            engine, _ = _check(scratch, row)
+            engine, events = _check(scratch, row)
+            if events != known[row["account"]]["events"]:
+                raise BackupError("BACKUP_DAMAGED")
             # What happened after the copy is not in it: the program must not go on as if it had only been stopped.
             engine.note("SERVICE_RESTORED", now_ms=now_ms, backup_ms=manifest["created_ms"])
-        for row in rows:
-            name = PaperLedger.folder(row["account"])
-            _publish(scratch / name, root / name)
-            placed.append(root / name)
-    except BaseException:
-        for folder in placed:  # all the accounts or none; only what was put here a moment ago
-            shutil.rmtree(folder, ignore_errors=True)
-        raise
+            placed[name] = _checksum(scratch / name / _DB)
+        try:
+            _mark(root, scratch, placed)
+            for name in placed:
+                _publish(scratch / name, root / name)
+            os.unlink(root / _UNFINISHED)
+        except BaseException:
+            _withdraw(root, scratch)  # all the accounts or none
+            raise
+        _sync(root)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
     return {"backup_ms": manifest["created_ms"], "accounts": [row["account"] for row in rows]}

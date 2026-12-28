@@ -34,7 +34,7 @@ from .multiprovider.production_public import KalshiProductionPublicRead
 from .multiprovider.public_read_limits import RateLimitedGET
 from .storage.journal import private_dir
 from .strategy_paper import DENIALS, SETTINGS, EngineError, PaperStrategyEngine
-from .strategy_paper_backup import BackupError, backup, restore
+from .strategy_paper_backup import BackupError, backup, restore, unfinished
 
 _READ_ERRORS = (poly.ReadError, KalshiReadError)
 _RESULT_EVERY_S, _RATE_PAUSE_S, _MAX_PAUSE_S, _MAX_FILE = 60, 300, 300, 256 * 1024
@@ -858,6 +858,8 @@ def load_config(path):
 
 
 def open_accounts(config, only=None):
+    if unfinished(config["root"]):  # opening creates what is missing: an account not yet put back would be born empty
+        raise ServiceError("RESTORE_INCOMPLETE")
     return {row["account"]: (row["provider"], row["freshness_ms"], PaperStrategyEngine(PaperLedger(
         config["root"], row["account"], mode="PAPER", opening_cash=row["opening_cash"], fee_rate=row["fee_rate"],
         freshness_ms=row["freshness_ms"]))) for row in config["accounts"] if only in (None, row["account"])}
