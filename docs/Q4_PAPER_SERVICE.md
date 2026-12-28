@@ -205,8 +205,10 @@ compare `RESULT_UNUSABLE`. Le strategie del mercato regolato si fermano.
 
 ## Selezione automatica dei mercati
 
-Solo Kalshi; con Polymarket la richiesta è rifiutata (`SELECTION_UNSUPPORTED`), perché i
-suoi filtri per sport e data non sono ancora qualificati.
+Kalshi e Polymarket. Un gruppo appartiene a un solo provider, quello del suo conto; SX Bet non
+ha ancora un feed. `side`, `from_h`, `within_h` e `start` valgono per entrambi.
+
+### Kalshi
 
 ```json
 {"action": "select_markets", "group": "calcio", "selection": {
@@ -227,6 +229,30 @@ dell'aggiunta. Un mercato che non si può aggiungere (nome già usato o non amme
 regole, identificativo troppo lungo, già concluso, legato ad altro) è escluso e contato;
 gli altri proseguono.
 
+### Polymarket
+
+```json
+{"action": "select_markets", "group": "calcio", "selection": {
+  "tags": ["104319"], "types": ["moneyline"], "outcomes": ["Nome squadra"],
+  "side": "yes", "from_h": 0, "within_h": 48, "start": true}}
+```
+
+- `tags`: identificativi delle leghe, cioè `primaryTagId` dell'elenco pubblico
+  `https://gamma-api.polymarket.com/sports`;
+- `types`: tipi di mercato pubblicati (`/sports/market-types`), come `moneyline` o `totals`. Al
+  massimo 20 coppie lega–tipo;
+- `outcomes`, mercati Sì/No: testo esatto di `groupItemTitle`, di solito la squadra; `side`
+  sceglie Sì o No. Mercati fra due nomi (due giocatori, Over/Under): serve il nome da prendere, e
+  `side: "no"` prende l'altro. Se manca o sono indicati entrambi, il mercato è escluso.
+
+L'inizio è `gameStartTime` del mercato e deve coincidere con `startTime` del suo evento;
+altrimenti il mercato è escluso (`NO_SINGLE_START`). Si leggono entrambi i protocolli, v1 e v2.
+Ogni riga deve riportare la lega e il tipo richiesti: se il provider ignora un filtro, la
+lettura è rifiutata (`FILTER_MISMATCH`). Oltre 1000 mercati per coppia e protocollo:
+`SELECTION_TOO_WIDE`.
+
+### Per entrambi
+
 Lo stato mostra in `selections` l'ultima ricerca di ogni gruppo: trovati, aggiunti, esclusi e
 perché. Resta visibile anche a gruppo pieno, fermo o sospeso, finché la ricerca è attiva.
 `INTERRUPTED` conta i mercati non esaminati perché, durante le aggiunte, il gruppo è stato
@@ -234,15 +260,19 @@ fermato, l'account bloccato o i filtri cambiati. Dopo lo sblocco si riprovano al
 successiva, entro 10 minuti; con nuovi filtri subito.
 
 - La ricerca si ripete ogni 10 minuti e legge tutte le pagine, con un secondo di pausa fra una
-  e l'altra. Usa lo stesso canale dei feed Kalshi: ogni pagina lenta li fa attendere, e un
+  e l'altra. Usa lo stesso canale dei feed del provider: ogni pagina lenta li fa attendere, e un
   limite di frequenza del provider ferma insieme ricerca e feed.
-- Oltre 2000 eventi per serie non sceglie su dati parziali (`SELECTION_TOO_WIDE`). Un evento
+- Oltre 2000 eventi per serie Kalshi non sceglie su dati parziali (`SELECTION_TOO_WIDE`). Un evento
   malformato fa rifiutare tutta la lettura.
 - Un rifiuto, `SELECTION_TOO_WIDE` compreso, produce un avviso `SELECTION_REFUSED` e non si
   ritenta fino a nuovi filtri o al riavvio del programma.
 - All'arresto non si chiedono altre pagine: si attende al massimo quella in corso.
 
-Provata solo offline. Con una lettura autentica vanno verificati, sui campionati scelti: la
+Polymarket: il 28/12/2026 il filtro è stato eseguito su dati pubblici veri, con 10 letture: due
+leghe di calcio, 99 mercati vincitore riconosciuti; con `totals` e i nomi, 237 scelti e 75 esclusi. È una
+lettura singola, senza ledger né strategie: non prova il funzionamento continuo.
+
+Kalshi: provata solo offline. Con una lettura autentica vanno verificati, sui campionati scelti: la
 copertura delle milestone; che `start_date` sia l'inizio della partita; che
 `primary_event_tickers` leghi l'evento alla partita anche per le serie diverse dal vincitore;
 i valori di `type`; la stabilità del testo dell'esito (`yes_sub_title`).

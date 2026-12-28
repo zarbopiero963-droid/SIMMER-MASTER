@@ -14,6 +14,7 @@ from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from decimal import Decimal
 import fcntl
+from itertools import product
 import json
 import os
 from pathlib import Path
@@ -40,6 +41,7 @@ _SELECT_EVERY_S = 600
 _PAGE_PAUSE_S = 1  # between two pages: the feeds of the same provider use one channel
 _ADD_AT_ONCE = 5  # markets added in one go: feeds and protections wait meanwhile
 _PAGES = 10  # of 200 events for one series: beyond this the choice would be made on a part of them
+_TAG, _TYPE = re.compile(r"[1-9][0-9]{0,18}"), re.compile(r"[a-z0-9_]{1,64}")
 _SERIES, _LABEL = re.compile(r"[A-Za-z0-9_.-]{1,64}"), re.compile(r"[^\x00-\x1f\x7f]{1,200}")
 _DOWN_AFTER = 10  # refused books in a row
 _NOTICE_WAIT_S = 2
@@ -162,9 +164,22 @@ class _Source:
 
 
     @staticmethod
-    def check_selection(value):
-        """A provider whose published filters are not qualified yet: refused, never approximated."""
-        raise ServiceError("SELECTION_UNSUPPORTED")
+    def _filters(value, needed, optional, lists):
+        """The filters common to every provider, and lists of distinct texts: {name: (most, form)}."""
+        def texts(name, top, form):
+            rows = value[name]
+            return type(rows) is list and 1 <= len(rows) <= top and len(set(rows)) == len(rows) and all(map(form.fullmatch, rows))
+        needed = needed | {"side", "from_h", "within_h", "start"}
+        try:
+            good = (needed <= set(value) <= needed | optional and all(texts(name, *lists[name]) for name in lists if name in value)
+                    and value["side"] in ("yes", "no") and type(value["start"]) is bool
+                    and all(type(value[name]) is int for name in ("from_h", "within_h"))
+                    and 0 <= value["from_h"] < value["within_h"] <= 24 * 60)
+        except TypeError:
+            good = False
+        if not good:
+            raise ServiceError("INVALID_SELECTION")
+        return value
 
 
 class PolymarketSource(_Source):
@@ -181,6 +196,58 @@ class PolymarketSource(_Source):
             raise ServiceError("INVALID_MARKET")
         poly._asset(token)
         return reference | {"condition": poly._bytes32(reference["condition"])}
+
+    @staticmethod
+    def check_selection(value):
+        """Only what the provider publishes: league tag, type of sports market, start of the game and names of the outcomes."""
+        _Source._filters(value, {"tags", "types"}, {"outcomes"}, {
+            "tags": (20, _TAG), "types": (20, _TYPE), "outcomes": (50, _LABEL)})
+        if len(value["tags"]) * len(value["types"]) > 20:  # each pair is read by itself, on the channel of the feeds
+            raise ServiceError("INVALID_SELECTION")
+        return value
+
+    @staticmethod
+    def select(rest, selection, *, now, leave=lambda: False):
+        """(markets in order of start, counts of those left out), as for Kalshi: nothing is guessed.
+
+        The start is the one of the market, and its event must publish the same."""
+        games, left, begun = {}, Counter(), False
+        for version, tag, kind in product(("v1", "v2"), selection["tags"], selection["types"]):
+            cursor = None
+            for _ in range(_PAGES):
+                if begun and leave():
+                    raise ServiceError("SELECTION_STOPPED")
+                begun = True
+                page = rest.read("games", version=version, tag=tag, type=kind, limit=100, **({} if cursor is None else {"cursor": cursor}))
+                games.update(((version, row.get("conditionId"), row["id"]), row) for row in page.data["games"])
+                cursor = page.cursor
+                if cursor is None:
+                    break
+            else:
+                raise ServiceError("SELECTION_TOO_WIDE")
+        found, named = [], selection.get("outcomes")
+        for (version, condition, _), row in games.items():
+            begins, labels = row["starts_ms"], row.get("outcomeLabels", ())
+            if begins is None or row["event_starts_ms"] != (begins,):
+                left["NO_SINGLE_START"] += 1
+                continue
+            if not now + selection["from_h"] * 3600000 < begins <= now + selection["within_h"] * 3600000:
+                left["TIME"] += 1
+                continue
+            if "market" not in row or any(row.get(name) is not True for name in ("active", "enableOrderBook", "acceptingOrders")) or (
+                    row.get("closed") is not False):
+                left["NOT_ACTIVE"] += 1
+                continue
+            if set(labels) == {"Yes", "No"}:
+                first = labels.index("Yes") if named is None or row.get("groupItemTitle") in named else None
+            else:  # two names, such as two players: only a filter can say which one is meant
+                first = next((n for n in (0, 1) if labels[n] in (named or ()) and labels[1 - n] not in named), None)
+            if first is None:
+                left["OUTCOME"] += 1
+                continue
+            found.append((begins, condition, version, row["outcomeAssetIds"][first if selection["side"] == "yes" else 1 - first]))
+        return [(token, {"condition": condition, "protocol_version": version}, begins)
+                for begins, condition, version, token in sorted(found)], left
 
     async def _result(self, assets):
         rest, condition = self.service.readers["POLYMARKET"], self.reference["condition"]
@@ -297,21 +364,8 @@ class KalshiSource(_Source):
     @staticmethod
     def check_selection(value):
         """Only what the provider publishes: series, milestone type and start, and the text of the YES outcome."""
-        def texts(name, top, form):
-            rows = value[name]
-            return type(rows) is list and 1 <= len(rows) <= top and len(set(rows)) == len(rows) and all(map(form.fullmatch, rows))
-        needed = {"series", "side", "from_h", "within_h", "start"}
-        try:
-            good = (needed <= set(value) <= needed | {"types", "outcomes"} and texts("series", 20, _SERIES)
-                    and all(texts(name, 50, _LABEL) for name in ("types", "outcomes") if name in value)
-                    and value["side"] in ("yes", "no") and type(value["start"]) is bool
-                    and all(type(value[name]) is int for name in ("from_h", "within_h"))
-                    and 0 <= value["from_h"] < value["within_h"] <= 24 * 60)
-        except TypeError:
-            good = False
-        if not good:
-            raise ServiceError("INVALID_SELECTION")
-        return value
+        return _Source._filters(value, {"series"}, {"types", "outcomes"}, {
+            "series": (20, _SERIES), "types": (50, _LABEL), "outcomes": (50, _LABEL)})
 
     @staticmethod
     def select(rest, selection, *, now, leave=lambda: False):

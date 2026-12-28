@@ -279,7 +279,10 @@ class PublicReadTests(unittest.TestCase):
             ("trades", {"condition": CONDITION, "user": "0xa"}, "UNKNOWN_PARAMETER"),
             ("resolution", {"condition": CONDITION + "," + OTHER}, "INVALID_PARAMETERS"),
             ("events", {"limit": False}, "INVALID_PARAMETERS"),
-            ("events", {"limit": 101}, "INVALID_PARAMETERS"),
+            ("events", {"limit": 51}, "INVALID_PARAMETERS"),
+            ("markets", {"limit": 101}, "INVALID_PARAMETERS"),
+            ("games", {"tag": "306"}, "INVALID_PARAMETERS"),
+            ("games", {"tag": "0", "type": "moneyline"}, "INVALID_PARAMETERS"),
             ("markets", {"closed": "any"}, "INVALID_PARAMETERS"),
         ):
             self.deny(expected, op, before_io=True, **args)
