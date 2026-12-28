@@ -56,14 +56,14 @@ _ADDED = (
     "CREATE TABLE IF NOT EXISTS ps_digests (client TEXT PRIMARY KEY, seq INTEGER NOT NULL)",
     "CREATE UNIQUE INDEX IF NOT EXISTS ps_incident_open ON ps_incidents(token) WHERE closed IS NULL",
 )
-_NOTES = {"SERVICE_STARTED", "SERVICE_STOPPED", "FEED_UP", "FEED_DOWN", "FEED_DENIED", "RESULT_UNUSABLE", "CLIENT_REQUEST",
+_NOTES = {"SERVICE_STARTED", "SERVICE_STOPPED", "SERVICE_RESTORED", "FEED_UP", "FEED_DOWN", "FEED_DENIED", "RESULT_UNUSABLE", "CLIENT_REQUEST",
           "SELECTION_REFUSED"}
 # SUSPENDED: no new entry and no rule, but stop loss, take profit, trailing stop and hedge keep working.
 _STATES = {"start": ({"STOPPED", "SUSPENDED"}, "RUNNING"), "suspend": ({"RUNNING"}, "SUSPENDED"),
            "stop": ({"RUNNING", "SUSPENDED"}, "STOPPED"), "remove": ({"STOPPED"}, "REMOVED")}
 _WORKING = "state IN ('RUNNING','SUSPENDED')"
 # What an operator wants to know without asking.
-_NOTICES = ("SERVICE_STARTED", "SERVICE_STOPPED", "SERVICE_RECOVERED", "FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "INCIDENT_CLOSED",
+_NOTICES = ("SERVICE_STARTED", "SERVICE_STOPPED", "SERVICE_RECOVERED", "SERVICE_RESTORED", "FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "INCIDENT_CLOSED",
             "STOP_LOSS", "TAKE_PROFIT", "TRAILING_STOP", "HEDGE", "HEDGE_CLOSED", "CASHOUT", "RULE", "SETTLED",
             "RESULT_UNUSABLE", "MARKET_SELECTED", "SELECTION_REFUSED", "HALTED", "RELEASED", "EVALUATION_DENIED")
 # Patience with a ledger another process holds: feeds and protections wait meanwhile, notices are tried again.
@@ -795,8 +795,9 @@ class PaperStrategyEngine:
 
     @staticmethod
     def _unfinished(con):
-        """Whether the last run never recorded its end."""
-        return con.execute("SELECT kind FROM ps_events WHERE kind LIKE 'SERVICE_%' ORDER BY seq DESC LIMIT 1").fetchone() == ("SERVICE_STARTED",)
+        """Whether the last run never recorded its end, or the ledger is a copy put back."""
+        return con.execute("SELECT kind FROM ps_events WHERE kind LIKE 'SERVICE_%' ORDER BY seq DESC LIMIT 1").fetchone() in (
+            ("SERVICE_STARTED",), ("SERVICE_RESTORED",))
 
     def recover(self, *, confirm, now_ms, automatic=False):
         """What an unfinished run left, and with confirm the operator's consent to start again after it.

@@ -206,9 +206,8 @@ class PaperLedger:
         root = private_dir(root)
         if root.resolve(strict=True) != root or root.stat().st_uid != os.geteuid():
             raise ValueError("PAPER root must be private and owner controlled")
-        name = "paper-v1-" + _digest(self.account)
         self.root = root
-        self.path = root / name
+        self.path = root / self.folder(self.account)
         self._policy = _json([self.account, str(self.initial), str(self.rate), self.freshness])
 
     @classmethod
@@ -220,6 +219,10 @@ class PaperLedger:
         with obj._connect():
             pass
         return obj
+
+    @staticmethod
+    def folder(account):
+        return "paper-v1-" + _digest(match(SCOPE, account))
 
     def _assert_namespace(self, con, initializing):
         app = con.execute("PRAGMA application_id").fetchone()[0]

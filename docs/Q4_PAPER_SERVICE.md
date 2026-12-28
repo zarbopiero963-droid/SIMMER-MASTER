@@ -116,6 +116,35 @@ default e non è nel file di servizio di esempio: è un consenso permanente e lo
 proprietario. Senza, dopo un arresto anomalo le strategie restano ferme finché qualcuno
 non interviene.
 
+## Backup, ripristino e reinstallazione
+
+```
+simmer-master-paper-service backup  --config C --destination CARTELLA_NUOVA
+simmer-master-paper-service restore --config C --source CARTELLA_DEL_BACKUP
+```
+
+- `backup` funziona anche con il programma acceso: copia ogni ledger in un solo istante
+  coerente, ne ricontrolla ricevute e conti e scrive un manifest con impronte SHA-256. La
+  cartella nuova sta dentro una cartella privata (`0700`). Se i conti non tornano, non resta
+  nessuna copia.
+- `restore` richiede il programma fermo e non sovrascrive mai: se un ledger esiste già, rifiuta
+  (`LEDGER_EXISTS`). Controlla manifest, impronte e conti; la configurazione deve avere gli
+  stessi conti con gli stessi valori. Ripristina tutti i conti o nessuno.
+- Dopo un ripristino il programma non riparte da solo: serve `recover --confirm`, come dopo un
+  arresto anomalo. Ciò che è avvenuto dopo il backup non c'è, e l'avviso `SERVICE_RESTORED` ne
+  riporta l'orario.
+- Il backup contiene solo i ledger. Configurazione e permessi dei client MCP sono file del
+  proprietario, da conservare a parte. Le copie non sono cifrate: contengono strategie e
+  conti simulati, nessuna credenziale.
+
+**Disinstallare e reinstallare senza perdere dati:** fermare il servizio, eseguire `backup`,
+conservare i due file del proprietario, rimuovere il programma. I ledger restano in
+`/var/lib/simmer-paper` finché non si cancella quella cartella. Dopo la reinstallazione,
+se i ledger ci sono ancora basta riavviare; altrimenti `restore`, poi `recover --confirm`.
+
+Provato offline su ledger veri con dati sintetici, non sulla VPS. Un backup sulla stessa macchina
+non protegge dalla perdita della macchina.
+
 ## Incidenti e ripresa
 
 Un guasto del feed apre un incidente per ogni esito interessato. È salvato nel
