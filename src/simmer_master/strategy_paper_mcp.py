@@ -36,6 +36,11 @@ _NAME = {"strategy": _TEXT}
 ACTIONS = {
     "status": ("read", "Whether the PAPER program is alive, and the state of every feed.", {}, ()),
     "report": ("read", "Every strategy: settings, simulated holdings, profit and loss, last book seen and its outcome.", {}, ()),
+    "digest": ("read", "What happened while this client was away: trades, profit and loss, feed failures, crashes; and now: a halt, open incidents,"
+               " and in 'unprotected' the shares whose protections cannot act, with the reason."
+               " Tell the user, then confirm with digest_seen.", {}, ()),
+    "digest_seen": ("read", "Confirm a digest already shown to the user: the next one starts after its 'through'.",
+                    {"through": {"type": "integer", "minimum": 0}}, ()),
     "events": ("read", "Recorded facts in order. notices=true keeps only what an operator should know.",
                {"after": {"type": "integer", "minimum": 0}, "limit": _COUNT, "notices": {"type": "boolean"}}, ("after", "limit", "notices")),
     "incidents": ("read", "Feed failures, open ones first, with their class.", {"limit": _COUNT}, ("limit",)),
@@ -81,6 +86,9 @@ ACTIONS = {
     "release": ("release", "Release the kill switch.", {}, ()),
 }
 PERMISSIONS = {row[0] for row in ACTIONS.values()}
+_INSTRUCTIONS = ("PAPER only: everything is simulated. At the start of a conversation call sm_paper_digest once for each account, "
+                 "tell the user what happened since the last time, first of all anything unprotected, halted or not running, "
+                 "then call sm_paper_digest_seen with its 'through'.")
 _PREFIX = "sm_paper_"
 
 
@@ -110,14 +118,14 @@ def tool(action):
     return types.Tool(name=_PREFIX + action, description="PAPER, simulated. " + description, inputSchema={
         "type": "object", "properties": fields, "required": [name for name in fields if name not in optional],
         "additionalProperties": False}, annotations=types.ToolAnnotations(
-            readOnlyHint=permission == "read", destructiveHint=action in ("remove", "remove_group", "cashout", "halt"),
+            readOnlyHint=permission == "read" and action != "digest_seen", destructiveHint=action in ("remove", "remove_group", "cashout", "halt"),
             idempotentHint=permission == "read", openWorldHint=False))
 
 
 def management_server(config, grants, client, *, clock=time.time):
     """Every call is checked against the grants as they are at that moment."""
     client = identifier(client)
-    server = sdk_compat.new_server("simmer-master-paper-strategies")
+    server = sdk_compat.new_server("simmer-master-paper-strategies", instructions=_INSTRUCTIONS)
 
     def _error(code):
         return types.CallToolResult(isError=True, content=[types.TextContent(type="text", text=code)])
@@ -147,7 +155,7 @@ def management_server(config, grants, client, *, clock=time.time):
         if ACTIONS[action][0] != "read":  # who asked, written before it is done
             engine.note("CLIENT_REQUEST", now_ms=now_ms(), client=client, action=action)
         request = {"action": action, **{key: value for key, value in args.items() if key != "account"}}
-        return operate(engine, provider, request, now=now_ms())
+        return operate(engine, provider, request, now=now_ms(), client=client)
 
     @sdk_compat.register_list_tools(server)
     async def list_tools():

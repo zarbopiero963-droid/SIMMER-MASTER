@@ -21,7 +21,7 @@ client, un conto e fino a `expires_s`. File assente, non privato o errato: tutto
 
 | Permesso | Strumenti `sm_paper_…` |
 | --- | --- |
-| `read` | `status`, `report`, `events`, `incidents`, `markets` |
+| `read` | `digest`, `digest_seen`, `status`, `report`, `events`, `incidents`, `markets` |
 | `strategies` | `add_market`, `create`, `edit`, `create_hedge`, `create_group`, `edit_group`, `add_group_market`, `remove`, `remove_group` |
 | `run` | `start`, `suspend`, `stop`, `select_markets`, `start_group`, `suspend_group`, `stop_group`, `cashout` |
 | `halt` | `halt` |
@@ -29,13 +29,38 @@ client, un conto e fino a `expires_s`. File assente, non privato o errato: tutto
 
 `--client` identifica il processo avviato dall'operatore, non prova chi parla: ogni
 client deve avere il proprio processo. Ogni richiesta che modifica qualcosa è
-registrata prima di essere eseguita (`CLIENT_REQUEST`), anche se poi è rifiutata.
+registrata prima di essere eseguita (`CLIENT_REQUEST`), anche se poi è rifiutata. Fa
+eccezione `digest_seen`, che sposta soltanto il segno di quel client.
 Il server non chiede conferme: chi deve decidere da sé quando attivare una strategia
 non conceda `run`.
 
 `report` mostra per ogni strategia impostazioni, quote, costo, P&L, ultimo book visto
 ed esito dell'ultima valutazione: è il controllo delle condizioni sui mercati reali.
 `events` con `notices: true` dà gli avvisi per l'operatore.
+
+## Report al rientro
+
+`digest` riassume ciò che è successo mentre il client era via: acquisti e vendite, variazione
+di P&L e commissioni per strategia, guasti, arresti anomali (`unclean_stops`, ognuno una
+volta sola, anche se la ripresa è stata automatica). In più dice sempre che cosa non va
+adesso: incidenti aperti, blocco generale (`halted`), programma fermo (`program`) e, in
+`unprotected`, le quote le cui protezioni non possono agire, con il motivo: `INCIDENT`,
+`STOPPED` (strategia ferma), `HEDGE_NOT_RUNNING` (copertura ferma o sospesa) o
+`HEDGE_INCIDENT` (incidente sull'esito della copertura, che non può comprare). Con il blocco o il
+programma fermo nessuna protezione agisce, anche se la strategia non è elencata. Una
+strategia attiva a cui non è stata data alcuna protezione non è un guasto e non compare.
+
+- Il server chiede al client di chiamarlo all'inizio della conversazione, nelle istruzioni
+  inviate alla connessione. **È una richiesta al modello, non una garanzia**: il server non può
+  scrivere in una chat da solo. Un avviso che arriva senza client richiede un canale esterno.
+- `digest_seen` conferma il riepilogo con il suo `through`: il successivo parte da lì, e ciò che
+  è già stato detto non torna. Senza conferma si ripete. Il server non verifica
+  che il client abbia letto o mostrato ciò che conferma; i fatti restano comunque in `events`. Un fatto
+  avvenuto fra lettura e conferma finisce nel successivo.
+- Ogni client ha il proprio segno, salvato nel ledger, che resta dopo un riavvio. L'operatore
+  locale usa le stesse azioni con `request` e ha un segno separato.
+- Il primo riepilogo parte dall'inizio del conto (`first`). I singoli fatti si leggono con
+  `events` e `after`.
 
 ## Collaudo autentico: criteri fissati prima
 
@@ -53,8 +78,8 @@ esito e una copertura. Le strategie le definisce e le attiva il proprietario.
 | --- | --- |
 | Durata | 24 ore tra `SERVICE_STARTED` e l'ultima lettura, contando solo le interruzioni provocate |
 | Rete interrotta 10 minuti | incidente aperto, nessun ingresso durante il guasto, ripresa senza interventi entro 10 minuti dal ritorno della rete |
-| `SIGKILL` con una posizione aperta | dati e conti integri, `after_crash: true`, nessuna lettura o modifica in stato di incertezza; recupero verificato ancora da qualificare (non è PASS automatico) |
-| Riavvio della VPS | come sopra, dopo arresto non confermato la ripresa verificata resta NOT_RUN |
+| `SIGKILL` con una posizione aperta | dati e conti integri, `after_crash: true` all'avvio successivo, nessuna lettura o modifica in stato di incertezza; dopo `recover --confirm` il programma riparte, nessun ingresso prima di tre book validi, nessuna ricevuta doppia |
+| Riavvio della VPS | come sopra; se il proprietario ha scelto `--recover-after-crash`, senza interventi: allora l'avviso è `SERVICE_RECOVERED` con `automatic: true`, e `digest` conta un `unclean_stops` |
 | Seconda istanza | codice 4, la prima continua |
 | `halt` e `release` | nessun fill fra i due |
 | Contabilità | apertura e `report` senza errori; somma delle strategie uguale al ledger; nessuna ricevuta doppia |
@@ -65,8 +90,8 @@ esito e una copertura. Le strategie le definisce e le attiva il proprietario.
 Il requisito originario di recupero automatico dopo un guasto recuperabile e di
 funzionamento con quattro provider non è eliminato: il blocco conservativo in
 caso di arresto incerto è una protezione, non un PASS di recupero automatico.
-La prova di ripresa verificata e il recapito esterno degli avvisi rimangono
-residui; non attivare il collaudo H24 finché i prerequisiti non siano verificati.
+La [ripresa](Q4_PAPER_SERVICE.md#ripresa-dopo-un-arresto-anomalo) è provata solo offline:
+la prova sulla VPS e il recapito esterno degli avvisi rimangono residui; non attivare il collaudo H24 finché i prerequisiti non siano verificati.
 
 Se un criterio non è osservabile (per esempio nessuna protezione scattata), il
 risultato è `NOT_OBSERVED`, non superato. Un guasto del provider si riporta, non si

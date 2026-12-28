@@ -664,12 +664,23 @@ class PaperService:
         """Starting the program is the operator's consent to PAPER fills; a halt stays in force."""
         for _, _, engine in self.accounts.values():
             engine.disarm()
-        for _, _, engine in self.accounts.values():
-            if self.guard(engine.note, "SERVICE_STARTED", now_ms=self.started) is False:
-                # The previous run may have lost a refusal before shutdown.
-                # Refuse all provider activity and simulated ledger changes;
-                # operator diagnosis is required, not an automatic retry.
-                raise AccountingStopped("UNCLEAN_SERVICE_STATE")
+        engines = [engine for _, _, engine in self.accounts.values()]
+        held = [engine for engine in engines if self.guard(engine.must_recover)]
+        begun = []
+        try:
+            for engine in held or engines:  # one refusal stops the program: the other accounts did not start
+                self.guard(engine.note, "SERVICE_STARTED", now_ms=self.started)
+                begun.append(engine)
+        except (FeedError, AccountingStopped):
+            for engine in () if held else begun:  # nothing ran: they must not look interrupted
+                with suppress(FeedError, AccountingStopped):
+                    self.guard(engine.note, "SERVICE_STOPPED", now_ms=self.clock())
+            raise
+        if held:
+            # The previous run may have lost a refusal before shutdown.
+            # Refuse all provider activity and simulated ledger changes;
+            # the operator, or a consent given beforehand, must recover first.
+            raise AccountingStopped("UNCLEAN_SERVICE_STATE")
         self.searching = asyncio.create_task(self._select())
         try:
             while not stop.is_set():
@@ -720,12 +731,12 @@ _REQUESTS = {
     "cashout": ({"strategy", "request", "expires_after_s"}, {"quantity"}),
     "halt": (set(), set()), "release": (set(), set()),
     "report": (set(), set()), "events": (set(), {"after", "limit", "notices"}), "incidents": (set(), {"limit"}),
-    "markets": (set(), set()),
+    "markets": (set(), set()), "digest": (set(), set()), "digest_seen": ({"through"}, set()),
 }
 
 
-def operate(engine, provider, request, *, now):
-    """One explicit PAPER request, safe while the program is running."""
+def operate(engine, provider, request, *, now, client=""):
+    """One explicit PAPER request, safe while the program is running. client "" is the local operator."""
     if type(request) is not dict or type(request.get("action")) is not str or request["action"] not in _REQUESTS:
         raise ServiceError("INVALID_REQUEST")
     values = dict(request)
@@ -750,6 +761,12 @@ def operate(engine, provider, request, *, now):
         return engine.ask_cashout(values.pop("strategy"), **values, now_ms=now)
     if action in ("halt", "release"):
         return getattr(engine, action)(now_ms=now)
+    if action == "digest":
+        state = read_status(engine._ledger.root, now=now)  # an old summary can look fine while nothing is running
+        return engine.digest(client, now_ms=now) | {
+            "program": {"alive": state["alive"], "code": state["code"], "heartbeat_ms": state.get("heartbeat_ms")}}
+    if action == "digest_seen":
+        return engine.digest_seen(client, values["through"])
     return getattr(engine, action)(**values)
 
 
@@ -847,13 +864,18 @@ async def _serve(config, accounts):
 
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("command", choices=("run", "status", "request"))
+    cli.add_argument("command", choices=("run", "status", "request", "recover"))
     cli.add_argument("--config", required=True)
     cli.add_argument("--account", help="for request")
     cli.add_argument("--file", help="for request: a JSON object with an action")
+    cli.add_argument("--confirm", action="store_true", help="for recover: allow the next start after an unfinished run")
+    cli.add_argument("--recover-after-crash", action="store_true",
+                     help="for run: the owner's standing consent to recover by itself; without it an unfinished run stays closed")
     args = cli.parse_args(argv)
     if (args.command == "request") != (args.account is not None and args.file is not None):
         cli.error("request needs --account and --file")
+    if args.confirm and args.command != "recover" or args.recover_after_crash and args.command != "run":
+        cli.error("--confirm is for recover, --recover-after-crash for run")
     try:
         config = load_config(args.config)
         if args.command == "status":
@@ -872,7 +894,15 @@ def main(argv=None):
             if not mine:
                 print("ALREADY_RUNNING", file=sys.stderr)
                 return EXIT_RUNNING
-            asyncio.run(_serve(config, open_accounts(config)))
+            accounts = open_accounts(config)
+            if args.command == "recover" or args.recover_after_crash:
+                found = {account: engine.recover(confirm=args.confirm or args.recover_after_crash, now_ms=now_ms(),
+                                                 automatic=args.recover_after_crash)
+                         for account, (_, _, engine) in accounts.items()}
+            if args.command == "recover":
+                print(json.dumps(found, indent=2))
+                return 1 if any(row["needed"] and not row["confirmed"] for row in found.values()) else 0
+            asyncio.run(_serve(config, accounts))
         return 0
     except AccountingStopped as exc:
         code, result = str(exc), EXIT_ACCOUNTING

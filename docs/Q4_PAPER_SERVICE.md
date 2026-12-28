@@ -17,6 +17,7 @@ Installare il pacchetto con l'extra `polymarket-paper`. Esempi:
 simmer-master-paper-service run     --config C
 simmer-master-paper-service status  --config C        # esce con 1 se il programma non è vivo
 simmer-master-paper-service request --config C --account A --file R.json
+simmer-master-paper-service recover --config C [--confirm]    # dopo un arresto anomalo
 ```
 
 Un conto PAPER appartiene a un solo provider e ha contante, commissione e
@@ -24,7 +25,7 @@ freschezza propri. Le richieste (`R.json`, campo `action`) valgono anche mentre
 il programma gira: `add_market`, `create`, `edit`, `create_hedge`, `create_group`,
 `edit_group`, `add_group_market`, `select_markets`, `start_group`, `suspend_group`, `stop_group`, `remove_group`, `start`,
 `suspend`, `stop`, `remove`, `cashout`, `halt`, `release`, `report`, `events`,
-`incidents`, `markets`. Da ChatGPT o Claude: [gestione MCP](Q4_PAPER_MANAGEMENT.md). `status` e `request` vanno eseguiti con
+`incidents`, `markets`, `digest`, `digest_seen`. Da ChatGPT o Claude: [gestione MCP](Q4_PAPER_MANAGEMENT.md). `status` e `request` vanno eseguiti con
 l'utente del servizio: il ledger di un altro utente è rifiutato.
 
 Un `cashout` vende sul primo book valido con offerte, una volta sola: una vendita
@@ -72,7 +73,7 @@ Restano comuni l'esito binario e il prezzo tra 0 e 1.
 | Richiesta impossibile (451, mercato non supportato, identità diversa) | incidente `PERMANENT`: come sopra |
 | Orologio locale arretrato (Kalshi) | i book precedenti all'ultimo usato sono rifiutati e il feed è `DOWN` con `BOOK_OLDER_THAN_LAST` finché l'ora non lo supera. Serve un orologio sincronizzato |
 | Errore in un mercato | si ferma e riprova solo quel mercato |
-| Crash o riavvio | il ledger conserva i dati; l'evento `SERVICE_STARTED` porta `after_crash`. Con mercati già associati e arresto non confermato, stato incerto: `UNCLEAN_SERVICE_STATE`, nessuna nuova lettura o modifica contabile automatica; verifica locale dell'operatore richiesta |
+| Crash o riavvio | il ledger conserva i dati; l'evento `SERVICE_STARTED` porta `after_crash`. Con mercati già associati e arresto non confermato, stato incerto: `UNCLEAN_SERVICE_STATE`, nessuna nuova lettura o modifica contabile automatica finché non si usa [`recover`](#ripresa-dopo-un-arresto-anomalo) |
 | Seconda istanza | esce con codice 4 |
 | Ledger occupato all'avvio | codice 1: systemd riprova |
 | Ledger illeggibile, non scrivibile o che non quadra | il programma si ferma (codice 3) e systemd non lo riavvia |
@@ -81,7 +82,39 @@ Restano comuni l'esito binario e il prezzo tra 0 e 1.
 L'avvio non autorizza alcuna operazione reale. In presenza di un arresto
 precedente non confermato e mercati associati, il programma resta fermo: non è
 dimostrato che tutti i dinieghi siano stati persistiti. Un `halt` precedente resta
-valido. Il recupero manuale verificato di uno stato incerto è ancora da qualificare.
+valido.
+
+## Ripresa dopo un arresto anomalo
+
+Vale quando il programma esce con `UNCLEAN_SERVICE_STATE` (codice 3): un processo
+ucciso, un riavvio improvviso della macchina, un errore contabile.
+
+1. `recover --config C` mostra, per ogni conto, posizioni, vendite e cashout in
+   attesa, dinieghi del provider e `halt`. Non sblocca nulla; esce con 1 se serve
+   la conferma.
+2. Verificata la causa, `recover --config C --confirm` consente il prossimo avvio.
+3. Si avvia il programma come al solito.
+
+Il comando richiede il programma fermo (altrimenti codice 4) e non contatta provider.
+Prima ricostruisce i conti di ogni strategia dalle ricevute: se non tornano, non
+registra nulla ed esce con 3. Poi:
+
+- apre un incidente `UNCLEAN_STOP` su ogni esito in uso: le decisioni di acquisto in
+  attesa sono annullate e servono tre book validi prima di un nuovo ingresso. Le
+  protezioni ripartono dal primo book valido;
+- lascia intatti i dinieghi registrati: per quei mercati serve ancora un nuovo avvio
+  della strategia;
+- conserva vendite e cashout in attesa, con la loro scadenza;
+- registra l'avviso `SERVICE_RECOVERED`.
+
+Resta un caso non dimostrabile: un diniego ricevuto un istante prima dell'arresto e mai
+salvato. Dopo la ripresa il provider riceve quindi una nuova richiesta pubblica; se
+rifiuta ancora, il diniego viene registrato e il mercato si ferma.
+
+`run --recover-after-crash` esegue la stessa ripresa da solo a ogni avvio. È spento per
+default e non è nel file di servizio di esempio: è un consenso permanente e lo decide il
+proprietario. Senza, dopo un arresto anomalo le strategie restano ferme finché qualcuno
+non interviene.
 
 ## Incidenti e ripresa
 
@@ -112,7 +145,7 @@ Finché l'incidente è aperto, le posizioni senza protezioni restano elencate in
 finché un diniego pendente non sia persistito. Se la coerenza individuale del
 registro locale non è confermata dalle ricevute, la modifica contabile viene rifiutata.
 In caso di arresto incerto la consultazione diagnostica del registro resta separata
-dalla disponibilità del servizio; la riconciliazione verificata resta obbligatoria.
+dalla disponibilità del servizio; la riconciliazione verificata di `recover` resta obbligatoria.
 
 Ogni avviso è una riga `NOTICE {…}` su standard error, conservata da systemd
 (`journalctl -u simmer-paper`), senza client AI. Un callback locale ritornato
