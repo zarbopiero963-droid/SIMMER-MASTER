@@ -451,6 +451,29 @@ class TestProviderSimTransport(unittest.TestCase):
         with self.assertRaises(ProviderError):
             project(receipt(action="sell", shares_bought=0, shares_sold=1000002), sell)
 
+    def test_a_sale_is_compared_as_the_json_number_it_is(self):
+        """#254 R3 M3: the same double, written with another last digit, is not a larger sale."""
+        def sold(shares, **changes):
+            row = {"success": True, "trade_id": "trade-a", "market_id": "market-a", "side": "yes", "action": "sell",
+                   "venue": "sim", "dry_run": False, "new_price": 0.5, "fill_status": "filled", "shares_bought": None}
+            return HttpResponse(200, {"content-type": "application/json"},
+                                json.dumps(row | changes)[:-1].encode() + b',"shares_sold":' + shares + b"}")
+        asked = "1.9695563088611553"
+        request = order("sell", asked)
+        self.assertEqual(project(sold(b"1.9695563088611554"), request), ("trade-a", asked, None))
+        self.assertEqual(project(sold(b"1.9"), request), ("trade-a", None, None))
+        for shares, changes, field in ((b"1.96955630886116", {}, "shares_sold"), (b"null", {}, "shares_sold"),
+                                       (b"1.9", {"shares_bought": 1}, "shares_bought"), (b"1.9", {"new_price": None}, "new_price"),
+                                       (b"1.9", {"venue": "kalshi"}, "venue"), (b"1.9", {"trade_id": "a/b"}, "trade_id")):
+            with self.subTest(field=field), self.assertRaises(ProviderError) as raised:
+                project(sold(shares, **changes), request)
+            self.assertEqual((raised.exception.code, raised.exception.phase), ("BLOCKED_PROVIDER_CONTRACT", "response_" + field))
+
+    def test_an_order_waits_as_long_as_the_provider_advises(self):
+        self.assertEqual(ProviderSimPost().timeout, 30)
+        with self.assertRaises(ValueError):
+            ProviderSimPost(timeout=30.1)
+
     def test_missing_server_scope_is_not_defaulted_from_request(self):
         req = order()
         def fake(_):

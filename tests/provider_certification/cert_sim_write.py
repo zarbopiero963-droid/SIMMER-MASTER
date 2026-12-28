@@ -32,6 +32,9 @@ from .safety import BuyBudget, CertificationRefused, require_live_off, require_n
 ORDER_CASES = ("SW-LIFE-01", "SW-IDEM-01", "SW-LIFE-02", "SW-LIFE-03")
 # Positions are published with 10 decimals, trades with more (authentic run of 28/12).
 POSITION_STEP = Decimal("0.0000000001")
+# How far a balance published with two decimals can be from the exact one.
+BALANCE_ROUNDING = Decimal("0.005")
+BALANCE_READS, BALANCE_WAIT_S = 6, 10  # after a trade the balance follows late (28/12)
 DERIVED = ("SW-KILL-02", "SW-PAUSE-01", "SW-RECON-01", "SW-RECON-02", "SW-FREE-01")
 
 
@@ -78,6 +81,17 @@ class StopRun(Exception):
     pass
 
 
+def rate_limited(exc):
+    """A 429 is a 429 also when a product guard has turned it into its own refusal."""
+    seen = set()
+    while exc is not None and id(exc) not in seen:
+        seen.add(id(exc))
+        if getattr(exc, "code", None) == "RATE_LIMITED" or getattr(exc, "status", None) == 429:
+            return True
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
 def published_shares(trade):
     try:
         shares = Decimal(str(trade["shares"]))
@@ -96,6 +110,8 @@ class SimWriteRun:
         self.switch = deps.AutomationKillSwitch(kill_switch_path)
         self.writes = []          # (case_id, receipt_ref, matched trade ids, new trade ids)
         self.unread = []          # case ids of attempts not reconciled with the history
+        self.seen = {}            # last history read, also when the run stopped on it
+        self.receipts = {}        # matched trades as they were when they were matched
         self.last = None          # last state read: nothing but this run may change it
         self.owned = Decimal(0)   # shares bought by THIS run and not yet sold
         self.protected = None     # digest of every position outside the market
@@ -131,6 +147,7 @@ class SimWriteRun:
                 break
         else:
             raise StopRun("history for the market exceeds the bounded scan")
+        self.seen = trades
         return {"position": str(position), "other_side": str(other_side), "balance": balance,
                 "trades": trades, "outside_sha256": digest(sorted(outside))}
 
@@ -190,8 +207,9 @@ class SimWriteRun:
                 result = orders.call(**args)
             except Exception as exc:  # any failure after a possible send is an unknown outcome
                 code = getattr(exc, "code", type(exc).__name__)
-                self.rate_limited |= code == "RATE_LIMITED" or getattr(exc, "status", None) == 429
+                self.rate_limited |= rate_limited(exc)
                 return None, exc, {"order_accepted": None if posts[0] else False, "code": code,
+                                   "cause": getattr(exc, "cause", None),
                                    "trade_posts_built": posts[0]}
         return result, None, {"order_accepted": True, "receipt_ref": result["receipt_ref"],
                               "trade_posts_built": posts[0]}
@@ -203,6 +221,7 @@ class SimWriteRun:
         try:
             after = self.snapshot()
         except Exception as exc:
+            self.rate_limited |= rate_limited(exc)
             self.ctx.log.record(case_id, "BLOCKED", state_before=before, evidence=told,
                                 note=f"{outcome}; state not re-read ({getattr(exc, 'code', type(exc).__name__)}); "
                                      "no retry, no further writes")
@@ -213,6 +232,7 @@ class SimWriteRun:
             self.unread.remove(case_id)  # an uncertain outcome has no receipt to match: never reconciled
         if new or told["order_accepted"]:
             self.writes.append((case_id, told.get("receipt_ref"), matched, new))
+            self.receipts.update((t, after["trades"][t]) for t in matched)
         try:
             self.require_protected(after)
             if any(after["trades"].get(t) != row for t, row in before["trades"].items()):
@@ -368,6 +388,7 @@ class SimWriteRun:
             if self.current not in self.ctx.log.results:
                 self.ctx.log.record(self.current, "FAIL", note=str(stop) + "; no further writes")
         except Exception as exc:  # guard refusal or read failure: stop, never retry a write
+            self.rate_limited |= rate_limited(exc)
             if self.current not in self.ctx.log.results:
                 self.ctx.log.record(self.current, "BLOCKED",
                                     note=getattr(exc, "code", type(exc).__name__) + "; no further writes")
@@ -393,11 +414,18 @@ class SimWriteRun:
             return
         expected = Decimal(self.balance_start) + sum(
             (-Decimal(c) if a == "buy" else Decimal(c)) for a, c in costs)
-        actual = Decimal(final["balance"])
-        self.ctx.log.record("SW-RECON-02", "PASS" if actual == expected else "FAIL",
-                            evidence={"balance_start": self.balance_start, "balance_end": final["balance"],
-                                      "expected_from_trades": str(expected), "costs": costs},
-                            note="" if actual == expected else "balance does not reconcile with the run's trades")
+        balances = [final["balance"]]
+        while abs(Decimal(balances[-1]) - expected) > BALANCE_ROUNDING and len(balances) < BALANCE_READS:
+            self.pacer.sleep(BALANCE_WAIT_S)
+            balances.append(self.ctx.reads.portfolio(venue="sim")["sim"]["balance"])
+        gap = abs(Decimal(balances[-1]) - expected)
+        # A rounded balance cannot show equality, and it is not a wrong one either.
+        verdict = "PASS" if not gap else "NOT_VERIFIABLE" if gap <= BALANCE_ROUNDING else "FAIL"
+        self.ctx.log.record("SW-RECON-02", verdict,
+                            evidence={"balance_start": self.balance_start, "balance_end": balances[-1],
+                                      "balance_reads": balances, "expected_from_trades": str(expected), "costs": costs},
+                            note={"PASS": "", "FAIL": "balance does not reconcile with the run's trades"}.get(
+                                verdict, "equal only within the rounding of the published balance"))
 
     def _derived(self):
         results = self.ctx.log.results
@@ -405,7 +433,9 @@ class SimWriteRun:
             self.ctx.log.record("SW-RECON-01", "BLOCKED", evidence={"not_reconciled": self.unread},
                                 note="an attempt was not reconciled: one match per write cannot be shown")
         elif "SW-RECON-01" in self.auth.cases and self.writes:
-            exact = all(len(m) == 1 and len(n) == 1 for _, _, m, n in self.writes)
+            # Matched when it was written, and still there, the same, in the last history read.
+            exact = (all(len(m) == 1 and len(n) == 1 for _, _, m, n in self.writes)
+                     and all(self.seen.get(t) == row for t, row in self.receipts.items()))
             self.ctx.log.record("SW-RECON-01", "PASS" if exact else "FAIL",
                                 evidence={"writes": [(c, len(m), len(n)) for c, _, m, n in self.writes]})
         if "SW-FREE-01" in self.auth.cases and (self.writes or self.rate_limited):

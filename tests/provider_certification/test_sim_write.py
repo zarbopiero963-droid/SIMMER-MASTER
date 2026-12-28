@@ -299,6 +299,60 @@ class SimWriteTests(unittest.TestCase):
                     k: rows.get(k, {"action": "buy", "cost": "0"}) for k in kept}})
                 self.assertEqual(self.log.results["SW-RECON-02"], verdict)
 
+    def test_a_rounded_or_late_balance_is_read_again_and_never_called_equal(self):
+        """28/12: 9998.0 for 9998.0000019300583743, and still 9999.0 right after the purchase."""
+        from provider_certification.cert_sim_write import SimWriteRun
+        reads = self.ctx.reads
+        for later, verdict, waits in ((["9.4"], "PASS", 1), (["10", "9.4"], "PASS", 2), (["9.405"], "NOT_VERIFIABLE", 1),
+                                      (["9.3951"], "NOT_VERIFIABLE", 1), (["9.4051"] * 9, "FAIL", 5), (["10"] * 9, "FAIL", 5)):
+            with self.subTest(later=later):
+                self.setUp()
+                reads = self.ctx.reads
+                run = SimWriteRun(self.ctx, authorization(), deps=fake_deps(self.world), journal_dir=self.root / "j",
+                                  kill_switch_path=self.root / "k.json", pacer=self.pacer, now=NOW)
+                run.balance_start, run.writes = "10", [("SW-LIFE-01", "r", ["b"], ["b"])]
+                answers = iter(later)
+                with patch.object(reads, "portfolio", lambda **_: {"sim": {"balance": next(answers)}}):
+                    run._balance_reconciliation({"balance": "10", "trades": {"b": {"action": "buy", "cost": "0.6"}}})
+                self.assertEqual((self.log.results["SW-RECON-02"], self.sleeps), (verdict, [10] * waits))
+                self.assertEqual(len(self.evidence_of("SW-RECON-02")["evidence"]["balance_reads"]), waits + 1)
+
+    def test_a_429_on_any_read_is_not_free(self):
+        """R3 M1: also when a guard of the product has turned it into its own refusal."""
+        limited, reads = FakeProviderError("RATE_LIMITED", status=429), self.ctx.reads
+        for name, sent in (("positions", 0), ("trades", 1), ("portfolio", 2)):
+            with self.subTest(name):
+                self.setUp()
+                reads = self.ctx.reads
+                original = getattr(reads, name)
+
+                def refuse(**args):
+                    if len(self.world.posts) > sent - 1 and self.pacer.history:
+                        raise limited
+                    return original(**args)
+                with patch.object(reads, name, refuse):
+                    results = self.run_suite()
+                self.assertEqual(results["SW-FREE-01"], "FAIL")
+        self.setUp()
+
+        def guarded(args):
+            try:
+                raise limited
+            except FakeProviderError:
+                raise FakeProviderError("BLOCKED_AUTHORIZATION") from None
+        with patch.object(self.world, "execute", guarded):
+            self.assertEqual(self.run_suite()["SW-FREE-01"], "FAIL")
+
+    def test_a_matched_receipt_that_disappears_is_no_longer_reconciled(self):
+        """R3 M2."""
+        for change in (lambda t: self.world.trades.remove(t), lambda t: t.update(cost="0.01")):
+            with self.subTest():
+                self.setUp()
+                self.around(nth=2, after=lambda args: change(
+                    next(t for t in self.world.trades if t["trade_id"] == "t-new-1")))
+                results = self.run_suite()
+                self.assertEqual((results["SW-LIFE-02"], results["SW-RECON-01"]), ("FAIL", "FAIL"))
+
     def test_a_probe_that_was_sent_is_never_reconciled_nor_free(self):
         limited = FakeProviderError("RATE_LIMITED", status=429)
         results = self.run_suite(broken_idempotency=limited)

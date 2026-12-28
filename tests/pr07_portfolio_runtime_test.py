@@ -155,9 +155,16 @@ class PortfolioTests(unittest.TestCase):
         out = self.f.portfolio.positions(venue="sim")
         self.assertEqual(len(out["positions"]), 1)
         self.assertNotIn("2026-01-01T04", repr(out))
-        with self.assertRaises(ProviderError) as err:
-            self.f.portfolio.expiring(hours=4)
-        self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
+        unknown = self.f.portfolio.expiring(hours=4)
+        self.assertEqual((unknown["records"], unknown["status"], unknown["page"]["truncated"]), ([], "unverified", True))
+        self.assertNotIn("2026-01-01T04", repr(unknown))
+        self.f.payloads["/api/sdk/positions"]["positions"].append(dict(POSITION, market_id="known"))
+        self.assertEqual([row["record_id"] for row in self.f.portfolio.expiring(hours=4)["records"]], ["known:yes"])
+        for wrong in ("2026-01-01", "2026-01-01 04:00:00", "2026-01-01T04:00:00+9", "x"):
+            self.f.payloads["/api/sdk/positions"] = {"positions": [dict(POSITION, resolves_at=wrong)]}
+            with self.subTest(wrong), self.assertRaises(ProviderError) as err:
+                self.f.portfolio.expiring(hours=4)
+            self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
 
     def test_expiring_invalid_window_makes_no_request(self):
         for hours in (False, True, 0, 169, 1.0, "4"):
