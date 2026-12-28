@@ -290,14 +290,17 @@ class PaperStrategyEngine:
             return strategy
 
     def change_group(self, group, verb, *, now_ms):
-        """start, suspend, stop or remove a group with all its markets, or none. Nothing here sells."""
+        """start, suspend, stop or remove a group with all its markets, or none. Nothing here sells.
+
+        Suspending does not wake up a market that was stopped alone: like all the stopped ones
+        that hold shares, it is named in the answer, because nothing protects it."""
         if verb not in _STATES:
             raise EngineError("ENGINE_TRANSITION")
         allowed, target = _STATES[verb]
         with self._ledger._connect() as con:
             group, _, state = self._group(con, group)
             # Its markets can be started, suspended or stopped one by one: the group brings them together again.
-            if state == "REMOVED" or verb == "remove" and state != "STOPPED":
+            if state == "REMOVED" or verb == "remove" and state != "STOPPED" or verb == "suspend" and state == "STOPPED":
                 raise EngineError("ENGINE_TRANSITION")
             rows = [row for row in self._members(con, group) if row["state"] != "REMOVED"]
             for row in sorted(rows, key=lambda row: "hedge" not in json.loads(row["spec"])):  # a hedge is removed first
@@ -309,13 +312,18 @@ class PaperStrategyEngine:
                     raise EngineError("ENGINE_TRANSITION")
             con.execute("UPDATE ps_groups SET state=? WHERE id=?", (target, group))
             self._event(con, None, _ts(now_ms), "GROUP_" + target, detail={"group": group})
+            return {"unprotected": self._unprotected(con, group)}
+
+    def _unprotected(self, con, group):
+        """Stopped, but with shares: no stop loss, take profit or hedge works on them."""
+        return [row["id"] for row in self._members(con, group) if row["state"] == "STOPPED" and Fraction(row["qty"])]
 
     @staticmethod
     def _member(group, spec, market):
         """(name, settings) of the strategy of one market. The name depends only on the two: never two of them."""
         settings = {name: value for name, value in spec.items() if name not in ("recipe", "budget", "market_budget", "max_markets")}
         name = f"{group}.{market}"
-        return (name if len(name) <= 64 else "g-" + _digest(["ps-group-v1", group, market])[:40]), _json(
+        return (name if len(name) <= 64 and "." not in group else "g-" + _digest(["ps-group-v1", group, market])[:40]), _json(
             settings | {"recipe": spec["recipe"] | {"market": market}, "budget": spec["market_budget"], "group": group})
 
     @staticmethod
@@ -335,27 +343,43 @@ class PaperStrategyEngine:
         rows = con.execute("SELECT basis,realized,fees FROM ps_strategies WHERE json_extract(spec,'$.group')=?", (group,)).fetchall()
         return [sum((Fraction(value) for value in column), _ZERO) for column in zip(*rows)] or [_ZERO] * 3
 
+    def _market_accounts(self, con, group):
+        """{market of the provider: [basis, realized, strategies]}. Both outcomes and the hedge are the same market."""
+        accounts = {}
+        for name, basis, realized, *market in con.execute(
+                "SELECT s.id,s.basis,s.realized,m.provider,m.reference FROM ps_strategies s JOIN ps_markets m ON m.token=s.token"
+                " WHERE json_extract(s.spec,'$.group')=? ORDER BY s.id", (group,)):
+            account = accounts.setdefault(tuple(market), [_ZERO, _ZERO, []])
+            account[0], account[1] = account[0] + Fraction(basis), account[1] + Fraction(realized)
+            account[2].append(name)
+        return accounts
+
     def _trading(self, con, group):
         """Markets that count against max_markets: not removed, not finished; a hedge is not another market."""
         return sum(row["state"] != "REMOVED" and "hedge" not in json.loads(row["spec"])
                    and not self._ledger._untradeable(con, row["token"]) for row in self._members(con, group))
 
     def _over_budget(self, con, strategy, spec):
-        """After a purchase, inside its savepoint: its own budget, then the one it shares."""
+        """After a purchase, inside its savepoint: its own budget, then the two it shares."""
         row = self._row(con, strategy)
         if Fraction(row["basis"]) > self._allowance(spec, row["realized"]):
             return "BUDGET"
         if "group" in spec:
             basis, realized, _ = self._group_account(con, spec["group"])
-            if basis > self._allowance(self._group(con, spec["group"])[1], realized):
+            shared = self._group(con, spec["group"])[1]
+            if basis > self._allowance(shared, realized):
                 return "GROUP_BUDGET"
+            basis, realized = next(row[:2] for row in self._market_accounts(con, spec["group"]).values() if strategy in row[2])
+            if basis > self._allowance({"budget": shared["market_budget"]}, realized):
+                return "MARKET_BUDGET"
         return None
 
     def create_hedge(self, strategy, *, parent, token, loss, ratio, budget, now_ms, max_price=None):
         """A stopped strategy that buys the opposite outcome when its parent has lost `loss`.
 
         It has its own budget and accounts. It aims at `ratio` times the parent's shares,
-        and sells everything when the parent is flat. The hedge of a market of a group spends the group's budget.
+        and sells everything when the parent is flat. The hedge of a market of a group spends the budgets of the group and of that
+        market too, and takes no setting from the group.
         With max_price a dearer hedge is not bought: the parent then stays uncovered.
         """
         strategy, token = identifier(strategy), match(_TOKEN, token)
@@ -865,7 +889,10 @@ class PaperStrategyEngine:
         return {"group": group, "state": state, "basis": str(basis), "realized_net": str(realized), "fees": str(fees),
                 "budget": spec["budget"], "budget_left": str(max(_ZERO, self._allowance(spec, realized) - basis)),
                 "markets_open": self._trading(con, group), "settings": spec,
-                "strategies": [row["id"] for row in self._members(con, group)]}
+                "strategies": [row["id"] for row in self._members(con, group)], "unprotected": self._unprotected(con, group),
+                "markets": [{"strategies": names, "basis": str(spent), "realized_net": str(result), "budget_left": str(max(
+                    _ZERO, self._allowance({"budget": spec["market_budget"]}, result) - spent))}
+                    for spent, result, names in self._market_accounts(con, group).values()]}
 
     def undelivered(self, *, wait_s=_NOTICE_READ_S):
         """Notices not yet confirmed with delivered(); a crash in between repeats them, never loses them."""

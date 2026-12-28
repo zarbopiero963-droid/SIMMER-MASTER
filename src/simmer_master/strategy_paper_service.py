@@ -558,6 +558,12 @@ class PaperService:
         for _, _, engine in self.accounts.values():
             self.guard(engine.note, "SERVICE_STOPPED", now_ms=self.clock())
         await self._last_notices()
+        for account, (_, _, engine) in self.accounts.items():
+            try:  # a delivery that ended well may have begun before the last ones, or be only a part
+                if self.guard(engine.undelivered) and self._notice_states[account] == "OK":
+                    self._notice_state(account, "WAITING")
+            except FeedError:
+                self._notice_state(account, "FAILED")
         self.guard(self.publish, self.status())  # also when the last notices could not be delivered
 
 

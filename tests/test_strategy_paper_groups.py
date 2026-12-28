@@ -179,7 +179,7 @@ class GroupTests(Base):
             self.engine.add_group_market("g", market="a", now_ms=1)
 
     def test_a_hedge_spends_the_budget_of_the_group(self):
-        self.group("a", budget="1.5", market_budget="1", start=False)
+        self.group("a", budget="1.5", market_budget="1.5", start=False)
         self.engine.create_hedge("h", parent="g.a", token="na", loss="0.2", ratio="1", budget="5", now_ms=1)
         self.engine.change_group("g", "start", now_ms=1)
         self.assertEqual(self.states(), {"g.a": "RUNNING", "h": "RUNNING"})
@@ -188,6 +188,64 @@ class GroupTests(Base):
         out = [self.engine.step(book(n, token="na", bid="0.1", ask=ask), now_ms=n * 1000)["results"][0]["outcome"] for n, ask in ((4, "0.3"), (5, "0.2"))]
         self.assertEqual(out, [["GROUP_BUDGET"], ["HEDGE_FILLED"]])
         self.assertEqual((F(self.total()["basis"]), self.total()["markets_open"]), (F("1.4"), 1))
+
+    def test_a_market_and_its_hedge_share_the_budget_of_that_market(self):
+        """Codex, #181: 1 of the parent and 0.4 of the hedge passed a market budget of 1."""
+        self.group("a", "b", budget="3", market_budget="1.5", start=False)
+        self.engine.create_hedge("h", parent="g.a", token="na", loss="0.2", ratio="1", budget="5", now_ms=1)
+        self.engine.change_group("g", "start", now_ms=1)
+        for second, bid in ((1, "0.4"), (2, "0.4"), (3, "0.2")):
+            self.step("a", second, bid=bid)
+        self.engine = self.reopen()  # also after a restart
+        self.engine.arm()
+        out = [self.engine.step(book(n, token="na", bid="0.1", ask=ask), now_ms=n * 1000)["results"][0]["outcome"] for n, ask in ((4, "0.3"), (5, "0.25"))]
+        self.assertEqual(out, [["MARKET_BUDGET"], ["HEDGE_FILLED"]])  # 1.6, then exactly 1.5
+        self.assertEqual({tuple(row["strategies"]): (F(row["basis"]), F(row["budget_left"])) for row in self.total()["markets"]},
+                         {("g.a", "h"): (F("1.5"), 0), ("g.b",): (0, F("1.5"))})
+        self.step("b", 4), self.step("b", 5)
+        self.assertEqual(F(self.of("g.b")["basis"]), 1)  # the other market is not touched
+
+    def test_what_a_hedge_lost_is_no_longer_there_for_its_market(self):
+        self.group("a", budget="9", market_budget="1.5", start=False)
+        self.engine.create_hedge("h", parent="g.a", token="na", loss="0.2", ratio="1", budget="5", now_ms=1)
+        self.engine.change_group("g", "start", now_ms=1)
+        for second, bid in ((1, "0.4"), (2, "0.4"), (3, "0.2")):
+            self.step("a", second, bid=bid)
+        self.engine.step(book(4, token="na", bid="0.1", ask="0.2"), now_ms=4000)  # 0.4
+        self.engine.cashout("g.a", quantity="2", snapshot=book(5, bid="0.5", ask="0.51", token="ta"), now_ms=5000, request="out")
+        self.engine.step(book(6, token="na", bid="0.05", ask="0.2"), now_ms=6000)  # sold at 0.1: 0.3 lost
+        self.assertEqual((F(self.of("h")["realized_net"]), F(self.total()["markets"][0]["budget_left"])), (F("-0.3"), F("1.2")))
+        self.assertEqual([self.step("a", n, ask=ask)["g.a"][0] for n, ask in ((7, "0.61"), (8, "0.6"))],
+                         ["MARKET_BUDGET", "BUY_FILLED"])  # 1.22, then exactly 1.2
+
+    def test_the_two_outcomes_of_a_market_share_its_budget(self):
+        self.engine.register_market("0", token="t0", provider="KALSHI", reference={"ticker": "0"}, now_ms=1)
+        self.group("0", "a", "not-a", budget="9", market_budget="1.5")  # the first market has all its budget
+        self.step("a", 1), self.step("a", 2)
+        self.engine.step(book(1, token="na"), now_ms=1000)
+        self.assertEqual(self.engine.step(book(2, token="na"), now_ms=2000)["results"][0]["outcome"][0], "MARKET_BUDGET")
+
+    def test_a_suspended_group_names_what_nothing_protects(self):
+        """#257 R1-2."""
+        self.group("a", "b", stop_loss="0.5")
+        self.step("a", 1), self.step("a", 2)
+        self.engine.change("g.a", "stop", now_ms=1)
+        self.assertEqual(self.engine.change_group("g", "suspend", now_ms=1), {"unprotected": ["g.a"]})
+        self.assertEqual((self.states(), self.total()["unprotected"]), ({"g.a": "STOPPED", "g.b": "SUSPENDED"}, ["g.a"]))
+        self.assertEqual(self.engine.change_group("g", "start", now_ms=1), {"unprotected": []})
+        self.assertEqual(self.engine.change_group("g", "suspend", now_ms=1), {"unprotected": []})
+        self.assertEqual(self.engine.change_group("g", "stop", now_ms=1), {"unprotected": ["g.a"]})
+        with self.assertRaisesRegex(EngineError, "ENGINE_TRANSITION"):
+            self.engine.change_group("g", "suspend", now_ms=1)
+        self.assertEqual((self.total()["state"], self.states()), ("STOPPED", {"g.a": "STOPPED", "g.b": "STOPPED"}))
+
+    def test_two_groups_never_give_their_markets_the_same_name(self):
+        """#257 R1-3."""
+        self.engine.register_market("a.b", token="tx", provider="KALSHI", reference={"ticker": "X"}, now_ms=1)
+        for group, market in (("g", "a.b"), ("g.a", "b")):
+            self.engine.create_group(group, now_ms=1, **self.settings)
+            self.engine.add_group_market(group, market=market, now_ms=1)
+        self.assertEqual(len(self.states()), 2)
 
     def test_adding_a_market_starts_nothing_and_a_start_brings_it_in(self):
         self.group("a")

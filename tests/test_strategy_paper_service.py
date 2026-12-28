@@ -330,8 +330,9 @@ class PolymarketTests(ServiceCase):
     async def test_a_strategy_stopped_during_a_closing_feed_leaves_no_reader(self):
         """R2 B1."""
         engine, program, stop, task = await self.closing_feed()
-        engine.cashout("s", quantity=self.strategy(engine)["quantity"], request="all", now_ms=now(), snapshot=Snapshot(
-            LONG, now(), "h", "h", now(), *(((("0.4", "100"),), (("0.5", "100"),)) * 2), "OPEN"))
+        at = now()  # one clock reading: the book must not be a millisecond later
+        engine.cashout("s", quantity=self.strategy(engine)["quantity"], request="all", now_ms=at, snapshot=Snapshot(
+            LONG, at, "h", "h", at, *(((("0.4", "100"),), (("0.5", "100"),)) * 2), "OPEN"))
         engine.change("s", "stop", now_ms=now())
         await self.until(lambda: not program.sources)
         self.assertEqual(len(program.leaving), 1)
@@ -808,6 +809,29 @@ class KalshiTests(ServiceCase):
                     stop.set()
                     await task
                 self.assertEqual((self.kinds(engine)[-1], saved[-1]["notices"]), ("SERVICE_STOPPED", expected))
+
+    async def test_the_saved_status_counts_what_a_good_delivery_left_behind(self):
+        """#257 R1-1: a slow channel that ends well, then a queue longer than two deliveries."""
+        for slow, queued in ((True, 0), (False, 250)):
+            with self.subTest(slow=slow), patch("simmer_master.strategy_paper_service._NOTICE_WAIT_S", 0.2):
+                engine, saved, stop, began = self.open("KALSHI", f"q{queued}"), [], asyncio.Event(), threading.Event()
+                for _ in range(queued):
+                    engine.note("SERVICE_STARTED", now_ms=1)
+
+                def notify(notice):
+                    began.set()
+                    if slow and notice["kind"] == "SERVICE_STARTED":
+                        time.sleep(0.3)
+                program = self.service(kalshi=engine)
+                program.publish, program.notify, tell = saved.append, notify, program._tell
+                if queued:  # nothing leaves before the stop
+                    program._tell = lambda: tell() if stop.is_set() else None
+                task = asyncio.create_task(program.run(stop))
+                await self.until(began.is_set if slow else lambda: program.accounts and self.kinds(engine)[-1] == "SERVICE_STARTED")
+                stop.set()
+                await task
+                self.assertEqual(engine.undelivered()[-1]["kind"], "SERVICE_STOPPED")
+                self.assertEqual(saved[-1]["notices"], "WAITING")
 
     async def test_a_running_program_waits_a_moment_for_the_ledger(self):
         """R1-4: neither nothing nor a long wait."""
