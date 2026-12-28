@@ -1,6 +1,7 @@
 """What one entry may cost, prices too low, the daily loss and copies. Offline and synthetic."""
 from fractions import Fraction as F
 import unittest
+from unittest.mock import patch
 
 from simmer_master.strategy_paper import EngineError
 from test_strategy_paper import CHEAP, TOKEN, EngineTests, book, branch, cond, recipe
@@ -54,6 +55,55 @@ class SizingTests(EngineTests):
     def test_the_quantity_limit_is_checked_on_what_is_really_bought(self):
         self.assertEqual(self.buy(stake="5", cap="10")[0], "BUY_FILLED")
         self.assertEqual(self.step(3)["s"][0], "MAX_QUANTITY")
+
+    def test_a_thin_book_gives_what_it_has(self):
+        """#269 R1-1: the limit is compared with the shares bought, not with the rule's quantity."""
+        once = recipe(branch(CHEAP, quantity=1000))
+        for name, rules, cap in (("over", BIG, "100"), ("equal", BIG, "1000"), ("once", once, "100")):
+            with self.subTest(name):
+                self.setUp()
+                self.add(name, rules, cap=cap, budget="60", stake="5")
+                self.step(1)
+                self.assertEqual(self.step(2, depth="5")[name][0], "BUY_PARTIAL")
+                self.assertEqual(self.of(name)["quantity"], "5")
+                if name != "once":
+                    self.assertEqual(self.step(3, depth="8")[name][0], "BUY_PARTIAL")
+                    self.assertEqual(self.of(name)["quantity"], "8")
+                self.ledger.audit()
+
+    def test_levels_above_the_maximum_price_do_not_count(self):
+        self.add("s", BIG, cap="100", budget="60", stake="5", max_price="0.5")
+        self.step(1)
+        self.assertEqual(self.step(2, asks=(("0.5", "4"), ("0.6", "500")))["s"][0], "BUY_PARTIAL")
+        self.assertEqual(self.of("s")["quantity"], "4")
+
+    def test_a_book_without_offers_is_not_a_limit(self):
+        self.add("s", BIG, cap="100", budget="60", stake="5")
+        self.step(1)
+        self.assertEqual(self.step(2, asks=())["s"][0], "BUY_UNFILLED")
+        self.assertEqual(self.of("s")["quantity"], "0")
+
+    def test_the_quantity_limit_still_refuses_what_a_thin_book_would_push_over(self):
+        self.add("s", BIG, cap="7", budget="60", stake="5")
+        self.step(1), self.step(2, depth="5")
+        self.assertEqual(self.step(3, depth="8")["s"][0], "MAX_QUANTITY")
+        self.assertEqual(self.step(4, depth="7")["s"][0], "BUY_PARTIAL")
+        self.assertEqual(self.of("s")["quantity"], "7")
+
+    def test_one_price_only_is_allowed(self):
+        self.assertEqual(self.buy(rules=recipe(branch(cond("GT", 0))), min_price="0.5", max_price="0.5")[0], "BUY_FILLED")
+
+    def test_the_accounts_are_rebuilt_once_a_day(self):
+        """#269 R1-2"""
+        self.add("s", recipe(branch(cond("GT", 0))), budget="50", cap="1000", max_daily_loss="2")
+        with patch.object(self.engine, "_accounts", wraps=self.engine._accounts) as rebuilt:
+            for second in range(1, 8):
+                self.step(second)
+            today = [call for call in rebuilt.call_args_list if len(call.args) == 2]
+            self.assertEqual(len(today), 1)
+            for second in range(DAY + 1, DAY + 6):
+                self.step(second)
+            self.assertEqual(len([call for call in rebuilt.call_args_list if len(call.args) == 2]), 2)
 
     def test_a_share_of_the_budget_shrinks_with_the_losses_and_not_with_profits(self):
         self.add("s", BIG, budget="50", cap="1000", stake_share="0.2", positions=1)
@@ -141,6 +191,15 @@ class SizingTests(EngineTests):
                                ("x", {}, "ENGINE_BUDGET_UNFUNDED")):
             with self.subTest(name=name, **kw), self.assertRaisesRegex(EngineError, f"^{code}$"):
                 self.engine.duplicate(name, source="s", now_ms=4000, **kw)
+
+    def test_a_removed_strategy_can_be_copied_and_a_name_the_rules_refuse_cannot_be_the_market(self):
+        self.add("s", start=False)
+        self.engine.change("s", "remove", now_ms=2)
+        self.engine.duplicate("copy", source="s", now_ms=3)
+        self.assertEqual(self.of("copy")["state"], "STOPPED")
+        self.engine.register_market("bad", token="b", provider="p", reference={"id": 1}, now_ms=1)
+        with patch.object(self.engine, "_ruled", return_value=False), self.assertRaisesRegex(EngineError, "^ENGINE_MARKET_NAME$"):
+            self.engine.duplicate("x", source="copy", market="bad", now_ms=4)
 
     def test_groups_size_limit_and_copy_like_a_strategy(self):
         for market, token in (("a", "ta"), ("b", "tb")):
