@@ -742,6 +742,38 @@ class LocalSafetyRegressionTests(ServiceCase):
         self.assertEqual(self.kinds(engines["first"])[-2:], ["SERVICE_STARTED", "SERVICE_STOPPED"])
         self.assertNotIn("SERVICE_STARTED", self.kinds(engines["second"]))
 
+    async def test_a_refused_start_that_fails_half_way_keeps_every_need_of_recovery(self):
+        """#268 R3-2"""
+        engines = {name: self.open("KALSHI", name) for name in ("first", "second")}
+        for engine in engines.values():
+            self.add(engine, "KALSHI", start=False)
+            engine.note("SERVICE_STARTED", now_ms=now())
+        busy = sqlite3.OperationalError("database is locked")
+        busy.sqlite_errorcode = sqlite3.SQLITE_BUSY
+        program = PaperService({name: ("KALSHI", 60000, engine) for name, engine in engines.items()}, poll_ms=1000,
+                               readers=self.world.readers(), open_socket=self.world.socket)
+        with patch.object(engines["second"], "note", side_effect=busy), self.assertRaisesRegex(FeedError, "LEDGER_BUSY"):
+            await asyncio.wait_for(program.run(asyncio.Event()), 1)
+        self.assertEqual([engine.must_recover() for engine in engines.values()], [True, True])
+
+    async def test_a_market_added_after_the_check_still_refuses_the_start(self):
+        """#268 R3-1: the check saw no market, the note does."""
+        engines = {name: self.open("KALSHI", name) for name in ("first", "second")}
+        engines["second"].note("SERVICE_STARTED", now_ms=now())
+        real = engines["second"].must_recover
+
+        def check():
+            found = real()
+            self.add(engines["second"], "KALSHI", start=False)
+            return found
+        program = PaperService({name: ("KALSHI", 60000, engine) for name, engine in engines.items()}, poll_ms=1000,
+                               readers=self.world.readers(), open_socket=self.world.socket)
+        with patch.object(engines["second"], "must_recover", check), self.assertRaisesRegex(AccountingStopped, "UNCLEAN_SERVICE_STATE"):
+            await asyncio.wait_for(program.run(asyncio.Event()), 1)
+        self.assertEqual(self.kinds(engines["first"]), ["SERVICE_STARTED", "SERVICE_STOPPED"])
+        self.assertTrue(engines["second"].must_recover())
+        self.assertEqual(engines["second"].digest("me", now_ms=now())["unclean_stops"], 1)
+
     async def test_recovery_never_reopens_a_provider_denial(self):
         engine = self.open("KALSHI")
         self.add(engine, "KALSHI")
