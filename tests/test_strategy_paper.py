@@ -517,6 +517,15 @@ class EngineTests(unittest.TestCase):
             self.add("rest", budget="98.01")
         self.add("rest", budget="98")
 
+    def test_a_purchase_that_only_a_raised_budget_would_allow(self):
+        """#257 R3-2."""
+        self.add("s", recipe(branch(cond("GT", 0), quantity=2)), budget="1.5")
+        self.step(1), self.step(2)
+        self.engine.cashout("s", quantity="2", snapshot=book(3, bid="0.9", ask="0.91"), now_ms=3000, request="r")
+        self.assertEqual(F(self.of("s")["realized_net"]), F("0.8"))
+        self.assertEqual([self.step(n, bid="0.6", ask=ask)["s"][0] for n, ask in ((4, "0.8"), (5, "0.75"))],
+                         ["BUDGET", "BUY_FILLED"])  # 1.6, then exactly 1.5
+
     def test_the_quantity_limit_can_be_reached_exactly(self):
         self.add("s", recipe(branch(cond("GT", 0), quantity=2)), cap="4")
         self.assertEqual([self.step(n)["s"][0] for n in range(1, 5)], ["DECIDED", "BUY_FILLED", "BUY_FILLED", "MAX_QUANTITY"])

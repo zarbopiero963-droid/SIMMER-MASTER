@@ -6,6 +6,7 @@ owns its budget, quantity, basis and P&L, while the simulated depth is shared.
 """
 from __future__ import annotations
 
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 import json
@@ -48,9 +49,12 @@ _ADDED = (
     "CREATE TABLE IF NOT EXISTS ps_delivered (id INTEGER PRIMARY KEY CHECK(id=1), seq INTEGER NOT NULL)",
     # One configuration for several markets. Every market has its own strategy; the budget is one.
     "CREATE TABLE IF NOT EXISTS ps_groups (id TEXT PRIMARY KEY, spec TEXT NOT NULL, state TEXT NOT NULL)",
+    # Which future markets a group takes by itself. The provider's filters are checked by its source.
+    "CREATE TABLE IF NOT EXISTS ps_selections (id TEXT PRIMARY KEY, spec TEXT NOT NULL)",
     "CREATE UNIQUE INDEX IF NOT EXISTS ps_incident_open ON ps_incidents(token) WHERE closed IS NULL",
 )
-_NOTES = {"SERVICE_STARTED", "SERVICE_STOPPED", "FEED_UP", "FEED_DOWN", "FEED_DENIED", "RESULT_UNUSABLE", "CLIENT_REQUEST"}
+_NOTES = {"SERVICE_STARTED", "SERVICE_STOPPED", "FEED_UP", "FEED_DOWN", "FEED_DENIED", "RESULT_UNUSABLE", "CLIENT_REQUEST",
+          "SELECTION_REFUSED"}
 # SUSPENDED: no new entry and no rule, but stop loss, take profit, trailing stop and hedge keep working.
 _STATES = {"start": ({"STOPPED", "SUSPENDED"}, "RUNNING"), "suspend": ({"RUNNING"}, "SUSPENDED"),
            "stop": ({"RUNNING", "SUSPENDED"}, "STOPPED"), "remove": ({"STOPPED"}, "REMOVED")}
@@ -58,7 +62,7 @@ _WORKING = "state IN ('RUNNING','SUSPENDED')"
 # What an operator wants to know without asking.
 _NOTICES = ("SERVICE_STARTED", "SERVICE_STOPPED", "FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "INCIDENT_CLOSED",
             "STOP_LOSS", "TAKE_PROFIT", "TRAILING_STOP", "HEDGE", "HEDGE_CLOSED", "CASHOUT", "RULE", "SETTLED",
-            "RESULT_UNUSABLE", "HALTED", "RELEASED", "EVALUATION_DENIED")
+            "RESULT_UNUSABLE", "MARKET_SELECTED", "SELECTION_REFUSED", "HALTED", "RELEASED", "EVALUATION_DENIED")
 # Patience with a ledger another process holds: feeds and protections wait meanwhile, notices are tried again.
 _NOTICE_READ_S, _NOTICE_CONFIRM_S = 0.05, 0.5
 DENIALS = ("REFUSED", "REVOKED", "PERMANENT")  # only an operator's new start asks the provider again
@@ -289,6 +293,69 @@ class PaperStrategyEngine:
                 raise EngineError("ENGINE_GROUP_FULL")
             return strategy
 
+    def select_markets(self, group, *, selection, now_ms):
+        """Filters for the markets a running group adds by itself; None ends the search. Those already added stay."""
+        with self._ledger._connect() as con:
+            group, _, state = self._group(con, group)
+            if state == "REMOVED":
+                raise EngineError("ENGINE_TRANSITION")
+            con.execute("DELETE FROM ps_selections WHERE id=?", (group,))
+            if selection is not None:
+                con.execute("INSERT INTO ps_selections VALUES (?,?)", (group, _json(selection)))
+            self._event(con, None, _ts(now_ms), "SELECTION_CHANGED", detail={"group": group, "selection": selection})
+
+    def selections(self):
+        """{group: (filters, whether to search now)}. Now: a running group with a free place, and nothing halted."""
+        with self._ledger._connect() as con:
+            free = con.execute("SELECT halted FROM ps_engine").fetchone() == (0,)
+            return {group: (json.loads(spec), free and state == "RUNNING"
+                            and self._trading(con, group) < self._group(con, group)[1]["max_markets"])
+                    for group, spec, state in con.execute(
+                        "SELECT s.id,s.spec,g.state FROM ps_selections s JOIN ps_groups g ON g.id=s.id").fetchall()}
+
+    def add_selected(self, group, selection, found, *, provider, now_ms):
+        """(added, counts of those left out) of `found`, [(token, reference, start)], all in one transaction.
+
+        None if meanwhile the filters changed, the group stopped or everything was halted: nothing is added.
+        A market the group ever had, on either outcome, is not added again, also when an operator removed it.
+        One that cannot be added is left out and counted: an error here means that the ledger is not sound.
+        """
+        added, left = [], Counter()
+        with self._ledger._connect() as con:
+            group, spec, state = self._group(con, group)
+            now = con.execute("SELECT spec FROM ps_selections WHERE id=?", (group,)).fetchone()
+            if (state != "RUNNING" or now != (_json(selection),)
+                    or con.execute("SELECT halted FROM ps_engine").fetchone() != (0,)):
+                return None
+            had = set(con.execute("SELECT m.provider,m.reference FROM ps_markets m JOIN ps_strategies s ON s.token=m.token"
+                                  " WHERE json_extract(s.spec,'$.group')=?", (group,)))
+            places = spec["max_markets"] - self._trading(con, group)
+            for token, reference, start in found:
+                key = provider, _json(reference)
+                row = con.execute("SELECT market,provider,reference FROM ps_markets WHERE token=?", (token,)).fetchone()
+                market = row[0] if row else "auto-" + _digest(["ps-selected-v1", provider, token])[:40]
+                strategy, member = self._member(group, spec, market)
+                why = ("STARTED" if start <= now_ms else "ALREADY_HAD" if key in had
+                       else "TOKEN_UNSUPPORTED" if not _TOKEN.fullmatch(token)
+                       else "FINISHED" if self._ledger._untradeable(con, token)
+                       else "MARKET_BOUND" if row and row[1:] != key
+                       else "NAME_TAKEN" if con.execute("SELECT 1 FROM ps_strategies WHERE id=?", (strategy,)).fetchone()
+                       else "NO_PLACE" if len(added) >= places else None)
+                if why:
+                    left[why] += 1
+                    continue
+                if row is None:
+                    con.execute("INSERT INTO ps_markets VALUES (?,?,?,?)", (market, token, identifier(provider), key[1]))
+                    self._event(con, None, _ts(now_ms), "MARKET_ADDED", detail={"market": market})
+                self._insert(con, strategy, token, market, member, now_ms)
+                if selection["start"]:
+                    self._change(con, self._row(con, strategy), "start", now_ms)
+                self._event(con, strategy, _ts(now_ms), "MARKET_SELECTED", detail={
+                    "group": group, "reference": reference, "started": selection["start"]})
+                had.add(key)
+                added.append(strategy)
+        return added, left
+
     def change_group(self, group, verb, *, now_ms):
         """start, suspend, stop or remove a group with all its markets, or none. Nothing here sells.
 
@@ -313,6 +380,8 @@ class PaperStrategyEngine:
                 elif verb == "remove":
                     raise EngineError("ENGINE_TRANSITION")
             con.execute("UPDATE ps_groups SET state=? WHERE id=?", (target, group))
+            if verb == "remove":
+                con.execute("DELETE FROM ps_selections WHERE id=?", (group,))
             self._event(con, None, _ts(now_ms), "GROUP_" + target, detail={"group": group})
             return {"unprotected": self._unprotected(con, group)}
 
@@ -891,7 +960,8 @@ class PaperStrategyEngine:
         """One line for all its markets; each of them is also reported alone."""
         group, spec, state = self._group(con, name)
         basis, realized, fees = self._group_account(con, group)
-        return {"group": group, "state": state, "basis": str(basis), "realized_net": str(realized), "fees": str(fees),
+        chosen = con.execute("SELECT spec FROM ps_selections WHERE id=?", (group,)).fetchone()
+        return {"group": group, "state": state, "selection": json.loads(chosen[0]) if chosen else None, "basis": str(basis), "realized_net": str(realized), "fees": str(fees),
                 "budget": spec["budget"], "budget_left": str(max(_ZERO, self._allowance(spec, realized) - basis)),
                 "markets_open": self._trading(con, group), "settings": spec,
                 "strategies": [row["id"] for row in self._members(con, group)], "unprotected": self._unprotected(con, group),
