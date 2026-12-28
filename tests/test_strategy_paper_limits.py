@@ -298,11 +298,10 @@ class LimitTests(EngineTests):
         self.engine.forget_prices([TOKEN, "other"])
         self.assertEqual(self.changes(2400), {})
         self.assertNotEqual(self.changes(2700), {})
-        with patch.object(self.engine, "_book", return_value=((), ())):  # the local clock goes back
-            self.engine.step(book(2701), now_ms=2000 * 1000)
-        self.assertEqual(self.changes(2702), {})
+        self.assertEqual([self.changes(second) for second in (2000, 2299)], [{}, {}])  # the local clock went back: from the beginning
+        self.assertEqual(set(self.changes(2300)), {"bid_change_5m", "ask_change_5m"})
         self.restart()
-        self.assertEqual(self.changes(3100), {})
+        self.assertEqual(self.changes(2600), {})
 
     def test_a_rule_on_a_change_decides(self):
         self.add("s", recipe(branch({"op": "GTE", "field": "ask_change_5m", "value": "9.5"})))
