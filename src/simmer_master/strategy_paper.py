@@ -28,7 +28,7 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # To be raised by every change that an older program would misread, such as a limit it does not know:
 # it then refuses the account instead of trading without that limit. 2: the settings added after the first release.
 # 3: daily target, losses in a row, longest holding and hours of entry. 4: the start of the game and the change of a price in a rule.
-# 5: slippage, pause after a position, depth in a rule.
+# 5: slippage, pause after a position, depth in a rule, rules switched off.
 _VERSION = 5
 _SCHEMA = (
     "CREATE TABLE ps_engine (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, halted INTEGER NOT NULL, halts INTEGER NOT NULL)",
@@ -357,6 +357,44 @@ class PaperStrategyEngine:
             con.execute("UPDATE ps_strategies SET spec=?,rules=NULL,pending=NULL WHERE id=?", (spec, row["id"]))
             self._funded(con)
             self._event(con, row["id"], _ts(now_ms), "EDITED", detail={"before": old, "after": json.loads(spec)})
+
+    def switch_rule(self, strategy, *, rule, on, now_ms):
+        """Switch one rule off or on again, also while running. The others keep their order, their memory and their decisions."""
+        with self._ledger._connect() as con:
+            row = self._row(con, strategy)
+            spec = json.loads(row["spec"])
+            if "hedge" in spec:
+                raise EngineError("ENGINE_HEDGE")
+            if "group" in spec:
+                raise EngineError("ENGINE_GROUP")  # its settings are those of the group
+            if row["state"] == "REMOVED":
+                raise EngineError("ENGINE_TRANSITION")
+            self._switch(con, [row], spec, rule, on)
+            self._event(con, row["id"], _ts(now_ms), "RULE_ON" if on else "RULE_OFF", detail={"rule": rule})
+
+    def switch_group_rule(self, group, *, rule, on, now_ms):
+        """The same for every market of a group, and for those added later."""
+        with self._ledger._connect() as con:
+            group, spec, state = self._group(con, group)
+            if state == "REMOVED":
+                raise EngineError("ENGINE_TRANSITION")
+            off = self._switch(con, [row for row in self._members(con, group) if row["state"] != "REMOVED"
+                                     and "hedge" not in json.loads(row["spec"])], spec, rule, on)
+            con.execute("UPDATE ps_groups SET spec=? WHERE id=?", (_json(spec | {"off": off}), group))
+            self._event(con, None, _ts(now_ms), "GROUP_RULE_ON" if on else "GROUP_RULE_OFF", detail={"group": group, "rule": rule})
+
+    @staticmethod
+    def _switch(con, rows, spec, rule, on):
+        if type(on) is not bool or rule not in [branch["id"] for branch in spec["recipe"]["branches"]]:
+            raise EngineError("ENGINE_RULE")
+        off = sorted({*spec.get("off", ()), rule} - ({rule} if on else set()))
+        for row in rows:
+            # What this rule had decided is withdrawn with it. A decision from before version 5 does not say whose it is.
+            pending = json.loads(row["pending"] or "null")
+            stays = pending and (on or pending.get("rule", rule) != rule)
+            con.execute("UPDATE ps_strategies SET spec=?,pending=? WHERE id=?",
+                        (_json(json.loads(row["spec"]) | {"off": off}), row["pending"] if stays else None, row["id"]))
+        return off
 
     # Groups: one configuration, several markets, one budget ---------------
 
@@ -1056,12 +1094,13 @@ class PaperStrategyEngine:
         stream = (OfflineRuleStream.from_checkpoint(branches, json.loads(row["rules"])) if row["rules"]
                   else OfflineRuleStream(branches))
         at = _EPOCH + timedelta(milliseconds=stamp)
-        action, _, _, _ = stream.advance(self._fields(bids, asks, at) | game, at=at, refuse="buy" if refused else None)
+        action, _, examined, _ = stream.advance(self._fields(bids, asks, at) | game, at=at, refuse="buy" if refused else None,
+                                               off=spec.get("off", ()))
         decided = None
         if stream.refused:
             outcome.append(refused)
         if action is not None and not _EXITS & set(outcome):
-            decided = _json({"side": action.action.upper(), "quantity": str(action.quantity), "decided_ms": stamp,
+            decided = _json({"side": action.action.upper(), "quantity": str(action.quantity), "decided_ms": stamp, "rule": examined[-1]["rule_id"],
                              "ask": str(asks[0][0]) if asks else None,
                              "expires_ms": stamp + action.expires_after_s * 1000})
             outcome.append("DECIDED")
@@ -1275,7 +1314,7 @@ class PaperStrategyEngine:
                             ("book_ms", "bid", "ask", "exit_change", "peak_per_share", "outcome"), last[row["id"]]))
                         if row["id"] in last else None,
                         "settings": {name: json.loads(row["spec"]).get(name) for name in (
-                            "recipe", "max_quantity", "max_positions", "hedge", *SETTINGS)},
+                            "recipe", "max_quantity", "max_positions", "hedge", "off", *SETTINGS)},
                         "group": json.loads(row["spec"]).get("group"), "incident": row["token"] in unsafe} for row in rows],
                     "groups": [self._group_report(con, name) for name, in con.execute("SELECT id FROM ps_groups ORDER BY id").fetchall()]}
 

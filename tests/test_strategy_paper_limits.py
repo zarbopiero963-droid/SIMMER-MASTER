@@ -359,6 +359,53 @@ class LimitTests(EngineTests):
         self.assertEqual(self.step(100, **levels | {"asks": (("0.5", "10"), ("0.6", "19"))})["s"][-1], "EXPIRED")
         self.assertEqual(self.step(200, **levels | {"bids": (("0.4", "2"),)})["s"], ["NO_ACTION"])
 
+    def test_a_rule_that_is_off_does_not_touch_the_others(self):
+        rules = recipe(branch({"op": "ONCE", "condition": {"op": "LTE", "field": "ask_micros", "value": 500000}}, quantity=7, name="first"),
+                       branch({"op": "GTE", "field": "goals_home", "value": 0}, quantity=5, name="unknown"),
+                       branch({"op": "LTE", "field": "ask_micros", "value": 500000}, quantity=3, name="last"))
+        self.add("s", rules, budget="90", cap="1000")
+        self.assertEqual(self.step(1), {"s": ["DECIDED"]})
+        self.engine.switch_rule("s", rule="last", on=False, now_ms=1000)  # not whose decision is waiting
+        self.engine.switch_rule("s", rule="last", on=True, now_ms=1000)
+        self.assertTrue(self.of("s")["waiting"])
+        self.engine.switch_rule("s", rule="first", on=False, now_ms=1000)
+        self.assertFalse(self.of("s")["waiting"])  # withdrawn with it
+        self.assertEqual(self.step(2), {"s": ["NO_ACTION"]})  # the second has no data, so the third does not speak
+        self.engine.switch_rule("s", rule="unknown", on=False, now_ms=2000)
+        self.assertEqual(self.of("s")["settings"]["off"], ["first", "unknown"])
+        self.assertEqual(self.step(3), {"s": ["DECIDED"]})
+        self.restart()
+        self.step(4)
+        self.assertEqual(F(self.of("s")["quantity"]), 3)
+        for rule in ("first", "unknown"):
+            self.engine.switch_rule("s", rule=rule, on=True, now_ms=4000)
+        self.assertTrue(self.of("s")["waiting"])  # the third had decided again
+        self.assertEqual(self.of("s")["settings"]["off"], [])
+        self.step(5), self.step(6)  # ONCE was consumed by its own decision, before it was switched off
+        self.assertEqual(F(self.of("s")["quantity"]), 6)
+        self.assertEqual([row["kind"] for row in self.engine.events(limit=100) if row["kind"].startswith("RULE_O")],
+                         ["RULE_OFF", "RULE_ON", "RULE_OFF", "RULE_OFF", "RULE_ON", "RULE_ON"])
+
+    def test_a_rule_of_a_group_is_switched_for_all_its_markets(self):
+        for market, token in (("one", "11"), ("two", "22")):
+            self.engine.register_market(market, token=token, provider="KALSHI", reference={"m": market}, now_ms=1000)
+        rules = {name: value for name, value in ALWAYS.items() if name != "market"}
+        self.engine.create_group("g", recipe=rules, budget="20", market_budget="10", max_markets=3, max_quantity="100", max_positions=5, now_ms=1000)
+        self.engine.add_group_market("g", market="one", now_ms=1000)
+        name = rules["branches"][0]["id"]
+        self.engine.switch_group_rule("g", rule=name, on=False, now_ms=1000)
+        self.engine.add_group_market("g", market="two", now_ms=1000)
+        self.engine.duplicate_group("copy", source="g", now_ms=1000)
+        self.assertEqual([row["settings"]["off"] for row in self.engine.report()["strategies"]], [[name], [name]])
+        self.assertEqual([row["settings"]["off"] for row in self.engine.report()["groups"]], [[name], [name]])
+        for call, code in ((lambda: self.engine.switch_rule("g.one", rule=name, on=True, now_ms=1000), "ENGINE_GROUP"),
+                           (lambda: self.engine.switch_group_rule("g", rule="none", on=True, now_ms=1000), "ENGINE_RULE"),
+                           (lambda: self.engine.switch_group_rule("g", rule=name, on=1, now_ms=1000), "ENGINE_RULE")):
+            with self.assertRaisesRegex(EngineError, f"^{code}$"):
+                call()
+        self.engine.switch_group_rule("g", rule=name, on=True, now_ms=1000)
+        self.assertEqual([row["settings"]["off"] for row in self.engine.report()["strategies"]], [[], []])
+
     def test_wrong_settings_are_refused(self):
         good = {"from": "18:00", "to": "20:00", "zone": "Europe/Rome"}
         for extra in ({"daily_target": "0"}, {"daily_target": 3}, {"max_losses": 0}, {"max_losses": 1001}, {"max_losses": "2"},

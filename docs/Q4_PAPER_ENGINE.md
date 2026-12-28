@@ -118,7 +118,13 @@ Che cosa fa:
 - `suspend`: niente regole né ingressi, ma stop loss, take profit e trailing stop
   restano attivi. `stop` spegne anche le protezioni. Nessuno dei due vende;
 - `edit` sostituisce tutte le impostazioni di una strategia ferma; esito, quote e
-  conti restano;
+  conti restano. Tutte le regole tornano accese e ripartono da zero;
+- `switch_rule` spegne o riaccende una sola regola, indicata dal suo `id`, anche a strategia attiva;
+  `switch_group_rule` fa lo stesso per tutti i mercati di un gruppo e per quelli aggiunti dopo. Una regola spenta è saltata
+  anche quando il suo dato manca, quindi non blocca quelle sotto; ordine e memoria delle altre restano.
+  La sua decisione in attesa è annullata. Continua a osservare: riaccesa, un `FOR` può essere già maturo
+  e un `CROSS` avvenuto nel frattempo è perso. Le regole spente sono in `report`, `settings.off`. **Spegnere una regola di
+  vendita lascia la posizione senza quell'uscita.** Copertura: `ENGINE_HEDGE`; regola inesistente: `ENGINE_RULE`;
 - `create_hedge`: una strategia separata, con budget e conti propri, che compra
   l'esito opposto dello stesso mercato quando la principale ha perso `loss`, fino a
   `ratio` volte le sue quote. Vende tutto quando la principale è a zero;
