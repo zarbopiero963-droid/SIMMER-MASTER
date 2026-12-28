@@ -54,6 +54,7 @@ _ADD_AT_ONCE = 5  # markets added in one go: feeds and protections wait meanwhil
 _PAGES = 10  # of 200 events for one series: beyond this the choice would be made on a part of them
 _TAG, _TYPE = re.compile(r"[1-9][0-9]{0,18}"), re.compile(r"[a-z0-9_]{1,64}")
 _SERIES, _LABEL = re.compile(r"[A-Za-z0-9_.-]{1,64}"), re.compile(r"[^\x00-\x1f\x7f]{1,200}")
+_EVENT, _CONDITION = re.compile(r"[A-Za-z0-9_.-]{1,128}"), re.compile(r"0x[0-9a-f]{64}")
 _DOWN_AFTER = 10  # refused books in a row
 _NOTICE_WAIT_S = 2
 _CONFIG = {"version", "mode", "root", "poll_ms", "accounts"}
@@ -300,6 +301,13 @@ class _Source:
         return value
 
 
+def _excluded(selection, codes, names):
+    """Whether the market is one not wanted, by code or by name; also when a name to compare is not published."""
+    unwanted = selection.get("exclude_outcomes")
+    return not codes.isdisjoint(selection.get("exclude", ())) or unwanted is not None and (
+        not all(names) or not names.isdisjoint(unwanted))
+
+
 class PolymarketSource(_Source):
     """Two channels: the socket book must equal an independent REST read (U39)."""
 
@@ -350,8 +358,9 @@ class PolymarketSource(_Source):
     @staticmethod
     def check_selection(value):
         """Only what the provider publishes: league tag, type of sports market, start of the game and names of the outcomes."""
-        _Source._filters(value, {"tags", "types"}, {"outcomes"}, {
-            "tags": (20, _TAG), "types": (20, _TYPE), "outcomes": (50, _LABEL)})
+        _Source._filters(value, {"tags", "types"}, {"outcomes", "exclude", "exclude_outcomes"}, {
+            "tags": (20, _TAG), "types": (20, _TYPE), "outcomes": (50, _LABEL),
+            "exclude": (200, _CONDITION), "exclude_outcomes": (50, _LABEL)})
         if len(value["tags"]) * len(value["types"]) > 20:  # each pair is read by itself, on the channel of the feeds
             raise ServiceError("INVALID_SELECTION")
         return value
@@ -387,6 +396,11 @@ class PolymarketSource(_Source):
             if "market" not in row or any(row.get(name) is not True for name in ("active", "enableOrderBook", "acceptingOrders")) or (
                     row.get("closed") is not False):
                 left["NOT_ACTIVE"] += 1
+                continue
+            # Between Yes and No the only name is the title; between two names, each of them.
+            names = {row.get("groupItemTitle")} if set(labels) == {"Yes", "No"} else {*labels, row.get("groupItemTitle") or labels[0]}
+            if _excluded(selection, {condition}, names):
+                left["EXCLUDED"] += 1
                 continue
             if set(labels) == {"Yes", "No"}:
                 first = labels.index("Yes") if named is None or row.get("groupItemTitle") in named else None
@@ -571,8 +585,9 @@ class KalshiSource(_Source):
     @staticmethod
     def check_selection(value):
         """Only what the provider publishes: series, milestone type and start, and the text of the YES outcome."""
-        return _Source._filters(value, {"series"}, {"types", "outcomes"}, {
-            "series": (20, _SERIES), "types": (50, _LABEL), "outcomes": (50, _LABEL)})
+        return _Source._filters(value, {"series"}, {"types", "outcomes", "exclude", "exclude_outcomes"}, {
+            "series": (20, _SERIES), "types": (50, _LABEL), "outcomes": (50, _LABEL),
+            "exclude": (200, _EVENT), "exclude_outcomes": (50, _LABEL)})
 
     @staticmethod
     def select(rest, selection, *, now, leave=lambda: False):
@@ -617,6 +632,8 @@ class KalshiSource(_Source):
                 for market in event.get("markets", ()):
                     if market["market_type"] != "binary" or market["status"] != "active":
                         left["NOT_ACTIVE"] += 1
+                    elif _excluded(selection, {ticker, market["ticker"]}, {market.get("yes_sub_title")}):
+                        left["EXCLUDED"] += 1
                     elif "outcomes" in selection and market.get("yes_sub_title") not in selection["outcomes"]:
                         left["OUTCOME"] += 1
                     else:
