@@ -21,7 +21,8 @@ simmer-master-paper-service request --config C --account A --file R.json
 
 Un conto PAPER appartiene a un solo provider e ha contante, commissione e
 freschezza propri. Le richieste (`R.json`, campo `action`) valgono anche mentre
-il programma gira: `add_market`, `create`, `edit`, `create_hedge`, `start`,
+il programma gira: `add_market`, `create`, `edit`, `create_hedge`, `create_group`,
+`edit_group`, `add_group_market`, `start_group`, `suspend_group`, `stop_group`, `remove_group`, `start`,
 `suspend`, `stop`, `remove`, `cashout`, `halt`, `release`, `report`, `events`,
 `incidents`, `markets`. Da ChatGPT o Claude: [gestione MCP](Q4_PAPER_MANAGEMENT.md). `status` e `request` vanno eseguiti con
 l'utente del servizio: il ledger di un altro utente è rifiutato.
@@ -134,8 +135,9 @@ Se un altro processo tiene occupato il registro, la lettura degli avvisi attende
 al massimo 0,05 s e la conferma 0,5 s per conto, invece di 5 s: feed e protezioni
 PAPER non restano fermi per gli avvisi. Il conto risulta `FAILED` e si riprova al
 giro successivo; una conferma mancata ripete gli avvisi, non li perde. All'arresto
-non c'è un giro successivo: il programma attende il registro per circa 4 s in tutto,
-per l'insieme dei conti; ciò che resta viene inviato all'avvio seguente. Le altre
+non c'è un giro successivo: il programma attende il registro per circa 4 s, per l'insieme
+dei conti (di rado fino a circa 8 s, se è occupato anche alla conferma). Ciò che resta viene
+inviato all'avvio seguente, e lo stato salvato lo dice: `notices` diverso da `OK`. Le altre
 operazioni sul registro conservano l’attesa di 5 s. Resta un limite: un callback
 che non ritorna trattiene gli avvisi dei conti successivi, non il programma.
 

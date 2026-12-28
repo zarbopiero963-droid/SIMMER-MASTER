@@ -558,15 +558,21 @@ class PaperService:
         for _, _, engine in self.accounts.values():
             self.guard(engine.note, "SERVICE_STOPPED", now_ms=self.clock())
         await self._last_notices()
+        self.guard(self.publish, self.status())  # also when the last notices could not be delivered
 
 
 # Operator commands -------------------------------------------------------
 
+_OPTIONAL = {"stop_loss", "take_profit", "trailing_stop", "max_price"}
+_GROUP = {"group", "recipe", "budget", "market_budget", "max_markets", "max_quantity", "max_positions"}
 _REQUESTS = {
     "add_market": ({"market", "token", "reference"}, set()),
-    "create": ({"strategy", "token", "recipe", "budget", "max_quantity", "max_positions"}, {"stop_loss", "take_profit", "trailing_stop"}),
-    "edit": ({"strategy", "recipe", "budget", "max_quantity", "max_positions"}, {"stop_loss", "take_profit", "trailing_stop"}),
-    "create_hedge": ({"strategy", "parent", "token", "loss", "ratio", "budget"}, set()),
+    "create": ({"strategy", "token", "recipe", "budget", "max_quantity", "max_positions"}, _OPTIONAL),
+    "edit": ({"strategy", "recipe", "budget", "max_quantity", "max_positions"}, _OPTIONAL),
+    "create_hedge": ({"strategy", "parent", "token", "loss", "ratio", "budget"}, {"max_price"}),
+    "create_group": (_GROUP, _OPTIONAL), "edit_group": (_GROUP, _OPTIONAL),
+    "add_group_market": ({"group", "market"}, set()),
+    **{verb + "_group": ({"group"}, set()) for verb in ("start", "suspend", "stop", "remove")},
     "start": ({"strategy"}, set()), "suspend": ({"strategy"}, set()), "stop": ({"strategy"}, set()), "remove": ({"strategy"}, set()),
     "cashout": ({"strategy", "request", "expires_after_s"}, {"quantity"}),
     "halt": (set(), set()), "release": (set(), set()),
@@ -589,6 +595,10 @@ def operate(engine, provider, request, *, now):
         return engine.register_market(**values, provider=provider, now_ms=now)
     if action in ("create", "edit", "create_hedge"):
         return getattr(engine, action)(values.pop("strategy"), **values, now_ms=now)
+    if action in ("create_group", "edit_group", "add_group_market"):
+        return getattr(engine, action)(values.pop("group"), **values, now_ms=now)
+    if action.endswith("_group"):
+        return engine.change_group(values["group"], action.removesuffix("_group"), now_ms=now)
     if action in ("start", "suspend", "stop", "remove"):
         return engine.change(values["strategy"], action, now_ms=now)
     if action == "cashout":

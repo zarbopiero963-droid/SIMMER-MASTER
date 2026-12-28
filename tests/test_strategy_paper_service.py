@@ -788,6 +788,36 @@ class KalshiTests(ServiceCase):
         self.assertTrue(0.1 < waits[2] <= 0.2 and max(waits[3:]) < 0.05, waits)
         self.assertEqual(program.notices, "FAILED")
 
+    async def test_the_saved_status_says_when_the_stop_was_not_told(self):
+        """R1-2 of #255: it kept saying OK."""
+        error = sqlite3.OperationalError("database is locked")
+        error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+        for busy, expected in ((False, "OK"), (True, "FAILED")):
+            with self.subTest(busy=busy):
+                engine, saved, stop = self.open("KALSHI", "told" if not busy else "untold"), [], asyncio.Event()
+                program = self.service(kalshi=engine)
+                program.publish, read = saved.append, engine.undelivered
+
+                def undelivered(**args):
+                    if busy and stop.is_set():
+                        raise error
+                    return read(**args)
+                with patch.object(engine, "undelivered", undelivered):
+                    task = asyncio.create_task(program.run(stop))
+                    await self.until(lambda: program.notices == "OK")
+                    stop.set()
+                    await task
+                self.assertEqual((self.kinds(engine)[-1], saved[-1]["notices"]), ("SERVICE_STOPPED", expected))
+
+    async def test_a_running_program_waits_a_moment_for_the_ledger(self):
+        """R1-4: neither nothing nor a long wait."""
+        with patch.object(PaperLedger, "_connect", autospec=True, side_effect=PaperLedger._connect) as connect:
+            engine = self.open("KALSHI")
+            connect.reset_mock()
+            engine.undelivered(wait_s=0)
+            engine.delivered(0, wait_s=0)
+        self.assertEqual([call.kwargs["wait_s"] for call in connect.call_args_list], [0.05, 0.5])
+
     async def test_a_channel_that_nobody_reads_or_is_closed_stops_nothing(self):
         """R1 B5."""
         release = threading.Event()

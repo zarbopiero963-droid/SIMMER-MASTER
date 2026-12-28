@@ -18,6 +18,23 @@ Che cosa fa:
   un'uscita parziale non ne libera, perché il costo è medio);
 - la somma dei budget non può superare il contante del conto; anche i profitti
   delle strategie attive restano riservati;
+- `max_price` (facoltativo, 0–1): prezzo massimo per quota di ogni acquisto, della
+  regola o della copertura, commissioni escluse. La regola controlla il prezzo quando
+  decide, ma si compra sul book successivo: solo questo limite vale lì. Si compra la
+  parte disponibile entro il limite e il resto non viene riprovato. Senza `max_price`
+  l'acquisto accetta qualunque prezzo; `report` lo mostra come `null`. Le vendite non
+  hanno un limite;
+- **gruppi** (`create_group`): una sola configurazione per più mercati. La regola non
+  indica il mercato; `add_group_market` ne aggiunge uno già registrato, con una
+  strategia propria (quote, costo, P&L, protezioni e book separati). `budget` è il
+  tetto unico di costo aperto più perdite di tutti i mercati, comprese coperture e
+  strategie rimosse; `market_budget` quello di ciascuno; `max_markets` quanti mercati
+  non ancora conclusi può avere. `max_quantity`, `max_positions` e protezioni valgono
+  per mercato. Oltre il tetto l'acquisto è annullato: `GROUP_BUDGET`;
+- `start_group`, `suspend_group`, `stop_group`, `remove_group` e `edit_group` valgono
+  per tutti i mercati o per nessuno, e non vendono mai. Un mercato aggiunto resta fermo
+  fino a un avvio esplicito, anche se il gruppo è attivo. I mercati già conclusi non si
+  riavviano e non bloccano gli altri;
 - stop loss, take profit e cashout parziale o totale, solo sulle quote proprie. La
   soglia si calcola sul ricavo di un'uscita completa, tolte commissioni e
   liquidità già consumata;

@@ -26,7 +26,11 @@ _NUMBER = {"type": "string", "pattern": r"^[0-9]{1,18}(\.[0-9]{1,18})?$", "descr
 _COUNT = {"type": "integer", "minimum": 1, "maximum": 100}
 _SETTINGS = {"recipe": {"type": "object", "description": "R1 rules; their market is the local market name"},
              "budget": _NUMBER, "max_quantity": _NUMBER, "max_positions": {"type": "integer", "minimum": 1, "maximum": 10000},
-             "stop_loss": _NUMBER, "take_profit": _NUMBER, "trailing_stop": _NUMBER}
+             "stop_loss": _NUMBER, "take_profit": _NUMBER, "trailing_stop": _NUMBER,
+             "max_price": _NUMBER | {"description": "Most a share may cost, 0-1; without it a purchase takes any price"}}
+_OPTIONAL = ("stop_loss", "take_profit", "trailing_stop", "max_price")
+_GROUP = {"group": _TEXT, **_SETTINGS, "market_budget": _NUMBER, "max_markets": _COUNT,
+          "recipe": {"type": "object", "description": "R1 rules without a market: every market of the group fills it in"}}
 _NAME = {"strategy": _TEXT}
 # action: (permission, description, fields, optional fields)
 ACTIONS = {
@@ -39,11 +43,19 @@ ACTIONS = {
     "add_market": ("strategies", "Bind a local market name to one provider outcome, for ever.",
                    {"market": _TEXT, "token": _TEXT, "reference": {"type": "object"}}, ()),
     "create": ("strategies", "Create a stopped PAPER strategy.", {**_NAME, "token": _TEXT, **_SETTINGS},
-               ("stop_loss", "take_profit", "trailing_stop")),
+               _OPTIONAL),
     "edit": ("strategies", "Replace every setting of a stopped strategy.", {**_NAME, **_SETTINGS},
-             ("stop_loss", "take_profit", "trailing_stop")),
+             _OPTIONAL),
     "create_hedge": ("strategies", "Create a stopped strategy that buys the opposite outcome after its parent's loss.",
-                     {**_NAME, "parent": _TEXT, "token": _TEXT, "loss": _NUMBER, "ratio": _NUMBER, "budget": _NUMBER}, ()),
+                     {**_NAME, "parent": _TEXT, "token": _TEXT, "loss": _NUMBER, "ratio": _NUMBER, "budget": _NUMBER,
+                      "max_price": _SETTINGS["max_price"]}, ("max_price",)),
+    "create_group": ("strategies", "Create a stopped configuration for several markets that share one budget.", _GROUP, _OPTIONAL),
+    "edit_group": ("strategies", "Replace every setting of a stopped group and of its markets.", _GROUP, _OPTIONAL),
+    "add_group_market": ("strategies", "Add a registered market to a group, stopped.", {"group": _TEXT, "market": _TEXT}, ()),
+    "remove_group": ("strategies", "Remove a stopped group whose markets hold nothing.", {"group": _TEXT}, ()),
+    "start_group": ("run", "Start every market of a group: simulated fills only.", {"group": _TEXT}, ()),
+    "suspend_group": ("run", "No new entry in the group; its protections keep working.", {"group": _TEXT}, ()),
+    "stop_group": ("run", "Stop every market of a group, protections included. Nothing is sold.", {"group": _TEXT}, ()),
     "remove": ("strategies", "Remove a stopped strategy that holds nothing.", _NAME, ()),
     "start": ("run", "Start a strategy: simulated fills only.", _NAME, ()),
     "suspend": ("run", "No new entry; stop loss, take profit and trailing stop keep working.", _NAME, ()),
@@ -84,7 +96,7 @@ def tool(action):
     return types.Tool(name=_PREFIX + action, description="PAPER, simulated. " + description, inputSchema={
         "type": "object", "properties": fields, "required": [name for name in fields if name not in optional],
         "additionalProperties": False}, annotations=types.ToolAnnotations(
-            readOnlyHint=permission == "read", destructiveHint=action in ("remove", "cashout", "halt"),
+            readOnlyHint=permission == "read", destructiveHint=action in ("remove", "remove_group", "cashout", "halt"),
             idempotentHint=permission == "read", openWorldHint=False))
 
 
