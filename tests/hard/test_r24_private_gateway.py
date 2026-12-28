@@ -43,12 +43,12 @@ class PrivateGatewayTests(unittest.TestCase):
             ) as client:
                 self.assertEqual((await client.post(base + "/mcp", json=init())).status_code, 200)
                 tools = await client.post(base + "/mcp", json=body("tools/list"))
-                self.assertEqual([x["name"] for x in tools.json()["result"]["tools"]], ["sm_get_health"])
+                self.assertEqual([x["name"] for x in tools.json()["result"]["tools"]], ["sm_capabilities"])
                 found = set()
 
                 async def health(i):
                     reply = await client.post(base + "/mcp", json=body(
-                        "tools/call", req=i, params={"name": "sm_get_health", "arguments": {}}
+                        "tools/call", req=i, params={"name": "sm_capabilities", "arguments": {}}
                     ))
                     result = reply.json()["result"]["structuredContent"]
                     value = reply.headers["x-request-id"]
@@ -124,7 +124,7 @@ class PrivateGatewayTests(unittest.TestCase):
                                   absent.headers["www-authenticate"])
                     self.assertEqual((await verified.post(base + "/mcp", headers=HEADERS, json=init())).status_code, 200)
                     reply = await verified.post(base + "/mcp", headers=HEADERS, json=body(
-                        "tools/call", params={"name": "sm_get_health", "arguments": {}}
+                        "tools/call", params={"name": "sm_capabilities", "arguments": {}}
                     ))
                     result = reply.json()["result"]["structuredContent"]
                     self.assertEqual(result["request_id"], reply.headers["x-request-id"])

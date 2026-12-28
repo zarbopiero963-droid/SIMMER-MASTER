@@ -169,7 +169,7 @@ class WorkerTests(unittest.TestCase):
             w.resume(PLAN,ART)
             w.step(PLAN,JOBS,ART,180)
             params=StdioServerParameters(command=sys.executable,args=["-m","simmer_master.mcp_stdio",
-                    "--evidence-dir",str(Path(d,"evidence")),"--build-sha","1"*40,"--offline-status-dir",str(root)],
+                    "--offline-status-dir",str(root)],
                     env={k:v for k,v in os.environ.items() if k in {"PYTHONPATH","PATH","SYSTEMROOT"}})
             async def check():
                 with anyio.fail_after(15):

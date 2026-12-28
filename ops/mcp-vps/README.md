@@ -1,8 +1,8 @@
 # U-98-INSTALL — risorsa MCP privata dietro HTTPS
 
-Il profilo installabile è **OAuth, health-only**, non una distribuzione
+Il profilo installabile è **OAuth, solo verifica del gateway**, non una distribuzione
 del server di autorizzazione né un accesso ChatGPT già qualificato. Non
-carica credenziali Simmer, non espone strumenti operativi, non effettua
+carica credenziali dei provider, non espone strumenti operativi, non effettua
 fallback a STDIO, bearer locale o un altro provider. Riuso: bundle sigillato
 R26, Uvicorn, resource server OAuth esistente (introspezione HTTPS RFC 7662),
 Nginx e systemd. Il client può scoprire la risorsa per mezzo dei metadata
@@ -26,9 +26,11 @@ Non eseguire su una VPS esistente senza autorizzazione al deploy.
    saltare la verifica TLS. Dietro NAT verificare il percorso dall'esterno.
 2. Installare il bundle approvato con [R26](../portable/README.md)
    in una directory nuova, con SHA manifest acquisito separatamente.
-   Predisporre /opt/simmer-mcp e i file applicativi come root; il servizio
-   usa un utente dinamico. La release contiene solo software, non segreti:
-   rendere l'albero applicativo leggibile e attraversabile al servizio,
+   Creare /opt/simmer-mcp come root con permessi 0700: l'installer rifiuta
+   una cartella aperta ad altri o un antenato scrivibile da altri. Il
+   servizio usa un utente dinamico e la release contiene solo software, non
+   segreti: solo a installazione riuscita portare /opt/simmer-mcp a 0755 e
+   rendere la release leggibile e attraversabile (`chmod -R a+rX`),
    lasciando la scrittura esclusivamente a root. Non puntare mai la
    release attiva a un'installazione fallita. Posizionare il launcher in
    /opt/simmer-mcp/gateway.py e la release selezionata sotto
@@ -48,7 +50,7 @@ Non eseguire su una VPS esistente senza autorizzazione al deploy.
    di header/token; usare status, esiti HTTP e ID redatti.
 5. Le prove attese su https://HOST/.well-known/oauth-protected-resource/mcp
    sono 200 e risorsa canonica, su /mcp senza token 401, con token corretto
-   discovery del solo sm_get_health. Identità/token non vanno inseriti
+   discovery del solo sm_capabilities. Identità/token non vanno inseriti
    nella riga di comando. Verificare che istruzioni non autorizzate siano
    negate e che il listener privato non sia raggiungibile dall'esterno.
    Per avvio automatico usare systemctl enable simmer-mcp dopo il collaudo.

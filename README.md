@@ -22,8 +22,6 @@
 |------|-------------|
 | `audit/` | Full audit reports: Phase 4, 4-bis, 5, 5a, 5b |
 | `docs/` | Simmer documentation, llms-full.txt, skill.md |
-| `config/set-simmer-key.sh` | API key management script |
-| `config/simmer-mcp-wrapper.sh` | MCP wrapper |
 
 ## Architettura: Simmer nativo, estensioni locali
 ## Historical status (2026-12-02; not current certification)

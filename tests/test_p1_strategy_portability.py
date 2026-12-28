@@ -113,7 +113,22 @@ class P1PortabilityTest(unittest.TestCase):
             admin.issue(client='client',grant='other-edit',permissions=('read','edit'),expires=200)
             with self.assertRaises(DraftError):self.make_service(target=scope,target_grant='other-edit')
 
-    def test_all_eight_profiles_explicit(self):
+    def test_a_draft_of_the_removed_provider_is_copied_out_never_into(self):
+        old=TARGET|{'provider':'simmer','environment':'SIM','account':'old'}
+        store=DraftStore(self.path,**old);admin=DraftAccessAdmin(store,clock=lambda:self.now)
+        admin.issue(client='client',grant='old-edit',permissions=('read','edit'),expires=200)
+        with self.assertRaises(DraftError):self.make_service(target=old,target_grant='old-edit')
+        store._retired=False  # as when the previous version saved it
+        store.save('previous',request='create',expected_revision=0,payload=PAYLOAD)
+        store=DraftStore(self.path,**old)
+        service=self.make_service(base=old,source_grant='old-edit')
+        p=service.preview('previous',source_revision=1,target_id='kept')
+        copied=service.copy('previous',source_revision=1,target_id='kept',request='request',preview_sha256=p['preview_sha256'])
+        self.assertEqual(copied['state'],'DRAFT')
+        self.assertEqual(store.get('previous')['payload'],PAYLOAD)
+
+    def test_all_six_profiles_explicit(self):
+        self.assertEqual(len(_PROFILES),6)
         for provider,environment in sorted(_PROFILES-{('sx_bet','TORONTO')}):
             scope=TARGET|{'provider':provider,'environment':environment,'account':'target-'+provider+environment}
             other=DraftStore(self.path,**scope);admin=DraftAccessAdmin(other,clock=lambda:self.now)

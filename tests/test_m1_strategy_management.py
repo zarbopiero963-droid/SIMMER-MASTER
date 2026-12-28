@@ -303,7 +303,7 @@ class M1DraftTest(unittest.TestCase):
         anyio.run(verify)
         denied=subprocess.run([sys.executable,'-m','simmer_master.multiprovider.stdio','--strategy-management'],env=dict(os.environ,PYTHONPATH=os.pathsep.join(map(str,sys.path))),capture_output=True,timeout=10)
         self.assertNotEqual(denied.returncode,0)
-        self.assertIn(b'explicit providerless bootstrap',denied.stderr)
+        self.assertIn(b'arguments are required',denied.stderr)
 
     def test_legacy_frozen_recipe_mismatch_denies_backtest_and_guide_confirmation(self):
         import json

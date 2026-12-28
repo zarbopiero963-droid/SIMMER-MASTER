@@ -140,8 +140,7 @@ class StrategyGrantSmoke(unittest.IsolatedAsyncioTestCase):
                 projection.assert_not_called()
 
     def test_strategy_fixture_profile_is_exclusive(self):
-        for kwargs in ({"grant": self.bindings[0].grant}, {"reads": object()},
-                       {"evidence": object()}, {"direct_loopback_tls": True},
+        for kwargs in ({"grant": self.bindings[0].grant}, {"direct_loopback_tls": True},
                        {"canonical_https_resource": "https://example.test/mcp"}):
             with self.subTest(kwargs=kwargs):
                 with self.assertRaisesRegex(ValueError, "dedicated loopback-only dispatcher"):

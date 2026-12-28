@@ -8,6 +8,7 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from simmer_master.strategy_drafts import (DraftError, DraftStore, make_legacy_wizard_validator,
                                            validate_r1_wizard)
@@ -35,6 +36,31 @@ class PersistentDraftTest(unittest.TestCase):
                          created)
         self.assertEqual(self.open().get("a", revision=1), created)
         self.assertEqual(self.open().get("a")["revision"], 2)
+
+    def test_drafts_of_the_removed_provider_can_only_be_read(self):
+        old = dict(provider="simmer", environment="SIM")
+        with patch("simmer_master.strategy_drafts.RETIRED", frozenset()):  # the version that knew it
+            draft = self.open(**old).save("old", request="r1", expected_revision=0, payload={"a": 1})
+        store = self.open(**old, validate_for_review=lambda payload: {})
+        self.assertEqual(store.get("old"), draft)
+        before = self.path.read_bytes()
+        for write in (lambda: store.save("new", request="r2", expected_revision=0, payload={}),
+                      lambda: store.save("old", request="r3", expected_revision=1, payload={}),
+                      lambda: store.duplicate("old", "copy", source_revision=1, request="r4"),
+                      lambda: store.archive("old", expected_revision=1, request="r5"),
+                      lambda: store.prepare_delete("old", expected_revision=1),
+                      lambda: store.prepare_review("old", expected_revision=1),
+                      lambda: store.confirm_review("old", revision=1, review_id="x"),
+                      lambda: self.open(provider="Simmer", environment="live").save(
+                          "new", request="r6", expected_revision=0, payload={})):
+            with self.assertRaisesRegex(DraftError, "Provider removed"):
+                write()
+        self.assertEqual(self.path.read_bytes(), before)
+        self.path = self.path.with_name("absent.db")
+        with self.assertRaisesRegex(DraftError, "Provider removed"):
+            self.open(**old)
+        self.assertFalse(self.path.exists())
+        self.open().save("same-archive", request="r1", expected_revision=0, payload={})  # the others still write
 
     def test_conflicts_do_not_mutate_history(self):
         self.store.save("a", request="new", expected_revision=0, payload={"a": 1, "b": 2})

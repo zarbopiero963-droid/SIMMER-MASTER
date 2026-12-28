@@ -2,7 +2,6 @@
 import asyncio
 import json
 import os
-from contextlib import nullcontext
 from pathlib import Path
 import subprocess
 import sys
@@ -55,7 +54,6 @@ CALLS = {
                    "price": ({**INSTRUMENT, "side": "BUY"}, poly.CLOB + "/price"),
                    "trades": ({"condition": CONDITION}, poly.DATA + "/v2/trades"),
                    "resolution": ({"condition": CONDITION}, poly.ROUTES["resolution"])},
-    "simmer": {"health": ({}, p2.SIMMER_HEALTH)},
 }
 READ_ERRORS = {"kalshi": kalshi.ReadError, "polymarket": poly.ReadError}
 
@@ -72,7 +70,7 @@ def preliminary(provider, op):
 def reader(provider, transport):
     if provider == "kalshi":
         return p2.KalshiProductionPublicRead(kalshi.PRODUCTION_PUBLIC, transport, lambda: NOW)
-    return {"sx_bet": p2.SXMainnetPublicRead, "simmer": p2.SimmerProductionPublicRead,
+    return {"sx_bet": p2.SXMainnetPublicRead,
             "polymarket": poly.PolymarketProductionPublicRead}[provider](transport, lambda: NOW)
 
 
@@ -130,7 +128,7 @@ class NoFallbackTests(IsolatedAsyncioTestCase):
                         requested += seen[-1] == ("GET", url)
             http.assert_not_called()
             dns.assert_not_called()
-        self.assertEqual(requested, 27)
+        self.assertEqual(requested, 26)
 
 
 class ProvenanceTests(IsolatedAsyncioTestCase):
@@ -138,8 +136,7 @@ class ProvenanceTests(IsolatedAsyncioTestCase):
               (meta(), (200, sx_envelope([{"sportId": 1}])))),
              ("kalshi", "get_market", "GetMarket", "KALSHI_PUBLIC_REST_INJECTED", ((200, {"market": MARKET}),)),
              ("polymarket", "book", "book", "POLYMARKET_PUBLIC_REST_INJECTED",
-              ((200, {"markets": [market_row()]}), (200, book()))),
-             ("simmer", "health", "health", "SIMMER_PUBLIC_INJECTED", ((200, {}),)))
+              ((200, {"markets": [market_row()]}), (200, book()))))
 
     async def test_result_names_provider_source_operation_and_receipt_time(self):
         for provider, op, operation, source, responses in self.CASES:
@@ -303,8 +300,7 @@ class DirectTransportTests(TestCase):
         (kalshi.PRODUCTION_PUBLIC, "GetMarket", {"ticker": TICKER}, "KALSHI_PUBLIC_REST", {"market": MARKET},
          p2._kalshi_get, KALSHI + "/markets/" + TICKER),
         (poly.PRODUCTION_PUBLIC, "markets", {"version": "v2"}, "POLYMARKET_PUBLIC_REST",
-         {"markets": [market_row()]}, poly._production_get, poly.GAMMA + "/markets/keyset"),
-        (p2.SIMMER_PRODUCTION, "health", {}, "SIMMER_PUBLIC", {}, p2._simmer_get, p2.SIMMER_HEALTH))
+         {"markets": [market_row()]}, poly._production_get, poly.GAMMA + "/markets/keyset"))
 
     def http(self, status, body=b""):
         response = MagicMock(status_code=status, headers={})
@@ -321,7 +317,7 @@ class DirectTransportTests(TestCase):
                 direct = p2.direct_reader(profile)
                 # A credential in the environment must not reach the request.
                 with patch.object(httpx, "Client", client), \
-                        patch.dict(os.environ, {"SIMMER_API_KEY": "synthetic-not-a-key"}):
+                        patch.dict(os.environ, {"PROVIDER_API_KEY": "synthetic-not-a-key"}):
                     before = datetime.now(timezone.utc)
                     snap = direct.read(op, **args)
                     after = datetime.now(timezone.utc)
@@ -355,8 +351,7 @@ class DirectTransportTests(TestCase):
 
                 factory = {"kalshi": lambda: p2.KalshiProductionPublicRead(profile, transport, clock),
                            "polymarket": lambda: poly.PolymarketProductionPublicRead(transport, clock),
-                           "sx_bet": lambda: p2.SXMainnetPublicRead(transport, clock),
-                           "simmer": lambda: p2.SimmerProductionPublicRead(transport, clock)}[profile.provider]
+                           "sx_bet": lambda: p2.SXMainnetPublicRead(transport, clock)}[profile.provider]
                 factory().read(op, **args)
                 self.assertEqual(order, ["answer", "clock"])
 
@@ -386,10 +381,10 @@ class DirectTransportTests(TestCase):
     def test_streaming_stops_at_the_limit_with_the_same_public_code(self):
         limits = {"sx_bet": patch.object(p2.sx, "MAX_RESPONSE_BYTES", 8),
                   "kalshi": patch.object(kalshi, "MAX_RESPONSE", 8),
-                  "polymarket": patch.object(poly, "MAX_BYTES", 8), "simmer": None}
+                  "polymarket": patch.object(poly, "MAX_BYTES", 8)}
         for profile, *_, get, url in self.PROFILES:
-            limit, limiter = (65536, nullcontext()) if profile.provider == "simmer" else (8, limits[profile.provider])
-            with self.subTest(provider=profile.provider), limiter:
+            limit = 8
+            with self.subTest(provider=profile.provider), limits[profile.provider]:
                 read = []
 
                 def chunks():
@@ -415,7 +410,7 @@ def child_env():
     root = Path(__file__).resolve().parents[1]
     # Synthetic values: the process must neither need nor report credentials.
     return {"PATH": os.environ.get("PATH", ""), "PYTHONPATH": str(root / "src"),
-            "SIMMER_API_KEY": "synthetic-not-a-key"}
+            "PROVIDER_API_KEY": "synthetic-not-a-key"}
 
 
 class ProcessTests(IsolatedAsyncioTestCase):
@@ -437,7 +432,7 @@ class ProcessTests(IsolatedAsyncioTestCase):
 class ProcessRefusalTests(TestCase):
     def test_start_requires_one_known_profile(self):
         for args in ([], ["--production-public-read"], ["--production-public-read", "sx_toronto"],
-                     ["--production-public-read", "all"], ["--production-public-read", ""]):
+                     ["--production-public-read", "all"], ["--production-public-read", "simmer"], ["--production-public-read", ""]):
             with self.subTest(args=args):
                 done = subprocess.run([sys.executable, "-m", MODULE, *args], env=child_env(), timeout=60,
                                       stdin=subprocess.DEVNULL, capture_output=True)

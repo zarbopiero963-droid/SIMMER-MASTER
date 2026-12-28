@@ -3,10 +3,9 @@ from pathlib import Path
 import unittest
 
 from simmer_master.financial_policy import (
-    FinancialBoundaryError, FORBIDDEN_ENV, enforce_discovery,
+    FinancialBoundaryError, FORBIDDEN_ENV, deny_path, enforce_discovery,
     registered_financial_names, require_sim_process, review_fixture,
 )
-from simmer_master.policy import require_read,PolicyViolation
 
 
 ROOT=Path(__file__).resolve().parents[2]
@@ -58,11 +57,9 @@ class FinancialDenialFast(unittest.TestCase):
         import re
         for row in rows:
             if row["id"].startswith("REST-"):
-                verb,path=row["id"][5:].split("/",1)
+                path=row["id"][5:].split("/",1)[1]
                 path="/"+re.sub(r"\{[^}]+\}","fixture",path)
-                for method in set((verb,"GET","HEAD")):
-                    with self.assertRaises(PolicyViolation):
-                        require_read(method,path,{},catalog=True,portfolio=True,risk=True,events=True)
+                self.assertTrue(deny_path(path), path)
                 remote+=1
         self.assertEqual(remote,16)
-        self.assertFalse(require_read("GET","/api/sdk/health",{}).authenticated)
+        self.assertFalse(deny_path("/api/sdk/health"))

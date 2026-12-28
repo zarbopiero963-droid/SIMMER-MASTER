@@ -1,7 +1,8 @@
 """MCP26-PORT golden legacy list contracts and exact adapter delegation.
 
 All instances are explicitly local or synthetic; no provider credentials or
-external I/O. Goldens are derived from main 6f1437ebb, before PORT changes.
+external I/O. Goldens are derived from main 6f1437ebb, before PORT changes;
+the three gateway_* ones date from the removal of the Simmer provider.
 """
 import asyncio
 from contextvars import ContextVar
@@ -14,16 +15,15 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
 
 from mcp import types, ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
-from mcp.server import Server
 from mcp_wire_clients import create_connected_server_and_client_session
 
 from simmer_master import mcp_stdio as gateway
 from simmer_master.mcp import sdk_compat, toronto_http, toronto_account_http, http, admin_stdio
 from simmer_master.mcp.admin import Principal
+from simmer_master.mcp.oauth import HTTP_READ_TOOLS
 from simmer_master.events.collector import Collector, Stream, Transport
 from simmer_master.events.collector_stdio import market_data_server
 from simmer_master.multiprovider.core import Environment, MarketKey, Profile
@@ -70,29 +70,19 @@ async def snapshot(mode='legacy'):
                                     "0.1.0" if name.startswith("http_fixture_") else "2.4.0")
                 assert client.session.server_info.version == expected_version, name
             result[name] = digest((await client.session.list_tools()).tools)
-    reads = gateway.SimmerRestReads(transport=deny_io, catalog_enabled=True,
-                                   portfolio_enabled=True, risk_enabled=True, events_enabled=True,
-                                   authorised_sim_agent_id='fixture-agent')
     with TemporaryDirectory() as work:
         work = Path(work)
         def directory(name):
             path=work/name; path.mkdir(mode=0o700); return path
         journal = gateway.Journal(directory('journal'), 'test-scope', create=True)
-        await observe('gateway_base', gateway.build_server(reads))
+        await observe('gateway_base', gateway.build_server(replay=gateway.ReplayTools()))
         await observe('gateway_composite', gateway.build_server(
-            reads, journal=journal, sim_fixture=True, catalog=gateway.CatalogReads(reads),
-            portfolio=gateway.PortfolioReads(reads), score_preview=gateway.ScorePreview(gateway.fixture_book(), journal),
-            fixture_orders=gateway.FixtureOrders(journal), risk=gateway.RiskReads(reads),
-            events=gateway.AlertReads(reads), agents=gateway.AgentViews(), replay=gateway.ReplayTools(reads),
-            automation=gateway.ReplayWorker(directory('worker'), create=True), sdk_status_enabled=True,
-            sim_catalog_page_enabled=True, sim_catalog_scan_enabled=True, sim_catalog_recovery_key=b'x'*32,
-            sim_market_observation_enabled=True, sim_venue_book_enabled=True,
-            sim_market_history_archive=gateway.SimCatalogHistoryArchive(gateway.SimCatalogHistoryStore(directory('history'))),
-            sim_market_book_archive=gateway.SimCatalogBookArchive(directory('book'))))
-        catalog=gateway.CatalogReads(reads)
-        await observe('gateway_score',gateway.build_server(reads,catalog=catalog,score_catalog=gateway.ScoreCatalogReads(catalog)))
-        scope=frozenset({'sm_public_featured_skill_weather','sm_public_sdk_agent_leaderboard','sm_public_venue_leaderboard'})
-        await observe('gateway_http_scope',gateway.build_server(reads,catalog=catalog,gateway_transport='streamable-http',tool_scope=scope))
+            replay=gateway.ReplayTools(), journal=journal,
+            score_preview=gateway.ScorePreview(gateway.fixture_book(), journal),
+            fixture_orders=gateway.FixtureOrders(journal), events=gateway.LocalEvents(None), agents=gateway.AgentViews(),
+            automation=gateway.ReplayWorker(directory('worker'), create=True)))
+        await observe('gateway_http_scope', gateway.build_server(
+            replay=gateway.ReplayTools(), gateway_transport='streamable-http', tool_scope=HTTP_READ_TOOLS))
         cv=ContextVar('fixture',default=None)
         await observe('http_fixture_denied',http._strategy_fixture_server(cv))
         cv.set(lambda:None)
@@ -163,10 +153,9 @@ GOLDEN = {'admin_admin': [4, 'e5dcec7bfb5fc524cb926964edf29129be869b7cbc1b7bf8e6
  'admin_owner': [5, 'd25e9dc338e9089fd5691de3beed45a3db0af50eea43e2a046450d9e5562df70'],
  'collector': [1, '64e5cf9e2a308f48187edcc9dc5c8496c3ea7d9a0f8d9c091d17c080194b127c'],
  'fixture_accounting': [2, '389d2e2ecc8163c3e9b1faf6fbf1aa0ed845584ab3bcffa38bebd86e94c9c841'],
- 'gateway_base': [4, 'd24a658ac3f94070f6bba2ee6f190fe5c84399e01fcd00baaf766c456963afcf'],
- 'gateway_composite': [94, '98408fbec08bede4b9ca867f0a9ae056afdd967fbe480ca1224251a6217f34c2'],
- 'gateway_http_scope': [3, '9704a37829ec6c31d469c2c3441a54a1782574b13cd29abf5470e3cdc1e3726b'],
- 'gateway_score': [16, 'a24312bd15ce6a8316a1a59ced37faa1e7e7e75aad622091cc1fe9e8faa53a4e'],
+ 'gateway_base': [9, '1a5abe27fcab0cef2fd507fecef00c332ddc8dc07576c3c0efa14ff064e75afc'],
+ 'gateway_composite': [20, '93e72cada73df76861aeb8cdc1676780d146af38823f2dc0c3b86d1c5c969842'],
+ 'gateway_http_scope': [5, 'd13002f1b150f4c98892154d7ed71889abea9fc8ce951b9670233991beaf1387'],
  'http_fixture_allowed': [1, 'd357e93349b6dd8edb1e1b63fcffba7a245c2ae1e7e616960dbf26642f91e13b'],
  'http_fixture_denied': [0, '4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945'],
  'paper_inspection': [3, '6bf9dbf2e651ecc4976ee4029c3ce9ce0b7c43ab00c006c8632461f89ad7150e'],

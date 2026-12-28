@@ -2,8 +2,10 @@
 from datetime import datetime, timedelta, timezone
 from email.utils import format_datetime
 import unittest
+from dataclasses import FrozenInstanceError
+from decimal import Decimal
 
-from simmer_master.provider_http import HttpResponse, _status_error
+from simmer_master.provider_http import HttpResponse, ProviderError, _json_object, _status_error
 
 
 class StatusErrors(unittest.TestCase):
@@ -22,9 +24,45 @@ class StatusErrors(unittest.TestCase):
 
     def test_every_other_status_is_a_fixed_refusal(self):
         for status, code in ((401, "BLOCKED_AUTHORIZATION"), (403, "BLOCKED_AUTHORIZATION"),
-                             (402, "BLOCKED_PROVIDER_CONTRACT"), (302, "POLICY_DENIED"),
+                             (402, "BLOCKED_PROVIDER_CONTRACT"), (300, "POLICY_DENIED"),
+                             (302, "POLICY_DENIED"), (399, "POLICY_DENIED"), (299, "BLOCKED_PROVIDER_CONTRACT"),
+                             (400, "BLOCKED_PROVIDER_CONTRACT"),
                              (408, "UPSTREAM_UNAVAILABLE"), (503, "UPSTREAM_UNAVAILABLE"),
                              (418, "BLOCKED_PROVIDER_CONTRACT")):
             error = _status_error(HttpResponse(status, {}, b"provider text"))
             self.assertEqual((error.code, error.status), (code, status))
             self.assertNotIn("provider text", str(error))
+        self.assertIn("Payment", str(_status_error(HttpResponse(402, {}, b""))))
+        # A date that would be valid, but longer than any real header.
+        self.assertIsNone(self.wait("Wed, 21 Oct 2015 07:28:00 GMT" + " " * 60))
+
+
+class JsonBody(unittest.TestCase):
+    def read(self, body, content="application/json"):
+        return _json_object(HttpResponse(200, {"Content-Type": content}, body))
+
+    def test_an_object_keeps_its_exact_numbers(self):
+        self.assertEqual(self.read(b'{"a":1.10,"b":2}', "Application/JSON; charset=utf-8"), {"a": Decimal("1.10"), "b": 2})
+        self.assertEqual(str(self.read(b'{"a":1.10}')["a"]), "1.10")
+        self.assertEqual(self.read(b"{}" + b" " * (2 ** 20 - 2)), {})
+
+    def test_everything_else_is_one_fixed_refusal(self):
+        for name, body, content in (
+                ("too long", b"{}" + b" " * (2 ** 20 - 1), "application/json"),
+                ("other type", b"{}", "text/html"), ("no type", b"{}", ""),
+                ("nested", b'{"a":' + b"[" * 200_000 + b"]" * 200_000 + b"}", "application/json"),
+                ("exponent", b'{"a":1e999999999999999999999}', "application/json"),
+                ("duplicate", b'{"a":1,"a":2}', "application/json"),
+                ("inner duplicate", b'{"a":{"b":1,"b":1}}', "application/json"),
+                ("not a number", b'{"a":NaN}', "application/json"), ("infinite", b'{"a":-Infinity}', "application/json"),
+                ("not text", b"\xff", "application/json"), ("empty", b"", "application/json"),
+                ("list", b"[]", "application/json"), ("null", b"null", "application/json")):
+            with self.subTest(name):
+                with self.assertRaises(ProviderError) as got:
+                    self.read(body, content)
+                self.assertEqual(got.exception.code, "SCHEMA_MISMATCH")
+                self.assertTrue(got.exception.__suppress_context__ or got.exception.__context__ is None)  # no provider text
+
+    def test_a_response_cannot_change_after_it_was_checked(self):
+        with self.assertRaises(FrozenInstanceError):
+            HttpResponse(200, {}, b"{}").status = 500

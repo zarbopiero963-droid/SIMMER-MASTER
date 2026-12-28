@@ -26,8 +26,7 @@ MAX_CURSORS = 128
 CURSOR_TTL = 900
 MAX_OUTPUT = 2 * 1024 * 1024
 MAX_TRACKED_STATE_BYTES = 16 * 1024 * 1024
-_SELECT = {p.provider: p for p in (p2.SX_MAINNET, p2.SIMMER_PRODUCTION,
-                                   poly.PRODUCTION_PUBLIC, kalshi.PRODUCTION_PUBLIC)}
+_SELECT = {p.provider: p for p in (p2.SX_MAINNET, poly.PRODUCTION_PUBLIC, kalshi.PRODUCTION_PUBLIC)}
 _CURSOR = {"type":"string","pattern":"^[a-f0-9]{32}$"}
 _CONDITION = {"type":"string","pattern":"^0x[0-9a-fA-F]{64}$"}
 _ASSET = {"type":"string","pattern":"^[1-9][0-9]{0,77}$"}
@@ -75,8 +74,6 @@ def _definitions(profile):
         yield "price",_schema({**inst,"side":{"enum":["BUY","SELL"]}},[*inst,"side"])
         yield "trades",_schema({"condition":_CONDITION,"limit":_LIMIT,"cursor":_CURSOR},["condition"])
         yield "resolution",_schema({"condition":_CONDITION},["condition"])
-    elif profile == p2.SIMMER_PRODUCTION:
-        yield "health",_schema({})
 
 
 def _name(provider, op):
@@ -121,8 +118,7 @@ def _cursor_cost(entry):
 
 
 def build_server(reader):
-    readers={p2.SXMainnetPublicRead:p2.SX_MAINNET, p2.SimmerProductionPublicRead:p2.SIMMER_PRODUCTION,
-             p2.KalshiProductionPublicRead:kalshi.PRODUCTION_PUBLIC,
+    readers={p2.SXMainnetPublicRead:p2.SX_MAINNET, p2.KalshiProductionPublicRead:kalshi.PRODUCTION_PUBLIC,
              poly.PolymarketProductionPublicRead:poly.PRODUCTION_PUBLIC}
     profile=readers.get(type(reader))
     if profile is None or reader.profile != profile:

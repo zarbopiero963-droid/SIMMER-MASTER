@@ -1,8 +1,9 @@
-"""Loopback Streamable HTTP MCP checks with a network-free provider fixture."""
+"""Loopback Streamable HTTP MCP checks of the shared local allowance."""
 from contextlib import asynccontextmanager
 from hashlib import sha256
 from time import time
 import unittest
+from unittest.mock import patch
 
 import anyio
 import httpx
@@ -11,15 +12,14 @@ from mcp_wire_clients import streamable_http_client
 
 from hard.test_pr16_http import running
 from simmer_master.mcp.http import LOCAL_QUOTA_SCOPE, application
-from simmer_master.mcp.oauth import HEALTH_ONLY, LocalGrant
+from simmer_master.mcp.oauth import LocalGrant
 from simmer_master.mcp.request_context import RateBucket, admit
-from simmer_master.rest_reads import HttpResponse, SimmerRestReads
+from simmer_master.replay.tools import ReplayTools
 
 A = "local-development-fixture-credential-aaaa"
 B = "local-development-fixture-credential-bbbb"
-AGENT = "fixture-agent"
 CALL = {"jsonrpc": "2.0", "id": 5, "method": "tools/call",
-        "params": {"name": "sm_agent_status", "arguments": {}}}
+        "params": {"name": "sm_capabilities", "arguments": {}}}
 
 
 def local(token, scope=LOCAL_QUOTA_SCOPE):
@@ -43,15 +43,14 @@ async def session(url, token, *, modern=False):
 class LocalGrantQuotaTests(unittest.TestCase):
     def test_native_concurrency_reconnect_and_aggregate(self):
         calls = []
+        capabilities = ReplayTools.capabilities
 
-        def upstream(method, url, headers, timeout):
-            calls.append((method, url, headers["Authorization"]))
-            return HttpResponse(200, {"content-type": "application/json"}, b'{"agent_id":"fixture-agent"}')
+        def counted():
+            calls.append(1)
+            return capabilities()
 
         def factory(port):
-            reads = SimmerRestReads(transport=upstream, api_key="upstream-only-fixture-key",
-                                    authorised_sim_agent_id=AGENT)
-            return application(port=port, grant=(local(A), local(B)), reads=reads)
+            return application(port=port, grant=(local(A), local(B)))
 
         async def test(modern):
             calls.clear()
@@ -61,8 +60,8 @@ class LocalGrantQuotaTests(unittest.TestCase):
 
                 async def consume(token):
                     async with session(url, token, modern=modern) as mcp:
-                        self.assertEqual([x.name for x in (await mcp.list_tools()).tools], ["sm_agent_status"])
-                        results.append(await mcp.call_tool("sm_agent_status"))
+                        self.assertEqual([x.name for x in (await mcp.list_tools()).tools], ["sm_capabilities"])
+                        results.append(await mcp.call_tool("sm_capabilities"))
 
                 async with anyio.create_task_group() as tasks:
                     tasks.start_soon(consume, A)
@@ -95,15 +94,14 @@ class LocalGrantQuotaTests(unittest.TestCase):
                     global_denied = await raw.post(url, json=CALL, headers=headers(B))
                     self.assertEqual(global_denied.status_code, 429)
                     self.assertEqual(global_denied.headers["Cache-Control"], "no-store")
-            self.assertEqual(calls, [
-                ("GET", "https://api.simmer.markets/api/sdk/agents/me", "Bearer upstream-only-fixture-key")
-            ] * 3)
+            self.assertEqual(len(calls), 3)
 
         for modern in (False,True):
-            with self.subTest(modern=modern): anyio.run(test,modern)
+            with self.subTest(modern=modern), patch.object(ReplayTools, "capabilities", staticmethod(counted)):
+                anyio.run(test, modern)
 
     def test_profile_requires_exact_pair_scope_and_loopback(self):
-        for invalid in ((local(A),), (local(A), local(A)), (local(A), local(B, HEALTH_ONLY)),
+        for invalid in ((local(A),), (local(A), local(A)), (local(A), local(B, frozenset({"sm_replay_tape"}))),
                         [local(A), local(B)], (local(A), local(B), local(A))):
             with self.assertRaises(ValueError):
                 application(port=8765, grant=invalid)

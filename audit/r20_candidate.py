@@ -22,7 +22,7 @@ FROZEN = (
     DOSSIER + "master_dossier_summary.json", DOSSIER + "generated.sha256",
 )
 DENY = ("src/simmer_master/financial-deny-v1.json", "src/simmer_master/financial_policy.py",
-        "src/simmer_master/policy.py", "src/simmer_master/mcp/oauth.py")
+        "src/simmer_master/mcp/oauth.py")
 HRM = tuple(f"HRM-{i:02}" for i in range(1, 25))
 
 

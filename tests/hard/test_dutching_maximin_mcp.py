@@ -14,7 +14,7 @@ from mcp.client.stdio import stdio_client
 from simmer_master.execution.dutching import ScorePreview,quote_plan,quote_plan_maximin
 from simmer_master.markets.correct_score import fixture_book
 from simmer_master.storage.journal import Journal
-from simmer_master.rest_reads import ProviderError
+from simmer_master.provider_http import ProviderError
 
 ROOT=Path(__file__).resolve().parents[2]
 NOW=datetime(2026,1,1,tzinfo=timezone.utc)
@@ -26,7 +26,7 @@ ARGS=dict(market_ids=IDS,budget_sim="100.00",venue="sim",dry_run=True,idempotenc
 class MaximinMCPTest(unittest.TestCase):
     def test_scoped_profile_algorithm_parity_and_no_execution(self):
         async def verify(path, opt_in):
-            opts=["-m","simmer_master.mcp_stdio","--evidence-dir",path,"--build-sha","1"*40,
+            opts=["-m","simmer_master.mcp_stdio",
                   "--journal-dir",path,"--journal-scope","score-fixture","--correct-score-fixture"]
             if opt_in:
                 opts.append("--dutching-maximin-fixture")

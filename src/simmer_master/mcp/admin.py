@@ -14,9 +14,9 @@ NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,95}\Z")
 DIMENSIONS = ("account", "agent", "strategy", "venue", "mode", "tool", "client")
 MODES = frozenset({"SIM", "PAPER", "DEMO", "TORONTO", "OFFLINE", "READ_ONLY", "BACKTEST"})
 ROLES = frozenset({"owner", "admin", "auditor", "operator"})
+# Removed with their provider: a grant recorded for them can only be read and revoked.
 OPERATIONAL_TOOLS = frozenset({"sm_sim_order", "sm_sim_close_position"})
-RECOVERY_TOOL = "sm_operation_status"
-SUPPORTED_TOOLS = frozenset({"sm_admin_dashboard", "sm_admin_ledger_export", "sm_sdk_adapter_status"}) | OPERATIONAL_TOOLS | {RECOVERY_TOOL}
+SUPPORTED_TOOLS = frozenset({"sm_admin_dashboard", "sm_admin_ledger_export"})
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS proposals (
  id TEXT PRIMARY KEY, actor TEXT NOT NULL, action TEXT NOT NULL,
@@ -118,11 +118,8 @@ class AdminStore:
             if type(expires) is not int or not now < expires <= now + 86400:
                 raise AdminDenied("An explicit expiry in the next 24 hours is required")
             binding = exact_scope(scope)
-            if (scope["tool"] not in SUPPORTED_TOOLS
-                    or (scope["tool"] in OPERATIONAL_TOOLS and (scope["mode"], scope["venue"]) != ("SIM", "sim"))
-                    or (scope["tool"] == RECOVERY_TOOL and (scope["mode"], scope["venue"]) != ("READ_ONLY", "sim"))
-                    or (scope["tool"] == "sm_sdk_adapter_status" and scope["mode"] != "OFFLINE")):
-                raise AdminDenied("This tool and mode are not governed by this profile")
+            if scope["tool"] not in SUPPORTED_TOOLS:
+                raise AdminDenied("This tool is not governed by this profile")
             payload = json.dumps([binding, expires])
         elif action == "revoke" and scope is None and expires is None:
             payload = json.dumps(identifier(grant_id))
@@ -175,10 +172,6 @@ class AdminStore:
                     details.update(scope=scope, expires=expires, row_state=row_state,
                                    state="REVOKED" if revoked is not None else status(expires))
                     if revoked is None:
-                        if len(peers) > 1 and scope["tool"] in OPERATIONAL_TOOLS:
-                            details["admission_note"] = (
-                                "Eligibility is not admission; an equivalent in-flight attempt can block admission."
-                            )
                         details["affected_grants"] = [
                             {"grant_id": peer_id, "expires": expiry, "state": status(expiry)}
                             for peer_id, expiry, _ in peers
@@ -222,16 +215,8 @@ class AdminStore:
                 scope, expires = payload
                 if expires <= now:
                     raise AdminDenied("Grant would already be expired")
-                if json.loads(scope)["tool"] in OPERATIONAL_TOOLS:
-                    existing = db.execute(
-                        "SELECT id,expires,EXISTS(SELECT 1 FROM pending_revokes WHERE grant_id=grants.id) "
-                        "FROM grants WHERE scope=? AND revoked IS NULL", (scope,)).fetchall()
-                    for prior_id, prior_expiry, prior_pending in existing:
-                        if prior_expiry > now or prior_pending:
-                            raise AdminDenied("An operational grant already exists or is pending revocation")
-                        with self._effect_lock(prior_id) as drained:
-                            if not drained:
-                                raise AdminDenied("An expired grant still has an in-flight attempt")
+                if json.loads(scope)["tool"] not in SUPPORTED_TOOLS:
+                    raise AdminDenied("This tool is not governed by this profile")
                 grant_id = request_id
                 db.execute("INSERT INTO grants VALUES (?,?,?,NULL)", (grant_id, scope, expires))
             elif action == "revoke":
@@ -283,69 +268,12 @@ class AdminStore:
     def authorized(self, principal, scope):
         self._require(principal, {"owner", "admin", "auditor", "operator"})
         canonical = exact_scope(scope)
-        if scope["client"] != principal.client:
+        if scope["client"] != principal.client or scope["tool"] not in SUPPORTED_TOOLS:
             return False
-        if scope["tool"] in OPERATIONAL_TOOLS:
-            with closing(sqlite3.connect(self.path, timeout=5)) as db:
-                return self._operational_grant(db, canonical) is not None
         with closing(sqlite3.connect(self.path, timeout=5)) as db:
             return db.execute(
                 "SELECT 1 FROM grants WHERE scope=? AND expires>? AND revoked IS NULL AND id NOT IN (SELECT grant_id FROM pending_revokes) LIMIT 1",
                 (canonical, self._now())).fetchone() is not None
-
-    def _operational_grant(self, db, canonical):
-        rows = db.execute(
-            "SELECT id,expires,EXISTS(SELECT 1 FROM pending_revokes WHERE grant_id=grants.id) "
-            "FROM grants WHERE scope=? AND revoked IS NULL", (canonical,)).fetchall()
-        now = self._now()
-        active = [grant for grant, expiry, _ in rows if expiry > now]
-        if len(active) != 1 or any(pending for _, _, pending in rows):
-            return None
-        return active[0]
-
-    def pin(self, principal, scope):
-        self._require(principal, {"operator"})
-        canonical = exact_scope(scope)
-        if scope["client"] != principal.client:
-            raise AdminDenied("Client does not own scope")
-        with closing(sqlite3.connect(self.path, timeout=5)) as db:
-            grant = self._operational_grant(db, canonical)
-        if grant is None:
-            raise AdminDenied("Grant unavailable")
-        return grant
-
-    @contextmanager
-    def admit(self, principal, scope, grant_id, effect, *, operation=None):
-        self._require(principal, {"operator"})
-        canonical = exact_scope(scope)
-        if scope["client"] != principal.client:
-            raise AdminDenied("Client does not own scope")
-        with self._effect_lock(grant_id) as locked:
-            if not locked:
-                raise AdminDenied("Grant already in flight or pending revocation")
-            with self._transaction() as db:
-                if self._operational_grant(db, canonical) != grant_id:
-                    raise AdminDenied("Grant unavailable at admission")
-                # A database written by the previous version may still have
-                # an expired equivalent grant with an admitted attempt.
-                for (prior_id,) in db.execute(
-                    "SELECT id FROM grants WHERE scope=? AND revoked IS NULL AND id<>?",
-                    (canonical, grant_id),
-                ).fetchall():
-                    with self._effect_lock(prior_id) as drained:
-                        if not drained:
-                            raise AdminDenied("Equivalent grant still has an in-flight attempt")
-                seq = db.execute("INSERT INTO audit (at,actor,action,object_id) VALUES (?,?,?,?)",
-                                 (self._now(), principal.client, "admit", grant_id)).lastrowid
-                if operation is not None:
-                    db.execute("INSERT INTO attempt_refs VALUES (?,?)", (seq, identifier(operation)))
-            # The Journal may fail or lose the claim race. Only its normal
-            # return allows a second durable marker, before entering HTTP.
-            effect()
-            if operation is not None:
-                with self._transaction() as db:
-                    db.execute("INSERT INTO claimed_attempts VALUES (?)", (seq,))
-            yield
 
     def audit(self, principal):
         self._require(principal, {"owner", "auditor"})
@@ -355,68 +283,3 @@ class AdminStore:
                     for seq, at, actor, action, object_id, op, claim in db.execute(
                         "SELECT seq,at,actor,action,object_id,operation,claimed_attempts.audit_seq FROM audit "
                         "LEFT JOIN attempt_refs ON seq=attempt_refs.audit_seq LEFT JOIN claimed_attempts ON seq=claimed_attempts.audit_seq ORDER BY seq DESC LIMIT 100")]
-
-    def recovery_allowed(self, principal, scope, operation):
-        self._require(principal, {"operator"})
-        read_scope = exact_scope(dict(scope, mode="READ_ONLY", tool=RECOVERY_TOOL))
-        if scope["client"] != principal.client:
-            return False
-        write_scopes = tuple(exact_scope(dict(scope, tool=t)) for t in sorted(OPERATIONAL_TOOLS))
-        with closing(sqlite3.connect(self.path, timeout=5)) as db:
-            return db.execute(
-                "SELECT 1 FROM attempt_refs JOIN claimed_attempts USING (audit_seq) JOIN audit ON attempt_refs.audit_seq=seq JOIN grants ON grants.id=object_id "
-                "WHERE operation=? AND scope IN (?,?) AND actor=? AND EXISTS ("
-                "SELECT 1 FROM grants r WHERE r.scope=? AND r.expires>? AND r.revoked IS NULL "
-                "AND r.id NOT IN (SELECT grant_id FROM pending_revokes)) LIMIT 1",
-                (identifier(operation), *write_scopes, principal.client, read_scope, self._now())).fetchone() is not None
-
-
-class LegacyDiagnosticsGate:
-    """Fixed binding for the existing offline SDK diagnostic, not another transport."""
-    tool = "sm_sdk_adapter_status"
-
-    def __init__(self, store, principal, *, account, agent, strategy, venue):
-        self._store, self._principal = store, principal
-        self._scope = dict(account=account, agent=agent, strategy=strategy, venue=venue,
-                           mode="OFFLINE", client=principal.client, tool=self.tool)
-        exact_scope(self._scope)
-
-    def allows(self, tool):
-        if tool != self.tool:
-            return False
-        try:
-            return self._store.authorized(self._principal, self._scope)
-        except (AdminDenied, OSError, sqlite3.Error):
-            return False
-
-
-class OperationalGate:
-    """A trusted local launcher binds a single SIM account, agent and strategy."""
-    def __init__(self, store, principal, *, account, agent, strategy):
-        if account != agent:
-            raise AdminDenied("Local SIM account namespace must match the verified agent pin")
-        self.store, self.principal = store, principal
-        self.scope = dict(account=account, agent=agent, strategy=strategy, venue="sim",
-                          mode="SIM", client=principal.client)
-        exact_scope(dict(self.scope, tool="sm_sim_order"))
-
-    def pin(self, tool):
-        if tool not in OPERATIONAL_TOOLS:
-            raise AdminDenied("Tool not governed in this profile")
-        scope = dict(self.scope, tool=tool)
-        grant_id = self.store.pin(self.principal, scope)
-        def authorize(effect, operation=None):
-            return self.store.admit(self.principal, scope, grant_id, effect, operation=operation)
-        return authorize
-
-    def recovery_allowed(self, operation):
-        return self.store.recovery_allowed(self.principal, self.scope, operation)
-
-    def allows(self, tool):
-        try:
-            if tool == RECOVERY_TOOL:
-                return self.store.authorized(self.principal, dict(self.scope, mode="READ_ONLY", tool=tool))
-            self.pin(tool)
-            return True
-        except (AdminDenied, OSError, sqlite3.Error):
-            return False

@@ -22,7 +22,7 @@ class OfflineVenueFeeTest(unittest.TestCase):
                        dict(price="1.001"),dict(shares=True),dict(venue="unknown"),dict(market_ref=" ")):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 self.fee(**change)
-        sim=self.fee(venue="simmer_sim",maker_taker="lmsr",market_rate=None)
+        sim=self.fee(venue="offline_sim",maker_taker="lmsr",market_rate=None)
         self.assertEqual((sim.currency,sim.exact_model_fee),("SIM",0))
 
     def test_kalshi_base_rounding_buy_sell_and_membership(self):

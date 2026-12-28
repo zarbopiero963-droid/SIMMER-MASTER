@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from simmer_master.agents import AgentViews
-from simmer_master.rest_reads import ProviderError
+from simmer_master.provider_http import ProviderError
 from simmer_master.risk.policy import ReserveBook, RiskRefusal
 from simmer_master.strategy_jobs import StrategyJobs, _select_accounting_rows
 from simmer_master.wallet.profiles import ManagedSIMProfile, WalletProfileError

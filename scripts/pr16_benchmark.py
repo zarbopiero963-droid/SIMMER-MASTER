@@ -33,7 +33,7 @@ async def run():
                         samples = []
                         for i in range(1050):
                             start = time.monotonic_ns()
-                            readout = await m.call_tool("sm_get_health")
+                            readout = await m.call_tool("sm_capabilities")
                             elapsed = (time.monotonic_ns()-start)/1e6
                             assert not readout.is_error and readout.structured_content["provenance"]=="fixture"
                             if i >= 50:

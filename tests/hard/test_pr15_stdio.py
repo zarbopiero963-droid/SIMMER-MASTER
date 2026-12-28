@@ -12,15 +12,14 @@ from jsonschema import Draft202012Validator
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.exceptions import MCPError
-from pydantic import AnyUrl
 
 from simmer_master.mcp.registry import canonical, pack
 from simmer_master.mcp.resources import URI
 from simmer_master.storage.journal import Journal
 
-FLAGS = ("CATALOG", "PORTFOLIO", "RISK_READS", "EVENTS", "AGENT_VIEWS", "REPLAY", "PUBLIC_SKILLS")
+FLAGS = ("EVENTS", "AGENT_VIEWS")
 ENV = {key: value for key, value in os.environ.items() if key in {"PATH", "PYTHONPATH", "SYSTEMROOT"}}
-ARGS = ["-m", "simmer_master.mcp_stdio", "--build-sha", "1"*40]
+ARGS = ["-m", "simmer_master.mcp_stdio"]
 
 
 class StdioGatewayTests(unittest.TestCase):
@@ -28,15 +27,15 @@ class StdioGatewayTests(unittest.TestCase):
         async def interact(directory, profile, modern):
             full = profile == "full"
             flags = {"SIMMER_MASTER_ENABLE_" + flag: "1" for flag in FLAGS} if full else {}
-            args = [*ARGS, "--evidence-dir", directory + "/receipts"]
-            stems = ["pr02"]
+            args = [*ARGS]
+            stems = ["pr14"]
             if full:
                 root = Path(directory, "journal")
                 root.mkdir(mode=0o700)
                 Journal(root, "orders-fixture", create=True)
                 args += ["--journal-dir", directory + "/journal", "--journal-scope", "orders-fixture",
-                         "--orders-fixture", "--sim-order-fixture"]
-                stems += ["pr04", "pr05", "pr06", "pr07", "pr09", "pr10", "pr11", "pr12", "pr14"]
+                         "--orders-fixture"]
+                stems += ["pr05", "pr09", "pr11", "pr12"]
             if profile == "score":
                 root = Path(directory, "score")
                 root.mkdir(mode=0o700)
@@ -75,16 +74,15 @@ class StdioGatewayTests(unittest.TestCase):
                             Draft202012Validator(tool.output_schema).validate(got.structured_content)
                         if full:
                             lookup = {t.name: t for t in actual}
-                            self.assertFalse(lookup["sm_sim_batch"].annotations.read_only_hint)
-                            self.assertFalse(lookup["sm_sim_batch"].annotations.open_world_hint)
-                            self.assertTrue(lookup["sm_sim_order"].annotations.read_only_hint)
+                            self.assertFalse(lookup["sm_delete_orders_order_id"].annotations.read_only_hint)
+                            self.assertFalse(lookup["sm_delete_orders_order_id"].annotations.open_world_hint)
                             result = await m.call_tool("sm_backtest_report", {"fixture_ref":"pr14-synthetic-v1"})
                             self.assertFalse(result.is_error)
                             self.assertEqual(result.structured_content["provenance"], "derived")
                         if profile == "score":
                             lookup = {t.name: t for t in actual}
                             self.assertFalse(lookup["sm_sim_dutch_order"].annotations.read_only_hint)
-                            self.assertNotIn("sm_sim_batch", lookup)
+                            self.assertNotIn("sm_delete_orders_order_id", lookup)
                         forbidden = await m.call_tool("sm_wallet_link", {})
                         self.assertTrue(forbidden.is_error)
                         self.assertEqual(forbidden.structured_content["error"]["code"], "POLICY_DENIED")
@@ -110,48 +108,47 @@ class StdioGatewayTests(unittest.TestCase):
                 self.assertEqual(base, anyio.run(interact, d, "base", modern))
 
     def test_raw_stdout_json_only_and_eof(self):
-        with tempfile.TemporaryDirectory() as d:
-            frames = [
-                {"jsonrpc":"2.0","method":"initialize","id":1,"params":{
-                    "protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"pr15-fixture","version":"1"}}},
-            ]
-            command = [sys.executable,*ARGS,"--evidence-dir",d]
-            with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.PIPE, env=ENV) as child:
-                init = (canonical(frames[0]) + "\n").encode()
-                # Timeout the first-line handshake too, without relying on process EOF.
-                import selectors
-                with selectors.DefaultSelector() as selector:
-                    selector.register(child.stdout, selectors.EVENT_READ)
-                    try:
-                        child.stdin.write(init)
-                        child.stdin.flush()
-                        self.assertTrue(selector.select(12), "No initialize response")
-                        first = json.loads(child.stdout.readline())
-                        self.assertEqual(first["id"], 1)
-                        self.assertEqual(first["jsonrpc"], "2.0")
-                        child.stdin.write(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
-                        request = {"jsonrpc":"2.0","method":"tools/call","id":2,"params":{
-                            "name":"sm_get_health","arguments":{"unexpected":1}}}
-                        child.stdin.write((canonical(request)+"\n").encode())
-                        child.stdin.flush()
-                        self.assertTrue(selector.select(12), "No call response")
-                        second=json.loads(child.stdout.readline())
-                        self.assertEqual(second["id"],2)
-                        self.assertTrue(second["result"]["isError"])
-                        self.assertEqual(second["result"]["structuredContent"]["error"]["code"],"VALIDATION_ERROR")
-                        child.stdin.close()
-                        self.assertEqual(child.wait(timeout=12),0)
-                        self.assertEqual(child.stdout.read(),b"")
-                    finally:
-                        if child.poll() is None:
-                            child.kill()
+        frames = [
+            {"jsonrpc":"2.0","method":"initialize","id":1,"params":{
+                "protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"pr15-fixture","version":"1"}}},
+        ]
+        command = [sys.executable,*ARGS]
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.PIPE, env=ENV) as child:
+            init = (canonical(frames[0]) + "\n").encode()
+            # Timeout the first-line handshake too, without relying on process EOF.
+            import selectors
+            with selectors.DefaultSelector() as selector:
+                selector.register(child.stdout, selectors.EVENT_READ)
+                try:
+                    child.stdin.write(init)
+                    child.stdin.flush()
+                    self.assertTrue(selector.select(12), "No initialize response")
+                    first = json.loads(child.stdout.readline())
+                    self.assertEqual(first["id"], 1)
+                    self.assertEqual(first["jsonrpc"], "2.0")
+                    child.stdin.write(b'{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
+                    request = {"jsonrpc":"2.0","method":"tools/call","id":2,"params":{
+                        "name":"sm_capabilities","arguments":{"unexpected":1}}}
+                    child.stdin.write((canonical(request)+"\n").encode())
+                    child.stdin.flush()
+                    self.assertTrue(selector.select(12), "No call response")
+                    second=json.loads(child.stdout.readline())
+                    self.assertEqual(second["id"],2)
+                    self.assertTrue(second["result"]["isError"])
+                    self.assertEqual(second["result"]["structuredContent"]["error"]["code"],"VALIDATION_ERROR")
+                    child.stdin.close()
+                    self.assertEqual(child.wait(timeout=12),0)
+                    self.assertEqual(child.stdout.read(),b"")
+                finally:
+                    if child.poll() is None:
+                        child.kill()
 
     def test_invalid_configuration_stderr_only_before_fixture_io(self):
         with tempfile.TemporaryDirectory() as d:
             path = Path(d, "must-not-exist")
-            args = [sys.executable, *ARGS, "--evidence-dir", str(path)]
-            for flags in ({"SIMMER_MASTER_ENABLE_REPLAY":"wrong"}, {"SIMMER_MASTER_ENABLE_PUBLIC_SKILLS":"1"}):
+            args = [sys.executable, *ARGS, "--event-feed-dir", str(path)]
+            for flags in ({"SIMMER_MASTER_ENABLE_EVENTS":"wrong"}, {}):
                 result = subprocess.run(args, input=b"", capture_output=True, timeout=12, env={**ENV,**flags})
                 self.assertEqual(result.returncode, 2)
                 self.assertEqual(result.stdout, b"")

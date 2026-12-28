@@ -13,10 +13,11 @@ from .strategy_drafts import DraftError, DraftStore, _encode, _id, _revision
 
 _PROFILES = frozenset({
     ('sx_bet', 'TORONTO'), ('sx_bet', 'LIVE'),
-    ('simmer', 'SIM'), ('simmer', 'LIVE'),
     ('kalshi', 'DEMO'), ('kalshi', 'LIVE'),
     ('polymarket', 'PAPER'), ('polymarket', 'LIVE'),
 })
+# Removed provider: its drafts can still be copied out, never into.
+_RETIRED = frozenset({('simmer', 'SIM'), ('simmer', 'LIVE')})
 _PENDING = (
     'target_market_and_outcome', 'target_capabilities', 'target_simulated_quantities',
     'target_fees', 'target_liquidity_and_book', 'target_order_limits_and_precision',
@@ -36,7 +37,7 @@ def _assert_binding(source, target):
         raise DraftError('Explicit shared local database and source/target scopes required')
     a, b = source.scope, target.scope
     if (a['subject'] != b['subject']
-            or (a['provider'], a['environment']) not in _PROFILES
+            or (a['provider'], a['environment']) not in _PROFILES | _RETIRED
             or (b['provider'], b['environment']) not in _PROFILES
             or (a['provider'], a['environment']) == (b['provider'], b['environment'])):
         raise DraftError('Distinct supported profiles belonging to one owner required')
