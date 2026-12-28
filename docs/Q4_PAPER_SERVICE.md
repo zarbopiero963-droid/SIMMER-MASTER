@@ -286,6 +286,7 @@ non è in questa tabella viene rifiutato.
   letture, e lo considera vecchio quanto l'ultimo avanzamento. All'avvio serve quindi circa un minuto. Dopo
   180 secondi di minuto fermo la condizione è sconosciuta: succede sempre nell'intervallo, dopo i primi tre minuti. Un
   ritardo costante della fonte non si può riconoscere.
+  Prove su ordine casa-trasferta e formati: `evidence/kalshi-soccer-20261228/README.md`.
 - Periodi accettati: `1H`, `HT`, `2H` su Polymarket; `1st`, `Halftime`, `2nd` su Kalshi. **Supplementari e rigori restano sconosciuti**, perché non è noto come li scriva
   il provider. Nell'intervallo il punteggio c'è, il minuto no.
 - Un dato assente, scritto in un'altra forma (per esempio `45+2`) o aggiornato dal provider da più di
