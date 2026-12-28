@@ -2,8 +2,8 @@
 import hashlib
 import sqlite3
 
-from .portfolio import fields,page,typed
-from .rest_reads import ProviderError
+from .projections import fields,page,typed
+from .provider_http import ProviderError
 from .risk.policy import RiskRefusal,identifier
 from .strategy_jobs import accounting_rows
 

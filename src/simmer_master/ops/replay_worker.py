@@ -15,7 +15,7 @@ from typing import Mapping
 
 from ..replay.backtest import replay
 from ..replay.tapes import load, parse
-from ..rest_reads import ProviderError
+from ..provider_http import ProviderError
 from ..storage.journal import side_file
 
 IDENT = re.compile(r"[a-z][a-z0-9_-]{0,31}\Z")

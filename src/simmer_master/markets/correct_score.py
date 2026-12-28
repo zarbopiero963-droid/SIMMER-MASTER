@@ -4,8 +4,8 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import re
 
-from ..portfolio import fields, page, typed
-from ..rest_reads import ProviderError
+from ..projections import fields, page, typed
+from ..provider_http import ProviderError
 
 _REF = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _SCORE = re.compile(r"(?:[0-9]|[1-9][0-9])-(?:[0-9]|[1-9][0-9])")

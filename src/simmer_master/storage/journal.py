@@ -281,7 +281,7 @@ class Journal:
                                  max_sell_shares=None, starts_at, expires_at,
                                  total_buy_sim=None, total_sell_shares=None):
         """Create a private SIM grant with optional cumulative limits on claimed attempts."""
-        from ..execution.sim_preview import _positive_quantity
+        from ..quantities import _positive_quantity
 
         if journal_scope(agent) != self.scope:
             raise JournalDenied("Strategy grant belongs to another journal agent")
@@ -412,7 +412,7 @@ class Journal:
 
     def authorize_sim_strategy(self, grant_id, *, agent, strategy, market, side, action, quantity):
         """Check static scope and current status before reads; a claim checks again atomically."""
-        from ..execution.sim_preview import _positive_quantity
+        from ..quantities import _positive_quantity
 
         match(SCOPE, strategy)
         match(SCOPE, market)

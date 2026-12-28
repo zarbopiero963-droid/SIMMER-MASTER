@@ -14,7 +14,7 @@ import time
 import anyio
 import httpx
 
-from simmer_master.rest_reads import HttpResponse, ProviderError, _json_object, _status_error
+from simmer_master.provider_http import HttpResponse, ProviderError, _json_object, _status_error
 
 _ORIGIN = "https://clob.polymarket.com"
 _CONDITION = re.compile(r"0x[0-9a-f]{64}")

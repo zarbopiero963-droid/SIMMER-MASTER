@@ -1,7 +1,7 @@
 """PR14 local replay, closed diagnostics, and optional minimized public metadata."""
 import re
 
-from ..portfolio import fields,page,typed
+from ..projections import fields,page,typed
 from ..rest_reads import ProviderError,_json_object,SimmerRestReads
 from .tapes import load,candles,TapeError
 from .backtest import replay

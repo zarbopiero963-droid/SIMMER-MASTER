@@ -9,7 +9,7 @@ from threading import Event
 from time import time
 
 from ..financial_policy import require_sim_process
-from ..rest_reads import ProviderError
+from ..provider_http import ProviderError
 from .replay_worker import ReplayWorker, configured_manifest, scalar, SHA
 from .rollback import restore, snapshot
 from .watchdog import signal_manager

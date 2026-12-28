@@ -11,7 +11,7 @@ import json
 import re
 
 from .execution.sim_order import Order, ProviderSimPost, SimOrders, SimPost, _require_lane
-from .execution.sim_preview import MAX_QUANTITY_CHARS, _positive_quantity
+from .quantities import MAX_QUANTITY_CHARS, _positive_quantity
 from .policy import validate_sim_trade_market
 from .portfolio import (PortfolioReads, reject, safe_position_ref, verify_no_populated_other_venue,
                         verify_sim_projection_scope)
