@@ -11,7 +11,7 @@ from types import MappingProxyType
 from urllib.parse import urlsplit
 
 from simmer_master.catalog import CatalogReads
-from simmer_master.rest_reads import ProviderError
+from simmer_master.provider_http import ProviderError
 from simmer_master.storage.journal import Journal
 
 _ROUTES = MappingProxyType({

@@ -1,7 +1,7 @@
 """Bind verified observation receipts to private storage; local ranges have no egress."""
 import re
 
-from .rest_reads import ProviderError
+from .provider_http import ProviderError
 from .sim_catalog_history_store import PRICE_CIVIL, PRICE_OFFSET, SimCatalogHistoryStore
 
 _READABLE = {PRICE_OFFSET, PRICE_CIVIL}

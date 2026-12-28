@@ -1,6 +1,6 @@
 """PR10 read projection. Unscoped monitor routes intentionally do not run."""
 from decimal import Decimal
-from ..portfolio import fields, page, typed
+from ..projections import fields, page, typed
 from ..rest_reads import ProviderError, SimmerRestReads, _json_object
 from .monitors import ratio
 from .policy import RiskRefusal

@@ -8,7 +8,7 @@ import re
 from time import time
 from uuid import uuid4
 
-from .rest_reads import ProviderError
+from .provider_http import ProviderError
 from .sim_catalog_scope import MAX_PAGE, MAX_WINDOW, SimCatalogScope
 
 MAX_REQUESTS = 20

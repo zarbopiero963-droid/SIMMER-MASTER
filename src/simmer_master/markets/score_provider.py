@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 from simmer_master.catalog import CatalogReads, ident, rows
 from simmer_master.markets.correct_score import _SCORE, deny
-from simmer_master.portfolio import fields, page, typed
+from simmer_master.projections import fields, page, typed
 
 
 @dataclass(frozen=True)

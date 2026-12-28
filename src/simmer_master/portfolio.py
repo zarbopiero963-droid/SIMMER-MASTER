@@ -10,6 +10,7 @@ import re
 from .operating_mode import require_current_sim_read
 from .policy import PolicyViolation, sim_trade_window, validate_sim_trade_market
 from .rest_reads import ProviderError, SimmerRestReads, _decimal, _json_object, _timestamp
+from .projections import fields, page, typed
 
 PORTFOLIO_DISPATCH = {
     "sm_positions": "positions", "sm_positions_expiring": "expiring",
@@ -69,21 +70,6 @@ def _timestamp_utc_key(value: str) -> tuple[datetime, int]:
         raise ValueError("Invalid provider UTC offset.")
     instant = datetime.fromisoformat(value[:19] + offset).astimezone(timezone.utc)
     return instant, int(fraction.ljust(9, "0"))
-
-
-def page(limit, *, mode="none", offset=None, total=None, more=False, cursor=None):
-    return dict(mode=mode, limit=limit, offset=offset, total=total,
-                next_cursor=cursor, truncated=more)
-
-
-def typed(name, records, paging):
-    return dict(schema_id=name, records=records, status="available" if records else "empty_documented",
-                result=None, page=paging)
-
-
-def fields(**values):
-    return [dict(field_id=k, kind=kind, value=value, unit=unit)
-            for k, (kind, value, unit) in values.items() if value is not None]
 
 
 # A filtered response can still serialize neutral placeholders for other venues.

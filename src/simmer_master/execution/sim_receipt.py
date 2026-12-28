@@ -14,11 +14,11 @@ import re
 
 from .sim_lifecycle import FillBinding, FillObservation, ReconciledFill, reconcile_fill
 from .sim_order import Order
-from .sim_preview import MAX_QUANTITY_CHARS
+from ..quantities import MAX_QUANTITY_CHARS
 from ..portfolio import safe_position_ref
 from ..settlement_sim import ObservedSimAccounting, SimAccountingSnapshot
 from ..sim_monetary_units import Amount, Denomination, Unit
-from ..rest_reads import ProviderError
+from ..provider_http import ProviderError
 
 
 @dataclass(frozen=True)

@@ -173,7 +173,7 @@ class OfflineSdkReadGuard:
             or not set(params or ()) <= _ALLOWED_PARAMS
         ):
             raise SDKGuardError("SDK parity lane denied method, route or query before transport.")
-        from simmer_master.rest_reads import _timestamp
+        from simmer_master.provider_http import _timestamp
         query = deepcopy(params or {})
         if "since" in query:
             try:
@@ -189,7 +189,7 @@ class OfflineSdkReadGuard:
 
     def briefing(self, *, since: str | None = None) -> dict:
         if since is not None:
-            from simmer_master.rest_reads import _timestamp
+            from simmer_master.provider_http import _timestamp
             try:
                 _timestamp(since)
             except ValueError:
@@ -267,7 +267,7 @@ class GuardedSdkBriefing:
         self.__client = client
 
     def _dispatch(self, method, path, params, overrides):
-        from simmer_master.rest_reads import _json_object, _timestamp
+        from simmer_master.provider_http import _json_object, _timestamp
         if method != "GET" or path != "/api/sdk/briefing" or overrides or type(params) is not dict:
             raise SDKGuardError("SDK read outside the configured method or route.")
         if not params.keys() <= _ALLOWED_PARAMS:
@@ -362,7 +362,7 @@ class GuardedSdkRouteReads:
 
     def read(self, path, query, send):
         from decimal import Decimal
-        from simmer_master.rest_reads import _json_object, _status_error
+        from simmer_master.provider_http import _json_object, _status_error
         try:
             plan = _route_plan(path, query)
         except (ValueError, ArithmeticError):

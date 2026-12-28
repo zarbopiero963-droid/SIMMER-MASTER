@@ -15,12 +15,12 @@ import httpx
 
 from ..operating_mode import OperatingMode, select_profile
 from ..policy import PROVIDER_ORIGIN
-from ..rest_reads import HttpResponse, ProviderError, _MAX_BODY, _json_object, _status_error
+from ..provider_http import HttpResponse, ProviderError, _MAX_BODY, _json_object, _status_error
 from ..storage.journal import (
     GRANT, SCOPE, Journal, JournalDenied, StrategyAuthorizationDenied, journal_scope, match,
 )
 from .sim_kill_switch import AutomationKillSwitch
-from .sim_preview import MAX_QUANTITY_CHARS, _positive_quantity
+from ..quantities import MAX_QUANTITY_CHARS, _positive_quantity
 
 _ROUTE = PROVIDER_ORIGIN + "/api/sdk/trade"
 _BASE = {"market_id", "action", "side", "venue", "dry_run", "idempotency_key"}

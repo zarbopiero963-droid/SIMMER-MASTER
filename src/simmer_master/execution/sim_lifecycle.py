@@ -14,7 +14,7 @@ import re
 
 from .sim_movement import SimMovement, verify_isolated_fill, verify_authorized_fill
 from .sim_order import Order, deny
-from .sim_preview import MAX_QUANTITY_CHARS
+from ..quantities import MAX_QUANTITY_CHARS
 from ..storage.journal import Journal, JournalDenied
 
 
