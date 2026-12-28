@@ -4,7 +4,7 @@ import unittest
 
 import httpx
 
-from simmer_master.rest_reads import ProviderError
+from simmer_master.provider_http import ProviderError
 from simmer_master.wallet.rewards import PublicMarketRewards, _project
 
 

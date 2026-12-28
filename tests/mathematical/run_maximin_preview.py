@@ -10,7 +10,7 @@ import random
 
 from simmer_master.execution.dutching import quote_plan_maximin
 from simmer_master.markets.correct_score import Quote,ScoreBook
-from simmer_master.rest_reads import ProviderError
+from simmer_master.provider_http import ProviderError
 
 SEED=905233
 COUNT=100_000

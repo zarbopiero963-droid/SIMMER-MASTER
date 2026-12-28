@@ -36,6 +36,10 @@ ERRORS = {
     "VALIDATION_ERROR": "Arguments do not satisfy the read-only contract.",
     "UPSTREAM_UNAVAILABLE": "The local record is unavailable.",
     "POLICY_DENIED": "This operation is not enabled in the configured local scope.",
+    "BLOCKED_AUTHORIZATION": "Local previews only: no order is ever sent.",
+    "BLOCKED_PROVIDER_CONTRACT": "The market data were not verified.",
+    "SCOPE_DENIED": "The requested scope is outside the configured local scope.",
+    "AMBIGUOUS_COMMIT": "A local attempt cannot be repeated. Check the local operation status.",
     "IDEMPOTENCY_CONFLICT": "The key is bound to another local instruction.",
     "SCHEMA_MISMATCH": "The local projection did not match the frozen contract.",
 }

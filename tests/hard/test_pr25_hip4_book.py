@@ -3,7 +3,7 @@ import json
 import unittest
 
 import httpx
-from simmer_master.rest_reads import ProviderError
+from simmer_master.provider_http import ProviderError
 from simmer_master.venues.hyperliquid import PublicHip4Book, URL
 
 
