@@ -951,6 +951,7 @@ class PaperStrategyEngine:
         now_ms = _ts(now_ms)
         with self._ledger._connect() as con:
             if not self._ready(con):
+                self.forget_prices([getattr(snapshot, "token", None)])  # nothing is looked at meanwhile
                 return {"status": "NOT_ARMED", "results": []}
             try:
                 bids, asks = self._book(snapshot, getattr(snapshot, "token", None), now_ms)

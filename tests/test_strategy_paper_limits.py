@@ -300,8 +300,13 @@ class LimitTests(EngineTests):
         self.assertNotEqual(self.changes(2700), {})
         self.assertEqual([self.changes(second) for second in (2000, 2299)], [{}, {}])  # the local clock went back: from the beginning
         self.assertEqual(set(self.changes(2300)), {"bid_change_5m", "ask_change_5m"})
+        self.engine.halt(now_ms=2301000)
+        self.step(2302)
+        self.engine.release(now_ms=2303000), self.engine.arm()
+        self.assertEqual([self.changes(second) for second in (2601, 2900)], [{}, {}])  # what happened during the halt is not known
+        self.assertNotEqual(self.changes(2901), {})
         self.restart()
-        self.assertEqual(self.changes(2600), {})
+        self.assertEqual(self.changes(3300), {})
 
     def test_a_rule_on_a_change_decides(self):
         self.add("s", recipe(branch({"op": "GTE", "field": "ask_change_5m", "value": "9.5"})))

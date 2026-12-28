@@ -363,9 +363,10 @@ non è in questa tabella viene rifiutato.
   quel provider. In entrambi i casi si fermano anche le protezioni e la posizione compare tra quelle non protette.
 - **Variazioni di prezzo:** `ask_change_15m` maggiore o uguale a 10 vuol dire che il miglior prezzo di acquisto è salito di almeno il 10% in un quarto d'ora
   (da 0,40 a 0,44; in quote decimali è una **discesa**, da 2,50 a 2,27). È relativa al prezzo di allora, non in punti, ed è arrotondata a sei decimali.
-  Serve l'intera finestra di osservazione continua: dopo un avvio, un incidente o una riapertura del feed la condizione è sconosciuta
-  finché non sono passati di nuovo 5, 15 o 60 minuti. Conta l'ora in cui il programma ha visto il prezzo. Pochi rifiuti isolati, che
-  non aprono un incidente, non azzerano la finestra. Su prezzi molto bassi un solo centesimo è già una variazione grande.
+  Serve l'intera finestra di osservazione continua: dopo un avvio, un incidente, un `halt`, una riapertura del feed o più di un minuto senza
+  un prezzo valido (con `poll_ms` alto, tre giri) la condizione è sconosciuta
+  finché non sono passati di nuovo 5, 15 o 60 minuti. Conta l'ora in cui il programma ha visto il prezzo. Rifiuti più brevi di
+  così non azzerano la finestra. Su prezzi molto bassi un solo centesimo è già una variazione grande.
 - **`minutes_to_start`** è l'orario in calendario, non il fischio d'inizio: con un ritardo diventa negativo a partita non
   cominciata, e se il provider sposta la partita segue il nuovo orario. Esempio: solo nell'ultima ora prima dell'inizio, `BETWEEN` 0 e 60. Fonte Polymarket:
   orario del mercato, solo se il suo unico evento pubblica lo stesso; letto ogni 15 secondi circa. Fonte Kalshi: `start_date`

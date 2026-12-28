@@ -269,6 +269,27 @@ class PolymarketTests(ServiceCase):
                 await self.until(lambda: engine.step.call_count > seen + 3, tick=True)
                 self.assertEqual([call.args for call in forget.call_args_list].count(([LONG],)), 1)  # only at the start
 
+    async def test_a_quiet_book_is_known_and_a_silence_is_not(self):
+        engine = self.open("POLYMARKET")
+        self.add(engine, "POLYMARKET", rules=[branch(cond("GTE", 1000000))])
+        program = self.service(polymarket=engine)
+        with patch.object(service_module, "_PRICE_GAP_S", 0.15), patch.object(engine, "forget_prices", wraps=engine.forget_prices) as forget:
+            async with self.running(program):
+                await self.until(lambda: self.strategy(engine)["last_book_ms"] is not None, tick=True)
+                await asyncio.sleep(0.4)  # the same book all this time: nothing is asked, and nothing is unknown
+                accepted = program.status()["feeds"][0]["accepted"]
+                await self.until(lambda: program.status()["feeds"][0]["accepted"] > accepted, tick=True)
+                self.assertEqual(forget.call_count, 1)
+                with patch.object(service_module, "_DOWN_AFTER", 10**9):  # refused for longer than that, without an incident
+                    self.world.rest_asks = [level("0.9")]
+                    self.world.stamp = now()
+                    await asyncio.sleep(0.4)
+                    self.assertEqual(forget.call_count, 1)
+                    self.world.rest_asks = None
+                    accepted = program.status()["feeds"][0]["accepted"]
+                    await self.until(lambda: program.status()["feeds"][0]["accepted"] > accepted)
+                self.assertEqual((forget.call_count, engine.incidents()), (2, []))
+
     async def test_a_silent_socket_does_not_blind_what_is_held(self):
         """#277 R1 N1: the book does not move, so nothing else would ask REST whether it is still true."""
         engine = self.open("POLYMARKET")

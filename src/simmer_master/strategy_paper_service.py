@@ -43,6 +43,7 @@ _GAME_EVERY_S, _GAME_PAUSE_S = 15, 0.5  # for one market; between two markets
 _START_EVERY_S = 300  # Kalshi: a route of its own for something that rarely changes
 _GAME_AHEAD_MS = 5000  # how far ahead of this clock the time of the provider can be
 _GAME_NOTE_EVERY_S = 600  # the same reason, for one market
+_PRICE_GAP_S = 60  # a price not known for longer than this interrupts its history
 _CONFIRM_EVERY_S = 60  # a book that does not move, while something is held
 _RESULT_EVERY_S, _RATE_PAUSE_S, _MAX_PAUSE_S, _MAX_FILE = 60, 300, 300, 256 * 1024
 _SELECT_EVERY_S = 600
@@ -103,7 +104,7 @@ class _Source:
         self.good = set()  # outcomes that work while another one keeps the market down
         self.trouble, self.recorded = None, None  # incident to record, and the one already recorded
         self.game = None  # what the provider last told of the game, if a rule asks for it
-        self.offered = set()  # outcomes this feed has already given a book of
+        self.known = {}  # outcome -> last moment this feed knew its price
         self.start = None  # (when it was read, published start of the game), likewise
         self.gameless, self.game_notes = None, {}  # why there is none, already recorded; code -> when it was last recorded
         self.view = {"state": "STARTING", "code": None, "accepted": 0, "refused": 0, "restarts": 0, "last_ok_ms": None,
@@ -144,9 +145,8 @@ class _Source:
     def _offer(self, snapshot):
         now = self.service.clock()
         self._report()
-        if snapshot.token not in self.offered:
-            self.offered.add(snapshot.token)
-            self.engine.forget_prices([snapshot.token])
+        if time.monotonic() - self.known.get(snapshot.token, -_PRICE_GAP_S) >= max(_PRICE_GAP_S, 3 * self.service.poll):
+            self.engine.forget_prices([snapshot.token])  # the first book, or the first after a silence
         if self.service.guard(self.engine.behind, snapshot.token, snapshot.event_ms):
             self.view["refused"] += 1
             return self._state("DOWN", "BOOK_OLDER_THAN_LAST")  # typically the local clock went back
@@ -155,6 +155,7 @@ class _Source:
         if status == "NO_QUALIFIED_BOOK":
             return self._refuse(status, snapshot.token)
         self.streak[snapshot.token] = 0
+        self.known[snapshot.token] = time.monotonic()
         self.view["accepted"] += 1
         self.view["last_ok_ms"] = now
         if any(self.streak[token] >= _DOWN_AFTER for token in self.tokens):
@@ -421,6 +422,8 @@ class PolymarketSource(_Source):
                         else:
                             self.confirmed[asset] = time.monotonic()
                             self._offer(snapshot)
+                    else:
+                        self.known[asset] = time.monotonic()  # the stream still has the book already examined
         finally:
             try:
                 try:
