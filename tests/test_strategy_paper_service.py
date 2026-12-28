@@ -260,11 +260,14 @@ class PolymarketTests(ServiceCase):
     async def test_a_feed_that_opens_does_not_know_the_earlier_prices(self):
         engine = self.open("POLYMARKET")
         self.add(engine, "POLYMARKET", rules=[branch(cond("GTE", 1000000))])
-        engine._prices[LONG] = ["from an earlier feed"]
-        async with self.running(self.service(polymarket=engine)):
-            await self.until(lambda: self.strategy(engine)["last_book_ms"] is not None, tick=True)
-            await self.until(lambda: self.program.status()["feeds"][0]["accepted"] > 3, tick=True)
-            self.assertEqual(len(engine._prices[LONG]), 1)  # the same price since then
+        engine.step = Mock(return_value={"status": "EVALUATED"})
+        with patch.object(engine, "forget_prices", wraps=engine.forget_prices) as forget:
+            async with self.running(self.service(polymarket=engine)):
+                await self.until(lambda: engine.step.called, tick=True)
+                self.assertEqual([call.args for call in forget.call_args_list].count(([LONG],)), 1)
+                seen = engine.step.call_count
+                await self.until(lambda: engine.step.call_count > seen + 3, tick=True)
+                self.assertEqual([call.args for call in forget.call_args_list].count(([LONG],)), 1)  # only at the start
 
     async def test_a_silent_socket_does_not_blind_what_is_held(self):
         """#277 R1 N1: the book does not move, so nothing else would ask REST whether it is still true."""
