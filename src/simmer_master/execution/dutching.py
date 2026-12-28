@@ -89,7 +89,7 @@ def quote_plan_maximin(book, market_ids, budget_sim, *, now):
     legs = []
     for mid in ids:
         q = by_id[mid]
-        sim_base = venue_fee_component(venue="simmer_sim", market_ref=mid, maker_taker="lmsr",
+        sim_base = venue_fee_component(venue="offline_sim", market_ref=mid, maker_taker="lmsr",
                                        shares="1", price=q.yes_price, market_rate=None)
         raw_cost = Fraction(q.yes_price) * (1 + Fraction(q.fee_rate)) + sim_base.exact_model_fee
         scaled = raw_cost * SCALE

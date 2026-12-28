@@ -1,8 +1,8 @@
 # U-98-INSTALL — risorsa MCP privata dietro HTTPS
 
-Il profilo installabile è **OAuth, health-only**, non una distribuzione
+Il profilo installabile è **OAuth, solo verifica del gateway**, non una distribuzione
 del server di autorizzazione né un accesso ChatGPT già qualificato. Non
-carica credenziali Simmer, non espone strumenti operativi, non effettua
+carica credenziali dei provider, non espone strumenti operativi, non effettua
 fallback a STDIO, bearer locale o un altro provider. Riuso: bundle sigillato
 R26, Uvicorn, resource server OAuth esistente (introspezione HTTPS RFC 7662),
 Nginx e systemd. Il client può scoprire la risorsa per mezzo dei metadata
@@ -48,7 +48,7 @@ Non eseguire su una VPS esistente senza autorizzazione al deploy.
    di header/token; usare status, esiti HTTP e ID redatti.
 5. Le prove attese su https://HOST/.well-known/oauth-protected-resource/mcp
    sono 200 e risorsa canonica, su /mcp senza token 401, con token corretto
-   discovery del solo sm_get_health. Identità/token non vanno inseriti
+   discovery del solo sm_capabilities. Identità/token non vanno inseriti
    nella riga di comando. Verificare che istruzioni non autorizzate siano
    negate e che il listener privato non sia raggiungibile dall'esterno.
    Per avvio automatico usare systemctl enable simmer-mcp dopo il collaudo.

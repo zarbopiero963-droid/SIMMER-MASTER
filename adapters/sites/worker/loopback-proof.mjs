@@ -17,13 +17,13 @@ const env = {SIMMER_R25_OWNER:owner,SIMMER_R25_RESOURCE:resource,SIMMER_R25_ROUT
 }};
 const request = () => new Request('https://isolated.invalid/mcp',{method:'POST',
   headers:{'oai-authenticated-user-id':owner,'content-type':'application/json'},
-  body:JSON.stringify({jsonrpc:'2.0',id:10,method:'tools/call',params:{name:'sm_get_health',arguments:{}}})});
+  body:JSON.stringify({jsonrpc:'2.0',id:10,method:'tools/call',params:{name:'sm_capabilities',arguments:{}}})});
 const reply = await worker.fetch(request(),env);
 const {id,result} = await reply.json();
 assert.equal(id,10);
 assert.equal(result.isError,false);
-assert.equal(result.structuredContent.data.up,true);
+assert.equal(result.structuredContent.data.component,'sm_capabilities');
 assert.equal(result.structuredContent.provenance,'fixture');
 assert.match(reply.headers.get('x-request-id'),/^[0-9a-f]{32}$/);
 assert.equal(result.structuredContent.request_id,reply.headers.get('x-request-id'));
-console.log('PASS local R25 JavaScript -> real Python MCP transport (provider fixture only)');
+console.log('PASS local R25 JavaScript -> real Python MCP transport (local fixture only)');
