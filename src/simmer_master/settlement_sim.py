@@ -75,7 +75,9 @@ class SimClose:
             if owner != pin:
                 reject("SCOPE_DENIED")
             verify_sim_projection_scope(raw)
-            positions = self.portfolio._decode_positions(owner, raw, require_owner=True)
+            # Quantity and owner decide a close; an expiry without offset is not interpreted.
+            positions = self.portfolio._decode_positions(owner, raw, require_owner=True,
+                                                         include_resolves_at=False)
         else:
             positions = self.portfolio._positions(require_owner=True)
         for market,side,on_hand,_ in positions:
@@ -366,7 +368,8 @@ def observe_sim_accounting(portfolio, *, intent, journal):
         reject("SCOPE_DENIED")
     verify_sim_projection_scope(raw)
     verify_no_populated_other_venue(raw)
-    rows = portfolio._decode_positions(pin, raw, require_owner=True, include_zero=True)
+    rows = portfolio._decode_positions(pin, raw, require_owner=True, include_zero=True,
+                                       include_resolves_at=False)
     holding = next((shares for market, side, shares, _ in rows
                     if (market, side) == (intent.market, intent.side)), None)
     holding_at = now(balance_at)

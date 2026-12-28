@@ -106,7 +106,7 @@ Nello storico l'identificativo del trade è il campo `id`: è la forma osservata
 
 **Precisione osservata (run `sw-20261228-01`, 28/12).** Lo stesso BUY risulta di 4,050559169717788 azioni nello storico e di 4,0505591697 nella posizione, che pubblica 10 decimali. Posizione e trade si confrontano quindi fino all'ultimo decimale pubblicato (`POSITION_STEP`); il run considera proprie le azioni secondo il minore dei due valori. Il saldo (SW-RECON-02) resta confrontato con uguaglianza esatta: come il provider arrotonda l'addebito non è ancora noto, e una differenza deve risultare FAIL.
 
-**`resolves_at`** nelle posizioni SIM arriva senza fuso (`2029-02-13T23:30:00`). Il provider lo documenta come UTC (`docs_acquired/Get_Market.md`): il lettore lo espone con `Z`. Ogni altro orario senza fuso resta rifiutato.
+**`resolves_at`** nelle posizioni SIM arriva senza fuso (`2029-02-13T23:30:00`). Il fuso non viene presunto: lettura delle posizioni, chiusura e contabilità non usano la scadenza e non la interpretano; `sm_positions_expiring`, che la usa, continua a rifiutare la risposta.
 
 Se il provider accetta l'ordine ma la rilettura fallisce, l'evidenza riporta `order_accepted` e la ricevuta: il caso è BLOCKED e non viene ripetuto.
 
