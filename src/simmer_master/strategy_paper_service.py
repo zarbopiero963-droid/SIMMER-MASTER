@@ -38,6 +38,8 @@ from .strategy_paper_backup import BackupError, backup, restore, unfinished
 
 _READ_ERRORS = (poly.ReadError, KalshiReadError)
 _GAME_EVERY_S, _GAME_PAUSE_S = 15, 0.5  # for one market; between two markets
+_GAME_AHEAD_MS = 5000  # how far ahead of this clock the time of the provider can be
+_GAME_NOTE_EVERY_S = 600  # the same reason, for one market
 _RESULT_EVERY_S, _RATE_PAUSE_S, _MAX_PAUSE_S, _MAX_FILE = 60, 300, 300, 256 * 1024
 _SELECT_EVERY_S = 600
 _PAGE_PAUSE_S = 1  # between two pages: the feeds of the same provider use one channel
@@ -190,6 +192,10 @@ class PolymarketSource(_Source):
 
     gameless, game_seen = None, 0  # why there is no game, already recorded; the newest time the provider told
 
+    def __init__(self, *args):
+        super().__init__(*args)
+        self.game_notes = {}  # code -> when it was last recorded
+
     async def _follow_game(self):
         """On its own: a slow answer about the game never keeps a book, or a protection, waiting."""
         while True:
@@ -295,6 +301,8 @@ class PolymarketSource(_Source):
             return self._no_game(exc.code)
         if seen["updated_ms"] is not None and seen["updated_ms"] < self.game_seen:
             return  # an answer older than one already seen: what it says is no longer true
+        if (seen["updated_ms"] or 0) > self.service.clock() + _GAME_AHEAD_MS:
+            return self._no_game("GAME_TIME_AHEAD")  # and not remembered: it would hide the right ones that follow
         self.game_seen = max(self.game_seen, seen["updated_ms"] or 0)
         for refused, code in (("soccer" not in seen["tags"], "SPORT_UNSUPPORTED"),  # elsewhere order and clock are not proved
                               (not seen["live"], "GAME_NOT_LIVE"), (seen["period"] is None, "GAME_PERIOD_UNSUPPORTED"),
@@ -310,9 +318,9 @@ class PolymarketSource(_Source):
 
     def _no_game(self, code):
         self.game = None
-        if code != self.gameless:
+        if code != self.gameless and time.monotonic() - self.game_notes.get(code, -_GAME_NOTE_EVERY_S) >= _GAME_NOTE_EVERY_S:
             self.service.guard(self.engine.note, "GAME_UNAVAILABLE", now_ms=self.service.clock(), market=self.name(), code=code)
-            self.gameless = code
+            self.gameless, self.game_notes[code] = code, time.monotonic()
 
     async def run(self):
         service, rest = self.service, self.service.readers["POLYMARKET"]
@@ -376,6 +384,9 @@ class PolymarketSource(_Source):
                     incident, code = classify(failure)
                     if incident in DENIALS and self.trouble != (incident, code):
                         self._state("DENIED", code, incident=incident)
+                for exc in failures:  # whatever else ended the feed, this one stops the program
+                    if isinstance(exc, AccountingStopped):
+                        raise exc
 
 
 class KalshiSource(_Source):

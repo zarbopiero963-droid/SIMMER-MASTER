@@ -797,6 +797,78 @@ class LocalSafetyRegressionTests(ServiceCase):
             await asyncio.gather(task, return_exceptions=True)
         self.assertEqual(self.kinds(engine).count("GAME_UNAVAILABLE"), 1)
 
+    def followed(self):
+        """A market whose game is asked by hand."""
+        engine = self.open("POLYMARKET")
+        self.add(engine, "POLYMARKET", rules=[branch({"op": "GTE", "field": "goals_total", "value": 9})])
+        source = service_module.PolymarketSource(self.service(polymarket=engine), engine, POLY_REF, 60000)
+        source.tokens = {LONG: None}
+        return engine, source, lambda: [row["code"] for row in engine.events() if row["kind"] == "GAME_UNAVAILABLE"]
+
+    async def test_a_time_in_the_future_does_not_hide_the_right_ones(self):
+        """#272 R2-3"""
+        _, source, codes = self.followed()
+        with self.fast():
+            self.world.game = self.match(updated=now() + 3600_000)
+            await source._ask_game()
+            self.assertEqual((source.game, codes()), (None, ["GAME_TIME_AHEAD"]))
+            self.world.game = self.match(updated=now() - 500)
+            await source._ask_game()
+            self.assertEqual(source.game[1]["goals_total"], 1)
+            self.world.game = self.match(updated=now() + 3000)  # two clocks are never the same
+            await source._ask_game()
+            self.assertIsNotNone(source.game)
+
+    async def test_a_source_that_comes_and_goes_does_not_fill_the_events(self):
+        """#272 R2-5"""
+        _, source, codes = self.followed()
+        self.world.game = self.match()
+        clock = Mock(wraps=time, monotonic=Mock(return_value=1000.0))
+        with self.fast(), patch.object(service_module, "time", clock):
+            for _ in range(5):
+                for self.world.game_http in (500, 200):
+                    await source._ask_game()
+                    clock.monotonic.return_value += 15
+            self.assertEqual(len(codes()), 1)
+            self.world.game = self.match(live=False)  # another reason is not hidden
+            await source._ask_game()
+            self.assertEqual(codes()[1:], ["GAME_NOT_LIVE"])
+            self.world.game_http = 500
+            await source._ask_game()
+            self.assertEqual(len(codes()), 2)
+            clock.monotonic.return_value += 600  # and one that lasts is told again, once
+            for _ in range(3):
+                await source._ask_game()
+            self.assertEqual((len(codes()), codes()[2]), (3, codes()[0]))
+
+    async def test_an_accounting_error_of_the_game_is_never_lost(self):
+        """#272 R2-4: also when the feed ends in the same moment, for another reason or because nobody needs it."""
+        for reason in ("cancelled", "failed"):
+            with self.subTest(reason):
+                self.root = self.root.parent / self.root.name / reason
+                self.root.mkdir(mode=0o700)
+                _, source, _ = self.followed()
+                began = asyncio.Event()
+
+                async def broken(self):
+                    began.set()
+                    try:
+                        await asyncio.sleep(9)
+                    finally:
+                        raise service_module.AccountingStopped("LEDGER_FAILED")
+
+                async def ended(self, connect):
+                    await asyncio.sleep(9 if reason == "cancelled" else 0)
+                    raise service_module.FeedError("ANOTHER")
+                with patch.object(service_module.PolymarketSource, "_follow_game", broken), patch.object(service_module.MarketFeed, "run", ended):
+                    task = asyncio.create_task(source.run())
+                    await began.wait()
+                    if reason == "cancelled":
+                        task.cancel()
+                    with self.assertRaisesRegex(service_module.AccountingStopped, "^LEDGER_FAILED$"):
+                        await task
+                self.root = self.root.parent
+
     async def test_games_are_read_one_at_a_time(self):
         engine, inside, most = self.open("POLYMARKET"), [], []
         self.add(engine, "POLYMARKET", rules=[branch({"op": "GTE", "field": "goals_total", "value": 9})])
