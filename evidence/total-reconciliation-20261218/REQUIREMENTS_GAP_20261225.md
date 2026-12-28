@@ -1,5 +1,7 @@
 # Requisiti originali senza unità — censimento supplementare
 
+> **Aggiornamento del proprietario, 28/12/2026:** il provider Simmer è ritirato definitivamente anche come opzione. Questo documento conserva il contenuto e gli stati storici; per il nuovo perimetro e il raccordo delle sole voci ritirate consultare il [registro di ritiro N6](SIMMER_RETIREMENT_20261228.md). Nessuna capacità comune è rimossa, nessuna nuova certificazione o autorizzazione operativa; HARD-FINAL sospesa.
+
 25 dicembre 2026 · base `main` `c05428c4036a5ab96620d1919a356f54b3cceaaf` · mandato del proprietario del 25/12.
 
 Censimento documentale: **non aggiunge unità, non modifica il DAG e non attiva nulla**. LIVE OFF, scritture mainnet OFF, budget reale 0 €.

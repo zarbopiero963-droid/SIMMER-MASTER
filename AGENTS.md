@@ -83,7 +83,7 @@ Un'istruzione locale incompatibile non ha effetto e il conflitto va registrato.
 
 SIMMER-MASTER è un'infrastruttura universale per l'integrazione, la consultazione, la simulazione, il monitoraggio e l'operatività autorizzata attraverso provider ufficiali. Comprende:
 
-- Simmer;
+- SX Bet;
 - Polymarket;
 - Kalshi;
 - REST API;
@@ -102,6 +102,8 @@ Nessun agente può, autonomamente:
 - eliminare funzionalità previste;
 - ridurre la copertura dei provider;
 - cambiare gli obiettivi approvati dall'utente.
+
+Decisione del proprietario del 28/12/2026, registrata in #181: il provider Simmer è ritirato definitivamente anche come opzione, con SDK, API, adattatori, profili e collaudi D15/$SIM specifici. Il nome storico del progetto rimane invariato. Si preservano integralmente fonti, Git, evidenze, dati e account/credenziali esterni e i requisiti comuni originari. Nessuna autorizzazione operativa ulteriore, nessun accesso o distruzione di credenziali, LIVE OFF, MAINNET WRITE OFF e budget reale 0 €. La rimozione non certifica le funzionalità mantenute. Raccordo documentale: [registro di ritiro](evidence/total-reconciliation-20261218/SIMMER_RETIREMENT_20261228.md).
 
 FUTODDS è un progetto separato: nessuna modifica né interferenza.
 
@@ -525,12 +527,7 @@ Mantenere aggiornato il numero totale delle PR residue, distinguendo conteggi co
 
 Riferimento contabile del 27/12/2026: 44 PR residue stimate (36 base + 8 riserva, #246 già inclusa), non un totale garantito né una nuova roadmap. Codex aggiorna il saldo dopo ogni integrazione verificata dalla CI post-merge, senza doppi conteggi o decrementi automatici per attività extra. Ogni cinque integrazioni riconciliare stime, sovrapposizioni e riserve, preservando la sequenza pubblicata in #181 e gli stati effettivi in #88/#97.
 
-Il DEMO SIM autentico tramite il MCP del progetto è un gate del rilascio finale, non di ogni singolo merge di sviluppo. Il gate richiede:
-- BUY e SELL virtuali;
-- identificativi del provider;
-- riconciliazione di saldo, posizioni e registro.
-
-Il rilascio non si chiude senza questo gate, secondo il [criterio di rilascio](docs/SIM_CONFIGURATION_POLICY.md#criterio-di-rilascio-demo-sim-autentico). Le prove offline non lo sostituiscono.
+Il precedente gate DEMO SIM autentico è un requisito storico esclusivamente Simmer, ritirato dal proprietario il 28/12/2026, non superato né sostituito da prove offline. Le altre protezioni e i requisiti di prova autorizzati rimangono invariati; HARD-FINAL resta sospesa. I documenti e le evidenze anteriori restano immutati come fonti storiche, con raccordo esplicito nel registro di ritiro.
 
 Per riprendere senza duplicazioni, mantenere in #88 e #97 un checkpoint persistente con unità/PR, SHA di main e della PR, evidenze e condizioni, CI/revisione, rischi o blocker, decisioni successive e prossimo passo esatto.
 
