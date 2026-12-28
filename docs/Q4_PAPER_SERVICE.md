@@ -84,6 +84,7 @@ Restano comuni l'esito binario e il prezzo tra 0 e 1.
 | Errore in un mercato | si ferma e riprova solo quel mercato |
 | Crash o riavvio | il ledger conserva i dati; l'evento `SERVICE_STARTED` porta `after_crash`. Con mercati già associati e arresto non confermato, stato incerto: `UNCLEAN_SERVICE_STATE`, nessuna nuova lettura o modifica contabile automatica finché non si usa [`recover`](#ripresa-dopo-un-arresto-anomalo) |
 | Seconda istanza | esce con codice 4 |
+| Memoria o disco liberi sotto la soglia di `run`, per tre controlli di fila a 10 secondi | arresto regolare con `MEMORY_BELOW_FLOOR` o `DISK_BELOW_FLOOR`, codice 1: vedi [Memoria e disco](#memoria-e-disco) |
 | Ledger occupato all'avvio | codice 1: systemd riprova |
 | Ledger illeggibile, non scrivibile o che non quadra | il programma si ferma (codice 3) e systemd non lo riavvia |
 | `halt` | persistente, anche dopo i riavvii: niente fill e cashout in attesa annullati. Il regolamento continua |
@@ -92,6 +93,22 @@ L'avvio non autorizza alcuna operazione reale. In presenza di un arresto
 precedente non confermato e mercati associati, il programma resta fermo: non è
 dimostrato che tutti i dinieghi siano stati persistiti. Un `halt` precedente resta
 valido.
+
+## Memoria e disco
+
+```
+simmer-master-paper-service run --config C --min-memory-mib 1536 --min-disk-mib 256
+```
+
+- Le due soglie sono facoltative: senza, il programma non si ferma. Il file systemd di esempio le usa.
+- La memoria è quella disponibile di tutta la macchina (`MemAvailable`), il disco quello della cartella dei ledger. Un
+  valore che non si riesce a leggere conta come insufficiente (`MEMORY_UNKNOWN`, `DISK_UNKNOWN`).
+- Sotto soglia si ferma **solo questo programma**, in modo regolare: l'evento `SERVICE_STOPPED` e l'avviso portano il motivo, `status` lo
+  mostra in `stopped_for`. Non serve `recover`.
+- **Da fermo non ci sono stop loss né coperture**, come in ogni arresto.
+- Per partire servono 128 MiB oltre ogni soglia, così non continua a fermarsi e ripartire. Altrimenti esce con codice 1 prima di aprire i
+  conti. Con systemd riprova ogni 20 secondi e riparte da solo quando c'è spazio.
+- `status` mostra in `room_mib` memoria e disco dell'ultimo controllo, con le soglie.
 
 ## Ripresa dopo un arresto anomalo
 
@@ -253,8 +270,8 @@ compare `RESULT_UNUSABLE`. Le strategie del mercato regolato si fermano.
 
 ## Limiti
 
-- Tutte le prove sono offline, con trasporti iniettati. **Nessun feed autentico è
-  stato letto e il funzionamento H24 non è dimostrato**: serve il collaudo di
+- I test sono offline, con trasporti iniettati. Il 28/12/2026 il programma ha seguito partite vere con dati pubblici,
+  su Polymarket e Kalshi, per meno di un'ora alla volta. **Il funzionamento H24 non è dimostrato**: serve il collaudo di
   almeno 24 ore sulla VPS con i client AI scollegati.
 - La liquidità consumata è ricordata per esito. Comprare YES e vendere NO usa la
   stessa liquidità reale, ma qui conta due volte.
@@ -391,7 +408,8 @@ Polymarket: il 28/12/2026 il filtro è stato eseguito su dati pubblici veri, con
 leghe di calcio, 99 mercati vincitore riconosciuti; con `totals` e i nomi, 237 scelti e 75 esclusi. È una
 lettura singola, senza ledger né strategie: non prova il funzionamento continuo.
 
-Kalshi: provata solo offline. Con una lettura autentica vanno verificati, sui campionati scelti: la
-copertura delle milestone; che `start_date` sia l'inizio della partita; che
-`primary_event_tickers` leghi l'evento alla partita anche per le serie diverse dal vincitore;
-i valori di `type`; la stabilità del testo dell'esito (`yes_sub_title`).
+Kalshi: il 28/12/2026 il filtro è stato eseguito su dati pubblici veri, una volta: tre serie di calcio, tipo
+`soccer_tournament_multi_leg`, esito `Tie`, 26 ore: 18 partite scelte, 36 mercati di altri esiti e 45 eventi fuori orario
+esclusi. Restano da verificare, sui campionati scelti: che `start_date` sia l'inizio effettivo della partita; che
+`primary_event_tickers` leghi l'evento alla partita anche per le serie diverse dal vincitore; la stabilità nel tempo del
+testo dell'esito (`yes_sub_title`).

@@ -72,9 +72,11 @@ def _common(first, second, *, descending):
 
     For any size, a trade on it is never better than the same trade on either read.
     """
-    both, rows = _ZERO, []
-    for price in sorted({p for p, _ in first + second}, reverse=descending):
-        total = min(sum((q for p, q in read if (p >= price if descending else p <= price)), _ZERO) for read in (first, second))
+    here, there, both, rows = dict(first), dict(second), _ZERO, []
+    one = other = _ZERO
+    for price in sorted(here.keys() | there.keys(), reverse=descending):
+        one, other = one + here.get(price, _ZERO), other + there.get(price, _ZERO)
+        total = min(one, other)
         if total > both:
             rows.append((price, total - both))
             both = total

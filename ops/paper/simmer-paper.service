@@ -11,10 +11,11 @@ User=simmer-paper
 Group=simmer-paper
 StateDirectory=simmer-paper
 StateDirectoryMode=0700
-ExecStart=/opt/simmer-paper/current/venv/bin/simmer-master-paper-service run --config /etc/simmer-paper/config.json
+ExecStart=/opt/simmer-paper/current/venv/bin/simmer-master-paper-service run --config /etc/simmer-paper/config.json --min-memory-mib 1536 --min-disk-mib 256
 Restart=always
 RestartSec=20s
 # 2 configuration, 3 accounting, 4 already running: a restart cannot repair them.
+# 1 is also too little free memory or disk: it asks again until there is room.
 RestartPreventExitStatus=2 3 4
 # Public reads already started must end by themselves.
 TimeoutStopSec=90s
