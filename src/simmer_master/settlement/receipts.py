@@ -5,7 +5,7 @@ import json
 import re
 
 from simmer_master.provider_http import ProviderError
-from simmer_master.settlement_sim import SettlementObservation, reconcile_settlement
+from simmer_master.settlement.accounting import SettlementObservation, reconcile_settlement
 from simmer_master.wallet.profiles import ManagedSIMProfile, WalletProfileError, local_ref
 
 POSITION = re.compile(r"position_[0-9a-f]{32}")

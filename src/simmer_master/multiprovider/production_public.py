@@ -23,10 +23,8 @@ from . import sx_v3_read as sx
 from .sx_v3_contract import ROUTES as SX_ROUTES
 
 SX_MAINNET = Profile("sx_bet", Environment.LIVE)
-SIMMER_PRODUCTION = Profile("simmer", Environment.LIVE)
 SX_ORIGIN = "https://api.sx.bet"
 SX_CHAIN_ID = 4162
-SIMMER_HEALTH = "https://api.simmer.markets/api/sdk/health"
 SX_PUBLIC = MappingProxyType({name: spec for name, spec in SX_ROUTES.items() if spec[1] == "PUBLIC"})
 MAX_URL = 16384
 DEADLINE = 10.0
@@ -133,12 +131,6 @@ def _kalshi_get(method, url, pairs):
         return _bounded_get(url, pairs, kalshi.MAX_RESPONSE)
     except ReadError as e:
         raise kalshi.ReadError(e.code, e.http_status, e.retry_after, detail=e.detail) from None
-
-
-def _simmer_get(method, url, pairs):
-    if method != "GET" or url != SIMMER_HEALTH or pairs != ():
-        raise ReadError("TRANSPORT_DENIED")
-    return _bounded_get(url, pairs, 65536)
 
 
 def _invoke(transport, url, query):
@@ -376,47 +368,11 @@ class KalshiProductionPublicRead(kalshi.KalshiPublicRead):
                        else snap.source)
 
 
-@dataclass(frozen=True, slots=True)
-class SimmerProductionPublicRead:
-    transport: object
-    clock: object
-
-    @classmethod
-    def direct(cls):
-        return cls(RateLimitedGET(_simmer_get), _now)
-
-    def __post_init__(self):
-        if not callable(self.transport) or not callable(self.clock):
-            raise ReadError("TRANSPORT_OR_CLOCK_MISSING")
-
-    @property
-    def profile(self):
-        return SIMMER_PRODUCTION
-
-    def read(self, operation, **params):
-        if type(operation) is not str or operation != "health" or params:
-            raise ReadError("OPERATION_NOT_AVAILABLE")
-        _, body = _invoke(self.transport, SIMMER_HEALTH, ())
-        if type(body) is not bytes or len(body) > 65536:
-            raise ReadError("INVALID_RESPONSE")
-        try:
-            json.loads(body, object_pairs_hook=sx._unique, parse_constant=sx._finite, parse_float=Decimal)
-        except (ValueError, RecursionError, ArithmeticError):
-            raise ReadError("INVALID_RESPONSE") from None
-        # Official health schema is untyped; never interpret it as venue or
-        # account availability, nor echo arbitrary provider content.
-        return Snapshot(self.profile, "health", _instant(self.clock),
-                        "SIMMER_PUBLIC_HTTPS" if is_direct(self.transport, _simmer_get) else "SIMMER_PUBLIC_INJECTED",
-                        {"http_status": 200, "venue_availability": "UNKNOWN",
-                         "authenticated_market_data": "NOT_RUN"})
-
-
 def direct_reader(profile):
     """Owner/operator explicitly chooses exactly one profile, without fallback."""
     if type(profile) is not Profile:
         raise ReadError("PROFILE_NOT_ENABLED")
-    factory = {SX_MAINNET: SXMainnetPublicRead, SIMMER_PRODUCTION: SimmerProductionPublicRead,
-               kalshi.PRODUCTION_PUBLIC: KalshiProductionPublicRead, poly.PRODUCTION_PUBLIC:
+    factory = {SX_MAINNET: SXMainnetPublicRead, kalshi.PRODUCTION_PUBLIC: KalshiProductionPublicRead, poly.PRODUCTION_PUBLIC:
                poly.PolymarketProductionPublicRead}.get(profile)
     if factory is None:
         raise ReadError("PROFILE_NOT_ENABLED")
