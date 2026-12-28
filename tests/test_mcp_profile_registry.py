@@ -86,11 +86,16 @@ class ProfileRegistryTests(unittest.TestCase):
                   "pr12": "agents", "pr14": "replay", "pr17": "automation"}
         self.assertEqual(everything, {tool["name"]: scope for stem, scope in groups.items() for tool in pack(stem)})
         http_scope = frozenset({"sm_capabilities", "sm_replay_tape"})
-        for observed, active, scope in ((observe(), {"replay"}, None), (everything, set(groups.values()), None),
-                                        (observe(gateway_transport="streamable-http", tool_scope=http_scope), {"replay"}, http_scope)):
+        for observed, active, scope, applicable in (
+                (observe(), {"replay"}, None, 19), (everything, set(groups.values()), None, 49),
+                (observe(gateway_transport="streamable-http", tool_scope=http_scope), {"replay"}, http_scope, 2)):
             result = compare_profile(report, observed, active, explicit_scope=scope)
             self.assertEqual((result["unexpected"], result["scope_drift"]), ([], []))  # what is missing went with its provider
             self.assertEqual(len(result["rows"]), 131)
+            rows = {row["name"] for row in result["rows"] if row["reason"] is None}
+            self.assertEqual((len(rows), set(result["missing"])), (applicable, rows - observed.keys()))
+        for variant, name in (("score_catalog", "sm_correct_score_catalog"), ("sim_order", "sm_sim_order")):
+            self.assertIn(name, compare_profile(report, {}, {variant})["missing"])
         damaged = {name: scope for name, scope in everything.items() if name != "sm_replay_tape"}
         damaged |= {"sm_renamed": "replay", "sm_capabilities": "events"}
         diff = compare_profile(report, damaged, set(groups.values()))
