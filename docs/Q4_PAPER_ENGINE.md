@@ -33,7 +33,7 @@ Che cosa fa:
   alzano il tetto. `market_budget` è lo stesso tetto per ciascun mercato del provider,
   coperture ed esito opposto compresi; due esiti di una partita che il provider
   pubblica come mercati separati contano separati. `max_markets`: quanti mercati non
-  ancora conclusi può avere. `max_quantity`, `max_positions` e protezioni valgono
+  ancora conclusi può avere; qui i due esiti dello stesso mercato contano due. `max_quantity`, `max_positions` e protezioni valgono
   per mercato. Oltre il tetto l'acquisto è annullato: `GROUP_BUDGET` o
   `MARKET_BUDGET`. Una copertura ha impostazioni proprie: non eredita `max_price`, e
   `edit_group` non la cambia;
@@ -41,8 +41,9 @@ Che cosa fa:
   per tutti i mercati o per nessuno, e non vendono mai. Un mercato aggiunto resta fermo
   fino a un avvio esplicito, anche se il gruppo è attivo. I mercati già conclusi non si
   riavviano e non bloccano gli altri. Un gruppo fermo non si può sospendere. Sospendere
-  un gruppo attivo non riattiva un mercato fermato da solo: se ha quote resta senza
-  protezioni, e la risposta e `report` lo elencano in `unprotected`;
+  un gruppo attivo lascia al lavoro le coperture, che possono quindi ancora comprare, e
+  non riattiva ciò che era fermato da solo. La risposta e `report` elencano in
+  `unprotected` i mercati con quote fermi, o la cui copertura è ferma o sospesa;
 - stop loss, take profit e cashout parziale o totale, solo sulle quote proprie. La
   soglia si calcola sul ricavo di un'uscita completa, tolte commissioni e
   liquidità già consumata;
@@ -65,8 +66,8 @@ Che cosa fa:
 
 Comportamenti da conoscere:
 
-- la copertura è un nuovo ingresso: un incidente, il suo budget o la sospensione la
-  bloccano. Se è ferma (`stop`) non vende da sola quando la principale chiude.
+- la copertura è un nuovo ingresso: un incidente, il suo budget o la sua sospensione la
+  bloccano. Sospendere la principale o il gruppo non la blocca. Se è ferma (`stop`) non vende da sola quando la principale chiude.
   YES e NO usano la stessa liquidità reale, qui contata due volte. Se chiudi la
   copertura con `cashout` mentre è attiva, al book successivo ricompra: fermala prima.
   Se i BID non bastano per uscire dalla principale, la perdita non è misurabile e la

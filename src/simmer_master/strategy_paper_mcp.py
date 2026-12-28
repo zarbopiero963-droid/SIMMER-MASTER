@@ -54,7 +54,7 @@ ACTIONS = {
     "add_group_market": ("strategies", "Add a registered market to a group, stopped.", {"group": _TEXT, "market": _TEXT}, ()),
     "remove_group": ("strategies", "Remove a stopped group whose markets hold nothing.", {"group": _TEXT}, ()),
     "start_group": ("run", "Start every market of a group: simulated fills only.", {"group": _TEXT}, ()),
-    "suspend_group": ("run", "No new entry in the group. Protections keep working, except on the markets the answer names as unprotected.", {"group": _TEXT}, ()),
+    "suspend_group": ("run", "No new entry in the group. Protections and hedges keep working, except on the markets the answer names as unprotected: stopped, or with a hedge that is not running.", {"group": _TEXT}, ()),
     "stop_group": ("run", "Stop every market of a group, protections included. Nothing is sold.", {"group": _TEXT}, ()),
     "remove": ("strategies", "Remove a stopped strategy that holds nothing.", _NAME, ()),
     "start": ("run", "Start a strategy: simulated fills only.", _NAME, ()),

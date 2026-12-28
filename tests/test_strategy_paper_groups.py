@@ -215,6 +215,7 @@ class GroupTests(Base):
         self.engine.cashout("g.a", quantity="2", snapshot=book(5, bid="0.5", ask="0.51", token="ta"), now_ms=5000, request="out")
         self.engine.step(book(6, token="na", bid="0.05", ask="0.2"), now_ms=6000)  # sold at 0.1: 0.3 lost
         self.assertEqual((F(self.of("h")["realized_net"]), F(self.total()["markets"][0]["budget_left"])), (F("-0.3"), F("1.2")))
+        self.engine.change("h", "stop", now_ms=6000), self.engine.change("h", "remove", now_ms=6000)  # its loss stays
         self.assertEqual([self.step("a", n, ask=ask)["g.a"][0] for n, ask in ((7, "0.61"), (8, "0.6"))],
                          ["MARKET_BUDGET", "BUY_FILLED"])  # 1.22, then exactly 1.2
 
@@ -238,6 +239,25 @@ class GroupTests(Base):
         with self.assertRaisesRegex(EngineError, "ENGINE_TRANSITION"):
             self.engine.change_group("g", "suspend", now_ms=1)
         self.assertEqual((self.total()["state"], self.states()), ("STOPPED", {"g.a": "STOPPED", "g.b": "STOPPED"}))
+
+    def test_a_suspended_group_is_still_hedged_or_says_it_is_not(self):
+        """#257 R2-1."""
+        self.group("a", budget="9", start=False)
+        self.engine.create_hedge("h", parent="g.a", token="na", loss="0.2", ratio="1", budget="5", now_ms=1)
+        self.engine.change_group("g", "start", now_ms=1)
+        self.step("a", 1), self.step("a", 2)
+        self.assertEqual(self.engine.change_group("g", "suspend", now_ms=2000), {"unprotected": []})
+        self.assertEqual(self.states(), {"g.a": "SUSPENDED", "h": "RUNNING"})
+        for verb in ("suspend", "stop"):  # the hedge alone
+            self.engine.change("h", verb, now_ms=2000)
+            self.assertEqual(self.engine.change_group("g", "suspend", now_ms=2000) if verb == "stop" else self.total()["unprotected"],
+                             {"unprotected": ["g.a"]} if verb == "stop" else ["g.a"])
+        self.engine.change("h", "start", now_ms=2000)
+        self.assertEqual(self.total()["unprotected"], [])
+        self.step("a", 3, bid="0.1")
+        self.assertEqual(self.engine.step(book(4, token="na"), now_ms=4000)["results"][0]["outcome"], ["HEDGE_FILLED"])
+        self.engine.change_group("g", "stop", now_ms=4000)
+        self.assertEqual(self.total()["unprotected"], ["g.a", "h"])
 
     def test_two_groups_never_give_their_markets_the_same_name(self):
         """#257 R1-3."""

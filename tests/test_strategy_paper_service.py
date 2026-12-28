@@ -833,6 +833,23 @@ class KalshiTests(ServiceCase):
                 self.assertEqual(engine.undelivered()[-1]["kind"], "SERVICE_STOPPED")
                 self.assertEqual(saved[-1]["notices"], "WAITING")
 
+    async def test_a_ledger_busy_at_the_last_count_is_not_a_good_delivery(self):
+        """#257 R2-3."""
+        engine, saved, stop = self.open("KALSHI"), [], asyncio.Event()
+        program = self.service(kalshi=engine)
+        guard = program.guard
+
+        def busy(call, *args, **kw):
+            if call == engine.undelivered and not kw:  # only the last count has no patience of its own
+                raise FeedError("LEDGER_BUSY")
+            return guard(call, *args, **kw)
+        program.publish, program.notify, program.guard = saved.append, lambda notice: None, busy
+        task = asyncio.create_task(program.run(stop))
+        await self.until(lambda: program.accounts and self.kinds(engine))
+        stop.set()
+        await task
+        self.assertEqual((engine.undelivered(), saved[-1]["notices"]), ([], "FAILED"))
+
     async def test_a_running_program_waits_a_moment_for_the_ledger(self):
         """R1-4: neither nothing nor a long wait."""
         with patch.object(PaperLedger, "_connect", autospec=True, side_effect=PaperLedger._connect) as connect:

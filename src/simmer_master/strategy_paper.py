@@ -292,8 +292,8 @@ class PaperStrategyEngine:
     def change_group(self, group, verb, *, now_ms):
         """start, suspend, stop or remove a group with all its markets, or none. Nothing here sells.
 
-        Suspending does not wake up a market that was stopped alone: like all the stopped ones
-        that hold shares, it is named in the answer, because nothing protects it."""
+        Suspending leaves the hedges at work, and does not wake up what was stopped alone: the
+        answer names the markets that hold shares without their protections."""
         if verb not in _STATES:
             raise EngineError("ENGINE_TRANSITION")
         allowed, target = _STATES[verb]
@@ -306,6 +306,8 @@ class PaperStrategyEngine:
             for row in sorted(rows, key=lambda row: "hedge" not in json.loads(row["spec"])):  # a hedge is removed first
                 if verb == "start" and self._ledger._untradeable(con, row["token"]):
                     continue  # finished: the others can still start
+                if verb == "suspend" and "hedge" in json.loads(row["spec"]):
+                    continue  # it protects its parent: a suspended one would not buy
                 if row["state"] in allowed:
                     self._change(con, row, verb, now_ms)
                 elif verb == "remove":
@@ -315,8 +317,11 @@ class PaperStrategyEngine:
             return {"unprotected": self._unprotected(con, group)}
 
     def _unprotected(self, con, group):
-        """Stopped, but with shares: no stop loss, take profit or hedge works on them."""
-        return [row["id"] for row in self._members(con, group) if row["state"] == "STOPPED" and Fraction(row["qty"])]
+        """With shares, and stopped or with a hedge that is not running: what should protect them does not work."""
+        idle = {parent for parent, in con.execute(
+            "SELECT h.parent FROM ps_hedges h JOIN ps_strategies s ON s.id=h.strategy WHERE s.state!='RUNNING'")}
+        return [row["id"] for row in self._members(con, group)
+                if Fraction(row["qty"]) and (row["state"] == "STOPPED" or row["id"] in idle)]
 
     @staticmethod
     def _member(group, spec, market):
