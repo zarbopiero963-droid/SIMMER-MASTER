@@ -30,7 +30,7 @@ _SETTINGS = {"recipe": {"type": "object", "description": "R1 rules; their market
              "max_price": _NUMBER | {"description": "Most a share may cost, 0-1 (lowest decimal odds 1/price); without it a purchase takes any price"},
              "min_price": _NUMBER | {"description": "No purchase while the best price is below this, 0-1 (highest decimal odds 1/price)"},
              "stake": _NUMBER | {"description": "Most one entry may cost, fees included; the rule's quantity stays the most it buys"},
-             "stake_share": _NUMBER | {"description": "As stake, but a share 0-1 of the budget less the losses. Not together with stake"},
+             "stake_share": _NUMBER | {"description": "As stake, but a share 0-1 of the budget (in a group, of market_budget) less this strategy's own losses. Not together with stake"},
              "max_daily_loss": _NUMBER | {"description": "No new entry once the net loss realized since midnight UTC reaches this, for the strategy with its hedge or the whole group"}}
 _OPTIONAL = tuple(SETTINGS)
 _GROUP = {"group": _TEXT, **_SETTINGS, "market_budget": _NUMBER, "max_markets": _COUNT,
