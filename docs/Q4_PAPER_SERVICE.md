@@ -267,30 +267,36 @@ compare `RESULT_UNUSABLE`. Le strategie del mercato regolato si fermano.
 Oltre al prezzo e alla profondità, una regola può leggere la partita. Quando si crea la strategia, un campo che
 non è in questa tabella viene rifiutato.
 
-| Campo | Significato | Polymarket, calcio | Polymarket, altri sport | Kalshi | SX Bet |
+| Campo | Significato | Polymarket, calcio | Kalshi, calcio | Altri sport | SX Bet |
 | --- | --- | --- | --- | --- | --- |
 | `bid_micros`, `ask_micros`, `spread_micros` | prezzo, milionesimi | sì | sì | sì | nessun feed PAPER |
 | `bid_qty`, `ask_qty` | quantità al miglior prezzo | sì | sì | sì | nessun feed PAPER |
-| `game_minute` | minuto pubblicato | sì | mai vero né falso | rifiutato | nessun feed PAPER |
-| `goals_home`, `goals_away` | gol casa, gol trasferta | sì | mai vero né falso | rifiutato | nessun feed PAPER |
-| `goals_total`, `goals_difference` | somma; casa meno trasferta | sì | mai vero né falso | rifiutato | nessun feed PAPER |
+| `game_minute` | minuto pubblicato | sì | sì | mai vero né falso | nessun feed PAPER |
+| `goals_home`, `goals_away` | gol casa, gol trasferta | sì | sì | mai vero né falso | nessun feed PAPER |
+| `goals_total`, `goals_difference` | somma; casa meno trasferta | sì | sì | mai vero né falso | nessun feed PAPER |
 
-- Fonte: riga pubblica del mercato (`score`, `elapsed`, `period`, `live`, `ended`, `updatedAt` dell'evento), letta ogni
+- Fonte Polymarket: riga pubblica del mercato (`score`, `elapsed`, `period`, `live`, `ended`, `updatedAt` dell'evento).
+  Fonte Kalshi: `milestones`, per trovare l'unica partita dell'evento, poi `live_data` di quella partita. Letture ogni
   15 secondi circa e solo se una strategia attiva usa questi campi. Una partita alla volta, su un canale separato: una
   risposta lenta non ritarda prezzi e protezioni.
-- Periodi accettati: `1H`, `HT`, `2H`. **Supplementari e rigori restano sconosciuti**, perché non è noto come li scriva
+- **Kalshi non pubblica l'ora del dato.** Il programma usa il dato solo dopo aver visto avanzare il minuto tra due
+  letture, e lo considera vecchio quanto l'ultimo avanzamento. All'avvio serve quindi circa un minuto. Dopo
+  180 secondi di minuto fermo la condizione è sconosciuta: succede sempre nell'intervallo, dopo i primi tre minuti. Un
+  ritardo costante della fonte non si può riconoscere.
+- Periodi accettati: `1H`, `HT`, `2H` su Polymarket; `1st`, `Halftime`, `2nd` su Kalshi. **Supplementari e rigori restano sconosciuti**, perché non è noto come li scriva
   il provider. Nell'intervallo il punteggio c'è, il minuto no.
 - Un dato assente, scritto in un'altra forma (per esempio `45+2`) o aggiornato dal provider da più di
   180 secondi rende la condizione **sconosciuta**: la regola non decide. Lo stesso vale prima dell'inizio e a
   partita finita. Il perché è nell'evento `GAME_UNAVAILABLE`, che si legge con `events`: `SPORT_UNSUPPORTED`,
   `GAME_NOT_LIVE`, `GAME_PERIOD_UNSUPPORTED`, `GAME_TIME_UNKNOWN`, `GAME_TOO_OLD`,
-  `GAME_TIME_AHEAD` (orario del provider nel futuro) o il codice dell'errore di lettura. Lo stesso motivo si registra
+  `GAME_TIME_AHEAD` (orario del provider nel futuro), solo Kalshi `GAME_UNKNOWN` (nessuna partita, o più di una, per
+  quell'evento) e `GAME_SIDES_UNCLEAR` (la fonte segnala squadre invertite), o il codice dell'errore di lettura. Lo stesso motivo si registra
   al massimo una volta ogni 10 minuti per mercato.
   Se manca solo il minuto o solo il punteggio non c'è un evento.
 - Stop loss, take profit, trailing stop e coperture non dipendono dalla partita e continuano se la lettura fallisce.
   **Due eccezioni, come per ogni altra lettura.** Se il provider rifiuta l'accesso (401, 403, 451) si ferma il feed di
-  quel mercato. Se impone un limite di frequenza (429, o 503 con `Retry-After`) la pausa vale per tutti i mercati
-  Polymarket. In entrambi i casi si fermano anche le protezioni e la posizione compare tra quelle non protette.
+  quel mercato. Se impone un limite di frequenza (429, o 503 con `Retry-After`) la pausa vale per tutti i mercati di
+  quel provider. In entrambi i casi si fermano anche le protezioni e la posizione compare tra quelle non protette.
 - **Ordine dei rami:** si valutano dall'alto e un ramo sconosciuto ferma quelli sotto. Mettere le regole sulla partita
   dopo quelle sul solo prezzo, altrimenti queste non scattano finché la partita non è in corso.
 - `CROSS_ABOVE` e `CROSS_BELOW` su questi campi sono rifiutati (`ENGINE_GAME_CROSS`): usare `GTE` o `LTE` dentro `ONCE`.
@@ -300,7 +306,6 @@ non è in questa tabella viene rifiutato.
 - L'ordine casa-trasferta è verificato sul calcio, il 28/12/2026: concorda con il risultato ufficiale in 162 partite
   concluse su 162, in 23 competizioni ([elenco](../evidence/polymarket-soccer-20261228/README.md)). Per gli altri sport
   non c'è una prova, quindi non si usa.
-- Kalshi pubblica dati di gioco su un canale separato (`live_data`), non ancora collegato.
 - Il backtest su nastri di prezzi rifiuta questi campi, perché i nastri non li contengono.
 
 ## Selezione automatica dei mercati

@@ -27,13 +27,14 @@ import time
 
 from .execution.paper import PaperLedger, PollEvidence, Snapshot
 from .multiprovider import polymarket_public as poly
+from .multiprovider.kalshi_game import KalshiGameRead, production_get as kalshi_game_get
 from .multiprovider.kalshi_public import ReadError as KalshiReadError
 from .multiprovider.polymarket_market_stream import (
     FeedDenied, FeedError, FeedRateLimited, MarketFeed, _checked, _refused, find_market, now_ms, open_market_socket, retire)
 from .multiprovider.production_public import KalshiProductionPublicRead
 from .multiprovider.public_read_limits import RateLimitedGET
 from .storage.journal import private_dir
-from .strategy_paper import DENIALS, GAME_MAX_AGE_S, SETTINGS, EngineError, PaperStrategyEngine, uses_game
+from .strategy_paper import DENIALS, GAME_MAX_AGE_S, SETTINGS, EngineError, PaperStrategyEngine
 from .strategy_paper_backup import BackupError, backup, restore, unfinished
 
 _READ_ERRORS = (poly.ReadError, KalshiReadError)
@@ -97,6 +98,7 @@ class _Source:
         self.tokens, self.told, self.asked, self.streak, self.noted = {}, False, 0, 0, None
         self.trouble, self.recorded = None, None  # incident to record, and the one already recorded
         self.game = None  # what the provider last told of the game, if a rule asks for it
+        self.gameless, self.game_notes = None, {}  # why there is none, already recorded; code -> when it was last recorded
         self.view = {"state": "STARTING", "code": None, "accepted": 0, "refused": 0, "restarts": 0, "last_ok_ms": None,
                      "incident": None, "next_try_ms": None}
 
@@ -167,6 +169,60 @@ class _Source:
             self.service.guard(self.engine.note, "RESULT_UNUSABLE", now_ms=self.service.clock(), market=self.name())
         self._state("CLOSED", "RESULT_UNUSABLE", incident="TEMPORARY")
 
+    async def _follow_game(self):
+        """On its own: a slow answer about the game never keeps a book, or a protection, waiting."""
+        while True:
+            try:
+                await self._ask_game()
+            except FeedDenied:
+                raise
+            except FeedError:
+                pass  # ledger busy: at the next round
+            await asyncio.sleep(_GAME_EVERY_S)
+
+    async def _ask_game(self):
+        """The game is a further channel: when it fails the prices go on, and the rules that need it wait."""
+        if not self.service.guard(self.engine.wants_game, list(self.tokens)):
+            self.game = None
+            return
+        try:
+            async with self.service.game_turn:  # one at a time for the whole program
+                told = self._tell_game(await self._read_game())
+                await asyncio.sleep(_GAME_PAUSE_S)
+        except _READ_ERRORS as exc:
+            _refused(exc)
+            return self._no_game(exc.code)
+        if type(told) is str:
+            return self._no_game(told)
+        self.game = told
+        if told is not None:
+            self.gameless = None
+
+    def _no_game(self, code):
+        self.game = None
+        if code != self.gameless and time.monotonic() - self.game_notes.get(code, -_GAME_NOTE_EVERY_S) >= _GAME_NOTE_EVERY_S:
+            self.service.guard(self.engine.note, "GAME_UNAVAILABLE", now_ms=self.service.clock(), market=self.name(), code=code)
+            self.gameless, self.game_notes[code] = code, time.monotonic()
+
+    @staticmethod
+    def _values(minute, score):
+        values = {} if minute is None else {"game_minute": minute}
+        if score is not None:
+            home, away = score
+            values |= {"goals_home": home, "goals_away": away, "goals_total": home + away, "goals_difference": home - away}
+        return values
+
+    def _finish(self, *tasks, denial=None):
+        """What a channel said while it was being closed: a refusal is kept, an accounting error stops the program."""
+        failures = [task.exception() for task in tasks if task.done() and not task.cancelled()]
+        failure = denial or next((exc for exc in failures if isinstance(exc, FeedDenied)), None)
+        if isinstance(failure, FeedDenied):
+            incident, code = classify(failure)
+            if incident in DENIALS and self.trouble != (incident, code):
+                self._state("DENIED", code, incident=incident)
+        for exc in failures:  # whatever else ended the feed
+            if isinstance(exc, AccountingStopped):
+                raise exc
 
     @staticmethod
     def _filters(value, needed, optional, lists):
@@ -190,22 +246,26 @@ class _Source:
 class PolymarketSource(_Source):
     """Two channels: the socket book must equal an independent REST read (U39)."""
 
-    gameless, game_seen = None, 0  # why there is no game, already recorded; the newest time the provider told
+    game_seen = 0  # the newest time the provider told
 
-    def __init__(self, *args):
-        super().__init__(*args)
-        self.game_notes = {}  # code -> when it was last recorded
+    async def _read_game(self):
+        rest = self.service.readers.get("POLYMARKET_GAME", self.service.readers["POLYMARKET"])
+        return (await asyncio.to_thread(rest.read, "game", version=self.reference["protocol_version"],
+                                        condition=self.reference["condition"])).data
 
-    async def _follow_game(self):
-        """On its own: a slow answer about the game never keeps a book, or a protection, waiting."""
-        while True:
-            try:
-                await self._ask_game()
-            except FeedDenied:
-                raise
-            except FeedError:
-                pass  # ledger busy: at the next round
-            await asyncio.sleep(_GAME_EVERY_S)
+    def _tell_game(self, seen):
+        if seen["updated_ms"] is not None and seen["updated_ms"] < self.game_seen:
+            return self.game  # an answer older than one already seen: what it says is no longer true
+        if (seen["updated_ms"] or 0) > self.service.clock() + _GAME_AHEAD_MS:
+            return "GAME_TIME_AHEAD"  # and not remembered: it would hide the right ones that follow
+        self.game_seen = max(self.game_seen, seen["updated_ms"] or 0)
+        for refused, code in (("soccer" not in seen["tags"], "SPORT_UNSUPPORTED"),  # elsewhere order and clock are not proved
+                              (not seen["live"], "GAME_NOT_LIVE"), (seen["period"] is None, "GAME_PERIOD_UNSUPPORTED"),
+                              (seen["updated_ms"] is None, "GAME_TIME_UNKNOWN"),
+                              (self.service.clock() - self.game_seen > GAME_MAX_AGE_S * 1000, "GAME_TOO_OLD")):
+            if refused:
+                return code
+        return seen["updated_ms"], self._values(seen["elapsed"], seen["score"])
 
     def name(self):
         return self.reference["condition"]
@@ -286,42 +346,6 @@ class PolymarketSource(_Source):
                      "poly-" + condition[2:])
         return True
 
-    async def _ask_game(self):
-        """The game is a third channel: when it fails the prices go on, and the rules that need it wait."""
-        if not self.service.guard(self.engine.wants_game, list(self.tokens)):
-            self.game = None
-            return
-        try:
-            async with self.service.game_turn:  # one at a time for the whole program
-                seen = (await asyncio.to_thread(self.service.readers.get("POLYMARKET_GAME", self.service.readers["POLYMARKET"]).read, "game",
-                                                version=self.reference["protocol_version"], condition=self.reference["condition"])).data
-                await asyncio.sleep(_GAME_PAUSE_S)
-        except poly.ReadError as exc:
-            _refused(exc)
-            return self._no_game(exc.code)
-        if seen["updated_ms"] is not None and seen["updated_ms"] < self.game_seen:
-            return  # an answer older than one already seen: what it says is no longer true
-        if (seen["updated_ms"] or 0) > self.service.clock() + _GAME_AHEAD_MS:
-            return self._no_game("GAME_TIME_AHEAD")  # and not remembered: it would hide the right ones that follow
-        self.game_seen = max(self.game_seen, seen["updated_ms"] or 0)
-        for refused, code in (("soccer" not in seen["tags"], "SPORT_UNSUPPORTED"),  # elsewhere order and clock are not proved
-                              (not seen["live"], "GAME_NOT_LIVE"), (seen["period"] is None, "GAME_PERIOD_UNSUPPORTED"),
-                              (seen["updated_ms"] is None, "GAME_TIME_UNKNOWN"),
-                              (self.service.clock() - self.game_seen > GAME_MAX_AGE_S * 1000, "GAME_TOO_OLD")):
-            if refused:
-                return self._no_game(code)
-        values = {} if seen["elapsed"] is None else {"game_minute": seen["elapsed"]}
-        if seen["score"] is not None:
-            home, away = seen["score"]
-            values |= {"goals_home": home, "goals_away": away, "goals_total": home + away, "goals_difference": home - away}
-        self.game, self.gameless = (seen["updated_ms"], values), None
-
-    def _no_game(self, code):
-        self.game = None
-        if code != self.gameless and time.monotonic() - self.game_notes.get(code, -_GAME_NOTE_EVERY_S) >= _GAME_NOTE_EVERY_S:
-            self.service.guard(self.engine.note, "GAME_UNAVAILABLE", now_ms=self.service.clock(), market=self.name(), code=code)
-            self.gameless, self.game_notes[code] = code, time.monotonic()
-
     async def run(self):
         service, rest = self.service, self.service.readers["POLYMARKET"]
         row = await asyncio.to_thread(find_market, rest, self.reference["condition"], self.reference["protocol_version"])
@@ -374,26 +398,53 @@ class PolymarketSource(_Source):
                 # The child can receive an explicit refusal just before the
                 # outer task is cancelled, before the next polling iteration.
                 # Preserve that diagnostic even when cancellation is re-raised.
-                failures = [task.exception() for task in (stream, game) if task.done() and not task.cancelled()]
-                failure = next((exc for exc in failures if isinstance(exc, FeedDenied)), None)
                 # A nested initialization task may have recorded its denial
                 # while the stream itself propagated cancellation.
-                if feed.retired_denial is not None:
-                    failure = feed.retired_denial
-                if isinstance(failure, FeedDenied):
-                    incident, code = classify(failure)
-                    if incident in DENIALS and self.trouble != (incident, code):
-                        self._state("DENIED", code, incident=incident)
-                for exc in failures:  # whatever else ended the feed, this one stops the program
-                    if isinstance(exc, AccountingStopped):
-                        raise exc
+                self._finish(stream, game, denial=feed.retired_denial)
 
 
 class KalshiSource(_Source):
     """One public channel without a book time: two equal reads around a status read."""
 
+    event = milestone = None  # of this market; of its game
+    game_clock, first_ms, clock_ms = None, 0, 0  # the furthest clock seen: since when it is watched, when it moved (0: not yet)
+    read_ms = 0  # the read before
+
     def name(self):
         return self.reference["ticker"]
+
+    async def _read_game(self):
+        """The provider gives no time of the data: what is known is when, between two reads, its clock moved."""
+        begun, rest = self.service.clock(), self.service.readers["KALSHI_GAME"]
+        if self.event is None:
+            return None  # its market has not been read yet
+        if self.milestone is None:
+            self.milestone, code = await asyncio.to_thread(rest.find, self.event)
+            if code:
+                return begun, {"code": code}
+        return begun, await asyncio.to_thread(rest.read, self.milestone)
+
+    def _tell_game(self, seen):
+        if seen is None:
+            return None
+        begun, facts = seen
+        before, self.read_ms = self.read_ms, begun
+        if facts["code"]:
+            self.game_clock = None
+            return facts["code"]
+        clock = facts["clock"]
+        if self.game_clock is None or begun - before > GAME_MAX_AGE_S * 1000:  # in between anything can have happened
+            self.game_clock, self.clock_ms, self.first_ms = clock, 0, begun
+        elif clock > self.game_clock:
+            self.game_clock, self.clock_ms = clock, before  # it moved after that read: never told as newer than it is
+        still = begun - (self.clock_ms or self.first_ms) > GAME_MAX_AGE_S * 1000
+        if clock < self.game_clock:
+            if still:
+                self.game_clock = None  # the further one was wrong: start again
+            return "GAME_TOO_OLD" if still else self.game
+        if still:
+            return "GAME_TOO_OLD"
+        return (self.clock_ms, self._values(facts["minute"], facts["score"])) if self.clock_ms else None  # until it moves once
 
     @staticmethod
     def check(token, reference):
@@ -485,14 +536,27 @@ class KalshiSource(_Source):
                 for begins, ticker in sorted(found)], left
 
     async def run(self):
+        game = asyncio.create_task(self._follow_game())
+        try:
+            await self._prices(game)
+        finally:
+            try:
+                await retire(game)
+            finally:
+                self._finish(game)
+
+    async def _prices(self, game):
         service, ticker = self.service, self.reference["ticker"]
         rest = service.readers["KALSHI"]
         while True:
             pause = service.poll
+            if game.done():
+                game.result()
             try:
                 begun = service.clock()
                 first = (await asyncio.to_thread(rest.read, "GetMarketOrderbook", ticker=ticker)).data
                 market = (await asyncio.to_thread(rest.read, "GetMarket", ticker=ticker)).data["market"]
+                self.event = market["event_ticker"]
                 if market["market_type"] != "binary":
                     raise FeedDenied("MARKET_TYPE_UNSUPPORTED")
                 if market["status"] == "finalized":
@@ -526,11 +590,11 @@ SOURCES = {"POLYMARKET": PolymarketSource, "KALSHI": KalshiSource}
 
 def direct_readers():
     """One shared public reader per provider, so a rate limit pauses all its markets."""
-    prices = RateLimitedGET(poly._production_get)
+    prices, kalshi = RateLimitedGET(poly._production_get), KalshiProductionPublicRead.direct()
     def polymarket(channel):
         return poly.PolymarketPublicRead(channel, lambda: datetime.now(timezone.utc))
     return {"POLYMARKET": polymarket(prices), "POLYMARKET_GAME": polymarket(RateLimitedGET(poly._production_get, beside=prices)),
-            "KALSHI": KalshiProductionPublicRead.direct()}
+            "KALSHI": kalshi, "KALSHI_GAME": KalshiGameRead(RateLimitedGET(kalshi_game_get, beside=kalshi.transport))}
 
 
 # Program -----------------------------------------------------------------
@@ -874,8 +938,6 @@ def operate(engine, provider, request, *, now, client=""):
     if action == "add_market":
         values["reference"] = SOURCES[provider].check(values["token"], values["reference"])
         return engine.register_market(**values, provider=provider, now_ms=now)
-    if "recipe" in values and provider != "POLYMARKET" and type(values["recipe"]) is dict and uses_game(values["recipe"]):
-        raise ServiceError("FIELD_UNSUPPORTED")  # this provider's feed does not tell the game
     if action in ("create", "edit", "duplicate", "create_hedge"):
         return getattr(engine, action)(values.pop("strategy"), **values, now_ms=now)
     if action == "select_markets" and values["selection"] is not None:
