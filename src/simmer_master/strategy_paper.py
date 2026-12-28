@@ -10,6 +10,8 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from fractions import Fraction
 import json
+import re
+from zoneinfo import ZoneInfo
 
 from .execution.paper import PaperLedger, Snapshot, _TOKEN, _decimal, _digest, _json, _ts
 from .strategy_rules import Field
@@ -25,7 +27,8 @@ _HIGHEST, _LOWEST = Fraction(1), Fraction(1, 10**18)
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # To be raised by every change that an older program would misread, such as a limit it does not know:
 # it then refuses the account instead of trading without that limit. 2: the settings added after the first release.
-_VERSION = 2
+# 3: daily target, losses in a row, longest holding and hours of entry.
+_VERSION = 3
 _SCHEMA = (
     "CREATE TABLE ps_engine (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, halted INTEGER NOT NULL, halts INTEGER NOT NULL)",
     "CREATE TABLE ps_strategies (id TEXT PRIMARY KEY, token TEXT NOT NULL, spec TEXT NOT NULL, state TEXT NOT NULL,"
@@ -68,17 +71,20 @@ _STATES = {"start": ({"STOPPED", "SUSPENDED"}, "RUNNING"), "suspend": ({"RUNNING
 _WORKING = "state IN ('RUNNING','SUSPENDED')"
 # What an operator wants to know without asking.
 _NOTICES = ("SERVICE_STARTED", "SERVICE_STOPPED", "SERVICE_RECOVERED", "SERVICE_RESTORED", "FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "INCIDENT_CLOSED",
-            "STOP_LOSS", "TAKE_PROFIT", "TRAILING_STOP", "HEDGE", "HEDGE_CLOSED", "CASHOUT", "RULE", "SETTLED",
+            "STOP_LOSS", "TAKE_PROFIT", "TRAILING_STOP", "MAX_HOLD", "HEDGE", "HEDGE_CLOSED", "CASHOUT", "RULE", "SETTLED",
             "RESULT_UNUSABLE", "MARKET_SELECTED", "SELECTION_REFUSED", "HALTED", "RELEASED", "EVALUATION_DENIED")
 # Patience with a ledger another process holds: feeds and protections wait meanwhile, notices are tried again.
 _NOTICE_READ_S, _NOTICE_CONFIRM_S = 0.05, 0.5
 DENIALS = ("REFUSED", "REVOKED", "PERMANENT")  # only an operator's new start asks the provider again
 INCIDENTS = ("TEMPORARY", "RATE_LIMITED", *DENIALS)
 _CLEAN = 3  # good books in a row before entries are allowed again after an incident
-_EXITS = {"STOP_LOSS", "TAKE_PROFIT", "TRAILING_STOP"}
-# Optional settings, all exact decimals above zero, with the most each can be.
-SETTINGS = {"stop_loss": 1, "take_profit": None, "trailing_stop": 1, "min_price": 1, "max_price": 1,
-            "stake": None, "stake_share": 1, "max_daily_loss": None}
+_EXITS = {"STOP_LOSS", "TAKE_PROFIT", "TRAILING_STOP", "MAX_HOLD"}
+# Optional settings. Exact decimals above zero, with the most each can be; then whole numbers from 1, likewise.
+_AMOUNTS = {"stop_loss": 1, "take_profit": None, "trailing_stop": 1, "min_price": 1, "max_price": 1,
+            "stake": None, "stake_share": 1, "max_daily_loss": None, "daily_target": None}
+_COUNTS = {"max_losses": 1000, "max_hold_minutes": 525600}
+SETTINGS = (*_AMOUNTS, *_COUNTS, "entry_hours")
+_CLOCK = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]|24:00")
 _DAY_MS = 86_400_000
 
 
@@ -116,6 +122,48 @@ def _reads(node, ops=None):
     return node.field in GAME_FIELDS and (ops is None or node.op in ops) or any(_reads(child, ops) for child in node.children)
 
 
+def _minutes(text):
+    return int(text[:2]) * 60 + int(text[3:])
+
+
+def _zone(name):
+    """None when this machine does not know the time zone."""
+    try:
+        return ZoneInfo(name)
+    except (KeyError, ValueError, OSError):
+        return None
+
+
+def _hours(value):
+    """{"from": "18:00", "to": "23:30", "zone": "Europe/Rome", "days": [6, 7]}; the days, 1 Monday to 7, may be left out."""
+    if (type(value) is not dict or not {"from", "to", "zone"} <= set(value) <= {"from", "to", "zone", "days"}
+            or any(type(value[name]) is not str for name in ("from", "to", "zone"))
+            or not all(_CLOCK.fullmatch(value[name]) for name in ("from", "to"))
+            or value["from"] in (value["to"], "24:00") or _zone(value["zone"]) is None):
+        raise EngineError("ENGINE_HOURS")
+    days = value.get("days", [1])
+    if type(days) is not list or not days or any(type(day) is not int or not 1 <= day <= 7 for day in days) or len(set(days)) != len(days):
+        raise EngineError("ENGINE_HOURS")
+
+
+def _closed(hours, now_ms):
+    """Why no entry is allowed now, or None. A window past midnight belongs to the day it opened."""
+    if hours is None:
+        return None
+    zone = _zone(hours["zone"])
+    try:
+        local = zone and (_EPOCH + timedelta(milliseconds=now_ms)).astimezone(zone)
+    except OverflowError:  # the last hours a date can express
+        local = None
+    if local is None:
+        return "ENTRY_HOURS_UNKNOWN"
+    first, last, now, day = _minutes(hours["from"]), _minutes(hours["to"]), local.hour * 60 + local.minute, local.isoweekday()
+    if last < first and now < last:
+        now, day = now + 1440, (day - 2) % 7 + 1
+    inside = first <= now < last + 1440 * (last < first)
+    return None if inside and day in hours.get("days", range(1, 8)) else "OUTSIDE_HOURS"
+
+
 def _specification(recipe, budget, max_quantity, max_positions, **settings):
     market, branches = compile_replay_strategy(recipe, GAME_FIELDS)
     if any(_reads(branch.condition.root, {"CROSS_ABOVE", "CROSS_BELOW"}) for branch in branches):
@@ -123,12 +171,18 @@ def _specification(recipe, budget, max_quantity, max_positions, **settings):
     cash, cap = _decimal(budget), _decimal(max_quantity)
     if cash <= 0 or cap <= 0 or type(max_positions) is not int or not 1 <= max_positions <= 10000:
         raise EngineError("ENGINE_LIMITS")
-    if not settings.keys() <= SETTINGS.keys():
+    if not settings.keys() <= set(SETTINGS):
         raise EngineError("ENGINE_LIMITS")
     settings = {name: settings.get(name) for name in SETTINGS}
-    for name, value in settings.items():
-        if value is not None and (_decimal(value) <= 0 or SETTINGS[name] is not None and _decimal(value) > SETTINGS[name]):
+    for name, most in _AMOUNTS.items():
+        value = settings[name]
+        if value is not None and (_decimal(value) <= 0 or most is not None and _decimal(value) > most):
             raise EngineError("ENGINE_LIMITS")
+    for name, most in _COUNTS.items():
+        if settings[name] is not None and (type(settings[name]) is not int or not 1 <= settings[name] <= most):
+            raise EngineError("ENGINE_LIMITS")
+    if settings["entry_hours"] is not None:
+        _hours(settings["entry_hours"])
     low, high = settings["min_price"], settings["max_price"]
     if None not in (low, high) and _decimal(low) > _decimal(high) or None not in (settings["stake"], settings["stake_share"]):
         raise EngineError("ENGINE_LIMITS")
@@ -751,7 +805,9 @@ class PaperStrategyEngine:
             raise EngineError("ENGINE_NOTE")
         now_ms = _ts(now_ms)
         with self._ledger._connect() as con:
-            return [token for token in tokens if self._incident(con, token, kind, code, now_ms)]
+            # A finished market has no more books: nothing could ever close its incident.
+            return [token for token in tokens if self._ledger._resolution(con, token) is None
+                    and self._incident(con, token, kind, code, now_ms)]
 
     def _incident(self, con, token, kind, code, now_ms):
         con.execute("UPDATE ps_strategies SET pending=NULL WHERE token=? AND json_extract(pending,'$.side')='BUY'", (token,))
@@ -955,19 +1011,21 @@ class PaperStrategyEngine:
 
     def _decide(self, con, row, spec, snapshot, bids, asks, now_ms, blocked, game):
         stamp, outcome, pending = snapshot.event_ms, [], json.loads(row["pending"] or "null")
+        # Outside its hours a strategy buys nothing, as during an incident: the rule is not spent, and the sales below it go on.
+        refused = "ENTRY_BLOCKED" if blocked else _closed(spec.get("entry_hours"), now_ms)
         if row["state"] != "RUNNING":
             pending = None
         if pending:
             if max(stamp, now_ms) >= pending["expires_ms"]:
                 outcome.append("EXPIRED")
-            elif blocked and pending["side"] == "BUY":
-                outcome.append("ENTRY_BLOCKED")
+            elif refused and pending["side"] == "BUY":
+                outcome.append(refused)
             else:
                 key = _digest(["ps-rule-v1", row["id"], pending["decided_ms"]])
                 outcome.append(self._attempt(con, row, spec, pending, snapshot, asks, now_ms, key))
             row = self._row(con, row["id"])
         covered = con.execute("SELECT 1 FROM ps_hedges WHERE parent=?", (row["id"],)).fetchone()
-        if Fraction(row["qty"]) and (covered or any(spec.get(name) for name in ("stop_loss", "take_profit", "trailing_stop"))):
+        if Fraction(row["qty"]) and (covered or any(spec.get(name) for name in ("stop_loss", "take_profit", "trailing_stop", "max_hold_minutes"))):
             reason = self._protect(con, row, spec, snapshot, now_ms)
             if reason in _EXITS:
                 self._fill(con, row, "SELL", Fraction(row["qty"]), snapshot, now_ms,
@@ -981,18 +1039,17 @@ class PaperStrategyEngine:
         stream = (OfflineRuleStream.from_checkpoint(branches, json.loads(row["rules"])) if row["rules"]
                   else OfflineRuleStream(branches))
         at = _EPOCH + timedelta(milliseconds=stamp)
-        action, _, _, _ = stream.advance(self._fields(bids, asks, at) | self._game_fields(game), at=at)
+        action, _, _, _ = stream.advance(self._fields(bids, asks, at) | self._game_fields(game), at=at,
+                                          refuse="buy" if refused else None)
         decided = None
-        after = _json(stream.checkpoint())
-        if action is not None and blocked and action.action == "buy":
-            outcome.append("ENTRY_BLOCKED")
-            after = row["rules"]  # not spent: a ONCE entry is still there when the incident ends
-        elif action is not None and not _EXITS & set(outcome):
+        if stream.refused:
+            outcome.append(refused)
+        if action is not None and not _EXITS & set(outcome):
             decided = _json({"side": action.action.upper(), "quantity": str(action.quantity), "decided_ms": stamp,
                              "expires_ms": stamp + action.expires_after_s * 1000})
             outcome.append("DECIDED")
         con.execute("UPDATE ps_strategies SET rules=?,seen=?,pending=? WHERE id=?",
-                    (after, stamp, decided, row["id"]))
+                    (_json(stream.checkpoint()), stamp, decided, row["id"]))
         return outcome or ["NO_ACTION"]
 
     def _protect(self, con, row, spec, snapshot, now_ms):
@@ -1021,7 +1078,52 @@ class PaperStrategyEngine:
             return "STOP_LOSS"
         if spec.get("trailing_stop") and share <= peak * (1 - _decimal(spec["trailing_stop"])):
             return "TRAILING_STOP"
-        return "TAKE_PROFIT" if spec["take_profit"] and change >= _decimal(spec["take_profit"]) else None
+        if spec["take_profit"] and change >= _decimal(spec["take_profit"]):
+            return "TAKE_PROFIT"
+        longest = spec.get("max_hold_minutes")
+        return "MAX_HOLD" if longest and now_ms - self._opened(con, row["id"]) >= longest * 60000 else None
+
+    def _opened(self, con, strategy):
+        """When the position held now was opened: its first purchase since the strategy was last flat."""
+        held, opened = _ZERO, None
+        for stamp, side, filled in con.execute(
+                "SELECT e.stamp,json_extract(r.payload,'$.side'),json_extract(r.payload,'$.quantity') FROM ps_events e"
+                " JOIN receipts r ON r.seq=e.receipt WHERE e.strategy=? ORDER BY e.seq", (strategy,)):
+            if not held:
+                opened = stamp
+            held += Fraction(filled) if side == "BUY" else -Fraction(filled)
+        return opened
+
+    def _losses(self, con, row, spec):
+        """Positions closed at a loss one after the other since the last start of the strategy, or of its whole group.
+
+        Once the limit is reached the count stays there: a position that was already open cannot lower it by closing well.
+        A hedge is not counted. From the receipts and the results of the markets, so it is the same after a restart."""
+        group, streak, accounts = spec.get("group"), 0, {}  # only the receipts of its own strategies are read
+        members = {row["id"]} if group is None else {member["id"] for member in self._members(con, group)
+                                                     if "hedge" not in json.loads(member["spec"])}
+        for strategy, kind, detail, payload in con.execute(
+                "SELECT e.strategy,e.kind,e.detail,r.payload FROM ps_events e LEFT JOIN receipts r ON r.seq=e.receipt"
+                " WHERE e.kind='GROUP_RUNNING' OR e.strategy IN (SELECT value FROM json_each(?))"
+                " AND (r.seq IS NOT NULL OR e.kind IN ('RUNNING','SETTLED')) ORDER BY e.seq", (json.dumps(sorted(members)),)):
+            detail = json.loads(detail)
+            if kind == "GROUP_RUNNING" and detail["group"] == group or kind == "RUNNING" and group is None and strategy == row["id"]:
+                streak = 0
+            if strategy not in members:
+                continue
+            account = accounts.setdefault(strategy, [_ZERO] * 4)
+            if kind == "SETTLED":
+                closed, account[2] = bool(account[0]), account[2] + Fraction(detail["net"])
+            elif payload is None:
+                continue
+            else:
+                receipt = json.loads(payload)
+                self._post(account, receipt["side"], *(Fraction(receipt[name]) for name in ("quantity", "gross", "fee")))
+                closed = receipt["side"] == "SELL" and not account[0]
+            if closed:
+                streak = streak + 1 if account[2] < 0 else streak if streak >= spec["max_losses"] else 0
+                accounts[strategy] = [_ZERO] * 4
+        return streak
 
     def _attempt(self, con, row, spec, pending, snapshot, asks, now_ms, key):
         side, wanted, held = pending["side"], Fraction(pending["quantity"]), Fraction(row["qty"])
@@ -1031,6 +1133,10 @@ class PaperStrategyEngine:
             return "SELL_" + self._trade(con, row, side, min(wanted, held), snapshot, now_ms, key)[0]
         if spec.get("max_daily_loss") and -self._today(con, row, spec, now_ms) >= _decimal(spec["max_daily_loss"]):
             return "DAILY_LOSS"
+        if spec.get("daily_target") and self._today(con, row, spec, now_ms) >= _decimal(spec["daily_target"]):
+            return "DAILY_TARGET"
+        if spec.get("max_losses") and self._losses(con, row, spec) >= spec["max_losses"]:
+            return "LOSSES_IN_A_ROW"
         if spec.get("min_price") and asks and asks[0][0] < _decimal(spec["min_price"]):
             return "MIN_PRICE"
         stake = (_decimal(spec["stake"]) if spec.get("stake") else

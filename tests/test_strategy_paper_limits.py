@@ -1,0 +1,275 @@
+"""Daily target, losses in a row, longest holding and hours of entry. Offline and synthetic."""
+from datetime import datetime, timezone
+from fractions import Fraction as F
+import unittest
+from unittest.mock import patch
+
+from simmer_master import strategy_paper as module
+from simmer_master.strategy_paper import EngineError, _closed
+from test_strategy_paper import CHEAP, TOKEN, EngineTests, book, branch, cond, recipe
+
+ALWAYS = recipe(branch(cond("GT", 0), quantity=10))
+ONCE = recipe(branch({"op": "ONCE", "condition": cond("GT", 0)}))
+DAY = 86400
+
+
+def at(text):
+    return int(datetime.fromisoformat(text).replace(tzinfo=timezone.utc).timestamp())
+
+
+class LimitTests(EngineTests):
+    """Same fixture as the engine tests, which are not repeated here."""
+
+    def round(self, second, bid, name="s"):
+        """Buy ten at 0.5 and sell them all at `bid`; the answer of the purchase. Far apart: no decision is left over."""
+        self.step(second)
+        got = self.step(second + 1)[name][0]
+        if got == "BUY_FILLED":
+            self.engine.cashout(name, quantity="10", snapshot=book(second + 2, bid=bid, ask="0.95"), now_ms=(second + 2) * 1000,
+                                request=f"r{second}")
+        return got
+
+    def restart(self):
+        self.engine = self.reopen()
+        self.engine.arm()
+
+    def start(self, second, name="s"):
+        self.engine.change(name, "stop", now_ms=second * 1000)
+        self.engine.change(name, "start", now_ms=second * 1000)
+
+    def test_a_profit_that_reaches_the_target_ends_the_entries_of_the_day(self):
+        self.add("s", ALWAYS, budget="50", cap="1000", daily_target="3")
+        self.assertEqual(self.round(1, "0.7"), "BUY_FILLED")  # +2: not yet
+        self.assertEqual(self.round(101, "0.6"), "BUY_FILLED")  # +1: exactly the target
+        self.assertEqual(self.round(201, "0.9"), "DAILY_TARGET")
+        self.restart()
+        self.assertEqual(self.round(301, "0.9"), "DAILY_TARGET")
+        self.assertEqual(self.round(DAY, "0.9"), "BUY_FILLED")
+
+    def test_losses_in_a_row_stop_entries_until_an_operator_starts_again(self):
+        self.add("s", ALWAYS, budget="50", cap="1000", max_losses=2)
+        self.assertEqual([self.round(1, "0.4"), self.round(101, "0.4"), self.round(201, "0.4")],
+                         ["BUY_FILLED", "BUY_FILLED", "LOSSES_IN_A_ROW"])
+        self.restart()
+        self.assertEqual(self.round(301, "0.4"), "LOSSES_IN_A_ROW")
+        self.assertEqual(self.round(DAY + 1, "0.4"), "LOSSES_IN_A_ROW")  # midnight changes nothing
+        self.start(DAY + 105)
+        self.assertEqual([self.round(DAY + n, "0.4") for n in (106, 206, 306)], ["BUY_FILLED", "BUY_FILLED", "LOSSES_IN_A_ROW"])
+
+    def test_a_position_closed_without_a_loss_begins_the_count_again(self):
+        for bid in ("0.5", "0.6"):
+            with self.subTest(bid):
+                self.setUp()
+                self.add("s", ALWAYS, budget="50", cap="1000", max_losses=2)
+                got = [self.round(second, price) for second, price in ((1, "0.4"), (101, bid), (201, "0.4"), (301, "0.4"), (401, "0.4"))]
+                self.assertEqual(got, ["BUY_FILLED"] * 4 + ["LOSSES_IN_A_ROW"])
+
+    def test_a_position_counts_whole_and_only_when_it_is_closed(self):
+        self.add("s", ALWAYS, budget="50", cap="1000", max_losses=1)
+        self.step(1), self.step(2)
+        self.engine.cashout("s", quantity="5", snapshot=book(3, bid="0.1", ask="0.95"), now_ms=3000, request="a")  # -2
+        self.step(4)
+        self.assertEqual(self.step(5)["s"][0], "BUY_FILLED")  # still open: nothing is lost yet
+        self.engine.cashout("s", quantity="15", snapshot=book(6, bid="0.7", ask="0.95"), now_ms=6000, request="b")  # +3
+        self.assertEqual(self.round(107, "0.7"), "BUY_FILLED")
+
+    def test_another_strategy_has_its_own_count(self):
+        self.add("s", ALWAYS, budget="50", cap="1000", max_losses=1)
+        self.add("t", ALWAYS, budget="40", cap="1000", max_losses=1)
+        self.engine.change("t", "suspend", now_ms=1)
+        self.assertEqual(self.round(1, "0.4"), "BUY_FILLED")
+        self.engine.change("t", "start", now_ms=4000)
+        self.assertEqual(self.round(101, "0.4", "t"), "BUY_FILLED")
+        self.assertEqual(self.round(201, "0.4"), "LOSSES_IN_A_ROW")  # the start of t was not a start of s
+
+    def group(self, name="g", markets="abc"):
+        """{market: strategy} of a running group that stops after two losses in a row."""
+        for market in markets:
+            self.engine.register_market(market, token="t" + market, provider="kalshi", reference={"m": market}, now_ms=1)
+        self.engine.create_group(name, recipe={"version": 1, "branches": ALWAYS["branches"]}, budget="45", market_budget="20", max_markets=4,
+                                 max_quantity="1000", max_positions=1, max_losses=2, now_ms=1)
+        names = {market: self.engine.add_group_market(name, market=market, now_ms=1) for market in markets}
+        self.engine.change_group(name, "start", now_ms=1)
+        return names
+
+    def on(self, second, market, **kw):
+        out = self.engine.step(book(second, token="t" + market, **kw), now_ms=second * 1000)
+        return [row["outcome"][0] for row in out["results"]]
+
+    def sell(self, second, strategy, market, bid="0.4"):
+        self.engine.cashout(strategy, quantity="10", snapshot=book(second, token="t" + market, bid=bid, ask="0.95"), now_ms=second * 1000,
+                            request=f"q{second}")
+
+    def test_a_group_has_one_count_also_for_finished_markets(self):
+        names = self.group(markets="abcd")
+        self.on(1, "a"), self.on(2, "a")
+        self.engine.settle("ta", outcome="RESOLVED", payout="0", evidence_id="result-0001-abcdef", now_ms=3000)  # one loss
+        self.engine.settle("td", outcome="RESOLVED", payout="0", evidence_id="result-0002-abcdef", now_ms=3000)  # never bought: nothing
+        self.on(4, "b")
+        self.assertEqual(self.on(5, "b"), ["BUY_FILLED"])
+        self.sell(6, names["b"], "b")
+        self.engine.change(names["c"], "stop", now_ms=6000), self.engine.change(names["c"], "start", now_ms=6000)
+        self.group("other", "e")
+        self.on(7, "c")
+        self.assertEqual(self.on(8, "c"), ["LOSSES_IN_A_ROW"])  # only the start of this whole group counts
+        self.engine.change_group("g", "stop", now_ms=9000), self.engine.change_group("g", "start", now_ms=9000)
+        self.on(10, "c")
+        self.assertEqual(self.on(11, "c"), ["BUY_FILLED"])
+
+    def test_the_block_of_a_group_is_not_lifted_by_what_was_already_open(self):
+        for end in ("gain", "even", "void"):
+            with self.subTest(end):
+                self.setUp()
+                names = self.group(markets="abcd")
+                for market in "abc":
+                    self.on(1, market), self.on(2, market)
+                self.sell(3, names["a"], "a"), self.sell(4, names["b"], "b")
+                self.on(5, "d")
+                self.assertEqual(self.on(6, "d"), ["LOSSES_IN_A_ROW"])
+                if end == "void":
+                    self.engine.settle("tc", outcome="VOID", evidence_id="result-0001-abcdef", now_ms=7000)
+                else:
+                    self.sell(7, names["c"], "c", bid="0.7" if end == "gain" else "0.5")
+                self.restart()
+                self.on(8, "d")
+                self.assertEqual(self.on(9, "d"), ["LOSSES_IN_A_ROW"])
+                self.engine.change_group("g", "stop", now_ms=10000), self.engine.change_group("g", "start", now_ms=10000)
+                self.on(11, "d")
+                self.assertEqual(self.on(12, "d"), ["BUY_FILLED"])
+
+    def test_the_loss_of_a_hedge_is_not_one_more(self):
+        self.engine.register_market("a-no", token="tn", provider="kalshi", reference={"m": "a"}, now_ms=1)
+        names = self.group(markets="ab")
+        self.engine.create_hedge("h", parent=names["a"], token="tn", loss="0.1", ratio="1", budget="10", now_ms=1)
+        self.engine.change("h", "start", now_ms=1)
+        self.on(1, "a"), self.on(2, "a"), self.on(3, "a", bid="0.4")
+        self.assertEqual(self.on(4, "n"), ["HEDGE_FILLED"])
+        self.sell(5, names["a"], "a")
+        self.assertEqual(self.on(6, "n", bid="0.3"), ["HEDGE_CLOSED_FILLED"])
+        self.on(7, "b")
+        self.assertEqual(self.on(8, "b"), ["BUY_FILLED"])
+
+    def test_a_position_is_sold_when_it_is_open_for_too_long(self):
+        self.add("s", ALWAYS, budget="50", cap="1000", positions=2, max_hold_minutes=10)
+        self.step(1), self.step(2), self.step(3)
+        self.assertEqual(self.of("s")["quantity"], "20")  # the second purchase does not start the time again
+        self.assertNotIn("MAX_HOLD", self.step(601)["s"])
+        self.restart()
+        self.engine.change("s", "suspend", now_ms=601000)  # a protection: also without rules
+        self.assertEqual(self.step(602)["s"], ["MAX_HOLD"])
+        self.assertEqual(self.of("s")["quantity"], "0")
+        self.assertIn("MAX_HOLD", [row["kind"] for row in self.engine.events(notices=True)])
+        self.engine.change("s", "start", now_ms=602000)
+        self.step(603), self.step(604)
+        self.assertEqual(self.of("s")["quantity"], "10")
+        self.assertNotIn("MAX_HOLD", self.step(1203)["s"])  # the time of the new position
+        self.assertIn("MAX_HOLD", self.step(1204)["s"])
+
+    def test_no_sale_for_the_time_on_a_book_too_thin(self):
+        self.add("s", ALWAYS, budget="50", cap="1000", positions=1, max_hold_minutes=1)
+        self.step(1), self.step(2)
+        self.assertIn("EXIT_DEPTH_INSUFFICIENT", self.step(70, depth="9")["s"])
+        self.assertIn("MAX_HOLD", self.step(71)["s"])
+
+    def test_outside_its_hours_a_rule_waits_and_is_not_spent(self):
+        self.add("s", ONCE, entry_hours={"from": "18:00", "to": "20:00", "zone": "Europe/Rome"})
+        day = at("2026-12-28T16:59:00")
+        self.assertEqual([self.step(day + n)["s"] for n in (0, 59)], [["OUTSIDE_HOURS"]] * 2)
+        self.assertEqual([self.step(day + n)["s"] for n in (60, 61)], [["DECIDED"], ["BUY_FILLED"]])
+
+    def test_a_decision_is_not_bought_after_the_end_and_a_sale_still_is(self):
+        rules = recipe(branch(cond("LTE", 500000), quantity=10), branch(cond("GTE", 800000), "sell", 10, "exit"))
+        self.add("s", rules, budget="50", cap="1000", entry_hours={"from": "00:00", "to": "20:00", "zone": "UTC"})
+        end = at("2026-12-28T20:00:00")
+        self.assertEqual(self.step(end - 1)["s"], ["DECIDED"])
+        self.assertEqual(self.step(end)["s"][0], "OUTSIDE_HOURS")
+        self.assertEqual(self.of("s")["quantity"], "0")
+        self.step(end + 4 * 3600), self.step(end + 4 * 3600 + 1)
+        self.assertEqual(self.of("s")["quantity"], "10")
+        self.step(end + DAY, bid="0.7", ask="0.9"), self.step(end + DAY + 1, bid="0.7", ask="0.9")
+        self.assertEqual(self.of("s")["quantity"], "0")
+
+    def test_a_purchase_that_is_refused_does_not_hide_the_sale_below_it(self):
+        def once(price):
+            return {"op": "ONCE", "condition": cond("LTE", price)}
+        rules = recipe(branch(once(500000)), branch(once(400000), name="more"), branch(cond("LTE", 300000, "bid_micros"), "sell", 20, "exit"))
+        self.add("s", rules, budget="50", cap="1000", entry_hours={"from": "00:00", "to": "01:00", "zone": "UTC"})
+        self.step(DAY), self.step(DAY + 1)
+        low = {"bid": "0.2", "ask": "0.3"}
+        self.assertEqual(self.step(DAY + 3600, **low)["s"], ["OUTSIDE_HOURS", "DECIDED"])
+        self.assertEqual(self.step(DAY + 3601, **low)["s"][0], "SELL_FILLED")
+        self.assertEqual(self.of("s")["quantity"], "0")
+        self.assertEqual(self.step(2 * DAY, **low)["s"][-1], "DECIDED")  # and the purchase was not spent
+        self.assertEqual(self.step(2 * DAY + 1, **low)["s"][0], "BUY_FILLED")
+
+    def test_during_an_incident_too_the_sale_below_a_purchase_is_seen(self):
+        self.add("s", recipe(branch(cond("LTE", 500000)), branch({"op": "ONCE", "condition": cond("LTE", 300000, "bid_micros")}, "sell", 20, "exit")), budget="50")
+        self.step(1), self.step(2)
+        self.engine.incident([TOKEN], "TEMPORARY", code="X", now_ms=3000)
+        self.assertEqual(self.step(4, bid="0.2")["s"][-2:], ["ENTRY_BLOCKED", "DECIDED"])
+        self.assertEqual(self.step(5, bid="0.2")["s"][0], "SELL_FILLED")
+
+    def test_a_crossing_outside_the_hours_is_old_when_they_begin(self):
+        self.add("s", recipe(branch({"op": "CROSS_ABOVE", "field": "ask_micros", "value": 600000, "max_gap_s": 3600})),
+                 entry_hours={"from": "18:00", "to": "20:00", "zone": "UTC"})
+        six = at("2026-12-28T18:00:00")
+        self.assertEqual([self.step(six + n, ask=ask)["s"] for n, ask in ((-3000, "0.5"), (-1800, "0.7"), (0, "0.7"), (1, "0.5"), (2, "0.7"))],
+                         [["NO_ACTION"], ["OUTSIDE_HOURS"], ["NO_ACTION"], ["NO_ACTION"], ["DECIDED"]])
+
+    def test_the_hours_follow_the_zone_the_days_and_midnight(self):
+        evening = {"from": "22:00", "to": "02:00", "zone": "Europe/Rome", "days": [6]}  # 26/12/2026 is a Saturday
+        summer = {"from": "18:00", "to": "24:00", "zone": "Europe/Rome"}
+        night = {"from": "02:00", "to": "03:00", "zone": "Europe/Rome"}
+        for hours, moment, closed in (
+                (evening, "2026-12-26T21:00:00", False), (evening, "2026-12-26T20:59:59", True),
+                (evening, "2026-12-27T00:59:59", False), (evening, "2026-12-27T01:00:00", True),
+                (evening, "2026-12-26T00:30:00", True), (evening, "2026-12-27T21:30:00", True),
+                (evening | {"days": [7]}, "2026-12-28T00:30:00", False),  # Monday, of the window opened on Sunday
+                (summer, "2026-07-01T16:00:00", False), (summer, "2026-12-01T16:00:00", True), (summer, "2026-12-01T22:59:59", False),
+                (summer, "2026-12-01T23:00:00", True),
+                (night, "2026-10-25T00:30:00", False), (night, "2026-10-25T01:30:00", False), (night, "2026-10-25T02:00:00", True),
+                (night, "2026-03-29T00:59:59", True), (night, "2026-03-29T01:00:00", True)):
+            with self.subTest(hours=hours, moment=moment):
+                self.assertEqual(_closed(hours, at(moment) * 1000), "OUTSIDE_HOURS" if closed else None)
+        self.assertEqual(_closed(summer, 253402300799000), "ENTRY_HOURS_UNKNOWN")
+
+    def test_without_the_zone_nothing_is_bought_and_protections_work(self):
+        self.add("s", ALWAYS, budget="50", cap="1000", stop_loss="0.5", entry_hours={"from": "00:00", "to": "24:00", "zone": "Europe/Rome"})
+        self.step(1), self.step(2)
+        with patch.object(module, "_zone", return_value=None):
+            self.assertEqual(self.step(3)["s"], ["ENTRY_HOURS_UNKNOWN"] * 2)
+            self.assertIn("STOP_LOSS", self.step(4, bid="0.1", ask="0.9")["s"])
+
+    def test_wrong_settings_are_refused(self):
+        good = {"from": "18:00", "to": "20:00", "zone": "Europe/Rome"}
+        for extra in ({"daily_target": "0"}, {"daily_target": 3}, {"max_losses": 0}, {"max_losses": 1001}, {"max_losses": "2"},
+                      {"max_losses": True}, {"max_hold_minutes": 0}, {"max_hold_minutes": 1.5}, {"max_hold_minutes": 525601}):
+            with self.subTest(extra), self.assertRaises(ValueError):
+                self.add("x", **extra)
+        for hours in ([], {}, good | {"to": "18:00"}, good | {"from": "24:00"}, good | {"from": "8:00"}, good | {"to": "25:00"},
+                      good | {"to": "19:60"}, good | {"to": "20:00\n"}, good | {"zone": "Europe/Nowhere"}, good | {"zone": "../etc"},
+                      good | {"zone": "Europe"}, good | {"zone": ""}, good | {"zone": None}, good | {"days": []}, good | {"days": [0]}, good | {"days": [8]},
+                      good | {"days": [1, 1]}, good | {"days": [True]}, good | {"days": "1"}, good | {"day": 1}, {"from": "18:00", "to": "20:00"}):
+            with self.subTest(hours), self.assertRaisesRegex(EngineError, "^ENGINE_HOURS$"):
+                self.add("x", entry_hours=hours)
+        self.assertEqual(self.engine.report()["strategies"], [])
+
+    def test_the_settings_are_reported_copied_and_replaced(self):
+        wanted = {"daily_target": "3", "max_losses": 2, "max_hold_minutes": 90,
+                  "entry_hours": {"from": "18:00", "to": "20:00", "zone": "Europe/Rome", "days": [6, 7]}}
+        self.add("s", start=False, **wanted)
+        self.engine.duplicate("t", source="s", now_ms=1)
+        for name in "st":
+            settings = self.of(name)["settings"]
+            self.assertEqual({key: settings[key] for key in wanted}, wanted)
+        self.engine.edit("s", recipe=recipe(branch(CHEAP)), budget="10", max_quantity="20", max_positions=1, now_ms=2)
+        self.assertEqual({self.of("s")["settings"][key] for key in wanted}, {None})
+
+
+# The inherited engine tests run in their own module.
+for _name in [name for name in dir(EngineTests) if name.startswith("test_")]:
+    setattr(LimitTests, _name, None)
+del EngineTests
+
+if __name__ == "__main__":
+    unittest.main()

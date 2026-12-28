@@ -23,6 +23,7 @@ from .strategy_paper_service import ServiceError, _busy, _parse, load_config, op
 
 _TEXT = {"type": "string", "minLength": 1, "maxLength": 128}
 _NUMBER = {"type": "string", "pattern": r"^[0-9]{1,18}(\.[0-9]{1,18})?$", "description": "Exact decimal as text"}
+_CLOCK = {"type": "string", "pattern": r"^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$"}
 _COUNT = {"type": "integer", "minimum": 1, "maximum": 100}
 _SETTINGS = {"recipe": {"type": "object", "description": "R1 rules; their market is the local market name. Fields: bid_micros, ask_micros,"
                         " spread_micros, bid_qty, ask_qty; for football on Polymarket also game_minute, goals_home, goals_away, goals_total,"
@@ -33,7 +34,16 @@ _SETTINGS = {"recipe": {"type": "object", "description": "R1 rules; their market
              "min_price": _NUMBER | {"description": "No purchase while the best price is below this, 0-1 (highest decimal odds 1/price)"},
              "stake": _NUMBER | {"description": "Most one entry may cost, fees included; the rule's quantity stays the most it buys"},
              "stake_share": _NUMBER | {"description": "As stake, but a share 0-1 of the budget (in a group, of market_budget) less this strategy's own losses. Not together with stake"},
-             "max_daily_loss": _NUMBER | {"description": "No new entry once the net loss realized since midnight UTC reaches this, for the strategy with its hedge or the whole group"}}
+             "max_daily_loss": _NUMBER | {"description": "No new entry once the net loss realized since midnight UTC reaches this, for the strategy with its hedge or the whole group"},
+             "daily_target": _NUMBER | {"description": "No new entry once the net profit realized since midnight UTC reaches this; counted as max_daily_loss, so a later loss can lower it again"},
+             "max_losses": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "No new entry after this many positions closed at a loss in a row,"
+                            " until an operator starts the strategy again, or the whole group"},
+             "max_hold_minutes": {"type": "integer", "minimum": 1, "maximum": 525600, "description": "Sell everything once the position has been open this long"},
+             "entry_hours": {"type": "object", "additionalProperties": False, "required": ["from", "to", "zone"], "description":
+                             "Buy only between these local times, also past midnight; days are 1 Monday to 7 Sunday, of the day the window opens",
+                             "properties": {"from": _CLOCK | {"description": "Not 24:00, and not the same as to"}, "to": _CLOCK, "zone": _TEXT | {"description": "IANA name, such as Europe/Rome"},
+                                            "days": {"type": "array", "minItems": 1, "maxItems": 7, "uniqueItems": True,
+                                                     "items": {"type": "integer", "minimum": 1, "maximum": 7}}}}}
 _OPTIONAL = tuple(SETTINGS)
 _GROUP = {"group": _TEXT, **_SETTINGS, "market_budget": _NUMBER, "max_markets": _COUNT,
           "recipe": {"type": "object", "description": "R1 rules without a market: every market of the group fills it in"}}

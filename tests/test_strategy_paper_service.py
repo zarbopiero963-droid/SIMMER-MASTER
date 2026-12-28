@@ -62,7 +62,7 @@ class World:
     def __init__(self):
         self.stamp, self.bids, self.asks = now(), [level("0.4")], [level("0.5")]
         self.resolved, self.http, self.gets, self.sockets = None, 200, 0, 0
-        self.rest_asks = None
+        self.rest_asks = self.rest_only = self.rest_error = None  # what REST says instead, of which outcome; which it does not answer for
         self.queue, self.drop, self.closing, self.broken = [], False, None, None
         self.first_get = None
         self.kalshi = {"yes_dollars": [["0.4000", "100.00"]], "no_dollars": [["0.5000", "100.00"]]}
@@ -85,7 +85,9 @@ class World:
             return self.http, b""
         if url == ROUTES["book"]:
             value = self.wire(dict(pairs)["token_id"])
-            if self.rest_asks is not None:
+            if dict(pairs)["token_id"] == self.rest_error:
+                return 500, b""
+            if self.rest_asks is not None and self.rest_only in (None, dict(pairs)["token_id"]):
                 value["asks"] = self.rest_asks
         elif url == ROUTES["game"] and dict(pairs).get("include_tag") == "true":
             self.game_gets += 1
@@ -254,6 +256,166 @@ class PolymarketTests(ServiceCase):
         async with self.running(program):
             await self.until(lambda: program.sources and program.status()["feeds"][0]["refused"] > 2, tick=True)
         self.assertIsNone(self.strategy(engine)["last_book_ms"])
+
+    async def test_a_silent_socket_does_not_blind_what_is_held(self):
+        """#277 R1 N1: the book does not move, so nothing else would ask REST whether it is still true."""
+        engine = self.open("POLYMARKET")
+        self.add(engine, "POLYMARKET", stop_loss="0.5", max_positions=1)
+        program = self.service(polymarket=engine)
+        async with self.running(program):
+            await self.until(lambda: self.strategy(engine)["quantity"] == "2", tick=True)
+            await self.until(lambda: self.strategy(engine)["last_book_ms"] == self.world.stamp)
+            await asyncio.sleep(20 * FAST)
+            asked = self.world.gets
+            await asyncio.sleep(20 * FAST)
+            self.assertEqual(self.world.gets, asked)  # confirmed less than a minute ago
+            with patch.object(service_module, "_CONFIRM_EVERY_S", 0.02):
+                accepted = program.status()["feeds"][0]["accepted"]
+                await self.until(lambda: program.status()["feeds"][0]["accepted"] >= accepted + 3)
+                self.assertEqual((program.status()["feeds"][0]["state"], engine.incidents()), ("UP", []))
+                self.world.rest_asks = [level("0.9")]
+                await self.until(lambda: program.status()["feeds"][0]["state"] == "DOWN")
+            self.assertEqual([row["strategy"] for row in engine.exposed()], ["s"])
+
+    def test_a_good_book_of_one_outcome_does_not_hide_the_other(self):
+        engine, service = Mock(), Mock(clock=Mock(return_value=10**12))
+        service.guard = lambda call, *args, **kwargs: call(*args, **kwargs)
+        engine.behind.return_value, engine.step.return_value = False, {"status": "EVALUATED"}
+        source = service_module.PolymarketSource(service, engine, {"condition": "x"}, 60000)
+        source.name, source.tokens = lambda: "m", {LONG: None, OTHER: None}
+        good = {token: Mock(token=token, event_ms=1) for token in (LONG, OTHER)}
+        source._offer(good[OTHER])
+        for n in range(1, 13):
+            source._refuse("X", LONG)
+            source._offer(good[OTHER])
+            self.assertEqual(source.view["state"], "UP" if n < 10 else "DOWN")
+        self.assertEqual(engine.incident.call_count, 1)
+        source._offer(good[LONG])
+        self.assertEqual((source.view["state"], source.view["incident"]), ("UP", None))
+        for _ in range(9):
+            source._refuse("X")
+        source._offer(good[OTHER])
+        self.assertEqual(source.view["state"], "UP")
+        source._refuse("X", LONG)  # nine of the whole market and one of its own are ten in a row
+        self.assertEqual(source.view["state"], "DOWN")
+        source._offer(good[LONG])
+        self.assertEqual(source.view["state"], "UP")
+        source._refuse("X", LONG)
+        for n in range(9):
+            self.assertEqual(source.view["state"], "UP")
+            source._refuse("X")  # and the other way round
+        self.assertEqual(source.view["state"], "DOWN")
+        source._offer(good[OTHER]), source._offer(good[LONG])
+        engine.step.return_value = {"status": "NO_QUALIFIED_BOOK"}
+        for _ in range(9):
+            source._offer(good[OTHER])
+            source._refuse("X", LONG)
+        self.assertEqual(source.view["state"], "UP")
+        source._offer(good[OTHER])
+        self.assertEqual(source.view["state"], "DOWN")
+
+    def test_a_recovered_outcome_that_fails_again_is_recorded_again(self):
+        """#278 R2 B1: the market is still down for the other outcome, but its own incident may be closed."""
+        for trouble in ("refused", "missing", "reconnecting"):
+            with self.subTest(trouble):
+                engine, service = Mock(), Mock(clock=Mock(return_value=10**12))
+                service.guard = lambda call, *args, **kwargs: call(*args, **kwargs)
+                engine.behind.return_value, engine.step.return_value = False, {"status": "EVALUATED"}
+                source = service_module.PolymarketSource(service, engine, {"condition": "x"}, 60000)
+                source.name, source.tokens = lambda: "m", {LONG: None, OTHER: None}
+                for _ in range(10):
+                    source._refuse("RECONNECTING", LONG)
+                source._unavailable_observation(OTHER, "STALE")  # it never recovered: the same incident
+                self.assertEqual(engine.incident.call_count, 1)
+                source._offer(Mock(token=OTHER, event_ms=1))
+                source._offer(Mock(token=OTHER, event_ms=1))
+                source._unavailable_observation(LONG, "STALE")
+                self.assertEqual(engine.incident.call_count, 1)
+                if trouble == "refused":
+                    for _ in range(9):
+                        source._refuse("RECONNECTING", OTHER)
+                    self.assertEqual(engine.incident.call_count, 1)
+                    source._refuse("RECONNECTING", OTHER)
+                elif trouble == "missing":
+                    source._unavailable_observation(OTHER, "STALE")
+                    source._unavailable_observation(OTHER, "STALE")
+                else:
+                    source._state("DOWN", "RECONNECTING")
+                self.assertEqual((engine.incident.call_count, engine.incident.call_args.args[0]), (2, [OTHER, LONG]))
+                self.assertEqual(source.view["state"], "DOWN")
+
+    async def test_an_outcome_that_fails_after_the_other_is_unprotected_too(self):
+        """#278 R2 B1, with the real ledger: LONG is down, OTHER recovers and then fails with the same code."""
+        engine = self.open("POLYMARKET")
+        self.add(engine, "POLYMARKET", max_positions=1, stop_loss="0.5")
+        self.add(engine, "POLYMARKET", name="t", token=OTHER, max_positions=1, stop_loss="0.5")
+        program = self.service(polymarket=engine)
+
+        def blind():
+            return {row["strategy"] for row in engine.exposed()}
+        async with self.running(program):
+            await self.until(lambda: {self.strategy(engine, name)["quantity"] for name in "st"} == {"2"}, tick=True)
+            with patch.object(service_module, "_CONFIRM_EVERY_S", 0.001):
+                self.world.rest_asks, self.world.rest_only = [level("0.9")], LONG
+                await self.until(lambda: blind() == {"s", "t"}, tick=True)
+                await self.until(lambda: blind() == {"s"}, tick=True)
+                self.assertEqual(program.status()["feeds"][0]["state"], "DOWN")
+                self.world.rest_only = None
+                await self.until(lambda: blind() == {"s", "t"})
+
+    async def test_a_finished_market_leaves_no_incident(self):
+        """#278 R3 B1: LONG is down, OTHER works again, and the result arrives."""
+        engine = self.open("POLYMARKET")
+        self.add(engine, "POLYMARKET", max_positions=1)
+        self.add(engine, "POLYMARKET", name="t", token=OTHER, max_positions=1)
+        program = self.service(polymarket=engine)
+        async with self.running(program):
+            await self.until(lambda: {self.strategy(engine, name)["quantity"] for name in "st"} == {"2"}, tick=True)
+            with patch.object(service_module, "_CONFIRM_EVERY_S", 0.001), patch.object(service_module, "_RESULT_EVERY_S", 0):
+                self.world.rest_asks, self.world.rest_only = [level("0.9")], LONG
+                await self.until(lambda: len(engine.exposed()) == 2, tick=True)
+                await self.until(lambda: [row["strategy"] for row in engine.exposed()] == ["s"], tick=True)
+                source, _ = next(iter(program.sources.values()))
+                self.world.resolved = [10**6, 0]
+                await self.until(lambda: {self.strategy(engine, name)["state"] for name in "st"} == {"STOPPED"})
+                await self.until(lambda: not program.sources)
+        self.assertEqual((source.trouble, source.recorded, source.view["incident"]), (None, None, None))
+        self.assertEqual([row for row in engine.incidents() if row["closed_ms"] is None], [])
+        self.assertEqual(self.kinds(engine).count("INCIDENT_OPENED"), 2)
+        self.assertEqual(engine.incident([LONG, OTHER], "TEMPORARY", code="X", now_ms=now()), [])  # whoever reports it
+
+    async def test_rest_against_one_of_two_outcomes_is_an_incident(self):
+        """#278 R1 N4: the other outcome, confirmed in between, must not hide it."""
+        for change in ({"rest_asks": [level("0.9")], "rest_only": LONG}, {"rest_error": LONG}):
+            with self.subTest(change):
+                self.setUp()
+                engine = self.open("POLYMARKET")
+                self.add(engine, "POLYMARKET", max_positions=1)
+                self.add(engine, "POLYMARKET", name="t", token=OTHER, max_positions=1)
+                program = self.service(polymarket=engine)
+                async with self.running(program):
+                    await self.until(lambda: {self.strategy(engine, name)["quantity"] for name in "st"} == {"2"}, tick=True)
+                    with patch.object(service_module, "_CONFIRM_EVERY_S", 0.001):
+                        vars(self.world).update(change)
+                        before = program.status()["feeds"][0]
+                        await self.until(lambda: program.status()["feeds"][0]["state"] == "DOWN")
+                        after = program.status()["feeds"][0]
+                        self.assertGreater(after["accepted"], before["accepted"] + 2)
+                        self.assertLess(after["refused"], before["refused"] + 15)  # ten in a row, not some other trouble later
+                        vars(self.world).update(rest_asks=None, rest_error=None)
+                        await self.until(lambda: program.status()["feeds"][0]["state"] == "UP")
+
+    async def test_a_silent_socket_is_not_asked_about_when_nothing_is_held(self):
+        engine = self.open("POLYMARKET")
+        self.add(engine, "POLYMARKET", rules=[branch(cond("GTE", 1000000))])
+        program = self.service(polymarket=engine)
+        async with self.running(program):
+            await self.until(lambda: self.strategy(engine)["last_book_ms"] == self.world.stamp)
+            with patch.object(service_module, "_CONFIRM_EVERY_S", 0):
+                await asyncio.sleep(20 * FAST)
+                asked = self.world.gets
+                await asyncio.sleep(20 * FAST)
+                self.assertEqual(self.world.gets, asked)
 
     async def test_a_lost_connection_is_recovered_and_recorded(self):
         engine = self.open("POLYMARKET")

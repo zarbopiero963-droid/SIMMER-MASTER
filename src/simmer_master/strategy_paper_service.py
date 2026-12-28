@@ -42,6 +42,7 @@ _READ_ERRORS = (poly.ReadError, KalshiReadError)
 _GAME_EVERY_S, _GAME_PAUSE_S = 15, 0.5  # for one market; between two markets
 _GAME_AHEAD_MS = 5000  # how far ahead of this clock the time of the provider can be
 _GAME_NOTE_EVERY_S = 600  # the same reason, for one market
+_CONFIRM_EVERY_S = 60  # a book that does not move, while something is held
 _RESULT_EVERY_S, _RATE_PAUSE_S, _MAX_PAUSE_S, _MAX_FILE = 60, 300, 300, 256 * 1024
 _SELECT_EVERY_S = 600
 _PAGE_PAUSE_S = 1  # between two pages: the feeds of the same provider use one channel
@@ -96,7 +97,9 @@ class _Source:
 
     def __init__(self, service, engine, reference, freshness_ms):
         self.service, self.engine, self.reference, self.freshness = service, engine, reference, freshness_ms
-        self.tokens, self.told, self.asked, self.streak, self.noted = {}, False, 0, 0, None
+        self.tokens, self.told, self.asked, self.noted = {}, False, 0, None
+        self.streak = Counter()  # outcome -> refused books in a row
+        self.good = set()  # outcomes that work while another one keeps the market down
         self.trouble, self.recorded = None, None  # incident to record, and the one already recorded
         self.game = None  # what the provider last told of the game, if a rule asks for it
         self.gameless, self.game_notes = None, {}  # why there is none, already recorded; code -> when it was last recorded
@@ -113,11 +116,13 @@ class _Source:
     def _state(self, state, code=None, *, incident="TEMPORARY", retry_ms=None):
         """Change state; a change between working and not working is also recorded."""
         self.view.update(state=state, code=code, next_try_ms=retry_ms)
+        if self.good:  # their incident may be closed by now: this trouble is new for them, also when it has the same name
+            self.good, self.recorded = set(), None
         if state in ("DOWN", "DENIED", "WAITING", "CLOSED"):
             self.trouble, self.view["incident"] = (incident, code), incident
             with suppress(FeedError):  # a busy ledger: recorded before the next book
                 self._report()
-        elif state == "UP":
+        elif state in ("UP", "SETTLED"):
             self.trouble = self.recorded = self.view["incident"] = None
         kind = {"UP": "FEED_UP", "DOWN": "FEED_DOWN", "DENIED": "FEED_DENIED"}.get(state)
         if kind and kind != self.noted:
@@ -125,11 +130,12 @@ class _Source:
             with suppress(FeedError):  # a busy ledger only loses this note
                 self.service.guard(self.engine.note, kind, now_ms=self.service.clock(), market=self.name(), code=code)
 
-    def _refuse(self, code):
+    def _refuse(self, code, token=None):
         self.view["refused"] += 1
         self.view["code"] = code
-        self.streak += 1
-        if self.streak == _DOWN_AFTER:
+        tokens = list(self.tokens) if token is None else [token]  # None: the whole market
+        self.streak.update(tokens)
+        if any(self.streak[token] == _DOWN_AFTER for token in tokens):
             self._state("DOWN", code)
 
     def _offer(self, snapshot):
@@ -141,10 +147,13 @@ class _Source:
         self.service.guard(self.engine.serve_cashouts, snapshot, now_ms=now)
         status = self.service.guard(self.engine.step, snapshot, now_ms=now, game=self.game)["status"]
         if status == "NO_QUALIFIED_BOOK":
-            return self._refuse(status)
-        self.streak = 0
+            return self._refuse(status, snapshot.token)
+        self.streak[snapshot.token] = 0
         self.view["accepted"] += 1
         self.view["last_ok_ms"] = now
+        if any(self.streak[token] >= _DOWN_AFTER for token in self.tokens):
+            self.good.add(snapshot.token)
+            return  # a good book of one outcome says nothing about the other
         self._state("UP", None if status == "EVALUATED" else status)
 
     def _unavailable_observation(self, token, reason):
@@ -153,6 +162,8 @@ class _Source:
         if (self.view["state"] in ("UP", "WAITING") or self.view["state"] == "STARTING"
                 and self.service.guard(self.engine.has_holdings, token)):
             self._state("WAITING", reason)
+        elif token in self.good:
+            self._state("DOWN", reason)
         else:
             self.view["code"] = reason
 
@@ -248,6 +259,7 @@ class PolymarketSource(_Source):
     """Two channels: the socket book must equal an independent REST read (U39)."""
 
     game_seen = 0  # the newest time the provider told
+    confirmed = {}  # outcome -> when REST last gave the same book
 
     async def _read_game(self):
         rest = self.service.readers.get("POLYMARKET_GAME", self.service.readers["POLYMARKET"])
@@ -355,7 +367,7 @@ class PolymarketSource(_Source):
             raise FeedDenied("ASSET_MISMATCH")
         if await self._result(feed.assets):
             return
-        checked, connection = time.monotonic(), None
+        checked, connection, self.confirmed = time.monotonic(), None, {}
         stream, game = asyncio.create_task(feed.run(service.open_socket)), asyncio.create_task(self._follow_game())
         try:
             while True:
@@ -377,17 +389,20 @@ class PolymarketSource(_Source):
                     state, book, _ = feed.snapshot_view(asset)
                     if book is None:
                         self._unavailable_observation(asset, state)
-                    elif service.guard(self.engine.wants, asset, book.stamp):
+                    elif (service.guard(self.engine.wants, asset, book.stamp)
+                          or time.monotonic() - self.confirmed.get(asset, 0) >= _CONFIRM_EVERY_S
+                          and service.guard(self.engine.has_holdings, asset)):  # a silent socket must not blind a protection
                         try:
                             snapshot = await feed.paper_snapshot(asset)
                         except FeedDenied:
                             raise
                         except FeedError as exc:
-                            self._refuse(str(exc))
+                            self._refuse(str(exc), asset)
                         except poly.ReadError as exc:
                             _refused(exc)
-                            self._refuse(exc.code)
+                            self._refuse(exc.code, asset)
                         else:
+                            self.confirmed[asset] = time.monotonic()
                             self._offer(snapshot)
         finally:
             try:

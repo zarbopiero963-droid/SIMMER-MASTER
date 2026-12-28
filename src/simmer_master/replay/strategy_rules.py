@@ -86,6 +86,7 @@ class OfflineRuleStream:
     def __init__(self, branches: tuple[Branch, ...]):
         self._branches = branches
         self._evaluators = tuple(TemporalEvaluator(b.condition) for b in branches)
+        self.refused = False  # whether the last selection passed over an action that was not allowed
 
     def checkpoint(self):
         """Snapshot state after a completed selection."""
@@ -102,7 +103,9 @@ class OfflineRuleStream:
             raise ValueError("Inconsistent branch times")
         return stream
 
-    def advance(self, snapshot, *, at):
+    def advance(self, snapshot, *, at, refuse=None):
+        """``refuse``: "buy" or "sell", not allowed on this row. Its branch declines, and does not consume ONCE."""
+        self.refused = False
         # Even deferred branches update observation histories. Only the branch
         # that won arbitration may consume ONCE.
         decisions = tuple(engine.step(snapshot, at=at) for engine in self._evaluators)
@@ -114,6 +117,9 @@ class OfflineRuleStream:
                 return None, None, trace[:i + 1], trace[i + 1:]
             action = branch.then if found.truth == Truth.TRUE else branch.otherwise
             if action is None:
+                continue
+            if action.action == refuse:
+                self.refused = True
                 continue
             if branch.condition.root.op == "ONCE":
                 engine.consume()
