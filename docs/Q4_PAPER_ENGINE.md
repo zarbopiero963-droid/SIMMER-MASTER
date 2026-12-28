@@ -44,6 +44,12 @@ Che cosa fa:
   un gruppo attivo lascia al lavoro le coperture, che possono quindi ancora comprare, e
   non riattiva ciò che era fermato da solo. La risposta e `report` elencano in
   `unprotected` i mercati con quote fermi, o la cui copertura è ferma o sospesa;
+- `select_markets`: un gruppo attivo aggiunge da solo i mercati futuri che rispettano i
+  filtri, finché ha posti liberi (`max_markets`). Con `start: true` li avvia: è il
+  consenso esplicito dell'operatore; con `false` restano fermi. Un mercato già avuto,
+  anche rimosso, non torna. Gruppo fermo o sospeso, account bloccato o filtri cambiati
+  durante la lettura: non aggiunge nulla. `selection: null` termina la ricerca e lascia
+  i mercati presenti. Ogni aggiunta è un avviso `MARKET_SELECTED`;
 - stop loss, take profit e cashout parziale o totale, solo sulle quote proprie. La
   soglia si calcola sul ricavo di un'uscita completa, tolte commissioni e
   liquidità già consumata;

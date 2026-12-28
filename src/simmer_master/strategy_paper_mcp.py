@@ -56,6 +56,20 @@ ACTIONS = {
     "start_group": ("run", "Start every market of a group: simulated fills only.", {"group": _TEXT}, ()),
     "suspend_group": ("run", "No new entry in the group. Protections and hedges keep working, except on the markets the answer names as unprotected: stopped, or with a hedge that is not running.", {"group": _TEXT}, ()),
     "stop_group": ("run", "Stop every market of a group, protections included. Nothing is sold.", {"group": _TEXT}, ()),
+    # Not "strategies": in a running group it can start markets that no one started one by one.
+    "select_markets": ("run", "Let a running group add future markets by the provider's own filters; null ends the search.",
+                       {"group": _TEXT, "selection": {
+                           "type": ["object", "null"], "additionalProperties": False,
+                           "required": ["series", "side", "from_h", "within_h", "start"], "properties": {
+                               "series": {"type": "array", "minItems": 1, "maxItems": 20, "items": _TEXT,
+                                          "description": "Kalshi series: league and market type"},
+                               "types": {"type": "array", "minItems": 1, "maxItems": 50, "items": _TEXT,
+                                         "description": "Published milestone types, such as football_game"},
+                               "outcomes": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"type": "string", "minLength": 1, "maxLength": 200},
+                                            "description": "Exact published text of the YES outcome"},
+                               "side": {"enum": ["yes", "no"]},
+                               "from_h": {"type": "integer", "minimum": 0}, "within_h": {"type": "integer", "minimum": 1, "maximum": 1440},
+                               "start": {"type": "boolean", "description": "false: added stopped, an operator starts them"}}}}, ()),
     "remove": ("strategies", "Remove a stopped strategy that holds nothing.", _NAME, ()),
     "start": ("run", "Start a strategy: simulated fills only.", _NAME, ()),
     "suspend": ("run", "No new entry; stop loss, take profit and trailing stop keep working.", _NAME, ()),

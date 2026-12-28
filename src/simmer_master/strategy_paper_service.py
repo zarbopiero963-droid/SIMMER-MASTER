@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
@@ -16,6 +17,7 @@ import fcntl
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import sqlite3
 import sys
@@ -34,6 +36,9 @@ from .strategy_paper import DENIALS, EngineError, PaperStrategyEngine
 
 _READ_ERRORS = (poly.ReadError, KalshiReadError)
 _RESULT_EVERY_S, _RATE_PAUSE_S, _MAX_PAUSE_S, _MAX_FILE = 60, 300, 300, 256 * 1024
+_SELECT_EVERY_S = 600
+_PAGES = 10  # of 200 events for one series: beyond this the choice would be made on a part of them
+_SERIES, _LABEL = re.compile(r"[A-Za-z0-9_.-]{1,64}"), re.compile(r"[^\x00-\x1f\x7f]{1,200}")
 _DOWN_AFTER = 10  # refused books in a row
 _NOTICE_WAIT_S = 2
 _CONFIG = {"version", "mode", "root", "poll_ms", "accounts"}
@@ -152,6 +157,12 @@ class _Source:
             self.told = True
             self.service.guard(self.engine.note, "RESULT_UNUSABLE", now_ms=self.service.clock(), market=self.name())
         self._state("CLOSED", "RESULT_UNUSABLE", incident="TEMPORARY")
+
+
+    @staticmethod
+    def check_selection(value):
+        """A provider whose published filters are not qualified yet: refused, never approximated."""
+        raise ServiceError("SELECTION_UNSUPPORTED")
 
 
 class PolymarketSource(_Source):
@@ -281,6 +292,69 @@ class KalshiSource(_Source):
         self._settle({yes: str(payout), no: str(1 - payout)}, "kalshi-result-" + ("yes" if payout else "no"))
         return True
 
+    @staticmethod
+    def check_selection(value):
+        """Only what the provider publishes: series, milestone type and start, and the text of the YES outcome."""
+        def texts(name, top, form):
+            rows = value[name]
+            return type(rows) is list and 1 <= len(rows) <= top and len(set(rows)) == len(rows) and all(map(form.fullmatch, rows))
+        needed = {"series", "side", "from_h", "within_h", "start"}
+        try:
+            good = (needed <= set(value) <= needed | {"types", "outcomes"} and texts("series", 20, _SERIES)
+                    and all(texts(name, 50, _LABEL) for name in ("types", "outcomes") if name in value)
+                    and value["side"] in ("yes", "no") and type(value["start"]) is bool
+                    and all(type(value[name]) is int for name in ("from_h", "within_h"))
+                    and 0 <= value["from_h"] < value["within_h"] <= 24 * 60)
+        except TypeError:
+            good = False
+        if not good:
+            raise ServiceError("INVALID_SELECTION")
+        return value
+
+    @staticmethod
+    def select(rest, selection, *, now):
+        """(markets in order of start, counts of those left out). What is not published is left out, never guessed.
+
+        The start is the one of the milestone the event is primary for; two different ones are no start.
+        """
+        starts, events, left = {}, {}, Counter()
+        for series in selection["series"]:
+            cursor = None
+            for _ in range(_PAGES):
+                page = rest.read("GetEvents", series_ticker=series, status="open", limit=200, with_nested_markets=True,
+                                 with_milestones=True, **({} if cursor is None else {"cursor": cursor}))
+                events.update((row["event_ticker"], row) for row in page.data["events"])
+                for row in page.data.get("milestones", ()):
+                    if row.get("start_date") is not None and row.get("type") is not None:
+                        for ticker in row.get("primary_event_tickers", ()):
+                            starts.setdefault(ticker, set()).add((datetime.fromisoformat(row["start_date"]), row["type"]))
+                cursor = page.cursor
+                if cursor is None:
+                    break
+            else:
+                raise ServiceError("SELECTION_TOO_WIDE")
+        found = []
+        for ticker, event in events.items():
+            known = starts.get(ticker, set())
+            if len(known) != 1:
+                left["NO_SINGLE_START"] += 1
+                continue
+            (start, kind), = known
+            begins = int(start.timestamp() * 1000)
+            if "types" in selection and kind not in selection["types"]:
+                left["TYPE"] += 1
+            elif not now + selection["from_h"] * 3600000 < begins <= now + selection["within_h"] * 3600000:
+                left["TIME"] += 1
+            else:
+                for market in event.get("markets", ()):
+                    if market["market_type"] != "binary" or market["status"] != "active":
+                        left["NOT_ACTIVE"] += 1
+                    elif "outcomes" in selection and market.get("yes_sub_title") not in selection["outcomes"]:
+                        left["OUTCOME"] += 1
+                    else:
+                        found.append((begins, market["ticker"]))
+        return [("kalshi." + selection["side"] + "." + ticker, {"ticker": ticker}) for _, ticker in sorted(found)], left
+
     async def run(self):
         service, ticker = self.service, self.reference["ticker"]
         rest = service.readers["KALSHI"]
@@ -337,12 +411,42 @@ class PaperService:
         self.accounts, self.poll, self.readers = accounts, poll_ms / 1000, readers
         self.publish, self.notify, self.clock, self.open_socket = publish, notify, clock, open_socket
         self.started, self.sources, self.unbound, self.leaving = clock(), {}, {}, []
+        self.searches, self.searching = {}, None  # (account, group) -> how the last search for markets went
         self.retired = {}  # retain diagnostic evidence until the task is fully retired
         self.telling, self.exposed, self._notices_end = None, {}, None
         # A newly started process has not inspected its local notification
         # queues. Keep per-account diagnostic health, not a financial state.
         self._notice_states = dict.fromkeys(accounts, "WAITING")
         self.notices = "WAITING" if accounts else "OK"
+
+    async def _select(self):
+        """Look for new markets from time to time. A trouble here never touches the markets already followed."""
+        while True:
+            for account, (provider, _, engine) in self.accounts.items():
+                try:
+                    chosen = self.guard(engine.selections)
+                except FeedError:  # ledger busy: at the next round
+                    continue
+                self.searches = {key: view for key, view in self.searches.items() if key[0] != account or key[1] in chosen}
+                for group, selection in chosen.items():
+                    before = self.searches.get((account, group))
+                    if before is not None and before["selection"] == selection and (
+                            before["state"] in DENIALS or time.monotonic() - before["began"] < _SELECT_EVERY_S):
+                        continue  # after a provider's refusal only new filters, or a new start of the program, ask again
+                    view = {"state": "OK", "code": None, "at_ms": self.clock(), "selection": selection, "began": time.monotonic()}
+                    try:
+                        found, left = await asyncio.to_thread(SOURCES[provider].select, self.readers[provider], selection, now=self.clock())
+                        added = self.guard(engine.add_selected, group, selection, found, provider=provider, now_ms=self.clock())
+                        view.update(found=len(found), added=len(added), left_out=dict(left))
+                    except AccountingStopped:
+                        raise
+                    except ServiceError as exc:
+                        view.update(state="REFUSED", code=str(exc))
+                    except Exception as exc:
+                        kind, code = classify(exc)
+                        view.update(state=kind, code=code)
+                    self.searches[account, group] = view
+            await asyncio.sleep(self.poll)
 
     def _drop(self, key):
         source, task = self.sources.pop(key)
@@ -352,7 +456,7 @@ class PaperService:
 
     def _verify(self):
         """An accounting error of any feed stops the program, also of one that is no longer needed."""
-        for task in [*self.leaving, *(task for _, task in self.sources.values())]:
+        for task in [*self.leaving, *([self.searching] if self.searching else ()), *(task for _, task in self.sources.values())]:
             if task.done() and not task.cancelled():
                 task.result()
         for task in self.leaving:
@@ -523,6 +627,8 @@ class PaperService:
                 "poll_ms": int(self.poll * 1000),
                 "feeds": [{"account": key[0], "market": source.name(), **source.view}
                           for key, (source, _) in sorted(self.sources.items())],
+                "selections": [{"account": account, "group": group, **{k: v for k, v in view.items() if k not in ("selection", "began")}}
+                               for (account, group), view in sorted(self.searches.items())],
                 "notices": self.notices,
                 "unprotected": {account: rows for account, rows in self.exposed.items() if rows},
                 "without_feed": {account: tokens for account, tokens in self.unbound.items() if tokens}}
@@ -537,6 +643,7 @@ class PaperService:
                 # Refuse all provider activity and simulated ledger changes;
                 # operator diagnosis is required, not an automatic retry.
                 raise AccountingStopped("UNCLEAN_SERVICE_STATE")
+        self.searching = asyncio.create_task(self._select())
         try:
             while not stop.is_set():
                 with suppress(FeedError):  # ledger busy: try again next round
@@ -548,6 +655,8 @@ class PaperService:
         finally:
             for _, _, engine in self.accounts.values():
                 engine.disarm()  # first: nothing may fill while the feeds are closing
+            self.searching.cancel()
+            self.leaving.append(self.searching)
             for key in list(self.sources):
                 self._drop(key)
             await asyncio.gather(*self.leaving, return_exceptions=True)
@@ -577,7 +686,7 @@ _REQUESTS = {
     "edit": ({"strategy", "recipe", "budget", "max_quantity", "max_positions"}, _OPTIONAL),
     "create_hedge": ({"strategy", "parent", "token", "loss", "ratio", "budget"}, {"max_price"}),
     "create_group": (_GROUP, _OPTIONAL), "edit_group": (_GROUP, _OPTIONAL),
-    "add_group_market": ({"group", "market"}, set()),
+    "add_group_market": ({"group", "market"}, set()), "select_markets": ({"group", "selection"}, set()),
     **{verb + "_group": ({"group"}, set()) for verb in ("start", "suspend", "stop", "remove")},
     "start": ({"strategy"}, set()), "suspend": ({"strategy"}, set()), "stop": ({"strategy"}, set()), "remove": ({"strategy"}, set()),
     "cashout": ({"strategy", "request", "expires_after_s"}, {"quantity"}),
@@ -601,7 +710,9 @@ def operate(engine, provider, request, *, now):
         return engine.register_market(**values, provider=provider, now_ms=now)
     if action in ("create", "edit", "create_hedge"):
         return getattr(engine, action)(values.pop("strategy"), **values, now_ms=now)
-    if action in ("create_group", "edit_group", "add_group_market"):
+    if action == "select_markets" and values["selection"] is not None:
+        SOURCES[provider].check_selection(values["selection"])
+    if action in ("create_group", "edit_group", "add_group_market", "select_markets"):
         return getattr(engine, action)(values.pop("group"), **values, now_ms=now)
     if action.endswith("_group"):
         return engine.change_group(values["group"], action.removesuffix("_group"), now_ms=now)

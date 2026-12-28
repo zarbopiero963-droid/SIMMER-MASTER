@@ -22,7 +22,7 @@ simmer-master-paper-service request --config C --account A --file R.json
 Un conto PAPER appartiene a un solo provider e ha contante, commissione e
 freschezza propri. Le richieste (`R.json`, campo `action`) valgono anche mentre
 il programma gira: `add_market`, `create`, `edit`, `create_hedge`, `create_group`,
-`edit_group`, `add_group_market`, `start_group`, `suspend_group`, `stop_group`, `remove_group`, `start`,
+`edit_group`, `add_group_market`, `select_markets`, `start_group`, `suspend_group`, `stop_group`, `remove_group`, `start`,
 `suspend`, `stop`, `remove`, `cashout`, `halt`, `release`, `report`, `events`,
 `incidents`, `markets`. Da ChatGPT o Claude: [gestione MCP](Q4_PAPER_MANAGEMENT.md). `status` e `request` vanno eseguiti con
 l'utente del servizio: il ledger di un altro utente è rifiutato.
@@ -168,3 +168,28 @@ compare `RESULT_UNUSABLE`. Le strategie del mercato regolato si fermano.
 - **SX Bet e Simmer non hanno un feed.** Il book SX V3 richiede una chiave con lettura
   dati di mercato; di Simmer è pubblico solo lo stato del servizio. Questo programma
   non usa credenziali, e una chiave in un processo permanente non è autorizzata.
+
+## Selezione automatica dei mercati
+
+Solo Kalshi; con Polymarket la richiesta è rifiutata (`SELECTION_UNSUPPORTED`), perché i
+suoi filtri per sport e data non sono ancora qualificati.
+
+```json
+{"action": "select_markets", "group": "calcio", "selection": {
+  "series": ["SERIE"], "types": ["TIPO"], "outcomes": ["TESTO"],
+  "side": "yes", "from_h": 0, "within_h": 48, "start": true}}
+```
+
+- `series`: da 1 a 20 serie Kalshi; una serie identifica lega e tipo di mercato;
+- `types` (facoltativo): tipo pubblicato dell'evento, cioè lo sport;
+- `outcomes` (facoltativo): testo esatto dell'esito YES. Senza, si prendono **tutti** i
+  mercati dell'evento;
+- `from_h`, `within_h`: inizio tra quante ore, al massimo 60 giorni.
+
+L'inizio è `start_date` della milestone di cui l'evento è primario. Se manca, o se ce ne
+sono due diversi, l'evento è escluso: non si usa la chiusura del mercato al suo posto. Lo
+stato mostra in `selections` quanti ne ha trovati, aggiunti ed esclusi, e perché. La
+ricerca si ripete ogni 10 minuti e legge tutte le pagine; oltre 2000 eventi per serie non
+sceglie su dati parziali (`SELECTION_TOO_WIDE`). Un rifiuto del provider non si ritenta
+fino a nuovi filtri o al riavvio del programma. Provata solo offline: la copertura reale
+delle milestone per campionato è da verificare con una lettura autentica.
