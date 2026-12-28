@@ -1,5 +1,7 @@
 # SIMMER MASTER × MCP ufficiale Simmer 3.5.13
 
+> **Ritirato il 28/12/2026.** Il provider Simmer è stato eliminato dal progetto (#262, #263, #264). Questa pagina resta come fonte storica: comandi, moduli e procedure descritti qui possono non esistere più. Vedi il [registro di ritiro](../evidence/total-reconciliation-20261218/SIMMER_RETIREMENT_20261228.md).
+
 Baseline SIMMER MASTER [20966ae](https://github.com/zarbopiero963-droid/SIMMER-MASTER/commit/20966ae13deba7a165a4e8651e62724f50461216). Riferimento: pacchetto ufficiale installato su Agent37, sorgente [fe049c2a…](https://github.com/SpartanLabsXyz/simmer-sdk/tree/fe049c2a6318bac4bbe36265cf4d05936d0d3c25/mcp), inventory MCP inizialmente acquisito col profilo autenticato, riprodotto offline con credenziale fittizia. **24/24 strumenti mappati**, 10 visibili anche in modalità keyless, 24 schemi di input, nessuno schema di output nativo pubblicato dal server. Questo è il perimetro del pacchetto/ambiente osservato, non tutte le skill installabili o tutte le API REST.
 
 | Categoria esclusiva nel perimetro | N. |

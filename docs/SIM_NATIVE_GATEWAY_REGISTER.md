@@ -1,5 +1,7 @@
 # Registro quantitativo: gateway e controlli locali
 
+> **Ritirato il 28/12/2026.** Il provider Simmer è stato eliminato dal progetto (#262, #263, #264). Questa pagina resta come fonte storica: comandi, moduli e procedure descritti qui possono non esistere più. Vedi il [registro di ritiro](../evidence/total-reconciliation-20261218/SIMMER_RETIREMENT_20261228.md).
+
 Baseline: [d8bbcdcda733d46bc8fe6d4b00d14d7bcada129a](https://github.com/zarbopiero963-droid/SIMMER-MASTER/commit/d8bbcdcda733d46bc8fe6d4b00d14d7bcada129a), PR #90. Unità contata: una **famiglia di controllo al confine**, non un file, un singolo `if` o una certificazione. Le 24 famiglie censite qui sono un denominatore provvisorio: le sezioni aperte possono produrre sottofamiglie ulteriori. Non equivale ai 24 gate HARD REAL. I path in tabella sono relativi a `src/simmer_master/` salvo quelli esplicitamente esterni.
 
 | Indicatore | Conteggio |

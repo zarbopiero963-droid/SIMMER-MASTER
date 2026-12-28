@@ -1,5 +1,7 @@
 # SIMMER MASTER estende Simmer, non ne riscrive il contratto
 
+> **Registro Simmer ritirato il 28/12/2026; la direttiva resta.** I principi dell'elenco qui sotto, richiamati da [AGENTS.md](../AGENTS.md), valgono per i provider mantenuti: SX Bet, Kalshi e Polymarket. Il registro delle frontiere e i collaudi Simmer sono storici e i moduli citati possono non esistere più. Vedi il [registro di ritiro](../evidence/total-reconciliation-20261218/SIMMER_RETIREMENT_20261228.md).
+
 Direttiva per la [PR #90](https://github.com/zarbopiero963-droid/SIMMER-MASTER/pull/90) e la [MASTER CONTROL #88](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88). Non cambia le 26 schede, i 24 gate HARD REAL o i criteri del rilascio DEMO.
 
 - Preferire le funzionalità ufficiali MCP, SDK o REST, a parità di semantica, precisione, identità e ambito. Non scambiare l'assenza di un controllo nel client ufficiale per una garanzia sull'esecuzione server-side.

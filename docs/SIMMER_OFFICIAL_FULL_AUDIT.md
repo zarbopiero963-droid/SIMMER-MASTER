@@ -1,5 +1,7 @@
 # Audit del contratto ufficiale Simmer e del sorgente SIMMER MASTER
 
+> **Ritirato il 28/12/2026.** Il provider Simmer è stato eliminato dal progetto (#262, #263, #264). Questa pagina resta come fonte storica: comandi, moduli e procedure descritti qui possono non esistere più. Vedi il [registro di ritiro](../evidence/total-reconciliation-20261218/SIMMER_RETIREMENT_20261228.md).
+
 **Perimetro:** snapshot documentale integrale acquisito il 12 dicembre 2026 UTC, confronto statico con `develop/simmer-v31` a `48b5e4a99602f25bc0fa155d08fddff8e2e4de01`, con la [MASTER CONTROL #88](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88) e con i registri delle prove già depositate. Nessuna chiamata autenticata, modifica di account, import, attivazione, ordine o collaudo operativo nuovo. Le condizioni commerciali qui sono documentate, non ricalcolate da un account Free.
 
 ## Custodia delle fonti e denominatori

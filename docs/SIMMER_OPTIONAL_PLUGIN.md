@@ -1,5 +1,7 @@
 # MP-SIMMER-OPTIONAL · provider boundaries (#113 M05)
 
+> **Ritirato il 28/12/2026.** Il provider Simmer è stato eliminato dal progetto (#262, #263, #264). Questa pagina resta come fonte storica: comandi, moduli e procedure descritti qui possono non esistere più. Vedi il [registro di ritiro](../evidence/total-reconciliation-20261218/SIMMER_RETIREMENT_20261228.md).
+
 The installed package can initialize the neutral MCP STDIO bootstrap without a
 Simmer account, API key, SDK, subscription or network connection:
 

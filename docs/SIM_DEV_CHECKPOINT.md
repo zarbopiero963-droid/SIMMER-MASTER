@@ -1,5 +1,7 @@
 # Coda di sviluppo e checkpoint della PR #90
 
+> **Ritirato il 28/12/2026.** Il provider Simmer è stato eliminato dal progetto (#262, #263, #264). Questa pagina resta come fonte storica: comandi, moduli e procedure descritti qui possono non esistere più. Vedi il [registro di ritiro](../evidence/total-reconciliation-20261218/SIMMER_RETIREMENT_20261228.md).
+
 Questa coda non esegue nulla da sola. Le routine di sviluppo possono riprendere la prima voce reversibile e non bloccata usando checkout isolato, prove offline e revisione indipendente. Non sono routine di trading. PR #90 unica PR operativa; #88 è il riferimento di governo.
 
 ## Ripresa senza doppioni

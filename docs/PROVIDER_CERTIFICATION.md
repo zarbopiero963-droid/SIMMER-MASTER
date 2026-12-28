@@ -1,5 +1,7 @@
 # Provider Certification — Simmer $SIM su Agent37
 
+> **Voci Simmer ritirate il 28/12/2026.** Le righe SIM e i test Simmer citati qui sono storici: il provider è stato eliminato. Restano valide le voci degli altri provider e quella del kill switch locale. Vedi il [registro di ritiro](../evidence/total-reconciliation-20261218/SIMMER_RETIREMENT_20261228.md).
+
 La suite certifica in modo progressivo SIMMER-MASTER sul provider Simmer, verificando direttamente tutto ciò che si può osservare dall'esterno. Al supporto restano solo le questioni non dimostrabili da fuori.
 
 **Obiettivo:** SIM = FULLY OPERATIONAL · LIVE = HARD BLOCKED.

@@ -1,5 +1,7 @@
 # SIM gateway authorization and account preview
 
+> **Ritirato il 28/12/2026.** Il provider Simmer è stato eliminato dal progetto (#262, #263, #264). Questa pagina resta come fonte storica: comandi, moduli e procedure descritti qui possono non esistere più. Vedi il [registro di ritiro](../evidence/total-reconciliation-20261218/SIMMER_RETIREMENT_20261228.md).
+
 Baseline: `main` at `5dcfd508e595b00db20ba1e5d8a0783732cf2298`.
 
 - The Python STDIO provider profile checks its local SIM intent or strategy-grant binding before starting provider preflight or registering tools. This is existing local order authorization, not a second account pause. HTTP and mismatched identity remain excluded; the SIM wire remains fixed to `venue: "sim"`.

@@ -1,5 +1,7 @@
 # R33 · Qualifica del DEMO SIM via MCP
 
+> **Ritirato il 28/12/2026.** Il provider Simmer è stato eliminato dal progetto (#262, #263, #264). Questa pagina resta come fonte storica: comandi, moduli e procedure descritti qui possono non esistere più. Vedi il [registro di ritiro](../evidence/total-reconciliation-20261218/SIMMER_RETIREMENT_20261228.md).
+
 Perimetro: HRM-11/13 e schede PR-09/10/19/21 della [#88](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88). La #87 è integrata su develop: non ha attestato scritture autentiche né modificato la pausa.
 
 1. Qualificare le condizioni di scrittura esplicita `venue=sim` con l'agente e il bearer già autorizzati. Se la pausa non ammette SIM o non esiste una prova ufficiale di eccezione, la prova dispositiva resta bloccata. Non mutare la pausa, non introdurre fallback o requisiti di acquisto.
