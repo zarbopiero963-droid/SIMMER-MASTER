@@ -29,7 +29,8 @@ client, un conto e fino a `expires_s`. File assente, non privato o errato: tutto
 
 `--client` identifica il processo avviato dall'operatore, non prova chi parla: ogni
 client deve avere il proprio processo. Ogni richiesta che modifica qualcosa è
-registrata prima di essere eseguita (`CLIENT_REQUEST`), anche se poi è rifiutata.
+registrata prima di essere eseguita (`CLIENT_REQUEST`), anche se poi è rifiutata. Fa
+eccezione `digest_seen`, che sposta soltanto il segno di quel client.
 Il server non chiede conferme: chi deve decidere da sé quando attivare una strategia
 non conceda `run`.
 
@@ -40,15 +41,20 @@ ed esito dell'ultima valutazione: è il controllo delle condizioni sui mercati r
 ## Report al rientro
 
 `digest` riassume ciò che è successo mentre il client era via: acquisti e vendite, variazione
-di P&L e commissioni per strategia, guasti, riavvii dopo un arresto anomalo. In più dice
-sempre che cosa non va adesso: posizioni senza protezioni, incidenti aperti, blocco
-generale, programma fermo (`program`).
+di P&L e commissioni per strategia, guasti, arresti anomali (`unclean_stops`, ognuno una
+volta sola, anche se la ripresa è stata automatica). In più dice sempre che cosa non va
+adesso: incidenti aperti, blocco generale (`halted`), programma fermo (`program`) e, in
+`unprotected`, le quote le cui protezioni non possono agire, con il motivo: `INCIDENT`,
+`STOPPED` (strategia ferma) o `HEDGE_NOT_RUNNING` (copertura ferma o sospesa). Con il blocco o il
+programma fermo nessuna protezione agisce, anche se la strategia non è elencata. Una
+strategia attiva a cui non è stata data alcuna protezione non è un guasto e non compare.
 
 - Il server chiede al client di chiamarlo all'inizio della conversazione, nelle istruzioni
   inviate alla connessione. **È una richiesta al modello, non una garanzia**: il server non può
   scrivere in una chat da solo. Un avviso che arriva senza client richiede un canale esterno.
 - `digest_seen` conferma il riepilogo con il suo `through`: il successivo parte da lì, e ciò che
-  è già stato detto non torna. Senza conferma si ripete, quindi non si perde nulla. Un fatto
+  è già stato detto non torna. Senza conferma si ripete. Il server non verifica
+  che il client abbia letto o mostrato ciò che conferma; i fatti restano comunque in `events`. Un fatto
   avvenuto fra lettura e conferma finisce nel successivo.
 - Ogni client ha il proprio segno, salvato nel ledger, che resta dopo un riavvio. L'operatore
   locale usa le stesse azioni con `request` e ha un segno separato.
@@ -71,8 +77,8 @@ esito e una copertura. Le strategie le definisce e le attiva il proprietario.
 | --- | --- |
 | Durata | 24 ore tra `SERVICE_STARTED` e l'ultima lettura, contando solo le interruzioni provocate |
 | Rete interrotta 10 minuti | incidente aperto, nessun ingresso durante il guasto, ripresa senza interventi entro 10 minuti dal ritorno della rete |
-| `SIGKILL` con una posizione aperta | dati e conti integri, `after_crash: true`, nessuna lettura o modifica in stato di incertezza; dopo `recover --confirm` il programma riparte, nessun ingresso prima di tre book validi, nessuna ricevuta doppia |
-| Riavvio della VPS | come sopra; se il proprietario ha scelto `--recover-after-crash`, senza interventi |
+| `SIGKILL` con una posizione aperta | dati e conti integri, `after_crash: true` all'avvio successivo, nessuna lettura o modifica in stato di incertezza; dopo `recover --confirm` il programma riparte, nessun ingresso prima di tre book validi, nessuna ricevuta doppia |
+| Riavvio della VPS | come sopra; se il proprietario ha scelto `--recover-after-crash`, senza interventi: allora l'avviso è `SERVICE_RECOVERED` con `automatic: true`, e `digest` conta un `unclean_stops` |
 | Seconda istanza | codice 4, la prima continua |
 | `halt` e `release` | nessun fill fra i due |
 | Contabilità | apertura e `report` senza errori; somma delle strategie uguale al ledger; nessuna ricevuta doppia |

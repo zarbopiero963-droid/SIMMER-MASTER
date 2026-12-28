@@ -590,6 +590,17 @@ class LocalSafetyRegressionTests(ServiceCase):
         fills = [row["seq"] for row in engine.events() if row["receipt"] is not None]
         self.assertFalse([seq for seq in fills if started["seq"] < seq < closed])  # no entry before the good books
 
+    async def test_recovery_covers_what_a_stopped_strategy_holds(self):
+        """#268 R1-5"""
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI")
+        async with self.running(self.service(kalshi=engine)):
+            await self.until(lambda: self.strategy(engine)["quantity"] == "2")
+        engine.change("s", "stop", now_ms=now())
+        engine.note("SERVICE_STARTED", now_ms=now())
+        engine.recover(confirm=True, now_ms=now())
+        self.assertEqual([(row["token"], row["code"]) for row in engine.incidents()], [(YES, "UNCLEAN_STOP")])
+
     async def test_recovery_never_reopens_a_provider_denial(self):
         engine = self.open("KALSHI")
         self.add(engine, "KALSHI")

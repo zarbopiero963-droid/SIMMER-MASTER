@@ -394,8 +394,7 @@ class PaperStrategyEngine:
 
     def _unprotected(self, con, group):
         """With shares, and stopped or with a hedge that is not running: what should protect them does not work."""
-        idle = {parent for parent, in con.execute(
-            "SELECT h.parent FROM ps_hedges h JOIN ps_strategies s ON s.id=h.strategy WHERE s.state!='RUNNING'")}
+        idle = self._idle_hedges(con)
         return [row["id"] for row in self._members(con, group)
                 if Fraction(row["qty"]) and (row["state"] == "STOPPED" or row["id"] in idle)]
 
@@ -1033,27 +1032,52 @@ class PaperStrategyEngine:
             seen = con.execute("SELECT seq FROM ps_digests WHERE client=?", (client,)).fetchone()
             after = seen[0] if seen else 0
             through = con.execute("SELECT coalesce(max(seq),0) FROM ps_events").fetchone()[0]
-            window = "seq>? AND seq<=?"
-            counts = dict(con.execute(f"SELECT kind,count(*) FROM ps_events WHERE {window} GROUP BY kind ORDER BY kind", (after, through)))
+            counts, kinds = Counter(), {}
+            for name, kind, number in con.execute("SELECT strategy,kind,count(*) FROM ps_events WHERE seq>? AND seq<=?"
+                                                  " GROUP BY strategy,kind ORDER BY strategy,kind", (after, through)):
+                counts[kind] += number
+                kinds.setdefault(name, {})[kind] = number
             old, changed = self._accounts(con, after), []
             for name, token, state in con.execute("SELECT id,token,state FROM ps_strategies ORDER BY id").fetchall():
-                kinds = dict(con.execute(f"SELECT kind,count(*) FROM ps_events WHERE {window} AND strategy=? GROUP BY kind ORDER BY kind",
-                                         (after, through, name)))
-                if kinds or old[name] != new[name]:
-                    changed.append({"strategy": name, "token": token, "state": state, "events": kinds,
+                if name in kinds or old[name] != new[name]:
+                    changed.append({"strategy": name, "token": token, "state": state, "events": kinds.get(name, {}),
                                     "quantity": str(new[name][0]), "quantity_before": str(old[name][0]),
                                     "realized_net_change": str(new[name][2] - old[name][2]), "fees_change": str(new[name][3] - old[name][3])})
-            unclean = con.execute(f"SELECT count(*) FROM ps_events WHERE {window} AND kind='SERVICE_STARTED'"
-                                  " AND json_extract(detail,'$.after_crash')", (after, through)).fetchone()[0]
             return {"first": seen is None, "after": after, "through": through, "to_ms": now_ms,
                     "from_ms": con.execute("SELECT max(stamp) FROM ps_events WHERE seq=?", (after,)).fetchone()[0],
-                    "events": counts, "strategies": changed,
+                    "events": dict(sorted(counts.items())), "strategies": changed,
                     "realized_net_change": str(sum((new[name][2] - old[name][2] for name in new), _ZERO)),
                     "fees_change": str(sum((new[name][3] - old[name][3] for name in new), _ZERO)),
-                    "starts_after_crash": unclean, "halted": bool(con.execute("SELECT halted FROM ps_engine").fetchone()[0]),
+                    "unclean_stops": self._unclean_stops(con, after), "halted": bool(con.execute("SELECT halted FROM ps_engine").fetchone()[0]),
                     "open_incidents": [dict(zip(("token", "class", "code", "opened_ms"), row)) for row in con.execute(
                         "SELECT token,class,code,opened FROM ps_incidents WHERE closed IS NULL ORDER BY id")],
-                    "unprotected": self._exposed(con)}
+                    "unprotected": self._uncovered(con)}
+
+    @staticmethod
+    def _unclean_stops(con, after):
+        """Runs that never recorded their end, each counted once where it was found out: at the next start,
+        refused or not, or at the recovery before it."""
+        found, running = 0, False
+        for seq, kind, refused in con.execute("SELECT seq,kind,json_extract(detail,'$.recovery_required') FROM ps_events"
+                                              " WHERE kind LIKE 'SERVICE_%' ORDER BY seq"):
+            found += running and kind in ("SERVICE_STARTED", "SERVICE_RECOVERED") and seq > after
+            running = kind == "SERVICE_STARTED" and not refused  # a refused start does nothing, so it cannot crash
+        return found
+
+    def _uncovered(self, con):
+        """Shares whose stop loss, take profit, trailing stop or hedge cannot act now, and why."""
+        rows = [{"why": "INCIDENT", **row} for row in self._exposed(con)]
+        idle = self._idle_hedges(con)
+        for name, token, quantity, state in con.execute("SELECT id,token,qty,state FROM ps_strategies WHERE qty!='0' ORDER BY id"):
+            if state == "STOPPED" or name in idle:
+                rows.append({"why": "STOPPED" if state == "STOPPED" else "HEDGE_NOT_RUNNING",
+                             "strategy": name, "token": token, "quantity": quantity})
+        return rows
+
+    @staticmethod
+    def _idle_hedges(con):
+        return {parent for parent, in con.execute(
+            "SELECT h.parent FROM ps_hedges h JOIN ps_strategies s ON s.id=h.strategy WHERE s.state!='RUNNING'")}
 
     def digest_seen(self, client, through):
         """The client has the summary up to this event: the next one starts after it. It never goes back."""
