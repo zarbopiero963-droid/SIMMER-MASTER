@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import random
 import signal
 import sqlite3
 import subprocess
@@ -20,6 +21,7 @@ from unittest.mock import Mock, patch
 
 from simmer_master import strategy_paper_service as service_module
 from simmer_master.execution.paper import _DB as DATABASE, PaperLedger, PollEvidence, Snapshot
+from simmer_master.multiprovider.kalshi_game import KalshiGameRead
 from simmer_master.multiprovider.kalshi_public import PRODUCTION_PUBLIC, KalshiPublicRead
 from simmer_master.multiprovider.polymarket_market_stream import FeedDenied, FeedError, FeedRateLimited
 from simmer_master.multiprovider.polymarket_public import ROUTES, PolymarketPublicRead
@@ -45,6 +47,14 @@ def level(price, size="100"):
     return {"price": price, "size": size}
 
 
+MILESTONE = "00000000-1111-2222-3333-444444444444"
+
+
+def kalshi_live(**changes):
+    return {"status": "live", "widget_status": "live", "half": "2nd", "time": "60'", "home_same_game_score": 1, "away_same_game_score": 0,
+            "show_penalties": False, "winner": ""} | changes
+
+
 class World:
     """Both providers behind their real parsers. Tests change the fields."""
 
@@ -57,8 +67,11 @@ class World:
         self.kalshi = {"yes_dollars": [["0.4000", "100.00"]], "no_dollars": [["0.5000", "100.00"]]}
         self.market = {"ticker": TICKER, "event_ticker": "KXTEST-26", "market_type": "binary", "status": "active"}
         self.moving, self.game, self.game_http, self.game_gets = False, None, 200, 0
+        self.other_book, self.book_gets = None, 0  # what every second read of the Kalshi book says instead
         self.game_gate = threading.Event()  # closed: the provider does not answer about the game
         self.game_gate.set()
+        self.live, self.milestones = kalshi_live(), [
+            {"id": MILESTONE, "type": "soccer_tournament_multi_leg", "primary_event_tickers": ["KXTEST-26", "KXTESTTOTAL-26"]}]
 
     def wire(self, asset):
         return {"market": CONDITION, "asset_id": asset, "timestamp": str(self.stamp), "hash": f"h{self.stamp}",
@@ -98,12 +111,27 @@ class World:
             return self.http, b""
         if not url.endswith("/orderbook"):
             return 200, json.dumps({"market": self.market}).encode()
-        if self.moving:
-            self.kalshi["yes_dollars"][0][1] = f"{self.gets}.00"
-        return 200, json.dumps({"orderbook_fp": self.kalshi}).encode()
+        self.book_gets += 1
+        book = self.kalshi
+        if self.moving:  # nothing of one read is in the next
+            book = {side: rows if turn == self.book_gets % 2 else [] for turn, (side, rows) in enumerate(book.items())}
+        elif self.other_book and self.book_gets % 2 == 0:
+            book = self.other_book
+        return 200, json.dumps({"orderbook_fp": book}).encode()
+
+    def kal_game(self, method, url, pairs):
+        """The two public routes of the game, behind their real parser."""
+        self.game_gets += 1
+        self.game_gate.wait(20)
+        if self.game_http != 200:
+            return self.game_http, b""
+        if url.endswith("/milestones"):
+            return 200, json.dumps({"milestones": self.milestones, "cursor": ""}).encode()
+        return 200, json.dumps({"live_data": {"type": "soccer_tournament_multi_leg", "milestone_id": MILESTONE, "details": self.live}}).encode()
 
     def readers(self):
-        return {"POLYMARKET": PolymarketPublicRead(self.poly, lambda: datetime.now(timezone.utc)),
+        return {"KALSHI_GAME": KalshiGameRead(self.kal_game),
+                "POLYMARKET": PolymarketPublicRead(self.poly, lambda: datetime.now(timezone.utc)),
                 "KALSHI": KalshiPublicRead(PRODUCTION_PUBLIC, self.kal, lambda: datetime.now(timezone.utc))}
 
     @asynccontextmanager
@@ -890,10 +918,12 @@ class LocalSafetyRegressionTests(ServiceCase):
 
     def test_the_channel_of_the_game_is_its_own_and_shares_every_pause(self):
         readers = service_module.direct_readers()
-        prices, game = readers["POLYMARKET"].transport, readers["POLYMARKET_GAME"].transport
-        self.assertIsNot(prices, game)
-        self.assertIsNot(prices._lock, game._lock)
-        for limited, other in ((prices, game), (game, prices)):
+        pairs = [(readers[name].transport, readers[name + "_GAME"].transport) for name in ("POLYMARKET", "KALSHI")]
+        for prices, game in pairs:
+            self.assertIsNot(prices, game)
+            self.assertIsNot(prices._lock, game._lock)
+        self.assertIsNot(pairs[0][0]._hold, pairs[1][0]._hold)  # a provider's pause is not another's
+        for limited, other in [*pairs, *((game, prices) for prices, game in pairs)]:
             limited._hold["until"], limited.request, other.request = 0, lambda *_: (429, b""), Mock(return_value=(200, b"{}"))
             self.assertEqual(limited("GET", "u", ())[0], 429)
             self.assertEqual(other("GET", "u", ())[0], 429)
@@ -910,15 +940,192 @@ class LocalSafetyRegressionTests(ServiceCase):
                 self.add(self.open("POLYMARKET", name), "POLYMARKET", rules=[branch(wrong)])
         self.add(self.open("POLYMARKET", "price"), "POLYMARKET", rules=[branch(rule | {"field": "ask_micros", "value": 500000})])
 
-    def test_the_game_is_refused_where_the_provider_does_not_tell_it(self):
-        engine = self.open("KALSHI")
+    def test_a_field_nobody_tells_is_refused(self):
         rule = {"op": "GTE", "field": "goals_total", "value": 1}
-        with self.assertRaisesRegex(ServiceError, "^FIELD_UNSUPPORTED$"):
-            self.add(engine, "KALSHI", rules=[branch({"op": "NOT", "children": [rule]})])
-        for bad in ("corners", "score"):
-            with self.subTest(bad), self.assertRaisesRegex(ValueError, "Unknown field"):
-                self.add(self.open("POLYMARKET", bad), "POLYMARKET", rules=[branch(rule | {"field": bad})])
-        self.assertEqual(engine.report()["strategies"], [])
+        for provider in ("POLYMARKET", "KALSHI"):
+            for bad in ("corners", "score"):
+                engine = self.open(provider, provider.lower() + bad)
+                with self.subTest(bad), self.assertRaisesRegex(ValueError, "Unknown field"):
+                    self.add(engine, provider, rules=[branch(rule | {"field": bad})])
+                self.assertEqual(engine.report()["strategies"], [])
+
+    async def test_kalshi_a_condition_on_the_game_decides_a_trade(self):
+        """End to end: the event of the market, its one game, and a clock that has been seen to move."""
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI", rules=[branch({"op": "ONCE", "condition": {"op": "AND", "children": [
+            {"op": "GTE", "field": "game_minute", "value": 60}, {"op": "EQ", "field": "goals_home", "value": 1},
+            {"op": "EQ", "field": "goals_away", "value": 0}]}})], stop_loss="0.5")
+        with self.fast():
+            async with self.running(self.service(kalshi=engine)):
+                await self.until(lambda: self.world.game_gets > 6 and self.program.status()["feeds"][0]["accepted"] > 3)
+                self.assertEqual(self.strategy(engine)["quantity"], "0")  # the same minute, again and again: it could be stuck
+                self.world.live = kalshi_live(time="61'")
+                await self.until(lambda: self.strategy(engine)["quantity"] == "2")
+                self.world.game_http = 500  # without the game the protections go on
+                self.world.kalshi = {"yes_dollars": [["0.1000", "100.00"]], "no_dollars": [["0.5000", "100.00"]]}
+                await self.until(lambda: {"STOP_LOSS", "GAME_UNAVAILABLE"} <= set(self.kinds(engine)))
+                self.assertEqual(self.kinds(engine).count("GAME_UNAVAILABLE"), 1)
+                self.world.game_http = 403
+                await self.until(lambda: self.program.status()["feeds"][0]["state"] == "DENIED")
+                seen = self.world.gets
+                await asyncio.sleep(0.1)
+                self.assertLessEqual(self.world.gets, seen + 1)
+
+    async def test_kalshi_a_silent_provider_of_the_game_keeps_nobody_waiting(self):
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI", rules=[branch(CHEAP), branch({"op": "GTE", "field": "goals_total", "value": 9}, name="g")], stop_loss="0.5")
+        self.world.game_gate.clear()
+        try:
+            with self.fast():
+                async with self.running(self.service(kalshi=engine)):
+                    await self.until(lambda: self.strategy(engine)["quantity"] == "2")
+                    self.world.kalshi = {"yes_dollars": [["0.1000", "100.00"]], "no_dollars": [["0.5000", "100.00"]]}
+                    await self.until(lambda: "STOP_LOSS" in self.kinds(engine))
+                    self.assertEqual(self.world.game_gets, 1)
+        finally:
+            self.world.game_gate.set()
+
+    async def test_kalshi_the_game_is_read_only_for_who_asks_for_it(self):
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI")
+        with self.fast():
+            async with self.running(self.service(kalshi=engine)):
+                await self.until(lambda: self.strategy(engine)["quantity"] != "0")
+        self.assertEqual(self.world.game_gets, 0)
+
+    def clocked(self, *account):
+        """A Kalshi source whose game is read by hand, at the times the test says."""
+        engine = self.open("KALSHI", *account)
+        self.add(engine, "KALSHI", rules=[branch({"op": "GTE", "field": "goals_total", "value": 9})])
+        at = Mock(return_value=10**12)
+        program = self.service(kalshi=engine)
+        program.clock = at
+        source = service_module.KalshiSource(program, engine, {"ticker": TICKER}, 60000)
+        source.tokens, source.event = {YES: None}, "KXTEST-26"
+
+        async def ask(after, **change):
+            at.return_value += after * 1000
+            self.world.live = kalshi_live(**change)
+            await source._ask_game()
+            return source.game and (round((at.return_value - source.game[0]) / 1000), source.game[1])
+        return engine, source, ask, lambda: [row["code"] for row in engine.events() if row["kind"] == "GAME_UNAVAILABLE"]
+
+    async def test_kalshi_the_age_of_the_game_is_the_last_time_its_clock_moved(self):
+        """The provider publishes no time: a frozen page must not pass for a fresh one."""
+        _, _, ask, codes = self.clocked()
+        def values(minute, home, away=0):
+            return {"game_minute": minute, "goals_home": home, "goals_away": away, "goals_total": home + away, "goals_difference": home - away}
+        self.enterContext(self.fast())
+        self.assertIsNone(await ask(0, time="60'"))
+        self.assertIsNone(await ask(15, time="60'"))
+        self.assertEqual(await ask(20, time="61'"), (20, values(61, 1)))  # it moved some time after the read before
+        self.assertEqual(await ask(15, time="61'", home_same_game_score=2), (35, values(61, 2)))
+        self.assertEqual(await ask(10, time="60'", home_same_game_score=1), (45, values(61, 2)))  # an older page
+        self.assertEqual(await ask(15, time="62'", home_same_game_score=1), (15, values(62, 1)))  # a goal taken back
+        self.assertEqual(await ask(180 - 15, time="62'"), (180, values(62, 1)))
+        self.assertEqual(codes(), [])
+        self.assertIsNone(await ask(1, time="62'"))
+        self.assertEqual(codes(), ["GAME_TOO_OLD"])
+        self.assertEqual((await ask(15, time="63'"))[0], 15)
+
+    async def test_kalshi_a_pause_of_the_reads_proves_nothing(self):
+        _, _, ask, codes = self.clocked()
+        self.enterContext(self.fast())
+        await ask(0, time="60'")
+        self.assertIsNotNone(await ask(15, time="61'"))
+        self.assertIsNone(await ask(181, time="64'"))  # it can have moved at once and then stopped
+        self.assertIsNone(await ask(15, time="64'"))
+        self.assertEqual((await ask(15, time="65'"))[0], 15)
+        self.assertEqual(codes(), [])
+
+    async def test_kalshi_a_page_that_cannot_be_used_proves_nothing_either(self):
+        """#274 R1 N1: the clock moved since the last usable page, not since a refused one."""
+        self.enterContext(self.fast())
+        for refused in ({"live_data_delayed": True}, {"status": "closed"}):
+            for times, told in ((4, 75), (40, None)):
+                with self.subTest(refused=refused, times=times):
+                    _, _, ask, _ = self.clocked(f"{next(iter(refused))[0]}{times}")
+                    await ask(0, time="60'")
+                    self.assertIsNotNone(await ask(15, time="61'"))
+                    for _ in range(times):
+                        self.assertIsNone(await ask(15, time="62'", **refused))
+                    found = await ask(15, time="62'")
+                    self.assertEqual(found and found[0], told)
+
+    async def test_kalshi_a_local_clock_put_back_starts_again(self):
+        """#274 R1 N2"""
+        _, _, ask, _ = self.clocked()
+        self.enterContext(self.fast())
+        await ask(0, time="60'")
+        self.assertIsNotNone(await ask(15, time="61'"))
+        self.assertIsNone(await ask(-600, time="61'"))
+        for _ in range(3):
+            self.assertIsNone(await ask(15, time="61'"))
+        self.assertEqual((await ask(15, time="62'"))[0], 15)
+
+    async def test_kalshi_a_wrong_minute_does_not_hide_the_rest_of_the_game(self):
+        _, _, ask, codes = self.clocked()
+        self.enterContext(self.fast())
+        await ask(0, time="60'")
+        await ask(15, time="89'")
+        for _ in range(12):
+            await ask(15, time="61'")
+        self.assertEqual(codes(), ["GAME_TOO_OLD"])
+        await ask(15, time="64'")
+        self.assertEqual((await ask(15, time="65'"))[1]["game_minute"], 65)
+
+    async def test_kalshi_a_frozen_first_page_is_told(self):
+        _, _, ask, codes = self.clocked()
+        self.enterContext(self.fast())
+        for _ in range(14):
+            self.assertIsNone(await ask(15, time="60'"))
+        self.assertEqual(codes(), ["GAME_TOO_OLD"])
+
+    async def test_kalshi_through_half_time_and_added_time(self):
+        _, _, ask, _ = self.clocked()
+        self.enterContext(self.fast())
+        await ask(0, half="1st", time="44'")
+        self.assertEqual((await ask(15, half="1st", time="45'"))[1]["game_minute"], 45)
+        self.assertNotIn("game_minute", (await ask(60, half="1st", time="45+1'"))[1])
+        found = await ask(60, half="Halftime", time="46'")
+        self.assertEqual((found[0], "game_minute" in found[1], found[1]["goals_home"]), (60, False, 1))
+        self.assertEqual((await ask(15, half="Halftime", time="45'"))[0], 75)  # its clock says nothing there
+        self.assertEqual((await ask(60, half="2nd", time="45'"))[1]["game_minute"], 45)
+        self.assertEqual((await ask(60, half="2nd", time="90'"))[0], 60)
+        self.assertNotIn("game_minute", (await ask(60, half="2nd", time="90+1'"))[1])
+
+    async def test_kalshi_which_game_is_asked_once(self):
+        _, source, ask, codes = self.clocked()
+        self.enterContext(self.fast())
+        event, source.event = source.event, None
+        self.assertIsNone(await ask(0))
+        self.assertEqual((self.world.game_gets, codes()), (0, []))  # its market has not been read yet
+        source.event, good, self.world.milestones = event, self.world.milestones, []
+        await ask(15)
+        self.assertEqual((self.world.game_gets, codes()), (1, ["GAME_UNKNOWN"]))
+        self.world.milestones = good
+        await ask(15), await ask(15)
+        self.assertEqual(self.world.game_gets, 4)
+        self.assertIsNone(await ask(15, status="finished"))
+        self.assertEqual(codes(), ["GAME_UNKNOWN", "GAME_NOT_LIVE"])
+
+    async def test_kalshi_an_accounting_error_of_the_game_is_never_lost(self):
+        _, source, _, _ = self.clocked()
+        began = asyncio.Event()
+
+        async def broken(self):
+            began.set()
+            try:
+                await asyncio.sleep(9)
+            finally:
+                raise service_module.AccountingStopped("LEDGER_FAILED")
+        with patch.object(service_module.PolymarketSource, "_follow_game", broken), patch.object(service_module._Source, "_follow_game", broken):
+            task = asyncio.create_task(source.run())
+            await began.wait()
+            task.cancel()
+            with self.assertRaisesRegex(service_module.AccountingStopped, "^LEDGER_FAILED$"):
+                await task
+
     async def test_an_account_refused_at_the_start_does_not_mark_the_others(self):
         """#268 R2-1, B: one account closed cleanly, the other not."""
         clean, crashed = self.open("KALSHI", "clean"), self.open("KALSHI", "crashed")
@@ -1336,6 +1543,39 @@ class KalshiTests(ServiceCase):
                 await program._last_notices()
                 self.assertEqual((told[0]["kind"], told[-1]["kind"], program.notices), ("SERVICE_STARTED", "SERVICE_STOPPED", "OK"))
 
+    async def test_a_changing_book_trades_only_on_what_both_reads_offered(self):
+        """In a game being played two reads are hardly ever equal; protections must not wait for that."""
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI", stop_loss="0.5")
+        self.world.kalshi = {"yes_dollars": [["0.3000", "5.00"], ["0.4000", "100.00"]], "no_dollars": [["0.4500", "9.00"], ["0.5000", "1.00"]]}
+        self.world.other_book = {"yes_dollars": [["0.3000", "5.00"], ["0.4100", "60.00"]], "no_dollars": [["0.4500", "9.00"], ["0.5200", "1.00"]]}
+        program = self.service(kalshi=engine)
+        async with self.running(program):
+            await self.until(lambda: self.strategy(engine)["quantity"] == "2")
+            self.assertEqual(F(self.strategy(engine)["basis"]), F("1.05"))  # one at 0.50, not at 0.48; one at 0.55
+            self.assertEqual(program.status()["feeds"][0]["state"], "UP")
+            self.world.kalshi["yes_dollars"], self.world.other_book["yes_dollars"] = [["0.1000", "7.00"]], [["0.1100", "7.00"]]
+            await self.until(lambda: self.strategy(engine)["quantity"] == "0")
+        first, last = engine._ledger.receipt(1), engine._ledger.receipt(2)
+        self.assertEqual({row["source_evidence"]["kind"] for row in (first, last)}, {"PUBLIC_POLL_COMMON_V1"})
+        self.assertEqual(F(last["gross"]), F("0.2"))
+        engine._ledger.audit()
+
+    async def test_depth_already_bought_is_not_offered_again_by_a_book_that_changes_now_and_then(self):
+        """#274 R1 B1: the same two shares, always there in the first read, are bought once."""
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI")
+        self.world.kalshi = {"yes_dollars": [["0.4000", "100.00"]], "no_dollars": [["0.5000", "2.00"]]}
+        elsewhere = {"yes_dollars": [["0.4000", "100.00"]], "no_dollars": [["0.4900", "2.00"]]}
+        program = self.service(kalshi=engine)
+        async with self.running(program):
+            for turn in range(6):
+                self.world.other_book = elsewhere if turn % 2 else None
+                seen = program.status()["feeds"][0]["accepted"] if program.sources else 0
+                await self.until(lambda: program.sources and program.status()["feeds"][0]["accepted"] > seen + 3)
+        self.assertEqual(self.strategy(engine)["quantity"], "2")
+        engine._ledger.audit()
+
     async def test_a_moving_or_closed_market_gives_no_book(self):
         engine = self.open("KALSHI")
         self.add(engine, "KALSHI")
@@ -1344,7 +1584,9 @@ class KalshiTests(ServiceCase):
         async with self.running(program):
             await self.until(lambda: program.sources and program.status()["feeds"][0]["refused"] > 2)
             self.assertEqual(program.status()["feeds"][0]["code"], "BOOK_CHANGED_BETWEEN_READS")
-            self.world.moving = False
+            full, self.world.moving, self.world.kalshi = self.world.kalshi, False, {"yes_dollars": [], "no_dollars": []}
+            await self.until(lambda: program.status()["feeds"][0]["code"] == "BOOK_EMPTY")
+            self.world.kalshi = full
             self.world.market["status"] = "determined"
             await self.until(lambda: program.status()["feeds"][0]["state"] == "CLOSED")
         self.assertIsNone(self.strategy(engine)["last_book_ms"])
@@ -1433,7 +1675,7 @@ class KalshiTests(ServiceCase):
         waits, real_sleep = [], asyncio.sleep
 
         async def sleep(seconds):
-            if seconds >= 1:
+            if seconds >= 1 and seconds != service_module._GAME_EVERY_S:  # of the prices, not of the game
                 waits.append(seconds)
             await real_sleep(min(seconds, 0.004))
         with patch.object(service_module.asyncio, "sleep", sleep):
@@ -1673,20 +1915,90 @@ class PollEvidenceTests(unittest.TestCase):
         self.assertEqual(self.poll()[0], ((F("0.4"), 1),))
         for bad in ({"rest_event_ms": 999}, {"rest_event_ms": 1301}, {"ws_hash": "h", "rest_hash": "h"}, {"rest_bids": ()},
                     {"poll_evidence": PollEvidence("lower", "M")}, {"poll_evidence": PollEvidence("K", "")},
-                    {"poll_evidence": "K"}, {"poll_evidence": None}, {"event_ms": 700}):
+                    {"poll_evidence": "K"}, {"poll_evidence": PollEvidence("K", "M", 1)}, {"poll_evidence": None}, {"event_ms": 700}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.poll(**bad)
 
+
+    def ledger(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        return PaperLedger(Path(folder.name).resolve(), "a", mode="PAPER", opening_cash="9999", fee_rate="0", freshness_ms=500)
+
+    @staticmethod
+    def both(stamp, first, second, side):
+        """A snapshot of two reads whose levels are all on the side this order trades with."""
+        reads = [value for rows in (first, second) for value in (((), rows) if side == "BUY" else (rows, ()))]
+        return Snapshot("t", stamp, None, None, stamp, *reads, "OPEN", None, PollEvidence("K", "M", first != second))
+
+    @staticmethod
+    def worth(rows, size, side):
+        """What this size costs or brings on these levels; None: not enough."""
+        total, left = F(0), F(size)
+        for price, quantity in sorted(((F(p), F(q)) for p, q in rows), reverse=side == "SELL"):
+            total, left = total + price * min(left, quantity), left - min(left, quantity)
+        return total if not left else None
+
+    def test_all_the_trades_together_are_never_better_than_on_a_read_that_stays(self):
+        """#274 R1 B1: with what was used before, buying and selling, equal and changing reads in any order."""
+        chance, filled = random.Random(5), 0
+
+        def book():
+            return tuple((f"0.{p}", str(chance.randint(1, 6))) for p in chance.sample(range(20, 28), chance.randint(1, 5)))
+        for case in range(60):
+            side, ledger, total, gross, stamp = ("BUY", "SELL")[case % 2], self.ledger(), F(0), F(0), 1000
+            if side == "SELL":
+                ledger.execute(key="b" * 16, token="t", side="BUY", quantity="400", limit_price="1", now_ms=999,
+                               snapshot=self.both(999, (("0.9", "400"),), (("0.9", "400"),), "BUY"))
+            stays = book()
+            for turn in range(6):
+                other = stays if chance.random() < 0.4 else book()
+                reads = (stays, other) if chance.random() < 0.5 else (other, stays)
+                stamp += 1
+                got = ledger.execute(key=f"{turn:016d}", token="t", side=side, quantity=str(chance.randint(1, 9)),
+                                     limit_price="1" if side == "BUY" else "0.01", now_ms=stamp, snapshot=self.both(stamp, *reads, side))
+                alone = self.worth(other, got["quantity"], side)  # never better than the same trade on the other one either
+                self.assertIsNotNone(alone)
+                self.assertTrue(F(got["gross"]) >= alone if side == "BUY" else F(got["gross"]) <= alone, (case, turn))
+                total, gross, filled = total + F(got["quantity"]), gross + F(got["gross"]), filled + (F(got["quantity"]) > 0)
+                alone = self.worth(stays, total, side)
+                self.assertIsNotNone(alone, (case, turn))
+                self.assertTrue(gross >= alone if side == "BUY" else gross <= alone, (case, turn))
+            ledger.audit()
+        self.assertGreater(filled, 100)
+
+    def test_the_levels_a_strategy_sees_are_the_worse_of_the_two_reads(self):
+        """Best first, and never a price without a quantity: conditions and protections look at the first one."""
+        shot = Snapshot("t", 1000, None, None, 1000, (("0.41", "2"), ("0.3", "5")), (("0.5", "1"), ("0.55", "9")),
+                        (("0.4", "3"), ("0.3", "1")), (("0.48", "1"), ("0.55", "4")), "OPEN", None, PollEvidence("K", "M", True))
+        self.assertEqual(shot.normalized("t", now_ms=1000, freshness_ms=1), (
+            ((F("0.4"), 2), (F("0.3"), 2)), ((F("0.5"), 1), (F("0.55"), 4))))
+
+    def test_what_both_reads_offer_is_all_taken(self):
+        for side, first, second, size, gross in (
+                ("BUY", (("0.5", "1"), ("0.55", "9")), (("0.48", "1"), ("0.55", "9")), "10", "5.45"),
+                ("SELL", (("0.4", "3"),), (("0.41", "2"), ("0.3", "5")), "3", "1.1")):
+            with self.subTest(side):
+                ledger = self.ledger()
+                if side == "SELL":
+                    ledger.execute(key="b" * 16, token="t", side="BUY", quantity="9", limit_price="1", now_ms=999,
+                                   snapshot=self.both(999, (("0.9", "9"),), (("0.9", "9"),), "BUY"))
+                got = ledger.execute(key="a" * 16, token="t", side=side, quantity=size, limit_price="1" if side == "BUY" else "0.1",
+                                     now_ms=1000, snapshot=self.both(1000, first, second, side))
+                self.assertEqual((F(got["quantity"]), F(got["gross"])), (F(size), F(gross)))
+                again = ledger.execute(key="c" * 16, token="t", side=side, quantity="1", limit_price="1" if side == "BUY" else "0.1",
+                                       now_ms=1001, snapshot=self.both(1001, first, first, side))
+                self.assertEqual(again["quantity"], "0")  # all of the first read is used up
 
     def test_a_book_of_another_market_at_the_same_instant_is_ambiguous(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         ledger = PaperLedger(Path(folder.name).resolve(), "a", mode="PAPER", opening_cash="9", fee_rate="0", freshness_ms=500)
         rows = ((("0.4", "1"),), (("0.5", "1"),))
-        for key, market in (("a", "M"), ("b", "N")):
+        for key, *market in (("a", "M"), ("b", "N"), ("c", "M", True)):
             order = dict(key=key * 16, token="t", side="BUY", quantity="1", limit_price="1", now_ms=1000, snapshot=Snapshot(
-                "t", 1000, None, None, 1000, *rows, *rows, "OPEN", None, PollEvidence("KALSHI_PUBLIC_REST", market)))
-            if market == "M":
+                "t", 1000, None, None, 1000, *rows, *rows, "OPEN", None, PollEvidence("KALSHI_PUBLIC_REST", *market)))
+            if key == "a":
                 ledger.execute(**order)
             else:
                 with self.assertRaisesRegex(ValueError, "ambiguous"):

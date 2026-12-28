@@ -48,9 +48,17 @@ li rifiuta (`ENGINE_MARKET_NAME`) e un legame non si modifica: usare solo quei c
   indipendente, per livelli, hash e orario del provider (regola U39, invariata). Si controllano prima stato ed
   esito del mercato, poi si legge il book, fino a tre volte: su una partita in corso cambia più volte al secondo.
 - **Kalshi**: il canale pubblico non dà orario né socket senza credenziali. Si
-  fanno due letture complete, con lo stato del mercato in mezzo: devono essere
-  uguali. Gli orari sono locali, presi prima della prima e dopo la seconda. È una
-  prova più debole; la ricevuta la nomina `PUBLIC_POLL_V1`. Kalshi pubblica
+  fanno due letture complete, con lo stato del mercato in mezzo. Se sono uguali la
+  ricevuta lo dice con `PUBLIC_POLL_V1`. Se il book è cambiato nel frattempo, come
+  succede di continuo in partita, si usa **solo ciò che c'era in entrambe**: per
+  ogni quantità, mai un prezzo migliore di quello di una delle due. Quel book è
+  derivato, il provider non l'ha pubblicato così: la ricevuta lo nomina
+  `PUBLIC_POLL_COMMON_V1`. Ciò che il conto ha già consumato si sottrae prima a ciascuna
+  lettura, e lo scambio conta come consumo su entrambe. Il verso è prudente: prezzo di
+  vendita e di acquisto derivati possono essere peggiori di quelli di entrambe le letture,
+  quindi uno stop loss può scattare un po' prima e un take profit un po' dopo. Se non c'era nulla in comune il book è rifiutato
+  (`BOOK_CHANGED_BETWEEN_READS`). Gli orari sono locali, presi prima della prima
+  lettura e dopo la seconda. È una prova più debole di due canali. Kalshi pubblica
   solo offerte di acquisto: il prezzo di vendita di un esito è uno meno
   l'offerta sull'esito opposto.
 
@@ -133,7 +141,7 @@ simmer-master-paper-service restore --config C --source CARTELLA_DEL_BACKUP
   stessi conti con gli stessi valori. Come ogni altro comando va eseguito con l'utente del
   servizio, proprietario della cartella: altrimenti `run`, `recover` e `restore` rispondono
   `NOT_THE_OWNER_OF_THE_LEDGERS`, `request` e `backup` `INVALID_CONFIGURATION_OR_REQUEST`. Serve spazio per
-  due copie dei ledger, tre se si ripete dopo un'interruzione: ciò che c'era viene tolto solo dopo aver controllato
+  due copie dei ledger, più una per ogni tentativo interrotto: ciò che c'era viene tolto solo dopo aver controllato
   la copia nuova.
 - Ripristina tutti i conti o nessuno. Appena comincia scrive `paper-restore.unfinished` nella
   cartella dei ledger e lo toglie solo a ripristino riuscito. Se si interrompe o fallisce, anche
@@ -142,8 +150,11 @@ simmer-master-paper-service restore --config C --source CARTELLA_DEL_BACKUP
   crea conti: legge quelli già rimessi. Ripetere `restore`, con la stessa copia o
   con una buona: toglie solo ciò che aveva messo e ricomincia.
 - Rimuove solo le cartelle temporanee `.paper-restore-…` di cui ha scritto il nome in `paper-restore.unfinished`.
-  Ogni altra cartella resta com'è, anche con un nome simile. Un'interruzione proprio all'inizio può quindi lasciarne
-  una senza ledger, che si può cancellare a mano.
+  Ogni altra cartella resta com'è, anche con un nome simile. Può quindi restarne una: senza ledger, se l'interruzione
+  avviene proprio all'inizio; con dentro copie dei ledger, se la pulizia finale non riesce o se si è spostato il segno a
+  mano. Dopo un ripristino riuscito si può cancellare.
+- Non mettere nulla dentro quelle cartelle: verrebbe tolto con loro. Un backup che si trova lì è rifiutato
+  (`SOURCE_IN_WORKING_FOLDER`): spostarlo e ripetere.
 - Se `restore` risponde ancora `RESTORE_INCOMPLETE` o `LEDGER_EXISTS`, c'è una cartella
   `paper-v1-…` che non ha creato lui o che è cambiata: non la tocca. Fermare programma e client
   MCP, spostarla altrove, ripetere `restore`. Se il blocco resta, il segno è illeggibile o di
@@ -267,30 +278,38 @@ compare `RESULT_UNUSABLE`. Le strategie del mercato regolato si fermano.
 Oltre al prezzo e alla profondità, una regola può leggere la partita. Quando si crea la strategia, un campo che
 non è in questa tabella viene rifiutato.
 
-| Campo | Significato | Polymarket, calcio | Polymarket, altri sport | Kalshi | SX Bet |
+| Campo | Significato | Polymarket, calcio | Kalshi, calcio | Altri sport | SX Bet |
 | --- | --- | --- | --- | --- | --- |
 | `bid_micros`, `ask_micros`, `spread_micros` | prezzo, milionesimi | sì | sì | sì | nessun feed PAPER |
 | `bid_qty`, `ask_qty` | quantità al miglior prezzo | sì | sì | sì | nessun feed PAPER |
-| `game_minute` | minuto pubblicato | sì | mai vero né falso | rifiutato | nessun feed PAPER |
-| `goals_home`, `goals_away` | gol casa, gol trasferta | sì | mai vero né falso | rifiutato | nessun feed PAPER |
-| `goals_total`, `goals_difference` | somma; casa meno trasferta | sì | mai vero né falso | rifiutato | nessun feed PAPER |
+| `game_minute` | minuto pubblicato | sì | sì | mai vero né falso | nessun feed PAPER |
+| `goals_home`, `goals_away` | gol casa, gol trasferta | sì | sì | mai vero né falso | nessun feed PAPER |
+| `goals_total`, `goals_difference` | somma; casa meno trasferta | sì | sì | mai vero né falso | nessun feed PAPER |
 
-- Fonte: riga pubblica del mercato (`score`, `elapsed`, `period`, `live`, `ended`, `updatedAt` dell'evento), letta ogni
+- Fonte Polymarket: riga pubblica del mercato (`score`, `elapsed`, `period`, `live`, `ended`, `updatedAt` dell'evento).
+  Fonte Kalshi: `milestones`, per trovare l'unica partita dell'evento, poi `live_data` di quella partita. Letture ogni
   15 secondi circa e solo se una strategia attiva usa questi campi. Una partita alla volta, su un canale separato: una
   risposta lenta non ritarda prezzi e protezioni.
-- Periodi accettati: `1H`, `HT`, `2H`. **Supplementari e rigori restano sconosciuti**, perché non è noto come li scriva
+- **Kalshi non pubblica l'ora del dato.** Il programma usa il dato solo dopo aver visto avanzare il minuto tra due
+  letture, e lo considera vecchio quanto l'ultimo avanzamento. All'avvio serve quindi circa un minuto. Una
+  risposta inutilizzabile, una pausa oltre 180 secondi o l'orologio locale portato indietro non provano un avanzamento. Dopo
+  180 secondi di minuto fermo la condizione è sconosciuta: succede sempre nell'intervallo, dopo i primi tre minuti. Un
+  ritardo costante della fonte non si può riconoscere.
+  Prove su ordine casa-trasferta e formati: `evidence/kalshi-soccer-20261228/README.md`.
+- Periodi accettati: `1H`, `HT`, `2H` su Polymarket; `1st`, `Halftime`, `2nd` su Kalshi. **Supplementari e rigori restano sconosciuti**, perché non è noto come li scriva
   il provider. Nell'intervallo il punteggio c'è, il minuto no.
 - Un dato assente, scritto in un'altra forma (per esempio `45+2`) o aggiornato dal provider da più di
   180 secondi rende la condizione **sconosciuta**: la regola non decide. Lo stesso vale prima dell'inizio e a
   partita finita. Il perché è nell'evento `GAME_UNAVAILABLE`, che si legge con `events`: `SPORT_UNSUPPORTED`,
   `GAME_NOT_LIVE`, `GAME_PERIOD_UNSUPPORTED`, `GAME_TIME_UNKNOWN`, `GAME_TOO_OLD`,
-  `GAME_TIME_AHEAD` (orario del provider nel futuro) o il codice dell'errore di lettura. Lo stesso motivo si registra
+  `GAME_TIME_AHEAD` (orario del provider nel futuro), solo Kalshi `GAME_UNKNOWN` (nessuna partita, o più di una, per
+  quell'evento) e `GAME_SIDES_UNCLEAR` (la fonte segnala squadre invertite), o il codice dell'errore di lettura. Lo stesso motivo si registra
   al massimo una volta ogni 10 minuti per mercato.
   Se manca solo il minuto o solo il punteggio non c'è un evento.
 - Stop loss, take profit, trailing stop e coperture non dipendono dalla partita e continuano se la lettura fallisce.
   **Due eccezioni, come per ogni altra lettura.** Se il provider rifiuta l'accesso (401, 403, 451) si ferma il feed di
-  quel mercato. Se impone un limite di frequenza (429, o 503 con `Retry-After`) la pausa vale per tutti i mercati
-  Polymarket. In entrambi i casi si fermano anche le protezioni e la posizione compare tra quelle non protette.
+  quel mercato. Se impone un limite di frequenza (429, o 503 con `Retry-After`) la pausa vale per tutti i mercati di
+  quel provider. In entrambi i casi si fermano anche le protezioni e la posizione compare tra quelle non protette.
 - **Ordine dei rami:** si valutano dall'alto e un ramo sconosciuto ferma quelli sotto. Mettere le regole sulla partita
   dopo quelle sul solo prezzo, altrimenti queste non scattano finché la partita non è in corso.
 - `CROSS_ABOVE` e `CROSS_BELOW` su questi campi sono rifiutati (`ENGINE_GAME_CROSS`): usare `GTE` o `LTE` dentro `ONCE`.
@@ -300,7 +319,6 @@ non è in questa tabella viene rifiutato.
 - L'ordine casa-trasferta è verificato sul calcio, il 28/12/2026: concorda con il risultato ufficiale in 162 partite
   concluse su 162, in 23 competizioni ([elenco](../evidence/polymarket-soccer-20261228/README.md)). Per gli altri sport
   non c'è una prova, quindi non si usa.
-- Kalshi pubblica dati di gioco su un canale separato (`live_data`), non ancora collegato.
 - Il backtest su nastri di prezzi rifiuta questi campi, perché i nastri non li contengono.
 
 ## Selezione automatica dei mercati
