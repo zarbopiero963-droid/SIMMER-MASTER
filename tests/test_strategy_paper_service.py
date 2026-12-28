@@ -2233,20 +2233,18 @@ class CommandTests(ServiceCase):
         from simmer_master.strategy_paper import EngineError
         locked = sqlite3.OperationalError("database is locked")
         locked.sqlite_errorcode = sqlite3.SQLITE_BUSY
-        for error, busy, wanted, tries in ((locked, 4, (1, "MEMORY_BELOW_FLOOR\n"), 6), (locked, 6, (1, "LEDGER_BUSY\n"), 5),
-                                           (EngineError("ENGINE_RECONCILIATION"), 1, (3, "LEDGER_FAILED\n"), 1)):
-            with self.subTest(error=error, busy=busy):
+        for error, fails, wanted, tries in ((locked, "xx.xx.", (1, "MEMORY_BELOW_FLOOR\n"), 6), (locked, "xx.xxx", (1, "LEDGER_BUSY\n"), 6),
+                                            (EngineError("ENGINE_RECONCILIATION"), "x", (3, "LEDGER_FAILED\n"), 1)):
+            with self.subTest(error=error, fails=fails):
                 self.setUp()
                 rows = [{"account": name, "provider": "KALSHI", "opening_cash": "100", "fee_rate": "0", "freshness_ms": 15000} for name in "ab"]
                 path, asked, note = self.config(accounts=rows), [], service_module.PaperStrategyEngine.note
                 looks = [{"memory": 1700, "disk": 900}, {"memory": 1, "disk": 900}]
-                fails = [False] * 6
-                fails[:busy] = ([True, True, False, True, True, False] if busy == 4 else [True] * busy)
 
                 def held(engine, kind, **kw):
                     if kind == "SERVICE_STOPPED":
                         asked.append(1)
-                        if fails.pop(0):
+                        if fails[len(asked) - 1] == "x":
                             raise error
                     return note(engine, kind, **kw)
                 with patch.object(service_module.Room, "look", lambda _: looks.pop(0) if len(looks) > 1 else looks[0]), \
