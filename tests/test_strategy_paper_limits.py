@@ -97,7 +97,8 @@ class LimitTests(EngineTests):
         return [row["outcome"][0] for row in out["results"]]
 
     def sell(self, second, strategy, market, bid="0.4"):
-        self.engine.cashout(strategy, quantity="10", snapshot=book(second, token="t" + market, bid=bid), now_ms=second * 1000, request=f"q{second}")
+        self.engine.cashout(strategy, quantity="10", snapshot=book(second, token="t" + market, bid=bid, ask="0.95"), now_ms=second * 1000,
+                            request=f"q{second}")
 
     def test_a_group_has_one_count_also_for_finished_markets(self):
         names = self.group(markets="abcd")
@@ -114,6 +115,27 @@ class LimitTests(EngineTests):
         self.engine.change_group("g", "stop", now_ms=9000), self.engine.change_group("g", "start", now_ms=9000)
         self.on(10, "c")
         self.assertEqual(self.on(11, "c"), ["BUY_FILLED"])
+
+    def test_the_block_of_a_group_is_not_lifted_by_what_was_already_open(self):
+        for end in ("gain", "even", "void"):
+            with self.subTest(end):
+                self.setUp()
+                names = self.group(markets="abcd")
+                for market in "abc":
+                    self.on(1, market), self.on(2, market)
+                self.sell(3, names["a"], "a"), self.sell(4, names["b"], "b")
+                self.on(5, "d")
+                self.assertEqual(self.on(6, "d"), ["LOSSES_IN_A_ROW"])
+                if end == "void":
+                    self.engine.settle("tc", outcome="VOID", evidence_id="result-0001-abcdef", now_ms=7000)
+                else:
+                    self.sell(7, names["c"], "c", bid="0.7" if end == "gain" else "0.5")
+                self.restart()
+                self.on(8, "d")
+                self.assertEqual(self.on(9, "d"), ["LOSSES_IN_A_ROW"])
+                self.engine.change_group("g", "stop", now_ms=10000), self.engine.change_group("g", "start", now_ms=10000)
+                self.on(11, "d")
+                self.assertEqual(self.on(12, "d"), ["BUY_FILLED"])
 
     def test_the_loss_of_a_hedge_is_not_one_more(self):
         self.engine.register_market("a-no", token="tn", provider="kalshi", reference={"m": "a"}, now_ms=1)
@@ -166,6 +188,33 @@ class LimitTests(EngineTests):
         self.assertEqual(self.of("s")["quantity"], "10")
         self.step(end + DAY, bid="0.7", ask="0.9"), self.step(end + DAY + 1, bid="0.7", ask="0.9")
         self.assertEqual(self.of("s")["quantity"], "0")
+
+    def test_a_purchase_that_is_refused_does_not_hide_the_sale_below_it(self):
+        def once(price):
+            return {"op": "ONCE", "condition": cond("LTE", price)}
+        rules = recipe(branch(once(500000)), branch(once(400000), name="more"), branch(cond("LTE", 300000, "bid_micros"), "sell", 20, "exit"))
+        self.add("s", rules, budget="50", cap="1000", entry_hours={"from": "00:00", "to": "01:00", "zone": "UTC"})
+        self.step(DAY), self.step(DAY + 1)
+        low = {"bid": "0.2", "ask": "0.3"}
+        self.assertEqual(self.step(DAY + 3600, **low)["s"], ["OUTSIDE_HOURS", "DECIDED"])
+        self.assertEqual(self.step(DAY + 3601, **low)["s"][0], "SELL_FILLED")
+        self.assertEqual(self.of("s")["quantity"], "0")
+        self.assertEqual(self.step(2 * DAY, **low)["s"][-1], "DECIDED")  # and the purchase was not spent
+        self.assertEqual(self.step(2 * DAY + 1, **low)["s"][0], "BUY_FILLED")
+
+    def test_during_an_incident_too_the_sale_below_a_purchase_is_seen(self):
+        self.add("s", recipe(branch(cond("LTE", 500000)), branch({"op": "ONCE", "condition": cond("LTE", 300000, "bid_micros")}, "sell", 20, "exit")), budget="50")
+        self.step(1), self.step(2)
+        self.engine.incident([TOKEN], "TEMPORARY", code="X", now_ms=3000)
+        self.assertEqual(self.step(4, bid="0.2")["s"][-2:], ["ENTRY_BLOCKED", "DECIDED"])
+        self.assertEqual(self.step(5, bid="0.2")["s"][0], "SELL_FILLED")
+
+    def test_a_crossing_outside_the_hours_is_old_when_they_begin(self):
+        self.add("s", recipe(branch({"op": "CROSS_ABOVE", "field": "ask_micros", "value": 600000, "max_gap_s": 3600})),
+                 entry_hours={"from": "18:00", "to": "20:00", "zone": "UTC"})
+        six = at("2026-12-28T18:00:00")
+        self.assertEqual([self.step(six + n, ask=ask)["s"] for n, ask in ((-3000, "0.5"), (-1800, "0.7"), (0, "0.7"), (1, "0.5"), (2, "0.7"))],
+                         [["NO_ACTION"], ["OUTSIDE_HOURS"], ["NO_ACTION"], ["NO_ACTION"], ["DECIDED"]])
 
     def test_the_hours_follow_the_zone_the_days_and_midnight(self):
         evening = {"from": "22:00", "to": "02:00", "zone": "Europe/Rome", "days": [6]}  # 26/12/2026 is a Saturday

@@ -275,6 +275,34 @@ class PolymarketTests(ServiceCase):
                 await self.until(lambda: program.status()["feeds"][0]["state"] == "DOWN")
             self.assertEqual([row["strategy"] for row in engine.exposed()], ["s"])
 
+    def test_a_good_book_of_one_outcome_does_not_hide_the_other(self):
+        engine, service = Mock(), Mock(clock=Mock(return_value=10**12))
+        service.guard = lambda call, *args, **kwargs: call(*args, **kwargs)
+        engine.behind.return_value, engine.step.return_value = False, {"status": "EVALUATED"}
+        source = service_module.PolymarketSource(service, engine, {"condition": "x"}, 60000)
+        source.name, source.tokens = lambda: "m", {LONG: None, OTHER: None}
+        good = {token: Mock(token=token, event_ms=1) for token in (LONG, OTHER)}
+        source._offer(good[OTHER])
+        for n in range(1, 13):
+            source._refuse("X", LONG)
+            source._offer(good[OTHER])
+            self.assertEqual(source.view["state"], "UP" if n < 10 else "DOWN")
+        self.assertEqual(engine.incident.call_count, 1)
+        source._offer(good[LONG])
+        self.assertEqual((source.view["state"], source.view["incident"]), ("UP", None))
+        for _ in range(9):
+            source._refuse("X")
+        source._offer(good[OTHER])  # the whole market answers again
+        source._refuse("X")
+        self.assertEqual(source.view["state"], "UP")
+        engine.step.return_value = {"status": "NO_QUALIFIED_BOOK"}
+        for _ in range(9):
+            source._offer(good[OTHER])
+            source._refuse("X", LONG)
+        self.assertEqual(source.view["state"], "UP")
+        source._offer(good[OTHER])
+        self.assertEqual(source.view["state"], "DOWN")
+
     async def test_a_silent_socket_is_not_asked_about_when_nothing_is_held(self):
         engine = self.open("POLYMARKET")
         self.add(engine, "POLYMARKET", rules=[branch(cond("GTE", 1000000))])

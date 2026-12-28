@@ -33,8 +33,8 @@ l'utente del servizio: il ledger di un altro utente è rifiutato.
 - Polymarket: si conta dall'orario del provider, che cambia solo quando qualcuno tocca il book. Prima di una partita passano anche due
   minuti: con 60000 un mercato quieto diventa di continuo `STALE` e apre un incidente ogni volta. L'esempio usa 300000. Non significa
   comprare su dati vecchi: ogni book si usa solo se una lettura REST fatta in quel momento lo conferma identico.
-  Con quote in mano la conferma si ripete ogni 60 secondi anche se il book è fermo: se REST dice altro si apre un incidente, senza
-  aspettare i 300 secondi. Senza quote un flusso muto può invece restare `UP` fino a `freshness_ms`.
+  Con quote in mano la conferma si ripete ogni 60 secondi anche se il book è fermo: se REST dice altro la lettura si ripete a ogni giro e dopo dieci
+  rifiuti di seguito dello stesso esito si apre un incidente: con `poll_ms` 5000 di solito entro due o tre minuti, con valori alti anche dopo più di 300 secondi. Senza quote un flusso muto può invece restare `UP` fino a `freshness_ms`.
 - Kalshi: si conta dalla lettura fatta dal programma, e un giro ne fa tre: il valore deve superare con margine la
   durata delle tre letture, comprese le attese per gli altri mercati, che passano una alla volta. Troppo basso: `NO_QUALIFIED_BOOK`.
   `poll_ms` non c'entra.
@@ -248,7 +248,7 @@ ledger, quindi resta anche dopo un riavvio.
    non tornano, il programma si ferma. Poi le protezioni valutano subito quel book, al
    suo prezzo reale: una perdita maturata durante il guasto può superare la soglia.
 4. Dopo tre book validi l'incidente si chiude e gli ingressi riprendono. Una regola
-   `ONCE` non si consuma mentre gli ingressi sono bloccati.
+   `ONCE` non si consuma mentre gli ingressi sono bloccati, e i rami di vendita sotto un acquisto bloccato restano attivi.
 
 Le protezioni non si duplicano: ogni book è valutato una volta per strategia.
 
