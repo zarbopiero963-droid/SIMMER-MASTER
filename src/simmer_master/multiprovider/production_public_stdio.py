@@ -66,7 +66,7 @@ def _definitions(profile):
                 properties["status"]["enum"]=[*properties["status"]["enum"],""]
             yield op,_schema(properties,[k for k,(loc,_,_) in spec.items() if loc=="path"])
     elif profile == poly.PRODUCTION_PUBLIC:
-        yield "events",_schema({"version":_VERSION,"closed":{"type":"boolean"},"limit":_LIMIT,"cursor":_CURSOR})
+        yield "events",_schema({"version":_VERSION,"closed":{"type":"boolean"},"limit":{**_LIMIT,"maximum":poly.MAX_EVENTS},"cursor":_CURSOR})
         yield "markets",_schema({"version":_VERSION,"closed":{"anyOf":[{"type":"boolean"},{"const":"any"}]},
                                  "condition":_CONDITION,"limit":_LIMIT,"cursor":_CURSOR})
         inst={"version":_VERSION,"condition":_CONDITION,"asset_id":_ASSET}

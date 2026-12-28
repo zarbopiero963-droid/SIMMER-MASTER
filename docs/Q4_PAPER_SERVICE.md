@@ -219,7 +219,8 @@ compare `RESULT_UNUSABLE`. Le strategie del mercato regolato si fermano.
 - La liquidità consumata è ricordata per esito. Comprare YES e vendere NO usa la
   stessa liquidità reale, ma qui conta due volte.
 - La liquidità consumata non torna disponibile finché quel prezzo resta visibile:
-  nessun feed dimostra che sia stata rinnovata. Su un mercato fermo una strategia
+  nessun feed dimostra che sia stata rinnovata. Se il prezzo sparisce e ritorna senza scambi nel
+  mezzo, resta consumata. Su un mercato fermo una strategia
   può non riuscire più a comprare, o uno stop loss restare in
   `EXIT_DEPTH_INSUFFICIENT`, per un tempo indefinito.
 - Report, cashout e apertura rileggono tutte le ricevute: il costo cresce con lo
@@ -305,7 +306,8 @@ gli altri proseguono.
 L'inizio è `gameStartTime` del mercato e deve coincidere con `startTime` del suo evento;
 altrimenti il mercato è escluso (`NO_SINGLE_START`). Si leggono entrambi i protocolli, v1 e v2.
 Ogni riga deve riportare la lega e il tipo richiesti: se il provider ignora un filtro, la
-lettura è rifiutata (`FILTER_MISMATCH`). Oltre 1000 mercati per coppia e protocollo:
+lettura è scartata (`FILTER_MISMATCH`), non aggiunge mercati e si ritenta dopo 10 minuti: lo mostra lo
+stato, senza avviso. Lo stesso mercato pubblicato in v1 e v2 entra una volta sola. Oltre 1000 mercati per coppia e protocollo:
 `SELECTION_TOO_WIDE`.
 
 ### Per entrambi
