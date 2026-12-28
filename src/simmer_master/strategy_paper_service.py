@@ -35,7 +35,7 @@ from .multiprovider.production_public import KalshiProductionPublicRead
 from .multiprovider.public_read_limits import RateLimitedGET
 from .ops.host_memory import host_memory_counters
 from .storage.journal import private_dir
-from .strategy_paper import DENIALS, GAME_MAX_AGE_S, SETTINGS, EngineError, PaperStrategyEngine
+from .strategy_paper import DENIALS, GAME_MAX_AGE_S, SETTINGS, START_MAX_AGE_S, EngineError, PaperStrategyEngine
 from .strategy_paper_backup import BackupError, backup, restore, unfinished
 
 _READ_ERRORS = (poly.ReadError, KalshiReadError)
@@ -104,9 +104,9 @@ class _Source:
         self.good = set()  # outcomes that work while another one keeps the market down
         self.trouble, self.recorded = None, None  # incident to record, and the one already recorded
         self.game = None  # what the provider last told of the game, if a rule asks for it
-        self.known = {}  # outcome -> last moment this feed knew its price
+        self.known = {}  # outcome -> last moment this feed knew its price, on the steady clock and on the local one
         self.start = None  # (when it was read, published start of the game), likewise
-        self.gameless, self.game_notes = None, {}  # why there is none, already recorded; code -> when it was last recorded
+        self.gameless, self.game_notes = set(), {}  # why something is missing, already recorded; code -> when it was last recorded
         self.view = {"state": "STARTING", "code": None, "accepted": 0, "refused": 0, "restarts": 0, "last_ok_ms": None,
                      "incident": None, "next_try_ms": None}
 
@@ -142,11 +142,17 @@ class _Source:
         if any(self.streak[token] == _DOWN_AFTER for token in tokens):
             self._state("DOWN", code)
 
+    def _after_silence(self, token):
+        """Now, on both clocks: a machine that slept, or whose clock jumped, may show it on one only."""
+        now, limit = (time.monotonic(), self.service.clock() / 1000), max(_PRICE_GAP_S, 3 * self.service.poll)
+        if token not in self.known or any(abs(new - old) >= limit for new, old in zip(now, self.known[token], strict=True)):
+            self.engine.forget_prices([token])  # the first book, or the first after a silence
+        return now
+
     def _offer(self, snapshot):
         now = self.service.clock()
         self._report()
-        if time.monotonic() - self.known.get(snapshot.token, -_PRICE_GAP_S) >= max(_PRICE_GAP_S, 3 * self.service.poll):
-            self.engine.forget_prices([snapshot.token])  # the first book, or the first after a silence
+        moment = self._after_silence(snapshot.token)
         if self.service.guard(self.engine.behind, snapshot.token, snapshot.event_ms):
             self.view["refused"] += 1
             return self._state("DOWN", "BOOK_OLDER_THAN_LAST")  # typically the local clock went back
@@ -155,7 +161,7 @@ class _Source:
         if status == "NO_QUALIFIED_BOOK":
             return self._refuse(status, snapshot.token)
         self.streak[snapshot.token] = 0
-        self.known[snapshot.token] = time.monotonic()
+        self.known[snapshot.token] = moment
         self.view["accepted"] += 1
         self.view["last_ok_ms"] = now
         if any(self.streak[token] >= _DOWN_AFTER for token in self.tokens):
@@ -207,27 +213,32 @@ class _Source:
         self.game, self.start = self.game if live else None, self.start if start else None
         if not live and not start:
             return
+        codes = set()  # why something asked for is missing
+        async with self.service.game_turn:  # one at a time for the whole program
+            told = await self._game_or_start(live, start, codes)
+            await asyncio.sleep(_GAME_PAUSE_S)
+        if type(told) is str:
+            codes.add(told)
+        self.game = None if type(told) is str else told
+        if codes or told is not None or start:
+            self.gameless &= codes
+        for code in sorted(codes - self.gameless):
+            if time.monotonic() - self.game_notes.get(code, -_GAME_NOTE_EVERY_S) >= _GAME_NOTE_EVERY_S:
+                self.service.guard(self.engine.note, "GAME_UNAVAILABLE", now_ms=self.service.clock(), market=self.name(), code=code)
+                self.gameless.add(code)
+                self.game_notes[code] = time.monotonic()
+
+    @staticmethod
+    async def _asked(read, codes):
+        """The answer, or None and its code: one read that fails does not take the others with it. A refusal still ends the feed."""
         try:
-            async with self.service.game_turn:  # one at a time for the whole program
-                told, code = await self._game_or_start(live, start)
-                await asyncio.sleep(_GAME_PAUSE_S)
+            return await read
         except _READ_ERRORS as exc:
             _refused(exc)
-            told = code = exc.code
-        self.game = None if type(told) is str else told
-        if code:
-            self._no_game(code)
-        elif told is not None or start:
-            self.gameless = None
+            codes.add(exc.code)
 
-    def _why(self, told, start):
-        """What was told of the game, and why something asked for is missing."""
-        return told, told if type(told) is str else "START_UNKNOWN" if start and self.start is None else None
-
-    def _no_game(self, code):
-        if code != self.gameless and time.monotonic() - self.game_notes.get(code, -_GAME_NOTE_EVERY_S) >= _GAME_NOTE_EVERY_S:
-            self.service.guard(self.engine.note, "GAME_UNAVAILABLE", now_ms=self.service.clock(), market=self.name(), code=code)
-            self.gameless, self.game_notes[code] = code, time.monotonic()
+    def _no_start(self):
+        return self.start is None or self.service.clock() - self.start[0] > START_MAX_AGE_S * 1000
 
     @staticmethod
     def _values(minute, score):
@@ -279,19 +290,25 @@ class PolymarketSource(_Source):
         return (await asyncio.to_thread(rest.read, "game", version=self.reference["protocol_version"],
                                         condition=self.reference["condition"])).data
 
-    async def _game_or_start(self, live, start):
-        begun = self.service.clock()
-        seen = await self._read_game()
-        if start:
-            self.start = None if seen["starts_ms"] is None else (begun, seen["starts_ms"])
-        return self._why(self._tell_game(seen) if live else None, start)
+    async def _game_or_start(self, live, start, codes):
+        begun, told = self.service.clock(), None
+        seen = await self._asked(self._read_game(), codes)
+        if seen is not None:
+            updated, before = seen["updated_ms"] or 0, self.game_seen
+            if 0 < updated < before:
+                told = self.game  # an answer older than one already seen: what it says, the start too, is no longer true
+            elif updated > self.service.clock() + _GAME_AHEAD_MS:
+                told = "GAME_TIME_AHEAD"  # and not remembered: it would hide the right ones that follow
+            else:
+                self.game_seen = max(before, updated)
+                if start:  # without a time, after one that had it, it could be an old one
+                    self.start = None if seen["starts_ms"] is None or before and not updated else (begun, seen["starts_ms"])
+                told = self._tell_game(seen) if live else None
+        if start and self._no_start():
+            codes.add("START_UNKNOWN")
+        return told
 
     def _tell_game(self, seen):
-        if seen["updated_ms"] is not None and seen["updated_ms"] < self.game_seen:
-            return self.game  # an answer older than one already seen: what it says is no longer true
-        if (seen["updated_ms"] or 0) > self.service.clock() + _GAME_AHEAD_MS:
-            return "GAME_TIME_AHEAD"  # and not remembered: it would hide the right ones that follow
-        self.game_seen = max(self.game_seen, seen["updated_ms"] or 0)
         for refused, code in (("soccer" not in seen["tags"], "SPORT_UNSUPPORTED"),  # elsewhere order and clock are not proved
                               (not seen["live"], "GAME_NOT_LIVE"), (seen["period"] is None, "GAME_PERIOD_UNSUPPORTED"),
                               (seen["updated_ms"] is None, "GAME_TIME_UNKNOWN"),
@@ -425,7 +442,7 @@ class PolymarketSource(_Source):
                             self.confirmed[asset] = time.monotonic()
                             self._offer(snapshot)
                     else:
-                        self.known[asset] = time.monotonic()  # the stream still has the book already examined
+                        self.known[asset] = self._after_silence(asset)  # the stream still has the book already examined
         finally:
             try:
                 try:
@@ -460,15 +477,21 @@ class KalshiSource(_Source):
                 return begun, {"code": code}
         return begun, await asyncio.to_thread(rest.read, self.milestone)
 
-    async def _game_or_start(self, live, start):
-        """The start has a route of its own: an answer about one never hides the other."""
+    async def _game_or_start(self, live, start, codes):
+        """The start has a route of its own: an answer about one, or none, never hides the other."""
         if self.event is None:
-            return None, None  # its market has not been read yet
+            return None  # its market has not been read yet
         begun = self.service.clock()
         if start and (self.start is None or not 0 <= begun - self.start[0] < _START_EVERY_S * 1000):
-            starts = await asyncio.to_thread(self.service.readers["KALSHI_GAME"].starts, self.event)
-            self.start = None if starts is None else (begun, starts)
-        return self._why(self._tell_game(await self._read_game()) if live else None, start)
+            failed = set()
+            starts = await self._asked(asyncio.to_thread(self.service.readers["KALSHI_GAME"].starts, self.event), failed)
+            if not failed:  # otherwise the last one read is still believed for a while
+                self.start = None if starts is None else (begun, starts)
+            codes |= failed
+        if start and self._no_start():
+            codes.add("START_UNKNOWN")
+        seen = await self._asked(self._read_game(), codes) if live else None
+        return None if seen is None else self._tell_game(seen)
 
     def _tell_game(self, seen):
         begun, facts = seen
@@ -734,6 +757,7 @@ class PaperService:
 
     def _drop(self, key):
         source, task = self.sources.pop(key)
+        source.engine.forget_prices(source.tokens)
         self.retired[task] = source
         task.cancel()
         self.leaving.append(task)
