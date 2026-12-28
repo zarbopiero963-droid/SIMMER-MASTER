@@ -8,6 +8,7 @@ import io
 import json
 import os
 from pathlib import Path
+import random
 import signal
 import sqlite3
 import subprocess
@@ -66,6 +67,7 @@ class World:
         self.kalshi = {"yes_dollars": [["0.4000", "100.00"]], "no_dollars": [["0.5000", "100.00"]]}
         self.market = {"ticker": TICKER, "event_ticker": "KXTEST-26", "market_type": "binary", "status": "active"}
         self.moving, self.game, self.game_http, self.game_gets = False, None, 200, 0
+        self.other_book, self.book_gets = None, 0  # what every second read of the Kalshi book says instead
         self.game_gate = threading.Event()  # closed: the provider does not answer about the game
         self.game_gate.set()
         self.live, self.milestones = kalshi_live(), [
@@ -109,9 +111,13 @@ class World:
             return self.http, b""
         if not url.endswith("/orderbook"):
             return 200, json.dumps({"market": self.market}).encode()
-        if self.moving:
-            self.kalshi["yes_dollars"][0][1] = f"{self.gets}.00"
-        return 200, json.dumps({"orderbook_fp": self.kalshi}).encode()
+        self.book_gets += 1
+        book = self.kalshi
+        if self.moving:  # nothing of one read is in the next
+            book = {side: rows if turn == self.book_gets % 2 else [] for turn, (side, rows) in enumerate(book.items())}
+        elif self.other_book and self.book_gets % 2 == 0:
+            book = self.other_book
+        return 200, json.dumps({"orderbook_fp": book}).encode()
 
     def kal_game(self, method, url, pairs):
         """The two public routes of the game, behind their real parser."""
@@ -957,7 +963,7 @@ class LocalSafetyRegressionTests(ServiceCase):
                 await self.until(lambda: self.strategy(engine)["quantity"] == "2")
                 self.world.game_http = 500  # without the game the protections go on
                 self.world.kalshi = {"yes_dollars": [["0.1000", "100.00"]], "no_dollars": [["0.5000", "100.00"]]}
-                await self.until(lambda: "STOP_LOSS" in self.kinds(engine))
+                await self.until(lambda: {"STOP_LOSS", "GAME_UNAVAILABLE"} <= set(self.kinds(engine)))
                 self.assertEqual(self.kinds(engine).count("GAME_UNAVAILABLE"), 1)
                 self.world.game_http = 403
                 await self.until(lambda: self.program.status()["feeds"][0]["state"] == "DENIED")
@@ -1512,6 +1518,48 @@ class KalshiTests(ServiceCase):
                 await program._last_notices()
                 self.assertEqual((told[0]["kind"], told[-1]["kind"], program.notices), ("SERVICE_STARTED", "SERVICE_STOPPED", "OK"))
 
+    async def test_a_changing_book_trades_only_on_what_both_reads_offered(self):
+        """In a game being played two reads are hardly ever equal; protections must not wait for that."""
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI", stop_loss="0.5")
+        self.world.kalshi = {"yes_dollars": [["0.3000", "5.00"], ["0.4000", "100.00"]], "no_dollars": [["0.4500", "9.00"], ["0.5000", "1.00"]]}
+        self.world.other_book = {"yes_dollars": [["0.3000", "5.00"], ["0.4100", "60.00"]], "no_dollars": [["0.4500", "9.00"], ["0.5200", "1.00"]]}
+        program = self.service(kalshi=engine)
+        async with self.running(program):
+            await self.until(lambda: self.strategy(engine)["quantity"] == "2")
+            self.assertEqual(F(self.strategy(engine)["basis"]), F("1.05"))  # one at 0.50, not at 0.48; one at 0.55
+            self.assertEqual(program.status()["feeds"][0]["state"], "UP")
+            self.world.kalshi["yes_dollars"], self.world.other_book["yes_dollars"] = [["0.1000", "7.00"]], [["0.1100", "7.00"]]
+            await self.until(lambda: self.strategy(engine)["quantity"] == "0")
+        first, last = engine._ledger.receipt(1), engine._ledger.receipt(2)
+        self.assertEqual({row["source_evidence"]["kind"] for row in (first, last)}, {"PUBLIC_POLL_COMMON_V1"})
+        self.assertEqual(F(last["gross"]), F("0.2"))
+        engine._ledger.audit()
+
+    def test_no_size_does_better_on_the_common_book_than_on_either_read(self):
+        def spent(rows, size):
+            """What a sale of this size brings on these bids; None: not enough."""
+            total, left = F(0), F(size)
+            for price, quantity in sorted(((F(str(p)), F(str(q))) for p, q in rows), reverse=True):
+                total, left = total + price * min(left, quantity), left - min(left, quantity)
+            return total if not left else None
+        chance = random.Random(5)
+        for _ in range(300):
+            reads = [[(f"0.{p:02d}", str(chance.randint(1, 6))) for p in chance.sample(range(10, 18), chance.randint(0, 5))]
+                     for _ in range(2)]
+            common = service_module.KalshiSource._common(*reads)
+            self.assertEqual(common, service_module.KalshiSource._common(*reversed(reads)))
+            for size in range(1, 20):
+                got, each = spent(common, size), [spent(rows, size) for rows in reads]
+                self.assertEqual(got is None, None in each)  # what both can take, it takes
+                if got is not None:
+                    self.assertLessEqual(got, min(each))
+            if sorted(reads[0]) == sorted(reads[1]) or not common:
+                continue
+            best = min(max(F(p) for p, _ in rows) for rows in reads)
+            self.assertEqual(F(str(common[0][0])), best)  # and it is no worse than that
+        self.assertEqual([(str(p), q) for p, q in service_module.KalshiSource._common([("0.40", "2.50")], [("0.4000", "2.5")])], [("0.40", "2.50")])
+
     async def test_a_moving_or_closed_market_gives_no_book(self):
         engine = self.open("KALSHI")
         self.add(engine, "KALSHI")
@@ -1849,7 +1897,7 @@ class PollEvidenceTests(unittest.TestCase):
         self.assertEqual(self.poll()[0], ((F("0.4"), 1),))
         for bad in ({"rest_event_ms": 999}, {"rest_event_ms": 1301}, {"ws_hash": "h", "rest_hash": "h"}, {"rest_bids": ()},
                     {"poll_evidence": PollEvidence("lower", "M")}, {"poll_evidence": PollEvidence("K", "")},
-                    {"poll_evidence": "K"}, {"poll_evidence": None}, {"event_ms": 700}):
+                    {"poll_evidence": "K"}, {"poll_evidence": PollEvidence("K", "M", 1)}, {"poll_evidence": None}, {"event_ms": 700}):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.poll(**bad)
 

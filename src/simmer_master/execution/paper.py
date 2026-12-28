@@ -70,7 +70,7 @@ def _book(bids, asks):
 def _source_identity(snapshot):
     evidence, poll = snapshot.sequence_evidence, snapshot.poll_evidence
     if poll is not None:
-        return ["PUBLIC_POLL_V1", poll.source, poll.market]
+        return [poll.kind, poll.source, poll.market]
     return snapshot.ws_hash if evidence is None else ["POLYMARKET_SEQUENCE_V1", evidence.condition]
 
 
@@ -94,9 +94,16 @@ class PollEvidence:
 
     The snapshot times are local: just before the first read, just after the
     second. This is weaker than two channels; the receipt names the source.
+    ``common``: the two reads differed and the levels are what both offered, not
+    a book the source ever published; the receipt says so.
     """
     source: str
     market: str
+    common: bool = False
+
+    @property
+    def kind(self):
+        return "PUBLIC_POLL_COMMON_V1" if self.common else "PUBLIC_POLL_V1"
 
 
 @dataclass(frozen=True)
@@ -128,7 +135,7 @@ class Snapshot:
             raise ValueError("PAPER source stale or future-dated")
         evidence, poll = self.sequence_evidence, self.poll_evidence
         if poll is not None:
-            if (type(poll) is not PollEvidence or evidence is not None
+            if (type(poll) is not PollEvidence or evidence is not None or type(poll.common) is not bool
                     or self.ws_hash is not None or self.rest_hash is not None
                     or type(poll.source) is not str or re.fullmatch(r"[A-Z][A-Z0-9_]{0,63}", poll.source) is None
                     or match(_TOKEN, poll.market) != poll.market
@@ -477,7 +484,7 @@ class PaperLedger:
         elif snapshot.poll_evidence is not None:
             result["fee_model"] = "PRICE_CURVE_UNROUNDED_LOCAL"
             result["source_evidence"] = {
-                "kind": "PUBLIC_POLL_V1", "source": snapshot.poll_evidence.source,
+                "kind": snapshot.poll_evidence.kind, "source": snapshot.poll_evidence.source,
                 "market": snapshot.poll_evidence.market, "confirmed_at_ms": snapshot.rest_event_ms,
             }
         payload = _json(result)

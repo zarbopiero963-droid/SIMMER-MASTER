@@ -404,7 +404,7 @@ class PolymarketSource(_Source):
 
 
 class KalshiSource(_Source):
-    """One public channel without a book time: two equal reads around a status read."""
+    """One public channel without a book time: what two reads around a status read both offer."""
 
     event = milestone = None  # of this market; of its game
     game_clock, first_ms, clock_ms = None, 0, 0  # the furthest clock seen: since when it is watched, when it moved (0: not yet)
@@ -458,10 +458,23 @@ class KalshiSource(_Source):
         return "kalshi.yes." + ticker, "kalshi.no." + ticker
 
     @staticmethod
-    def _sides(book):
+    def _common(first, second):
+        """Bids both reads offered: down to every price, the smaller of the two total quantities.
+
+        For any size, a trade on it is never better than the same trade on either read.
+        """
+        reads, both, rows = [{Decimal(p): Decimal(q) for p, q in read} for read in (first, second)], Decimal(0), []
+        for price in sorted(reads[0].keys() | reads[1].keys(), reverse=True):
+            total = min(sum(q for p, q in read.items() if p >= price) for read in reads)
+            if total > both:
+                rows.append((price, format(total - both, "f")))
+                both = total
+        return rows
+
+    @classmethod
+    def _sides(cls, first, second):
         """The provider lists bids only: an ask is the opposite bid at one minus its price."""
-        yes, no = ([(Decimal(p), format(Decimal(q), "f")) for p, q in book["orderbook_fp"][side]]
-                   for side in ("yes_dollars", "no_dollars"))
+        yes, no = (cls._common(first["orderbook_fp"][side], second["orderbook_fp"][side]) for side in ("yes_dollars", "no_dollars"))
         def bids(rows):
             return tuple((format(p, "f"), q) for p, q in rows)
         def asks(rows):
@@ -568,13 +581,12 @@ class KalshiSource(_Source):
                 else:
                     second = (await asyncio.to_thread(rest.read, "GetMarketOrderbook", ticker=ticker)).data
                     ended = service.clock()
-                    if first != second:
-                        self._refuse("BOOK_CHANGED_BETWEEN_READS")
-                    elif first["empty_or_unknown"]:
-                        self._refuse("BOOK_EMPTY")
+                    sides = self._sides(first, second)
+                    if not any(sides[0]):
+                        self._refuse("BOOK_EMPTY" if first == second else "BOOK_CHANGED_BETWEEN_READS")
                     else:
-                        proof = PollEvidence("KALSHI_PUBLIC_REST", ticker)
-                        for token, (bids, asks) in zip(self.pair(ticker), self._sides(first), strict=True):
+                        proof = PollEvidence("KALSHI_PUBLIC_REST", ticker, first != second)
+                        for token, (bids, asks) in zip(self.pair(ticker), sides, strict=True):
                             if token in self.tokens:
                                 self._offer(Snapshot(token, begun, None, None, ended, bids, asks, bids, asks,
                                                      "OPEN", None, proof))

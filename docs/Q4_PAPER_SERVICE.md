@@ -48,9 +48,14 @@ li rifiuta (`ENGINE_MARKET_NAME`) e un legame non si modifica: usare solo quei c
   indipendente, per livelli, hash e orario del provider (regola U39, invariata). Si controllano prima stato ed
   esito del mercato, poi si legge il book, fino a tre volte: su una partita in corso cambia più volte al secondo.
 - **Kalshi**: il canale pubblico non dà orario né socket senza credenziali. Si
-  fanno due letture complete, con lo stato del mercato in mezzo: devono essere
-  uguali. Gli orari sono locali, presi prima della prima e dopo la seconda. È una
-  prova più debole; la ricevuta la nomina `PUBLIC_POLL_V1`. Kalshi pubblica
+  fanno due letture complete, con lo stato del mercato in mezzo. Se sono uguali la
+  ricevuta lo dice con `PUBLIC_POLL_V1`. Se il book è cambiato nel frattempo, come
+  succede di continuo in partita, si usa **solo ciò che c'era in entrambe**: per
+  ogni quantità, mai un prezzo migliore di quello di una delle due. Quel book è
+  derivato, il provider non l'ha pubblicato così: la ricevuta lo nomina
+  `PUBLIC_POLL_COMMON_V1`. Se non c'era nulla in comune il book è rifiutato
+  (`BOOK_CHANGED_BETWEEN_READS`). Gli orari sono locali, presi prima della prima
+  lettura e dopo la seconda. È una prova più debole di due canali. Kalshi pubblica
   solo offerte di acquisto: il prezzo di vendita di un esito è uno meno
   l'offerta sull'esito opposto.
 
