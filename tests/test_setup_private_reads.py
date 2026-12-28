@@ -15,19 +15,17 @@ import httpx
 from mcp import types
 
 from simmer_master.multiprovider import (kalshi_owner_balance_stdio, polymarket_owner_positions_stdio,
-                                         simmer_owner_summary_stdio, sx_mainnet_owner_account_stdio,
+                                         sx_mainnet_owner_account_stdio,
                                          sx_mainnet_owner_balance_stdio)
 from simmer_master.ops import product_setup as setup, profile_setup as profiles
 
 SECRET = "synthetic-Private-Value"
 WALLET = "0x" + "ab" * 20
-MODULES = {"SIMMER_OWNER_ACCOUNTING": simmer_owner_summary_stdio,
-           "POLYMARKET_OWNER_POSITIONS": polymarket_owner_positions_stdio,
+MODULES = {"POLYMARKET_OWNER_POSITIONS": polymarket_owner_positions_stdio,
            "SX_MAINNET_OWNER_BALANCE": sx_mainnet_owner_balance_stdio,
            "SX_MAINNET_OWNER_ACCOUNT": sx_mainnet_owner_account_stdio,
            "KALSHI_OWNER_BALANCE": kalshi_owner_balance_stdio}
-FILES = {"SIMMER_OWNER_ACCOUNTING": ("credentials.txt", f"Simmer key: {SECRET}\nAgent ID: {SECRET}-id\n"),
-         "POLYMARKET_OWNER_POSITIONS": ("wallet", WALLET + "\n"),
+FILES = {"POLYMARKET_OWNER_POSITIONS": ("wallet", WALLET + "\n"),
          "SX_MAINNET_OWNER_BALANCE": ("mainnet-read.env",
              f"SX_MAINNET_READ_API_KEY={SECRET}\nSX_MAINNET_EXPECTED_PROXY_ADDRESS={WALLET}\n"),
          "SX_MAINNET_OWNER_ACCOUNT": ("mainnet-account-read.env",
@@ -96,6 +94,23 @@ class PrivateReadCheckTests(unittest.TestCase):
         for bad in ("SX_TORONTO", "", None, []):
             with self.assertRaisesRegex(profiles.ProfileSetupError, "^PRIVATE_READ_NOT_SUPPORTED$"):
                 profiles.private_read_plan(bad)
+
+    def test_retired_private_read_fails_before_load_or_release_check(self):
+        name = "SIMMER_OWNER_ACCOUNTING"
+        with self.assertRaisesRegex(profiles.ProfileSetupError,"^PRIVATE_READ_NOT_SUPPORTED$"):
+            profiles.private_read_plan(name)
+        with self.assertRaisesRegex(profiles.ProfileSetupError,"^PRIVATE_READ_NOT_SUPPORTED$"):
+            profiles._private_server(name,self.root / "not-present")
+        with patch.object(profiles,"_private_server",side_effect=AssertionError("opened")) as server:
+            with self.assertRaisesRegex(profiles.ProfileSetupError,"^PRIVATE_READ_NOT_SUPPORTED$"):
+                asyncio.run(profiles.inspect_private_read(name,self.root / "not-present"))
+            server.assert_not_called()
+        with patch.object(setup,"_artifact",side_effect=AssertionError("artifact")) as artifact, \
+                redirect_stdout(io.StringIO()) as out,redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(setup.main(["--check-private-read",name,"--private-file",str(self.root / "not-present")]),2)
+            artifact.assert_not_called();self.assertEqual(out.getvalue(),"")
+            self.assertEqual(json.loads(err.getvalue())["code"],"ARGUMENTS_INVALID")
+            self.assertNotIn(name,err.getvalue());self.assertNotIn(str(self.root),err.getvalue())
 
     def test_valid_file_passes_without_sending_or_showing_anything(self):
         for name, path in self.paths.items():

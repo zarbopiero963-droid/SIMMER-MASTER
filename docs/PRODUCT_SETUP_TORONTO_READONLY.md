@@ -155,8 +155,8 @@ le verifiche già concordate. Il nuovo helper non modifica
 
 ## 5. Cosa resta non incluso
 
-Il piano elenca anche SIMMER SIM, Kalshi Demo, Polymarket PAPER e
-produzione. I componenti esistenti dei tre provider non sono ancora
+Il piano elenca anche Kalshi Demo, Polymarket PAPER e produzione.
+I componenti per Kalshi Demo e Polymarket PAPER non sono ancora
 assemblati da questa procedura: non dichiarare tutti i profili
 configurabili/operativi. Le estensioni future, installazione autentica
 su VPS, setup issuer, migrazione e supervisore H24 restano separate,
@@ -165,19 +165,18 @@ esecuzione automatica di ordini/scommesse o firme. LIVE OFF, mainnet
 trading OFF, costo reale €0, senza servizi o dipendenze a pagamento
 obbligatori.
 
-## 6. Inventario degli otto profili e preflight di produzione in lettura
+## 6. Inventario dei sei profili e preflight di produzione in lettura
 
 `--plan` ora include `profile_plans`; `--profile-plan <ID>` mostra un
 singolo percorso senza interrogare provider, leggere file di credenziali,
 installare o avviare servizi. I profili sono distinti; non si sceglie un
-ambiente alternativo in caso di errore.
+ambiente alternativo in caso di errore. I profili specifici del provider
+Simmer sono ritirati dal setup; le evidenze storiche restano archiviate.
 
 | ID | Configurazione attualmente coperta |
 |---|---|
 | `SX_TORONTO` | Due percorsi privati legacy catalogo/account oppure risorsa unica opt-in (sezione 7) |
 | `SX_MAINNET_PUBLIC` | 12 descrittori P2, GET pubblici |
-| `SIMMER_SIM` | Componenti esistenti, wizard non assemblato |
-| `SIMMER_PRODUCTION_PUBLIC` | 1 descrittore health P2; non verifica venue |
 | `KALSHI_DEMO` | Componenti esistenti, wizard non assemblato |
 | `KALSHI_PRODUCTION_PUBLIC` | 8 descrittori P2, GET pubblici |
 | `POLYMARKET_PAPER` | Componenti esistenti, wizard non assemblato |
@@ -199,7 +198,7 @@ annotazioni di sola lettura, schema JSON e assenza di continuazione;
 se trova elementi non ammessi, restituisce un errore. Restituisce numero,
 nomi e digest del set di descrittori, non parametri personali. Non
 richiede `read.env`, non legge chiavi o account e non esegue `tools/call`.
-La stessa procedura vale per ciascuno dei quattro ID pubblici. Non si
+La stessa procedura vale per ciascuno dei tre ID pubblici. Non si
 configurano URL, wallet, credenziali o account di produzione: il profilo
 è esplicito, non c'è fallback, LIVE esecutivo resta spento.
 
@@ -208,17 +207,16 @@ preflight locale: non attestano autenticità provider, handshake via
 STDIO/client, copertura integrale o qualifica H24. Come per il check
 Toronto, il receipt non attesta la provenienza del sorgente. Nessun
 lancio automatico o pubblicazione; `local_launch_ready=false` in questa
-tranche. Per i tre ambienti virtuali non assemblati il piano segnala la
+tranche. Per i due ambienti virtuali non assemblati il piano segnala la
 lacuna senza inventare procedure operative o leggere segreti.
 
 ### Letture private del proprietario
 
-`--plan` elenca anche cinque letture private in `private_reads`, separate dagli
-otto profili. Ognuna ha la propria guida, con file, permessi e limiti.
+`--plan` elenca anche quattro letture private in `private_reads`, separate dai
+sei profili. Ognuna ha la propria guida, con file, permessi e limiti.
 
 | ID | Guida |
 |---|---|
-| `SIMMER_OWNER_ACCOUNTING` | [Simmer](P2_SIMMER_OWNER_ACCOUNTING_READ.md) |
 | `POLYMARKET_OWNER_POSITIONS` | [Polymarket](P2_POLYMARKET_OWNER_POSITIONS_READ.md) |
 | `SX_MAINNET_OWNER_BALANCE` | [SX Bet Mainnet, solo saldo dal proxy](P2_SX_MAINNET_OWNER_BALANCE_READ.md) |
 | `SX_MAINNET_OWNER_ACCOUNT` | [SX Bet Mainnet, consultazione del conto dal Safe](P2_SX_MAINNET_OWNER_ACCOUNT_READ.md) |
@@ -238,7 +236,7 @@ nomi di file o percorsi. Per Kalshi controlla anche il file `.key` accanto.
 | Codice | Che cosa controllare |
 |---|---|
 | `PRIVATE_FILE_PATH_OR_NAME` | percorso assoluto e nome del file indicato nella guida |
-| `PRIVATE_FILE_MISSING_OR_UNSAFE` | file presente, 0600, cartella 0700, stesso utente, nessun link; per Simmer anche oltre 4096 byte |
+| `PRIVATE_FILE_MISSING_OR_UNSAFE` | file presente, 0600, cartella 0700, stesso utente, nessun link |
 | `PRIVATE_FILE_FORMAT` | nomi delle righe e valori come nella guida; al massimo 256 byte per Polymarket, 8192 per SX Bet e per i due file Kalshi; per Kalshi anche il contenuto di `.key` |
 | `PRIVATE_FILE_DENIED` | altro rifiuto: nessun dettaglio mostrato |
 | `LOCAL_CHECK_FAILED` | errore imprevisto del programma, non del file: segnalare il codice, senza allegare il file |
