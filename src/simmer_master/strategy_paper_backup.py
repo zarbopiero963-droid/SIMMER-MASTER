@@ -148,14 +148,13 @@ def _withdraw(root, scratch, names):
         good = type(placed) is dict and placed.keys() <= names
     except (OSError, ValueError):
         good = False
-    if not good:
+    there = [name for name in placed if os.path.lexists(root / name)] if good else []
+    if not good or any(not (root / name).is_dir() or os.listdir(root / name) != [_DB]
+                       or _checksum(root / name / _DB) != placed[name] for name in there):
         raise BackupError("RESTORE_INCOMPLETE")
     aside = Path(tempfile.mkdtemp(prefix="undone-", dir=scratch))
-    for name, checksum in placed.items():
-        if os.path.lexists(root / name):
-            if os.listdir(root / name) != [_DB] or _checksum(root / name / _DB) != checksum:
-                raise BackupError("RESTORE_INCOMPLETE")
-            os.rename(root / name, aside / name)  # at once: never half a folder
+    for name in there:
+        os.rename(root / name, aside / name)  # at once: never half a folder
     _sync(root)
 
 
@@ -166,8 +165,6 @@ def restore(config, source, *, now_ms):
     whatever stops a restore, the accounts stay closed, and the next restore takes back what this one had placed.
     """
     source, root = private_dir(source), private_dir(config["root"])
-    if root.stat().st_uid != os.geteuid():
-        raise BackupError("NOT_THE_OWNER_OF_THE_LEDGERS")  # the program could not open what is written here
     manifest = _read(source / _MANIFEST)
     known = {row["account"]: row for row in manifest["accounts"]}
     rows = config["accounts"]
@@ -180,15 +177,14 @@ def restore(config, source, *, now_ms):
             raise BackupError("LEDGER_EXISTS")
         _begin(root)
     for left in root.glob(_SCRATCH + "*"):  # of an interrupted restore: only a restore makes them, one at a time
+        if left.is_symlink() or not left.is_dir():
+            raise BackupError("RESTORE_INCOMPLETE")  # not made by a restore
         shutil.rmtree(left)
     scratch = Path(tempfile.mkdtemp(prefix=_SCRATCH, dir=root))
     try:
-        _withdraw(root, scratch, set(names.values()))
         placed = {}
         for row in rows:
             name = names[row["account"]]
-            if os.path.lexists(root / name):  # not ours: made by a client that had passed the check before the mark
-                raise BackupError("LEDGER_EXISTS")
             private_dir(source / name)
             verify_files(source / name, _DB)
             (scratch / name).mkdir(mode=0o700)
@@ -206,6 +202,9 @@ def restore(config, source, *, now_ms):
             # What happened after the copy is not in it: the program must not go on as if it had only been stopped.
             engine.note("SERVICE_RESTORED", now_ms=now_ms, backup_ms=manifest["created_ms"])
             placed[name] = _checksum(scratch / name / _DB)
+        _withdraw(root, scratch, set(placed))  # only now: the new copies are whole
+        if any(os.path.lexists(root / name) for name in placed):  # made by a client that had passed the check before the mark
+            raise BackupError("LEDGER_EXISTS")
         _mark(root, scratch, placed)
         for name in placed:
             _publish(scratch / name, root / name)

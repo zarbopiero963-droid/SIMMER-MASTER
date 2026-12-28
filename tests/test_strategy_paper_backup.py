@@ -154,6 +154,7 @@ class BackupTests(unittest.TestCase):
         with self.assertRaisesRegex(BackupError, "^BACKUP_DAMAGED$"):
             restore(self.moved, self.copy, now_ms=2)
         self.closed()
+        self.assertEqual(sum(path.name.startswith("paper-v1-") for path in (self.home / "new").iterdir()), 1)  # #271 R3-3: not lost
         restore(self.moved, self.copy.with_name("good"), now_ms=3)
         self.whole()
 
@@ -225,8 +226,6 @@ class BackupTests(unittest.TestCase):
                 restore(self.moved, self.copy, now_ms=2)
             path.unlink()
             aside.rename(path)
-        with patch.object(module.os, "geteuid", return_value=os.geteuid() + 1), self.assertRaisesRegex(BackupError, "^NOT_THE_OWNER"):
-            restore(self.moved, self.copy, now_ms=2)
         self.assertFalse(any(path.name.startswith("paper-v1-") for path in (self.home / "new").iterdir()))
 
     def dying(self, prepare):
@@ -327,7 +326,19 @@ class BackupTests(unittest.TestCase):
         with self.assertRaisesRegex(BackupError, "^RESTORE_INCOMPLETE$"):
             restore(self.moved, self.copy, now_ms=3)
         self.assertTrue(other.is_dir())
-        self.assertFalse(ours.exists())  # its own part was already taken back
+        other.rmdir()
+        other.write_text("x")  # #271 R3-4
+        with self.assertRaisesRegex(BackupError, "^RESTORE_INCOMPLETE$"):
+            restore(self.moved, self.copy, now_ms=3)
+        other.unlink()
+        other.mkdir(0o700)
+        stray = root / ".paper-restore-x"
+        stray.symlink_to(self.copy)
+        with self.assertRaisesRegex(BackupError, "^RESTORE_INCOMPLETE$"):
+            restore(self.moved, self.copy, now_ms=3)
+        stray.unlink()
+        self.assertEqual((ours / _DB).read_bytes(), good)
+        ours.rename(self.home / "first")
         (root / "paper-restore.unfinished").write_text("")  # the same, had it died before naming any account
         with self.assertRaisesRegex(BackupError, "^LEDGER_EXISTS$"):
             restore(self.moved, self.copy, now_ms=3)
@@ -372,7 +383,7 @@ class BackupTests(unittest.TestCase):
             self.assertLess({_DB, "manifest.json"}, set(seen[:seen.index("-> one")]))
             seen.clear()
             restore(self.moved, self.copy, now_ms=2)
-        self.assertEqual(seen[:3], ["paper-restore.unfinished", "new", "new"])  # the mark before all the rest; then nothing to take back
+        self.assertEqual(seen[:2], ["paper-restore.unfinished", "new"])  # the mark before all the rest
         mark = seen.index("-> paper-restore.unfinished")
         self.assertEqual(seen[mark - 1:mark + 3], ["paper-restore.unfinished", "-> paper-restore.unfinished", "new", _DB])
         self.assertEqual(seen.count(_DB), 2)
@@ -380,10 +391,12 @@ class BackupTests(unittest.TestCase):
         shutil.rmtree(self.home / "new")
         os.mkdir(self.home / "new", 0o700)
         self.killed(2)
+        ours = next(path.name for path in (self.home / "new").iterdir() if path.name.startswith("paper-v1-"))
         seen.clear()
         with patch.object(module, "_sync", sync), patch.object(module.os, "rename", named):
             restore(self.moved, self.copy, now_ms=3)
-        self.assertEqual(seen[1], "new")  # taken back, and on disk, before the copy starts
+        mark = seen.index("-> paper-restore.unfinished")
+        self.assertEqual(seen[mark - 3:mark], ["-> " + ours, "new", "paper-restore.unfinished"])  # taken back, and on disk, before the new list
 
     def test_the_consent_to_recover_from_crashes_is_not_for_a_restore(self):
         """#271 R1-2"""
@@ -446,6 +459,11 @@ class BackupTests(unittest.TestCase):
         self.assertEqual(run("restore", "--config", new, "--source", copy)[0], 0)
         self.assertEqual(run("recover", "--config", new)[0], 1)
         self.assertEqual(run("recover", "--config", new, "--confirm")[0], 0)
+        shutil.rmtree(self.home / "new")
+        os.mkdir(self.home / "new", 0o700)
+        with patch.object(os, "geteuid", return_value=os.geteuid() + 1):  # #271 R3-1
+            self.assertEqual(run("restore", "--config", new, "--source", copy), (EXIT_CONFIG, "NOT_THE_OWNER_OF_THE_LEDGERS\n"))
+        self.assertEqual(list((self.home / "new").iterdir()), [])  # not even the lock
         for wrong in (("backup",), ("restore",), ("status", "--destination", "x"), ("run", "--source", "x")):
             with self.subTest(wrong), self.assertRaises(SystemExit):
                 run(wrong[0], "--config", old, *wrong[1:])

@@ -903,6 +903,8 @@ def open_accounts(config, only=None):
 @contextmanager
 def single_instance(root, *, tries=1, shared=False):
     """The kernel drops this lock with the process, so a crash never leaves it behind."""
+    if private_dir(root).stat().st_uid != os.geteuid():  # root could write here, and then the program could not open it
+        raise ServiceError("NOT_THE_OWNER_OF_THE_LEDGERS")
     fd = os.open(private_dir(root) / "paper-service.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
     try:
         mine = False
