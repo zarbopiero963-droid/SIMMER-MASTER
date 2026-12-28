@@ -34,6 +34,7 @@ from .multiprovider.production_public import KalshiProductionPublicRead
 from .multiprovider.public_read_limits import RateLimitedGET
 from .storage.journal import private_dir
 from .strategy_paper import DENIALS, SETTINGS, EngineError, PaperStrategyEngine
+from .strategy_paper_backup import BackupError, backup, restore, unfinished
 
 _READ_ERRORS = (poly.ReadError, KalshiReadError)
 _RESULT_EVERY_S, _RATE_PAUSE_S, _MAX_PAUSE_S, _MAX_FILE = 60, 300, 300, 256 * 1024
@@ -857,6 +858,8 @@ def load_config(path):
 
 
 def open_accounts(config, only=None):
+    if unfinished(config["root"]):  # opening creates what is missing: an account not yet put back would be born empty
+        raise ServiceError("RESTORE_INCOMPLETE")
     return {row["account"]: (row["provider"], row["freshness_ms"], PaperStrategyEngine(PaperLedger(
         config["root"], row["account"], mode="PAPER", opening_cash=row["opening_cash"], fee_rate=row["fee_rate"],
         freshness_ms=row["freshness_ms"]))) for row in config["accounts"] if only in (None, row["account"])}
@@ -891,6 +894,8 @@ def write_status(root, value):
 
 
 def read_status(root, *, now):
+    if unfinished(root):
+        return {"alive": False, "code": "RESTORE_INCOMPLETE"}
     try:
         value = _load(Path(root) / "paper-service.json")
     except FileNotFoundError:
@@ -920,14 +925,18 @@ async def _serve(config, accounts):
 
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("command", choices=("run", "status", "request", "recover"))
+    cli.add_argument("command", choices=("run", "status", "request", "recover", "backup", "restore"))
     cli.add_argument("--config", required=True)
     cli.add_argument("--account", help="for request")
     cli.add_argument("--file", help="for request: a JSON object with an action")
     cli.add_argument("--confirm", action="store_true", help="for recover: allow the next start after an unfinished run")
     cli.add_argument("--recover-after-crash", action="store_true",
                      help="for run: the owner's standing consent to recover by itself; without it an unfinished run stays closed")
+    cli.add_argument("--destination", help="for backup: a new folder inside a private one")
+    cli.add_argument("--source", help="for restore: a folder made by backup")
     args = cli.parse_args(argv)
+    if (args.command == "backup") != (args.destination is not None) or (args.command == "restore") != (args.source is not None):
+        cli.error("backup needs --destination, restore needs --source")
     if (args.command == "request") != (args.account is not None and args.file is not None):
         cli.error("request needs --account and --file")
     if args.confirm and args.command != "recover" or args.recover_after_crash and args.command != "run":
@@ -945,11 +954,17 @@ def main(argv=None):
             provider, _, engine = accounts[args.account]
             print(json.dumps({"result": operate(engine, provider, _load(args.file), now=now_ms())}, indent=2))
             return 0
+        if args.command == "backup":
+            print(json.dumps(backup(config, args.destination, now_ms=now_ms()), indent=2))
+            return 0
         # A status command holds the lock for an instant: do not mistake it for a second program.
         with single_instance(config["root"], tries=10) as mine:
             if not mine:
                 print("ALREADY_RUNNING", file=sys.stderr)
                 return EXIT_RUNNING
+            if args.command == "restore":
+                print(json.dumps(restore(config, args.source, now_ms=now_ms()), indent=2))
+                return 0
             accounts = open_accounts(config)
             if args.command == "recover" or args.recover_after_crash:
                 found = {account: engine.recover(confirm=args.confirm or args.recover_after_crash, now_ms=now_ms(),
@@ -962,7 +977,7 @@ def main(argv=None):
         return 0
     except AccountingStopped as exc:
         code, result = str(exc), EXIT_ACCOUNTING
-    except (ServiceError, EngineError) as exc:
+    except (ServiceError, EngineError, BackupError) as exc:
         code, result = str(exc), EXIT_ACCOUNTING if str(exc) == "ENGINE_RECONCILIATION" else EXIT_CONFIG
     except FeedError as exc:  # only a busy ledger reaches this point
         code, result = str(exc), EXIT_TEMPORARY

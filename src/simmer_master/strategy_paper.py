@@ -56,14 +56,14 @@ _ADDED = (
     "CREATE TABLE IF NOT EXISTS ps_digests (client TEXT PRIMARY KEY, seq INTEGER NOT NULL)",
     "CREATE UNIQUE INDEX IF NOT EXISTS ps_incident_open ON ps_incidents(token) WHERE closed IS NULL",
 )
-_NOTES = {"SERVICE_STARTED", "SERVICE_STOPPED", "FEED_UP", "FEED_DOWN", "FEED_DENIED", "RESULT_UNUSABLE", "CLIENT_REQUEST",
+_NOTES = {"SERVICE_STARTED", "SERVICE_STOPPED", "SERVICE_RESTORED", "FEED_UP", "FEED_DOWN", "FEED_DENIED", "RESULT_UNUSABLE", "CLIENT_REQUEST",
           "SELECTION_REFUSED"}
 # SUSPENDED: no new entry and no rule, but stop loss, take profit, trailing stop and hedge keep working.
 _STATES = {"start": ({"STOPPED", "SUSPENDED"}, "RUNNING"), "suspend": ({"RUNNING"}, "SUSPENDED"),
            "stop": ({"RUNNING", "SUSPENDED"}, "STOPPED"), "remove": ({"STOPPED"}, "REMOVED")}
 _WORKING = "state IN ('RUNNING','SUSPENDED')"
 # What an operator wants to know without asking.
-_NOTICES = ("SERVICE_STARTED", "SERVICE_STOPPED", "SERVICE_RECOVERED", "FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "INCIDENT_CLOSED",
+_NOTICES = ("SERVICE_STARTED", "SERVICE_STOPPED", "SERVICE_RECOVERED", "SERVICE_RESTORED", "FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "INCIDENT_CLOSED",
             "STOP_LOSS", "TAKE_PROFIT", "TRAILING_STOP", "HEDGE", "HEDGE_CLOSED", "CASHOUT", "RULE", "SETTLED",
             "RESULT_UNUSABLE", "MARKET_SELECTED", "SELECTION_REFUSED", "HALTED", "RELEASED", "EVALUATION_DENIED")
 # Patience with a ledger another process holds: feeds and protections wait meanwhile, notices are tried again.
@@ -354,6 +354,11 @@ class PaperStrategyEngine:
                     for group, spec, state in con.execute(
                         "SELECT s.id,s.spec,g.state FROM ps_selections s JOIN ps_groups g ON g.id=s.id").fetchall()}
 
+    @staticmethod
+    def _same(reference):
+        """The same Polymarket condition is one market, whichever protocol publishes it."""
+        return _json({name: value for name, value in reference.items() if name != "protocol_version"})
+
     def add_selected(self, group, selection, found, *, provider, now_ms):
         """(added, counts of those left out) of `found`, [(token, reference, start)], all in one transaction.
 
@@ -368,15 +373,16 @@ class PaperStrategyEngine:
             if (state != "RUNNING" or now != (_json(selection),)
                     or con.execute("SELECT halted FROM ps_engine").fetchone() != (0,)):
                 return None
-            had = set(con.execute("SELECT m.provider,m.reference FROM ps_markets m JOIN ps_strategies s ON s.token=m.token"
-                                  " WHERE json_extract(s.spec,'$.group')=?", (group,)))
+            had = {(name, self._same(json.loads(reference))) for name, reference in con.execute(
+                "SELECT m.provider,m.reference FROM ps_markets m JOIN ps_strategies s ON s.token=m.token"
+                " WHERE json_extract(s.spec,'$.group')=?", (group,))}
             places = spec["max_markets"] - self._trading(con, group)
             for token, reference, start in found:
                 key = provider, _json(reference)
                 row = con.execute("SELECT market,provider,reference FROM ps_markets WHERE token=?", (token,)).fetchone()
                 market = row[0] if row else "auto-" + _digest(["ps-selected-v1", provider, token])[:40]
                 strategy, member = self._member(group, spec, market)
-                why = ("STARTED" if start <= now_ms else "ALREADY_HAD" if key in had
+                why = ("STARTED" if start <= now_ms else "ALREADY_HAD" if (provider, self._same(reference)) in had
                        else "TOKEN_UNSUPPORTED" if not _TOKEN.fullmatch(token)
                        else "FINISHED" if self._ledger._untradeable(con, token)
                        else "MARKET_BOUND" if row and row[1:] != key
@@ -395,7 +401,7 @@ class PaperStrategyEngine:
                     self._change(con, self._row(con, strategy), "start", now_ms)
                 self._event(con, strategy, _ts(now_ms), "MARKET_SELECTED", detail={
                     "group": group, "reference": reference, "started": selection["start"]})
-                had.add(key)
+                had.add((provider, self._same(reference)))
                 added.append(strategy)
         return added, left
 
@@ -805,8 +811,9 @@ class PaperStrategyEngine:
 
     @staticmethod
     def _unfinished(con):
-        """Whether the last run never recorded its end."""
-        return con.execute("SELECT kind FROM ps_events WHERE kind LIKE 'SERVICE_%' ORDER BY seq DESC LIMIT 1").fetchone() == ("SERVICE_STARTED",)
+        """Whether the last run never recorded its end, or the ledger is a copy put back."""
+        return con.execute("SELECT kind FROM ps_events WHERE kind LIKE 'SERVICE_%' ORDER BY seq DESC LIMIT 1").fetchone() in (
+            ("SERVICE_STARTED",), ("SERVICE_RESTORED",))
 
     def recover(self, *, confirm, now_ms, automatic=False):
         """What an unfinished run left, and with confirm the operator's consent to start again after it.
@@ -819,6 +826,10 @@ class PaperStrategyEngine:
         with self._ledger._connect() as con:
             self._replay(con)
             needed = self._must_recover(con)
+            if needed and automatic and con.execute(
+                    "SELECT 1 FROM ps_events WHERE kind='SERVICE_RESTORED' AND seq>(SELECT coalesce(max(seq),0) FROM ps_events"
+                    " WHERE kind IN ('SERVICE_RECOVERED','SERVICE_STOPPED'))").fetchone():
+                raise EngineError("RESTORED_NEEDS_RECOVER")  # that consent is for crashes, not for an older copy
             found = {
                 "needed": needed, "confirmed": bool(needed and confirm),
                 "last_event_ms": con.execute("SELECT max(stamp) FROM ps_events WHERE kind!='SERVICE_STARTED'").fetchone()[0],

@@ -559,20 +559,26 @@ class LocalSafetyRegressionTests(ServiceCase):
         self.assertEqual(self.kinds(engine).count("SERVICE_STOPPED"), 0)
         self.assertTrue(engine.events()[-1]["recovery_required"])
 
-    async def test_recovery_after_a_crash_keeps_the_position_and_waits_for_good_books(self):
-        engine = self.open("KALSHI")
-        self.add(engine, "KALSHI", stop_loss="0.5")
-        async with self.running(self.service(kalshi=engine)):
-            await self.until(lambda: self.strategy(engine)["quantity"] == "2")
+    async def test_recovery_after_a_crash_keeps_the_position_and_waits_for_good_books_on_kalshi(self):
+        await self.crash_with_a_position("KALSHI", YES)
+
+    async def test_recovery_after_a_crash_keeps_the_position_and_waits_for_good_books_on_polymarket(self):
+        await self.crash_with_a_position("POLYMARKET", LONG)
+
+    async def crash_with_a_position(self, provider, token):
+        engine = self.open(provider)
+        self.add(engine, provider, stop_loss="0.5")
+        async with self.running(self.service(**{provider.lower(): engine})):
+            await self.until(lambda: self.strategy(engine)["quantity"] == "2", tick=provider == "POLYMARKET")
         engine.note("SERVICE_STARTED", now_ms=now())  # a run that never recorded its end
         with engine._ledger._connect() as con:
             con.execute("UPDATE ps_strategies SET pending=?", (json.dumps({"side": "BUY"}),))
         before, gets = engine._ledger.state(), self.world.gets
         found = engine.recover(confirm=False, now_ms=now())
         self.assertEqual((found["needed"], found["confirmed"], found["denied"]), (True, False, []))
-        self.assertEqual(found["holdings"], [{"strategy": "s", "token": YES, "quantity": "2"}])
+        self.assertEqual(found["holdings"], [{"strategy": "s", "token": token, "quantity": "2"}])
         with self.assertRaisesRegex(AccountingStopped, "UNCLEAN_SERVICE_STATE"):
-            await asyncio.wait_for(self.service(kalshi=engine).run(asyncio.Event()), 1)
+            await asyncio.wait_for(self.service(**{provider.lower(): engine}).run(asyncio.Event()), 1)
         self.assertTrue(engine.recover(confirm=True, now_ms=now())["confirmed"])
         self.assertEqual((engine._ledger.state(), self.world.gets), (before, gets))
         self.assertEqual([(row["code"], row["class"], row["closed_ms"]) for row in engine.incidents()][:1],
@@ -582,8 +588,8 @@ class LocalSafetyRegressionTests(ServiceCase):
             self.assertEqual(con.execute("SELECT pending FROM ps_strategies").fetchall(), [(None,)])
         self.assertFalse(engine.recover(confirm=True, now_ms=now())["needed"])  # once
         self.assertEqual(self.kinds(engine).count("SERVICE_RECOVERED"), 1)
-        async with self.running(self.service(kalshi=engine)):
-            await self.until(lambda: engine.incidents()[0]["closed_ms"] is not None)
+        async with self.running(self.service(**{provider.lower(): engine})):
+            await self.until(lambda: engine.incidents()[0]["closed_ms"] is not None, tick=provider == "POLYMARKET")
         started = [row for row in engine.events() if row["kind"] == "SERVICE_STARTED"][-1]
         self.assertFalse(started["after_crash"])
         closed = next(row["seq"] for row in engine.events() if row["kind"] == "INCIDENT_CLOSED")

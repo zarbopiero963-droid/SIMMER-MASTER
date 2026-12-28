@@ -111,7 +111,8 @@ Comportamenti da conoscere:
   si vede nell'ultima valutazione di `report`;
 - un mercato annullato restituisce il costo medio dell'account, ripartito fra le strategie in
   proporzione al loro costo. Se avevano comprato a prezzi diversi e una ha già venduto una parte,
-  il loro risultato può scostarsi di poco da zero;
+  il loro risultato può scostarsi da zero, tanto più quanto i prezzi pagati erano diversi. Il
+  totale dell'account resta corretto;
 - una decisione scade sia secondo l'orario del book sia secondo l'orologio.
 
 Un lato del book mancante rende la regola UNKNOWN: non diventa mai zero.

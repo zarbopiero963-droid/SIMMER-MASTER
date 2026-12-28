@@ -116,6 +116,54 @@ default e non è nel file di servizio di esempio: è un consenso permanente e lo
 proprietario. Senza, dopo un arresto anomalo le strategie restano ferme finché qualcuno
 non interviene.
 
+## Backup, ripristino e reinstallazione
+
+```
+simmer-master-paper-service backup  --config C --destination CARTELLA_NUOVA
+simmer-master-paper-service restore --config C --source CARTELLA_DEL_BACKUP
+```
+
+- `backup` funziona anche con il programma acceso: copia ogni ledger in un solo istante
+  coerente, ne ricontrolla ricevute e conti e scrive un manifest con impronte SHA-256. La
+  cartella nuova sta dentro una cartella privata (`0700`). Se i conti non tornano, non resta
+  nessuna copia.
+- `restore` richiede il programma fermo e non sovrascrive mai: se un ledger esiste già, rifiuta
+  (`LEDGER_EXISTS`). Controlla manifest, impronte e conti; la configurazione deve avere gli
+  stessi conti con gli stessi valori. Va eseguito con l'utente del servizio, proprietario
+  della cartella (altrimenti `NOT_THE_OWNER_OF_THE_LEDGERS`).
+- Ripristina tutti i conti o nessuno. Appena comincia scrive `paper-restore.unfinished` nella
+  cartella dei ledger e lo toglie solo a ripristino riuscito. Se si interrompe o fallisce, anche
+  per una copia danneggiata, tutti i comandi, `status` compreso, e i client MCP rispondono
+  `RESTORE_INCOMPLETE`: nessun conto può nascere vuoto. Ripetere `restore`, con la stessa copia o
+  con una buona: toglie solo ciò che aveva messo e ricomincia.
+- Se `restore` risponde ancora `RESTORE_INCOMPLETE` o `LEDGER_EXISTS`, c'è una cartella
+  `paper-v1-…` che non ha creato lui o che è cambiata: non la tocca. Fermare programma e client
+  MCP, spostarla altrove, ripetere `restore`. Per rinunciare al ripristino e ripartire da conti
+  vuoti, spostare altrove le cartelle `paper-v1-…` e `paper-restore.unfinished`.
+- Dopo un ripristino il programma non riparte da solo: serve `recover --confirm`, come dopo un
+  arresto anomalo, anche se è attivo `--recover-after-crash` (`RESTORED_NEEDS_RECOVER`). Vale
+  se almeno un mercato è registrato; il primo `recover --confirm` o arresto regolare toglie il
+  vincolo. Ciò che è avvenuto dopo il backup non c'è, e l'avviso `SERVICE_RESTORED` ne
+  riporta l'orario.
+- `RECOVER_FIRST` in un backup: un arresto ha troncato una scrittura. Eseguire prima `recover`.
+- Un backup interrotto può lasciare nella cartella di destinazione una cartella nascosta
+  `.paper-backup-…`: non è una copia valida e si può cancellare.
+- Il backup contiene solo i ledger. Configurazione e permessi dei client MCP sono file del
+  proprietario, da conservare a parte. Le copie non sono cifrate: contengono strategie e
+  conti simulati, nessuna credenziale.
+
+**Disinstallare e reinstallare senza perdere dati:** fermare il servizio, eseguire `backup`,
+conservare i due file del proprietario, rimuovere il programma. I ledger restano in
+`/var/lib/simmer-paper` finché non si cancella quella cartella. Dopo la reinstallazione,
+se i ledger ci sono ancora basta riavviare; altrimenti `restore`, poi `recover --confirm`.
+Eseguire `restore` **prima** di avviare il programma o un client MCP: aprendo un conto mancante
+lo creano vuoto e `restore` risponde `LEDGER_EXISTS`. In quel caso fermare tutto, verificare che
+il ledger sia vuoto e spostare altrove la sua cartella `paper-v1-…`.
+
+Il 28/12/2026 una prima versione è stata provata sulla VPS su un ledger nato da book pubblici veri:
+backup e ripristino in un'altra cartella, conti uguali. L'interruzione a metà è provata solo offline. Un backup sulla stessa macchina
+non protegge dalla perdita della macchina.
+
 ## Incidenti e ripresa
 
 Un guasto del feed apre un incidente per ogni esito interessato. È salvato nel
@@ -190,7 +238,8 @@ compare `RESULT_UNUSABLE`. Le strategie del mercato regolato si fermano.
 - La liquidità consumata è ricordata per esito. Comprare YES e vendere NO usa la
   stessa liquidità reale, ma qui conta due volte.
 - La liquidità consumata non torna disponibile finché quel prezzo resta visibile:
-  nessun feed dimostra che sia stata rinnovata. Su un mercato fermo una strategia
+  nessun feed dimostra che sia stata rinnovata. Se il prezzo sparisce e ritorna senza scambi nel
+  mezzo, resta consumata. Su un mercato fermo una strategia
   può non riuscire più a comprare, o uno stop loss restare in
   `EXIT_DEPTH_INSUFFICIENT`, per un tempo indefinito.
 - Report, cashout e apertura rileggono tutte le ricevute: il costo cresce con lo
@@ -248,7 +297,8 @@ gli altri proseguono.
 L'inizio è `gameStartTime` del mercato e deve coincidere con `startTime` del suo evento;
 altrimenti il mercato è escluso (`NO_SINGLE_START`). Si leggono entrambi i protocolli, v1 e v2.
 Ogni riga deve riportare la lega e il tipo richiesti: se il provider ignora un filtro, la
-lettura è rifiutata (`FILTER_MISMATCH`). Oltre 1000 mercati per coppia e protocollo:
+lettura è scartata (`FILTER_MISMATCH`), non aggiunge mercati e si ritenta dopo 10 minuti: lo mostra lo
+stato, senza avviso. Lo stesso mercato pubblicato in v1 e v2 entra una volta sola. Oltre 1000 mercati per coppia e protocollo:
 `SELECTION_TOO_WIDE`.
 
 ### Per entrambi

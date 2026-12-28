@@ -171,6 +171,19 @@ class MCPTests(IsolatedAsyncioTestCase):
                     denied=await client.call_tool("place_order",{})
                     self.assertTrue(denied.is_error)
 
+    async def test_polymarket_page_limits_are_the_ones_the_reader_accepts(self):
+        """#270 R1-1"""
+        async with create_connected_server_and_client_session(build_server(p2.direct_reader(poly.PRODUCTION_PUBLIC))) as client:
+            tools = {tool.name.rpartition("_")[2]: tool for tool in (await client.list_tools()).tools}
+        for name, arguments in (("events", {}), ("markets", {}), ("trades", {"condition": CONDITION})):
+            with self.subTest(name):
+                most = tools[name].input_schema["properties"]["limit"]["maximum"]
+                for limit, sent in ((most, 1), (most + 1, 0)):
+                    transport = Scripted((500, {}))
+                    with self.assertRaises(poly.ReadError):
+                        poly.PolymarketProductionPublicRead(transport, lambda: NOW).read(name, limit=limit, **arguments)
+                    self.assertEqual(len(transport.calls), sent)
+
     async def test_sx_mcp_opaque_cursor_retry_and_filter_binding(self):
         page=(200,sx_envelope({"markets":[],"nextKey":"provider-native-secret-cursor"}))
         end=(200,sx_envelope({"markets":[],"nextKey":None}))

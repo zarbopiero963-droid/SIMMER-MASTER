@@ -167,8 +167,8 @@ class PolymarketFilterTests(unittest.TestCase):
                 sport(5, 5, events=[{"startTime": None}])]
         self.assertEqual(pick(PolyCatalog(*rows)), ([], {"NO_SINGLE_START": 5}))
         rows = [sport(1, 5, active=False), sport(2, 5, acceptingOrders=False), sport(3, 5, enableOrderBook=None), sport(4, 5, closed=True),
-                sport(5, 5, positionIds=None), sport(6, 5, outcomes=None)]
-        self.assertEqual(pick(PolyCatalog(*rows)), ([], {"NOT_ACTIVE": 6}))
+                sport(5, 5, positionIds=None), sport(6, 5, outcomes=None), sport(7, 5, closed=None)]
+        self.assertEqual(pick(PolyCatalog(*rows)), ([], {"NOT_ACTIVE": 7}))
 
     def test_the_outcome_is_the_named_one(self):
         catalog = PolyCatalog(sport(1, 5), sport(2, 5, title="AWAY"), sport(3, 5, labels=("Ann", "Bea"), title=None),
@@ -232,6 +232,17 @@ class PlaceTests(Base):
         self.assertEqual(self.add("X", "Y"), [])
         self.assertEqual(self.total()["markets_open"], 3)
         self.assertEqual(self.total()["selection"], FILTER)
+
+    def test_one_condition_in_both_protocols_is_one_market(self):
+        """#270 R1-2"""
+        self.chosen(max_markets=5)
+        rows = [(f"t{n}", {"condition": condition, "protocol_version": version}, 1000) for n, (condition, version) in enumerate(
+            (("0xa", "v1"), ("0xa", "v2"), ("0xb", "v2")))]
+        added, left = self.engine.add_selected("g", FILTER, rows, provider="POLYMARKET", now_ms=2)
+        self.assertEqual((len(added), left), (2, {"ALREADY_HAD": 1}))
+        self.engine = self.reopen()
+        again = [("t9", {"condition": "0xb", "protocol_version": "v1"}, 1000)]
+        self.assertEqual(self.engine.add_selected("g", FILTER, again, provider="POLYMARKET", now_ms=3), ([], {"ALREADY_HAD": 1}))
 
     def test_a_removed_market_stays_out_and_a_finished_one_leaves_its_place(self):
         self.chosen(max_markets=1)

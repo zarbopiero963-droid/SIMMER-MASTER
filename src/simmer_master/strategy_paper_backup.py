@@ -1,0 +1,216 @@
+"""Copies of the PAPER ledgers of the H24 program: made while it runs, checked, and never restored over existing data.
+
+Local files only: no network, credential or order.
+"""
+from __future__ import annotations
+
+from contextlib import closing
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import sqlite3
+import tempfile
+
+from .execution.paper import _DB, PaperLedger
+from .storage.journal import private_dir, verify_files
+from .strategy_paper import PaperStrategyEngine
+
+_MANIFEST = "manifest.json"
+_UNFINISHED = "paper-restore.unfinished"
+_SCRATCH = ".paper-restore-"
+_POLICY = ("account", "provider", "opening_cash", "fee_rate", "freshness_ms")
+
+
+class BackupError(ValueError):
+    """Fixed diagnostics only."""
+
+
+def _ledger(root, row, *, create=False):
+    settings = dict(mode="PAPER", **{name: row[name] for name in _POLICY[2:]})
+    return PaperLedger(root, row["account"], **settings) if create else PaperLedger.open_existing(root, row["account"], **settings)
+
+
+def _checksum(path):
+    with open(path, "rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def _sync(path):
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _check(root, row):
+    """Accounts and receipts of a copy must add up, as they must for the program itself."""
+    ledger = _ledger(root, row, create=True)
+    engine = PaperStrategyEngine(ledger)
+    ledger.audit()
+    with ledger._connect() as con:
+        return engine, con.execute("SELECT coalesce(max(seq),0) FROM ps_events").fetchone()[0]
+
+
+def _publish(scratch, target):
+    """Everything is on disk before the name appears; a name already there is never replaced."""
+    for folder, _, files in os.walk(scratch, topdown=False):
+        for name in files:
+            _sync(Path(folder) / name)
+        _sync(folder)
+    if os.path.lexists(target):
+        raise BackupError("DESTINATION_EXISTS")
+    os.rename(scratch, target)
+    _sync(target.parent)
+
+
+def backup(config, destination, *, now_ms):
+    """A consistent copy of every account in a new private folder; the program may be running meanwhile."""
+    target = Path(destination).absolute()
+    parent = private_dir(target.parent)
+    if os.path.lexists(target):
+        raise BackupError("DESTINATION_EXISTS")
+    if unfinished(config["root"]):
+        raise BackupError("RESTORE_INCOMPLETE")
+    scratch = Path(tempfile.mkdtemp(prefix=".paper-backup-", dir=parent))
+    try:
+        accounts = []
+        for row in config["accounts"]:
+            try:
+                source = _ledger(config["root"], row)
+            except sqlite3.OperationalError as exc:
+                if exc.sqlite_errorcode != sqlite3.SQLITE_READONLY_ROLLBACK:
+                    raise
+                raise BackupError("RECOVER_FIRST") from None  # a write was cut off: it is undone when the program opens the ledger
+            copy = scratch / source.path.name
+            copy.mkdir(mode=0o700)
+            os.close(os.open(copy / _DB, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            with closing(sqlite3.connect((source.path / _DB).as_uri() + "?mode=ro", uri=True, timeout=5)) as old, \
+                    closing(sqlite3.connect(copy / _DB)) as new:
+                old.backup(new)  # one step: one moment of the ledger, whoever writes waits
+            _, events = _check(scratch, row)
+            accounts.append({name: row[name] for name in _POLICY} | {"events": events, "sha256": _checksum(copy / _DB)})
+        with open(os.open(scratch / _MANIFEST, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as stream:
+            json.dump({"version": 1, "mode": "PAPER", "created_ms": now_ms, "accounts": accounts}, stream, indent=2)
+        _publish(scratch, target)
+    except BaseException:
+        shutil.rmtree(scratch, ignore_errors=True)
+        raise
+    return {"created_ms": now_ms, "accounts": accounts}
+
+
+def unfinished(root):
+    """Whether a restore began here and did not end: no ledger may be opened, or a missing account would be born empty."""
+    return os.path.lexists(Path(root) / _UNFINISHED)
+
+
+def _read(path):
+    """The fields of a manifest, every one of its own type."""
+    try:
+        manifest = json.loads(path.read_bytes())
+        good = (type(manifest) is dict and set(manifest) == {"version", "mode", "created_ms", "accounts"}
+                and type(manifest["version"]) is int and manifest["version"] == 1 and manifest["mode"] == "PAPER"
+                and type(manifest["created_ms"]) is int and manifest["created_ms"] >= 0
+                and all(type(row) is dict and set(row) == {*_POLICY, "events", "sha256"} and type(row["events"]) is int
+                        and type(row["account"]) is str and type(row["sha256"]) is str for row in manifest["accounts"])
+                and len({row["account"] for row in manifest["accounts"]}) == len(manifest["accounts"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        good = False
+    if not good:
+        raise BackupError("BACKUP_INVALID")
+    return manifest
+
+
+def _begin(root):
+    """The mark comes before anything else is written, and empty: nothing is in place yet."""
+    os.close(os.open(root / _UNFINISHED, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    _sync(root / _UNFINISHED)
+    _sync(root)
+
+
+def _mark(root, scratch, placed):
+    """Replace the mark at once: what this restore is about to put in place, by checksum."""
+    file = scratch / _UNFINISHED
+    with open(os.open(file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as stream:
+        json.dump(placed, stream)
+    _sync(file)
+    os.rename(file, root / _UNFINISHED)
+    _sync(root)
+
+
+def _withdraw(root, scratch, names):
+    """Take back what an interrupted restore had put here, if unchanged since. Anything else stays, and so does the mark."""
+    try:
+        verify_files(root, _UNFINISHED)
+        placed = json.loads((root / _UNFINISHED).read_bytes() or b"{}")
+        good = type(placed) is dict and placed.keys() <= names
+    except (OSError, ValueError):
+        good = False
+    if not good:
+        raise BackupError("RESTORE_INCOMPLETE")
+    aside = Path(tempfile.mkdtemp(prefix="undone-", dir=scratch))
+    for name, checksum in placed.items():
+        if os.path.lexists(root / name):
+            if os.listdir(root / name) != [_DB] or _checksum(root / name / _DB) != checksum:
+                raise BackupError("RESTORE_INCOMPLETE")
+            os.rename(root / name, aside / name)  # at once: never half a folder
+    _sync(root)
+
+
+def restore(config, source, *, now_ms):
+    """Put a copy in the place of ledgers that do not exist. The program then asks for recover, as after a crash.
+
+    The caller must hold the lock of the program. From the first write to the end a mark keeps everybody else out:
+    whatever stops a restore, the accounts stay closed, and the next restore takes back what this one had placed.
+    """
+    source, root = private_dir(source), private_dir(config["root"])
+    if root.stat().st_uid != os.geteuid():
+        raise BackupError("NOT_THE_OWNER_OF_THE_LEDGERS")  # the program could not open what is written here
+    manifest = _read(source / _MANIFEST)
+    known = {row["account"]: row for row in manifest["accounts"]}
+    rows = config["accounts"]
+    if set(known) != {row["account"] for row in rows} or any(
+            known[row["account"]][name] != row[name] for row in rows for name in _POLICY):
+        raise BackupError("BACKUP_OF_ANOTHER_CONFIGURATION")
+    names = {row["account"]: PaperLedger.folder(row["account"]) for row in rows}
+    if not unfinished(root):
+        if any(os.path.lexists(root / name) for name in names.values()):
+            raise BackupError("LEDGER_EXISTS")
+        _begin(root)
+    for left in root.glob(_SCRATCH + "*"):  # of an interrupted restore: only a restore makes them, one at a time
+        shutil.rmtree(left)
+    scratch = Path(tempfile.mkdtemp(prefix=_SCRATCH, dir=root))
+    try:
+        _withdraw(root, scratch, set(names.values()))
+        placed = {}
+        for row in rows:
+            name = names[row["account"]]
+            if os.path.lexists(root / name):  # not ours: made by a client that had passed the check before the mark
+                raise BackupError("LEDGER_EXISTS")
+            private_dir(source / name)
+            verify_files(source / name, _DB)
+            (scratch / name).mkdir(mode=0o700)
+            try:
+                with open(source / name / _DB, "rb") as old, open(
+                        os.open(scratch / name / _DB, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "wb") as new:
+                    shutil.copyfileobj(old, new)
+            except FileNotFoundError:
+                raise BackupError("BACKUP_INVALID") from None
+            if _checksum(scratch / name / _DB) != known[row["account"]]["sha256"]:
+                raise BackupError("BACKUP_DAMAGED")
+            engine, events = _check(scratch, row)
+            if events != known[row["account"]]["events"]:
+                raise BackupError("BACKUP_DAMAGED")
+            # What happened after the copy is not in it: the program must not go on as if it had only been stopped.
+            engine.note("SERVICE_RESTORED", now_ms=now_ms, backup_ms=manifest["created_ms"])
+            placed[name] = _checksum(scratch / name / _DB)
+        _mark(root, scratch, placed)
+        for name in placed:
+            _publish(scratch / name, root / name)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    os.unlink(root / _UNFINISHED)
+    _sync(root)
+    return {"backup_ms": manifest["created_ms"], "accounts": [row["account"] for row in rows]}
