@@ -99,7 +99,8 @@ class _Source:
     def __init__(self, service, engine, reference, freshness_ms):
         self.service, self.engine, self.reference, self.freshness = service, engine, reference, freshness_ms
         self.tokens, self.told, self.asked, self.noted = {}, False, 0, None
-        self.streak = Counter()  # outcome -> refused books in a row; None: the whole market
+        self.streak = Counter()  # outcome -> refused books in a row
+        self.good = set()  # outcomes that work while another one keeps the market down
         self.trouble, self.recorded = None, None  # incident to record, and the one already recorded
         self.game = None  # what the provider last told of the game, if a rule asks for it
         self.offered = set()  # outcomes this feed has already given a book of
@@ -118,6 +119,8 @@ class _Source:
     def _state(self, state, code=None, *, incident="TEMPORARY", retry_ms=None):
         """Change state; a change between working and not working is also recorded."""
         self.view.update(state=state, code=code, next_try_ms=retry_ms)
+        if self.good:  # their incident may be closed by now: this trouble is new for them, also when it has the same name
+            self.good, self.recorded = set(), None
         if state in ("DOWN", "DENIED", "WAITING", "CLOSED"):
             self.trouble, self.view["incident"] = (incident, code), incident
             with suppress(FeedError):  # a busy ledger: recorded before the next book
@@ -133,8 +136,9 @@ class _Source:
     def _refuse(self, code, token=None):
         self.view["refused"] += 1
         self.view["code"] = code
-        self.streak[token] += 1
-        if self.streak[token] == _DOWN_AFTER:
+        tokens = list(self.tokens) if token is None else [token]  # None: the whole market
+        self.streak.update(tokens)
+        if any(self.streak[token] == _DOWN_AFTER for token in tokens):
             self._state("DOWN", code)
 
     def _offer(self, snapshot):
@@ -150,10 +154,11 @@ class _Source:
         status = self.service.guard(self.engine.step, snapshot, now_ms=now, game=self.game, start=self.start)["status"]
         if status == "NO_QUALIFIED_BOOK":
             return self._refuse(status, snapshot.token)
-        self.streak[snapshot.token] = self.streak[None] = 0
+        self.streak[snapshot.token] = 0
         self.view["accepted"] += 1
         self.view["last_ok_ms"] = now
         if any(self.streak[token] >= _DOWN_AFTER for token in self.tokens):
+            self.good.add(snapshot.token)
             return  # a good book of one outcome says nothing about the other
         self._state("UP", None if status == "EVALUATED" else status)
 
@@ -163,6 +168,8 @@ class _Source:
         if (self.view["state"] in ("UP", "WAITING") or self.view["state"] == "STARTING"
                 and self.service.guard(self.engine.has_holdings, token)):
             self._state("WAITING", reason)
+        elif token in self.good:
+            self._state("DOWN", reason)
         else:
             self.view["code"] = reason
 
