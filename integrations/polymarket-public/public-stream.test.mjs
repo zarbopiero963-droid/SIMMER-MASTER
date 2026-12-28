@@ -51,7 +51,7 @@ test('stale checkpoint never returns fresh books, history is selector-scoped',as
  acceptMarket(doc,snapshot,cfg,at);
  await writeFile(path.join(dir,'checkpoint.json'),JSON.stringify(doc),{mode:0o600});
  const fresh=await streamRead('snapshot',{token_id:'1',depth:1},dir,()=>at+100);
- assert.equal(fresh.fresh,true);assert.equal(fresh.sim_executable,false);assert.equal(fresh.apparent_source_lag_ms,25);
+ assert.equal(fresh.fresh,true);assert.equal(fresh.executable_quotes,false);assert.equal(fresh.apparent_source_lag_ms,25);
  assert.deepEqual(fresh.book.bids,[{price:'0.5',size:'15'}]);
  const stale=await streamRead('snapshot',{token_id:'1'},dir,()=>at+10001);
  assert.equal(stale.fresh,false);assert.equal(stale.book_synchronized,false);

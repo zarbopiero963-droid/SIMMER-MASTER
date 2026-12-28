@@ -7,5 +7,5 @@ Il collector tiene al massimo 256 osservazioni per token nel solo millisecondo p
 Dopo un’ambiguità viene richiesto un checkpoint appena possibile e il canale Market si riconnette con il backoff esistente. I delta non possono ripristinare il book; serve un nuovo snapshot completo, non più vecchio dell’ultimo timestamp osservato. Sono possibili gap e non viene ricostruito lo storico perso. I fingerprint non vengono scritti nel checkpoint. Il checkpoint conserva soltanto, per i token configurati, il più recente timestamp ammissibile, inclusi i delta validi che non cambiano quantità. Dopo riavvio è necessario un nuovo snapshot almeno di quel timestamp. Il primo avvio su un checkpoint precedente recupera solo il timestamp disponibile del book salvato. Un book marcato ambiguo è escluso dalla risposta snapshot; si espongono solo lo stato e i metadati diagnostici. Nessun feed aggiuntivo, nessuna credenziale, ordine o richiesta Simmer.
 
 ```sh
-node --test integrations/agent37-sim-chat/public-stream.test.mjs integrations/agent37-sim-chat/public-stream-replay.test.mjs
+node --test integrations/polymarket-public/public-stream.test.mjs integrations/polymarket-public/public-stream-replay.test.mjs
 ```

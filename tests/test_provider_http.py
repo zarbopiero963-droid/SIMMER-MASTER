@@ -27,7 +27,8 @@ class StatusErrors(unittest.TestCase):
                              (402, "BLOCKED_PROVIDER_CONTRACT"), (300, "POLICY_DENIED"),
                              (302, "POLICY_DENIED"), (399, "POLICY_DENIED"), (299, "BLOCKED_PROVIDER_CONTRACT"),
                              (400, "BLOCKED_PROVIDER_CONTRACT"),
-                             (408, "UPSTREAM_UNAVAILABLE"), (503, "UPSTREAM_UNAVAILABLE"),
+                             (408, "UPSTREAM_UNAVAILABLE"), (499, "BLOCKED_PROVIDER_CONTRACT"),
+                             (500, "UPSTREAM_UNAVAILABLE"), (503, "UPSTREAM_UNAVAILABLE"),
                              (418, "BLOCKED_PROVIDER_CONTRACT")):
             error = _status_error(HttpResponse(status, {}, b"provider text"))
             self.assertEqual((error.code, error.status), (code, status))

@@ -1,6 +1,6 @@
 name: LIVE hard block (full offline suite)
-# PR-A: one workflow that runs the WHOLE offline Python suite and the Agent37
-# Node suite on main and on pull requests to main, so a regression in
+# PR-A: one workflow that runs the WHOLE offline Python suite and the Polymarket
+# public Node suite on main and on pull requests to main, so a regression in
 # the LIVE hard block cannot be merged with partial CI.
 # Offline only: no provider credentials, no provider network, no LIVE venue.
 on:
@@ -68,8 +68,8 @@ jobs:
           env -i "PATH=$PATH" "HOME=$tmp" "PYTHONPATH=$PWD/src:$PWD/tests" \
             python -m run_full_offline 2>&1 | tee "$tmp/out"
           grep -Eq '^Ran [0-9]{4,} tests in ' "$tmp/out"  # an early exit with 0 prints no count
-      - name: Agent37 SIM chat Node suite
+      - name: Polymarket public Node suite
         shell: bash
         run: |
           node --version
-          node --test integrations/agent37-sim-chat/*.test.mjs
+          node --test integrations/polymarket-public/*.test.mjs

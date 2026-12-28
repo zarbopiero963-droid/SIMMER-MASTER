@@ -34,7 +34,7 @@ export async function loadEvent({slug,event_id},fetcher=globalThis.fetch){
   ids.add(market.condition_id);
   accepted.push(market);
  }
- return {kind:'public_polymarket_event',scope:'public_reference_not_simmer_eligibility',event_id:j.id,slug:j.slug,
+ return {kind:'public_polymarket_event',scope:'public_reference',event_id:j.id,slug:j.slug,
   title:bounded(j.title,200),start_time:bounded(j.startTime,48),active:boolean(j.active),closed:boolean(j.closed),
   market_count:accepted.length,child_events_included:false,executable_quotes:false,markets:accepted};
 }
@@ -61,7 +61,7 @@ function marketRow(m){
   type:bounded(m.sportsMarketType,64),line:typeof m.line==='number'&&Number.isFinite(m.line)?m.line:null,
   outcomes,outcome_tokens,indicative_prices:prices,accepting_orders:boolean(m.acceptingOrders),closed:boolean(m.closed)};
 }
-export async function marketLookup(args={},check,fetcher=globalThis.fetch){
+export async function marketLookup(args={},fetcher=globalThis.fetch){
  if(!args||Object.getPrototypeOf(args)!==Object.prototype||Object.keys(args).length!==1||
     (!Object.hasOwn(args,'slug')&&!Object.hasOwn(args,'gamma_market_id')))
   throw new ReadFailure('INVALID_ARGUMENTS');
@@ -71,16 +71,7 @@ export async function marketLookup(args={},check,fetcher=globalThis.fetch){
  const target=new URL((bySlug?'/markets/slug/':'/markets/')+identifier,origin);
  const market=marketRow(await gammaGet(target,fetcher));
  if((bySlug?market.slug:market.gamma_market_id)!==identifier)throw new ReadFailure('READ_INVALID_RESPONSE');
- let registry;
- try{
-  const result=await check({condition_id:market.condition_id});
-  registry={status:result.exists?'PRESENT':'ABSENT',exists:result.exists,simmer_market_id:result.market_id};
- }catch(e){
-  registry={status:'UNVERIFIED',exists:null,simmer_market_id:null,
-   error:e instanceof ReadFailure?e.code:'OPERATION_FAILED',
-   http_status:e instanceof ReadFailure?e.httpStatus??null:null};
- }
- return {kind:'polymarket_simmer_market_lookup',market,registry,sim_tradeable:null,executable_quotes:false,import_performed:false};
+ return {kind:'public_polymarket_market',market,executable_quotes:false};
 }
 
 const teamName=x=>typeof x==='string'&&x.length>=2&&x.length<=64&&/^[\p{L}\p{M}\p{N} .,'’&-]+$/u.test(x)&&/[\p{L}\p{N}]/u.test(x);
@@ -121,5 +112,5 @@ export async function searchFixtures(args={},fetcher=globalThis.fetch){
  }
  return {kind:'public_polymarket_fixture_search',scope:'matched_returned_search_page',date,timezone,
   page,next_page:result.pagination.hasMore?page+1:null,provider_returned:rows.length,kickoff_unknown,
-  matches:[...byId.values()],related_groups_enumerated:false,sim_availability_verified:false};
+  matches:[...byId.values()],related_groups_enumerated:false};
 }
