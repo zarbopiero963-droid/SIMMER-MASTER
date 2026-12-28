@@ -2,7 +2,9 @@ import concurrent.futures
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from simmer_master import strategy_config
 from simmer_master.strategy_config import ConfigError, ConfigStore
 
 
@@ -25,6 +27,22 @@ class StrategyConfigTest(unittest.TestCase):
     def change(self, row, verb, at=10, **kw):
         return self.store.change(row["id"], verb, expected_version=row["version"],
                                  expected_state=row["state"], expected_revision=row["revision"], at=at, **kw)
+
+    def test_a_store_of_the_removed_provider_is_read_and_never_written(self):
+        old = dict(self.args, path=self.args["path"].with_name("old.db"), provider="simmer", environment="sim")
+        with self.assertRaises(ConfigError):
+            ConfigStore(**old)
+        self.assertFalse(old["path"].exists())
+        with patch.object(strategy_config, "RETIRED", frozenset()), patch.dict(strategy_config.PROVIDERS, simmer={"sim"}):
+            row = ConfigStore(**old).create("original", "manual", config(), at=1)  # as written before
+        before, store = old["path"].read_bytes(), ConfigStore(**old)
+        self.assertEqual(store.get("original"), row)
+        self.assertEqual(len(store.history("original")), 1)
+        for write in (lambda: store.create("new", "manual", config(), at=2),
+                      lambda: store.change("original", "start", expected_version=1, expected_state="draft", expected_revision=1, at=2)):
+            with self.assertRaisesRegex(ConfigError, "read only"):
+                write()
+        self.assertEqual(old["path"].read_bytes(), before)
 
     def test_versions_modes_and_removal(self):
         a = self.store.create("original", "assisted", config(), at=1)

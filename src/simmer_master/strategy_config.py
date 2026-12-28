@@ -7,8 +7,10 @@ import os
 from pathlib import Path
 
 MODES = {"manual", "assisted", "experimental"}
-PROVIDERS = {"simmer": {"sim"}, "sx_bet": {"toronto"}, "kalshi": {"demo"},
+PROVIDERS = {"sx_bet": {"toronto"}, "kalshi": {"demo"},
              "polymarket": {"paper"}, "local": {"paper", "offline"}}
+# Removed provider: an existing store stays readable, nothing can be written to it.
+RETIRED = {("simmer", "sim")}
 FIELD_MAXIMUMS = {"price_bps": 10000, "score": 10**7, "elapsed_seconds": 10**7, "indicator_bps": 10000}
 _OPS = {"lt", "lte", "eq", "gte", "gt"}
 _ACTIONS = {"entry", "exit"}
@@ -93,7 +95,8 @@ class ConfigStore:
     def __init__(self, path, *, provider, environment, account, capabilities, create_if_missing=True):
         for value in (provider, environment, account):
             identifier(value)
-        if environment not in PROVIDERS.get(provider, ()):
+        self._retired = (provider, environment) in RETIRED
+        if not self._retired and environment not in PROVIDERS.get(provider, ()):
             raise ConfigError("Unsupported offline scope")
         self.capabilities = frozenset(capabilities)
         if not self.capabilities or not self.capabilities <= _ACTIONS:
@@ -101,7 +104,7 @@ class ConfigStore:
         self.path = Path(os.path.abspath(path))
         self.scope = (provider, environment, account)
         self._binding = (json.dumps(self.scope), json.dumps(sorted(self.capabilities)), 1)
-        if not create_if_missing:
+        if not create_if_missing or self._retired:
             with self._tx():
                 pass
             return
@@ -126,6 +129,8 @@ class ConfigStore:
 
     @contextmanager
     def _tx(self, write=False, *, initialize=False):
+        if write and self._retired:
+            raise ConfigError("Removed provider: read only")
         uri = self.path.as_uri() + ("?mode=rw" if write else "?mode=ro")
         try:
             with closing(sqlite3.connect(uri, uri=True, isolation_level=None, timeout=.25)) as db:
