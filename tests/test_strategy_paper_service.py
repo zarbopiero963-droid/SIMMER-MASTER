@@ -255,6 +255,38 @@ class PolymarketTests(ServiceCase):
             await self.until(lambda: program.sources and program.status()["feeds"][0]["refused"] > 2, tick=True)
         self.assertIsNone(self.strategy(engine)["last_book_ms"])
 
+    async def test_a_silent_socket_does_not_blind_what_is_held(self):
+        """#277 R1 N1: the book does not move, so nothing else would ask REST whether it is still true."""
+        engine = self.open("POLYMARKET")
+        self.add(engine, "POLYMARKET", stop_loss="0.5", max_positions=1)
+        program = self.service(polymarket=engine)
+        async with self.running(program):
+            await self.until(lambda: self.strategy(engine)["quantity"] == "2", tick=True)
+            await self.until(lambda: self.strategy(engine)["last_book_ms"] == self.world.stamp)
+            await asyncio.sleep(20 * FAST)
+            asked = self.world.gets
+            await asyncio.sleep(20 * FAST)
+            self.assertEqual(self.world.gets, asked)  # confirmed less than a minute ago
+            with patch.object(service_module, "_CONFIRM_EVERY_S", 0.02):
+                accepted = program.status()["feeds"][0]["accepted"]
+                await self.until(lambda: program.status()["feeds"][0]["accepted"] >= accepted + 3)
+                self.assertEqual((program.status()["feeds"][0]["state"], engine.incidents()), ("UP", []))
+                self.world.rest_asks = [level("0.9")]
+                await self.until(lambda: program.status()["feeds"][0]["state"] == "DOWN")
+            self.assertEqual([row["strategy"] for row in engine.exposed()], ["s"])
+
+    async def test_a_silent_socket_is_not_asked_about_when_nothing_is_held(self):
+        engine = self.open("POLYMARKET")
+        self.add(engine, "POLYMARKET", rules=[branch(cond("GTE", 1000000))])
+        program = self.service(polymarket=engine)
+        async with self.running(program):
+            await self.until(lambda: self.strategy(engine)["last_book_ms"] == self.world.stamp)
+            with patch.object(service_module, "_CONFIRM_EVERY_S", 0):
+                await asyncio.sleep(20 * FAST)
+                asked = self.world.gets
+                await asyncio.sleep(20 * FAST)
+                self.assertEqual(self.world.gets, asked)
+
     async def test_a_lost_connection_is_recovered_and_recorded(self):
         engine = self.open("POLYMARKET")
         self.add(engine, "POLYMARKET", rules=[branch(cond("GTE", 1000000))])

@@ -53,7 +53,8 @@ Che cosa fa:
   chiusura, e la azzera solo `start_group`. Le coperture non contano;
 - `max_hold_minutes` (facoltativo): vende tutto quando la posizione è aperta da almeno questi
   minuti (`MAX_HOLD`), contati dal primo acquisto; gli acquisti successivi non li fanno
-  ripartire. È una protezione come lo stop loss: vale anche con la strategia sospesa, serve un
+  ripartire. È una protezione come lo stop loss: vale anche con la strategia sospesa, agisce al
+  primo book nuovo dopo la scadenza, non allo scoccare del minuto, e serve un
   book che assorba tutta la quantità e dopo la vendita la regola può comprare di nuovo;
 - `entry_hours` (facoltativo): la regola compra solo nella fascia indicata, per esempio
   `{"from": "18:00", "to": "23:30", "zone": "Europe/Rome", "days": [6, 7]}`. Fuori fascia:

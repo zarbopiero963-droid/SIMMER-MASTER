@@ -42,6 +42,7 @@ _READ_ERRORS = (poly.ReadError, KalshiReadError)
 _GAME_EVERY_S, _GAME_PAUSE_S = 15, 0.5  # for one market; between two markets
 _GAME_AHEAD_MS = 5000  # how far ahead of this clock the time of the provider can be
 _GAME_NOTE_EVERY_S = 600  # the same reason, for one market
+_CONFIRM_EVERY_S = 60  # a book that does not move, while something is held
 _RESULT_EVERY_S, _RATE_PAUSE_S, _MAX_PAUSE_S, _MAX_FILE = 60, 300, 300, 256 * 1024
 _SELECT_EVERY_S = 600
 _PAGE_PAUSE_S = 1  # between two pages: the feeds of the same provider use one channel
@@ -248,6 +249,7 @@ class PolymarketSource(_Source):
     """Two channels: the socket book must equal an independent REST read (U39)."""
 
     game_seen = 0  # the newest time the provider told
+    confirmed = {}  # outcome -> when REST last gave the same book
 
     async def _read_game(self):
         rest = self.service.readers.get("POLYMARKET_GAME", self.service.readers["POLYMARKET"])
@@ -355,7 +357,7 @@ class PolymarketSource(_Source):
             raise FeedDenied("ASSET_MISMATCH")
         if await self._result(feed.assets):
             return
-        checked, connection = time.monotonic(), None
+        checked, connection, self.confirmed = time.monotonic(), None, {}
         stream, game = asyncio.create_task(feed.run(service.open_socket)), asyncio.create_task(self._follow_game())
         try:
             while True:
@@ -377,7 +379,9 @@ class PolymarketSource(_Source):
                     state, book, _ = feed.snapshot_view(asset)
                     if book is None:
                         self._unavailable_observation(asset, state)
-                    elif service.guard(self.engine.wants, asset, book.stamp):
+                    elif (service.guard(self.engine.wants, asset, book.stamp)
+                          or time.monotonic() - self.confirmed.get(asset, 0) >= _CONFIRM_EVERY_S
+                          and service.guard(self.engine.has_holdings, asset)):  # a silent socket must not blind a protection
                         try:
                             snapshot = await feed.paper_snapshot(asset)
                         except FeedDenied:
@@ -388,6 +392,7 @@ class PolymarketSource(_Source):
                             _refused(exc)
                             self._refuse(exc.code)
                         else:
+                            self.confirmed[asset] = time.monotonic()
                             self._offer(snapshot)
         finally:
             try:
