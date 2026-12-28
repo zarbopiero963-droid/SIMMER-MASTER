@@ -84,7 +84,7 @@ Restano comuni l'esito binario e il prezzo tra 0 e 1.
 | Errore in un mercato | si ferma e riprova solo quel mercato |
 | Crash o riavvio | il ledger conserva i dati; l'evento `SERVICE_STARTED` porta `after_crash`. Con mercati già associati e arresto non confermato, stato incerto: `UNCLEAN_SERVICE_STATE`, nessuna nuova lettura o modifica contabile automatica finché non si usa [`recover`](#ripresa-dopo-un-arresto-anomalo) |
 | Seconda istanza | esce con codice 4 |
-| Memoria o disco liberi sotto la soglia di `run`, per tre controlli di fila a 10 secondi | arresto regolare con `MEMORY_BELOW_FLOOR` o `DISK_BELOW_FLOOR`, codice 1: vedi [Memoria e disco](#memoria-e-disco) |
+| Memoria o disco liberi sotto la soglia di `run`, per tre controlli di fila, uno ogni 10 secondi (ogni `poll_ms`, se è più lungo) | arresto regolare con `MEMORY_BELOW_FLOOR` o `DISK_BELOW_FLOOR`, codice 1: vedi [Memoria e disco](#memoria-e-disco) |
 | Ledger occupato all'avvio | codice 1: systemd riprova |
 | Ledger illeggibile, non scrivibile o che non quadra | il programma si ferma (codice 3) e systemd non lo riavvia |
 | `halt` | persistente, anche dopo i riavvii: niente fill e cashout in attesa annullati. Il regolamento continua |
@@ -104,10 +104,12 @@ simmer-master-paper-service run --config C --min-memory-mib 1536 --min-disk-mib 
 - La memoria è quella disponibile di tutta la macchina (`MemAvailable`), il disco quello della cartella dei ledger. Un
   valore che non si riesce a leggere conta come insufficiente (`MEMORY_UNKNOWN`, `DISK_UNKNOWN`).
 - Sotto soglia si ferma **solo questo programma**, in modo regolare: l'evento `SERVICE_STOPPED` e l'avviso portano il motivo, `status` lo
-  mostra in `stopped_for`. Non serve `recover`.
+  mostra in `stopped_for`. Non serve `recover`, salvo che un altro processo tenga occupato un ledger per tutti e tre i tentativi di scrivere
+  l'arresto (circa 15 secondi): esce con `LEDGER_BUSY` e il riavvio risponde `UNCLEAN_SERVICE_STATE`, come in ogni arresto.
 - **Da fermo non ci sono stop loss né coperture**, come in ogni arresto.
 - Per partire servono 128 MiB oltre ogni soglia, così non continua a fermarsi e ripartire. Altrimenti esce con codice 1 prima di aprire i
   conti. Con systemd riprova ogni 20 secondi e riparte da solo quando c'è spazio.
+  Il motivo di un avvio rifiutato è solo nel registro di systemd (`journalctl -u simmer-paper`): `status` mostra ancora l'esecuzione precedente.
 - `status` mostra in `room_mib` memoria e disco dell'ultimo controllo, con le soglie.
 
 ## Ripresa dopo un arresto anomalo
@@ -197,6 +199,23 @@ se i ledger ci sono ancora basta riavviare; altrimenti `restore`, poi `recover -
 Eseguire `restore` **prima** di avviare il programma o un client MCP: aprendo un conto mancante
 lo creano vuoto e `restore` risponde `LEDGER_EXISTS`. In quel caso fermare tutto, verificare che
 il ledger sia vuoto e spostare altrove la sua cartella `paper-v1-…`.
+
+**Aggiornare il programma:**
+
+1. Fermare il servizio e i client MCP; un client ancora aperto continua con il programma vecchio.
+2. Eseguire `backup` **con il programma vecchio**: quello nuovo segna la copia come sua e il vecchio non la riaprirebbe.
+3. Installare la versione nuova accanto alla vecchia, puntarci `current` e riavviare. I ledger si aggiornano da soli
+   alla prima apertura; se i conti non tornano restano come prima e il programma non parte.
+4. Controllare `status` e il report. Dopo un arresto regolare le strategie che erano attive riprendono da sole.
+
+**Tornare alla versione vecchia:** una versione che non conosce alcune impostazioni, come il prezzo o la perdita
+massima, le ignorerebbe. Per questo un ledger già aperto da questa versione è rifiutato da quelle precedenti
+(`ENGINE_VERSION`, codice di uscita 2, nessun riavvio automatico). Per tornare indietro: fermare tutto, spostare altrove le
+cartelle `paper-v1-…`, rimettere il programma vecchio ed eseguire `restore` con la sua copia, poi `recover --confirm`.
+Ciò che è avvenuto dopo l'aggiornamento non c'è. Una versione precedente alla #271 non ha `backup` né `restore`.
+
+Il giro completo (backup vecchio, aggiornamento, rifiuto del programma vecchio, ritorno con la copia) è provato offline il
+28/12/2026 con il programma della #271 e un conto con un mercato registrato.
 
 Il 28/12/2026 una prima versione è stata provata sulla VPS su un ledger nato da book pubblici veri:
 backup e ripristino in un'altra cartella, conti uguali. L'interruzione a metà è provata solo offline. Un backup sulla stessa macchina

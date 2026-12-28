@@ -597,6 +597,7 @@ def direct_readers():
 # Program -----------------------------------------------------------------
 
 _CHECK_EVERY_S, _SHORT_READS = 10, 3  # one low reading is not a shortage
+_STOP_TRIES = 3
 _START_MARGIN_MIB = 128  # more than the floor is asked to start, or it would go up and down
 
 
@@ -929,7 +930,13 @@ class PaperService:
         self._verify()
         why = {"code": self.stopped_for} if self.stopped_for else {}
         for _, _, engine in self.accounts.values():
-            self.guard(engine.note, "SERVICE_STOPPED", now_ms=self.clock(), **why)
+            for left in reversed(range(_STOP_TRIES)):  # without this line the next start asks for a recover
+                try:
+                    self.guard(engine.note, "SERVICE_STOPPED", now_ms=self.clock(), **why)
+                    break
+                except FeedError:  # another process holds the ledger: every try has already waited
+                    if not left:
+                        raise
         await self._last_notices()
         for account, (_, _, engine) in self.accounts.items():
             try:  # a delivery that ended well may have begun before the last ones, or be only a part
