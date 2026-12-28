@@ -1568,7 +1568,9 @@ class KalshiTests(ServiceCase):
         async with self.running(program):
             await self.until(lambda: program.sources and program.status()["feeds"][0]["refused"] > 2)
             self.assertEqual(program.status()["feeds"][0]["code"], "BOOK_CHANGED_BETWEEN_READS")
-            self.world.moving = False
+            full, self.world.moving, self.world.kalshi = self.world.kalshi, False, {"yes_dollars": [], "no_dollars": []}
+            await self.until(lambda: program.status()["feeds"][0]["code"] == "BOOK_EMPTY")
+            self.world.kalshi = full
             self.world.market["status"] = "determined"
             await self.until(lambda: program.status()["feeds"][0]["state"] == "CLOSED")
         self.assertIsNone(self.strategy(engine)["last_book_ms"])
@@ -1907,10 +1909,10 @@ class PollEvidenceTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         ledger = PaperLedger(Path(folder.name).resolve(), "a", mode="PAPER", opening_cash="9", fee_rate="0", freshness_ms=500)
         rows = ((("0.4", "1"),), (("0.5", "1"),))
-        for key, market in (("a", "M"), ("b", "N")):
+        for key, *market in (("a", "M"), ("b", "N"), ("c", "M", True)):
             order = dict(key=key * 16, token="t", side="BUY", quantity="1", limit_price="1", now_ms=1000, snapshot=Snapshot(
-                "t", 1000, None, None, 1000, *rows, *rows, "OPEN", None, PollEvidence("KALSHI_PUBLIC_REST", market)))
-            if market == "M":
+                "t", 1000, None, None, 1000, *rows, *rows, "OPEN", None, PollEvidence("KALSHI_PUBLIC_REST", *market)))
+            if key == "a":
                 ledger.execute(**order)
             else:
                 with self.assertRaisesRegex(ValueError, "ambiguous"):
