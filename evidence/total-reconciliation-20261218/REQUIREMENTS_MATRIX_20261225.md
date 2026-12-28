@@ -1,5 +1,7 @@
 # Matrice unica dei requisiti — riconciliazione consolidata
 
+> **Aggiornamento del proprietario, 28/12/2026:** il provider Simmer è ritirato definitivamente anche come opzione. Questo documento conserva il contenuto e gli stati storici; per il nuovo perimetro e il raccordo delle sole voci ritirate consultare il [registro di ritiro N6](SIMMER_RETIREMENT_20261228.md). Nessuna capacità comune è rimossa, nessuna nuova certificazione o autorizzazione operativa; HARD-FINAL sospesa.
+
 25 dicembre 2026 · base `main` `c05428c4036a5ab96620d1919a356f54b3cceaaf` · **STATO INTERMEDIO.** Integra l'audit dei moduli di Dot (`6f19471a739a5cca79b5deabceeec48fa0bbe89b`), che è preliminare e a livello di file. Gli esiti della revisione indipendente sono pubblicati nella PR che contiene questo file.
 
 Nasce dal mandato del proprietario del 25/12: una sola matrice, senza doppioni, con una sola stima. Unisce `REQUIREMENTS_GAP_20261225` (223 voci), il censimento parallelo in #88 (8071334560) e l'audit della #224. **Non aggiunge unità, non modifica il DAG, non attiva nulla.** LIVE OFF, scritture mainnet OFF, budget reale 0 €.
