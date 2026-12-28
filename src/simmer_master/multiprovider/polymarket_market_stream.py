@@ -18,6 +18,7 @@ from .polymarket_public import (
 
 ENDPOINT = "wss://ws-subscriptions-clob.polymarket.com/ws/market"
 MAX_FRAME = 2 ** 20
+_BOOK_READS = 3  # for one confirmation
 _MS = re.compile(r"[1-9][0-9]{12}", re.ASCII)
 
 
@@ -441,38 +442,44 @@ class MarketFeed:
                 trade = None
         return state, book, trade
 
-    async def paper_snapshot(self, asset):
-        """Trusted caller only; never grant matching from an MCP input or a lone feed."""
-        self._asset_for(asset)
-        generation, revision = self.generation, self.revision
-        _, ws, _ = self.snapshot_view(asset)
+    def _numbered(self, asset, ws, generation):
+        """(whether the sequence vouches for this book of the stream, its position). A book nothing vouches for is refused."""
         position = self.sequence.get(asset)
         sequenced = asset in self.numbered_snapshot and position is not None
-        if (ws is None or ws.source != "WS" or generation is None
+        if (ws is None or ws.source != "WS" or generation is None or generation is not self.generation
                 or self.lifecycle is not None or self.rest_terminal_seen
                 or (not ws.digest and not sequenced)):
             raise FeedError("PAPER_RECONCILIATION_REQUIRED")
-        raw = await asyncio.to_thread(_checked, self.rest, "book", market=self.market, asset_id=asset)
-        rb = self._book(raw, asset, "REST")
+        return sequenced, position
+
+    async def paper_snapshot(self, asset):
+        """Trusted caller only; never grant matching from an MCP input or a lone feed."""
+        self._asset_for(asset)
+        generation = self.generation
+        self._numbered(asset, self.snapshot_view(asset)[1], generation)  # without a book of the stream nothing is asked
         rows = await asyncio.to_thread(find_market, self.rest, self.condition, self.version)
         resolution = await asyncio.to_thread(_checked, self.rest, "resolution", condition=self.condition)
         if (generation is self.generation and resolution.get("condition_id") == self.condition
                 and resolution.get("state") == "RESOLVED"):
             self.rest_terminal_seen = True
-        if (generation is not self.generation or (not sequenced and revision != self.revision)
-                or self.books.get(asset) is not ws or not self._fresh(ws.stamp)
-                or self.lifecycle is not None or self.rest_terminal_seen
-                or resolution.get("condition_id") != self.condition
-                or resolution.get("state") != "UNRESOLVED"
+        if (resolution.get("condition_id") != self.condition or resolution.get("state") != "UNRESOLVED"
                 or rows.get("closed") is not False or rows.get("active") is not True
                 or rows.get("acceptingOrders") is not True or rows.get("enableOrderBook") is not True
-                or rows.get("outcomeAssetIds") != self.assets
-                or (rb.bids, rb.asks, rb.stamp) != (ws.bids, ws.asks, ws.stamp)
-                or (ws.digest is not None and (rb.digest is not None or not sequenced) and
-                    rb.digest != ws.digest)
-                or (sequenced and (asset not in self.numbered_snapshot or
-                                   self.sequence.get(asset) != position))):
+                or rows.get("outcomeAssetIds") != self.assets):
             raise FeedError("PAPER_RECONCILIATION_REQUIRED")
+        # The book is read last and compared with the one of the stream at that moment: in a game being
+        # played it changes several times a second, and what counts is that the two agree when it is used.
+        for left in reversed(range(_BOOK_READS)):
+            revision = self.revision
+            raw = await asyncio.to_thread(_checked, self.rest, "book", market=self.market, asset_id=asset)
+            rb = self._book(raw, asset, "REST")
+            ws = self.snapshot_view(asset)[1]
+            sequenced, position = self._numbered(asset, ws, generation)
+            if ((sequenced or revision == self.revision) and (rb.bids, rb.asks, rb.stamp) == (ws.bids, ws.asks, ws.stamp)
+                    and (ws.digest is None or rb.digest is None and sequenced or rb.digest == ws.digest)):
+                break
+            if not left:
+                raise FeedError("PAPER_RECONCILIATION_REQUIRED")
         def wire(pairs):
             return tuple((format(p, "f"), format(q, "f")) for p, q in pairs)
         lease = None
