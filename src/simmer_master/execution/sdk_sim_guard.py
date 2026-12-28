@@ -10,7 +10,7 @@ import json as codec
 import os
 
 from ..policy import PROVIDER_ORIGIN
-from ..rest_reads import HttpResponse, _MAX_BODY, _json_object
+from ..provider_http import HttpResponse, _MAX_BODY, _json_object
 from ..storage.journal import Journal, JournalDenied, journal_scope
 from .sim_order import AmbiguousOrder, Order, deny
 

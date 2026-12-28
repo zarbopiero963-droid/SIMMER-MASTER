@@ -5,7 +5,7 @@ from hashlib import sha256
 from .orders import _KEY, fail, fingerprint, ident, preview_result
 from .sim_lifecycle import FillBinding, FillObservation, reconcile_fill
 from .sim_order import Order
-from .sim_preview import _positive_quantity
+from ..quantities import _positive_quantity
 from ..storage.journal import OP, Journal, JournalDenied
 
 

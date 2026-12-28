@@ -1,7 +1,7 @@
 """Bounded observation of one explicit SIM market catalogue query slice."""
 from collections import Counter
 
-from .rest_reads import ProviderError
+from .provider_http import ProviderError
 from .sim_catalog_scope import MAX_PAGE, MAX_WINDOW, SimCatalogScope
 
 # The existing catalogue route has a local 20-per-minute admission ceiling.

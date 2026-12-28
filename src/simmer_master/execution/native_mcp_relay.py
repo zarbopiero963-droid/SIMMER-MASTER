@@ -9,7 +9,7 @@ from decimal import Decimal
 from threading import Lock
 
 from ..policy import PROVIDER_ORIGIN, PolicyViolation, require_effect_free_read
-from ..rest_reads import HttpResponse, _json_object
+from ..provider_http import HttpResponse, _json_object
 from .sim_order import Order, deny
 
 

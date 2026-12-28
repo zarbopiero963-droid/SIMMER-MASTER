@@ -9,7 +9,7 @@ import time
 import anyio
 import httpx
 
-from simmer_master.rest_reads import HttpResponse, ProviderError, _json_object, _status_error
+from simmer_master.provider_http import HttpResponse, ProviderError, _json_object, _status_error
 
 URL = "https://combos-rfq-api.polymarket.com/v1/rfq/combo-markets"
 _TOKEN = re.compile(r"[1-9][0-9]{0,77}")

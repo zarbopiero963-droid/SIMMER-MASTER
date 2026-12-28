@@ -7,8 +7,8 @@ import re
 import sqlite3
 from uuid import uuid4
 
-from ..portfolio import fields, page, typed
-from ..rest_reads import ProviderError
+from ..projections import fields, page, typed
+from ..provider_http import ProviderError
 
 
 class EventRejected(ValueError):

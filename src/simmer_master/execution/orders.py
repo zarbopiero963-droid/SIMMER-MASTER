@@ -6,8 +6,8 @@ import json
 import re
 import time
 
-from ..portfolio import fields, page, typed
-from ..rest_reads import ProviderError
+from ..projections import fields, page, typed
+from ..provider_http import ProviderError
 from ..storage.journal import Journal
 
 TIF = {"FAK":"take_partial_cancel_remainder", "FOK":"fill_all_or_cancel",

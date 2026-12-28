@@ -4,7 +4,7 @@ import hashlib
 import json
 import re
 
-from simmer_master.rest_reads import ProviderError
+from simmer_master.provider_http import ProviderError
 from simmer_master.settlement_sim import SettlementObservation, reconcile_settlement
 from simmer_master.wallet.profiles import ManagedSIMProfile, WalletProfileError, local_ref
 

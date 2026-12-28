@@ -24,8 +24,21 @@ def digest(path: Path) -> str:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def _plain_type(path: Path, check) -> bool:
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    reparse = getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    return check(info.st_mode) and not reparse
+
+
 def regular(path: Path) -> bool:
-    return path.exists() and stat.S_ISREG(path.lstat().st_mode)
+    return _plain_type(path, stat.S_ISREG)
+
+
+def plain_directory(path: Path) -> bool:
+    return _plain_type(path, stat.S_ISDIR)
 
 
 def unique(pairs):
@@ -64,7 +77,7 @@ def read_bundle(root: Path, expected: str) -> tuple[str, dict[str, str]]:
     if len(apps) != 1:
         raise ValueError("Exactly one SIMMER MASTER wheel is required")
     folder = root / "wheels"
-    if folder.is_symlink() or not folder.is_dir() or getattr(folder, "is_junction", lambda: False)():
+    if not plain_directory(folder):
         raise ValueError("Invalid wheelhouse directory")
     if {p.name for p in folder.iterdir()} != wheels.keys():
         raise ValueError("Missing or unlisted wheel")
