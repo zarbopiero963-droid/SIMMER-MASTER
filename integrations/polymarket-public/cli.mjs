@@ -20,6 +20,7 @@ try{
   let args;
   try{args=JSON.parse(raw);}catch{throw Error('INVALID_ARGUMENTS');}
   if(!commands.has(name)||extra.length||raw.length>4096||args===null||typeof args!=='object'||Array.isArray(args))throw Error('INVALID_ARGUMENTS');
+  if(name==='continuity'&&Object.keys(args).length)throw Error('INVALID_ARGUMENTS');
   console.log(JSON.stringify(await commands.get(name)(args)));
  }
 }catch(e){

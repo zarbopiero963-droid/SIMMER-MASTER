@@ -41,13 +41,14 @@ test('transient transport reset retries once but cancellation never retries',asy
 
 test('public event lookup validates identity and sends no credentials',async()=>{
  const {eventLookup}=await import('./polymarket-reference.mjs');
- const fixture={id:'123',slug:'a-fixture',markets:[{id:'45',slug:'a-fixture-home',conditionId:'0x'+'a'.repeat(64),
+ const fixture={id:'123',slug:'a-fixture',active:true,closed:false,markets:[{id:'45',slug:'a-fixture-home',conditionId:'0x'+'a'.repeat(64),
   outcomes:'["Yes","No"]',outcomePrices:'["0.615","0.385"]',clobTokenIds:'["111","222"]'}]};
  const got=await eventLookup({event_id:'123'},async(u,o)=>{
   assert.equal(u.href,'https://gamma-api.polymarket.com/events/123');assert.equal(o.method,'GET');
   assert.equal(o.redirect,'error');assert.equal(new Headers(o.headers).has('Authorization'),false);
   return Response.json(fixture);
  });
+ assert.deepEqual([got.active,got.closed],[true,false]);
  assert.equal(got.executable_quotes,false);assert.equal(got.markets[0].gamma_market_id,'45');
  assert.deepEqual(got.markets[0].indicative_prices,['0.615','0.385']);
  assert.deepEqual(got.markets[0].outcome_tokens,[{outcome:'Yes',token_id:'111'},{outcome:'No',token_id:'222'}]);
@@ -57,13 +58,15 @@ test('public event lookup validates identity and sends no credentials',async()=>
 
 test('market lookup binds the Gamma identity and sends no credentials',async()=>{
  const {marketLookup}=await import('./polymarket-reference.mjs');
- const condition='0x'+'b'.repeat(64), fixture={id:'45',slug:'a-fixture-home',conditionId:condition};
+ const condition='0x'+'b'.repeat(64), fixture={id:'45',slug:'a-fixture-home',conditionId:condition,
+  closed:true,acceptingOrders:false};
  for(const [args,pathname] of [[{slug:fixture.slug},'/markets/slug/'+fixture.slug],[{gamma_market_id:'45'},'/markets/45']]){
   const got=await marketLookup(args,async(u,o)=>{
    assert.equal(u.origin,'https://gamma-api.polymarket.com');assert.equal(u.pathname,pathname);
    assert.equal(o.method,'GET');assert.equal(o.redirect,'error');assert.equal(new Headers(o.headers).has('Authorization'),false);
    return Response.json(fixture);
   });
+  assert.deepEqual([got.market.closed,got.market.accepting_orders],[true,false]);
   assert.equal(got.market.condition_id,condition);assert.equal(got.executable_quotes,false);
  }
  await assert.rejects(marketLookup({gamma_market_id:'46'},async()=>Response.json(fixture)),{code:'READ_INVALID_RESPONSE'});
@@ -117,12 +120,19 @@ test('the command line runs only the listed reads and hides every other error',a
   for(const [args,error] of [[['trade'],'INVALID_ARGUMENTS'],[['constructor'],'INVALID_ARGUMENTS'],[[],'INVALID_ARGUMENTS'],
     [['event','{"slug":"../x"}'],'INVALID_ARGUMENTS'],[['market','{}'],'INVALID_ARGUMENTS'],[['event','not json'],'INVALID_ARGUMENTS'],[['event','null'],'INVALID_ARGUMENTS'],
     [['fixtures','{"home":"A"}'],'INVALID_ARGUMENTS'],[['watch','{"tokens":[],"game_ids":[],"endpoint":"ws://other"}'],'INVALID_ARGUMENTS'],
-    [['status','{}','x'],'INVALID_ARGUMENTS'],[['event','"'+'x'.repeat(5000)+'"'],'INVALID_ARGUMENTS'],[['status'],'STREAM_NOT_READY']]){
+    [['status','{}','x'],'INVALID_ARGUMENTS'],[['continuity','{"x":1}'],'INVALID_ARGUMENTS'],[['event','"'+'x'.repeat(5000)+'"'],'INVALID_ARGUMENTS'],[['status'],'STREAM_NOT_READY']]){
    const got=run(...args);
    assert.equal(got.status,2,args.join(' '));assert.equal(got.stdout,'');assert.deepEqual(JSON.parse(got.stderr),{ok:false,error});
   }
  }finally{await rm(home,{recursive:true,force:true});}
 });
+test('the command line replaces a remote failure with one closed code',()=>{
+ const run=fetcher=>JSON.parse(spawnSync(process.execPath,['--import','data:text/javascript,'+encodeURIComponent(`globalThis.fetch=async()=>${fetcher}`),
+  fileURLToPath(new URL('./cli.mjs',import.meta.url)),'event','{"slug":"a-fixture"}'],{env:{PATH:process.env.PATH},encoding:'utf8',timeout:20000}).stderr);
+ assert.deepEqual(run("new Response(new ReadableStream({pull(c){c.error(Error('remote text'));}}))"),{ok:false,error:'OPERATION_FAILED'});
+ assert.deepEqual(run("new Response('remote text',{status:429})"),{ok:false,error:'READ_RATE_LIMITED',http_status:429});
+});
+
 test('every refused status has one closed code and never the remote text',async()=>{
  const {statusFailure}=await import('./read-resilience.mjs');
  for(const [status,code] of [[502,'READ_UPSTREAM_UNAVAILABLE'],[503,'READ_UPSTREAM_UNAVAILABLE'],[504,'READ_UPSTREAM_UNAVAILABLE'],
