@@ -38,6 +38,13 @@ class Orders(unittest.TestCase):
         self.assertEqual(miss["filled"],0)
         self.assertEqual(len(self.book.open()["records"]),2)
 
+    def test_malformed_keys_and_references_are_refused(self):
+        for key in ("short", "with space in the key", 1, None):
+            with self.assertRaises(ProviderError) as caught:
+                self.book.submit(key,BASE,available="0",quote="0.5")
+            self.assertEqual(caught.exception.code,"VALIDATION_ERROR")
+        self.assertEqual(self.book.open()["records"],[])
+
     def test_gtd_exact_expiry_and_no_post_expiry_fills(self):
         order=replace(BASE,tif="GTD",expires_at=101)
         f=self.book.submit(KEY,order,available="0",quote="0.5")
