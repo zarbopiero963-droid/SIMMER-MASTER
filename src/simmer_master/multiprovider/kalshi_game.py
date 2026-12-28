@@ -57,6 +57,15 @@ def facts(details):
             "score": None if None in score else score}
 
 
+def _moment(value):
+    if value is None:
+        return None
+    at = datetime.fromisoformat(_text(value, 64))
+    if at.tzinfo is None:
+        raise ValueError
+    return int(at.timestamp() * 1000)
+
+
 class KalshiGameRead:
     """Trusted callback receives exactly (GET, pinned URL, query tuple), as for the other public reads."""
 
@@ -91,15 +100,10 @@ class KalshiGameRead:
         return rows[0] if len(rows) == 1 and not raw.get("cursor") else None
 
     def starts(self, event):
-        """Published start of the event's one game, of any sport, in milliseconds; None when it is not stated."""
+        """(published start of the event's one game, of any sport, or None; when that page was last updated, or None), in milliseconds."""
         try:
             row = self._game(event)
-            if row is None or row.get("start_date") is None:
-                return None
-            at = datetime.fromisoformat(_text(row["start_date"], 64))
-            if at.tzinfo is None:
-                raise ValueError
-            return int(at.timestamp() * 1000)
+            return (None, None) if row is None else (_moment(row.get("start_date")), _moment(row.get("last_updated_ts")))
         except (ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
             if isinstance(exc, ReadError):
                 raise

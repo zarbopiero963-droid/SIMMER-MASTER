@@ -79,10 +79,14 @@ class ReadTests(unittest.TestCase):
                             ([self.row(start_date="2026-12-28T21:00:00+01:00")], 1798488000000), ([self.row()], None), ([], None),
                             ([self.row(start_date=None)], None), ([self.row(start_date="2026-12-28T20:00:00Z")] * 2, None)):
             with self.subTest(rows=rows):
-                self.assertEqual(self.reader({"milestones": rows, "cursor": ""}).starts("KXATOTAL-1"), found)
+                self.assertEqual(self.reader({"milestones": rows, "cursor": ""}).starts("KXATOTAL-1"), (found, None))
+        updated = self.row(start_date="2026-12-28T20:00:00Z", last_updated_ts="2026-12-28T19:00:00Z")
+        self.assertEqual(self.reader({"milestones": [updated], "cursor": ""}).starts("KXATOTAL-1"), (1798488000000, 1798484400000))
         for wrong in ("2026-12-28T20:00:00", "tonight", 1798488000, ""):
             with self.subTest(wrong), self.assertRaisesRegex(ReadError, "^INVALID_RESPONSE$"):
                 self.reader({"milestones": [self.row(start_date=wrong)], "cursor": ""}).starts("KXATOTAL-1")
+            with self.subTest(updated=wrong), self.assertRaisesRegex(ReadError, "^INVALID_RESPONSE$"):
+                self.reader({"milestones": [self.row(last_updated_ts=wrong)], "cursor": ""}).starts("KXATOTAL-1")
 
     def test_the_game_asked_for_and_no_other(self):
         good = {"type": SOCCER, "milestone_id": ID, "details": live()}

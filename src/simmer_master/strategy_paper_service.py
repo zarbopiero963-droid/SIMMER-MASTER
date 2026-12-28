@@ -40,9 +40,11 @@ from .strategy_paper_backup import BackupError, backup, restore, unfinished
 
 _READ_ERRORS = (poly.ReadError, KalshiReadError)
 _GAME_EVERY_S, _GAME_PAUSE_S = 15, 0.5  # for one market; between two markets
+_START_RETRY_S = 60  # Kalshi: after a read that failed; the channel is one for all the games
 _START_EVERY_S = 300  # Kalshi: a route of its own for something that rarely changes
 _GAME_AHEAD_MS = 5000  # how far ahead of this clock the time of the provider can be
 _GAME_NOTE_EVERY_S = 600  # the same reason, for one market
+_CLOCK_JUMP_S = 5  # more than this between the two clocks of this machine is a jump
 _PRICE_GAP_S = 60  # a price not known for longer than this interrupts its history
 _CONFIRM_EVERY_S = 60  # a book that does not move, while something is held
 _RESULT_EVERY_S, _RATE_PAUSE_S, _MAX_PAUSE_S, _MAX_FILE = 60, 300, 300, 256 * 1024
@@ -145,7 +147,8 @@ class _Source:
     def _after_silence(self, token):
         """Now, on both clocks: a machine that slept, or whose clock jumped, may show it on one only."""
         now, limit = (time.monotonic(), self.service.clock() / 1000), max(_PRICE_GAP_S, 3 * self.service.poll)
-        if token not in self.known or any(abs(new - old) >= limit for new, old in zip(now, self.known[token], strict=True)):
+        steady, local = (new - old for new, old in zip(now, self.known.get(token, (-limit, 0)), strict=True))
+        if steady >= limit or abs(local - steady) > _CLOCK_JUMP_S:
             self.engine.forget_prices([token])  # the first book, or the first after a silence
         return now
 
@@ -237,6 +240,24 @@ class _Source:
             _refused(exc)
             codes.add(exc.code)
 
+    @property
+    def game_seen(self):
+        """The newest time the provider told of this game. Of the program, not of one feed: a feed is opened again."""
+        return self.service.game_seen.get((type(self), self.name()), 0)
+
+    def _newer(self, updated):
+        """Whether an answer of this time (0: not told) can be believed after those already seen; None when its time is to come."""
+        if updated > self.service.clock() + _GAME_AHEAD_MS:
+            return None  # and not remembered: it would hide the right ones that follow
+        if 0 < updated < self.game_seen:
+            return False  # what it says, the start too, is no longer true
+        self.service.game_seen[type(self), self.name()] = max(self.game_seen, updated)
+        return True
+
+    def _tell_start(self, begun, starts, updated):
+        # Without a time, after one that had it, it could be an old one.
+        self.start = None if starts is None or self.game_seen and not updated else (begun, starts)
+
     def _no_start(self):
         return self.start is None or self.service.clock() - self.start[0] > START_MAX_AGE_S * 1000
 
@@ -282,7 +303,6 @@ class _Source:
 class PolymarketSource(_Source):
     """Two channels: the socket book must equal an independent REST read (U39)."""
 
-    game_seen = 0  # the newest time the provider told
     confirmed = {}  # outcome -> when REST last gave the same book
 
     async def _read_game(self):
@@ -294,16 +314,14 @@ class PolymarketSource(_Source):
         begun, told = self.service.clock(), None
         seen = await self._asked(self._read_game(), codes)
         if seen is not None:
-            updated, before = seen["updated_ms"] or 0, self.game_seen
-            if 0 < updated < before:
-                told = self.game  # an answer older than one already seen: what it says, the start too, is no longer true
-            elif updated > self.service.clock() + _GAME_AHEAD_MS:
-                told = "GAME_TIME_AHEAD"  # and not remembered: it would hide the right ones that follow
-            else:
-                self.game_seen = max(before, updated)
-                if start:  # without a time, after one that had it, it could be an old one
-                    self.start = None if seen["starts_ms"] is None or before and not updated else (begun, seen["starts_ms"])
+            updated = seen["updated_ms"] or 0
+            newer = self._newer(updated)
+            if newer:
+                if start:
+                    self._tell_start(begun, seen["starts_ms"], updated)
                 told = self._tell_game(seen) if live else None
+            else:
+                told = self.game if newer is False else "GAME_TIME_AHEAD"
         if start and self._no_start():
             codes.add("START_UNKNOWN")
         return told
@@ -464,6 +482,7 @@ class KalshiSource(_Source):
     event = milestone = None  # of this market; of its game
     game_clock, first_ms, clock_ms = None, 0, 0  # the furthest clock seen: since when it is watched, when it moved (0: not yet)
     read_ms = 0  # the read before
+    start_wait = 0  # when the start may be asked again, after a read that gave none to believe
 
     def name(self):
         return self.reference["ticker"]
@@ -482,12 +501,16 @@ class KalshiSource(_Source):
         if self.event is None:
             return None  # its market has not been read yet
         begun = self.service.clock()
-        if start and (self.start is None or not 0 <= begun - self.start[0] < _START_EVERY_S * 1000):
-            failed = set()
-            starts = await self._asked(asyncio.to_thread(self.service.readers["KALSHI_GAME"].starts, self.event), failed)
-            if not failed:  # otherwise the last one read is still believed for a while
-                self.start = None if starts is None else (begun, starts)
-            codes |= failed
+        if start and (self.start is None or not 0 <= begun - self.start[0] < _START_EVERY_S * 1000) and not (
+                0 < self.start_wait - begun <= _START_RETRY_S * 1000):
+            found = await self._asked(asyncio.to_thread(self.service.readers["KALSHI_GAME"].starts, self.event), codes)
+            newer = found and self._newer(found[1] or 0)
+            if newer:
+                self._tell_start(begun, *found)
+            else:  # the last one read is still believed for a while
+                self.start_wait = begun + _START_RETRY_S * 1000
+                if found and newer is None:
+                    codes.add("GAME_TIME_AHEAD")
         if start and self._no_start():
             codes.add("START_UNKNOWN")
         seen = await self._asked(self._read_game(), codes) if live else None
@@ -697,6 +720,7 @@ class PaperService:
         self.room, self.left, self.stopped_for = room, None, None
         self.accounts, self.poll, self.readers = accounts, poll_ms / 1000, readers
         self.game_turn = asyncio.Lock()
+        self.game_seen = {}  # (source, market) -> newest time its provider told of the game
         self.publish, self.notify, self.clock, self.open_socket = publish, notify, clock, open_socket
         self.started, self.sources, self.unbound, self.leaving = clock(), {}, {}, []
         self.searches, self.searching = {}, None  # (account, group) -> how the last search for markets went
