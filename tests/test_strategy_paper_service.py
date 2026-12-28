@@ -1185,13 +1185,13 @@ class LocalSafetyRegressionTests(ServiceCase):
         self.assertEqual(await ask(300), (None, 6))
         self.world.milestones = good
         self.assertEqual([await ask(15), await ask(-20)], [(7200000, 7), (7200000, 8)])  # a clock put back: read again
-        self.world.milestones = []
         with patch.object(service_module, "_GAME_NOTE_EVERY_S", 0):
-            await ask(300), await ask(300)
-        self.assertEqual(codes()[2:], ["START_UNKNOWN"])  # known meanwhile, so this is news; told once
+            for self.world.milestones in ([], [], good, []):
+                await ask(300)
+        self.assertEqual(codes()[2:], ["START_UNKNOWN"] * 2)  # told once, and again when it was known meanwhile
         engine.change("s", "stop", now_ms=at.return_value)
         source.start = 1, 2
-        self.assertEqual(await ask(300), (None, 10))
+        self.assertEqual(await ask(300), (None, 12))
         self.assertIsNone(source.game)
 
     async def test_kalshi_a_rule_on_the_start_decides_a_trade(self):
