@@ -9,6 +9,7 @@ export const endpoints=Object.freeze({
  market:'wss://ws-subscriptions-clob.polymarket.com/ws/market',
  sports:'wss://sports-api.polymarket.com/ws'
 });
+// The name predates the removal of the chat bridge: kept, so that an existing cache is still found.
 export const defaultDir=path.join(os.homedir(),'.simmer-chat-readonly','public-stream-v1');
 const maxTokens=20,maxGames=20,maxLevels=1000,maxHistory=240,maxFrame=2_000_000;
 const maxFile=8_000_000;
@@ -26,7 +27,7 @@ const bool=x=>typeof x==='boolean'?x:null;
 const ms=x=>(typeof x==='string'&&/^\d{13}$/.test(x)||Number.isSafeInteger(x)&&x>=1000000000000&&x<=9999999999999)?Number(x):null;
 const stamp=()=>Date.now();
 const emptyChannel=()=>({state:'OFF',started_ms:null,connection_opened_ms:null,connection_handshake_ms:null,last_frame_ms:null,last_valid_data_ms:null,last_pong_ms:null,heartbeats:0,connections:0,gaps:0,last_gap_ms:null,invalid_frames:0,book_anomalies:0,outside_watchlist_frames:0,last_error:null,revision:0});
-const emptyDoc=()=>({schema:1,source:'POLYMARKET_PUBLIC_STREAM',scope:'PUBLIC_REFERENCE_NOT_SIM',sim_executable:false,started_ms:stamp(),checkpoint_ms:null,channels:{market:emptyChannel(),sports:emptyChannel()},books:Object.create(null),book_watermarks:Object.create(null),games:Object.create(null),history:[]});
+const emptyDoc=()=>({schema:1,source:'POLYMARKET_PUBLIC_STREAM',scope:'PUBLIC_REFERENCE',executable_quotes:false,started_ms:stamp(),checkpoint_ms:null,channels:{market:emptyChannel(),sports:emptyChannel()},books:Object.create(null),book_watermarks:Object.create(null),games:Object.create(null),history:[]});
 
 export function configOf(x){
  if(!x||Object.getPrototypeOf(x)!==Object.prototype||Object.keys(x).sort().join(',')!=='game_ids,tokens'||
@@ -61,7 +62,7 @@ export async function streamWatch(args,dir=defaultDir){
  const desired=configOf(args);
  await ownDir(dir);
  await atomicJson(dir,'config.json',desired);
- return {source:'POLYMARKET_PUBLIC_STREAM',scope:'PUBLIC_REFERENCE_NOT_SIM',sim_executable:false,
+ return {source:'POLYMARKET_PUBLIC_STREAM',scope:'PUBLIC_REFERENCE',executable_quotes:false,
   state:'WATCHLIST_SAVED_AWAITING_COLLECTOR',desired};
 }
 const watched=(cfg,id)=>cfg.tokens.includes(id);
@@ -423,7 +424,7 @@ export async function streamRead(op,args={},dir=defaultDir,now=stamp){
  const d=await privateJson(path.join(dir,'checkpoint.json'));
  if(d?.schema!==1||d.source!=='POLYMARKET_PUBLIC_STREAM'||!Number.isSafeInteger(d.checkpoint_ms))throw Error('STREAM_NOT_READY');
  const age=now()-d.checkpoint_ms,cacheStale=age>10000||age<0;
- const base={source:d.source,scope:'PUBLIC_REFERENCE_NOT_SIM',sim_executable:false,cache_stale:cacheStale,checkpoint_ms:d.checkpoint_ms};
+ const base={source:d.source,scope:'PUBLIC_REFERENCE',executable_quotes:false,cache_stale:cacheStale,checkpoint_ms:d.checkpoint_ms};
  if(op==='status')return {...base,started_ms:d.started_ms,watchlist:d.watchlist,channels:d.channels,config_error:d.config_error??null,
   history_entries:d.history.length};
  const useToken=Object.hasOwn(args,'token_id'),id=useToken?args.token_id:args.game_id;
