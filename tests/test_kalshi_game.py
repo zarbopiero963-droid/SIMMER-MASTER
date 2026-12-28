@@ -74,6 +74,16 @@ class ReadTests(unittest.TestCase):
             with self.subTest(code, rows=len(rows)):
                 self.assertEqual(self.reader({"milestones": rows, "cursor": cursor}).find("KXATOTAL-1"), (None, code))
 
+    def test_the_published_start_of_a_game_of_any_sport(self):
+        for rows, found in (([self.row(start_date="2026-12-28T20:00:00Z", type="tennis_match")], 1798488000000),
+                            ([self.row(start_date="2026-12-28T21:00:00+01:00")], 1798488000000), ([self.row()], None), ([], None),
+                            ([self.row(start_date=None)], None), ([self.row(start_date="2026-12-28T20:00:00Z")] * 2, None)):
+            with self.subTest(rows=rows):
+                self.assertEqual(self.reader({"milestones": rows, "cursor": ""}).starts("KXATOTAL-1"), found)
+        for wrong in ("2026-12-28T20:00:00", "tonight", 1798488000, ""):
+            with self.subTest(wrong), self.assertRaisesRegex(ReadError, "^INVALID_RESPONSE$"):
+                self.reader({"milestones": [self.row(start_date=wrong)], "cursor": ""}).starts("KXATOTAL-1")
+
     def test_the_game_asked_for_and_no_other(self):
         good = {"type": SOCCER, "milestone_id": ID, "details": live()}
         self.assertEqual(self.reader({"live_data": good}).read(ID)["score"], (2, 0))

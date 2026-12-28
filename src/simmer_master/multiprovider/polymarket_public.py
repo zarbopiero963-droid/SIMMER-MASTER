@@ -342,15 +342,17 @@ def _facts(row, condition):
     tags = frozenset(_text(_object(tag)["slug"], 256) for tag in _array(row["tags"], 1000))
     events = _array(row.get("events") or [], 1000)
     if len(events) != 1:  # which game would it be?
-        return {"tags": tags, "live": None, "period": None, "score": None, "elapsed": None, "updated_ms": None}
+        return {"tags": tags, "live": None, "period": None, "score": None, "elapsed": None, "updated_ms": None,
+                "starts_ms": None}
     event = _object(events[0])
+    starts = _start(row.get("gameStartTime"))  # the market and its event must publish the same
     score, elapsed, live, ended = (event.get(name) for name in ("score", "elapsed", "live", "ended"))
     found = _SCORE.fullmatch(score) if type(score) is str else None
     return {"tags": tags, "live": live is True and ended is False and not event.get("finishedTimestamp"),
             "period": event["period"] if event.get("period") in _PERIODS else None,
             "score": tuple(map(int, found.groups())) if found else None,
             "elapsed": int(elapsed) if type(elapsed) is str and _MINUTE.fullmatch(elapsed) else None,
-            "updated_ms": _start(event.get("updatedAt"))}
+            "updated_ms": _start(event.get("updatedAt")), "starts_ms": starts if starts == _start(event.get("startTime")) else None}
 
 
 def _query(op, params, profile=PAPER_PUBLIC):

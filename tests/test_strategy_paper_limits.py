@@ -240,6 +240,80 @@ class LimitTests(EngineTests):
             self.assertEqual(self.step(3)["s"], ["ENTRY_HOURS_UNKNOWN"] * 2)
             self.assertIn("STOP_LOSS", self.step(4, bid="0.1", ask="0.9")["s"])
 
+    def test_the_minutes_to_the_start_of_the_game(self):
+        """Rounded down, below zero from the start on, and unknown when nobody has read it lately."""
+        start = 100000 * 1000
+        rules = {name: recipe(branch({"op": op, "field": "minutes_to_start", "value": value}))
+                 for name, op, value in (("ten", "EQ", 10), ("nine", "EQ", 9), ("zero", "EQ", 0), ("begun", "LT", 0))}
+        rules["not"] = recipe(branch({"op": "NOT", "children": [{"op": "GT", "field": "minutes_to_start", "value": 99999}]}))
+        for name, rule in rules.items():
+            self.add(name, rule, cap="1000")
+
+        def decided(second, start=start, read=None):
+            told = None if start is None else (second * 1000 if read is None else read, start)
+            out = self.engine.step(book(second), now_ms=second * 1000, start=told)
+            return {row["strategy"] for row in out["results"] if "DECIDED" in row["outcome"]}
+        self.assertEqual(decided(90000, None), set())
+        self.assertEqual(decided(99400), {"ten", "not"})
+        self.assertEqual(decided(99401), {"nine", "not"})
+        self.assertEqual(decided(99999), {"zero", "not"})
+        self.assertEqual(decided(100000), {"zero", "not"})
+        self.assertEqual(decided(100001), {"begun", "not"})
+        self.assertEqual(decided(100600, read=100000 * 1000), {"begun", "not"})
+        self.assertEqual(decided(100601, read=100000 * 1000), set())  # read more than ten minutes ago
+        self.assertEqual(decided(100602, read=100603 * 1000), set())  # or after now: a clock went back
+        self.assertEqual(self.engine.wants_game([TOKEN]), (False, True))
+        with self.assertRaisesRegex(EngineError, "^ENGINE_GAME_CROSS$"):
+            self.add("x", recipe(branch({"op": "CROSS_BELOW", "field": "minutes_to_start", "value": 60, "max_gap_s": 60})))
+
+    def changes(self, second, bid="0.4", ask="0.5", **kw):
+        """What a rule sees of the changes, rounded as it is."""
+        seen = {}
+        with patch.object(self.engine, "_evaluate", side_effect=lambda *args: seen.update(args[-1]) or ["NO_ACTION"]):
+            self.step(second, **{"bid": bid, "ask": ask} | kw)
+        return {name: str(row.value) for name, row in seen.items() if "change" in name}
+
+    def test_the_change_of_a_price_over_a_window(self):
+        self.add("s")
+        self.assertEqual(self.changes(1000), {})
+        self.assertEqual(self.changes(1299, ask="0.55"), {})  # one second short of five minutes
+        self.assertEqual(self.changes(1300, bid="0.3", ask="0.55"), {"bid_change_5m": "-25.000000", "ask_change_5m": "10.000000"})
+        self.assertEqual(self.changes(1599, bid="0.3", ask="0.55")["ask_change_5m"], "0.000000")
+        self.assertEqual(self.changes(1900, bid="0.399", ask="0.6"), {
+            "bid_change_5m": "33.000000", "ask_change_5m": "9.090909", "bid_change_15m": "-0.250000", "ask_change_15m": "20.000000"})
+        self.assertEqual(self.changes(4600, bid="0.4", ask="0.5")["ask_change_60m"], "0.000000")
+        self.assertEqual(self.changes(4898, bid="0.4", ask="0.5")["ask_change_60m"], "0.000000")
+        self.assertEqual(self.changes(4899, bid="0.4", ask="0.5")["ask_change_60m"], "-9.090909")
+        self.assertEqual([stamp for stamp, _ in self.engine._prices[TOKEN]], [1299000, 1300000, 1900000, 4600000])  # the price of an hour ago, and nothing before it
+
+    def test_a_change_is_unknown_after_a_gap_or_without_a_side(self):
+        self.add("s")
+        self.changes(1000), self.changes(1100, asks=())
+        self.assertEqual(self.changes(1400, bid="0.44"), {"bid_change_5m": "10.000000"})  # there was no offer then
+        self.assertEqual(self.changes(1701, asks=()), {"bid_change_5m": "-9.090909"})  # nor now
+        self.engine.incident([TOKEN], "TEMPORARY", code="X", now_ms=1702000)
+        self.assertEqual(self.changes(1703), {})
+        self.assertEqual(self.changes(2002), {})
+        self.assertEqual(set(self.changes(2003)), {"bid_change_5m", "ask_change_5m"})
+        self.engine.forget_prices([TOKEN, "other"])
+        self.assertEqual(self.changes(2400), {})
+        self.assertNotEqual(self.changes(2700), {})
+        self.assertEqual([self.changes(second) for second in (2000, 2299)], [{}, {}])  # the local clock went back: from the beginning
+        self.assertEqual(set(self.changes(2300)), {"bid_change_5m", "ask_change_5m"})
+        self.engine.halt(now_ms=2301000)
+        self.step(2302)
+        self.engine.release(now_ms=2303000), self.engine.arm()
+        self.assertEqual([self.changes(second) for second in (2601, 2900)], [{}, {}])  # what happened during the halt is not known
+        self.assertNotEqual(self.changes(2901), {})
+        self.restart()
+        self.assertEqual(self.changes(3300), {})
+
+    def test_a_rule_on_a_change_decides(self):
+        self.add("s", recipe(branch({"op": "GTE", "field": "ask_change_5m", "value": "9.5"})))
+        self.add("t", recipe(branch({"op": "LTE", "field": "ask_change_5m", "value": "-1"})))
+        self.step(1000)
+        self.assertEqual(self.step(1300, ask="0.55"), {"s": ["DECIDED"], "t": ["NO_ACTION"]})
+
     def test_wrong_settings_are_refused(self):
         good = {"from": "18:00", "to": "20:00", "zone": "Europe/Rome"}
         for extra in ({"daily_target": "0"}, {"daily_target": 3}, {"max_losses": 0}, {"max_losses": 1001}, {"max_losses": "2"},

@@ -18,12 +18,12 @@ from tempfile import TemporaryDirectory
 import threading
 import time
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import AsyncMock, Mock, patch
 
 from simmer_master import strategy_paper_service as service_module
 from simmer_master.execution.paper import _DB as DATABASE, PaperLedger, PollEvidence, Snapshot
 from simmer_master.multiprovider.kalshi_game import KalshiGameRead
-from simmer_master.multiprovider.kalshi_public import PRODUCTION_PUBLIC, KalshiPublicRead
+from simmer_master.multiprovider.kalshi_public import PRODUCTION_PUBLIC, KalshiPublicRead, ReadError as KalshiReadError
 from simmer_master.multiprovider.polymarket_market_stream import FeedDenied, FeedError, FeedRateLimited
 from simmer_master.multiprovider.polymarket_public import ROUTES, PolymarketPublicRead
 from simmer_master.strategy_paper import EngineError, PaperStrategyEngine
@@ -67,7 +67,7 @@ class World:
         self.first_get = None
         self.kalshi = {"yes_dollars": [["0.4000", "100.00"]], "no_dollars": [["0.5000", "100.00"]]}
         self.market = {"ticker": TICKER, "event_ticker": "KXTEST-26", "market_type": "binary", "status": "active"}
-        self.moving, self.game, self.game_http, self.game_gets = False, None, 200, 0
+        self.moving, self.game, self.game_http, self.game_gets, self.milestones_http = False, None, 200, 0, 200
         self.other_book, self.book_gets = None, 0  # what every second read of the Kalshi book says instead
         self.game_gate = threading.Event()  # closed: the provider does not answer about the game
         self.game_gate.set()
@@ -128,6 +128,8 @@ class World:
         self.game_gate.wait(20)
         if self.game_http != 200:
             return self.game_http, b""
+        if url.endswith("/milestones") and self.milestones_http != 200:
+            return self.milestones_http, b""
         if url.endswith("/milestones"):
             return 200, json.dumps({"milestones": self.milestones, "cursor": ""}).encode()
         return 200, json.dumps({"live_data": {"type": "soccer_tournament_multi_leg", "milestone_id": MILESTONE, "details": self.live}}).encode()
@@ -257,6 +259,58 @@ class PolymarketTests(ServiceCase):
             await self.until(lambda: program.sources and program.status()["feeds"][0]["refused"] > 2, tick=True)
         self.assertIsNone(self.strategy(engine)["last_book_ms"])
 
+    async def test_a_feed_that_opens_does_not_know_the_earlier_prices(self):
+        engine = self.open("POLYMARKET")
+        self.add(engine, "POLYMARKET", rules=[branch(cond("GTE", 1000000))])
+        engine.step = Mock(return_value={"status": "EVALUATED"})
+        with patch.object(engine, "forget_prices", wraps=engine.forget_prices) as forget:
+            async with self.running(self.service(polymarket=engine)):
+                await self.until(lambda: engine.step.called, tick=True)
+                self.assertEqual([call.args for call in forget.call_args_list].count(([LONG],)), 1)
+                seen = engine.step.call_count
+                await self.until(lambda: engine.step.call_count > seen + 3, tick=True)
+                self.assertEqual([call.args for call in forget.call_args_list].count(([LONG],)), 1)  # only at the start
+
+    async def test_a_quiet_book_is_known_and_a_silence_is_not(self):
+        engine = self.open("POLYMARKET")
+        self.add(engine, "POLYMARKET", rules=[branch(cond("GTE", 1000000))])
+        program = self.service(polymarket=engine)
+        with patch.object(service_module, "_PRICE_GAP_S", 0.15), patch.object(engine, "forget_prices", wraps=engine.forget_prices) as forget:
+            async with self.running(program):
+                await self.until(lambda: self.strategy(engine)["last_book_ms"] is not None, tick=True)
+                await asyncio.sleep(0.4)  # the same book all this time: nothing is asked, and nothing is unknown
+                accepted = program.status()["feeds"][0]["accepted"]
+                await self.until(lambda: program.status()["feeds"][0]["accepted"] > accepted, tick=True)
+                self.assertEqual(forget.call_count, 1)
+                with patch.object(service_module, "_DOWN_AFTER", 10**9):  # refused for longer than that, without an incident
+                    self.world.rest_asks = [level("0.9")]
+                    self.world.stamp = now()
+                    await asyncio.sleep(0.4)
+                    self.assertEqual(forget.call_count, 1)
+                    self.world.rest_asks = None
+                    accepted = program.status()["feeds"][0]["accepted"]
+                    await self.until(lambda: program.status()["feeds"][0]["accepted"] > accepted)
+                self.assertEqual((forget.call_count, engine.incidents()), (2, []))
+
+    async def test_a_clock_that_jumps_is_a_silence_and_a_market_left_is_forgotten(self):
+        """#279 R1 N1, N2."""
+        engine = self.open("POLYMARKET")
+        self.add(engine, "POLYMARKET", rules=[branch(cond("GTE", 1000000))])
+        program = self.service(polymarket=engine)
+        source, at = service_module.PolymarketSource(program, engine, POLY_REF, 300000), Mock(return_value=10**12)
+        program.clock = at
+        with patch.object(engine, "forget_prices") as forget:
+            for after, calls in ((0, 1), (30, 1), (59, 1), (60, 2), (1, 2), (-59, 2), (-60, 3), (4 * 3600, 4)):
+                at.return_value += after * 1000
+                source.known[LONG] = source._after_silence(LONG)
+                self.assertEqual(forget.call_count, calls)
+        program = self.service(polymarket=engine)
+        async with self.running(program):
+            await self.until(lambda: engine._prices, tick=True)
+            engine.change("s", "stop", now_ms=now())
+            await self.until(lambda: not program.sources)
+            self.assertEqual(engine._prices, {})
+
     async def test_a_silent_socket_does_not_blind_what_is_held(self):
         """#277 R1 N1: the book does not move, so nothing else would ask REST whether it is still true."""
         engine = self.open("POLYMARKET")
@@ -278,7 +332,7 @@ class PolymarketTests(ServiceCase):
             self.assertEqual([row["strategy"] for row in engine.exposed()], ["s"])
 
     def test_a_good_book_of_one_outcome_does_not_hide_the_other(self):
-        engine, service = Mock(), Mock(clock=Mock(return_value=10**12))
+        engine, service = Mock(), Mock(clock=Mock(return_value=10**12), poll=FAST)
         service.guard = lambda call, *args, **kwargs: call(*args, **kwargs)
         engine.behind.return_value, engine.step.return_value = False, {"status": "EVALUATED"}
         source = service_module.PolymarketSource(service, engine, {"condition": "x"}, 60000)
@@ -318,7 +372,7 @@ class PolymarketTests(ServiceCase):
         """#278 R2 B1: the market is still down for the other outcome, but its own incident may be closed."""
         for trouble in ("refused", "missing", "reconnecting"):
             with self.subTest(trouble):
-                engine, service = Mock(), Mock(clock=Mock(return_value=10**12))
+                engine, service = Mock(), Mock(clock=Mock(return_value=10**12), poll=FAST)
                 service.guard = lambda call, *args, **kwargs: call(*args, **kwargs)
                 engine.behind.return_value, engine.step.return_value = False, {"status": "EVALUATED"}
                 source = service_module.PolymarketSource(service, engine, {"condition": "x"}, 60000)
@@ -383,6 +437,33 @@ class PolymarketTests(ServiceCase):
         self.assertEqual([row for row in engine.incidents() if row["closed_ms"] is None], [])
         self.assertEqual(self.kinds(engine).count("INCIDENT_OPENED"), 2)
         self.assertEqual(engine.incident([LONG, OTHER], "TEMPORARY", code="X", now_ms=now()), [])  # whoever reports it
+
+    async def test_the_result_also_closes_the_incident_of_an_outcome_nobody_follows(self):
+        """#278 N1-R4: `t` is stopped while its outcome is down, and the ledger is busy the first time."""
+        engine = self.open("POLYMARKET")
+        self.add(engine, "POLYMARKET", max_positions=1)
+        self.add(engine, "POLYMARKET", name="t", token=OTHER, rules=[branch(cond("GTE", 1000000))])
+        program, settle, seen = self.service(polymarket=engine), engine.settle, []
+        busy = sqlite3.OperationalError("database is locked")
+        busy.sqlite_errorcode = sqlite3.SQLITE_BUSY
+
+        def busy_once(token, **result):
+            seen.append(token)
+            if len(seen) == 2:
+                raise busy
+            return settle(token, **result)
+        async with self.running(program):
+            await self.until(lambda: self.strategy(engine)["quantity"] == "2" and self.strategy(engine, "t")["last_book_ms"] is not None, tick=True)
+            with patch.object(service_module, "_CONFIRM_EVERY_S", 0.001), patch.object(service_module, "_RESULT_EVERY_S", 0), \
+                    patch.object(engine, "settle", side_effect=busy_once):
+                self.world.rest_asks = [level("0.9")]
+                await self.until(lambda: engine.has_incident(LONG) and engine.has_incident(OTHER), tick=True)
+                engine.change("t", "stop", now_ms=now())
+                await self.until(lambda: OTHER not in engine.watched() and all(OTHER not in source.tokens for source, _ in program.sources.values()))
+                self.world.resolved = [10**6, 0]
+                await self.until(lambda: self.strategy(engine)["state"] == "STOPPED")
+        self.assertEqual(seen[0], OTHER)
+        self.assertFalse(engine.has_incident(LONG) or engine.has_incident(OTHER))
 
     async def test_rest_against_one_of_two_outcomes_is_an_incident(self):
         """#278 R1 N4: the other outcome, confirmed in between, must not hide it."""
@@ -818,7 +899,7 @@ class LocalSafetyRegressionTests(ServiceCase):
 
     async def play(self, *rules, until, game):
         engine = self.open("POLYMARKET")
-        self.add(engine, "POLYMARKET", rules=[branch(rule) for rule in rules])
+        self.add(engine, "POLYMARKET", rules=[branch(rule, name=f"b{n}") for n, rule in enumerate(rules)])
         self.world.game = game
         with self.fast():
             async with self.running(self.service(polymarket=engine)):
@@ -837,6 +918,55 @@ class LocalSafetyRegressionTests(ServiceCase):
         seen = self.world.game_gets
         await asyncio.sleep(0.1)
         self.assertLessEqual(self.world.game_gets, seen + 1)  # with the program, its reads end too
+
+    async def test_the_start_is_known_before_the_game_and_for_any_sport(self):
+        """Each of the two is told on its own: a game not begun does not hide its start."""
+        starts = datetime.fromtimestamp(now() // 1000 + 1830, timezone.utc)
+        game = self.match(tag="tennis", live=False, startTime=starts.strftime("%Y-%m-%dT%H:%M:%SZ")) | {
+            "gameStartTime": starts.strftime("%Y-%m-%d %H:%M:%S+00")}
+        soon = {"op": "ONCE", "condition": {"op": "BETWEEN", "field": "minutes_to_start", "value": [20, 30]}}
+        engine = await self.play(soon, until=lambda e: self.strategy(e)["quantity"] == "2", game=game)
+        self.assertNotIn("GAME_UNAVAILABLE", self.kinds(engine))
+        self.root = self.root / "both"
+        self.root.mkdir(mode=0o700)
+        self.world = World()
+        engine = await self.play(soon, {"op": "GT", "field": "goals_total", "value": 0}, until=lambda e: self.strategy(e)["quantity"] == "2", game=game)
+        self.assertEqual([row["code"] for row in engine.events() if row["kind"] == "GAME_UNAVAILABLE"], ["SPORT_UNSUPPORTED"])
+
+    async def test_an_older_answer_does_not_bring_back_the_old_start(self):
+        """#279 R1 B2: the game was put off to tomorrow, and the page of before comes again."""
+        def row(updated, minutes, **event):
+            starts = datetime.fromtimestamp(now() // 1000 + minutes * 60, timezone.utc)
+            return self.match(updated=updated, live=False, startTime=starts.strftime("%Y-%m-%dT%H:%M:%SZ"), **event) | {
+                "gameStartTime": starts.strftime("%Y-%m-%d %H:%M:%S+00")}
+        begins = {"op": "BETWEEN", "field": "minutes_to_start", "value": [0, 59]}
+        for number, rules in enumerate(([begins], [begins, {"op": "GT", "field": "goals_total", "value": 9}])):
+            with self.subTest(number):
+                self.root = self.root / str(number)
+                self.root.mkdir(mode=0o700)
+                self.world = World()
+                engine = self.open("POLYMARKET")
+                self.add(engine, "POLYMARKET", rules=[branch(rule, name=f"b{n}") for n, rule in enumerate(rules)])
+                source = service_module.PolymarketSource(self.service(polymarket=engine), engine, POLY_REF, 300000)
+                source.tokens = {LONG: None}
+                self.enterContext(self.fast())
+
+                async def ask(game):
+                    self.world.game = game
+                    await source._ask_game()
+                    return source.start and round((source.start[1] - now()) / 60000)
+                fresh = now()
+                self.assertEqual(await ask(row(fresh - 600_000, 30)), 30)
+                self.assertEqual(await ask(row(fresh - 60_000, 1440)), 1440)
+                read = source.start[0]
+                self.assertEqual(await ask(row(fresh - 600_000, 30)), 1440)
+                self.assertEqual(source.start[0], read)  # nor does it make the other one younger
+                self.assertEqual(await ask(row(fresh + 3600_000, 30)), 1440)  # a time to come is not believed either
+                self.assertEqual(await ask(row(fresh - 60_000, 1500)), 1500)  # the same time is not older
+                self.assertIsNone(await ask(row(None, 30, updatedAt=None)))  # it could be an old one
+                codes = [event["code"] for event in engine.events() if event["kind"] == "GAME_UNAVAILABLE"]
+                self.assertEqual("START_UNKNOWN" in codes, True)
+                self.assertEqual("GAME_NOT_LIVE" in codes, number == 1)  # N3: one reason does not hide the other
 
     async def test_a_game_that_is_not_known_never_decides(self):
         """Each rule would be true on a zero, on a guess or on the last known value."""
@@ -1271,6 +1401,79 @@ class LocalSafetyRegressionTests(ServiceCase):
         self.assertEqual(self.world.game_gets, 4)
         self.assertIsNone(await ask(15, status="finished"))
         self.assertEqual(codes(), ["GAME_UNKNOWN", "GAME_NOT_LIVE"])
+
+    async def test_kalshi_the_start_is_read_now_and_then_without_the_game(self):
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI", rules=[branch({"op": "BETWEEN", "field": "minutes_to_start", "value": [0, 60]})])
+        program = self.service(kalshi=engine)
+        source = service_module.KalshiSource(program, engine, {"ticker": TICKER}, 60000)
+        at = program.clock = Mock(return_value=1798488000000)
+        source.tokens, source.event = {YES: None}, None
+        self.enterContext(self.fast())
+
+        def codes():
+            return [row["code"] for row in engine.events() if row["kind"] == "GAME_UNAVAILABLE"]
+
+        async def ask(after):
+            at.return_value += after * 1000
+            await source._ask_game()
+            return source.start and source.start[1] - 1798488000000, self.world.game_gets
+        self.assertEqual((await ask(0), codes()), ((None, 0), []))  # its market has not been read yet
+        source.event = "KXTEST-26"
+        self.assertEqual((await ask(0), codes()), ((None, 1), ["START_UNKNOWN"]))
+        self.world.milestones[0] |= {"type": "tennis_match", "start_date": "2026-12-28T21:00:00Z"}
+        self.assertEqual([await ask(after) for after in (15, 299, 1)], [(3600000, 2), (3600000, 2), (3600000, 3)])
+        self.world.milestones[0]["start_date"] = "2026-12-28T22:00:00Z"
+        self.assertEqual(await ask(300), (7200000, 4))  # moved by an hour
+        self.world.game_http = 500
+        self.assertEqual((await ask(300), codes()[1:]), ((7200000, 5), ["PROVIDER_HTTP_ERROR"]))  # the engine knows for how long it holds
+        self.world.game_http, self.world.milestones, good = 200, [], self.world.milestones
+        self.assertEqual(await ask(300), (None, 6))
+        self.world.milestones = good
+        self.assertEqual([await ask(15), await ask(-20)], [(7200000, 7), (7200000, 8)])  # a clock put back: read again
+        with patch.object(service_module, "_GAME_NOTE_EVERY_S", 0):
+            for self.world.milestones in ([], [], good, []):
+                await ask(300)
+        self.assertEqual(codes()[2:], ["START_UNKNOWN"] * 2)  # told once, and again when it was known meanwhile
+        engine.change("s", "stop", now_ms=at.return_value)
+        source.start = 1, 2
+        self.assertEqual(await ask(300), (None, 12))
+        self.assertIsNone(source.game)
+
+    async def test_kalshi_the_start_and_the_game_fail_each_on_its_own(self):
+        """#279 R1 B1: another strategy asks for the start, and its route is down."""
+        engine, source, ask, codes = self.clocked()
+        self.add(engine, "KALSHI", name="t", rules=[branch({"op": "BETWEEN", "field": "minutes_to_start", "value": [0, 60]})])
+        self.enterContext(self.fast())
+        self.world.milestones[0]["start_date"] = "2026-12-28T21:00:00Z"
+        await ask(0, time="60'")
+        self.assertIsNotNone(await ask(15, time="61'"))
+        begun = source.start
+        for first, change in (62, {"milestones_http": 500}), (72, {"milestones": [self.world.milestones[0] | {"start_date": "2026-12-28T21:00:00"}]}):
+            vars(self.world).update(milestones_http=200, **{} if "milestones" in change else {"milestones": self.world.milestones})
+            vars(self.world).update(change)
+            for minute in range(first, first + 10):
+                self.assertEqual((await ask(60, time=f"{minute}'"))[1]["game_minute"], minute)
+        self.assertEqual(source.start, begun)
+        self.assertEqual(sorted(codes()), ["INVALID_RESPONSE", "PROVIDER_HTTP_ERROR", "START_UNKNOWN"])
+        self.world.milestones, self.world.milestones_http = [self.world.milestones[0] | {"start_date": "2026-12-28T21:00:00Z"}], 200
+        self.world.game_http = 500  # and now both
+        self.assertIsNone(await ask(60, time="83'"))
+        self.world.game_http, source._read_game = 200, AsyncMock(side_effect=KalshiReadError("PROVIDER_HTTP_ERROR", 500))
+        self.assertIsNone(await ask(60, time="84'"))
+        self.assertGreater(source.start[0], begun[0])  # only the game
+        self.world.milestones_http = 403  # a refusal still ends the feed
+        with self.assertRaises(FeedDenied):
+            await ask(400)
+
+    async def test_kalshi_a_rule_on_the_start_decides_a_trade(self):
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI", rules=[branch({"op": "ONCE", "condition": {"op": "BETWEEN", "field": "minutes_to_start", "value": [0, 60]}})])
+        self.world.milestones[0]["start_date"] = datetime.fromtimestamp(now() / 1000 + 1800, timezone.utc).isoformat()
+        with self.fast():
+            async with self.running(self.service(kalshi=engine)):
+                await self.until(lambda: self.strategy(engine)["quantity"] == "2")
+        self.assertNotIn("GAME_UNAVAILABLE", self.kinds(engine))
 
     async def test_kalshi_an_accounting_error_of_the_game_is_never_lost(self):
         _, source, _, _ = self.clocked()
