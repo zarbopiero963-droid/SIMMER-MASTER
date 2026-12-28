@@ -371,25 +371,6 @@ class AdminStore:
                 (identifier(operation), *write_scopes, principal.client, read_scope, self._now())).fetchone() is not None
 
 
-class LegacyDiagnosticsGate:
-    """Fixed binding for the existing offline SDK diagnostic, not another transport."""
-    tool = "sm_sdk_adapter_status"
-
-    def __init__(self, store, principal, *, account, agent, strategy, venue):
-        self._store, self._principal = store, principal
-        self._scope = dict(account=account, agent=agent, strategy=strategy, venue=venue,
-                           mode="OFFLINE", client=principal.client, tool=self.tool)
-        exact_scope(self._scope)
-
-    def allows(self, tool):
-        if tool != self.tool:
-            return False
-        try:
-            return self._store.authorized(self._principal, self._scope)
-        except (AdminDenied, OSError, sqlite3.Error):
-            return False
-
-
 class OperationalGate:
     """A trusted local launcher binds a single SIM account, agent and strategy."""
     def __init__(self, store, principal, *, account, agent, strategy):

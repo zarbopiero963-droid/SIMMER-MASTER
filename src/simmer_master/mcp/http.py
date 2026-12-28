@@ -6,7 +6,6 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 import json
 import os
-from pathlib import Path
 from urllib.parse import urlsplit
 from uuid import uuid4
 
@@ -22,28 +21,19 @@ import uvicorn
 from .request_context import RateBucket, admit, http_request_id
 from .http_protocol import VERSIONS, validate_routing
 from .strategy_grant import StrategyGrantReports
-from .oauth import (HEALTH_ONLY, HTTP_EXPLICIT_READ_TOOLS, HTTP_PUBLIC_CATALOG_TOOLS, HTTP_PUBLIC_SKILL_TOOLS,
-                    HTTP_READ_TOOLS, LocalGrant, OAuthGrant, SCOPE, bearer)
-from ..catalog import CatalogReads
+from .oauth import HEALTH_ONLY, HTTP_READ_TOOLS, LocalGrant, OAuthGrant, SCOPE, bearer
 from ..replay.tools import ReplayTools
 from ..financial_policy import require_sim_process
-from ..mcp_stdio import EvidenceStore, build_server
+from ..mcp_stdio import build_server
 from ..risk.policy import RiskRefusal
-from ..rest_reads import HttpResponse, ProviderError, SimmerRestReads
 
 HOST = "127.0.0.1"
 PATH = "/mcp"
 WELL_KNOWN = "/.well-known/oauth-protected-resource/mcp"
 MAX_BODY = 65_536
-LOCAL_QUOTA_TOOL = "sm_agent_status"
+LOCAL_QUOTA_TOOL = "sm_capabilities"
 LOCAL_QUOTA_SCOPE = frozenset({LOCAL_QUOTA_TOOL})
 LOCAL_QUOTA_PROTOCOL = frozenset({"initialize", "notifications/initialized", "ping", "tools/list"})
-
-
-def _fixture(method, url, headers, timeout):
-    if method == "GET" and url == "https://api.simmer.markets/api/sdk/health":
-        return HttpResponse(200, {"content-type": "application/json"}, b'{"ok":true}')
-    raise ProviderError("BLOCKED_AUTHORIZATION", "Only the isolated local health fixture is available")
 
 
 def external_origin(resource):
@@ -120,7 +110,7 @@ def _strategy_fixture_server(scope):
     return server
 
 
-def application(*, port: int, grant, reads=None, evidence=None, canonical_https_resource=None,
+def application(*, port: int, grant, canonical_https_resource=None,
                 private_limits=(36, 120, 24, 60), direct_loopback_tls=False, strategy_reports=None):
     if type(private_limits) is not tuple or len(private_limits) != 4:
         raise ValueError("Expected bounded listener and grant allowances")
@@ -130,7 +120,6 @@ def application(*, port: int, grant, reads=None, evidence=None, canonical_https_
     strategy_scope = ContextVar("local_strategy_report_request", default=None) if strategy_fixture else None
     if strategy_fixture:
         if (type(strategy_reports) is not StrategyGrantReports or grant is not None
-                or reads is not None or evidence is not None
                 or canonical_https_resource is not None or direct_loopback_tls is not False):
             raise ValueError("Strategy fixtures require a dedicated loopback-only dispatcher")
         tool_scope = frozenset()
@@ -164,23 +153,8 @@ def application(*, port: int, grant, reads=None, evidence=None, canonical_https_
         # termination is optional, never inferred from forwarded headers.
     if metadata and grant.resource != resource:
         raise ValueError("Token audience must exactly match this MCP resource")
-    if not strategy_fixture:
-        reads = SimmerRestReads(transport=_fixture) if reads is None else reads
-    if not strategy_fixture and type(reads) is not SimmerRestReads:
-        raise ValueError("A scoped SIM read transport is required")
-    catalog = None
-    if tool_scope & HTTP_PUBLIC_CATALOG_TOOLS:
-        if type(grant) is not LocalGrant or not reads.catalog_enabled:
-            raise ValueError("Public catalog needs an explicit loopback grant and catalog transport")
-        catalog = CatalogReads(reads)
-    replay = None
-    if tool_scope & HTTP_PUBLIC_SKILL_TOOLS:
-        if type(grant) is not LocalGrant or not reads.skills_enabled:
-            raise ValueError("Public skill metadata requires an explicit loopback grant and transport")
-        replay = ReplayTools(reads)
     server = (_strategy_fixture_server(strategy_scope) if strategy_fixture else
-        build_server(reads, evidence=evidence, catalog=catalog, replay=replay,
-                     gateway_transport="streamable-http", tool_scope=tool_scope))
+              build_server(replay=ReplayTools(), gateway_transport="streamable-http", tool_scope=tool_scope))
     manager = StreamableHTTPSessionManager(
         server,
         json_response=True, stateless=True,
@@ -316,7 +290,7 @@ def application(*, port: int, grant, reads=None, evidence=None, canonical_https_
                 return {"type": "http.request", "body": bytes(body), "more_body": False}
 
             # The bearer authenticates this resource only. It never enters MCP,
-            # tool calls or the server's independently provisioned SIM adapter.
+            # tool calls or the local handlers.
             clean = dict(scope, headers=[(k, v) for k, v in pairs
                                          if k not in {b"authorization", b"proxy-authorization", b"x-request-id"}])
 
@@ -363,33 +337,17 @@ def application(*, port: int, grant, reads=None, evidence=None, canonical_https_
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
-    parser.add_argument("--allow-tool", action="append", choices=sorted(HTTP_EXPLICIT_READ_TOOLS),
+    parser.add_argument("--allow-tool", action="append", choices=sorted(HTTP_READ_TOOLS),
                         help="Restrict the local grant to the selected read tools (repeatable)")
-    parser.add_argument("--build-sha")
-    parser.add_argument("--evidence-dir", type=Path)
-    parser.add_argument("--enable-simmer-reads", action="store_true",
-                        help="Separately authorized read-only provider integration")
     args = parser.parse_args()
     try:
         require_sim_process(os.environ)
         grant = LocalGrant(os.environ.get("SIMMER_MASTER_HTTP_TOKEN_SHA256", ""),
                            int(os.environ.get("SIMMER_MASTER_HTTP_EXPIRES_AT", "0")),
                            tools=frozenset(args.allow_tool) if args.allow_tool else HTTP_READ_TOOLS)
-        reads = evidence = None
-        catalog_enabled = bool(grant.tools & HTTP_PUBLIC_CATALOG_TOOLS)
-        skills_enabled = bool(grant.tools & HTTP_PUBLIC_SKILL_TOOLS)
-        if (catalog_enabled or skills_enabled) and not args.enable_simmer_reads:
-            raise ValueError("Explicit Simmer provider opt-in is required for public metadata")
-        if args.enable_simmer_reads:
-            if args.evidence_dir is None or args.build_sha is None:
-                raise ValueError("Provider evidence directory and build SHA are required")
-            evidence = EvidenceStore(args.evidence_dir, args.build_sha)
-            reads = SimmerRestReads(api_key=os.environ.get("SIMMER_MASTER_READ_API_KEY") or None,
-                                    authorised_sim_agent_id=os.environ.get("SIMMER_MASTER_READ_AGENT_ID") or None,
-                                    catalog_enabled=catalog_enabled, skills_enabled=skills_enabled)
-        app = application(port=args.port, grant=grant, reads=reads, evidence=evidence)
-    except (ValueError, OSError):
-        parser.error("HTTP configuration rejected; verify loopback port, grant and read-only evidence")
+        app = application(port=args.port, grant=grant)
+    except ValueError:
+        parser.error("HTTP configuration rejected; verify loopback port and grant")
     uvicorn.run(app, host=HOST, port=args.port, proxy_headers=False, access_log=False,
                 server_header=False, timeout_keep_alive=5, limit_concurrency=20)
 

@@ -43,7 +43,7 @@ class LocalObservation:
         except (OSError, ValueError, TypeError, KeyError):
             return result
 
-from .admin import AdminDenied, AdminStore, LegacyDiagnosticsGate, Principal, exact_scope
+from .admin import AdminDenied, AdminStore, Principal, exact_scope
 from ..multiprovider.ledger import Account
 
 READ_TOOLS = {"sm_admin_dashboard", "sm_admin_ledger_export"}
@@ -135,9 +135,6 @@ def main():
     serve.add_argument("--ledger")
     serve.add_argument("--observation", help="Private JSON output of local supervision")
     serve.add_argument("--account-key")
-    diagnostics = sub.add_parser("diagnostics")
-    for dimension in ("account", "agent", "strategy", "venue"):
-        diagnostics.add_argument("--" + dimension, required=True)
     panel = sub.add_parser("panel")
     panel.add_argument("--confirm")
     args = parser.parse_args()
@@ -158,20 +155,6 @@ def main():
             result = store.confirm(owner, args.confirm, displayed_peers=peers)
             print(json.dumps(result) if isinstance(result, dict) else result)
         return
-    if args.action == "diagnostics":
-        from anyio import run
-        from ..mcp_stdio import build_server
-        from ..rest_reads import SimmerRestReads
-        from .stdio import serve as serve_stdio
-
-        def no_transport(*_, **__):
-            raise AssertionError("This diagnostic profile has no provider transport")
-
-        gate = LegacyDiagnosticsGate(store, Principal(args.client, "operator"),
-                                     account=args.account, agent=args.agent,
-                                     strategy=args.strategy, venue=args.venue)
-        reads = SimmerRestReads(transport=no_transport)
-        return run(serve_stdio, build_server(reads, sdk_status_enabled=True, local_admin_gate=gate))
     if bool(args.ledger) != bool(args.account_key):
         parser.error("--ledger and --account-key must be set together")
     profile = LocalProfile(store, Principal(args.client, args.role),

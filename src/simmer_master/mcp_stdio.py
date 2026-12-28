@@ -10,6 +10,7 @@ from simmer_master.mcp import sdk_compat
 import argparse
 import hashlib
 import os
+import sqlite3
 from pathlib import Path
 
 import anyio
@@ -211,7 +212,10 @@ def main(argv=None):
         parser.error("--sim-fleet-fixture-dir requires explicit owner agent-view opt-in")
     if args.replay_dir is not None and not _private(args.replay_dir):
         parser.error("Replay requires an existing private dataset directory")
-    journal = Journal(args.journal_dir, args.journal_scope) if args.journal_dir else None
+    try:
+        journal = Journal(args.journal_dir, args.journal_scope) if args.journal_dir else None
+    except (OSError, ValueError, sqlite3.Error):
+        parser.error("Could not open the private operation journal")
     event_feed = None
     if args.event_feed_dir is not None:
         folder = args.event_feed_dir
