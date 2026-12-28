@@ -284,7 +284,7 @@ class LimitTests(EngineTests):
         self.assertEqual(self.changes(4600, bid="0.4", ask="0.5")["ask_change_60m"], "0.000000")
         self.assertEqual(self.changes(4898, bid="0.4", ask="0.5")["ask_change_60m"], "0.000000")
         self.assertEqual(self.changes(4899, bid="0.4", ask="0.5")["ask_change_60m"], "-9.090909")
-        self.assertEqual(self.engine._prices[TOKEN][0][0], 1299000)  # the price of an hour ago, and nothing before it
+        self.assertEqual([stamp for stamp, _ in self.engine._prices[TOKEN]], [1299000, 1300000, 1900000, 4600000])  # the price of an hour ago, and nothing before it
 
     def test_a_change_is_unknown_after_a_gap_or_without_a_side(self):
         self.add("s")
