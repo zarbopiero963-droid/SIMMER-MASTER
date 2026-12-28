@@ -2114,6 +2114,10 @@ class CommandTests(ServiceCase):
         self.assertTrue(all(type(value) is int and value > 0 for value in found.values()), found)
         self.assertIsNone(room.short({"memory": None, "disk": 0}, 128))  # no floor: never short
         self.assertLess(abs(found["disk"] - (shutil.disk_usage(self.root).free >> 20)), 512)
+        for text, memory in (("MemTotal: 9999999 kB\nMemFree: 1 kB\nMemAvailable:    2097151 kB\n", 2047), ("MemFree: 1 kB\n", None),
+                             ("MemAvailable: x kB\n", None), ("MemAvailable:\n", None)):
+            with patch("builtins.open", return_value=io.StringIO(text)):
+                self.assertEqual(room.look()["memory"], memory)
         with patch("builtins.open", side_effect=OSError):
             self.assertEqual(service_module.Room(str(self.root / "gone")).look(), {"memory": None, "disk": None})
 

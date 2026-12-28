@@ -1158,7 +1158,7 @@ def main(argv=None):
                 print(json.dumps(restore(config, args.source, now_ms=now_ms()), indent=2))
                 return 0
             room = Room(config["root"], memory=args.min_memory_mib, disk=args.min_disk_mib)
-            if code := args.command == "run" and room.short(room.look(), _START_MARGIN_MIB):
+            if code := room.short(room.look(), _START_MARGIN_MIB):
                 print(code, file=sys.stderr)  # nothing was opened: the next try may find room
                 return EXIT_TEMPORARY
             accounts = open_accounts(config)
