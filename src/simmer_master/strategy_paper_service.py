@@ -664,12 +664,23 @@ class PaperService:
         """Starting the program is the operator's consent to PAPER fills; a halt stays in force."""
         for _, _, engine in self.accounts.values():
             engine.disarm()
-        for _, _, engine in self.accounts.values():
-            if self.guard(engine.note, "SERVICE_STARTED", now_ms=self.started) is False:
-                # The previous run may have lost a refusal before shutdown.
-                # Refuse all provider activity and simulated ledger changes;
-                # the operator, or a consent given beforehand, must recover first.
-                raise AccountingStopped("UNCLEAN_SERVICE_STATE")
+        engines = [engine for _, _, engine in self.accounts.values()]
+        held = [engine for engine in engines if self.guard(engine.must_recover)]
+        begun = []
+        try:
+            for engine in held or engines:  # one refusal stops the program: the other accounts did not start
+                self.guard(engine.note, "SERVICE_STARTED", now_ms=self.started)
+                begun.append(engine)
+        except (FeedError, AccountingStopped):
+            for engine in () if held else begun:  # nothing ran: they must not look interrupted
+                with suppress(FeedError, AccountingStopped):
+                    self.guard(engine.note, "SERVICE_STOPPED", now_ms=self.clock())
+            raise
+        if held:
+            # The previous run may have lost a refusal before shutdown.
+            # Refuse all provider activity and simulated ledger changes;
+            # the operator, or a consent given beforehand, must recover first.
+            raise AccountingStopped("UNCLEAN_SERVICE_STATE")
         self.searching = asyncio.create_task(self._select())
         try:
             while not stop.is_set():
@@ -752,7 +763,9 @@ def operate(engine, provider, request, *, now, client=""):
     if action in ("halt", "release"):
         return getattr(engine, action)(now_ms=now)
     if action == "digest":
-        return engine.digest(client, now_ms=now)
+        state = read_status(engine._ledger.root, now=now)  # an old summary can look fine while nothing is running
+        return engine.digest(client, now_ms=now) | {
+            "program": {"alive": state["alive"], "code": state["code"], "heartbeat_ms": state.get("heartbeat_ms")}}
     if action == "digest_seen":
         return engine.digest_seen(client, values["through"])
     return getattr(engine, action)(**values)
