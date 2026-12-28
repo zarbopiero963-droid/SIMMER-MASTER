@@ -31,9 +31,9 @@ class FactsTests(unittest.TestCase):
 
     def test_what_is_not_plain_is_not_known(self):
         for code, changes in {
-                "GAME_NOT_LIVE": ({"status": "not_started"}, {"status": "finished"}, {"status": None}, {"widget_status": "none"},
+                "GAME_NOT_LIVE": ({"status": "not_started"}, {"status": "closed", "half": "FT", "time": "93'", "widget_status": "finished"}, {"status": "finished"}, {"status": None}, {"widget_status": "none"},
                                   {"widget_status": None}, {"winner": "home"}, {"winner": None}),
-                "GAME_PERIOD_UNSUPPORTED": ({"half": "ET"}, {"half": None}, {"half": ["2nd"]}, {"half": ""}, {"time": ""}, {"time": None},
+                "GAME_PERIOD_UNSUPPORTED": ({"half": "ET"}, {"half": "FT"}, {"half": None}, {"half": ["2nd"]}, {"half": ""}, {"time": ""}, {"time": None},
                                             {"time": 82}, {"time": "82"}, {"time": "120'"}, {"time": "-1'"}, {"time": "\u0661'"},
                                             {"show_penalties": True}, {"show_penalties": None}),
                 "GAME_TOO_OLD": ({"live_data_delayed": True}, {"live_data_delayed": "yes"}),
@@ -85,7 +85,7 @@ class ReadTests(unittest.TestCase):
     def test_malformed_answers_and_arguments(self):
         for answer in (b"", b"[]", b"{}", b"\xff", b'{"milestones": 1}', b'{"milestones": [1]}', b'{"milestones": [], "milestones": []}',
                        json.dumps({"milestones": [self.row(id="../x")]}).encode(), json.dumps({"milestones": [self.row(type=1)]}).encode(),
-                       b"[" * 100000, b" " * (1024 * 1024 + 1)):
+                       b"[" * 100000, json.dumps({"milestones": [], "live_data": {"type": SOCCER, "milestone_id": ID, "details": live()}, "x": " " * 1024 * 1024}).encode()):
             reader = self.reader(answer)
             with self.subTest(answer[:30]):
                 for call in (lambda: reader.find("KXATOTAL-1"), lambda: reader.read(ID)):

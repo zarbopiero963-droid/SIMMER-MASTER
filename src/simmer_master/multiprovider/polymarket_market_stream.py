@@ -457,19 +457,20 @@ class MarketFeed:
         self._asset_for(asset)
         generation = self.generation
         self._numbered(asset, self.snapshot_view(asset)[1], generation)  # without a book of the stream nothing is asked
-        rows = await asyncio.to_thread(find_market, self.rest, self.condition, self.version)
-        resolution = await asyncio.to_thread(_checked, self.rest, "resolution", condition=self.condition)
-        if (generation is self.generation and resolution.get("condition_id") == self.condition
-                and resolution.get("state") == "RESOLVED"):
-            self.rest_terminal_seen = True
-        if (resolution.get("condition_id") != self.condition or resolution.get("state") != "UNRESOLVED"
-                or rows.get("closed") is not False or rows.get("active") is not True
-                or rows.get("acceptingOrders") is not True or rows.get("enableOrderBook") is not True
-                or rows.get("outcomeAssetIds") != self.assets):
-            raise FeedError("PAPER_RECONCILIATION_REQUIRED")
         # The book is read last and compared with the one of the stream at that moment: in a game being
         # played it changes several times a second, and what counts is that the two agree when it is used.
+        # The state of the market is asked again before every read of the book, never carried over.
         for left in reversed(range(_BOOK_READS)):
+            rows = await asyncio.to_thread(find_market, self.rest, self.condition, self.version)
+            resolution = await asyncio.to_thread(_checked, self.rest, "resolution", condition=self.condition)
+            if (generation is self.generation and resolution.get("condition_id") == self.condition
+                    and resolution.get("state") == "RESOLVED"):
+                self.rest_terminal_seen = True
+            if (resolution.get("condition_id") != self.condition or resolution.get("state") != "UNRESOLVED"
+                    or rows.get("closed") is not False or rows.get("active") is not True
+                    or rows.get("acceptingOrders") is not True or rows.get("enableOrderBook") is not True
+                    or rows.get("outcomeAssetIds") != self.assets):
+                raise FeedError("PAPER_RECONCILIATION_REQUIRED")
             revision = self.revision
             raw = await asyncio.to_thread(_checked, self.rest, "book", market=self.market, asset_id=asset)
             rb = self._book(raw, asset, "REST")

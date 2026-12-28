@@ -430,7 +430,6 @@ class KalshiSource(_Source):
         begun, facts = seen
         before, self.read_ms = self.read_ms, begun
         if facts["code"]:
-            self.game_clock = None
             return facts["code"]
         clock = facts["clock"]
         if self.game_clock is None or begun - before > GAME_MAX_AGE_S * 1000:  # in between anything can have happened

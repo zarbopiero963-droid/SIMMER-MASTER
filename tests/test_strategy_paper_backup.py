@@ -459,6 +459,20 @@ class BackupTests(unittest.TestCase):
             self.assertTrue(done)
             self.assertGreater(fail, 10)
 
+    def test_a_copy_put_in_a_working_folder_is_not_used_nor_lost(self):
+        """#273 R1-3"""
+        backup(self.config, self.copy, now_ms=1)
+        self.killed(2)
+        working, = (self.home / "new").glob(".paper-restore-*")
+        shutil.copytree(self.copy, working / "mine")
+        there = self.files("new")
+        with self.assertRaisesRegex(BackupError, "^SOURCE_IN_WORKING_FOLDER$"):
+            restore(self.moved, working / "mine", now_ms=3)
+        self.assertEqual(self.files("new"), there)
+        (working / "mine").rename(self.home / "mine")
+        restore(self.moved, self.home / "mine", now_ms=4)
+        self.whole()
+
     def test_a_mark_naming_what_is_not_a_working_folder_is_not_believed(self):
         backup(self.config, self.copy, now_ms=1)
         self.killed(2)

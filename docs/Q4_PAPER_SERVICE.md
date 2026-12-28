@@ -133,7 +133,7 @@ simmer-master-paper-service restore --config C --source CARTELLA_DEL_BACKUP
   stessi conti con gli stessi valori. Come ogni altro comando va eseguito con l'utente del
   servizio, proprietario della cartella: altrimenti `run`, `recover` e `restore` rispondono
   `NOT_THE_OWNER_OF_THE_LEDGERS`, `request` e `backup` `INVALID_CONFIGURATION_OR_REQUEST`. Serve spazio per
-  due copie dei ledger, tre se si ripete dopo un'interruzione: ciò che c'era viene tolto solo dopo aver controllato
+  due copie dei ledger, più una per ogni tentativo interrotto: ciò che c'era viene tolto solo dopo aver controllato
   la copia nuova.
 - Ripristina tutti i conti o nessuno. Appena comincia scrive `paper-restore.unfinished` nella
   cartella dei ledger e lo toglie solo a ripristino riuscito. Se si interrompe o fallisce, anche
@@ -142,8 +142,11 @@ simmer-master-paper-service restore --config C --source CARTELLA_DEL_BACKUP
   crea conti: legge quelli già rimessi. Ripetere `restore`, con la stessa copia o
   con una buona: toglie solo ciò che aveva messo e ricomincia.
 - Rimuove solo le cartelle temporanee `.paper-restore-…` di cui ha scritto il nome in `paper-restore.unfinished`.
-  Ogni altra cartella resta com'è, anche con un nome simile. Un'interruzione proprio all'inizio può quindi lasciarne
-  una senza ledger, che si può cancellare a mano.
+  Ogni altra cartella resta com'è, anche con un nome simile. Può quindi restarne una: senza ledger, se l'interruzione
+  avviene proprio all'inizio; con dentro copie dei ledger, se la pulizia finale non riesce o se si è spostato il segno a
+  mano. Dopo un ripristino riuscito si può cancellare.
+- Non mettere nulla dentro quelle cartelle: verrebbe tolto con loro. Un backup che si trova lì è rifiutato
+  (`SOURCE_IN_WORKING_FOLDER`): spostarlo e ripetere.
 - Se `restore` risponde ancora `RESTORE_INCOMPLETE` o `LEDGER_EXISTS`, c'è una cartella
   `paper-v1-…` che non ha creato lui o che è cambiata: non la tocca. Fermare programma e client
   MCP, spostarla altrove, ripetere `restore`. Se il blocco resta, il segno è illeggibile o di

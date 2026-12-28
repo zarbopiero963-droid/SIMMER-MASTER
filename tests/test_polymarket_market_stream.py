@@ -357,7 +357,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         patched, asked = self.moving(stream_only(2, "32"), stream_only(3, "33"), both(4, "34"))
         with patched:
             shot = await self.feed.paper_snapshot("56")
-        self.assertEqual((shot.sequence_evidence.sequence, asked.count("book")), (4, 3))
+        self.assertEqual((shot.sequence_evidence.sequence, asked), (4, ["gate", "gate", "book"] * 3))  # the market too, each time
         patched, asked = self.moving(stream_only(5, "35"), stream_only(6, "36"), stream_only(7, "37"), both(8, "38"))
         with patched, self.assertRaisesRegex(FeedError, "RECONCILIATION_REQUIRED"):
             await self.feed.paper_snapshot("56")
@@ -398,6 +398,7 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
                 with patched, self.assertRaisesRegex(FeedError, "RECONCILIATION_REQUIRED"):
                     await self.feed.paper_snapshot("56")
                 self.assertNotIn("book", asked)
+                self.assertIs(self.feed.rest_terminal_seen, name == "resolved")  # and a result is remembered
         market.update(good)
         result[0] = posed
         self.feed = self.fixture()

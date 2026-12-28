@@ -1609,7 +1609,7 @@ class KalshiTests(ServiceCase):
         waits, real_sleep = [], asyncio.sleep
 
         async def sleep(seconds):
-            if seconds >= 1:
+            if seconds >= 1 and seconds != service_module._GAME_EVERY_S:  # of the prices, not of the game
                 waits.append(seconds)
             await real_sleep(min(seconds, 0.004))
         with patch.object(service_module.asyncio, "sleep", sleep):

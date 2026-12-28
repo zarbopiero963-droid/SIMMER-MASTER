@@ -79,7 +79,7 @@ asset, con timestamp provider identico e fresco e tutti i livelli
 coincidenti. Gamma deve indicare un mercato aperto e Data API deve
 confermare lo stato non terminale. Questi due controlli precedono la lettura
 REST del book, che si confronta con il book del flusso corrente in quel
-momento; se differiscono si rilegge, al massimo tre volte in tutto. Questa uguaglianza osservata non è
+momento; se differiscono si ripete tutto, stato compreso, al massimo tre volte. Questa uguaglianza osservata non è
 un'attestazione crittografica o un replay. L'evidenza è legata all'oggetto
 emesso e al thread del feed; il chiamante fidato la passa al matching
 sincrono senza serializzare, clonare o trasferire la lease. Il matching
