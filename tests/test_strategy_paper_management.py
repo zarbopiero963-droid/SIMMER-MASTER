@@ -328,6 +328,7 @@ class DigestTests(ManagedTests):
         self.held(stop_loss="0.5")
         self.add("idle")
         first = self.digest()
+        self.assertEqual(first["events"]["CREATED"], 2)  # both strategies together
         self.assertEqual((first["first"], first["after"], first["from_ms"], first["realized_net_change"]), (True, 0, None, "0"))
         self.assertEqual([(row["strategy"], row["quantity_before"], row["quantity"]) for row in first["strategies"]],
                          [("idle", "0", "0"), ("s", "0", "2")])
@@ -354,16 +355,53 @@ class DigestTests(ManagedTests):
         self.held()
         self.engine.digest_seen("me", self.digest()["through"])
         self.engine.incident([TOKEN], "REVOKED", code="REST_DENIED", now_ms=5000)
-        self.engine.note("SERVICE_STARTED", now_ms=6000)
-        self.engine.note("SERVICE_STARTED", now_ms=7000)
         self.engine.halt(now_ms=8000)
         got = self.digest()
-        self.assertEqual((got["starts_after_crash"], got["halted"]), (1, True))
+        self.assertTrue(got["halted"])
         self.assertEqual(got["open_incidents"], [{"token": TOKEN, "class": "REVOKED", "code": "REST_DENIED", "opened_ms": 5000}])
         self.assertEqual([row["strategy"] for row in got["unprotected"]], ["s"])
         self.engine.digest_seen("me", got["through"])
         again = self.digest()  # still wrong: said again, although nothing new happened
         self.assertEqual((again["events"], again["halted"], len(again["open_incidents"]), len(again["unprotected"])), ({}, True, 1, 1))
+
+    def test_an_unclean_stop_is_counted_once_however_the_program_came_back(self):
+        """#268 R1-1: also after a recovery, and not once for every refused start."""
+        self.engine.register_market("m", token="b", provider="KALSHI", reference={"ticker": "T"}, now_ms=1)
+        clock = iter(range(1000, 99000, 1000))
+
+        def stops(*steps):
+            for step in steps:
+                if step == "recover":
+                    self.assertTrue(self.engine.recover(confirm=True, now_ms=next(clock))["confirmed"])
+                else:
+                    self.engine.note("SERVICE_" + step, now_ms=next(clock))
+            got = self.digest()
+            self.engine.digest_seen("me", got["through"])
+            return got["unclean_stops"]
+        self.assertEqual(stops("STARTED", "STOPPED", "STARTED"), 0)
+        self.assertEqual(stops("recover", "STARTED"), 1)  # at once, by hand or automatic
+        self.assertEqual(stops("STARTED", "STARTED", "STARTED"), 1)  # refused three times
+        self.assertEqual(stops("recover", "STARTED"), 0)  # already told
+        self.assertEqual(stops("STOPPED", "STARTED", "STOPPED"), 0)
+        self.assertEqual(stops("STARTED", "recover", "STARTED", "recover"), 2)
+
+    def test_shares_whose_protections_are_off_are_named_with_the_reason(self):
+        """#268 R1-2: a stopped strategy and a hedge that does not run, without any incident."""
+        for market, token in (("y", "tok"), ("n", "na")):
+            self.engine.register_market(market, token=token, provider="KALSHI", reference={"ticker": "T"}, now_ms=1)
+        self.held(rules=recipe(branch(CHEAP), market="y"), stop_loss="0.5")
+        self.assertEqual(self.digest()["unprotected"], [])
+        self.engine.create_hedge("h", parent="s", token="na", loss="0.2", ratio="1", budget="5", now_ms=3000)
+        row = {"strategy": "s", "token": TOKEN, "quantity": "2"}
+        self.assertEqual(self.digest()["unprotected"], [{"why": "HEDGE_NOT_RUNNING", **row}])
+        self.engine.change("h", "start", now_ms=3000)
+        self.engine.change("s", "suspend", now_ms=3000)  # its protections still work
+        self.assertEqual(self.digest()["unprotected"], [])
+        self.engine.change("s", "stop", now_ms=3000)
+        got = self.digest()
+        self.assertEqual((got["unprotected"], got["open_incidents"]), ([{"why": "STOPPED", **row}], []))
+        self.engine.digest_seen("me", got["through"])
+        self.assertEqual(self.digest()["unprotected"], got["unprotected"])  # said again until it is solved
 
     def test_a_confirmation_never_goes_back_or_beyond_what_exists(self):
         self.held()
