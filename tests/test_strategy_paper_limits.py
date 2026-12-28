@@ -82,29 +82,50 @@ class LimitTests(EngineTests):
         self.assertEqual(self.round(101, "0.4", "t"), "BUY_FILLED")
         self.assertEqual(self.round(201, "0.4"), "LOSSES_IN_A_ROW")  # the start of t was not a start of s
 
-    def test_a_group_has_one_count_also_for_finished_markets(self):
-        for market in "abc":
+    def group(self, name="g", markets="abc"):
+        """{market: strategy} of a running group that stops after two losses in a row."""
+        for market in markets:
             self.engine.register_market(market, token="t" + market, provider="kalshi", reference={"m": market}, now_ms=1)
-        rules = {"version": 1, "branches": ALWAYS["branches"]}
-        self.engine.create_group("g", recipe=rules, budget="60", market_budget="20", max_markets=3, max_quantity="1000",
-                                 max_positions=10, max_losses=2, now_ms=1)
-        names = {market: self.engine.add_group_market("g", market=market, now_ms=1) for market in "abc"}
-        self.engine.change_group("g", "start", now_ms=1)
+        self.engine.create_group(name, recipe={"version": 1, "branches": ALWAYS["branches"]}, budget="45", market_budget="20", max_markets=4,
+                                 max_quantity="1000", max_positions=1, max_losses=2, now_ms=1)
+        names = {market: self.engine.add_group_market(name, market=market, now_ms=1) for market in markets}
+        self.engine.change_group(name, "start", now_ms=1)
+        return names
 
-        def step(second, market):
-            out = self.engine.step(book(second, token="t" + market), now_ms=second * 1000)
-            return out["results"][0]["outcome"][0]
-        step(1, "a"), step(2, "a")
-        self.engine.settle("ta", outcome="RESOLVED", payout="0", evidence_id="result-0001-abcdef", now_ms=3000)
-        step(4, "b")
-        self.assertEqual(step(5, "b"), "BUY_FILLED")  # one loss
-        self.engine.cashout(names["b"], quantity="10", snapshot=book(6, token="tb", bid="0.4"), now_ms=6000, request="b")
+    def on(self, second, market, **kw):
+        out = self.engine.step(book(second, token="t" + market, **kw), now_ms=second * 1000)
+        return [row["outcome"][0] for row in out["results"]]
+
+    def sell(self, second, strategy, market, bid="0.4"):
+        self.engine.cashout(strategy, quantity="10", snapshot=book(second, token="t" + market, bid=bid), now_ms=second * 1000, request=f"q{second}")
+
+    def test_a_group_has_one_count_also_for_finished_markets(self):
+        names = self.group(markets="abcd")
+        self.on(1, "a"), self.on(2, "a")
+        self.engine.settle("ta", outcome="RESOLVED", payout="0", evidence_id="result-0001-abcdef", now_ms=3000)  # one loss
+        self.engine.settle("td", outcome="RESOLVED", payout="0", evidence_id="result-0002-abcdef", now_ms=3000)  # never bought: nothing
+        self.on(4, "b")
+        self.assertEqual(self.on(5, "b"), ["BUY_FILLED"])
+        self.sell(6, names["b"], "b")
         self.engine.change(names["c"], "stop", now_ms=6000), self.engine.change(names["c"], "start", now_ms=6000)
-        step(7, "c")
-        self.assertEqual(step(8, "c"), "LOSSES_IN_A_ROW")  # the start of one market is not that of the group
+        self.group("other", "e")
+        self.on(7, "c")
+        self.assertEqual(self.on(8, "c"), ["LOSSES_IN_A_ROW"])  # only the start of this whole group counts
         self.engine.change_group("g", "stop", now_ms=9000), self.engine.change_group("g", "start", now_ms=9000)
-        step(10, "c")
-        self.assertEqual(step(11, "c"), "BUY_FILLED")
+        self.on(10, "c")
+        self.assertEqual(self.on(11, "c"), ["BUY_FILLED"])
+
+    def test_the_loss_of_a_hedge_is_not_one_more(self):
+        self.engine.register_market("a-no", token="tn", provider="kalshi", reference={"m": "a"}, now_ms=1)
+        names = self.group(markets="ab")
+        self.engine.create_hedge("h", parent=names["a"], token="tn", loss="0.1", ratio="1", budget="10", now_ms=1)
+        self.engine.change("h", "start", now_ms=1)
+        self.on(1, "a"), self.on(2, "a"), self.on(3, "a", bid="0.4")
+        self.assertEqual(self.on(4, "n"), ["HEDGE_FILLED"])
+        self.sell(5, names["a"], "a")
+        self.assertEqual(self.on(6, "n", bid="0.3"), ["HEDGE_CLOSED_FILLED"])
+        self.on(7, "b")
+        self.assertEqual(self.on(8, "b"), ["BUY_FILLED"])
 
     def test_a_position_is_sold_when_it_is_open_for_too_long(self):
         self.add("s", ALWAYS, budget="50", cap="1000", positions=2, max_hold_minutes=10)
