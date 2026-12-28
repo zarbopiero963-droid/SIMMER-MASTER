@@ -14,7 +14,7 @@ import sqlite3
 import tempfile
 
 from .execution.paper import _DB, PaperLedger
-from .storage.journal import private_dir, side_file, verify_files
+from .storage.journal import private_dir, verify_files
 from .strategy_paper import PaperStrategyEngine
 
 _MANIFEST = "manifest.json"
@@ -80,8 +80,8 @@ def backup(config, destination, *, now_ms):
         for row in config["accounts"]:
             try:
                 source = _ledger(config["root"], row)
-            except sqlite3.OperationalError:
-                if side_file(Path(config["root"]).absolute() / PaperLedger.folder(row["account"]) / (_DB + "-journal")) is None:
+            except sqlite3.OperationalError as exc:
+                if exc.sqlite_errorcode != sqlite3.SQLITE_READONLY_ROLLBACK:
                     raise
                 raise BackupError("RECOVER_FIRST") from None  # a write was cut off: it is undone when the program opens the ledger
             copy = scratch / source.path.name
@@ -123,8 +123,15 @@ def _read(path):
     return manifest
 
 
+def _begin(root):
+    """The mark comes before anything else is written, and empty: nothing is in place yet."""
+    os.close(os.open(root / _UNFINISHED, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+    _sync(root / _UNFINISHED)
+    _sync(root)
+
+
 def _mark(root, scratch, placed):
-    """On disk before the first account appears: what this restore will put in place, by checksum."""
+    """Replace the mark at once: what this restore is about to put in place, by checksum."""
     file = scratch / _UNFINISHED
     with open(os.open(file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w") as stream:
         json.dump(placed, stream)
@@ -133,26 +140,30 @@ def _mark(root, scratch, placed):
     _sync(root)
 
 
-def _withdraw(root, scratch):
-    """Undo a restore that did not end. Only what it put here, unchanged since: anything else stays, and so does the mark."""
-    if not unfinished(root):
-        return
-    verify_files(root, _UNFINISHED)
+def _withdraw(root, scratch, names):
+    """Take back what an interrupted restore had put here, if unchanged since. Anything else stays, and so does the mark."""
+    try:
+        verify_files(root, _UNFINISHED)
+        placed = json.loads((root / _UNFINISHED).read_bytes() or b"{}")
+        good = type(placed) is dict and placed.keys() <= names
+    except (OSError, ValueError):
+        good = False
+    if not good:
+        raise BackupError("RESTORE_INCOMPLETE")
     aside = Path(tempfile.mkdtemp(prefix="undone-", dir=scratch))
-    for name, checksum in json.loads((root / _UNFINISHED).read_bytes()).items():
+    for name, checksum in placed.items():
         if os.path.lexists(root / name):
-            if not (root / name / _DB).is_file() or _checksum(root / name / _DB) != checksum:
+            if os.listdir(root / name) != [_DB] or _checksum(root / name / _DB) != checksum:
                 raise BackupError("RESTORE_INCOMPLETE")
             os.rename(root / name, aside / name)  # at once: never half a folder
-    _sync(root)
-    os.unlink(root / _UNFINISHED)
     _sync(root)
 
 
 def restore(config, source, *, now_ms):
     """Put a copy in the place of ledgers that do not exist. The program then asks for recover, as after a crash.
 
-    The caller must hold the lock of the program. After an interruption, the next restore undoes what that one had placed.
+    The caller must hold the lock of the program. From the first write to the end a mark keeps everybody else out:
+    whatever stops a restore, the accounts stay closed, and the next restore takes back what this one had placed.
     """
     source, root = private_dir(source), private_dir(config["root"])
     if root.stat().st_uid != os.geteuid():
@@ -163,15 +174,20 @@ def restore(config, source, *, now_ms):
     if set(known) != {row["account"] for row in rows} or any(
             known[row["account"]][name] != row[name] for row in rows for name in _POLICY):
         raise BackupError("BACKUP_OF_ANOTHER_CONFIGURATION")
+    names = {row["account"]: PaperLedger.folder(row["account"]) for row in rows}
+    if not unfinished(root):
+        if any(os.path.lexists(root / name) for name in names.values()):
+            raise BackupError("LEDGER_EXISTS")
+        _begin(root)
     for left in root.glob(_SCRATCH + "*"):  # of an interrupted restore: only a restore makes them, one at a time
         shutil.rmtree(left)
     scratch = Path(tempfile.mkdtemp(prefix=_SCRATCH, dir=root))
     try:
-        _withdraw(root, scratch)
+        _withdraw(root, scratch, set(names.values()))
         placed = {}
         for row in rows:
-            name = PaperLedger.folder(row["account"])
-            if os.path.lexists(root / name):
+            name = names[row["account"]]
+            if os.path.lexists(root / name):  # not ours: made by a client that had passed the check before the mark
                 raise BackupError("LEDGER_EXISTS")
             private_dir(source / name)
             verify_files(source / name, _DB)
@@ -190,15 +206,11 @@ def restore(config, source, *, now_ms):
             # What happened after the copy is not in it: the program must not go on as if it had only been stopped.
             engine.note("SERVICE_RESTORED", now_ms=now_ms, backup_ms=manifest["created_ms"])
             placed[name] = _checksum(scratch / name / _DB)
-        try:
-            _mark(root, scratch, placed)
-            for name in placed:
-                _publish(scratch / name, root / name)
-            os.unlink(root / _UNFINISHED)
-        except BaseException:
-            _withdraw(root, scratch)  # all the accounts or none
-            raise
-        _sync(root)
+        _mark(root, scratch, placed)
+        for name in placed:
+            _publish(scratch / name, root / name)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
+    os.unlink(root / _UNFINISHED)
+    _sync(root)
     return {"backup_ms": manifest["created_ms"], "accounts": [row["account"] for row in rows]}
