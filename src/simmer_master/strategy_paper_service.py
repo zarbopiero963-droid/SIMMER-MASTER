@@ -40,6 +40,7 @@ from .strategy_paper_backup import BackupError, backup, restore, unfinished
 
 _READ_ERRORS = (poly.ReadError, KalshiReadError)
 _GAME_EVERY_S, _GAME_PAUSE_S = 15, 0.5  # for one market; between two markets
+_START_EVERY_S = 300  # Kalshi: a route of its own for something that rarely changes
 _GAME_AHEAD_MS = 5000  # how far ahead of this clock the time of the provider can be
 _GAME_NOTE_EVERY_S = 600  # the same reason, for one market
 _CONFIRM_EVERY_S = 60  # a book that does not move, while something is held
@@ -100,6 +101,7 @@ class _Source:
         self.tokens, self.told, self.asked, self.streak, self.noted = {}, False, 0, 0, None
         self.trouble, self.recorded = None, None  # incident to record, and the one already recorded
         self.game = None  # what the provider last told of the game, if a rule asks for it
+        self.start = None  # (when it was read, published start of the game), likewise
         self.gameless, self.game_notes = None, {}  # why there is none, already recorded; code -> when it was last recorded
         self.view = {"state": "STARTING", "code": None, "accepted": 0, "refused": 0, "restarts": 0, "last_ok_ms": None,
                      "incident": None, "next_try_ms": None}
@@ -140,7 +142,7 @@ class _Source:
             self.view["refused"] += 1
             return self._state("DOWN", "BOOK_OLDER_THAN_LAST")  # typically the local clock went back
         self.service.guard(self.engine.serve_cashouts, snapshot, now_ms=now)
-        status = self.service.guard(self.engine.step, snapshot, now_ms=now, game=self.game)["status"]
+        status = self.service.guard(self.engine.step, snapshot, now_ms=now, game=self.game, start=self.start)["status"]
         if status == "NO_QUALIFIED_BOOK":
             return self._refuse(status)
         self.streak = 0
@@ -184,24 +186,28 @@ class _Source:
 
     async def _ask_game(self):
         """The game is a further channel: when it fails the prices go on, and the rules that need it wait."""
-        if not self.service.guard(self.engine.wants_game, list(self.tokens)):
-            self.game = None
+        live, start = self.service.guard(self.engine.wants_game, list(self.tokens))
+        self.game, self.start = self.game if live else None, self.start if start else None
+        if not live and not start:
             return
         try:
             async with self.service.game_turn:  # one at a time for the whole program
-                told = self._tell_game(await self._read_game())
+                told, code = await self._game_or_start(live, start)
                 await asyncio.sleep(_GAME_PAUSE_S)
         except _READ_ERRORS as exc:
             _refused(exc)
-            return self._no_game(exc.code)
-        if type(told) is str:
-            return self._no_game(told)
-        self.game = told
-        if told is not None:
+            told = code = exc.code
+        self.game = None if type(told) is str else told
+        if code:
+            self._no_game(code)
+        elif told is not None or start:
             self.gameless = None
 
+    def _why(self, told, start):
+        """What was told of the game, and why something asked for is missing."""
+        return told, told if type(told) is str else "START_UNKNOWN" if start and self.start is None else None
+
     def _no_game(self, code):
-        self.game = None
         if code != self.gameless and time.monotonic() - self.game_notes.get(code, -_GAME_NOTE_EVERY_S) >= _GAME_NOTE_EVERY_S:
             self.service.guard(self.engine.note, "GAME_UNAVAILABLE", now_ms=self.service.clock(), market=self.name(), code=code)
             self.gameless, self.game_notes[code] = code, time.monotonic()
@@ -255,6 +261,13 @@ class PolymarketSource(_Source):
         rest = self.service.readers.get("POLYMARKET_GAME", self.service.readers["POLYMARKET"])
         return (await asyncio.to_thread(rest.read, "game", version=self.reference["protocol_version"],
                                         condition=self.reference["condition"])).data
+
+    async def _game_or_start(self, live, start):
+        begun = self.service.clock()
+        seen = await self._read_game()
+        if start:
+            self.start = None if seen["starts_ms"] is None else (begun, seen["starts_ms"])
+        return self._why(self._tell_game(seen) if live else None, start)
 
     def _tell_game(self, seen):
         if seen["updated_ms"] is not None and seen["updated_ms"] < self.game_seen:
@@ -422,17 +435,23 @@ class KalshiSource(_Source):
     async def _read_game(self):
         """The provider gives no time of the data: what is known is when, between two reads, its clock moved."""
         begun, rest = self.service.clock(), self.service.readers["KALSHI_GAME"]
-        if self.event is None:
-            return None  # its market has not been read yet
         if self.milestone is None:
             self.milestone, code = await asyncio.to_thread(rest.find, self.event)
             if code:
                 return begun, {"code": code}
         return begun, await asyncio.to_thread(rest.read, self.milestone)
 
+    async def _game_or_start(self, live, start):
+        """The start has a route of its own: an answer about one never hides the other."""
+        if self.event is None:
+            return None, None  # its market has not been read yet
+        begun = self.service.clock()
+        if start and (self.start is None or not 0 <= begun - self.start[0] < _START_EVERY_S * 1000):
+            starts = await asyncio.to_thread(self.service.readers["KALSHI_GAME"].starts, self.event)
+            self.start = None if starts is None else (begun, starts)
+        return self._why(self._tell_game(await self._read_game()) if live else None, start)
+
     def _tell_game(self, seen):
-        if seen is None:
-            return None
         begun, facts = seen
         if facts["code"]:
             return facts["code"]

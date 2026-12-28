@@ -27,8 +27,8 @@ _HIGHEST, _LOWEST = Fraction(1), Fraction(1, 10**18)
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # To be raised by every change that an older program would misread, such as a limit it does not know:
 # it then refuses the account instead of trading without that limit. 2: the settings added after the first release.
-# 3: daily target, losses in a row, longest holding and hours of entry.
-_VERSION = 3
+# 3: daily target, losses in a row, longest holding and hours of entry. 4: the start of the game in a rule.
+_VERSION = 4
 _SCHEMA = (
     "CREATE TABLE ps_engine (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, halted INTEGER NOT NULL, halts INTEGER NOT NULL)",
     "CREATE TABLE ps_strategies (id TEXT PRIMARY KEY, token TEXT NOT NULL, spec TEXT NOT NULL, state TEXT NOT NULL,"
@@ -109,17 +109,18 @@ def _book_clock(snapshot, now_ms):
 
 # What a provider tells of the game itself. Older than this, or absent, a rule on it is UNKNOWN and nothing happens.
 GAME_MAX_AGE_S = 180
-GAME_FIELDS = {name: Field("decimal", timedelta(seconds=GAME_MAX_AGE_S))
-               for name in ("game_minute", "goals_home", "goals_away", "goals_total", "goals_difference")}
+START_MAX_AGE_S = 600  # how long the published start of a game is believed without reading it again
+_LIVE_FIELDS = ("game_minute", "goals_home", "goals_away", "goals_total", "goals_difference")
+GAME_FIELDS = {name: Field("decimal", timedelta(seconds=GAME_MAX_AGE_S)) for name in (*_LIVE_FIELDS, "minutes_to_start")}
 
 
-def uses_game(recipe):
+def uses_game(recipe, fields=GAME_FIELDS):
     """Whether any condition of a valid recipe reads the game."""
-    return any(_reads(branch.condition.root) for branch in compile_replay_strategy({"market": "m"} | recipe, GAME_FIELDS)[1])
+    return any(_reads(branch.condition.root, fields=fields) for branch in compile_replay_strategy({"market": "m"} | recipe, GAME_FIELDS)[1])
 
 
-def _reads(node, ops=None):
-    return node.field in GAME_FIELDS and (ops is None or node.op in ops) or any(_reads(child, ops) for child in node.children)
+def _reads(node, ops=None, fields=GAME_FIELDS):
+    return node.field in fields and (ops is None or node.op in ops) or any(_reads(child, ops, fields) for child in node.children)
 
 
 def _minutes(text):
@@ -929,12 +930,13 @@ class PaperStrategyEngine:
 
     # Evaluation ---------------------------------------------------------
 
-    def step(self, snapshot, *, now_ms, game=None):
+    def step(self, snapshot, *, now_ms, game=None, start=None):
         """Offer one reconciled book to every running strategy of its token.
 
         A rule sees this book; its action can only fill on a strictly later one,
         as in the R1 replay. A stop loss, take profit, trailing stop or hedge fills on this book.
         ``game``: (time published by the provider, {field: whole number}), from the caller's own trusted read.
+        ``start``: (time of the read, published start of the game), both in milliseconds.
         """
         now_ms = _ts(now_ms)
         with self._ledger._connect() as con:
@@ -944,7 +946,7 @@ class PaperStrategyEngine:
                 bids, asks = self._book(snapshot, getattr(snapshot, "token", None), now_ms)
             except ValueError:
                 return {"status": "NO_QUALIFIED_BOOK", "results": []}
-            results = []
+            game, results = self._game_fields(game) | self._start_field(start, snapshot.event_ms, now_ms), []
             ids = [row[0] for row in con.execute(
                 f"SELECT id FROM ps_strategies WHERE token=? AND {_WORKING} ORDER BY id", (snapshot.token,))]
             blocked = self._recovering(con, snapshot.token, snapshot.event_ms, now_ms)
@@ -1037,7 +1039,7 @@ class PaperStrategyEngine:
         stream = (OfflineRuleStream.from_checkpoint(branches, json.loads(row["rules"])) if row["rules"]
                   else OfflineRuleStream(branches))
         at = _EPOCH + timedelta(milliseconds=stamp)
-        action, _, _, _ = stream.advance(self._fields(bids, asks, at) | self._game_fields(game), at=at)
+        action, _, _, _ = stream.advance(self._fields(bids, asks, at) | game, at=at)
         decided = None
         after = _json(stream.checkpoint())
         if action is not None and refused and action.action == "buy":
@@ -1462,12 +1464,21 @@ class PaperStrategyEngine:
         at = _EPOCH + timedelta(milliseconds=stamp)
         return {name: Observation(value, at) for name, value in values.items() if name in GAME_FIELDS}
 
+    @staticmethod
+    def _start_field(start, book_ms, now_ms):
+        """Whole minutes, rounded down, so below zero from the published start on. A schedule has no age of its own
+        next to a book: only the read of it can be too old."""
+        if start is None or not 0 <= now_ms - start[0] <= START_MAX_AGE_S * 1000:
+            return {}
+        return {"minutes_to_start": Observation((start[1] - now_ms) // 60000, _EPOCH + timedelta(milliseconds=book_ms))}
+
     def wants_game(self, tokens):
-        """Whether a running strategy on these outcomes has a condition on the game."""
+        """Whether a running strategy on these outcomes has a condition on (the game being played, its start)."""
         with self._ledger._connect() as con:
             specs = [json.loads(spec) for token in tokens for spec, in con.execute(
                 "SELECT spec FROM ps_strategies WHERE token=? AND state='RUNNING'", (token,))]
-        return any("hedge" not in spec and uses_game(spec["recipe"]) for spec in specs)  # a hedge has no rules
+        return tuple(any("hedge" not in spec and uses_game(spec["recipe"], fields) for spec in specs)  # a hedge has no rules
+                     for fields in (_LIVE_FIELDS, ("minutes_to_start",)))
 
     @staticmethod
     def _row(con, strategy):

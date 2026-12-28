@@ -191,6 +191,32 @@ class LimitTests(EngineTests):
             self.assertEqual(self.step(3)["s"], ["ENTRY_HOURS_UNKNOWN"] * 2)
             self.assertIn("STOP_LOSS", self.step(4, bid="0.1", ask="0.9")["s"])
 
+    def test_the_minutes_to_the_start_of_the_game(self):
+        """Rounded down, below zero from the start on, and unknown when nobody has read it lately."""
+        start = 100000 * 1000
+        rules = {name: recipe(branch({"op": op, "field": "minutes_to_start", "value": value}))
+                 for name, op, value in (("ten", "EQ", 10), ("nine", "EQ", 9), ("zero", "EQ", 0), ("begun", "LT", 0))}
+        rules["not"] = recipe(branch({"op": "NOT", "children": [{"op": "GT", "field": "minutes_to_start", "value": 99999}]}))
+        for name, rule in rules.items():
+            self.add(name, rule, cap="1000")
+
+        def decided(second, start=start, read=None):
+            told = None if start is None else (second * 1000 if read is None else read, start)
+            out = self.engine.step(book(second), now_ms=second * 1000, start=told)
+            return {row["strategy"] for row in out["results"] if "DECIDED" in row["outcome"]}
+        self.assertEqual(decided(90000, None), set())
+        self.assertEqual(decided(99400), {"ten", "not"})
+        self.assertEqual(decided(99401), {"nine", "not"})
+        self.assertEqual(decided(99999), {"zero", "not"})
+        self.assertEqual(decided(100000), {"zero", "not"})
+        self.assertEqual(decided(100001), {"begun", "not"})
+        self.assertEqual(decided(100600, read=100000 * 1000), {"begun", "not"})
+        self.assertEqual(decided(100601, read=100000 * 1000), set())  # read more than ten minutes ago
+        self.assertEqual(decided(100602, read=100603 * 1000), set())  # or after now: a clock went back
+        self.assertEqual(self.engine.wants_game([TOKEN]), (False, True))
+        with self.assertRaisesRegex(EngineError, "^ENGINE_GAME_CROSS$"):
+            self.add("x", recipe(branch({"op": "CROSS_BELOW", "field": "minutes_to_start", "value": 60, "max_gap_s": 60})))
+
     def test_wrong_settings_are_refused(self):
         good = {"from": "18:00", "to": "20:00", "zone": "Europe/Rome"}
         for extra in ({"daily_target": "0"}, {"daily_target": 3}, {"max_losses": 0}, {"max_losses": 1001}, {"max_losses": "2"},

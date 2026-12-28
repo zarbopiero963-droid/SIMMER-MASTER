@@ -708,6 +708,20 @@ class LocalSafetyRegressionTests(ServiceCase):
         await asyncio.sleep(0.1)
         self.assertLessEqual(self.world.game_gets, seen + 1)  # with the program, its reads end too
 
+    async def test_the_start_is_known_before_the_game_and_for_any_sport(self):
+        """Each of the two is told on its own: a game not begun does not hide its start."""
+        starts = datetime.fromtimestamp(now() // 1000 + 1830, timezone.utc)
+        game = self.match(tag="tennis", live=False, startTime=starts.strftime("%Y-%m-%dT%H:%M:%SZ")) | {
+            "gameStartTime": starts.strftime("%Y-%m-%d %H:%M:%S+00")}
+        soon = {"op": "ONCE", "condition": {"op": "BETWEEN", "field": "minutes_to_start", "value": [20, 30]}}
+        engine = await self.play(soon, until=lambda e: self.strategy(e)["quantity"] == "2", game=game)
+        self.assertNotIn("GAME_UNAVAILABLE", self.kinds(engine))
+        self.root = self.root / "both"
+        self.root.mkdir(mode=0o700)
+        self.world = World()
+        engine = await self.play(soon, {"op": "GT", "field": "goals_total", "value": 0}, until=lambda e: self.strategy(e)["quantity"] == "2", game=game)
+        self.assertEqual([row["code"] for row in engine.events() if row["kind"] == "GAME_UNAVAILABLE"], ["SPORT_UNSUPPORTED"])
+
     async def test_a_game_that_is_not_known_never_decides(self):
         """Each rule would be true on a zero, on a guess or on the last known value."""
         rule = {"op": "NOT", "children": [{"op": "GT", "field": "goals_total", "value": 900}]}
@@ -1141,6 +1155,47 @@ class LocalSafetyRegressionTests(ServiceCase):
         self.assertEqual(self.world.game_gets, 4)
         self.assertIsNone(await ask(15, status="finished"))
         self.assertEqual(codes(), ["GAME_UNKNOWN", "GAME_NOT_LIVE"])
+
+    async def test_kalshi_the_start_is_read_now_and_then_without_the_game(self):
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI", rules=[branch({"op": "BETWEEN", "field": "minutes_to_start", "value": [0, 60]})])
+        program = self.service(kalshi=engine)
+        source = service_module.KalshiSource(program, engine, {"ticker": TICKER}, 60000)
+        at = program.clock = Mock(return_value=1798488000000)
+        source.tokens, source.event = {YES: None}, None
+        self.enterContext(self.fast())
+
+        def codes():
+            return [row["code"] for row in engine.events() if row["kind"] == "GAME_UNAVAILABLE"]
+
+        async def ask(after):
+            at.return_value += after * 1000
+            await source._ask_game()
+            return source.start and source.start[1] - 1798488000000, self.world.game_gets
+        self.assertEqual((await ask(0), codes()), ((None, 0), []))  # its market has not been read yet
+        source.event = "KXTEST-26"
+        self.assertEqual((await ask(0), codes()), ((None, 1), ["START_UNKNOWN"]))
+        self.world.milestones[0] |= {"type": "tennis_match", "start_date": "2026-12-28T21:00:00Z"}
+        self.assertEqual([await ask(after) for after in (15, 299, 1)], [(3600000, 2), (3600000, 2), (3600000, 3)])
+        self.world.milestones[0]["start_date"] = "2026-12-28T22:00:00Z"
+        self.assertEqual(await ask(300), (7200000, 4))  # moved by an hour
+        self.world.game_http = 500
+        self.assertEqual((await ask(300), codes()[1:]), ((7200000, 5), ["PROVIDER_HTTP_ERROR"]))  # the engine knows for how long it holds
+        self.world.game_http, self.world.milestones = 200, []
+        self.assertEqual(await ask(300), (None, 6))
+        engine.change("s", "stop", now_ms=at.return_value)
+        source.start = 1, 2
+        self.assertEqual(await ask(300), (None, 6))
+        self.assertIsNone(source.game)
+
+    async def test_kalshi_a_rule_on_the_start_decides_a_trade(self):
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI", rules=[branch({"op": "ONCE", "condition": {"op": "BETWEEN", "field": "minutes_to_start", "value": [0, 60]}})])
+        self.world.milestones[0]["start_date"] = datetime.fromtimestamp(now() / 1000 + 1800, timezone.utc).isoformat()
+        with self.fast():
+            async with self.running(self.service(kalshi=engine)):
+                await self.until(lambda: self.strategy(engine)["quantity"] == "2")
+        self.assertNotIn("GAME_UNAVAILABLE", self.kinds(engine))
 
     async def test_kalshi_an_accounting_error_of_the_game_is_never_lost(self):
         _, source, _, _ = self.clocked()

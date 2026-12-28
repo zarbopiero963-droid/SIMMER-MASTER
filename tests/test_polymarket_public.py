@@ -283,7 +283,8 @@ class PublicReadTests(unittest.TestCase):
 
         def row(**change):
             return market_row(tags=[{"id": "9", "slug": "soccer"}], events=[event | change])
-        self.assertEqual(game([row()]), {"tags": {"soccer"}, "live": True, "period": "2H", "score": (10, 2), "elapsed": 85, "updated_ms": 1798476103918})
+        self.assertEqual(game([row()]), {"tags": {"soccer"}, "live": True, "period": "2H", "score": (10, 2), "elapsed": 85, "updated_ms": 1798476103918,
+                                         "starts_ms": None})
         self.assertEqual(calls, [(GAMMA + "/markets/keyset", {"closed": "any", "condition_ids": CONDITION, "include_tag": "true",
                                                               "limit": "2", "version": "v2"})])
         for change, field in (({"score": "1:0"}, "score"), ({"score": "1-0 "}, "score"), ({"score": 1}, "score"), ({"score": "-1-0"}, "score"),
@@ -297,6 +298,11 @@ class PublicReadTests(unittest.TestCase):
                 self.assertFalse(game([row(**change)])["live"])
         self.assertEqual([game([row(elapsed=minute, period=period)])["elapsed"] for minute, period in (("1", "1H"), ("90", "2H"), ("119", "2H"))], [1, 90, 119])
         self.assertEqual(game([row(elapsed="", period="HT")])["score"], (10, 2))
+        for market, event_start, found in (("2026-12-28 20:00:00+00", "2026-12-28T20:00:00Z", 1798488000000), ("2026-12-28 20:00:00+00", "2026-12-28T20:30:00Z", None),
+                                           (None, "2026-12-28T20:00:00Z", None), ("2026-12-28 20:00:00+00", None, None), ("tonight", "tonight", None)):
+            with self.subTest(market=market, event=event_start):
+                self.assertEqual(game([row(startTime=event_start) | {"gameStartTime": market}])["starts_ms"], found)
+        self.assertIsNone(game([row() | {"events": [], "gameStartTime": "2026-12-28 20:00:00+00"}])["starts_ms"])
         for rows in ([], [row(), row()], [row() | {"conditionId": OTHER}]):
             with self.subTest(len(rows)), self.assertRaisesRegex(ReadError, "INSTRUMENT_MISMATCH"):
                 game(rows)

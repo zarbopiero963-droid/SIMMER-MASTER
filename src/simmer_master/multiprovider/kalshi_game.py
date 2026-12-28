@@ -80,20 +80,38 @@ class KalshiGameRead:
             raise ReadError("INVALID_RESPONSE")
         return _object(json.loads(body, parse_constant=_constant, object_pairs_hook=_unique))
 
+    def _game(self, event):
+        """The one milestone this event is primary for, or None: none, or which one?"""
+        event = _ticker(event)
+        raw = self._get(_MILESTONES, (("limit", str(_MOST)), ("related_event_ticker", event)))
+        rows = [_object(row) for row in _array(raw["milestones"])]
+        rows = [row for row in rows if event in [_ticker(x) for x in _array(row["primary_event_tickers"])]]
+        if any(_ID.fullmatch(_text(row["id"], 64)) is None for row in rows):
+            raise ValueError
+        return rows[0] if len(rows) == 1 and not raw.get("cursor") else None
+
+    def starts(self, event):
+        """Published start of the event's one game, of any sport, in milliseconds; None when it is not stated."""
+        try:
+            row = self._game(event)
+            if row is None or row.get("start_date") is None:
+                return None
+            at = datetime.fromisoformat(_text(row["start_date"], 64))
+            if at.tzinfo is None:
+                raise ValueError
+            return int(at.timestamp() * 1000)
+        except (ValueError, KeyError, TypeError, OverflowError, RecursionError) as exc:
+            if isinstance(exc, ReadError):
+                raise
+            raise ReadError("INVALID_RESPONSE") from None
+
     def find(self, event):
         """(id of the one soccer game this event is about, None) or (None, why not)."""
         try:
-            event = _ticker(event)
-            raw = self._get(_MILESTONES, (("limit", str(_MOST)), ("related_event_ticker", event)))
-            rows = [_object(row) for row in _array(raw["milestones"])]
-            rows = [(_text(row["id"], 64), _text(row["type"], 256)) for row in rows
-                    if event in [_ticker(x) for x in _array(row["primary_event_tickers"])]]
-            if any(_ID.fullmatch(name) is None for name, _ in rows):
-                raise ValueError
-            if not rows or len(rows) > 1 or raw.get("cursor"):
-                return None, "GAME_UNKNOWN"  # none, or which one?
-            (name, kind), = rows
-            return (name, None) if kind == SOCCER else (None, "SPORT_UNSUPPORTED")
+            row = self._game(event)
+            if row is None:
+                return None, "GAME_UNKNOWN"
+            return (row["id"], None) if _text(row["type"], 256) == SOCCER else (None, "SPORT_UNSUPPORTED")
         except (ValueError, KeyError, TypeError, RecursionError) as exc:
             if isinstance(exc, ReadError):
                 raise

@@ -334,6 +334,7 @@ non è in questa tabella viene rifiutato.
 | `game_minute` | minuto pubblicato | sì | sì | mai vero né falso | nessun feed PAPER |
 | `goals_home`, `goals_away` | gol casa, gol trasferta | sì | sì | mai vero né falso | nessun feed PAPER |
 | `goals_total`, `goals_difference` | somma; casa meno trasferta | sì | sì | mai vero né falso | nessun feed PAPER |
+| `minutes_to_start` | minuti interi all'inizio pubblicato, per difetto; negativi da quel momento in poi | sì | sì | sì | nessun feed PAPER |
 
 - Fonte Polymarket: riga pubblica del mercato (`score`, `elapsed`, `period`, `live`, `ended`, `updatedAt` dell'evento).
   Fonte Kalshi: `milestones`, per trovare l'unica partita dell'evento, poi `live_data` di quella partita. Letture ogni
@@ -359,6 +360,11 @@ non è in questa tabella viene rifiutato.
   **Due eccezioni, come per ogni altra lettura.** Se il provider rifiuta l'accesso (401, 403, 451) si ferma il feed di
   quel mercato. Se impone un limite di frequenza (429, o 503 con `Retry-After`) la pausa vale per tutti i mercati di
   quel provider. In entrambi i casi si fermano anche le protezioni e la posizione compare tra quelle non protette.
+- **`minutes_to_start`** è l'orario in calendario, non il fischio d'inizio: con un ritardo diventa negativo a partita non
+  cominciata, e se il provider sposta la partita segue il nuovo orario. Esempio: solo nell'ultima ora prima dell'inizio, `BETWEEN` 0 e 60. Fonte Polymarket:
+  orario del mercato, solo se il suo unico evento pubblica lo stesso; letto ogni 15 secondi circa. Fonte Kalshi: `start_date`
+  dell'unica `milestone` dell'evento; letto ogni 5 minuti circa. Se manca la condizione è sconosciuta (`GAME_UNAVAILABLE`,
+  codice `START_UNKNOWN`); se la lettura fallisce l'ultimo orario vale ancora 10 minuti.
 - **Ordine dei rami:** si valutano dall'alto e un ramo sconosciuto ferma quelli sotto. Mettere le regole sulla partita
   dopo quelle sul solo prezzo, altrimenti queste non scattano finché la partita non è in corso.
 - `CROSS_ABOVE` e `CROSS_BELOW` su questi campi sono rifiutati (`ENGINE_GAME_CROSS`): usare `GTE` o `LTE` dentro `ONCE`.
