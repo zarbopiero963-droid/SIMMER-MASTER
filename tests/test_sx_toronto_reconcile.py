@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -54,6 +55,7 @@ class ReconcileTests(unittest.TestCase):
         elif path == "/user/proxy":
             data = {"obv3ProxyWalletAddress": WALLET, "multisigSafeAddress": None, "deployed": True}
         elif path == "/fills-v3":
+            self.assertEqual((query["perPage"], query["sortAsc"]), ("100", "true"))
             rows = self.fills.get(query["orderId"], [])
             start = int(query.get("nextKey", 0))
             data = {"fills": rows[start:start + 2]} | ({"nextKey": str(start + 2)} if start + 2 < len(rows) else {})
@@ -132,10 +134,68 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual(self.one(), ("FILLS_INCOMPLETE", "INVIATO", None, STAKE))
         self.fill(1, "a", 1_000_000)
         self.assertEqual(self.one(), ("FILLS_INCOMPLETE", "INVIATO", None, STAKE))
-        self.fill(1, "b", 500_000, "FAILED")
-        self.assertEqual(self.one(), ("READ", "CONFERMATO", "TERMINAL_PARTIAL", 1_000_000))
+        self.fill(1, "b", 500_000)
+        self.assertEqual(self.one(), ("READ", "CONFERMATO", "TERMINAL_PARTIAL", 1_500_000))
         self.add(2, remaining=500_000)  # still open: the same doubt
         self.assertEqual(self.one("i2"), ("FILLS_INCOMPLETE", "INVIATO", None, STAKE))
+        self.add(3, status="INACTIVE", reason="FILLED", remaining=20_000)  # the dust is stated: nothing to guess
+        self.fill(3, "c", STAKE - 90_000)
+        self.assertEqual(self.one("i3"), ("FILLS_INCOMPLETE", "INVIATO", None, STAKE))
+
+    def test_a_failed_fill_does_not_stand_for_a_missing_one(self):
+        self.add(1, status="INACTIVE", reason="USER_REQUESTED", remaining=1_500_000)
+        self.fill(1, "a", 500_000, "FAILED")
+        self.assertEqual(self.one(), ("FILLS_INCOMPLETE", "INVIATO", None, STAKE))
+        self.fill(1, "b", 500_000)
+        self.assertEqual(self.one(), ("READ", "CONFERMATO", "TERMINAL_PARTIAL", 500_000))
+
+    def test_a_partial_list_does_not_undo_what_was_proven(self):
+        """Once the order is forgotten, a contradiction could never be settled again."""
+        settlement = {"outcome": 1, "settleReturnAmount": "2500000", "settleFeeAmount": "0", "settleCeRefundAmount": "0"}
+        for number, forgotten, changed in ((1, True, False), (2, False, False), (3, True, True)):
+            with self.subTest(forgotten=forgotten, changed=changed):
+                name = self.add(number, status="INACTIVE", reason="FILLED", remaining=0)
+                self.fill(number, "a", 1_000_000)
+                self.fill(number, "b", 1_000_000)
+                proven = ("CONFERMATO", "TERMINAL_FULL", STAKE)
+                self.assertEqual(self.one(name), ("READ", *proven))
+                if forgotten:
+                    del self.orders[number]
+                complete = self.fills[oid(number)]
+                settled = [row | {"status": "SETTLED", "settlement": settlement,
+                                  "updatedAt": "2026-12-28T02:00:00.000Z"} for row in complete]
+                for partial in ([], complete[:1], complete[1:], settled[:1])[slice(3) if not changed else slice(3, 4)]:
+                    self.fills[oid(number)] = partial
+                    expected = ("ESITO_INCERTO", "TERMINAL_FULL", STAKE) if changed else proven
+                    self.assertEqual(self.one(name), ("FILLS_INCOMPLETE", *expected))
+                self.fills[oid(number)] = complete if not changed else settled
+                if not changed:
+                    self.assertEqual(self.one(name), ("ORDER_NOT_FOUND" if forgotten else "READ", *proven))
+                    self.fills[oid(number)] = settled
+                self.now += 1
+                self.reconciler().run()
+                report = self.journal.intent(self.account, name)
+                self.assertEqual((report["held"], report["realized_pnl"], report["accounting_complete"]),
+                                 (0, 3_000_000, True))
+
+    def test_a_view_the_ledger_does_not_accept_is_not_called_read(self):
+        self.add(1)
+        self.now += 3600  # a clock ahead, then corrected
+        self.assertEqual(self.one()[0], "READ")
+        self.now -= 3600
+        self.order(1, "INACTIVE", "EXPIRED", revision=1)
+        self.assertEqual(self.one(), ("NOT_ACCEPTED", "INVIATO", "OPEN", STAKE))
+        self.add(2, status="INACTIVE", reason="SOMETHING_NEW")
+        self.assertEqual(self.one("i2"), ("NOT_ACCEPTED", "INVIATO", None, STAKE))
+
+    def test_open_orders_are_read_before_those_waiting_for_settlement(self):
+        for number in (1, 2):
+            self.add(number, status="INACTIVE", reason="FILLED", remaining=0)
+            self.fill(number, f"f{number}", STAKE)
+        self.reconciler().run()
+        self.add(3)
+        self.now += 1
+        self.assertEqual([r["intent_id"] for r in self.reconciler().run()], ["i3", "i1", "i2"])
 
     def test_an_order_closed_without_fills_frees_the_stake(self):
         self.add(1, status="INACTIVE", reason="NO_LIQUIDITY", tif="IOC")
@@ -165,19 +225,36 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual(self.journal.intent(self.account, "i1")["held"], STAKE)
 
     def test_a_refusal_for_everyone_stops_the_round(self):
-        for number in (1, 2, 3):
+        for number in (1, 2, 3, 4):
             self.add(number)
-        for status, code in ((401, "PROVIDER_UNAUTHENTICATED"), (403, "PROVIDER_DENIED"),
-                             (429, "PROVIDER_RATE_LIMIT"), (503, "PROVIDER_UNAVAILABLE")):
-            for path in ("/orders-v3/" + oid(2), "/fills-v3"):
-                with self.subTest(status=status, path=path):
-                    self.override = {path: (status, None)}
-                    self.calls.clear()
-                    codes = [r["read"] for r in self.reconciler().run()]
-                    self.assertEqual(codes, ["READ", code, "NOT_READ"] if "orders" in path else [code] + ["NOT_READ"] * 2)
-                    self.assertNotIn("/orders-v3/" + oid(3), self.calls)
-                    self.assertEqual({r["held"] for r in self.reconciler().run()}, {STAKE})
-                    self.now += 1
+        path = "/orders-v3/"
+
+        def codes(*refused, status):
+            self.override = {path + oid(n): (status, None) for n in refused}
+            self.calls.clear()
+            self.now += 1
+            reports = self.reconciler().run()
+            self.assertEqual({r["held"] for r in reports}, {STAKE})
+            return [r["read"] for r in reports]
+        for status, code in ((401, "PROVIDER_UNAUTHENTICATED"), (429, "PROVIDER_RATE_LIMIT")):
+            self.assertEqual(codes(2, status=status), ["READ", code, "NOT_READ", "NOT_READ"])
+            self.assertNotIn(path + oid(3), self.calls)
+        for status, code in ((403, "PROVIDER_DENIED"), (503, "PROVIDER_UNAVAILABLE")):
+            # One order alone must not keep all the younger ones from being read, round after round.
+            self.assertEqual(codes(1, 3, status=status), [code, "READ", code, "READ"])
+            self.assertEqual(codes(1, 2, 3, status=status), [code, code, "NOT_READ", "NOT_READ"])
+            self.assertNotIn(path + oid(3), self.calls)
+        self.override = {"/fills-v3": (503, None)}
+        self.assertEqual([r["read"] for r in self.reconciler().run()], ["PROVIDER_UNAVAILABLE"] * 2 + ["NOT_READ"] * 2)
+        reconciler, self.override = self.reconciler(), {}
+        reconciler._request = lambda *_: (_ for _ in ()).throw(runtime.ReadError("TORONTO_TRANSPORT_FAILED"))
+        self.assertEqual([r["read"] for r in reconciler.run()], ["TORONTO_TRANSPORT_FAILED"] * 2 + ["NOT_READ"] * 2)
+
+    def test_an_unusable_ledger_is_not_an_answer_of_the_provider(self):
+        self.add(1)
+        with patch.object(self.journal, "observe", side_effect=sqlite3.OperationalError("database is locked")):
+            with self.assertRaises(sqlite3.OperationalError):
+                self.reconciler().run()
 
     def test_a_bad_answer_about_one_order_does_not_stop_the_others(self):
         for number in (1, 2):
@@ -227,7 +304,7 @@ class ReconcileTests(unittest.TestCase):
             return 200, {"order": self.orders[1]}
         self.override = {"/orders-v3/" + oid(1): slow}
         report, = self.reconciler().run()
-        self.assertEqual((report["read"], report["detail"], self.now), ("READ", None, NOW + 1000))
+        self.assertEqual((report["read"], report["detail"], self.now), ("NOT_ACCEPTED", None, NOW + 1000))
 
     def test_every_request_waits_for_the_previous_one(self):
         self.add(1)
@@ -264,6 +341,8 @@ class ReconcileTests(unittest.TestCase):
         self.assertEqual((status, json.loads(out)[0]["read"]), (0, "READ"))
         for private in (KEY, WALLET, USER, str(self.root)):
             self.assertNotIn(private, out)
+        self.override = {"/fills-v3": (500, None)}
+        self.assertEqual(run(self.root / "journal.sqlite3")[0], 1)
         self.assertEqual(run(self.root / "mistyped"), (2, "", "SX_TORONTO_RECONCILE_BLOCKED\n"))
         self.assertFalse((self.root / "mistyped").exists())
 

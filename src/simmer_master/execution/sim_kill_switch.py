@@ -87,7 +87,10 @@ class AutomationKillSwitch:
         return self.state() != "RUNNING"
 
     def set(self, halted: bool):
-        """Atomically write a private state file (0600)."""
+        """Atomically write a private state file (0600).
+
+        An error may come after the change took effect: check ``state`` again.
+        """
         if type(halted) is not bool:
             raise ValueError("Kill switch state must be a boolean")
         data = json.dumps({"schema_version": "1", "automation_halted": halted},

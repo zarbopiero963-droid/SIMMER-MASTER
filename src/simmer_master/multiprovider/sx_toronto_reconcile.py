@@ -21,18 +21,26 @@ from .sx_v3_read import ORIGIN, TORONTO, ReadError, SXV3Read, _decode_response
 _MAX_FILL_PAGES = 20
 _ORDER_ID = re.compile(r"0x[0-9a-fA-F]{64}")
 _UNITS = re.compile(r"[0-9]{1,19}")
-# The provider refuses everything, not one order: asking again for the next one is useless.
-_STOP = frozenset({"PROVIDER_UNAUTHENTICATED", "PROVIDER_DENIED", "PROVIDER_RATE_LIMIT", "PROVIDER_UNAVAILABLE"})
+# Refusals of the key itself, and those that may also concern a single order: these stop a round when repeated.
+_STOP = frozenset({"PROVIDER_UNAUTHENTICATED", "PROVIDER_RATE_LIMIT"})
+_STOP_TWICE = frozenset({"PROVIDER_DENIED", "PROVIDER_UNAVAILABLE", "TRANSPORT_FAILED", "TORONTO_TRANSPORT_FAILED"})
+_LEARNT = frozenset({"READ", "ORDER_NOT_FOUND", "FILLS_INCOMPLETE"})
 
 
-def _fills_missing(order, fills):
-    """True when the order itself reports more filled than the fills already published."""
-    if order is None or order.get("inactiveReason") == "FILLED":
-        return False  # a filled order may have discarded some dust: the reducer knows how much is allowed
-    amounts = [order.get("totalBetSize"), order.get("remainingSize"), *(row.get("fillAmount") for row in fills)]
+def _less_filled(order, fills):
+    """True when the order reports more filled than the fills already published.
+
+    A failed fill explains nothing: whether it gives its size back to the order is not documented.
+    """
+    if order is None:
+        return False
+    amounts = [order.get("totalBetSize"), order.get("remainingSize"),
+               *(row.get("fillAmount") for row in fills if row.get("status") != "FAILED")]
     if any(type(value) is not str or _UNITS.fullmatch(value) is None for value in amounts):
         return True
     total, remaining, *filled = map(int, amounts)
+    if order.get("inactiveReason") == "FILLED" and remaining == 0:
+        return False  # it may have discarded some dust: the reducer knows how much is allowed
     return total - remaining > sum(filled)
 
 
@@ -94,28 +102,45 @@ class TorontoReconciler:
             raise ReadError("INVALID_RESPONSE")
         # Read after the order: a closed order can no longer gain a fill that this list would miss.
         fills = self._fills(order_id)
-        missing = _fills_missing(order, fills)
+        complete = None
+
+        def is_complete(known):
+            # Without the order nothing else tells a partial list, and a fill cannot disappear.
+            nonlocal complete
+            complete = not _less_filled(order, fills) and known <= {row["id"] for row in fills}
+            return complete
         self._journal.observe(self.account, intent_id, order=order, fills=fills, observed_ms=observed_ms,
-                              fresh_since_ms=observed_ms, complete=not missing, now_ms=observed_ms)
-        return "ORDER_NOT_FOUND" if order is None else "FILLS_INCOMPLETE" if missing else "READ"
+                              fresh_since_ms=observed_ms, complete=is_complete, now_ms=observed_ms)
+        if complete is False:
+            return "FILLS_INCOMPLETE"
+        if order is None:
+            return "ORDER_NOT_FOUND"
+        accepted_ms = self._journal.intent(self.account, intent_id)["accepted_ms"]
+        return "READ" if accepted_ms == observed_ms else "NOT_ACCEPTED"
 
     def run(self):
-        """Reconcile once every unresolved intent of this owner. Return their reports, oldest first."""
-        reports, stopped = [], None
-        for intent_id in self._journal.unresolved(self.account):
-            code = stopped
-            if code is None:
+        """Reconcile once every unresolved intent of this owner and return their reports.
+
+        Orders not known to be closed come first: the provider forgets them minutes after they close.
+        """
+        pending = [self._journal.intent(self.account, name) for name in self._journal.unresolved(self.account)]
+        pending.sort(key=lambda report: (report["detail"] or "").startswith("TERMINAL"))
+        reports, stopped, refused = [], False, False
+        for intent_id in (report["intent_id"] for report in pending):
+            code = "NOT_READ"
+            if not stopped:
                 try:
                     code = self.reconcile(intent_id)
                 except ReadError as error:
                     code = error.code
-                    stopped = "NOT_READ" if code in _STOP else None
                 except JournalError as error:
                     code = str(error)
                 except (sqlite3.Error, OSError):
                     raise  # the ledger itself is unusable
                 except ValueError:
                     code = "EVIDENCE_REJECTED"
+                stopped = code in _STOP or refused and code in _STOP_TWICE
+                refused = code in _STOP_TWICE
             reports.append(self._journal.intent(self.account, intent_id) | {"read": code})
         return tuple(reports)
 
@@ -134,7 +159,7 @@ def main(argv=None):
         print("SX_TORONTO_RECONCILE_BLOCKED", file=sys.stderr)
         return 2
     print(json.dumps(reports, sort_keys=True))
-    return 0
+    return 0 if all(report["read"] in _LEARNT for report in reports) else 1
 
 
 if __name__ == "__main__":

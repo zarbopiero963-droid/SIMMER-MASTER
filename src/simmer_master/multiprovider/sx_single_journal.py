@@ -490,6 +490,8 @@ class SXSingleJournal:
         otherwise a missing order proves nothing. It can never end a conflict.
         Every valid order and fill supplied is remembered, even from a view that
         proves no outcome, and a later view must account for all of them.
+        ``complete`` may be a function of the fill ids already on record, called
+        while the ledger is held: a list that lacks one of them is not complete.
         """
         scope = self._scope(account)
         _integer(now_ms, 0, MAX_UNITS)
@@ -516,11 +518,14 @@ class SXSingleJournal:
             if type(order) is dict and order.get("percentageOdds") != str(intent.percentage_odds):
                 raise JournalError("ORDER_ODDS_MISMATCH")
             view = _view_evidence(binding, order, fills)
+            seen = json.loads(row["seen"]) if row["seen"] else {}
+            if callable(complete):
+                prefix = _key(binding) + ":fill:"
+                complete = complete(frozenset(k.removeprefix(prefix) for k in seen if k.startswith(prefix)))
             result = reconcile_fixture(
                 binding, account=intent.account, intent_id=intent.intent_id, chain_id=TORONTO_CHAIN_ID,
                 observed=observed_ms, fresh_since=fresh_since_ms, complete=complete, order=order, fills=fills,
                 previous=previous)
-            seen = json.loads(row["seen"]) if row["seen"] else {}
             conflict_ms = row["conflict_ms"]
             accepted = (result.state not in ("UNKNOWN", "CONFLICT") and _covers(view, seen)
                         and (conflict_ms is None or observed_order is not None and observed_ms > conflict_ms))
@@ -562,6 +567,7 @@ class SXSingleJournal:
                     "detail": row["result"], "create_ack": row["ack"], "cancel_ack": row["cancel_ack"],
                     "order_id": row["order_id"], "client_order_id": row["client_id"],
                     "stake": row["stake"], "held": row["held"], "realized_pnl": row["realized"],
+                    "accepted_ms": row["checkpoint"] and json.loads(row["checkpoint"])["observed"],
                     "reported_fees": row["fees"], "accounting_complete": not row["incomplete"],
                     "evidence": "CALLER_SUPPLIED", "executable": False}
 
