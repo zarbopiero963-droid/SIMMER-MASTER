@@ -21,7 +21,7 @@ import re
 import signal
 import sqlite3
 import sys
-from threading import Thread
+from threading import Event, Thread
 import time
 
 from .execution.paper import PaperLedger, PollEvidence, Snapshot
@@ -37,6 +37,8 @@ from .strategy_paper import DENIALS, EngineError, PaperStrategyEngine
 _READ_ERRORS = (poly.ReadError, KalshiReadError)
 _RESULT_EVERY_S, _RATE_PAUSE_S, _MAX_PAUSE_S, _MAX_FILE = 60, 300, 300, 256 * 1024
 _SELECT_EVERY_S = 600
+_PAGE_PAUSE_S = 1  # between two pages: the feeds of the same provider use one channel
+_ADD_AT_ONCE = 5  # markets added in one go: feeds and protections wait meanwhile
 _PAGES = 10  # of 200 events for one series: beyond this the choice would be made on a part of them
 _SERIES, _LABEL = re.compile(r"[A-Za-z0-9_.-]{1,64}"), re.compile(r"[^\x00-\x1f\x7f]{1,200}")
 _DOWN_AFTER = 10  # refused books in a row
@@ -312,22 +314,27 @@ class KalshiSource(_Source):
         return value
 
     @staticmethod
-    def select(rest, selection, *, now):
+    def select(rest, selection, *, now, leave=lambda: False):
         """(markets in order of start, counts of those left out). What is not published is left out, never guessed.
 
-        The start is the one of the milestone the event is primary for; two different ones are no start.
+        The start is the one of the milestone the event is primary for; two different ones are no start, and
+        neither is one next to a milestone without date or type. `leave` waits before a further page, or ends it.
         """
-        starts, events, left = {}, {}, Counter()
+        starts, events, left, begun = {}, {}, Counter(), False
         for series in selection["series"]:
             cursor = None
             for _ in range(_PAGES):
+                if begun and leave():
+                    raise ServiceError("SELECTION_STOPPED")
+                begun = True
                 page = rest.read("GetEvents", series_ticker=series, status="open", limit=200, with_nested_markets=True,
                                  with_milestones=True, **({} if cursor is None else {"cursor": cursor}))
                 events.update((row["event_ticker"], row) for row in page.data["events"])
                 for row in page.data.get("milestones", ()):
-                    if row.get("start_date") is not None and row.get("type") is not None:
-                        for ticker in row.get("primary_event_tickers", ()):
-                            starts.setdefault(ticker, set()).add((datetime.fromisoformat(row["start_date"]), row["type"]))
+                    whole = row.get("start_date") is not None and row.get("type") is not None
+                    for ticker in row.get("primary_event_tickers", ()):
+                        starts.setdefault(ticker, set()).add(
+                            (datetime.fromisoformat(row["start_date"]), row["type"]) if whole else None)
                 cursor = page.cursor
                 if cursor is None:
                     break
@@ -336,7 +343,7 @@ class KalshiSource(_Source):
         found = []
         for ticker, event in events.items():
             known = starts.get(ticker, set())
-            if len(known) != 1:
+            if len(known) != 1 or None in known:
                 left["NO_SINGLE_START"] += 1
                 continue
             (start, kind), = known
@@ -353,7 +360,8 @@ class KalshiSource(_Source):
                         left["OUTCOME"] += 1
                     else:
                         found.append((begins, market["ticker"]))
-        return [("kalshi." + selection["side"] + "." + ticker, {"ticker": ticker}) for _, ticker in sorted(found)], left
+        return [("kalshi." + selection["side"] + "." + ticker, {"ticker": ticker}, begins)
+                for begins, ticker in sorted(found)], left
 
     async def run(self):
         service, ticker = self.service, self.reference["ticker"]
@@ -412,6 +420,7 @@ class PaperService:
         self.publish, self.notify, self.clock, self.open_socket = publish, notify, clock, open_socket
         self.started, self.sources, self.unbound, self.leaving = clock(), {}, {}, []
         self.searches, self.searching = {}, None  # (account, group) -> how the last search for markets went
+        self.ending = Event()  # tells a search in its own thread not to ask for another page
         self.retired = {}  # retain diagnostic evidence until the task is fully retired
         self.telling, self.exposed, self._notices_end = None, {}, None
         # A newly started process has not inspected its local notification
@@ -428,16 +437,33 @@ class PaperService:
                 except FeedError:  # ledger busy: at the next round
                     continue
                 self.searches = {key: view for key, view in self.searches.items() if key[0] != account or key[1] in chosen}
-                for group, selection in chosen.items():
+                for group, (selection, due) in chosen.items():
                     before = self.searches.get((account, group))
-                    if before is not None and before["selection"] == selection and (
-                            before["state"] in DENIALS or time.monotonic() - before["began"] < _SELECT_EVERY_S):
-                        continue  # after a provider's refusal only new filters, or a new start of the program, ask again
-                    view = {"state": "OK", "code": None, "at_ms": self.clock(), "selection": selection, "began": time.monotonic()}
+                    if before is not None and before["selection"] == selection:
+                        if before["state"] in DENIALS:  # only new filters, or a new start of the program, ask again
+                            if not before["told"]:
+                                with suppress(FeedError):  # ledger busy: at the next round
+                                    self.guard(engine.note, "SELECTION_REFUSED", now_ms=self.clock(), group=group, code=before["code"])
+                                    before["told"] = True
+                            continue
+                        if time.monotonic() - before["began"] < _SELECT_EVERY_S:
+                            continue
+                    if not due:
+                        continue
+                    view = {"state": "OK", "code": None, "at_ms": self.clock(), "selection": selection,
+                            "began": time.monotonic(), "told": False}
                     try:
-                        found, left = await asyncio.to_thread(SOURCES[provider].select, self.readers[provider], selection, now=self.clock())
-                        added = self.guard(engine.add_selected, group, selection, found, provider=provider, now_ms=self.clock())
-                        view.update(found=len(found), added=len(added), left_out=dict(left))
+                        found, left = await asyncio.to_thread(SOURCES[provider].select, self.readers[provider], selection,
+                                                              now=self.clock(), leave=lambda: self.ending.wait(_PAGE_PAUSE_S))
+                        view.update(found=len(found), added=0, left_out=left)
+                        for first in range(0, len(found), _ADD_AT_ONCE):
+                            answer = self.guard(engine.add_selected, group, selection, found[first:first + _ADD_AT_ONCE],
+                                                provider=provider, now_ms=self.clock())
+                            if answer is None:
+                                break
+                            view["added"] += len(answer[0])
+                            left.update(answer[1])
+                            await asyncio.sleep(0)
                     except AccountingStopped:
                         raise
                     except ServiceError as exc:
@@ -627,7 +653,7 @@ class PaperService:
                 "poll_ms": int(self.poll * 1000),
                 "feeds": [{"account": key[0], "market": source.name(), **source.view}
                           for key, (source, _) in sorted(self.sources.items())],
-                "selections": [{"account": account, "group": group, **{k: v for k, v in view.items() if k not in ("selection", "began")}}
+                "selections": [{"account": account, "group": group, **{k: v for k, v in view.items() if k not in ("selection", "began", "told")}}
                                for (account, group), view in sorted(self.searches.items())],
                 "notices": self.notices,
                 "unprotected": {account: rows for account, rows in self.exposed.items() if rows},
@@ -655,6 +681,7 @@ class PaperService:
         finally:
             for _, _, engine in self.accounts.values():
                 engine.disarm()  # first: nothing may fill while the feeds are closing
+            self.ending.set()
             self.searching.cancel()
             self.leaving.append(self.searching)
             for key in list(self.sources):

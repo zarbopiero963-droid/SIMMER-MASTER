@@ -140,6 +140,7 @@ def management_server(config, grants, client, *, clock=time.time):
             status = read_status(current["root"], now=now_ms())
             # Other accounts are none of this client's business.
             return status | {"feeds": [row for row in status.get("feeds", []) if row["account"] == account],
+                             "selections": [row for row in status.get("selections", []) if row["account"] == account],
                              "without_feed": status.get("without_feed", {}).get(account, []),
                              "unprotected": status.get("unprotected", {}).get(account, [])}
         provider, _, engine = open_accounts(current, account)[account]

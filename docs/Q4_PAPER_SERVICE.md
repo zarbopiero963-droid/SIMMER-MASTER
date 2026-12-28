@@ -182,14 +182,29 @@ suoi filtri per sport e data non sono ancora qualificati.
 
 - `series`: da 1 a 20 serie Kalshi; una serie identifica lega e tipo di mercato;
 - `types` (facoltativo): tipo pubblicato dell'evento, cioè lo sport;
-- `outcomes` (facoltativo): testo esatto dell'esito YES. Senza, si prendono **tutti** i
-  mercati dell'evento;
+- `outcomes` (facoltativo): testo esatto dell'esito YES. Senza, si prendono i
+  mercati di tutti gli esiti, finché ci sono posti: un evento può entrare a metà;
 - `from_h`, `within_h`: inizio tra quante ore, al massimo 60 giorni.
 
-L'inizio è `start_date` della milestone di cui l'evento è primario. Se manca, o se ce ne
-sono due diversi, l'evento è escluso: non si usa la chiusura del mercato al suo posto. Lo
-stato mostra in `selections` quanti ne ha trovati, aggiunti ed esclusi, e perché. La
-ricerca si ripete ogni 10 minuti e legge tutte le pagine; oltre 2000 eventi per serie non
-sceglie su dati parziali (`SELECTION_TOO_WIDE`). Un rifiuto del provider non si ritenta
-fino a nuovi filtri o al riavvio del programma. Provata solo offline: la copertura reale
-delle milestone per campionato è da verificare con una lettura autentica.
+L'inizio è `start_date` della milestone di cui l'evento è primario. Se manca, se ce ne sono
+due diversi o se una milestone dello stesso evento è senza data o tipo, l'evento è escluso:
+non si usa la chiusura del mercato al suo posto. L'inizio si ricontrolla al momento
+dell'aggiunta. Un mercato che non si può aggiungere (nome già usato, identificativo troppo
+lungo, già concluso, legato ad altro) è escluso e contato; gli altri proseguono.
+
+Lo stato mostra in `selections` l'ultima ricerca di ogni gruppo: trovati, aggiunti, esclusi e
+perché. Resta visibile anche a gruppo pieno, fermo o sospeso, finché la ricerca è attiva.
+
+- La ricerca si ripete ogni 10 minuti e legge tutte le pagine, con un secondo di pausa fra una
+  e l'altra. Usa lo stesso canale dei feed Kalshi: ogni pagina lenta li fa attendere, e un
+  limite di frequenza del provider ferma insieme ricerca e feed.
+- Oltre 2000 eventi per serie non sceglie su dati parziali (`SELECTION_TOO_WIDE`). Un evento
+  malformato fa rifiutare tutta la lettura.
+- Un rifiuto, `SELECTION_TOO_WIDE` compreso, produce un avviso `SELECTION_REFUSED` e non si
+  ritenta fino a nuovi filtri o al riavvio del programma.
+- All'arresto non si chiedono altre pagine: si attende al massimo quella in corso.
+
+Provata solo offline. Con una lettura autentica vanno verificati, sui campionati scelti: la
+copertura delle milestone; che `start_date` sia l'inizio della partita; che
+`primary_event_tickers` leghi l'evento alla partita anche per le serie diverse dal vincitore;
+i valori di `type`; la stabilità del testo dell'esito (`yes_sub_title`).
