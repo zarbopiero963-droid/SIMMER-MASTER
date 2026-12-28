@@ -90,3 +90,5 @@ revoca con l'ID del grant, il pannello la conferma. L'audit mostra solo le ultim
 
 Nei vecchi tentativi l'audit riporta `claim_recorded`: dice se la presa in carico
 fu registrata nel Journal. Non dimostra un invio HTTP.
+`false` non esclude che la presa in carico ci sia stata: significa solo che la
+registrazione non è confermata.
