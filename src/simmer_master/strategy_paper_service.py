@@ -723,7 +723,8 @@ class PaperService:
         begun = []
         try:
             for engine in held or engines:  # one refusal stops the program: the other accounts did not start
-                self.guard(engine.note, "SERVICE_STARTED", now_ms=self.started)
+                if self.guard(engine.note, "SERVICE_STARTED", now_ms=self.started) is False and not held:
+                    raise AccountingStopped("UNCLEAN_SERVICE_STATE")  # its first market was added since the check
                 begun.append(engine)
         except (FeedError, AccountingStopped):
             for engine in () if held else begun:  # nothing ran: they must not look interrupted
