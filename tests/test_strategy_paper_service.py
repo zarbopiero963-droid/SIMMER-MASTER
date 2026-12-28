@@ -559,6 +559,63 @@ class LocalSafetyRegressionTests(ServiceCase):
         self.assertEqual(self.kinds(engine).count("SERVICE_STOPPED"), 0)
         self.assertTrue(engine.events()[-1]["recovery_required"])
 
+    async def test_recovery_after_a_crash_keeps_the_position_and_waits_for_good_books(self):
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI", stop_loss="0.5")
+        async with self.running(self.service(kalshi=engine)):
+            await self.until(lambda: self.strategy(engine)["quantity"] == "2")
+        engine.note("SERVICE_STARTED", now_ms=now())  # a run that never recorded its end
+        with engine._ledger._connect() as con:
+            con.execute("UPDATE ps_strategies SET pending=?", (json.dumps({"side": "BUY"}),))
+        before, gets = engine._ledger.state(), self.world.gets
+        found = engine.recover(confirm=False, now_ms=now())
+        self.assertEqual((found["needed"], found["confirmed"], found["denied"]), (True, False, []))
+        self.assertEqual(found["holdings"], [{"strategy": "s", "token": YES, "quantity": "2"}])
+        with self.assertRaisesRegex(AccountingStopped, "UNCLEAN_SERVICE_STATE"):
+            await asyncio.wait_for(self.service(kalshi=engine).run(asyncio.Event()), 1)
+        self.assertTrue(engine.recover(confirm=True, now_ms=now())["confirmed"])
+        self.assertEqual((engine._ledger.state(), self.world.gets), (before, gets))
+        self.assertEqual([(row["code"], row["class"], row["closed_ms"]) for row in engine.incidents()][:1],
+                         [("UNCLEAN_STOP", "TEMPORARY", None)])
+        self.assertEqual(engine.exposed()[0]["strategy"], "s")
+        with engine._ledger._connect() as con:
+            self.assertEqual(con.execute("SELECT pending FROM ps_strategies").fetchall(), [(None,)])
+        self.assertFalse(engine.recover(confirm=True, now_ms=now())["needed"])  # once
+        self.assertEqual(self.kinds(engine).count("SERVICE_RECOVERED"), 1)
+        async with self.running(self.service(kalshi=engine)):
+            await self.until(lambda: engine.incidents()[0]["closed_ms"] is not None)
+        started = [row for row in engine.events() if row["kind"] == "SERVICE_STARTED"][-1]
+        self.assertFalse(started["after_crash"])
+        closed = next(row["seq"] for row in engine.events() if row["kind"] == "INCIDENT_CLOSED")
+        fills = [row["seq"] for row in engine.events() if row["receipt"] is not None]
+        self.assertFalse([seq for seq in fills if started["seq"] < seq < closed])  # no entry before the good books
+
+    async def test_recovery_never_reopens_a_provider_denial(self):
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI")
+        engine.incident([YES], "REVOKED", code="REST_DENIED", now_ms=now())
+        engine.note("SERVICE_STARTED", now_ms=now())
+        found = engine.recover(confirm=True, now_ms=now())
+        self.assertEqual(found["denied"], [{"token": YES, "class": "REVOKED", "code": "REST_DENIED"}])
+        self.assertEqual([(row["class"], row["code"]) for row in engine.incidents()], [("REVOKED", "REST_DENIED")])
+        program = self.service(kalshi=engine)
+        async with self.running(program):
+            await self.until(lambda: program.sources)
+            await asyncio.sleep(0.1)
+            self.assertEqual(program.status()["feeds"][0]["state"], "DENIED")
+        self.assertEqual(self.world.gets, 0)
+
+    async def test_recovery_records_nothing_when_the_accounts_do_not_match(self):
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI")
+        engine.note("SERVICE_STARTED", now_ms=now())
+        with engine._ledger._connect() as con:
+            con.execute("UPDATE ps_strategies SET realized='1'")
+        events = self.kinds(engine)
+        with self.assertRaisesRegex(EngineError, "ENGINE_RECONCILIATION"):
+            engine.recover(confirm=True, now_ms=now())
+        self.assertEqual((self.kinds(engine), engine.incidents()), (events, []))
+
     async def test_pending_refusal_is_retained_and_uncertain_shutdown_is_not_clean(self):
         engine = self.open("KALSHI")
         self.add(engine, "KALSHI", start=False)
@@ -1415,6 +1472,46 @@ class CommandTests(ServiceCase):
         events = json.loads(self.request(path, action="events")[1])["result"]
         self.assertEqual([(row["kind"], row.get("after_crash")) for row in events],
                          [("SERVICE_STARTED", False), ("SERVICE_STARTED", True), ("SERVICE_STOPPED", None)])
+
+    def test_a_killed_program_starts_again_only_after_a_recovery(self):
+        """Real processes and SIGKILL. No strategy runs, so no provider is ever asked."""
+        path, env = self.config(), {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
+        self.assertEqual(self.request(path, action="add_market", market="m", token=YES, reference={"ticker": TICKER})[0], 0)
+
+        def run(*more):
+            child = subprocess.Popen([sys.executable, "-m", "simmer_master.strategy_paper_service", "run", "--config", path, *more],
+                                     env=env, stderr=subprocess.PIPE)
+            self.addCleanup(child.stderr.close)
+            self.addCleanup(lambda: child.poll() is None and child.kill())
+            for _ in range(400):
+                value = read_status(self.root, now=now())
+                if child.poll() is not None or value["alive"] and value["pid"] == child.pid:
+                    return child
+                time.sleep(0.05)
+            self.fail("program did not start")
+
+        def kill(child):
+            child.kill()
+            child.wait(10)
+        first = run()
+        self.assertEqual(self.call("recover", "--config", path, "--confirm"), (4, "ALREADY_RUNNING\n"))
+        kill(first)
+        refused = run()
+        self.assertEqual((refused.wait(10), refused.stderr.read()), (3, b"UNCLEAN_SERVICE_STATE\n"))
+        for args, code, confirmed in (((), 1, False), (("--confirm",), 0, True)):
+            got, text = self.call("recover", "--config", path, *args)
+            self.assertEqual((got, json.loads(text)["k"]["confirmed"]), (code, confirmed))
+        kill(run())
+        last = run("--recover-after-crash")
+        self.assertIsNone(last.poll())
+        last.send_signal(signal.SIGTERM)
+        self.assertEqual(last.wait(10), 0)
+        self.assertEqual(self.call("recover", "--config", path)[0], 0)
+        events = json.loads(self.request(path, action="events")[1])["result"]
+        self.assertEqual([row["automatic"] for row in events if row["kind"] == "SERVICE_RECOVERED"], [False, True])
+        for wrong in (("run", "--confirm"), ("recover", "--recover-after-crash")):
+            with self.subTest(wrong=wrong), self.assertRaises(SystemExit):
+                self.call(wrong[0], "--config", path, wrong[1])
 
     def test_a_full_pipe_does_not_stop_the_program_or_its_end(self):
         """R1 B5, with the real process and standard error."""

@@ -53,8 +53,8 @@ esito e una copertura. Le strategie le definisce e le attiva il proprietario.
 | --- | --- |
 | Durata | 24 ore tra `SERVICE_STARTED` e l'ultima lettura, contando solo le interruzioni provocate |
 | Rete interrotta 10 minuti | incidente aperto, nessun ingresso durante il guasto, ripresa senza interventi entro 10 minuti dal ritorno della rete |
-| `SIGKILL` con una posizione aperta | dati e conti integri, `after_crash: true`, nessuna lettura o modifica in stato di incertezza; recupero verificato ancora da qualificare (non è PASS automatico) |
-| Riavvio della VPS | come sopra, dopo arresto non confermato la ripresa verificata resta NOT_RUN |
+| `SIGKILL` con una posizione aperta | dati e conti integri, `after_crash: true`, nessuna lettura o modifica in stato di incertezza; dopo `recover --confirm` il programma riparte, nessun ingresso prima di tre book validi, nessuna ricevuta doppia |
+| Riavvio della VPS | come sopra; se il proprietario ha scelto `--recover-after-crash`, senza interventi |
 | Seconda istanza | codice 4, la prima continua |
 | `halt` e `release` | nessun fill fra i due |
 | Contabilità | apertura e `report` senza errori; somma delle strategie uguale al ledger; nessuna ricevuta doppia |
@@ -65,8 +65,8 @@ esito e una copertura. Le strategie le definisce e le attiva il proprietario.
 Il requisito originario di recupero automatico dopo un guasto recuperabile e di
 funzionamento con quattro provider non è eliminato: il blocco conservativo in
 caso di arresto incerto è una protezione, non un PASS di recupero automatico.
-La prova di ripresa verificata e il recapito esterno degli avvisi rimangono
-residui; non attivare il collaudo H24 finché i prerequisiti non siano verificati.
+La [ripresa](Q4_PAPER_SERVICE.md#ripresa-dopo-un-arresto-anomalo) è provata solo offline:
+la prova sulla VPS e il recapito esterno degli avvisi rimangono residui; non attivare il collaudo H24 finché i prerequisiti non siano verificati.
 
 Se un criterio non è osservabile (per esempio nessuna protezione scattata), il
 risultato è `NOT_OBSERVED`, non superato. Un guasto del provider si riporta, non si

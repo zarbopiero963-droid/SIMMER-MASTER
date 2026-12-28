@@ -61,7 +61,7 @@ _STATES = {"start": ({"STOPPED", "SUSPENDED"}, "RUNNING"), "suspend": ({"RUNNING
            "stop": ({"RUNNING", "SUSPENDED"}, "STOPPED"), "remove": ({"STOPPED"}, "REMOVED")}
 _WORKING = "state IN ('RUNNING','SUSPENDED')"
 # What an operator wants to know without asking.
-_NOTICES = ("SERVICE_STARTED", "SERVICE_STOPPED", "FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "INCIDENT_CLOSED",
+_NOTICES = ("SERVICE_STARTED", "SERVICE_STOPPED", "SERVICE_RECOVERED", "FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "INCIDENT_CLOSED",
             "STOP_LOSS", "TAKE_PROFIT", "TRAILING_STOP", "HEDGE", "HEDGE_CLOSED", "CASHOUT", "RULE", "SETTLED",
             "RESULT_UNUSABLE", "MARKET_SELECTED", "SELECTION_REFUSED", "HALTED", "RELEASED", "EVALUATION_DENIED")
 # Patience with a ledger another process holds: feeds and protections wait meanwhile, notices are tried again.
@@ -682,23 +682,24 @@ class PaperStrategyEngine:
         """
         if kind not in INCIDENTS:
             raise EngineError("ENGINE_NOTE")
-        now_ms, new = _ts(now_ms), []
+        now_ms = _ts(now_ms)
         with self._ledger._connect() as con:
-            for token in tokens:
-                con.execute("UPDATE ps_strategies SET pending=NULL WHERE token=? AND json_extract(pending,'$.side')='BUY'", (token,))
-                old = con.execute("SELECT id,class,code FROM ps_incidents WHERE token=? AND closed IS NULL", (token,)).fetchone()
-                if old is None:
-                    con.execute("INSERT INTO ps_incidents(token,class,code,opened,clean,last) SELECT ?,?,?,?,0,coalesce(max(seen),0)"
-                                " FROM ps_strategies WHERE token=?", (token, kind, code, now_ms, token))
-                    new.append(token)
-                else:
-                    con.execute("UPDATE ps_incidents SET class=?,code=?,clean=0 WHERE id=?", (kind, code, old[0]))
-                if old is None or old[1:] != (kind, code) or kind in DENIALS:  # each denial is dated against the starts
-                    held = [name for name, in con.execute(
-                        "SELECT id FROM ps_strategies WHERE token=? AND qty!='0' ORDER BY id", (token,))]
-                    self._event(con, None, now_ms, "INCIDENT_OPENED" if old is None else "INCIDENT_CHANGED",
-                                detail={"token": token, "class": kind, "code": code, "unprotected": held})
-        return new
+            return [token for token in tokens if self._incident(con, token, kind, code, now_ms)]
+
+    def _incident(self, con, token, kind, code, now_ms):
+        con.execute("UPDATE ps_strategies SET pending=NULL WHERE token=? AND json_extract(pending,'$.side')='BUY'", (token,))
+        old = con.execute("SELECT id,class,code FROM ps_incidents WHERE token=? AND closed IS NULL", (token,)).fetchone()
+        if old is None:
+            con.execute("INSERT INTO ps_incidents(token,class,code,opened,clean,last) SELECT ?,?,?,?,0,coalesce(max(seen),0)"
+                        " FROM ps_strategies WHERE token=?", (token, kind, code, now_ms, token))
+        else:
+            con.execute("UPDATE ps_incidents SET class=?,code=?,clean=0 WHERE id=?", (kind, code, old[0]))
+        if old is None or old[1:] != (kind, code) or kind in DENIALS:  # each denial is dated against the starts
+            held = [name for name, in con.execute(
+                "SELECT id FROM ps_strategies WHERE token=? AND qty!='0' ORDER BY id", (token,))]
+            self._event(con, None, now_ms, "INCIDENT_OPENED" if old is None else "INCIDENT_CHANGED",
+                        detail={"token": token, "class": kind, "code": code, "unprotected": held})
+        return old is None
 
     def _close(self, con, incident, now_ms, how):
         token, opened = con.execute("SELECT token,opened FROM ps_incidents WHERE id=?", (incident,)).fetchone()
@@ -742,15 +743,51 @@ class PaperStrategyEngine:
             raise EngineError("ENGINE_NOTE")
         with self._ledger._connect() as con:
             if kind == "SERVICE_STARTED":
-                last = con.execute("SELECT kind FROM ps_events WHERE kind LIKE 'SERVICE_%' ORDER BY seq DESC LIMIT 1").fetchone()
-                detail["after_crash"] = last == ("SERVICE_STARTED",)
+                detail["after_crash"] = self._unfinished(con)
                 # With a bound source, a missing clean-stop marker cannot prove
                 # that a provider refusal was recorded before the crash.
-                # Preserve the uncertainty; no automatic recovery of reads.
+                # Preserve the uncertainty until recover().
                 if detail["after_crash"] and con.execute("SELECT 1 FROM ps_markets LIMIT 1").fetchone():
                     detail["recovery_required"] = True
             self._event(con, None, _ts(now_ms), kind, detail=detail)
             return not detail.get("recovery_required", False) if kind == "SERVICE_STARTED" else None
+
+    @staticmethod
+    def _unfinished(con):
+        """Whether the last run never recorded its end."""
+        return con.execute("SELECT kind FROM ps_events WHERE kind LIKE 'SERVICE_%' ORDER BY seq DESC LIMIT 1").fetchone() == ("SERVICE_STARTED",)
+
+    def recover(self, *, confirm, now_ms, automatic=False):
+        """What an unfinished run left, and with confirm the operator's consent to start again after it.
+
+        The caller must hold the lock of the program. Accounts are rebuilt from the receipts first: if they do not
+        match, nothing is recorded. Every outcome still in use gets an incident, so no entry until good books are
+        back; an open denial stays as it is. Waiting sales and cashouts keep their own expiry.
+        """
+        now_ms = _ts(now_ms)
+        with self._ledger._connect() as con:
+            self._replay(con)
+            needed = self._unfinished(con) and con.execute("SELECT 1 FROM ps_markets LIMIT 1").fetchone() is not None
+            found = {
+                "needed": needed, "confirmed": bool(needed and confirm),
+                "last_event_ms": con.execute("SELECT max(stamp) FROM ps_events WHERE kind!='SERVICE_STARTED'").fetchone()[0],
+                "halted": bool(con.execute("SELECT halted FROM ps_engine").fetchone()[0]),
+                "holdings": [dict(zip(("strategy", "token", "quantity"), row)) for row in con.execute(
+                    "SELECT id,token,qty FROM ps_strategies WHERE qty!='0' ORDER BY id")],
+                "waiting_sales": [name for name, in con.execute(
+                    "SELECT id FROM ps_strategies WHERE json_extract(pending,'$.side')='SELL' ORDER BY id")],
+                "waiting_cashouts": [name for name, in con.execute(
+                    "SELECT request FROM ps_cashouts WHERE status='WAITING' ORDER BY request")],
+                "denied": [dict(zip(("token", "class", "code"), row)) for row in con.execute(
+                    "SELECT token,class,code FROM ps_incidents WHERE closed IS NULL AND class IN (?,?,?) ORDER BY token", DENIALS)]}
+            if found["confirmed"]:
+                for token, in con.execute(
+                        f"SELECT DISTINCT token FROM ps_strategies WHERE ({_WORKING} OR qty!='0') AND token NOT IN"
+                        " (SELECT token FROM ps_incidents WHERE closed IS NULL AND class IN (?,?,?)) ORDER BY token", DENIALS).fetchall():
+                    self._incident(con, token, "TEMPORARY", "UNCLEAN_STOP", now_ms)
+                self._event(con, None, now_ms, "SERVICE_RECOVERED", detail={
+                    "automatic": automatic, "holdings": [row["strategy"] for row in found["holdings"]]})
+            return found
 
     # Evaluation ---------------------------------------------------------
 

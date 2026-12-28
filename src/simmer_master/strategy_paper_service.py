@@ -668,7 +668,7 @@ class PaperService:
             if self.guard(engine.note, "SERVICE_STARTED", now_ms=self.started) is False:
                 # The previous run may have lost a refusal before shutdown.
                 # Refuse all provider activity and simulated ledger changes;
-                # operator diagnosis is required, not an automatic retry.
+                # the operator, or a consent given beforehand, must recover first.
                 raise AccountingStopped("UNCLEAN_SERVICE_STATE")
         self.searching = asyncio.create_task(self._select())
         try:
@@ -847,13 +847,18 @@ async def _serve(config, accounts):
 
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("command", choices=("run", "status", "request"))
+    cli.add_argument("command", choices=("run", "status", "request", "recover"))
     cli.add_argument("--config", required=True)
     cli.add_argument("--account", help="for request")
     cli.add_argument("--file", help="for request: a JSON object with an action")
+    cli.add_argument("--confirm", action="store_true", help="for recover: allow the next start after an unfinished run")
+    cli.add_argument("--recover-after-crash", action="store_true",
+                     help="for run: the owner's standing consent to recover by itself; without it an unfinished run stays closed")
     args = cli.parse_args(argv)
     if (args.command == "request") != (args.account is not None and args.file is not None):
         cli.error("request needs --account and --file")
+    if args.confirm and args.command != "recover" or args.recover_after_crash and args.command != "run":
+        cli.error("--confirm is for recover, --recover-after-crash for run")
     try:
         config = load_config(args.config)
         if args.command == "status":
@@ -872,7 +877,15 @@ def main(argv=None):
             if not mine:
                 print("ALREADY_RUNNING", file=sys.stderr)
                 return EXIT_RUNNING
-            asyncio.run(_serve(config, open_accounts(config)))
+            accounts = open_accounts(config)
+            if args.command == "recover" or args.recover_after_crash:
+                found = {account: engine.recover(confirm=args.confirm or args.recover_after_crash, now_ms=now_ms(),
+                                                 automatic=args.recover_after_crash)
+                         for account, (_, _, engine) in accounts.items()}
+            if args.command == "recover":
+                print(json.dumps(found, indent=2))
+                return 1 if any(row["needed"] and not row["confirmed"] for row in found.values()) else 0
+            asyncio.run(_serve(config, accounts))
         return 0
     except AccountingStopped as exc:
         code, result = str(exc), EXIT_ACCOUNTING
