@@ -17,8 +17,6 @@ from ..financial_policy import FinancialBoundaryError, enforce_discovery
 _PROFILES = MappingProxyType({
     'SX_TORONTO': ('sx_bet', 'TORONTO', 'PRIVATE_TORONTO_SETUP'),
     'SX_MAINNET_PUBLIC': ('sx_bet', 'LIVE', 'LOCAL_PUBLIC_READ_DESCRIPTOR_CHECK'),
-    'SIMMER_SIM': ('simmer', 'SIM', 'EXISTING_COMPONENTS_NOT_ASSEMBLED'),
-    'SIMMER_PRODUCTION_PUBLIC': ('simmer', 'LIVE', 'LOCAL_PUBLIC_READ_DESCRIPTOR_CHECK'),
     'KALSHI_DEMO': ('kalshi', 'DEMO', 'EXISTING_COMPONENTS_NOT_ASSEMBLED'),
     'KALSHI_PRODUCTION_PUBLIC': ('kalshi', 'LIVE', 'LOCAL_PUBLIC_READ_DESCRIPTOR_CHECK'),
     'POLYMARKET_PAPER': ('polymarket', 'PAPER', 'EXISTING_COMPONENTS_NOT_ASSEMBLED'),
@@ -30,15 +28,12 @@ _PUBLIC_OPS = MappingProxyType({
     'SX_MAINNET_PUBLIC': ('get_sports', 'get_leagues', 'get_active_leagues', 'get_active_fixtures',
         'get_fixture_status', 'search_events', 'get_live_scores', 'get_active_markets', 'find_markets',
         'get_popular_markets', 'get_public_trades_v3', 'get_metadata_obv3'),
-    'SIMMER_PRODUCTION_PUBLIC': ('health',),
     'KALSHI_PRODUCTION_PUBLIC': ('get_series_list', 'get_series', 'get_events', 'get_event',
         'get_markets', 'get_market', 'get_market_orderbook', 'get_trades'),
     'POLYMARKET_DIRECT_PUBLIC': ('events', 'markets', 'book', 'price', 'trades', 'resolution'),
 })
 # Private one-owner readers: same IDs as their guides, never a profile above.
 PRIVATE_READS = MappingProxyType({
-    'SIMMER_OWNER_ACCOUNTING': ('simmer', 'simmer_owner_summary_stdio',
-        ('sm_simmer_owner_identity_read', 'sm_simmer_owner_accounting_read'), 'P2_SIMMER_OWNER_ACCOUNTING_READ.md'),
     'POLYMARKET_OWNER_POSITIONS': ('polymarket', 'polymarket_owner_positions_stdio',
         ('sm_polymarket_owner_positions_read',), 'P2_POLYMARKET_OWNER_POSITIONS_READ.md'),
     'SX_MAINNET_OWNER_BALANCE': ('sx_bet', 'sx_mainnet_owner_balance_stdio',
@@ -107,12 +102,12 @@ def _deny_io(*args, **kwargs):
 
 
 def _fixture_reader(profile):
+    if type(profile) is not str or profile not in PUBLIC_PROFILES:
+        raise ProfileSetupError('PUBLIC_PROFILE_NOT_SUPPORTED')
     from ..multiprovider import production_public as p2, kalshi_public as kalshi, polymarket_public as poly
     clock = lambda: datetime(2000, 1, 1, tzinfo=timezone.utc)
     if profile == 'SX_MAINNET_PUBLIC':
         return p2.SXMainnetPublicRead(_deny_io, clock)
-    if profile == 'SIMMER_PRODUCTION_PUBLIC':
-        return p2.SimmerProductionPublicRead(_deny_io, clock)
     if profile == 'KALSHI_PRODUCTION_PUBLIC':
         return p2.KalshiProductionPublicRead(kalshi.PRODUCTION_PUBLIC, _deny_io, clock)
     if profile == 'POLYMARKET_DIRECT_PUBLIC':
@@ -127,10 +122,10 @@ async def inspect_public_profile(profile):
     Verify exact names, read-only annotations and JSON Schema validity.
     Do not execute tools/call or start a listener, even if a descriptor drifts.
     """
-    from ..multiprovider.production_public_stdio import build_server
     plan = profile_plan(profile)
     if profile not in PUBLIC_PROFILES:
         raise ProfileSetupError('PUBLIC_PROFILE_NOT_SUPPORTED')
+    from ..multiprovider.production_public_stdio import build_server
     reader = _fixture_reader(profile)
     if (reader.profile.provider != plan['provider']
             or reader.profile.environment.value != plan['environment']):
@@ -161,11 +156,8 @@ async def _deny_async_io(*args, **kwargs):
 
 def _private_server(name, path):
     """The real loader and server of one reader, on a transport that refuses everything."""
-    if name == 'SIMMER_OWNER_ACCOUNTING':
-        from ..credentials import load_credentials
-        from ..multiprovider import simmer_owner_summary_stdio as reader
-        # The venue only selects a bucket of the answer; the descriptors do not change.
-        return reader.build_server(reader.OwnerReader(load_credentials(path), 'polymarket', request=_deny_async_io))
+    if type(name) is not str or name not in PRIVATE_READS:
+        raise ProfileSetupError('PRIVATE_READ_NOT_SUPPORTED')
     if name == 'POLYMARKET_OWNER_POSITIONS':
         from ..multiprovider import polymarket_owner_positions_stdio as reader
         return reader.build_server(reader.PositionsReader(reader.load_wallet(path), request=_deny_io))
@@ -174,8 +166,10 @@ def _private_server(name, path):
         return reader.build_server(reader.AccountReader(reader.load(path), request=_deny_async_io))
     if name == 'SX_MAINNET_OWNER_BALANCE':
         from ..multiprovider import sx_mainnet_owner_balance_stdio as reader
-    else:
+    elif name == 'KALSHI_OWNER_BALANCE':
         from ..multiprovider import kalshi_owner_balance_stdio as reader
+    else:
+        raise ProfileSetupError('PRIVATE_READ_NOT_SUPPORTED')
     return reader.build_server(reader.BalanceReader(reader.load(path), request=_deny_async_io))
 
 
