@@ -137,7 +137,7 @@ Un caso non eseguito è `NOT_RUN`, uno non dimostrabile è `NOT_VERIFIABLE`: nes
 
 | ID | Modalità | Requisito | Interfaccia / endpoint | Atteso | Note |
 | --- | --- | --- | --- | --- | --- |
-| C03-OFF-01 | OFFLINE | Local kill switch: stops automations only, fail-closed, releasable | LOCAL — `execution/sim_kill_switch.py` | Matrix tests green | Evidenza: `tests/test_pr_a_sim_live_matrix.py`; Richiede PR #99 |
+| C03-OFF-01 | OFFLINE | Local kill switch: stops automations only, fail-closed, releasable | LOCAL — `execution/kill_switch.py` | Matrix tests green | Evidenza: `tests/test_pr_a_sim_live_matrix.py`; Richiede PR #99 |
 | SW-KILL-01 | SIM_WRITE | With the switch HALTED an automated (strategy-grant) order is denied before any network write | LOCAL + REST reads — `POST /api/sdk/trade (not sent)` | POLICY_DENIED/local_kill_switch; SIM trade history unchanged | Richiede PR #99 |
 | SW-KILL-02 | SIM_WRITE | With the switch HALTED a manual SIM order still executes | REST via SimOrders — `POST /api/sdk/trade` | SW-LIFE-01 PASS while HALTED | Richiede PR #99; Derivato da SW-LIFE-01 |
 | SW-PAUSE-01 | SIM_WRITE | SIM orders execute while the provider account is paused | REST via SimOrders — `POST /api/sdk/trade` | SW-LIFE-01 PASS with trading_paused=true | Richiede PR #99; Derivato da SW-LIFE-01; Only if the account is already paused: the suite never changes account settings. |

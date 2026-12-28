@@ -16,7 +16,7 @@ from mcp.client.stdio import stdio_client
 
 from simmer_master.execution.dutching import ScorePreview, quote_plan, reconcile_fixture_legs
 from simmer_master.markets.correct_score import bind_catalog, fixture_book
-from simmer_master.rest_reads import ProviderError
+from simmer_master.provider_http import ProviderError
 from simmer_master.storage.journal import Journal
 
 NOW = datetime(2026,1,1,tzinfo=timezone.utc)
@@ -153,7 +153,7 @@ class DutchTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             Journal(Path(tmp),"score-fixture",create=True)
             spec=StdioServerParameters(command=sys.executable,args=["-m","simmer_master.mcp_stdio",
-                    "--evidence-dir",tmp,"--build-sha","1"*40,"--journal-dir",tmp,
+                    "--journal-dir",tmp,
                     "--journal-scope","score-fixture","--correct-score-fixture"],
                     env={"PYTHONPATH": os.pathsep.join(filter(None, (str(root/"src"), os.environ.get("PYTHONPATH"))))})
             async def verify():

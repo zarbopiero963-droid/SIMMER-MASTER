@@ -1,12 +1,11 @@
 /* SIMMER MASTER · offline owner-private Sites transport adapter (no engine). */
 const VERSION = '2026-07-28';
 const UPSTREAM_VERSION = '2025-11-25';
-const TOOL = 'sm_get_health';
+const TOOL = 'sm_capabilities';
 const MAX = 16_384;
 const NO_CACHE = {'cache-control': 'no-store'};
 const HEX = /^[0-9a-f]{32}$/;
-const DIGEST = /^sha256:[0-9a-f]{64}$/;
-const TOOL_SPEC = {name: TOOL, description: 'Read gateway health only; no order or wallet operations.',
+const TOOL_SPEC = {name: TOOL, description: 'Check that the local gateway answers; no provider, order or wallet operations.',
   inputSchema: {type: 'object', additionalProperties: false, properties: {}}};
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value);
 const keys = (value, allowed) => object(value) && Object.keys(value).every(key => allowed.includes(key));
@@ -17,7 +16,7 @@ function envelope(id, payload, headers = {}) {
   return Response.json({jsonrpc:'2.0', id, ...payload}, {headers:{...NO_CACHE,...headers}});
 }
 const error = (id, code, message) => envelope(id,{error:{code,message}});
-const failure = id => envelope(id,{result:{content:[{type:'text',text:'Upstream health is unavailable.'}],isError:true}});
+const failure = id => envelope(id,{result:{content:[{type:'text',text:'The gateway is unavailable.'}],isError:true}});
 const reject = status => new Response(null,{status,headers:NO_CACHE});
 
 async function boundedJSON(stream) {
@@ -43,17 +42,16 @@ function resourceURL(value) {
   } catch { return null; }
 }
 
-function projectHealth(result, requestID) {
+function projectReply(result, requestID) {
   const x = result?.structuredContent;
   if (!keys(result,['structuredContent','content','isError']) || result.isError !== false ||
-      !keys(x,['status','request_id','source','data','complete','warnings','provenance','schema_revision','evidence_ref']) ||
-      x.request_id !== requestID || x.status !== 'ok' || x.complete !== true ||
-      x.schema_revision !== 'v3.1' || !Array.isArray(x.warnings) || x.warnings.length !== 0 ||
-      !keys(x.data,['up','http_status']) || x.data.up !== true ||
-      !Number.isInteger(x.data.http_status) || x.data.http_status < 200 || x.data.http_status > 299) return null;
-  if (x.provenance === 'provider' && x.source === 'simmer_rest' && typeof x.evidence_ref === 'string' && DIGEST.test(x.evidence_ref)) return x;
-  if (x.provenance === 'fixture' && x.source === 'local_fixture' && !Object.hasOwn(x,'evidence_ref')) return x;
-  return null;
+      !keys(x,['status','request_id','source','data','complete','warnings','provenance','schema_revision']) ||
+      x.request_id !== requestID || x.status !== 'partial' || x.complete !== false ||
+      x.schema_revision !== 'v3.1' || !Array.isArray(x.warnings) || x.warnings.length !== 1 ||
+      typeof x.warnings[0] !== 'string' || x.warnings[0].length > 256 ||
+      !keys(x.data,['component','role']) || x.data.component !== TOOL || x.data.role !== 'SUPPORT_ONLY' ||
+      x.provenance !== 'fixture' || x.source !== 'local_fixture') return null;
+  return x;
 }
 
 export default {
@@ -99,7 +97,7 @@ export default {
           !/^application\/json(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')) return failure(id);
       const payload = await boundedJSON(response.body);
       if (payload?.jsonrpc !== '2.0' || payload.id !== upstreamID || Object.hasOwn(payload,'error')) return failure(id);
-      const data = projectHealth(payload.result,correlation);
+      const data = projectReply(payload.result,correlation);
       if (!data) return failure(id);
       return envelope(id,{result:{content:[{type:'text',text:JSON.stringify(data)}],
         structuredContent:data,isError:false}},{'x-request-id':correlation});

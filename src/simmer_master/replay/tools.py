@@ -1,8 +1,6 @@
-"""PR14 local replay, closed diagnostics, and optional minimized public metadata."""
-import re
-
+"""PR14 local replay and closed diagnostics. No provider client, network or credentials."""
 from ..projections import fields,page,typed
-from ..rest_reads import ProviderError,_json_object,SimmerRestReads
+from ..provider_http import ProviderError
 from .tapes import load,candles,TapeError
 from .backtest import replay
 
@@ -11,16 +9,9 @@ REPLAY_DISPATCH={
     "sm_backtest_report":"report","sm_replay_candles":"candles",
     "sm_replay_tape":"tape","sm_replay_tape_coverage":"coverage",
     "sm_experiment_init":"review","sm_experiment_run":"review","sm_experiment_log":"review",
-    "sm_post_troubleshoot":"troubleshoot","sm_post_skills":"review","sm_capabilities":"capabilities",
-    "sm_skill_catalog":"skill_catalog","sm_skill_details":"blocked_contract",
-    "sm_get_skills_featured":"blocked_contract","sm_get_skill_leaderboard":"blocked_contract",
-    "sm_get_skills_mine":"blocked_auth","sm_get_skills_mine_metrics":"blocked_auth",
-    "sm_get_skills_mine_metrics_slug_trend":"blocked_auth",
-    "sm_get_skills_mine_metrics_slug_insights":"blocked_auth","sm_get_skill_rewards":"blocked_auth",
+    "sm_post_troubleshoot":"troubleshoot","sm_capabilities":"capabilities",
 }
-LOCAL_REPLAY=set(REPLAY_DISPATCH)-{"sm_skill_catalog"}
-_CATEGORY=frozenset({"weather","copytrading","news","analytics","trading","utility"})
-_SLUG=re.compile(r"[A-Za-z0-9_-]{1,128}")
+LOCAL_REPLAY=frozenset(REPLAY_DISPATCH)
 _DIAG={
     "timeout":"Read the provider status; do not retry an uncertain write.",
     "rate_limited":"Respect Retry-After and the local quota; do not retry an uncertain write.",
@@ -47,10 +38,8 @@ def block(schema,rows):
 
 
 class ReplayTools:
-    def __init__(self,client,folder=None):
-        if type(client) is not SimmerRestReads:
-            raise ValueError("Exact read gateway required")
-        self.client,self.folder=client,folder
+    def __init__(self,folder=None):
+        self.folder=folder
 
     def _load(self,ref):
         try:
@@ -102,15 +91,7 @@ class ReplayTools:
 
     @staticmethod
     def review(review_ref):
-        raise ProviderError("POLICY_DENIED","Not executable: no skill submission or arbitrary experiment runner")
-
-    @staticmethod
-    def blocked_contract(**arguments):
-        raise ProviderError("BLOCKED_PROVIDER_CONTRACT","Provider response projection not independently established")
-
-    @staticmethod
-    def blocked_auth(**arguments):
-        raise ProviderError("BLOCKED_AUTHORIZATION","Private or payout-related provider metadata is outside this scope")
+        raise ProviderError("POLICY_DENIED","Not executable: no arbitrary experiment runner")
 
     @staticmethod
     def capabilities():
@@ -122,30 +103,3 @@ class ReplayTools:
             raise ProviderError("VALIDATION_ERROR","Unsupported local diagnostic class")
         return block("closed-offline-diagnostic.v1",[
             row(error_class,action=string(_DIAG[error_class]),cost=number(0,"USD"))])
-
-    def skill_catalog(self,category=None,q=None,source=None):
-        if not self.client.skills_enabled:
-            raise ProviderError("POLICY_DENIED","Public skill metadata reads are disabled")
-        if (category is not None and (type(category) is not str or category not in _CATEGORY)
-                or q is not None and (type(q) is not str or not re.fullmatch(r"[A-Za-z0-9 _-]{1,120}",q))
-                or source is not None):
-            raise ProviderError("VALIDATION_ERROR","Invalid local filters; telemetry source not supported")
-        raw=_json_object(self.client._get("/api/sdk/skills",{"category":category} if category is not None else {}))
-        skills,total=raw.get("skills"),raw.get("total")
-        if type(skills) is not list or len(skills)>200 or type(total) is not int or not len(skills)<=total<=10**7:
-            raise ProviderError("BLOCKED_PROVIDER_CONTRACT","Unknown public skill response")
-        results=[]
-        seen=set()
-        for data in skills:
-            if type(data) is not dict:
-                raise ProviderError("BLOCKED_PROVIDER_CONTRACT","Unknown public skill row")
-            key,cat=data.get("id"),data.get("category")
-            if (type(key) is not str or not _SLUG.fullmatch(key) or key in seen or
-                    type(cat) is not str or cat not in _CATEGORY or (category and cat!=category)):
-                raise ProviderError("BLOCKED_PROVIDER_CONTRACT","Unknown or duplicated skill attributes")
-            seen.add(key)
-            slug=data.get("slug")
-            safe_slug=slug if type(slug) is str and _SLUG.fullmatch(slug) else None
-            if q is None or q.casefold() in " ".join((key,safe_slug or "",cat)).casefold():
-                results.append(dict(id=key,slug=safe_slug,category=cat))
-        return {"payload":{"skills":results,"total":total}}

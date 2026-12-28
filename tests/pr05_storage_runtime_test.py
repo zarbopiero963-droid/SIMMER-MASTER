@@ -147,10 +147,8 @@ class RuntimeStorage(unittest.TestCase):
     def test_real_mcp_stdio_sdk_local_derived_status(self):
         op = self.journal.prepare(KEY,DIGEST,venue="sim")
         self.journal.mark_ambiguous(op, DIGEST)
-        evidence = self.directory("evidence")
         spec = StdioServerParameters(command=sys.executable,
-           args=["-m","simmer_master.mcp_stdio","--build-sha","1"*40,
-                 "--evidence-dir",str(evidence),"--journal-dir",str(self.journal.root),
+           args=["-m","simmer_master.mcp_stdio","--journal-dir",str(self.journal.root),
                  "--journal-scope",SCOPE], env={"PYTHONPATH":str(ROOT/"src")})
         async def verify():
             with anyio.fail_after(15):
@@ -173,5 +171,4 @@ class RuntimeStorage(unittest.TestCase):
                             self.assertEqual(error.structured_content["error"]["code"], "VALIDATION_ERROR")
                         miss = await client.call_tool(tool.name,{"operation_id":"op_"+"0"*32})
                         self.assertEqual(miss.structured_content["data"]["records"][0]["fields"][0]["value"],"NOT_FOUND")
-                        self.assertEqual(list(evidence.iterdir()),[])
         anyio.run(verify)

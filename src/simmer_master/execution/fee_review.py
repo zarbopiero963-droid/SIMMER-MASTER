@@ -36,7 +36,7 @@ def venue_fee_component(*, venue, market_ref, maker_taker, shares, price, market
         raise ValueError("An explicit scoped market reference is required.")
     c=number(shares,lower=Fraction(1,10**8))
     p=number(price,upper=1)
-    if venue=="simmer_sim" and maker_taker=="lmsr" and market_rate is None:
+    if venue=="offline_sim" and maker_taker=="lmsr" and market_rate is None:
         return FeeComponent(venue,market_ref,"SIM",Fraction(0))
     if venue not in ("polymarket","kalshi") or maker_taker not in ("maker","taker"):
         raise ValueError("Unrecognized venue or liquidity role.")

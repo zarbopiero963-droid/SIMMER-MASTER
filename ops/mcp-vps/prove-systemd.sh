@@ -33,8 +33,10 @@ mkdir -p "$stage/bundle/wheels"
 python -m pip wheel . --wheel-dir "$stage/bundle/wheels"
 python ops/portable/seal.py "$stage/bundle"
 expected=$(sha256sum "$stage/bundle/manifest.json" | cut -d' ' -f1)
-sudo install -d /opt/simmer-mcp
+sudo install -d -m 700 /opt/simmer-mcp  # the installer refuses an open parent
 sudo "$(command -v python)" ops/portable/install.py "$stage/bundle" "$expected" /opt/simmer-mcp/release
+# Only after the install: the dynamic user must reach the tree, root alone writes it.
+sudo chmod 755 /opt/simmer-mcp
 sudo chmod -R a+rX /opt/simmer-mcp/release
 sudo install -m 644 ops/mcp-vps/gateway.py /opt/simmer-mcp/gateway.py
 sudo install -d -m 700 /etc/simmer-mcp /etc/simmer-mcp/tls
@@ -95,23 +97,26 @@ def request(path,token=None):
         data=b'{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
     if token: headers["Authorization"]="Bearer "+token
     try:
-        with opener.open(urllib.request.Request(base+path,data,headers),timeout=2) as res:
+        with opener.open(urllib.request.Request(base+path,data,headers),timeout=10) as res:
             return res.status,res.read()
     except urllib.error.HTTPError as error:
         return error.code,error.read()
-for _ in range(25):
+# The Debian proof runs on an emulated CPU, where starting Python alone takes seconds.
+started=time.monotonic()
+while time.monotonic()-started < 60:
     try:
         status,body=request("/.well-known/oauth-protected-resource/mcp")
         if status==200: break
     except OSError: pass
     time.sleep(.2)
 else: raise RuntimeError("HTTPS readiness failed")
+print(f"HTTPS ready after {time.monotonic()-started:.1f} s")
 assert json.loads(body)["resource"]==base+"/mcp"
 assert request("/mcp")[0]==401
 assert request("/mcp","fixture-invalid")[0]==401
 status,body=request("/mcp","fixture-private-valid-token")
 assert status==200, status
-assert [x["name"] for x in json.loads(body)["result"]["tools"]]==["sm_get_health"]
+assert [x["name"] for x in json.loads(body)["result"]["tools"]]==["sm_capabilities"]
 try:
     opener.open("http://127.0.0.1:443/mcp",timeout=2)
 except (urllib.error.HTTPError, OSError) as exc:

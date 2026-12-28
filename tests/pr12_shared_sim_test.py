@@ -11,7 +11,7 @@ from mcp import ClientSession,StdioServerParameters
 from mcp.client.stdio import stdio_client
 
 from simmer_master.agents import AgentViews,AGENT_DISPATCH
-from simmer_master.rest_reads import ProviderError
+from simmer_master.provider_http import ProviderError
 from simmer_master.risk.policy import ReserveBook,RiskRefusal
 from simmer_master.strategy_jobs import StrategyJobs
 
@@ -122,7 +122,6 @@ class SharedSimTest(unittest.TestCase):
     def test_runtime_mcp_owner_fixture_and_review_only(self):
         self.hold()
         config=StdioServerParameters(command=sys.executable,args=["-m","simmer_master.mcp_stdio",
-           "--evidence-dir",str(self.folder/"evidence"),"--build-sha","a"*40,
            "--sim-fleet-fixture-dir",str(self.folder)],
            env={**{k:v for k,v in os.environ.items() if k in {"PATH","PYTHONPATH"}},
                 "SIMMER_MASTER_ENABLE_AGENT_VIEWS":"1"})
@@ -132,18 +131,10 @@ class SharedSimTest(unittest.TestCase):
                     async with ClientSession(read,write) as c:
                         await c.initialize()
                         self.assertLessEqual(set(AGENT_DISPATCH),{t.name for t in (await c.list_tools()).tools})
-                        for name,f in AGENT_DISPATCH.items():
-                            params=({"review_ref":"fixture"} if f=="review" else
-                                   {"agent_id":"fixture_a"} if f=="cooldowns" else {})
-                            res=await c.call_tool(name,params)
-                            if f=="accounting":
-                                self.assertFalse(res.is_error)
-                                self.assertEqual(res.structured_content["provenance"],"fixture")
-                                self.assertIn("SIM_cents",str(res.structured_content))
-                            else:
-                                self.assertTrue(res.is_error)
-                                self.assertEqual(res.structured_content["error"]["code"],
-                                     "POLICY_DENIED" if f=="review" else "BLOCKED_AUTHORIZATION")
+                        res=await c.call_tool("sm_sim_fleet_accounting",{})
+                        self.assertFalse(res.is_error)
+                        self.assertEqual(res.structured_content["provenance"],"fixture")
+                        self.assertIn("SIM_cents",str(res.structured_content))
         anyio.run(go)
 
     def test_reports_never_create_or_fallback_to_provider(self):
@@ -153,5 +144,5 @@ class SharedSimTest(unittest.TestCase):
         self.assertEqual(err.exception.code,"UPSTREAM_UNAVAILABLE")
         self.assertFalse(Other.path.exists())
         with self.assertRaises(ProviderError) as err:
-            Other.fleet("maybe")
-        self.assertEqual(err.exception.code,"VALIDATION_ERROR")
+            AgentViews().accounting()
+        self.assertEqual(err.exception.code,"POLICY_DENIED")

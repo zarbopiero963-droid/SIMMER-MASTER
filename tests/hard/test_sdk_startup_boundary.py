@@ -75,18 +75,17 @@ class StartupBoundaryTests(unittest.TestCase):
             base_env = {
                 "PATH": os.defpath, "HOME": str(root),
                 "PYTHONPATH": str(ROOT / "src"), "PYTHONDONTWRITEBYTECODE": "1",
+                "SIMMER_MASTER_ENABLE_EVENTS": "1",
                 "SIMMER_MASTER_HTTP_TOKEN_SHA256": "a" * 64,
                 "SIMMER_MASTER_HTTP_EXPIRES_AT": str(int(time()) + 600),
             }
             cases = (
                 ("simmer_master.mcp_stdio",
-                 ("--evidence-dir", str(evidence), "--build-sha", "1" * 40,
-                  "--pinned-sdk-sdist", str(root / "not-installed.tar.gz")),
+                 ("--event-feed-dir", str(evidence)),
                  "SIM runtime refused financial configuration"),
                 ("simmer_master.mcp.http",
-                 ("--allow-tool", "sm_get_health", "--enable-simmer-reads",
-                  "--evidence-dir", str(evidence), "--build-sha", "1" * 40),
-                 "HTTP configuration rejected; verify loopback port, grant and read-only evidence"),
+                 ("--allow-tool", "sm_capabilities"),
+                 "HTTP configuration rejected"),
             )
             for module, args, expected in cases:
                 for i, name in enumerate(("OWS_WALLET", "WALLET_PRIVATE_KEY")):
@@ -114,7 +113,6 @@ class StartupBoundaryTests(unittest.TestCase):
             )
             self.assertNotEqual(control.returncode, 0)
             self.assertIn("OFFLINE_GUARD:NETWORK", control.stderr)
-            self.assertTrue(evidence.is_dir())
 
 
     def test_offline_replay_accepts_local_fixture_but_refuses_signer_on_resume_run(self):

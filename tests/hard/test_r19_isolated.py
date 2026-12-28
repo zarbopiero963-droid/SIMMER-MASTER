@@ -13,14 +13,8 @@ import tracemalloc
 import unittest
 from unittest.mock import patch
 
-import anyio
-import httpx
-
-from simmer_master.execution.sim_order import AmbiguousOrder, Order, SimOrders, SimPost
 from simmer_master.ops.replay_worker import DB, Job, ReplayWorker
-from simmer_master.rest_reads import (
-    HttpResponse, ProviderError, SimmerRestReads, _json_object, _read_with_deadline,
-)
+from simmer_master.provider_http import HttpResponse, ProviderError, _json_object
 from simmer_master.storage.journal import Journal
 
 FUZZ_SEED = 0x1900A
@@ -66,82 +60,6 @@ class IsolatedHard(unittest.TestCase):
         print(json.dumps({"fuzz_seed": FUZZ_SEED, "distinct": len(seen),
                           "family_counts": [FUZZ_COUNT // 8] * 8, "input_sha256": digest.hexdigest(),
                           "scope": "bounded synthetic JSON/media grammar"}, sort_keys=True))
-
-    def test_transport_timeout_phase_dns_tls_and_total_deadline(self):
-        original = httpx.AsyncClient
-        fixtures = (
-            (httpx.ConnectTimeout, TimeoutError, "connect"),
-            (httpx.ReadTimeout, TimeoutError, "read"),
-            (httpx.WriteTimeout, TimeoutError, "write"),
-            (httpx.PoolTimeout, TimeoutError, "pool"),
-            (httpx.ConnectError, OSError, "dns resolution failed"),
-            (httpx.ConnectError, OSError, "tls certificate rejected"),
-            (None, TimeoutError, "total timeout"),
-        )
-        for fault, expected, label in fixtures:
-            seen = []
-            async def handler(request):
-                seen.append(request)
-                if fault is None:
-                    await anyio.sleep_forever()
-                raise fault(label, request=request)
-            def client(**kw):
-                self.assertIs(kw["trust_env"], False)
-                self.assertIs(kw["follow_redirects"], False)
-                return original(transport=httpx.MockTransport(handler), **kw)
-            with self.subTest(phase=label), patch("simmer_master.rest_reads.httpx.AsyncClient", side_effect=client):
-                async def run():
-                    return await _read_with_deadline("GET", "https://offline.invalid/fixture", {}, .1, None, False)
-                with self.assertRaises(expected):
-                    anyio.run(run)
-                self.assertEqual(len(seen), 1)
-                self.assertEqual(seen[0].method, "GET")
-                self.assertNotIn("Authorization", seen[0].headers)
-
-    def test_http_status_retry_after_without_retry(self):
-        for status in (408, 429, 500, 502, 503, 504):
-            seen = []
-            def transfer(method, url, headers, timeout):
-                seen.append((method, url, headers))
-                return HttpResponse(status, {"retry-after":"19"}, b"not echoed")
-            with self.subTest(status=status), self.assertRaises(ProviderError) as error:
-                SimmerRestReads(transport=transfer).health()
-            self.assertEqual(len(seen), 1)
-            self.assertEqual(seen[0][:2], ("GET", "https://api.simmer.markets/api/sdk/health"))
-            self.assertNotIn("Authorization", seen[0][2])
-            self.assertEqual(error.exception.status, status)
-            self.assertEqual(error.exception.code, "RATE_LIMITED" if status == 429 else "UPSTREAM_UNAVAILABLE")
-            self.assertEqual(error.exception.retry_after_ms, 19000 if status == 429 else None)
-
-    def test_mock_write_timeout_or_unavailability_retains_ambiguous_intent(self):
-        order = {"market_id":"fixture-match","action":"buy","side":"yes","venue":"sim",
-                 "dry_run":False,"idempotency_key":"r19-ambiguous-0000","amount":"2.00"}
-        replies = (httpx.ConnectTimeout, httpx.ReadTimeout, httpx.WriteTimeout,
-                   httpx.ConnectError, 429, 500, 502, 503, 504)
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            journal = Journal(root, "r19-timeout-fixture", create=True)
-            for i, reply in enumerate(replies):
-                args = {**order, "idempotency_key":f"r19-ambiguous-{i:04d}"}
-                wire = []
-                def handler(req):
-                    wire.append((req.method, req.url.path))
-                    if isinstance(reply, int):
-                        return httpx.Response(reply, json={})
-                    raise reply("synthetic transport fault", request=req)
-                with self.subTest(fault=str(reply)):
-                    for _ in range(2):
-                        service = SimOrders(journal=journal, pin="offline-agent", api_key="fixture-only",
-                                            identity=lambda: {"agent_id":"offline-agent",
-                                                              "real_trading_enabled":False},
-                                            permit=Order.parse(args),
-                                            post=SimPost(transport=httpx.MockTransport(handler)))
-                        with self.assertRaises(AmbiguousOrder) as err:
-                            service.call(**args)
-                        journal = Journal(root, "r19-timeout-fixture")
-                        self.assertEqual(journal.operation_status(err.exception.operation_id)["status"],
-                                         "AMBIGUOUS")
-                    self.assertEqual(wire, [("POST", "/api/sdk/trade")])
 
     def test_replay_durable_state_after_locked_db_and_injected_enospc(self):
         with tempfile.TemporaryDirectory() as tmp:

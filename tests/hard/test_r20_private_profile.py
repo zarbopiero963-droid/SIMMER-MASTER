@@ -10,7 +10,6 @@ from mcp_wire_clients import streamable_http_client
 
 from simmer_master.mcp.http import application
 from simmer_master.mcp.oauth import LocalGrant, OAuthGrant
-from simmer_master.rest_reads import HttpResponse, SimmerRestReads
 
 from test_pr16_http import HEADERS, TOKEN, init, running
 
@@ -23,21 +22,15 @@ class PrivateProfileTests(unittest.TestCase):
     def test_exact_external_resource_and_revocation_while_local_client_stays_available(self):
         async def scenario():
             actives = {TOKEN.encode(), b"x" * 40}
-            routes = []
             evidence = []
 
             async def introspect(token):
                 return {"iss": ISSUER, "aud": RESOURCE, "sub": "fixture",
                         "exp": int(time()) + 60, "active": token in actives, "scope":"simmer:read"}
 
-            def transport(method, url, headers, timeout):
-                routes.append((method, url, headers))
-                return HttpResponse(200, {"content-type": "application/json"}, b'{"ok":true}')
-
             def factory(port):
                 grant = OAuthGrant(ISSUER, RESOURCE, "fixture", introspect)
-                return application(port=port, grant=grant, canonical_https_resource=RESOURCE,
-                                   reads=SimmerRestReads(transport=transport))
+                return application(port=port, grant=grant, canonical_https_resource=RESOURCE)
 
             async with running(factory) as addr, httpx.AsyncClient(trust_env=False) as raw:
                 unauth = await raw.post(addr + "/mcp", headers={"Accept": HEADERS["Accept"],
@@ -56,7 +49,7 @@ class PrivateProfileTests(unittest.TestCase):
                         async with ClientSession(read, write) as m:
                             await m.initialize()
                             tool, = (await m.list_tools()).tools
-                            self.assertEqual(tool.name, "sm_get_health")
+                            self.assertEqual(tool.name, "sm_capabilities")
                             self.assertTrue(tool.annotations.read_only_hint)
                             self.assertEqual(tool.input_schema["type"], "object")
                             self.assertEqual(tool.output_schema["type"], "object")
@@ -79,8 +72,6 @@ class PrivateProfileTests(unittest.TestCase):
                     self.assertEqual((await a.post(addr + "/mcp", json=init())).status_code, 401)
                     await call(b, "b-after-revoke")
                 self.assertEqual(len({request_id for _, request_id in evidence}), 3)
-                self.assertEqual([x[:2] for x in routes], [("GET", "https://api.simmer.markets/api/sdk/health")]*3)
-                self.assertTrue(all("Authorization" not in headers for _,_,headers in routes))
         anyio.run(scenario)
 
     def test_profile_cannot_widen_scope_or_select_arbitrary_authority(self):
@@ -96,4 +87,4 @@ class PrivateProfileTests(unittest.TestCase):
                             canonical_https_resource=bad)
         with self.assertRaisesRegex(ValueError, "OAuth health-only"):
             application(port=8765, grant=OAuthGrant(ISSUER, RESOURCE, "fixture", introspect,
-                tools=frozenset({"sm_get_health", "sm_agent_status"})), canonical_https_resource=RESOURCE)
+                tools=frozenset({"sm_capabilities", "sm_replay_tape"})), canonical_https_resource=RESOURCE)
