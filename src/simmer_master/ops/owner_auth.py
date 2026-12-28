@@ -29,24 +29,21 @@ from .product_setup import SetupError
 _AAD = b"SIMMER-MASTER-OWNER-BASELINE-V1"
 _KEY, _SEALED, _COMPLETE = "local-key.bin", "baseline.aesgcm", "COMPLETE"
 _POLICY = "TORONTO_CATALOG_ONLY"
+_SERVICE = "simmer-master-resource"  # the only client that introspects
 _SCOPES = ("openid", "offline_access", "toronto:catalog:read", "toronto:market:read")
 _USER = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
 _HASH = re.compile(r"\$argon2id\$v=19\$m=\d{4,7},t=\d{1,2},p=\d{1,2}\$[A-Za-z0-9+/]{16,}\$[A-Za-z0-9+/]{32,}")
 _UUID4 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
+_HOST = r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}"
+_ISSUER = re.compile(rf"https://{_HOST}")
+_REDIRECT = re.compile(rf"(?P<origin>https://{_HOST})(?:/(?!\.\.?(?:/|$))[A-Za-z0-9._~-]+)+")
+_SHA = re.compile(r"[0-9a-f]{64}")
 _CLIENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 _TIME = r"[0-9T:.Z-]{20,35}"
 _TOTP = re.compile(
     rf"(?:# [^\n]*\n)?\n?totp_configurations:\n    - created_at: {_TIME}\n      last_used_at: (?:null|{_TIME})\n"
     r"      username: (?P<username>[^\n]+)\n      issuer: [^\n]{1,64}\n      algorithm: SHA(?:1|256|512)\n"
     r"      digits: [68]\n      period: \d{2}\n      secret: [A-Za-z0-9+/]{32,}={0,2}\n")
-
-
-def _origin(value):
-    """A bare HTTPS origin with an ordinary host name, returned as its host."""
-    parts = urlsplit(value)
-    if value != f"https://{parts.hostname}" or "." not in parts.hostname:
-        raise ValueError
-    return parts.hostname
 
 
 def _validate(value):
@@ -56,25 +53,34 @@ def _validate(value):
     identity = value["identity"]
     if set(identity) != {"clients", "issuer", "policy", "resource", "scope", "username"}:
         raise ValueError
-    host = _origin(identity["issuer"])
-    if (identity["policy"] != _POLICY or tuple(identity["scope"]) != _SCOPES
+    if (not _ISSUER.fullmatch(identity["issuer"]) or identity["policy"] != _POLICY or tuple(identity["scope"]) != _SCOPES
             or identity["resource"] != identity["issuer"] + "/mcp" or not _USER.fullmatch(identity["username"])
-            or not _HASH.fullmatch(value["password_hash"]) or not _UUID4.fullmatch(value["subject"])):
+            or not _HASH.fullmatch(value["password_hash"]) or not _UUID4.fullmatch(value["subject"])
+            or not _SHA.fullmatch(value["totp_uri_sha256"])):
         raise ValueError
     clients = identity["clients"]
     if type(clients) is not dict or not 1 <= len(clients) <= 4:
         raise ValueError
     for name, redirect in clients.items():
-        parts = urlsplit(redirect)
-        if (not _CLIENT.fullmatch(name) or parts.scheme != "https" or parts.netloc in ("", host)
-                or parts.netloc != parts.hostname or parts.query or parts.fragment or len(redirect) > 512):
+        target = _REDIRECT.fullmatch(redirect)
+        if (not _CLIENT.fullmatch(name) or name == _SERVICE or target is None or len(redirect) > 512
+                or target["origin"] == identity["issuer"]):
             raise ValueError
     export = base64.b64decode(value["totp_export"], validate=True).decode("ascii")
     totp = _TOTP.fullmatch(export)
     # The export repeats the user name: MFA of somebody else must not follow this password.
     if totp is None or totp["username"] != identity["username"]:
         raise ValueError
+    setup._config(json.dumps(_resource(value, 18761)))  # what the resource server will accept
     return value
+
+
+def _resource(baseline, port):
+    identity = baseline["identity"]
+    return {"schema": 1, "profile": setup.CATALOG, "port": port, "resource": identity["resource"],
+            "issuer": identity["issuer"], "introspection_url": identity["issuer"] + "/api/oidc/introspection",
+            "introspection_client_id": _SERVICE, "subject": baseline["subject"],
+            "discovery": True, "read_env_path": None, "artifact_sha256": None}
 
 
 def open_baseline(directory):
@@ -122,7 +128,7 @@ def _issuer(baseline, directory, port, client_secret):
         "consent_mode": "explicit",
     } for name, redirect in sorted(identity["clients"].items())]
     clients.append({
-        "client_id": "simmer-master-resource", "client_name": "simmer-master-resource",
+        "client_id": _SERVICE, "client_name": _SERVICE,
         "client_secret": _digest(client_secret), "public": False, "redirect_uris": [], "scopes": [],
         "grant_types": ["client_credentials"], "response_types": [], "authorization_policy": "one_factor",  # no user: it only introspects
         "introspection_endpoint_auth_method": "client_secret_basic"})
@@ -179,15 +185,17 @@ def stage(directory, destination, *, issuer_port, resource_port):
             "identifiers.yml": {"identifiers": [{"service": "openid", "sector_id": "",
                                                 "username": identity["username"], "identifier": baseline["subject"]}]}},
         "resource": {
-            setup.CONFIG_FILE: {
-                "schema": 1, "profile": setup.CATALOG, "port": resource_port, "resource": identity["resource"],
-                "issuer": identity["issuer"], "introspection_url": identity["issuer"] + "/api/oidc/introspection",
-                "introspection_client_id": "simmer-master-resource", "subject": baseline["subject"],
-                "discovery": True, "read_env_path": None, "artifact_sha256": None},
+            setup.CONFIG_FILE: _resource(baseline, resource_port),
             setup.SECRET_FILE: client_secret.encode() + b"\n"},
     }
-    parent = setup._directory(destination.parent)
     try:
+        parent = setup._directory(destination.parent)
+    except OSError:
+        raise SetupError("DESTINATION_UNAVAILABLE") from None
+    try:
+        # By identity, not by name: even a new directory would alter the baseline.
+        if any(os.path.samefile(directory, above) for above in destination.parents):
+            raise SetupError("DESTINATION_INSIDE_BASELINE")
         os.mkdir(destination.name, 0o700, dir_fd=parent)
         root = setup._directory(destination)
         try:
@@ -201,6 +209,7 @@ def stage(directory, destination, *, issuer_port, resource_port):
                 finally:
                     os.close(child)
             setup.load_config(destination / "resource")
+            os.fsync(root)
             _write(root, _COMPLETE, b"v1\n")
             os.fsync(root)
         finally:

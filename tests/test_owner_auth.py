@@ -11,6 +11,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from simmer_master.ops import owner_auth, product_setup as setup
@@ -91,6 +92,7 @@ class OwnerAuthTests(unittest.TestCase):
             config, secret = setup.load_config(root / "resource")
             self.assertEqual((config.profile, config.port, config.issuer, config.resource, config.subject, config.read_env_path),
                              (setup.CATALOG, 18761, ISSUER, ISSUER + "/mcp", SUBJECT, None))
+            self.assertEqual(config.introspection_url, ISSUER + "/api/oidc/introspection")
             oidc = load(root, "issuer/configuration.yml")["identity_providers"]["oidc"]
             service = oidc["clients"][-1]
             self.assertEqual(service["client_id"], config.introspection_client_id)
@@ -135,8 +137,12 @@ class OwnerAuthTests(unittest.TestCase):
                               client["authorization_policy"], client["consent_mode"], client["grant_types"], client["scopes"]),
                              (True, True, "S256", [ISSUER + "/mcp"], "owner", "explicit",
                               ["authorization_code", "refresh_token"], content()["identity"]["scope"]))
-        self.assertEqual((service["public"], service["scopes"], service["redirect_uris"], service["response_types"]),
-                         (False, [], [], []))
+            self.assertEqual((client["response_types"], client["token_endpoint_auth_method"]), (["code"], "none"))
+        self.assertEqual((service["public"], service["scopes"], service["redirect_uris"], service["response_types"],
+                          service["grant_types"], service["introspection_endpoint_auth_method"]),
+                         (False, [], [], [], ["client_credentials"], "client_secret_basic"))
+        self.assertEqual(config["webauthn"], {"disable": True})
+        self.assertEqual(serialization.load_pem_private_key(oidc["jwks"][0]["key"].encode(), None).key_size, 2048)
 
     def test_a_baseline_that_is_not_authentic_is_refused(self):
         sealed = (self.baseline / "baseline.aesgcm").read_bytes()
@@ -188,6 +194,16 @@ class OwnerAuthTests(unittest.TestCase):
                  {"clients": {"one": "https://one.example.org/callback?next=x"}},
                  {"clients": {"one": "https://user@one.example.org/callback"}}, {"clients": {"on e": CLIENTS["client-one"]}},
                  {"clients": {str(n): CLIENTS["client-one"] for n in range(5)}}, {"extra": True},
+                 {"identity": identity | {"extra": True}}, {"totp_uri_sha256": None}, {"totp_uri_sha256": "x"},
+                 {"clients": {"simmer-master-resource": CLIENTS["client-one"]}}, {"clients": {"one": CLIENTS["client-one"] + "a" * 512}},
+                 *({"clients": {"one": uri}} for uri in (
+                     "https://one.example.org/call\nback", "https://one.exam\tple.org/callback", " https://one.example.org/callback",
+                     "https://one.example.org/a b", "https://one.example.org/é", "https://one.example.org/../callback", "https://one.example.org/a/..",
+                     "https://one.example.org/callback?", "https://one.example.org/callback#", "https://one.example.org/callback#x",
+                     "https://one.example.org:444/callback", "https://one.example.org", "javascript:alert(1)")),
+                 *({"issuer": uri, "resource": uri + "/mcp"} for uri in (
+                     "https://a b.example.test", "https://mcp_x.example.test", "https://mcp.example.test.", "https://mcp.example.invalid",
+                     "https://localhost", "https://127.0.0.1", "https://MCP.example.test")),
                  {"totp_export": EXPORT.replace("username: synthetic", "username: another")},
                  {"totp_export": EXPORT + "    - created_at: x\n"}, {"totp_export": EXPORT.replace("digits: 6", "digits: 1")},
                  {"totp_export": ""}]
@@ -195,11 +211,26 @@ class OwnerAuthTests(unittest.TestCase):
             with self.subTest(change=str(change)[:60]):
                 self.seal(content(**change))
                 self.refused("BASELINE_CONTENT")
+        value = content()
+        value["totp_export"] = value["totp_export"][:8] + "\n" + value["totp_export"][8:]
+        self.seal(value)
+        self.refused("BASELINE_CONTENT")
         for raw in (b"[]", b"{}", b"not json", b'{"subject":1,"subject":2}'):
             with self.subTest(raw=raw):
                 self.seal(raw)
                 with self.assertRaises(setup.SetupError):
                     owner_auth.open_baseline(self.baseline)
+
+    def test_the_baseline_is_never_the_destination(self):
+        for target in (self.baseline / "new", self.baseline / "new" / "deeper"):
+            with self.subTest(target=target.name), self.assertRaises(setup.SetupError):
+                owner_auth.stage(self.baseline, target, issuer_port=19091, resource_port=18761)
+            self.assertEqual(sorted(os.listdir(self.baseline)), ["COMPLETE", "baseline.aesgcm", "local-key.bin"])
+        with self.assertRaisesRegex(setup.SetupError, "DESTINATION_INSIDE_BASELINE"):
+            owner_auth.stage(self.baseline, self.baseline / "new", issuer_port=19091, resource_port=18761)
+        with self.assertRaisesRegex(setup.SetupError, "DESTINATION_EXISTS"):
+            owner_auth.stage(self.baseline, self.baseline, issuer_port=19091, resource_port=18761)
+        owner_auth.open_baseline(self.baseline)
 
     def test_nothing_is_overwritten_and_an_interrupted_stage_is_not_complete(self):
         target = self.stage()
@@ -217,6 +248,14 @@ class OwnerAuthTests(unittest.TestCase):
         with patch.object(owner_auth.os, "fsync", failing), self.assertRaisesRegex(setup.SetupError, "STAGE_INCOMPLETE"):
             self.stage("broken")
         self.assertFalse((self.root / "broken/COMPLETE").exists())
+        steps, write = [], owner_auth._write
+        with patch.object(owner_auth.os, "fsync", lambda fd: steps.append(os.readlink(f"/proc/self/fd/{fd}"))), \
+                patch.object(owner_auth, "_write", lambda *args: (steps.append(args[1]), write(*args))):
+            root = str(self.stage("ordered"))
+        # Everything is on disk before the marker, then the marker, then its directories.
+        self.assertEqual(steps[-5:], [root, "COMPLETE", root + "/COMPLETE", root, str(self.root)])
+        self.assertEqual({step for step in steps if step.startswith("/")}, {root, str(self.root), *(
+            str(path) for path in (self.root / "ordered").rglob("*"))})
         for ports in ({"issuer_port": 80}, {"resource_port": 70000}, {"issuer_port": 18761}, {"issuer_port": True}):
             with self.subTest(ports=ports), self.assertRaisesRegex(setup.SetupError, "PORT_INVALID"):
                 self.stage("ports", **ports)
@@ -244,6 +283,8 @@ class OwnerAuthTests(unittest.TestCase):
         code, report = run(*make)
         self.assertEqual((code, report["mode"], report["code"]), (2, "BLOCKED", "DESTINATION_EXISTS"))
         self.assertEqual(run("check", "--baseline", str(self.root / "missing"))[1]["code"], "BASELINE_UNAVAILABLE")
+        with patch.object(owner_auth, "open_baseline", side_effect=OSError(2, "private", str(self.root))):
+            self.assertEqual(run("check", *base)[1]["code"], "OWNER_AUTH_FAILED")
         self.assertEqual(run("check", "--unknown", HASH)[1]["code"], "ARGUMENTS_INVALID")
 
 

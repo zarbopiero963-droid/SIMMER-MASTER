@@ -17,8 +17,10 @@ python -m simmer_master.ops.owner_auth stage --baseline ARCHIVIO --destination N
 
 - `check` dice solo se l'archivio è autentico e compreso per intero.
 - `stage` crea `NUOVA` (0700, file 0600), che non deve esistere e deve stare in
-  una cartella privata. `COMPLETE` è scritto per ultimo: se manca, la cartella
-  non va usata.
+  una cartella privata **fuori dall'archivio**. La cartella si usa solo se il
+  comando è uscito con 0 **e** contiene `COMPLETE`: un errore durante l'ultima
+  sincronizzazione può lasciare il marcatore. In ogni altro caso, ripetere con
+  un nome nuovo.
 - Uscita 0 oppure 2 con un codice fisso. Nessun percorso, nome o segreto viene
   stampato.
 
@@ -45,6 +47,16 @@ authelia storage user identifiers import --config configuration.yml identifiers.
 All'avvio Authelia controlla l'ora con un server NTP pubblico: è l'unico
 contatto esterno, utile perché i codici MFA dipendono dall'ora.
 
+Authelia crea da sé `db.sqlite3` con permessi 0644: resta protetto dalla
+cartella 0700.
+
+## Durata e richieste dei client
+
+- Valgono i tempi predefiniti di Authelia: un'ora per l'accesso, 90 minuti per
+  il rinnovo. Dopo una pausa più lunga serve un nuovo accesso con MFA.
+- Il client deve indicare la risorsa MCP (`resource` o `audience`): senza, il
+  token non vale per il nostro server e viene rifiutato.
+
 ## Garanzie
 
 - L'archivio è AES-256-GCM: un solo bit diverso, la chiave sbagliata, un file
@@ -64,10 +76,12 @@ contatto esterno, utile perché i codici MFA dipendono dall'ora.
   MCP. Password errata, sola password e scope non registrato sono rifiutati.
   Dopo un secondo ripristino i vecchi token sono rifiutati e lo stesso accesso
   funziona. Il laboratorio non fa parte della CI.
-- Archivio reale, sola lettura sulla VPS: sigillo valido e schema rispettato.
+- Archivio reale, sola lettura sulla VPS: sigillo valido e campi conformi,
+  controllati da uno **script equivalente**.
 
 ## Non provato
 
+- Questo modulo sull'archivio reale: `NOT_RUN`.
 - Accesso del proprietario con le credenziali vere: `NOT_RUN`.
 - Collegamento da ChatGPT e Claude: `NOT_RUN`.
 - Riassegnazione dello stesso indirizzo pubblico da parte della piattaforma.
