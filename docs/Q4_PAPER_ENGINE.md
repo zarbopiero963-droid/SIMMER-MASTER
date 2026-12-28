@@ -107,6 +107,11 @@ Comportamenti da conoscere:
 - una regola `ONCE` si consuma quando decide, anche se poi l'azione scade, è
   negata o non trova liquidità. Per un'uscita che deve insistere usare una
   condizione senza `ONCE`, oppure stop loss e take profit;
+- una regola che non scambia nulla (`BUY_UNFILLED`, `SELL_UNFILLED`) non lascia ricevute; l'esito
+  si vede nell'ultima valutazione di `report`;
+- un mercato annullato restituisce il costo medio dell'account, ripartito fra le strategie in
+  proporzione al loro costo. Se avevano comprato a prezzi diversi e una ha già venduto una parte,
+  il loro risultato può scostarsi di poco da zero;
 - una decisione scade sia secondo l'orario del book sia secondo l'orologio.
 
 Un lato del book mancante rende la regola UNKNOWN: non diventa mai zero.

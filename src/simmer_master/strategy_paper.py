@@ -653,12 +653,14 @@ class PaperStrategyEngine:
                 return None  # the first result is final
             self._replay(con)
             receipt = self._ledger._settle(con, token, outcome, None if ratio is None else str(ratio), evidence_id)
+            results = {name: [Fraction(value) for value in values] for name, *values in con.execute(
+                "SELECT id,qty,basis,realized,fees FROM ps_strategies WHERE token=?", (token,))}
+            self._post_result(results.values(), receipt)
             self._event(con, None, now_ms, "MARKET_SETTLED", receipt["sequence"], {"status": outcome, "payout": receipt["payout"]})
             for (strategy,) in con.execute("SELECT id FROM ps_strategies WHERE token=? AND state!='REMOVED' ORDER BY id",
                                            (token,)).fetchall():
                 row = self._row(con, strategy)
-                account = [Fraction(row[name]) for name in ("qty", "basis", "realized", "fees")]
-                self._post_result(account, receipt["payout"])
+                account = results[strategy]
                 con.execute("UPDATE ps_strategies SET state='STOPPED',qty='0',basis='0',realized=?,entries=0,pending=NULL"
                             " WHERE id=?", (str(account[2]), strategy))
                 self._event(con, strategy, now_ms, "SETTLED",
@@ -993,8 +995,7 @@ class PaperStrategyEngine:
         if side == "SELL":
             if not held:
                 return "NOTHING_TO_SELL"
-            sold = self._fill(con, row, side, min(wanted, held), snapshot, now_ms, key, "RULE")
-            return "SELL_" + sold["status"]
+            return "SELL_" + self._trade(con, row, side, min(wanted, held), snapshot, now_ms, key)[0]
         if spec.get("max_daily_loss") and -self._today(con, row, spec, now_ms) >= _decimal(spec["max_daily_loss"]):
             return "DAILY_LOSS"
         if spec.get("min_price") and asks and asks[0][0] < _decimal(spec["min_price"]):
@@ -1010,13 +1011,18 @@ class PaperStrategyEngine:
             return "MAX_QUANTITY"
         if row["entries"] >= spec["max_positions"]:
             return "MAX_POSITIONS"
-        con.execute("SAVEPOINT ps_buy")
-        bought = self._fill(con, row, side, wanted, snapshot, now_ms, key, "RULE")
-        over = self._over_budget(con, row["id"], spec)
-        if over:
-            con.execute("ROLLBACK TO ps_buy")
-        con.execute("RELEASE ps_buy")
-        return over or "BUY_" + bought["status"]
+        status, over = self._trade(con, row, side, wanted, snapshot, now_ms, key, spec)
+        return over or "BUY_" + status
+
+    def _trade(self, con, row, side, quantity, snapshot, now_ms, key, budget=None):
+        """What a rule decided. Nothing exchanged leaves no receipt: a rule always true would add one per book."""
+        con.execute("SAVEPOINT ps_rule")
+        status = self._fill(con, row, side, quantity, snapshot, now_ms, key, "RULE")["status"]
+        over = self._over_budget(con, row["id"], budget) if budget else None
+        if over or status == "UNFILLED":
+            con.execute("ROLLBACK TO ps_rule")
+        con.execute("RELEASE ps_rule")
+        return status, over
 
     def _affordable(self, con, row, wanted, stake, snapshot, now_ms):
         """The most whole shares, up to `wanted`, that cost no more than `stake` on this very book, fees included,
@@ -1244,8 +1250,8 @@ class PaperStrategyEngine:
                                              " ON r.seq=e.receipt WHERE e.seq<=? ORDER BY e.seq", (through,)):
             receipt = json.loads(payload)
             if receipt["side"] == "SETTLE":  # one receipt closes the market for every strategy
-                for name in [name for name, token in tokens.items() if token == receipt["token"]]:
-                    PaperStrategyEngine._post_result(accounts[name], receipt["payout"])
+                PaperStrategyEngine._post_result(
+                    [accounts[name] for name, token in tokens.items() if token == receipt["token"]], receipt)
                 continue
             filled, gross, fee = (Fraction(receipt[name]) for name in ("quantity", "gross", "fee"))
             account = accounts.get(strategy)
@@ -1255,11 +1261,13 @@ class PaperStrategyEngine:
         return accounts
 
     @staticmethod
-    def _post_result(account, payout):
-        """A void market gives the cost back."""
-        if payout is not None:
-            account[2] += account[0] * Fraction(payout) - account[1]
-        account[0] = account[1] = _ZERO
+    def _post_result(accounts, receipt):
+        """A void market gives the cost back: the ledger's average one, shared out by what each strategy paid."""
+        cost = sum((account[1] for account in accounts), _ZERO)
+        back = Fraction(receipt["gross"]) / cost if cost else _ZERO
+        for account in accounts:
+            account[2] += (account[1] * back if receipt["payout"] is None else account[0] * Fraction(receipt["payout"])) - account[1]
+            account[0] = account[1] = _ZERO
 
     @staticmethod
     def _post(account, side, filled, gross, fee):
