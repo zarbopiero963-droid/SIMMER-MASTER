@@ -43,7 +43,9 @@ Che cosa fa:
   riavviano e non bloccano gli altri. Un gruppo fermo non si può sospendere. Sospendere
   un gruppo attivo lascia al lavoro le coperture, che possono quindi ancora comprare, e
   non riattiva ciò che era fermato da solo. La risposta e `report` elencano in
-  `unprotected` i mercati con quote fermi, o la cui copertura è ferma o sospesa;
+  `unprotected` i mercati con quote fermi, o la cui copertura è ferma o sospesa. Incidenti
+  aperti e blocco generale non vi compaiono: `report` li mostra in `incident` e `halted`,
+  e `status` del servizio ha un proprio `unprotected`, che elenca chi è scoperto per un incidente;
 - `select_markets`: un gruppo attivo aggiunge da solo i mercati futuri che rispettano i
   filtri, finché ha posti liberi (`max_markets`). Con `start: true` li avvia: è il
   consenso esplicito dell'operatore; con `false` restano fermi. Un mercato già avuto,

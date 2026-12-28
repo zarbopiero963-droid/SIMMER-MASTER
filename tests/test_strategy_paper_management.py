@@ -248,6 +248,15 @@ class HedgeTests(ManagedTests):
         self.assertEqual(self.go(8)["h"], ["NO_ACTION"])
         self.engine.report(), self.ledger.audit()
 
+    def test_a_suspended_hedge_still_leaves_with_its_parent(self):
+        """#257 R3-2."""
+        self.start()
+        self.step(4, token="y", bid="0.37", ask="0.47")
+        self.assertEqual(self.step(4, token="n", bid="0.53", ask="0.63")["h"], ["HEDGE_FILLED"])
+        self.engine.change("h", "suspend", now_ms=5000)
+        self.engine.cashout("p", quantity="4", snapshot=book(6, token="y"), now_ms=6000, request="out")
+        self.assertEqual(self.go(7)["h"], ["HEDGE_CLOSED_FILLED"])
+
     def test_no_loss_no_hedge(self):
         self.start(loss="0.9")
         self.assertEqual(self.go(3)["h"], ["NO_ACTION"])
