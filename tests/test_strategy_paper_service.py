@@ -688,7 +688,7 @@ class LocalSafetyRegressionTests(ServiceCase):
 
     async def play(self, *rules, until, game):
         engine = self.open("POLYMARKET")
-        self.add(engine, "POLYMARKET", rules=[branch(rule) for rule in rules])
+        self.add(engine, "POLYMARKET", rules=[branch(rule, name=f"b{n}") for n, rule in enumerate(rules)])
         self.world.game = game
         with self.fast():
             async with self.running(self.service(polymarket=engine)):
