@@ -13,7 +13,7 @@ from simmer_master.multiprovider import sx_toronto_reconcile as module
 from simmer_master.multiprovider import sx_toronto_runtime as runtime
 from simmer_master.multiprovider.ledger import Account
 from simmer_master.multiprovider.sx_safe import TORONTO_CHAIN_ID
-from simmer_master.multiprovider.sx_single_journal import SingleIntent, SXSingleJournal
+from simmer_master.multiprovider.sx_single_journal import JournalError, SingleIntent, SXSingleJournal
 from simmer_master.multiprovider.sx_v3_read import ORIGIN, TORONTO
 
 WALLET, USER, MARKET = "0x" + "5a" * 20, "0x" + "7e" * 20, "0x" + "ab" * 32
@@ -149,6 +149,36 @@ class ReconcileTests(unittest.TestCase):
         self.fill(1, "b", 500_000)
         self.assertEqual(self.one(), ("READ", "CONFERMATO", "TERMINAL_PARTIAL", 500_000))
 
+    def test_a_forgotten_order_still_has_to_be_explained(self):
+        """The failed fill was accepted as matched; the one that replaced it is not published yet."""
+        for number, seen_failed in ((1, True), (2, False)):
+            with self.subTest(seen_failed=seen_failed):
+                name = self.add(number, status="INACTIVE", reason="USER_REQUESTED", remaining=1_500_000)
+                self.fill(number, "a", 500_000, "MATCHED")
+                self.assertEqual(self.one(name), ("READ", "INVIATO", "AWAITING_LOCK", 500_000))
+                self.fills.clear()
+                self.fill(number, "a", 500_000, "FAILED", 1)
+                if seen_failed:
+                    self.assertEqual(self.one(name), ("FILLS_INCOMPLETE", "ESITO_INCERTO", "AWAITING_LOCK", STAKE))
+                self.orders.clear()
+                self.assertEqual(self.one(name), ("FILLS_INCOMPLETE", "ESITO_INCERTO", "AWAITING_LOCK", STAKE))
+                self.fill(number, "b", 500_000)
+                self.assertEqual(self.one(name), ("ORDER_NOT_FOUND", "CONFERMATO", "TERMINAL_PARTIAL", 500_000))
+
+    def test_only_one_round_at_a_time(self):
+        self.add(1)
+        first, second = self.reconciler(), self.reconciler()
+        inner = first.reconcile
+
+        def overlapping(intent_id):
+            with self.assertRaisesRegex(JournalError, "ROUND_ALREADY_RUNNING"):
+                second.run()
+            return inner(intent_id)
+        first.reconcile = overlapping
+        self.assertEqual(first.run()[0]["read"], "READ")
+        self.now += 1
+        self.assertEqual(second.run()[0]["read"], "READ")  # released
+
     def test_a_partial_list_does_not_undo_what_was_proven(self):
         """Once the order is forgotten, a contradiction could never be settled again."""
         settlement = {"outcome": 1, "settleReturnAmount": "2500000", "settleFeeAmount": "0", "settleCeRefundAmount": "0"}
@@ -185,6 +215,13 @@ class ReconcileTests(unittest.TestCase):
         self.now -= 3600
         self.order(1, "INACTIVE", "EXPIRED", revision=1)
         self.assertEqual(self.one(), ("NOT_ACCEPTED", "INVIATO", "OPEN", STAKE))
+        self.add(3, status="INACTIVE", reason="FILLED", remaining=0)
+        self.fill(3, "a", STAKE, "MATCHED")
+        self.now += 3600
+        self.assertEqual(self.one("i3")[0], "READ")
+        self.now -= 3600
+        del self.orders[3]  # forgotten as well: not a normal absence
+        self.assertEqual(self.one("i3")[0], "NOT_ACCEPTED")
         self.add(2, status="INACTIVE", reason="SOMETHING_NEW")
         self.assertEqual(self.one("i2"), ("NOT_ACCEPTED", "INVIATO", None, STAKE))
 
@@ -343,6 +380,15 @@ class ReconcileTests(unittest.TestCase):
             self.assertNotIn(private, out)
         self.override = {"/fills-v3": (500, None)}
         self.assertEqual(run(self.root / "journal.sqlite3")[0], 1)
+        self.override = {}
+        self.order(1, remaining=500_000)
+        self.now += 1
+        self.assertEqual(run(self.root / "journal.sqlite3")[0], 0)  # fills incomplete: nothing failed
+        self.order(1, "INACTIVE", "SOMETHING_NEW")
+        self.now += 1
+        self.assertEqual(run(self.root / "journal.sqlite3")[0], 1)
+        with patch.object(SXSingleJournal, "observe", side_effect=sqlite3.OperationalError):
+            self.assertEqual(run(self.root / "journal.sqlite3"), (2, "", "SX_TORONTO_RECONCILE_BLOCKED\n"))
         self.assertEqual(run(self.root / "mistyped"), (2, "", "SX_TORONTO_RECONCILE_BLOCKED\n"))
         self.assertFalse((self.root / "mistyped").exists())
 

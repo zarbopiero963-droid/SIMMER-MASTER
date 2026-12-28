@@ -6,7 +6,10 @@ ledger decides what the evidence proves; a missing order or a failed read proves
 nothing and changes nothing.
 """
 import argparse
+from contextlib import contextmanager
+import fcntl
 import json
+import os
 from pathlib import Path
 import re
 import sqlite3
@@ -24,6 +27,7 @@ _UNITS = re.compile(r"[0-9]{1,19}")
 # Refusals of the key itself, and those that may also concern a single order: these stop a round when repeated.
 _STOP = frozenset({"PROVIDER_UNAUTHENTICATED", "PROVIDER_RATE_LIMIT"})
 _STOP_TWICE = frozenset({"PROVIDER_DENIED", "PROVIDER_UNAVAILABLE", "TRANSPORT_FAILED", "TORONTO_TRANSPORT_FAILED"})
+_OPEN = (None, "OPEN")  # not known to be closed
 _LEARNT = frozenset({"READ", "ORDER_NOT_FOUND", "FILLS_INCOMPLETE"})
 
 
@@ -33,7 +37,7 @@ def _less_filled(order, fills):
     A failed fill explains nothing: whether it gives its size back to the order is not documented.
     """
     if order is None:
-        return False
+        return False  # neither supplied nor recorded: the ledger accepts no outcome anyway
     amounts = [order.get("totalBetSize"), order.get("remainingSize"),
                *(row.get("fillAmount") for row in fills if row.get("status") != "FAILED")]
     if any(type(value) is not str or _UNITS.fullmatch(value) is None for value in amounts):
@@ -104,27 +108,44 @@ class TorontoReconciler:
         fills = self._fills(order_id)
         complete = None
 
-        def is_complete(known):
-            # Without the order nothing else tells a partial list, and a fill cannot disappear.
+        def is_complete(judged, known):
+            # The provider forgets the order: what it said when it closed still has to be explained.
             nonlocal complete
-            complete = not _less_filled(order, fills) and known <= {row["id"] for row in fills}
+            complete = not _less_filled(judged, fills) and known <= {row["id"] for row in fills}
             return complete
         self._journal.observe(self.account, intent_id, order=order, fills=fills, observed_ms=observed_ms,
                               fresh_since_ms=observed_ms, complete=is_complete, now_ms=observed_ms)
         if complete is False:
             return "FILLS_INCOMPLETE"
-        if order is None:
+        report = self._journal.intent(self.account, intent_id)
+        if order is None and (report["accepted_ms"] == observed_ms or report["detail"] in _OPEN):
             return "ORDER_NOT_FOUND"
-        accepted_ms = self._journal.intent(self.account, intent_id)["accepted_ms"]
-        return "READ" if accepted_ms == observed_ms else "NOT_ACCEPTED"
+        return "READ" if report["accepted_ms"] == observed_ms else "NOT_ACCEPTED"
+
+    @contextmanager
+    def _one_round(self):
+        # Two different views in the same instant would contradict each other, perhaps forever.
+        directory = os.open(self._journal._path.parent, os.O_RDONLY)
+        try:
+            try:
+                fcntl.flock(directory, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                raise JournalError("ROUND_ALREADY_RUNNING") from None
+            yield
+        finally:
+            os.close(directory)
 
     def run(self):
         """Reconcile once every unresolved intent of this owner and return their reports.
 
         Orders not known to be closed come first: the provider forgets them minutes after they close.
         """
+        with self._one_round():
+            return self._round()
+
+    def _round(self):
         pending = [self._journal.intent(self.account, name) for name in self._journal.unresolved(self.account)]
-        pending.sort(key=lambda report: (report["detail"] or "").startswith("TERMINAL"))
+        pending.sort(key=lambda report: report["detail"] not in _OPEN)
         reports, stopped, refused = [], False, False
         for intent_id in (report["intent_id"] for report in pending):
             code = "NOT_READ"

@@ -490,8 +490,9 @@ class SXSingleJournal:
         otherwise a missing order proves nothing. It can never end a conflict.
         Every valid order and fill supplied is remembered, even from a view that
         proves no outcome, and a later view must account for all of them.
-        ``complete`` may be a function of the fill ids already on record, called
-        while the ledger is held: a list that lacks one of them is not complete.
+        ``complete`` may be a function, called while the ledger is held with the
+        order this view is judged by (the recorded one if it is no longer
+        supplied) and the fill ids already on record.
         """
         scope = self._scope(account)
         _integer(now_ms, 0, MAX_UNITS)
@@ -521,7 +522,7 @@ class SXSingleJournal:
             seen = json.loads(row["seen"]) if row["seen"] else {}
             if callable(complete):
                 prefix = _key(binding) + ":fill:"
-                complete = complete(frozenset(k.removeprefix(prefix) for k in seen if k.startswith(prefix)))
+                complete = complete(order, frozenset(k.removeprefix(prefix) for k in seen if k.startswith(prefix)))
             result = reconcile_fixture(
                 binding, account=intent.account, intent_id=intent.intent_id, chain_id=TORONTO_CHAIN_ID,
                 observed=observed_ms, fresh_since=fresh_since_ms, complete=complete, order=order, fills=fills,
