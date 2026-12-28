@@ -929,6 +929,8 @@ def write_status(root, value):
 
 
 def read_status(root, *, now):
+    if unfinished(root):
+        return {"alive": False, "code": "RESTORE_INCOMPLETE"}
     try:
         value = _load(Path(root) / "paper-service.json")
     except FileNotFoundError:

@@ -131,13 +131,19 @@ simmer-master-paper-service restore --config C --source CARTELLA_DEL_BACKUP
   (`LEDGER_EXISTS`). Controlla manifest, impronte e conti; la configurazione deve avere gli
   stessi conti con gli stessi valori. Va eseguito con l'utente del servizio, proprietario
   della cartella (altrimenti `NOT_THE_OWNER_OF_THE_LEDGERS`).
-- Ripristina tutti i conti o nessuno. Se viene interrotto a metà, ogni altro comando e i client
-  MCP rispondono `RESTORE_INCOMPLETE`: ripetere `restore`, che toglie solo ciò che aveva messo e
-  ricomincia. Se nel frattempo un ledger è cambiato non lo tocca e resta bloccato: va
-  esaminato a mano.
+- Ripristina tutti i conti o nessuno. Appena comincia scrive `paper-restore.unfinished` nella
+  cartella dei ledger e lo toglie solo a ripristino riuscito. Se si interrompe o fallisce, anche
+  per una copia danneggiata, tutti i comandi, `status` compreso, e i client MCP rispondono
+  `RESTORE_INCOMPLETE`: nessun conto può nascere vuoto. Ripetere `restore`, con la stessa copia o
+  con una buona: toglie solo ciò che aveva messo e ricomincia.
+- Se `restore` risponde ancora `RESTORE_INCOMPLETE` o `LEDGER_EXISTS`, c'è una cartella
+  `paper-v1-…` che non ha creato lui o che è cambiata: non la tocca. Fermare programma e client
+  MCP, spostarla altrove, ripetere `restore`. Per rinunciare al ripristino e ripartire da conti
+  vuoti, spostare altrove le cartelle `paper-v1-…` e `paper-restore.unfinished`.
 - Dopo un ripristino il programma non riparte da solo: serve `recover --confirm`, come dopo un
   arresto anomalo, anche se è attivo `--recover-after-crash` (`RESTORED_NEEDS_RECOVER`). Vale
-  se almeno un mercato è registrato. Ciò che è avvenuto dopo il backup non c'è, e l'avviso `SERVICE_RESTORED` ne
+  se almeno un mercato è registrato; il primo `recover --confirm` o arresto regolare toglie il
+  vincolo. Ciò che è avvenuto dopo il backup non c'è, e l'avviso `SERVICE_RESTORED` ne
   riporta l'orario.
 - `RECOVER_FIRST` in un backup: un arresto ha troncato una scrittura. Eseguire prima `recover`.
 - Un backup interrotto può lasciare nella cartella di destinazione una cartella nascosta
