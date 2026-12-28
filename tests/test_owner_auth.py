@@ -274,6 +274,17 @@ class OwnerAuthTests(unittest.TestCase):
                 self.seal(content(totp_export=export))
                 self.assertEqual((self.stage(new[-4:].strip(": ")) / "issuer/totp.yml").read_text(), export)
 
+    def test_a_seed_with_the_right_letters_must_also_decode(self):
+        """Base32 has no text of 33, 35 or 38 letters: the issuer would refuse it after the owner has typed everything."""
+        for length in range(24, 49):
+            with self.subTest(length=length):
+                seed = base64.b64encode(b"A" * length).decode()
+                self.seal(content(totp_export=EXPORT.replace(SEED, seed)))
+                if length >= 32 and length % 8 in (0, 2, 4, 5, 7):
+                    owner_auth.open_baseline(self.baseline)
+                else:
+                    self.refused("BASELINE_CONTENT")
+
     def test_the_baseline_is_never_the_destination(self):
         for target in (self.baseline / "new", self.baseline / "new" / "deeper"):
             with self.subTest(target=target.name), self.assertRaises(setup.SetupError):

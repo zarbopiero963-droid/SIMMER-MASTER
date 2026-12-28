@@ -19,7 +19,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from simmer_master import strategy_paper_service as service_module
-from simmer_master.execution.paper import PaperLedger, PollEvidence, Snapshot
+from simmer_master.execution.paper import _DB as DATABASE, PaperLedger, PollEvidence, Snapshot
 from simmer_master.multiprovider.kalshi_public import PRODUCTION_PUBLIC, KalshiPublicRead
 from simmer_master.multiprovider.polymarket_market_stream import FeedDenied, FeedError, FeedRateLimited
 from simmer_master.multiprovider.polymarket_public import ROUTES, PolymarketPublicRead
@@ -738,6 +738,55 @@ class KalshiTests(ServiceCase):
             await program._last_notices()
         await program._last_notices()
         self.assertEqual([row["kind"] for row in told], ["HALTED", "HALTED"])
+
+    async def test_the_stop_waits_for_a_busy_ledger(self):
+        """#250 R1-2: no later round follows a stop, so the notice is not left for the next start."""
+        def hold(engine, seconds):
+            con = sqlite3.connect(engine._ledger.path / DATABASE, isolation_level=None, check_same_thread=False)
+            con.execute("BEGIN EXCLUSIVE")
+
+            def release():
+                con.execute("ROLLBACK")
+                con.close()
+            timer = threading.Timer(seconds, release)
+            timer.start()
+            self.addCleanup(timer.join)
+        for when in ("reading", "confirming"):
+            with self.subTest(when):
+                engine, told = self.open("KALSHI", when), []
+                engine.note("SERVICE_STOPPED", now_ms=now())
+                program = self.service(kalshi=engine)
+
+                def notify(row, engine=engine, told=told):
+                    told.append(row["kind"])
+                    if when == "confirming" and len(told) == 1:
+                        hold(engine, 1)
+                program.notify = notify
+                if when == "reading":
+                    hold(engine, 1)
+                await program._last_notices()
+                self.assertEqual((told, engine.undelivered(), program.notices), (["SERVICE_STOPPED"], [], "OK"))
+
+    async def test_a_ledger_that_stays_busy_does_not_hold_the_stop(self):
+        """One limit for all accounts; what remains is sent at the next start."""
+        engines = {name: self.open(name.upper(), "busy") for name in ("kalshi", "polymarket")}
+        program, waits = self.service(**engines), []
+        error = sqlite3.OperationalError("database is locked")
+        error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+
+        def busy(*, wait_s):
+            waits.append(wait_s)
+            time.sleep(max(wait_s, 0))
+            raise error
+        with patch.object(service_module, "_NOTICE_WAIT_S", 0.1), patch.object(
+                engines["kalshi"], "undelivered", busy), patch.object(engines["polymarket"], "undelivered", busy):
+            await program._send()
+            self.assertEqual(waits, [0, 0])  # while running nobody waits longer than before
+            began = time.monotonic()
+            await program._last_notices()
+        self.assertLess(time.monotonic() - began, 1)
+        self.assertTrue(0.1 < waits[2] <= 0.2 and max(waits[3:]) < 0.05, waits)
+        self.assertEqual(program.notices, "FAILED")
 
     async def test_a_channel_that_nobody_reads_or_is_closed_stops_nothing(self):
         """R1 B5."""

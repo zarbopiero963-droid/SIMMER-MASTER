@@ -494,6 +494,11 @@ class SXSingleJournal:
         order this view is judged by (the recorded one if it is no longer
         supplied) and the fill ids already on record.
         """
+        return self.accept_view(account, intent_id, order=order, fills=fills, observed_ms=observed_ms,
+                                fresh_since_ms=fresh_since_ms, complete=complete, now_ms=now_ms)[0]
+
+    def accept_view(self, account, intent_id, *, order, fills, observed_ms, fresh_since_ms, complete, now_ms):
+        """``observe``, also saying whether this very view was accepted: the times on record cannot tell."""
         scope = self._scope(account)
         _integer(now_ms, 0, MAX_UNITS)
         _integer(observed_ms, 0, now_ms)
@@ -505,7 +510,7 @@ class SXSingleJournal:
                 source, key = order, "id"
                 if order is None:
                     if type(fills) not in (list, tuple) or not fills:
-                        return _status(row)
+                        return _status(row), False
                     source, key = fills[0], "orderId"
                 if type(source) is not dict or source.get("clientOrderId") != intent.client_order_id:
                     raise JournalError("ORDER_IDENTITY_NOT_PROVEN")
@@ -536,7 +541,7 @@ class SXSingleJournal:
                            "held=?,realized=?,fees=?,incomplete=? WHERE scope=? AND id=?",
                            (_dump(seen), result.state, _dump_checkpoint(result.checkpoint),
                             *_accounting(intent.stake, result.checkpoint), scope, intent_id))
-                return _status(self._row(db, scope, intent_id))
+                return _status(self._row(db, scope, intent_id)), True
             if result.state == "CONFLICT":
                 conflict_ms = max(conflict_ms or 0, observed_ms)
             elif result.state == "UNKNOWN":
@@ -554,7 +559,7 @@ class SXSingleJournal:
             db.execute("UPDATE intent SET seen=?,conflict_ms=?,uncovered=?,held=?,realized=?,fees=?,incomplete=? "
                        "WHERE scope=? AND id=?",
                        (_dump(seen), conflict_ms, uncovered, *amounts, scope, intent_id))
-            return _status(self._row(db, scope, intent_id))
+            return _status(self._row(db, scope, intent_id)), False
 
     # Reports, without wallet or user address
 

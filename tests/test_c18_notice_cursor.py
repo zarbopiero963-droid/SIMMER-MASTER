@@ -7,6 +7,7 @@ from pathlib import Path
 import sqlite3
 import tempfile
 from threading import Event, Thread
+import time
 import unittest
 
 
@@ -20,14 +21,14 @@ def service_class():
     path = Path(__file__).resolve().parents[1] / "src/simmer_master/strategy_paper_service.py"
     tree = ast.parse(path.read_bytes())
     original = next(n for n in tree.body if isinstance(n, ast.ClassDef) and n.name == "PaperService")
-    names = {"__init__", "guard", "_tell", "_send", "_last_notices", "status", "_notice_state"}
+    names = {"__init__", "guard", "_tell", "_send", "_last_notices", "status", "_notice_state", "_patience"}
     body = [n for n in original.body if getattr(n, "name", None) in names]
     assert {"__init__", "guard", "_tell", "_send", "_last_notices", "status"} <= {n.name for n in body}
     subset = ast.ClassDef(name="PaperService", bases=[], keywords=[], body=body, decorator_list=[])
     objects = [n for n in tree.body if getattr(n, "name", None) in {"_busy", "AccountingStopped"}]
     namespace = {"asyncio": asyncio, "Thread": Thread, "suppress": suppress, "sqlite3": sqlite3,
                  "FeedError": FeedError, "now_ms": lambda: 1, "open_market_socket": lambda *_: None,
-                 "os": os, "_NOTICE_WAIT_S": .01}
+                 "os": os, "time": time, "_NOTICE_WAIT_S": .01}
     exec(compile(ast.fix_missing_locations(ast.Module(body=[*objects, subset], type_ignores=[])),
                  str(path), "exec"), namespace)
     return namespace["PaperService"], namespace["AccountingStopped"]
@@ -57,14 +58,14 @@ class Queue:
         with sqlite3.connect(self.path) as con:
             return con.execute("SELECT seq FROM fixture_cursor").fetchone()[0]
 
-    def undelivered(self):
+    def undelivered(self, *, wait_s=0):
         if self.read_error:
             raise self.read_error
         with sqlite3.connect(self.path) as con:
             return [{"seq": seq, "kind": "LOCAL_HEALTH"} for seq, in con.execute(
                 "SELECT seq FROM fixture_events WHERE seq > (SELECT seq FROM fixture_cursor) ORDER BY seq LIMIT 100")]
 
-    def delivered(self, seq):
+    def delivered(self, seq, *, wait_s=0):
         if self.ack_error:
             raise self.ack_error
         with sqlite3.connect(self.path) as con:

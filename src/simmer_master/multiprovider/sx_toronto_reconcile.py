@@ -113,14 +113,15 @@ class TorontoReconciler:
             nonlocal complete
             complete = not _less_filled(judged, fills) and known <= {row["id"] for row in fills}
             return complete
-        self._journal.observe(self.account, intent_id, order=order, fills=fills, observed_ms=observed_ms,
-                              fresh_since_ms=observed_ms, complete=is_complete, now_ms=observed_ms)
+        _, accepted = self._journal.accept_view(
+            self.account, intent_id, order=order, fills=fills, observed_ms=observed_ms,
+            fresh_since_ms=observed_ms, complete=is_complete, now_ms=observed_ms)
         if complete is False:
             return "FILLS_INCOMPLETE"
         report = self._journal.intent(self.account, intent_id)
-        if order is None and (report["accepted_ms"] == observed_ms or report["detail"] in _OPEN):
+        if order is None and (accepted or report["detail"] in _OPEN):
             return "ORDER_NOT_FOUND"
-        return "READ" if report["accepted_ms"] == observed_ms else "NOT_ACCEPTED"
+        return "READ" if accepted else "NOT_ACCEPTED"
 
     @contextmanager
     def _one_round(self):

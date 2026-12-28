@@ -41,7 +41,7 @@ _REDIRECT = re.compile(rf"(?P<origin>https://{_HOST})(?:/(?!\.\.?(?:/|$))[A-Za-z
 _SHA = re.compile(r"[0-9a-f]{64}")
 _CLIENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 _TIME = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z"
-_SEED = re.compile(rb"[A-Z2-7]{32,}")  # at least 20 bytes, the issuer's own minimum
+_SEED = re.compile(rb"[A-Z2-7]{32,}")  # at least 20 bytes once decoded, the issuer's own minimum
 _TOTP = re.compile(
     rf"(?:# [^\n]*\n)?\n?totp_configurations:\n    - created_at: (?P<created>{_TIME})\n      last_used_at: (?P<used>null|{_TIME})\n"
     r"      username: (?P<username>[^\n]+)\n      issuer: [A-Za-z0-9][A-Za-z0-9 ._-]{0,63}\n      algorithm: SHA(?:1|256|512)\n"
@@ -74,7 +74,9 @@ def _validate(value):
     # The export repeats the user name: MFA of somebody else must not follow this password.
     if totp is None or totp["username"] != identity["username"]:
         raise ValueError
-    if not _SEED.fullmatch(base64.b64decode(totp["secret"], validate=True)):
+    seed = base64.b64decode(totp["secret"], validate=True)
+    # The right letters are not enough: some lengths are not Base32 at all.
+    if not _SEED.fullmatch(seed) or len(base64.b32decode(seed + b"=" * (-len(seed) % 8))) < 20:
         raise ValueError
     for moment in (totp["created"], totp["used"]):
         if moment != "null":
