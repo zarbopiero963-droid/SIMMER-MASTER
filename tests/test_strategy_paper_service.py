@@ -994,9 +994,9 @@ class LocalSafetyRegressionTests(ServiceCase):
                 await self.until(lambda: self.strategy(engine)["quantity"] != "0")
         self.assertEqual(self.world.game_gets, 0)
 
-    def clocked(self):
+    def clocked(self, *account):
         """A Kalshi source whose game is read by hand, at the times the test says."""
-        engine = self.open("KALSHI")
+        engine = self.open("KALSHI", *account)
         self.add(engine, "KALSHI", rules=[branch({"op": "GTE", "field": "goals_total", "value": 9})])
         at = Mock(return_value=10**12)
         program = self.service(kalshi=engine)
@@ -1038,6 +1038,31 @@ class LocalSafetyRegressionTests(ServiceCase):
         self.assertIsNone(await ask(15, time="64'"))
         self.assertEqual((await ask(15, time="65'"))[0], 15)
         self.assertEqual(codes(), [])
+
+    async def test_kalshi_a_page_that_cannot_be_used_proves_nothing_either(self):
+        """#274 R1 N1: the clock moved since the last usable page, not since a refused one."""
+        self.enterContext(self.fast())
+        for refused in ({"live_data_delayed": True}, {"status": "closed"}):
+            for times, told in ((4, 75), (40, None)):
+                with self.subTest(refused=refused, times=times):
+                    _, _, ask, _ = self.clocked(f"{next(iter(refused))[0]}{times}")
+                    await ask(0, time="60'")
+                    self.assertIsNotNone(await ask(15, time="61'"))
+                    for _ in range(times):
+                        self.assertIsNone(await ask(15, time="62'", **refused))
+                    found = await ask(15, time="62'")
+                    self.assertEqual(found and found[0], told)
+
+    async def test_kalshi_a_local_clock_put_back_starts_again(self):
+        """#274 R1 N2"""
+        _, _, ask, _ = self.clocked()
+        self.enterContext(self.fast())
+        await ask(0, time="60'")
+        self.assertIsNotNone(await ask(15, time="61'"))
+        self.assertIsNone(await ask(-600, time="61'"))
+        for _ in range(3):
+            self.assertIsNone(await ask(15, time="61'"))
+        self.assertEqual((await ask(15, time="62'"))[0], 15)
 
     async def test_kalshi_a_wrong_minute_does_not_hide_the_rest_of_the_game(self):
         _, _, ask, codes = self.clocked()
@@ -1537,29 +1562,20 @@ class KalshiTests(ServiceCase):
         self.assertEqual(F(last["gross"]), F("0.2"))
         engine._ledger.audit()
 
-    def test_no_size_does_better_on_the_common_book_than_on_either_read(self):
-        def spent(rows, size):
-            """What a sale of this size brings on these bids; None: not enough."""
-            total, left = F(0), F(size)
-            for price, quantity in sorted(((F(str(p)), F(str(q))) for p, q in rows), reverse=True):
-                total, left = total + price * min(left, quantity), left - min(left, quantity)
-            return total if not left else None
-        chance = random.Random(5)
-        for _ in range(300):
-            reads = [[(f"0.{p:02d}", str(chance.randint(1, 6))) for p in chance.sample(range(10, 18), chance.randint(0, 5))]
-                     for _ in range(2)]
-            common = service_module.KalshiSource._common(*reads)
-            self.assertEqual(common, service_module.KalshiSource._common(*reversed(reads)))
-            for size in range(1, 20):
-                got, each = spent(common, size), [spent(rows, size) for rows in reads]
-                self.assertEqual(got is None, None in each)  # what both can take, it takes
-                if got is not None:
-                    self.assertLessEqual(got, min(each))
-            if sorted(reads[0]) == sorted(reads[1]) or not common:
-                continue
-            best = min(max(F(p) for p, _ in rows) for rows in reads)
-            self.assertEqual(F(str(common[0][0])), best)  # and it is no worse than that
-        self.assertEqual([(str(p), q) for p, q in service_module.KalshiSource._common([("0.40", "2.50")], [("0.4000", "2.5")])], [("0.40", "2.50")])
+    async def test_depth_already_bought_is_not_offered_again_by_a_book_that_changes_now_and_then(self):
+        """#274 R1 B1: the same two shares, always there in the first read, are bought once."""
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI")
+        self.world.kalshi = {"yes_dollars": [["0.4000", "100.00"]], "no_dollars": [["0.5000", "2.00"]]}
+        elsewhere = {"yes_dollars": [["0.4000", "100.00"]], "no_dollars": [["0.4900", "2.00"]]}
+        program = self.service(kalshi=engine)
+        async with self.running(program):
+            for turn in range(6):
+                self.world.other_book = elsewhere if turn % 2 else None
+                seen = program.status()["feeds"][0]["accepted"] if program.sources else 0
+                await self.until(lambda: program.sources and program.status()["feeds"][0]["accepted"] > seen + 3)
+        self.assertEqual(self.strategy(engine)["quantity"], "2")
+        engine._ledger.audit()
 
     async def test_a_moving_or_closed_market_gives_no_book(self):
         engine = self.open("KALSHI")
@@ -1904,6 +1920,76 @@ class PollEvidenceTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 self.poll(**bad)
 
+
+    def ledger(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        return PaperLedger(Path(folder.name).resolve(), "a", mode="PAPER", opening_cash="9999", fee_rate="0", freshness_ms=500)
+
+    @staticmethod
+    def both(stamp, first, second, side):
+        """A snapshot of two reads whose levels are all on the side this order trades with."""
+        reads = [value for rows in (first, second) for value in (((), rows) if side == "BUY" else (rows, ()))]
+        return Snapshot("t", stamp, None, None, stamp, *reads, "OPEN", None, PollEvidence("K", "M", first != second))
+
+    @staticmethod
+    def worth(rows, size, side):
+        """What this size costs or brings on these levels; None: not enough."""
+        total, left = F(0), F(size)
+        for price, quantity in sorted(((F(p), F(q)) for p, q in rows), reverse=side == "SELL"):
+            total, left = total + price * min(left, quantity), left - min(left, quantity)
+        return total if not left else None
+
+    def test_all_the_trades_together_are_never_better_than_on_a_read_that_stays(self):
+        """#274 R1 B1: with what was used before, buying and selling, equal and changing reads in any order."""
+        chance, filled = random.Random(5), 0
+
+        def book():
+            return tuple((f"0.{p}", str(chance.randint(1, 6))) for p in chance.sample(range(20, 28), chance.randint(1, 5)))
+        for case in range(60):
+            side, ledger, total, gross, stamp = ("BUY", "SELL")[case % 2], self.ledger(), F(0), F(0), 1000
+            if side == "SELL":
+                ledger.execute(key="b" * 16, token="t", side="BUY", quantity="400", limit_price="1", now_ms=999,
+                               snapshot=self.both(999, (("0.9", "400"),), (("0.9", "400"),), "BUY"))
+            stays = book()
+            for turn in range(6):
+                other = stays if chance.random() < 0.4 else book()
+                reads = (stays, other) if chance.random() < 0.5 else (other, stays)
+                stamp += 1
+                got = ledger.execute(key=f"{turn:016d}", token="t", side=side, quantity=str(chance.randint(1, 9)),
+                                     limit_price="1" if side == "BUY" else "0.01", now_ms=stamp, snapshot=self.both(stamp, *reads, side))
+                alone = self.worth(other, got["quantity"], side)  # never better than the same trade on the other one either
+                self.assertIsNotNone(alone)
+                self.assertTrue(F(got["gross"]) >= alone if side == "BUY" else F(got["gross"]) <= alone, (case, turn))
+                total, gross, filled = total + F(got["quantity"]), gross + F(got["gross"]), filled + (F(got["quantity"]) > 0)
+                alone = self.worth(stays, total, side)
+                self.assertIsNotNone(alone, (case, turn))
+                self.assertTrue(gross >= alone if side == "BUY" else gross <= alone, (case, turn))
+            ledger.audit()
+        self.assertGreater(filled, 100)
+
+    def test_the_levels_a_strategy_sees_are_the_worse_of_the_two_reads(self):
+        """Best first, and never a price without a quantity: conditions and protections look at the first one."""
+        shot = Snapshot("t", 1000, None, None, 1000, (("0.41", "2"), ("0.3", "5")), (("0.5", "1"), ("0.55", "9")),
+                        (("0.4", "3"), ("0.3", "1")), (("0.48", "1"), ("0.55", "4")), "OPEN", None, PollEvidence("K", "M", True))
+        self.assertEqual(shot.normalized("t", now_ms=1000, freshness_ms=1), (
+            ((F("0.4"), 2), (F("0.3"), 2)), ((F("0.5"), 1), (F("0.55"), 4))))
+
+    def test_what_both_reads_offer_is_all_taken(self):
+        for side, first, second, size, gross in (
+                ("BUY", (("0.5", "1"), ("0.55", "9")), (("0.48", "1"), ("0.55", "9")), "10", "5.45"),
+                ("SELL", (("0.4", "3"),), (("0.41", "2"), ("0.3", "5")), "3", "1.1")):
+            with self.subTest(side):
+                ledger = self.ledger()
+                if side == "SELL":
+                    ledger.execute(key="b" * 16, token="t", side="BUY", quantity="9", limit_price="1", now_ms=999,
+                                   snapshot=self.both(999, (("0.9", "9"),), (("0.9", "9"),), "BUY"))
+                got = ledger.execute(key="a" * 16, token="t", side=side, quantity=size, limit_price="1" if side == "BUY" else "0.1",
+                                     now_ms=1000, snapshot=self.both(1000, first, second, side))
+                self.assertEqual((F(got["quantity"]), F(got["gross"])), (F(size), F(gross)))
+                again = ledger.execute(key="c" * 16, token="t", side=side, quantity="1", limit_price="1" if side == "BUY" else "0.1",
+                                       now_ms=1001, snapshot=self.both(1001, first, first, side))
+                self.assertEqual(again["quantity"], "0")  # all of the first read is used up
 
     def test_a_book_of_another_market_at_the_same_instant_is_ambiguous(self):
         folder = TemporaryDirectory()

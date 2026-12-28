@@ -428,11 +428,11 @@ class KalshiSource(_Source):
         if seen is None:
             return None
         begun, facts = seen
-        before, self.read_ms = self.read_ms, begun
         if facts["code"]:
             return facts["code"]
+        before, self.read_ms = self.read_ms, begun  # of the usable ones: what was moving meanwhile is not known
         clock = facts["clock"]
-        if self.game_clock is None or begun - before > GAME_MAX_AGE_S * 1000:  # in between anything can have happened
+        if self.game_clock is None or not 0 <= begun - before <= GAME_MAX_AGE_S * 1000:  # in between anything can have happened
             self.game_clock, self.clock_ms, self.first_ms = clock, 0, begun
         elif clock > self.game_clock:
             self.game_clock, self.clock_ms = clock, before  # it moved after that read: never told as newer than it is
@@ -458,23 +458,10 @@ class KalshiSource(_Source):
         return "kalshi.yes." + ticker, "kalshi.no." + ticker
 
     @staticmethod
-    def _common(first, second):
-        """Bids both reads offered: down to every price, the smaller of the two total quantities.
-
-        For any size, a trade on it is never better than the same trade on either read.
-        """
-        reads, both, rows = [{Decimal(p): Decimal(q) for p, q in read} for read in (first, second)], Decimal(0), []
-        for price in sorted(reads[0].keys() | reads[1].keys(), reverse=True):
-            total = min(sum(q for p, q in read.items() if p >= price) for read in reads)
-            if total > both:
-                rows.append((price, format(total - both, "f")))
-                both = total
-        return rows
-
-    @classmethod
-    def _sides(cls, first, second):
+    def _sides(book):
         """The provider lists bids only: an ask is the opposite bid at one minus its price."""
-        yes, no = (cls._common(first["orderbook_fp"][side], second["orderbook_fp"][side]) for side in ("yes_dollars", "no_dollars"))
+        yes, no = ([(Decimal(p), format(Decimal(q), "f")) for p, q in book["orderbook_fp"][side]]
+                   for side in ("yes_dollars", "no_dollars"))
         def bids(rows):
             return tuple((format(p, "f"), q) for p, q in rows)
         def asks(rows):
@@ -581,14 +568,13 @@ class KalshiSource(_Source):
                 else:
                     second = (await asyncio.to_thread(rest.read, "GetMarketOrderbook", ticker=ticker)).data
                     ended = service.clock()
-                    sides = self._sides(first, second)
-                    if not any(sides[0]):
+                    if not any(first["orderbook_fp"][side] and second["orderbook_fp"][side] for side in ("yes_dollars", "no_dollars")):
                         self._refuse("BOOK_EMPTY" if first == second else "BOOK_CHANGED_BETWEEN_READS")
                     else:
                         proof = PollEvidence("KALSHI_PUBLIC_REST", ticker, first != second)
-                        for token, (bids, asks) in zip(self.pair(ticker), sides, strict=True):
+                        for token, early, late in zip(self.pair(ticker), self._sides(first), self._sides(second), strict=True):
                             if token in self.tokens:
-                                self._offer(Snapshot(token, begun, None, None, ended, bids, asks, bids, asks,
+                                self._offer(Snapshot(token, begun, None, None, ended, *early, *late,
                                                      "OPEN", None, proof))
             except KalshiReadError as exc:
                 _refused(exc)

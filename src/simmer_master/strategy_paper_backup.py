@@ -196,7 +196,7 @@ def restore(config, source, *, now_ms):
         _begin(root)
     leftovers, before = _marked(root, set(names.values()))
     _unchanged(root, before)
-    if any(source.is_relative_to(root / name) for name in leftovers):
+    if any(source.resolve().is_relative_to((root / name).resolve()) for name in leftovers):
         raise BackupError("SOURCE_IN_WORKING_FOLDER")  # it is about to be removed
     scratch, whole = Path(tempfile.mkdtemp(prefix=_SCRATCH, dir=root)), False
     try:
