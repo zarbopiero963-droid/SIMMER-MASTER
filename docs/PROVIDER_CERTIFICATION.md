@@ -1,6 +1,6 @@
 # Provider Certification — Simmer $SIM su Agent37
 
-> **Voci Simmer ritirate il 28/12/2026.** Le righe SIM e i test Simmer citati qui sono storici: il provider è stato eliminato. Restano valide le voci degli altri provider e quella del kill switch locale. Vedi il [registro di ritiro](../evidence/total-reconciliation-20261218/SIMMER_RETIREMENT_20261228.md).
+> **Ritirato il 28/12/2026.** Il provider Simmer è stato eliminato dal progetto (#262, #263, #264). Questa pagina resta come fonte storica: comandi, moduli e procedure descritti qui possono non esistere più. Vedi il [registro di ritiro](../evidence/total-reconciliation-20261218/SIMMER_RETIREMENT_20261228.md). La suite `tests/provider_certification/` non c'è più e la pagina non certifica SX Bet, Kalshi o Polymarket.
 
 La suite certifica in modo progressivo SIMMER-MASTER sul provider Simmer, verificando direttamente tutto ciò che si può osservare dall'esterno. Al supporto restano solo le questioni non dimostrabili da fuori.
 

@@ -12,7 +12,7 @@ Invia **un** ordine singolo alla rete di prova Toronto, **una sola volta**. Vale
 2. File privato `orders.env` (`0600`, in una cartella `0700`), separato da `read.env`:
    - `SX_TORONTO_ORDERS_API_KEY`: chiave API di Toronto con permesso sugli ordini;
    - `SX_TORONTO_SIGNING_KEY`: chiave privata del portafoglio **di prova**. Il provider richiede la firma EIP-712 per ogni ordine; la sola chiave API non basta.
-3. Kill switch inizializzato con `simmer_master.execution.kill_switch FILE --resume`.
+3. Kill switch inizializzato con `python -m simmer_master.execution.kill_switch FILE --resume`. `--halt` ferma i nuovi invii, `--status` mostra lo stato. Un file assente o non valido vale come fermo.
 4. Budget virtuale della strategia (`open_budget`) e un permesso `SendGrant`: strategia, numero massimo di ordini, stake massimo per ordine e totale, scadenza.
 
 Usare un portafoglio creato solo per le prove. La chiave non compare in rapporti, errori, argomenti dei processi o file scritti dal programma, ma resta nella memoria del processo.

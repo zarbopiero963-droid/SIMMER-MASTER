@@ -14,7 +14,7 @@ ops/atlas.service,ops,deployment_or_script,405e9ba995b5a1b36330236e3e2462db5e779
 ops/hosting/README.md,ops,documentation,d22f6d47113e90caba970790595dea53a181725da83bf5bd817c9305ea830eb3,,,,PENDING_SEMANTIC_REVIEW
 ops/hosting/profiles.json,ops,contract_or_config,d7044964e088426f89cb51797f7f55f36a8c0b54b7c556c3119e2a85bb976ae9,,,,PENDING_SEMANTIC_REVIEW
 ops/hosting/review_plan.py,ops,python,769b0d3c19dc83057de2b3526fa53b0027539d82a3464e7cf98f08e6bcf84a23,load;main;review;unique,review.raw,,PENDING_SEMANTIC_REVIEW
-ops/mcp-vps/ADMIN.md,ops,documentation,be61d3d114e0214404fd0f49bcb657b0c57909808064d5595a0b74fcf5675d64,,,,PENDING_SEMANTIC_REVIEW
+ops/mcp-vps/ADMIN.md,ops,documentation,3fa4ed2364f66f470b9bcd1e062dfb848623d9b96544f4d989c4c950d14a36e3,,,,PENDING_SEMANTIC_REVIEW
 ops/mcp-vps/README.md,ops,documentation,3d4397b3b351020f29948776951cb2acadcb309b0c73b778fc8eb2e2c222323d,,,,PENDING_SEMANTIC_REVIEW
 ops/mcp-vps/gateway.py,ops,python,82728f7389e8e70b77e6beb39ccec8421367049a9e230b9b7dd115cb70d31860,build;main,,PORT,PENDING_SEMANTIC_REVIEW
 ops/mcp-vps/nginx-mcp.conf.example,ops,deployment_or_script,2fd77b7f10971d5289b61ba62f8a5b597e7e9d7612005001471abe2d1cc5ecf6,,,,PENDING_SEMANTIC_REVIEW

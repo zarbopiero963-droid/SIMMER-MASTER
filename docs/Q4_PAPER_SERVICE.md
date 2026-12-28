@@ -33,7 +33,8 @@ richiesta aspetta fino alla scadenza.
 
 `add_market` lega un nome locale all'esito del provider: gli identificativi
 Polymarket hanno fino a 78 cifre, il nome di mercato di una regola R1 ammette al
-massimo 64 caratteri `a-z 0-9 _ -`. Un legame non si modifica.
+massimo 64 caratteri `a-z 0-9 _ -`. `add_market` accetta anche nomi diversi, ma un gruppo
+li rifiuta (`ENGINE_MARKET_NAME`) e un legame non si modifica: usare solo quei caratteri.
 
 | Provider | `token` | `reference` |
 | --- | --- | --- |

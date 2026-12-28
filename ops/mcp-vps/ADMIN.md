@@ -76,8 +76,9 @@ attivazioni LIVE non sono certificati da questa implementazione.
 
 I grant per `sm_sim_order` e `sm_sim_close_position` valevano per il provider
 Simmer, eliminato il 28/12/2026. Non si propongono e non autorizzano più nulla.
-Su un database esistente restano visibili nell'audit e si possono revocare dal
-pannello:
+Su un database esistente si possono revocare: il profilo `admin` propone la
+revoca con l'ID del grant, il pannello la conferma. L'audit mostra solo le ultime
+100 voci, con l'ID ma senza lo scope.
 
 - la conferma mostra identificativi, scadenze e stati di tutti i grant
   equivalenti dello stesso scope, che vengono revocati insieme;
@@ -86,3 +87,6 @@ pannello:
   `PENDING`, è registrata in modo persistente e si completa ripetendo la
   conferma dello stesso ID;
 - le revoche `PENDING` senza anteprima registrata vanno riviste dal proprietario.
+
+Nei vecchi tentativi l'audit riporta `claim_recorded`: dice se la presa in carico
+fu registrata nel Journal. Non dimostra un invio HTTP.
