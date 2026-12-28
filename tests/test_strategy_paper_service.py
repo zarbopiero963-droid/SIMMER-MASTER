@@ -2188,6 +2188,46 @@ class CommandTests(ServiceCase):
             with self.subTest(wrong), self.assertRaises(SystemExit):
                 self.call(wrong[0], "--config", path, *wrong[1:])
 
+    def test_the_room_is_read_at_the_stated_interval(self):
+        """R1 N2 of #275: a shortage must last, not be read three times in an instant."""
+        self.assertEqual((service_module._CHECK_EVERY_S, service_module._SHORT_READS), (10, 3))
+        path, seen = self.config(), []
+
+        def look(_):
+            seen.append(time.monotonic())
+            return {"memory": 1700 if len(seen) < 3 else 1, "disk": 900}
+        with patch.object(service_module.Room, "look", look), patch.object(service_module, "_CHECK_EVERY_S", 0.2), \
+                patch.object(service_module, "direct_readers", self.world.readers), patch.object(service_module, "print_notice"), \
+                patch.object(service_module.asyncio, "wait_for", side_effect=self.no_wait):
+            self.assertEqual(self.call("run", "--config", path, "--min-memory-mib", "1536")[0], 1)
+        self.assertEqual(len(seen), 5)
+        self.assertTrue(all(after - before >= 0.2 for before, after in zip(seen[1:], seen[2:])), seen)
+
+    def test_a_ledger_held_at_the_stop_is_tried_again(self):
+        """R1 N3 of #275: the stop is written as soon as the ledger is free, or the next start asks for a recover."""
+        for busy, ends in ((2, 1), (3, 0)):
+            with self.subTest(busy=busy):
+                self.setUp()
+                path, left, note = self.config(), [busy], service_module.PaperStrategyEngine.note
+                self.request(path, action="add_market", market="m", token=YES, reference={"ticker": TICKER})
+                looks = [{"memory": 1700, "disk": 900}, {"memory": 1, "disk": 900}]
+
+                def held(engine, kind, **kw):
+                    if kind == "SERVICE_STOPPED" and left[0]:
+                        left[0] -= 1
+                        error = sqlite3.OperationalError("database is locked")
+                        error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+                        raise error
+                    return note(engine, kind, **kw)
+                with patch.object(service_module.Room, "look", lambda _: looks.pop(0) if len(looks) > 1 else looks[0]), \
+                        patch.object(service_module, "_CHECK_EVERY_S", 0), patch.object(service_module.PaperStrategyEngine, "note", held), \
+                        patch.object(service_module, "direct_readers", self.world.readers), patch.object(service_module, "print_notice"), \
+                        patch.object(service_module.asyncio, "wait_for", side_effect=self.no_wait):
+                    code, text = self.call("run", "--config", path, "--min-memory-mib", "1536")
+                self.assertEqual((code, text), (1, ("MEMORY_BELOW_FLOOR" if ends else "LEDGER_BUSY") + "\n"))
+                kinds = [row["kind"] for row in json.loads(self.request(path, action="events")[1])["result"]]
+                self.assertEqual(kinds.count("SERVICE_STOPPED"), ends)
+
     @staticmethod
     async def no_wait(waiting, _):
         waiting.close()

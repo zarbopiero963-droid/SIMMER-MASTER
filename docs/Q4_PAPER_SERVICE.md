@@ -84,7 +84,7 @@ Restano comuni l'esito binario e il prezzo tra 0 e 1.
 | Errore in un mercato | si ferma e riprova solo quel mercato |
 | Crash o riavvio | il ledger conserva i dati; l'evento `SERVICE_STARTED` porta `after_crash`. Con mercati già associati e arresto non confermato, stato incerto: `UNCLEAN_SERVICE_STATE`, nessuna nuova lettura o modifica contabile automatica finché non si usa [`recover`](#ripresa-dopo-un-arresto-anomalo) |
 | Seconda istanza | esce con codice 4 |
-| Memoria o disco liberi sotto la soglia di `run`, per tre controlli di fila a 10 secondi | arresto regolare con `MEMORY_BELOW_FLOOR` o `DISK_BELOW_FLOOR`, codice 1: vedi [Memoria e disco](#memoria-e-disco) |
+| Memoria o disco liberi sotto la soglia di `run`, per tre controlli di fila, uno ogni 10 secondi (ogni `poll_ms`, se è più lungo) | arresto regolare con `MEMORY_BELOW_FLOOR` o `DISK_BELOW_FLOOR`, codice 1: vedi [Memoria e disco](#memoria-e-disco) |
 | Ledger occupato all'avvio | codice 1: systemd riprova |
 | Ledger illeggibile, non scrivibile o che non quadra | il programma si ferma (codice 3) e systemd non lo riavvia |
 | `halt` | persistente, anche dopo i riavvii: niente fill e cashout in attesa annullati. Il regolamento continua |
@@ -104,10 +104,12 @@ simmer-master-paper-service run --config C --min-memory-mib 1536 --min-disk-mib 
 - La memoria è quella disponibile di tutta la macchina (`MemAvailable`), il disco quello della cartella dei ledger. Un
   valore che non si riesce a leggere conta come insufficiente (`MEMORY_UNKNOWN`, `DISK_UNKNOWN`).
 - Sotto soglia si ferma **solo questo programma**, in modo regolare: l'evento `SERVICE_STOPPED` e l'avviso portano il motivo, `status` lo
-  mostra in `stopped_for`. Non serve `recover`.
+  mostra in `stopped_for`. Non serve `recover`, salvo che un altro processo tenga occupato un ledger per tutti e tre i tentativi di scrivere
+  l'arresto (circa 15 secondi): esce con `LEDGER_BUSY` e il riavvio risponde `UNCLEAN_SERVICE_STATE`, come in ogni arresto.
 - **Da fermo non ci sono stop loss né coperture**, come in ogni arresto.
 - Per partire servono 128 MiB oltre ogni soglia, così non continua a fermarsi e ripartire. Altrimenti esce con codice 1 prima di aprire i
   conti. Con systemd riprova ogni 20 secondi e riparte da solo quando c'è spazio.
+  Il motivo di un avvio rifiutato è solo nel registro di systemd (`journalctl -u simmer-paper`): `status` mostra ancora l'esecuzione precedente.
 - `status` mostra in `room_mib` memoria e disco dell'ultimo controllo, con le soglie.
 
 ## Ripresa dopo un arresto anomalo
