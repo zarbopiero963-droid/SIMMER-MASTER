@@ -330,8 +330,9 @@ class PolymarketTests(ServiceCase):
     async def test_a_strategy_stopped_during_a_closing_feed_leaves_no_reader(self):
         """R2 B1."""
         engine, program, stop, task = await self.closing_feed()
-        engine.cashout("s", quantity=self.strategy(engine)["quantity"], request="all", now_ms=now(), snapshot=Snapshot(
-            LONG, now(), "h", "h", now(), *(((("0.4", "100"),), (("0.5", "100"),)) * 2), "OPEN"))
+        at = now()  # one clock reading: the book must not be a millisecond later
+        engine.cashout("s", quantity=self.strategy(engine)["quantity"], request="all", now_ms=at, snapshot=Snapshot(
+            LONG, at, "h", "h", at, *(((("0.4", "100"),), (("0.5", "100"),)) * 2), "OPEN"))
         engine.change("s", "stop", now_ms=now())
         await self.until(lambda: not program.sources)
         self.assertEqual(len(program.leaving), 1)
@@ -787,6 +788,76 @@ class KalshiTests(ServiceCase):
         self.assertLess(time.monotonic() - began, 1)
         self.assertTrue(0.1 < waits[2] <= 0.2 and max(waits[3:]) < 0.05, waits)
         self.assertEqual(program.notices, "FAILED")
+
+    async def test_the_saved_status_says_when_the_stop_was_not_told(self):
+        """R1-2 of #255: it kept saying OK."""
+        error = sqlite3.OperationalError("database is locked")
+        error.sqlite_errorcode = sqlite3.SQLITE_BUSY
+        for busy, expected in ((False, "OK"), (True, "FAILED")):
+            with self.subTest(busy=busy):
+                engine, saved, stop = self.open("KALSHI", "told" if not busy else "untold"), [], asyncio.Event()
+                program = self.service(kalshi=engine)
+                program.publish, read = saved.append, engine.undelivered
+
+                def undelivered(**args):
+                    if busy and stop.is_set():
+                        raise error
+                    return read(**args)
+                with patch.object(engine, "undelivered", undelivered):
+                    task = asyncio.create_task(program.run(stop))
+                    await self.until(lambda: program.notices == "OK")
+                    stop.set()
+                    await task
+                self.assertEqual((self.kinds(engine)[-1], saved[-1]["notices"]), ("SERVICE_STOPPED", expected))
+
+    async def test_the_saved_status_counts_what_a_good_delivery_left_behind(self):
+        """#257 R1-1: a slow channel that ends well, then a queue longer than two deliveries."""
+        for slow, queued in ((True, 0), (False, 250)):
+            with self.subTest(slow=slow), patch("simmer_master.strategy_paper_service._NOTICE_WAIT_S", 0.2):
+                engine, saved, stop, began = self.open("KALSHI", f"q{queued}"), [], asyncio.Event(), threading.Event()
+                for _ in range(queued):
+                    engine.note("SERVICE_STARTED", now_ms=1)
+
+                def notify(notice):
+                    began.set()
+                    if slow and notice["kind"] == "SERVICE_STARTED":
+                        time.sleep(0.3)
+                program = self.service(kalshi=engine)
+                program.publish, program.notify, tell = saved.append, notify, program._tell
+                if queued:  # nothing leaves before the stop
+                    program._tell = lambda: tell() if stop.is_set() else None
+                task = asyncio.create_task(program.run(stop))
+                await self.until(began.is_set if slow else lambda: program.accounts and self.kinds(engine)[-1] == "SERVICE_STARTED")
+                stop.set()
+                await task
+                self.assertEqual(engine.undelivered()[-1]["kind"], "SERVICE_STOPPED")
+                self.assertEqual(saved[-1]["notices"], "WAITING")
+
+    async def test_a_ledger_busy_at_the_last_count_is_not_a_good_delivery(self):
+        """#257 R2-3."""
+        engine, saved, stop = self.open("KALSHI"), [], asyncio.Event()
+        program = self.service(kalshi=engine)
+        guard = program.guard
+
+        def busy(call, *args, **kw):
+            if call == engine.undelivered and not kw:  # only the last count has no patience of its own
+                raise FeedError("LEDGER_BUSY")
+            return guard(call, *args, **kw)
+        program.publish, program.notify, program.guard = saved.append, lambda notice: None, busy
+        task = asyncio.create_task(program.run(stop))
+        await self.until(lambda: program.accounts and self.kinds(engine))
+        stop.set()
+        await task
+        self.assertEqual((engine.undelivered(), saved[-1]["notices"]), ([], "FAILED"))
+
+    async def test_a_running_program_waits_a_moment_for_the_ledger(self):
+        """R1-4: neither nothing nor a long wait."""
+        with patch.object(PaperLedger, "_connect", autospec=True, side_effect=PaperLedger._connect) as connect:
+            engine = self.open("KALSHI")
+            connect.reset_mock()
+            engine.undelivered(wait_s=0)
+            engine.delivered(0, wait_s=0)
+        self.assertEqual([call.kwargs["wait_s"] for call in connect.call_args_list], [0.05, 0.5])
 
     async def test_a_channel_that_nobody_reads_or_is_closed_stops_nothing(self):
         """R1 B5."""
