@@ -98,7 +98,8 @@ class _Source:
 
     def __init__(self, service, engine, reference, freshness_ms):
         self.service, self.engine, self.reference, self.freshness = service, engine, reference, freshness_ms
-        self.tokens, self.told, self.asked, self.streak, self.noted = {}, False, 0, 0, None
+        self.tokens, self.told, self.asked, self.noted = {}, False, 0, None
+        self.streak = Counter()  # outcome -> refused books in a row; None: the whole market
         self.trouble, self.recorded = None, None  # incident to record, and the one already recorded
         self.game = None  # what the provider last told of the game, if a rule asks for it
         self.offered = set()  # outcomes this feed has already given a book of
@@ -129,11 +130,11 @@ class _Source:
             with suppress(FeedError):  # a busy ledger only loses this note
                 self.service.guard(self.engine.note, kind, now_ms=self.service.clock(), market=self.name(), code=code)
 
-    def _refuse(self, code):
+    def _refuse(self, code, token=None):
         self.view["refused"] += 1
         self.view["code"] = code
-        self.streak += 1
-        if self.streak == _DOWN_AFTER:
+        self.streak[token] += 1
+        if self.streak[token] == _DOWN_AFTER:
             self._state("DOWN", code)
 
     def _offer(self, snapshot):
@@ -148,10 +149,12 @@ class _Source:
         self.service.guard(self.engine.serve_cashouts, snapshot, now_ms=now)
         status = self.service.guard(self.engine.step, snapshot, now_ms=now, game=self.game, start=self.start)["status"]
         if status == "NO_QUALIFIED_BOOK":
-            return self._refuse(status)
-        self.streak = 0
+            return self._refuse(status, snapshot.token)
+        self.streak[snapshot.token] = self.streak[None] = 0
         self.view["accepted"] += 1
         self.view["last_ok_ms"] = now
+        if any(self.streak[token] >= _DOWN_AFTER for token in self.tokens):
+            return  # a good book of one outcome says nothing about the other
         self._state("UP", None if status == "EVALUATED" else status)
 
     def _unavailable_observation(self, token, reason):
@@ -404,10 +407,10 @@ class PolymarketSource(_Source):
                         except FeedDenied:
                             raise
                         except FeedError as exc:
-                            self._refuse(str(exc))
+                            self._refuse(str(exc), asset)
                         except poly.ReadError as exc:
                             _refused(exc)
-                            self._refuse(exc.code)
+                            self._refuse(exc.code, asset)
                         else:
                             self.confirmed[asset] = time.monotonic()
                             self._offer(snapshot)

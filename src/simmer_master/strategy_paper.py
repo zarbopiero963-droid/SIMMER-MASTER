@@ -1019,7 +1019,7 @@ class PaperStrategyEngine:
 
     def _decide(self, con, row, spec, snapshot, bids, asks, now_ms, blocked, game):
         stamp, outcome, pending = snapshot.event_ms, [], json.loads(row["pending"] or "null")
-        # Outside its hours a strategy buys nothing, as during an incident: the rule is not spent.
+        # Outside its hours a strategy buys nothing, as during an incident: the rule is not spent, and the sales below it go on.
         refused = "ENTRY_BLOCKED" if blocked else _closed(spec.get("entry_hours"), now_ms)
         if row["state"] != "RUNNING":
             pending = None
@@ -1047,18 +1047,16 @@ class PaperStrategyEngine:
         stream = (OfflineRuleStream.from_checkpoint(branches, json.loads(row["rules"])) if row["rules"]
                   else OfflineRuleStream(branches))
         at = _EPOCH + timedelta(milliseconds=stamp)
-        action, _, _, _ = stream.advance(self._fields(bids, asks, at) | game, at=at)
+        action, _, _, _ = stream.advance(self._fields(bids, asks, at) | game, at=at, refuse="buy" if refused else None)
         decided = None
-        after = _json(stream.checkpoint())
-        if action is not None and refused and action.action == "buy":
+        if stream.refused:
             outcome.append(refused)
-            after = row["rules"]  # not spent: a ONCE entry is still there when the incident ends, or the hours begin
-        elif action is not None and not _EXITS & set(outcome):
+        if action is not None and not _EXITS & set(outcome):
             decided = _json({"side": action.action.upper(), "quantity": str(action.quantity), "decided_ms": stamp,
                              "expires_ms": stamp + action.expires_after_s * 1000})
             outcome.append("DECIDED")
         con.execute("UPDATE ps_strategies SET rules=?,seen=?,pending=? WHERE id=?",
-                    (after, stamp, decided, row["id"]))
+                    (_json(stream.checkpoint()), stamp, decided, row["id"]))
         return outcome or ["NO_ACTION"]
 
     def _protect(self, con, row, spec, snapshot, now_ms):
@@ -1106,13 +1104,15 @@ class PaperStrategyEngine:
     def _losses(self, con, row, spec):
         """Positions closed at a loss one after the other since the last start of the strategy, or of its whole group.
 
+        Once the limit is reached the count stays there: a position that was already open cannot lower it by closing well.
         A hedge is not counted. From the receipts and the results of the markets, so it is the same after a restart."""
-        group, streak, accounts = spec.get("group"), 0, {}
+        group, streak, accounts = spec.get("group"), 0, {}  # only the receipts of its own strategies are read
         members = {row["id"]} if group is None else {member["id"] for member in self._members(con, group)
                                                      if "hedge" not in json.loads(member["spec"])}
         for strategy, kind, detail, payload in con.execute(
                 "SELECT e.strategy,e.kind,e.detail,r.payload FROM ps_events e LEFT JOIN receipts r ON r.seq=e.receipt"
-                " WHERE r.seq IS NOT NULL OR e.kind IN ('RUNNING','GROUP_RUNNING','SETTLED') ORDER BY e.seq"):
+                " WHERE e.kind='GROUP_RUNNING' OR e.strategy IN (SELECT value FROM json_each(?))"
+                " AND (r.seq IS NOT NULL OR e.kind IN ('RUNNING','SETTLED')) ORDER BY e.seq", (json.dumps(sorted(members)),)):
             detail = json.loads(detail)
             if kind == "GROUP_RUNNING" and detail["group"] == group or kind == "RUNNING" and group is None and strategy == row["id"]:
                 streak = 0
@@ -1128,7 +1128,7 @@ class PaperStrategyEngine:
                 self._post(account, receipt["side"], *(Fraction(receipt[name]) for name in ("quantity", "gross", "fee")))
                 closed = receipt["side"] == "SELL" and not account[0]
             if closed:
-                streak = streak + 1 if account[2] < 0 else 0
+                streak = streak + 1 if account[2] < 0 else streak if streak >= spec["max_losses"] else 0
                 accounts[strategy] = [_ZERO] * 4
         return streak
 
