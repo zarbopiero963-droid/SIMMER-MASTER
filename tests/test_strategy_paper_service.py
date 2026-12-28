@@ -423,11 +423,13 @@ class PolymarketTests(ServiceCase):
         self.add(engine, "POLYMARKET", max_positions=1)
         self.add(engine, "POLYMARKET", name="t", token=OTHER, rules=[branch(cond("GTE", 1000000))])
         program, settle, seen = self.service(polymarket=engine), engine.settle, []
+        busy = sqlite3.OperationalError("database is locked")
+        busy.sqlite_errorcode = sqlite3.SQLITE_BUSY
 
         def busy_once(token, **result):
             seen.append(token)
             if len(seen) == 2:
-                raise sqlite3.OperationalError("database is locked")
+                raise busy
             return settle(token, **result)
         async with self.running(program):
             await self.until(lambda: self.strategy(engine)["quantity"] == "2" and self.strategy(engine, "t")["last_book_ms"] is not None, tick=True)
