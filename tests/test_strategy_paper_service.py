@@ -417,6 +417,31 @@ class PolymarketTests(ServiceCase):
         self.assertEqual(self.kinds(engine).count("INCIDENT_OPENED"), 2)
         self.assertEqual(engine.incident([LONG, OTHER], "TEMPORARY", code="X", now_ms=now()), [])  # whoever reports it
 
+    async def test_the_result_also_closes_the_incident_of_an_outcome_nobody_follows(self):
+        """#278 N1-R4: `t` is stopped while its outcome is down, and the ledger is busy the first time."""
+        engine = self.open("POLYMARKET")
+        self.add(engine, "POLYMARKET", max_positions=1)
+        self.add(engine, "POLYMARKET", name="t", token=OTHER, rules=[branch(cond("GTE", 1000000))])
+        program, settle, seen = self.service(polymarket=engine), engine.settle, []
+
+        def busy_once(token, **result):
+            seen.append(token)
+            if len(seen) == 2:
+                raise sqlite3.OperationalError("database is locked")
+            return settle(token, **result)
+        async with self.running(program):
+            await self.until(lambda: self.strategy(engine)["quantity"] == "2" and self.strategy(engine, "t")["last_book_ms"] is not None, tick=True)
+            with patch.object(service_module, "_CONFIRM_EVERY_S", 0.001), patch.object(service_module, "_RESULT_EVERY_S", 0), \
+                    patch.object(engine, "settle", side_effect=busy_once):
+                self.world.rest_asks = [level("0.9")]
+                await self.until(lambda: engine.has_incident(LONG) and engine.has_incident(OTHER), tick=True)
+                engine.change("t", "stop", now_ms=now())
+                await self.until(lambda: OTHER not in engine.watched() and all(OTHER not in source.tokens for source, _ in program.sources.values()))
+                self.world.resolved = [10**6, 0]
+                await self.until(lambda: self.strategy(engine)["state"] == "STOPPED")
+        self.assertEqual(seen[0], OTHER)
+        self.assertFalse(engine.has_incident(LONG) or engine.has_incident(OTHER))
+
     async def test_rest_against_one_of_two_outcomes_is_an_incident(self):
         """#278 R1 N4: the other outcome, confirmed in between, must not hide it."""
         for change in ({"rest_asks": [level("0.9")], "rest_only": LONG}, {"rest_error": LONG}):

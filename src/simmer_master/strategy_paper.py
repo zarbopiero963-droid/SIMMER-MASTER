@@ -773,6 +773,10 @@ class PaperStrategyEngine:
                 " FROM ps_strategies s WHERE token IN"
                 f" (SELECT token FROM ps_strategies WHERE {_WORKING} OR qty!='0') GROUP BY token")}
 
+    def has_incident(self, token):
+        with self._ledger._connect() as con:
+            return con.execute("SELECT 1 FROM ps_incidents WHERE token=? AND closed IS NULL", (token,)).fetchone() is not None
+
     def has_holdings(self, token):
         """Read-only diagnostic: is an unavailable initial observation relevant to a holding?"""
         with self._ledger._connect() as con:

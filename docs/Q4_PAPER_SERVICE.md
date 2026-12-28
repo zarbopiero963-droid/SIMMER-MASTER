@@ -249,6 +249,8 @@ ledger, quindi resta anche dopo un riavvio.
    suo prezzo reale: una perdita maturata durante il guasto può superare la soglia.
 4. Dopo tre book validi l'incidente si chiude e gli ingressi riprendono. Una regola
    `ONCE` non si consuma mentre gli ingressi sono bloccati, e i rami di vendita sotto un acquisto bloccato restano attivi.
+5. Anche il risultato del mercato chiude l'incidente, pure su un esito che nessuna strategia segue più. Dopo la
+   conclusione su quell'esito non se ne aprono altri.
 
 Le protezioni non si duplicano: ogni book è valutato una volta per strategia.
 
