@@ -159,7 +159,7 @@ class DeadlineTests(unittest.TestCase):
 class PauseTests(unittest.TestCase):
     DIRECT = ((p2._sx_get, p2.SX_ORIGIN + "/sports"),
               (p2._kalshi_get, kalshi.ROOTS[kalshi.PRODUCTION_PUBLIC] + "/markets"),
-              (p2._simmer_get, p2.SIMMER_HEALTH), (poly._production_get, poly.ROUTES["events"]))
+              (poly._production_get, poly.ROUTES["events"]))
 
     def test_only_a_503_with_retry_after_pauses_the_next_reads(self):
         real = httpx.Client

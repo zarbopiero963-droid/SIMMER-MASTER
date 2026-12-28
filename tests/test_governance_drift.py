@@ -127,15 +127,10 @@ class TestGovernanceDrift(unittest.TestCase):
                                   violations(text.replace(phrase, "", 1), RULES))
 
     def test_certification_vocabulary_matches_par_9(self):
-        sys.path.insert(0, str(ROOT / "tests"))
-        try:
-            from provider_certification import catalog
-        finally:
-            sys.path.remove(str(ROOT / "tests"))
         body = sections(agents_text())[9][1]
         states = set(re.findall(r"^- (PASS|FAIL|BLOCKED|NOT_VERIFIABLE|NOT_RUN|NOT_APPLICABLE)\b", body, re.M))
-        self.assertTrue(set(catalog.RESULTS) <= states, (catalog.RESULTS, states))
-        for mode in catalog.MODES:
+        self.assertTrue({"PASS", "FAIL", "BLOCKED", "NOT_VERIFIABLE", "NOT_RUN"} <= states, states)
+        for mode in ("OFFLINE", "READ_ONLY", "SIM_WRITE", "NOT_VERIFIABLE"):
             label = {"READ_ONLY": "READ_ONLY autentico", "SIM_WRITE": "SIM_WRITE autentico"}.get(mode, mode)
             self.assertIn(label, body)
 

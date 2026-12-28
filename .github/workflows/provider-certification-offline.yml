@@ -1,8 +1,7 @@
-name: Provider certification (OFFLINE only)
-# Runs ONLY the offline mode of tests/provider_certification. No secrets are
-# referenced, no provider credentials exist here, and the READ_ONLY / SIM_WRITE
-# runners refuse to start when CI markers are present. Authentic modes are
-# manual on Agent37 (docs/PROVIDER_CERTIFICATION.md).
+name: Provider contracts (OFFLINE only)
+# The installed package, without the source tree on the path, must serve SX Bet,
+# Kalshi and Polymarket on its own: no removed provider, no credentials, no
+# network. Nothing here certifies a provider; authentic checks are not run in CI.
 on:
   push:
     branches: [main]
@@ -21,25 +20,31 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
         with:
           python-version: '3.12'
-      - run: python -m pip install .
-      - name: Offline certification suite
+      - run: python -m pip install '.[polymarket-paper]'
+      - name: The installed package needs no Simmer distribution
         shell: bash
         run: |
           tmp="$(mktemp -d)"
           trap 'rm -rf -- "$tmp"' EXIT
-          env -i "PATH=$PATH" "HOME=$tmp" "CI=true" "PYTHONPATH=$PWD/src:$PWD/tests" \
-            python -m provider_certification.run --mode offline
-      - name: Authentic modes refuse to run in CI
+          cd "$tmp"
+          env -i "PATH=$PATH" "HOME=$tmp" python -I - <<'PY'
+          from importlib import metadata, util
+          for name in ("simmer_sdk", "simmer_mcp"):
+              assert util.find_spec(name) is None, name
+          needed = " ".join(metadata.requires("simmer-master")).lower()
+          assert "simmer-sdk" not in needed and "simmer_sdk" not in needed, needed
+          print("no Simmer distribution")
+          PY
+      - name: SX Bet, Kalshi and Polymarket contracts from the installed package
         shell: bash
         run: |
           tmp="$(mktemp -d)"
           trap 'rm -rf -- "$tmp"' EXIT
-          set +e
-          env -i "PATH=$PATH" "HOME=$tmp" "CI=true" "SIMMER_API_KEY=placeholder-not-a-key" \
-            "PYTHONPATH=$PWD/src:$PWD/tests" \
-            python -m provider_certification.run --mode read-only --agent-id ci-agent --out "$tmp/out" > "$tmp/r.json"
-          status=$?
-          set -e
-          cat "$tmp/r.json"
-          test "$status" -eq 2
-          grep -q '"AUTHENTIC_MODE_IN_AUTOMATION"' "$tmp/r.json"
+          mods="$(cd tests && ls | grep -E '^(test_.*|.*_test)\.py$' | grep -E 'sx|kalshi|polymarket|p2_|toronto' | sed 's/\.py$//')"
+          test "$(wc -l <<<"$mods")" -ge 20
+          # Only loopback exists in this network namespace.
+          sudo -n unshare --net -- bash -c 'ip link set lo up; exec setpriv --reuid "$1" --regid "$2" --clear-groups -- "${@:3}"' _ \
+            "$(id -u)" "$(id -g)" env -i "PATH=$PATH" "HOME=$tmp" "PYTHONPATH=$PWD/tests" \
+            python -B -m unittest $mods 2>&1 | tee "$tmp/out"
+          grep -Eq '^Ran [0-9]{3,} tests in ' "$tmp/out"  # an early exit with 0 prints no count
+          grep -Eq '^OK' "$tmp/out"

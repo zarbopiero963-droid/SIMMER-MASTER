@@ -9,7 +9,7 @@ from simmer_master.mcp.stdio import enabled
 
 class RegistryTests(unittest.TestCase):
     def setUp(self):
-        self.raw = pack("pr02")
+        self.raw = [tool for tool in pack("pr14") if "replay" in tool["name"] or tool["name"] == "sm_backtest_report"]
         self.dispatch = {tool["name"]: "fixture" for tool in self.raw}
 
     def test_exact_discovery_fingerprint_and_copies(self):
@@ -19,7 +19,7 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(registry.metadata(), Registry(self.raw[::-1], self.dispatch).metadata())
         self.raw[0]["inputSchema"]["properties"].clear()
         registry.tools()[0].input_schema.clear()
-        self.assertIn("include", registry.tools()[0].input_schema["properties"])
+        self.assertIn("fixture_ref", registry.tools()[0].input_schema["properties"])
         self.assertEqual(registry.metadata()["tool_count"], 4)
 
     def test_duplicate_invalid_extra_routes_and_schema_never_advertised(self):

@@ -367,35 +367,3 @@ class LocalAdminTests(unittest.TestCase):
                     confirm_displayed(self.store, self.owner, revoke_id)
                     self.assertFalse(self.store.authorized(self.client, test_scope))
         asyncio.run(run())
-
-    def test_existing_gateway_checks_offline_scope_before_dispatch(self):
-        import asyncio
-        import os
-        import sys
-        from time import time
-        from mcp import ClientSession, StdioServerParameters
-        from mcp.client.stdio import stdio_client
-        scope = dict(self.scope, mode="OFFLINE", tool="sm_sdk_adapter_status")
-        params = StdioServerParameters(command=sys.executable, args=[
-            "-m", "simmer_master.mcp.admin_stdio", "--db", str(self.store.path),
-            "--client", self.client.client, "diagnostics", "--account", scope["account"],
-            "--agent", scope["agent"], "--strategy", scope["strategy"], "--venue", scope["venue"]],
-            env={"PYTHONPATH": os.environ.get("PYTHONPATH", "")})
-
-        async def run():
-            async with stdio_client(params) as (read, write):
-                async with ClientSession(read, write) as session:
-                    await session.initialize()
-                    self.assertFalse((await session.list_tools()).tools)
-                    self.assertTrue((await session.call_tool(scope["tool"], {})).is_error)
-                    self.now = int(time())
-                    grant = self.store.propose(self.admin, "issue", scope=scope, expires=self.now+60)
-                    confirm_displayed(self.store, self.owner, grant)
-                    self.assertEqual([x.name for x in (await session.list_tools()).tools], [scope["tool"]])
-                    self.assertFalse((await session.call_tool(scope["tool"], {})).is_error)
-                    self.assertTrue((await session.call_tool("sm_get_health", {})).is_error)
-                    q = self.store.propose(self.admin, "revoke", grant_id=grant)
-                    confirm_displayed(self.store, self.owner, q)
-                    self.assertFalse((await session.list_tools()).tools)
-                    self.assertTrue((await session.call_tool(scope["tool"], {})).is_error)
-        asyncio.run(run())

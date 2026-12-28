@@ -32,9 +32,9 @@ def meta(chain=4162, domain=None):
 class Tests(TestCase):
     def test_explicit_profiles_only_no_io_on_construction(self):
         with patch.object(p2.httpx, "Client", side_effect=AssertionError("network")):
-            for profile in (p2.SX_MAINNET, p2.SIMMER_PRODUCTION, kalshi.PRODUCTION_PUBLIC, poly.PRODUCTION_PUBLIC):
+            for profile in (p2.SX_MAINNET, kalshi.PRODUCTION_PUBLIC, poly.PRODUCTION_PUBLIC):
                 self.assertEqual(p2.direct_reader(profile).profile, profile)
-            for profile in (sx.TORONTO, poly.PAPER_PUBLIC, kalshi.DEMO_PUBLIC, Profile("simmer", Environment.SIM), "LIVE", None):
+            for profile in (sx.TORONTO, poly.PAPER_PUBLIC, kalshi.DEMO_PUBLIC, Profile("simmer", Environment.LIVE), "LIVE", None):
                 with self.assertRaises(p2.ReadError):
                     p2.direct_reader(profile)
 
@@ -127,17 +127,6 @@ class Tests(TestCase):
         res=a.read("book",market=m,asset_id="56")
         self.assertEqual(res.profile,poly.PRODUCTION_PUBLIC)
 
-    def test_simmer_health_not_venue_availability_and_no_credentials(self):
-        t=Scripted((200,{"arbitrary":"never echoed"}))
-        a=p2.SimmerProductionPublicRead(t,lambda:NOW)
-        for op,args in (("markets",{}),("health",{"account":"private"}),("order",{})):
-            with self.assertRaises(p2.ReadError):a.read(op,**args)
-        snap=a.read("health")
-        self.assertEqual(t.calls,[("GET",p2.SIMMER_HEALTH,())])
-        self.assertEqual(snap.data,{"http_status":200,"venue_availability":"UNKNOWN","authenticated_market_data":"NOT_RUN"})
-        self.assertEqual(snap.profile,p2.SIMMER_PRODUCTION)
-        self.assertEqual(snap.source,"SIMMER_PUBLIC_INJECTED")
-
     def test_denied_transport_never_dispatches(self):
         with patch.object(p2,"_bounded_get",side_effect=AssertionError("network")):
             for fn,method,url,q in (
@@ -147,9 +136,7 @@ class Tests(TestCase):
                 (p2._kalshi_get,"GET",kalshi.ROOTS[kalshi.DEMO_PUBLIC]+"/markets",()),
                 (p2._kalshi_get,"POST",kalshi.ROOTS[kalshi.PRODUCTION_PUBLIC]+"/markets",()),
                 (p2._kalshi_get,"GET",kalshi.ROOTS[kalshi.PRODUCTION_PUBLIC]+"/portfolio/orders",()),
-                (p2._kalshi_get,"GET",kalshi.ROOTS[kalshi.PRODUCTION_PUBLIC]+"/markets/../orders",()),
-                (p2._simmer_get,"GET",p2.SIMMER_HEALTH,(("key","x"),)),
-                (p2._simmer_get,"POST",p2.SIMMER_HEALTH,())):
+                (p2._kalshi_get,"GET",kalshi.ROOTS[kalshi.PRODUCTION_PUBLIC]+"/markets/../orders",())):
                 with self.assertRaises(p2.ReadError):fn(method,url,q)
 
     def test_direct_transport_uses_isolated_https_and_no_redirect_retry(self):
@@ -172,7 +159,7 @@ from simmer_master.multiprovider.production_public_stdio import build_server
 
 class MCPTests(IsolatedAsyncioTestCase):
     async def test_real_sdk_lists_only_explicit_public_operations(self):
-        for profile,num in ((p2.SX_MAINNET,12),(p2.SIMMER_PRODUCTION,1),
+        for profile,num in ((p2.SX_MAINNET,12),
                             (kalshi.PRODUCTION_PUBLIC,8),(poly.PRODUCTION_PUBLIC,6)):
             s=build_server(p2.direct_reader(profile))
             with patch.object(p2.httpx,"Client",side_effect=AssertionError("network")):
@@ -237,7 +224,7 @@ class MCPTests(IsolatedAsyncioTestCase):
             self.assertEqual(len(t.calls),2)
 
 class RateLimitTests(TestCase):
-    def test_upstream_retry_after_all_three_transports_and_poly_production(self):
+    def test_upstream_retry_after_all_transports_and_poly_production(self):
         from simmer_master.multiprovider.public_read_limits import RateLimitedGET, retry_delay
         self.assertEqual(retry_delay("180"),180)
         self.assertEqual(retry_delay("1"),60)
@@ -246,7 +233,6 @@ class RateLimitTests(TestCase):
         clients=[
             (p2._sx_get,p2.SX_ORIGIN+"/sports",()),
             (p2._kalshi_get,kalshi.ROOTS[kalshi.PRODUCTION_PUBLIC]+"/markets",()),
-            (p2._simmer_get,p2.SIMMER_HEALTH,()),
             (poly._production_get,poly.ROUTES["events"],(("limit","1"),))]
         with patch.object(p2.httpx,"Client") as http, patch("simmer_master.multiprovider.public_read_limits.monotonic") as clock:
             http_response=http.return_value.__enter__.return_value.stream.return_value.__enter__.return_value
@@ -308,7 +294,7 @@ class SXAdditionalContextTests(TestCase):
             self.assertEqual(result.profile,p2.SX_MAINNET)
 
 class CompleteMCPReadTests(IsolatedAsyncioTestCase):
-    async def test_each_of_27_descriptors_dispatches_to_expected_fixture(self):
+    async def test_each_of_26_descriptors_dispatches_to_expected_fixture(self):
         from test_kalshi_public_r104 import SERIES, EVENT, BOOK, TRADE, S, E, M
         from test_polymarket_public import page, trade, resolution
         h="0x"+"ab"*32
@@ -344,12 +330,10 @@ class CompleteMCPReadTests(IsolatedAsyncioTestCase):
         sx_t=Scripted(*(item for _,_,d in sx_cases for item in ([meta(),(200,sx_envelope(d))] if d is not None else [meta()])))
         kal_t=Scripted(*[(200,d) for _,_,d in kal_cases])
         poly_t=Scripted(*[(200,d) for _,_,ds in poly_cases for d in ds])
-        sim_t=Scripted((200,{}))
         for reader,cases,t in (
             (p2.SXMainnetPublicRead(sx_t,lambda:NOW),sx_cases,sx_t),
             (p2.KalshiProductionPublicRead(kalshi.PRODUCTION_PUBLIC,kal_t,lambda:NOW),kal_cases,kal_t),
-            (poly.PolymarketProductionPublicRead(poly_t,lambda:NOW),poly_cases,poly_t),
-            (p2.SimmerProductionPublicRead(sim_t,lambda:NOW),[("health",{}, {})],sim_t)):
+            (poly.PolymarketProductionPublicRead(poly_t,lambda:NOW),poly_cases,poly_t)):
             async with create_connected_server_and_client_session(build_server(reader)) as client:
                 listed={tool.name for tool in (await client.list_tools()).tools}
                 checked=set()

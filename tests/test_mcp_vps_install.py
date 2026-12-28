@@ -84,7 +84,7 @@ class VpsInstall(unittest.TestCase):
                         self.assertNotIn(self.secret.read_text(), result.text)
                     result = await client.post("/mcp", headers={**accept, "Authorization": "Bearer ok"}, json=body)
                     self.assertEqual(result.status_code, 200)
-                    self.assertEqual([x["name"] for x in result.json()["result"]["tools"]], ["sm_get_health"])
+                    self.assertEqual([x["name"] for x in result.json()["result"]["tools"]], ["sm_capabilities"])
         asyncio.run(run())
 
     @unittest.skipUnless(shutil.which("nginx") and shutil.which("openssl"), "requires nginx/openssl target")

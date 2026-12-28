@@ -1,8 +1,8 @@
-name: SIM operational / LIVE hard block (full offline suite)
+name: LIVE hard block (full offline suite)
 # PR-A: one workflow that runs the WHOLE offline Python suite and the Agent37
-# Node suite on main and on pull requests to main, so a regression in SIM
-# operations or in the LIVE hard block cannot be merged with partial CI.
-# Offline only: no provider credentials, no network to Simmer, no LIVE venue.
+# Node suite on main and on pull requests to main, so a regression in
+# the LIVE hard block cannot be merged with partial CI.
+# Offline only: no provider credentials, no provider network, no LIVE venue.
 on:
   push:
     branches: [main]
@@ -58,13 +58,6 @@ jobs:
         run: |
           set -o pipefail
           python -B audit/configuration_inventory.py | cmp - evidence/provider-coverage-20261209/CONFIG_MODULE_CENSUS.csv
-      - name: PR-A SIM / LIVE / kill-switch matrix
-        shell: bash
-        run: |
-          tmp="$(mktemp -d)"
-          trap 'rm -rf -- "$tmp"' EXIT
-          env -i "PATH=$PATH" "HOME=$tmp" "PYTHONPATH=$PWD/tests" \
-            python -m unittest test_pr_a_sim_live_matrix test_provider_sim_transport test_sim_operator_configuration -v
       - name: Full offline Python suite
         shell: bash
         run: |
