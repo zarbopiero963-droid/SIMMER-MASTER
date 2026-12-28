@@ -87,7 +87,10 @@ class AutomationKillSwitch:
         return self.state() != "RUNNING"
 
     def set(self, halted: bool):
-        """Atomically write a private state file (0600)."""
+        """Atomically write a private state file (0600).
+
+        An error may come after the change took effect: check ``state`` again.
+        """
         if type(halted) is not bool:
             raise ValueError("Kill switch state must be a boolean")
         data = json.dumps({"schema_version": "1", "automation_halted": halted},
@@ -108,6 +111,12 @@ class AutomationKillSwitch:
             if os.path.exists(tmp):
                 os.unlink(tmp)
             raise
+        # The rename is durable only once its directory is: a confirmed halt must survive a power loss.
+        directory = os.open(self.path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
         return self.state()
 
 
