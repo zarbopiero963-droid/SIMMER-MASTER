@@ -805,7 +805,9 @@ class PaperStrategyEngine:
             raise EngineError("ENGINE_NOTE")
         now_ms = _ts(now_ms)
         with self._ledger._connect() as con:
-            return [token for token in tokens if self._incident(con, token, kind, code, now_ms)]
+            # A finished market has no more books: nothing could ever close its incident.
+            return [token for token in tokens if self._ledger._resolution(con, token) is None
+                    and self._incident(con, token, kind, code, now_ms)]
 
     def _incident(self, con, token, kind, code, now_ms):
         con.execute("UPDATE ps_strategies SET pending=NULL WHERE token=? AND json_extract(pending,'$.side')='BUY'", (token,))

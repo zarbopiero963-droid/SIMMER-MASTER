@@ -122,7 +122,7 @@ class _Source:
             self.trouble, self.view["incident"] = (incident, code), incident
             with suppress(FeedError):  # a busy ledger: recorded before the next book
                 self._report()
-        elif state == "UP":
+        elif state in ("UP", "SETTLED"):
             self.trouble = self.recorded = self.view["incident"] = None
         kind = {"UP": "FEED_UP", "DOWN": "FEED_DOWN", "DENIED": "FEED_DENIED"}.get(state)
         if kind and kind != self.noted:

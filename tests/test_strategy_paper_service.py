@@ -363,6 +363,27 @@ class PolymarketTests(ServiceCase):
                 self.world.rest_only = None
                 await self.until(lambda: blind() == {"s", "t"})
 
+    async def test_a_finished_market_leaves_no_incident(self):
+        """#278 R3 B1: LONG is down, OTHER works again, and the result arrives."""
+        engine = self.open("POLYMARKET")
+        self.add(engine, "POLYMARKET", max_positions=1)
+        self.add(engine, "POLYMARKET", name="t", token=OTHER, max_positions=1)
+        program = self.service(polymarket=engine)
+        async with self.running(program):
+            await self.until(lambda: {self.strategy(engine, name)["quantity"] for name in "st"} == {"2"}, tick=True)
+            with patch.object(service_module, "_CONFIRM_EVERY_S", 0.001), patch.object(service_module, "_RESULT_EVERY_S", 0):
+                self.world.rest_asks, self.world.rest_only = [level("0.9")], LONG
+                await self.until(lambda: len(engine.exposed()) == 2, tick=True)
+                await self.until(lambda: [row["strategy"] for row in engine.exposed()] == ["s"], tick=True)
+                source, _ = next(iter(program.sources.values()))
+                self.world.resolved = [10**6, 0]
+                await self.until(lambda: {self.strategy(engine, name)["state"] for name in "st"} == {"STOPPED"})
+                await self.until(lambda: not program.sources)
+        self.assertEqual((source.trouble, source.recorded, source.view["incident"]), (None, None, None))
+        self.assertEqual([row for row in engine.incidents() if row["closed_ms"] is None], [])
+        self.assertEqual(self.kinds(engine).count("INCIDENT_OPENED"), 2)
+        self.assertEqual(engine.incident([LONG, OTHER], "TEMPORARY", code="X", now_ms=now()), [])  # whoever reports it
+
     async def test_rest_against_one_of_two_outcomes_is_an_incident(self):
         """#278 R1 N4: the other outcome, confirmed in between, must not hide it."""
         for change in ({"rest_asks": [level("0.9")], "rest_only": LONG}, {"rest_error": LONG}):
