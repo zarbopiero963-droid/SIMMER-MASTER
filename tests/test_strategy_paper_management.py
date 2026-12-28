@@ -395,6 +395,10 @@ class DigestTests(ManagedTests):
         row = {"strategy": "s", "token": TOKEN, "quantity": "2"}
         self.assertEqual(self.digest()["unprotected"], [{"why": "HEDGE_NOT_RUNNING", **row}])
         self.engine.change("h", "start", now_ms=3000)
+        self.engine.incident(["na"], "TEMPORARY", code="REST_FAILED", now_ms=3000)  # only the outcome of the hedge
+        self.assertEqual(self.digest()["unprotected"], [{"why": "HEDGE_INCIDENT", **row}])
+        with self.engine._ledger._connect() as con:
+            con.execute("UPDATE ps_incidents SET closed=3000")
         self.engine.change("s", "suspend", now_ms=3000)  # its protections still work
         self.assertEqual(self.digest()["unprotected"], [])
         self.engine.change("s", "stop", now_ms=3000)
