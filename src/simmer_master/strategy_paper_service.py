@@ -610,11 +610,39 @@ def direct_readers():
 
 # Program -----------------------------------------------------------------
 
+_CHECK_EVERY_S, _SHORT_READS = 10, 3  # one low reading is not a shortage
+_START_MARGIN_MIB = 128  # more than the floor is asked to start, or it would go up and down
+
+
+class Room:
+    """What the machine has left, in MiB. A floor of 0 is no floor; a figure that cannot be read is never enough."""
+
+    def __init__(self, root, *, memory=0, disk=0):
+        self.root, self.floors = root, {"memory": memory, "disk": disk}
+
+    def look(self):
+        found = {"memory": None, "disk": None}
+        with suppress(OSError, ValueError, IndexError):
+            with open("/proc/meminfo") as lines:
+                found["memory"] = next((int(line.split()[1]) >> 10 for line in lines if line.startswith("MemAvailable:")), None)
+        with suppress(OSError):
+            disk = os.statvfs(self.root)
+            found["disk"] = disk.f_bavail * disk.f_frsize >> 20
+        return found
+
+    def short(self, found, margin=0):
+        for name, floor in self.floors.items():
+            if floor and (found[name] is None or found[name] < floor + margin):
+                return name.upper() + ("_UNKNOWN" if found[name] is None else "_BELOW_FLOOR")
+        return None
+
+
 class PaperService:
     """Keeps one feed per watched market alive; accounting errors stop everything."""
 
     def __init__(self, accounts, *, poll_ms, readers, publish=lambda _: None, notify=lambda _: None, clock=now_ms,
-                 open_socket=open_market_socket):
+                 open_socket=open_market_socket, room=None):
+        self.room, self.left, self.stopped_for = room, None, None
         self.accounts, self.poll, self.readers = accounts, poll_ms / 1000, readers
         self.game_turn = asyncio.Lock()
         self.publish, self.notify, self.clock, self.open_socket = publish, notify, clock, open_socket
@@ -856,7 +884,8 @@ class PaperService:
                           for key, (source, _) in sorted(self.sources.items())],
                 "selections": [{"account": account, "group": group, **{k: v for k, v in view.items() if k not in ("selection", "began", "told")}}
                                for (account, group), view in sorted(self.searches.items())],
-                "notices": self.notices,
+                "notices": self.notices, "stopped_for": self.stopped_for,
+                "room_mib": self.left and {"left": self.left, "floors": self.room.floors},
                 "unprotected": {account: rows for account, rows in self.exposed.items() if rows},
                 "without_feed": {account: tokens for account, tokens in self.unbound.items() if tokens}}
 
@@ -883,8 +912,16 @@ class PaperService:
             # the operator, or a consent given beforehand, must recover first.
             raise AccountingStopped("UNCLEAN_SERVICE_STATE")
         self.searching = asyncio.create_task(self._select())
+        checked, low = float("-inf"), 0
         try:
             while not stop.is_set():
+                if self.room is not None and time.monotonic() - checked >= _CHECK_EVERY_S:
+                    checked, self.left = time.monotonic(), self.room.look()
+                    code = self.room.short(self.left)
+                    low = low + 1 if code else 0
+                    if low >= _SHORT_READS:
+                        self.stopped_for = code  # in order, while there is still room to write how it ended
+                        break
                 with suppress(FeedError):  # ledger busy: try again next round
                     self._arrange()
                     self._tell()
@@ -904,8 +941,9 @@ class PaperService:
         # If this fails, the durable startup marker keeps the next run
         # closed until the operator diagnoses the uncertain state.
         self._verify()
+        why = {"code": self.stopped_for} if self.stopped_for else {}
         for _, _, engine in self.accounts.values():
-            self.guard(engine.note, "SERVICE_STOPPED", now_ms=self.clock())
+            self.guard(engine.note, "SERVICE_STOPPED", now_ms=self.clock(), **why)
         await self._last_notices()
         for account, (_, _, engine) in self.accounts.items():
             try:  # a delivery that ended well may have begun before the last ones, or be only a part
@@ -1060,14 +1098,16 @@ def print_notice(notice):
         line = line[os.write(2, line):]
 
 
-async def _serve(config, accounts):
+async def _serve(config, accounts, room):
     stop, loop = asyncio.Event(), asyncio.get_running_loop()
     for number in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(number, stop.set)
     # Reads of one provider are serial: slow ones must not take every thread from another.
     loop.set_default_executor(ThreadPoolExecutor(64, thread_name_prefix="public-read"))
-    await PaperService(accounts, poll_ms=config["poll_ms"], readers=direct_readers(),
-                       publish=lambda value: write_status(config["root"], value), notify=print_notice).run(stop)
+    program = PaperService(accounts, poll_ms=config["poll_ms"], readers=direct_readers(), room=room,
+                           publish=lambda value: write_status(config["root"], value), notify=print_notice)
+    await program.run(stop)
+    return program.stopped_for
 
 
 def main(argv=None):
@@ -1079,6 +1119,9 @@ def main(argv=None):
     cli.add_argument("--confirm", action="store_true", help="for recover: allow the next start after an unfinished run")
     cli.add_argument("--recover-after-crash", action="store_true",
                      help="for run: the owner's standing consent to recover by itself; without it an unfinished run stays closed")
+    for name in ("memory", "disk"):
+        cli.add_argument(f"--min-{name}-mib", type=int, default=0,
+                         help=f"for run: with less free {name} than this the program stops in order, or does not start")
     cli.add_argument("--destination", help="for backup: a new folder inside a private one")
     cli.add_argument("--source", help="for restore: a folder made by backup")
     args = cli.parse_args(argv)
@@ -1088,6 +1131,8 @@ def main(argv=None):
         cli.error("request needs --account and --file")
     if args.confirm and args.command != "recover" or args.recover_after_crash and args.command != "run":
         cli.error("--confirm is for recover, --recover-after-crash for run")
+    if min(args.min_memory_mib, args.min_disk_mib) < 0 or args.command != "run" and (args.min_memory_mib or args.min_disk_mib):
+        cli.error("--min-memory-mib and --min-disk-mib are for run, from 0")
     try:
         config = load_config(args.config)
         if args.command == "status":
@@ -1112,6 +1157,10 @@ def main(argv=None):
             if args.command == "restore":
                 print(json.dumps(restore(config, args.source, now_ms=now_ms()), indent=2))
                 return 0
+            room = Room(config["root"], memory=args.min_memory_mib, disk=args.min_disk_mib)
+            if code := args.command == "run" and room.short(room.look(), _START_MARGIN_MIB):
+                print(code, file=sys.stderr)  # nothing was opened: the next try may find room
+                return EXIT_TEMPORARY
             accounts = open_accounts(config)
             if args.command == "recover" or args.recover_after_crash:
                 found = {account: engine.recover(confirm=args.confirm or args.recover_after_crash, now_ms=now_ms(),
@@ -1120,7 +1169,9 @@ def main(argv=None):
             if args.command == "recover":
                 print(json.dumps(found, indent=2))
                 return 1 if any(row["needed"] and not row["confirmed"] for row in found.values()) else 0
-            asyncio.run(_serve(config, accounts))
+            if code := asyncio.run(_serve(config, accounts, room)):
+                print(code, file=sys.stderr)
+                return EXIT_TEMPORARY
         return 0
     except AccountingStopped as exc:
         code, result = str(exc), EXIT_ACCOUNTING

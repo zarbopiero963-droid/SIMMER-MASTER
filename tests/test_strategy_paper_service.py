@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path
 import random
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -2064,6 +2065,57 @@ class CommandTests(ServiceCase):
                        {"accounts": [account | {"api_key": "x"}]}):
             with self.subTest(change=change):
                 self.assertEqual(self.call("run", "--config", self.config(**change))[0], 2)
+
+    def test_too_little_room_stops_the_program_in_order_and_keeps_it_from_starting(self):
+        """The real loop and files; only the figures of the machine are chosen here."""
+        path, figures = self.config(), [{"memory": 1700, "disk": 900}]
+        self.assertEqual(self.request(path, action="add_market", market="m", token=YES, reference={"ticker": TICKER})[0], 0)
+
+        def look(_):
+            return figures.pop(0) if len(figures) > 1 else figures[0]
+
+        def run(*rows, args=("--min-memory-mib", "1536", "--min-disk-mib", "256")):
+            figures[:] = [{"memory": memory, "disk": disk} for memory, disk in rows]
+            with patch.object(service_module.Room, "look", look), patch.object(service_module, "_CHECK_EVERY_S", 0), \
+                    patch.object(service_module, "direct_readers", self.world.readers), patch.object(service_module, "print_notice"), \
+                    patch.object(service_module.PaperService, "_arrange", lambda _: time.sleep(0.001)), \
+                    patch.object(service_module.asyncio, "wait_for", side_effect=self.no_wait):
+                return self.call("run", "--config", path, *args)
+
+        def ends():
+            return [(row["kind"], row.get("code")) for row in json.loads(self.request(path, action="events")[1])["result"]
+                    if row["kind"].startswith("SERVICE")]
+        for rows, code in (((1663, 900),), "MEMORY_BELOW_FLOOR"), (((1700, 383),), "DISK_BELOW_FLOOR"), (((None, 900),), "MEMORY_UNKNOWN"):
+            self.assertEqual(run(*rows), (1, code + "\n"))
+        self.assertEqual(ends(), [])  # it never started: nothing to recover
+        good = (1664, 384)
+        for low, code in (((1535, 900), "MEMORY_BELOW_FLOOR"), ((1700, 255), "DISK_BELOW_FLOOR"), ((1700, None), "DISK_UNKNOWN")):
+            with self.subTest(code):  # twice low is not a shortage, and the floor itself is enough
+                self.assertEqual(run(good, low, low, (1536, 256), low, low, low, good), (1, code + "\n"))
+                self.assertEqual(ends()[-2:], [("SERVICE_STARTED", None), ("SERVICE_STOPPED", code)])
+                state = read_status(self.root, now=now())
+                self.assertEqual((state["alive"], state["stopped_for"], state["room_mib"]),
+                                 (False, code, {"left": dict(zip(("memory", "disk"), low)), "floors": {"memory": 1536, "disk": 256}}))
+                self.assertEqual(figures, [{"memory": 1664, "disk": 384}])  # and at the third it ends
+        self.assertEqual(self.call("recover", "--config", path)[0], 0)
+        for wrong in (("run", "--min-memory-mib", "-1"), ("status", "--min-disk-mib", "5")):
+            with self.subTest(wrong), self.assertRaises(SystemExit):
+                self.call(wrong[0], "--config", path, *wrong[1:])
+
+    @staticmethod
+    async def no_wait(waiting, _):
+        waiting.close()
+        await asyncio.sleep(0)
+        raise TimeoutError
+
+    def test_the_room_left_is_read_from_the_machine(self):
+        room = service_module.Room(str(self.root))
+        found = room.look()
+        self.assertTrue(all(type(value) is int and value > 0 for value in found.values()), found)
+        self.assertIsNone(room.short({"memory": None, "disk": 0}, 128))  # no floor: never short
+        self.assertLess(abs(found["disk"] - (shutil.disk_usage(self.root).free >> 20)), 512)
+        with patch("builtins.open", side_effect=OSError):
+            self.assertEqual(service_module.Room(str(self.root / "gone")).look(), {"memory": None, "disk": None})
 
     def test_program_runs_once_reports_and_stops_cleanly_or_after_a_kill(self):
         path = self.config()
