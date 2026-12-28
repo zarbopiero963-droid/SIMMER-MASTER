@@ -8,7 +8,6 @@ import hashlib
 import re
 
 from ..provider_http import ProviderError
-from ..quantities import MAX_QUANTITY_CHARS
 
 _RECEIPT = re.compile(r"[A-Za-z0-9_-]{1,128}")
 _QTY = re.compile(r"(?:0|[1-9][0-9]*)(?:[.][0-9]+)?")
@@ -33,7 +32,7 @@ class SettlementObservation:
 
 
 def amount(value):
-    if type(value) is not str or len(value) > MAX_QUANTITY_CHARS or not _QTY.fullmatch(value):
+    if type(value) is not str or len(value) > 100 or not _QTY.fullmatch(value):
         reject("BLOCKED_PROVIDER_CONTRACT")
     return Decimal(value)
 

@@ -39,6 +39,56 @@ class PortableBundle(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Manifest SHA"):
             installer.read_bundle(self.root, "a" * 64)
 
+    def test_cp311_input_reparse_metadata_denied(self):
+        # Model Python 3.11 Path: no is_junction() method. Authenticated dummy
+        # input bytes remain valid; denial must be the file type, not a bad pin.
+        from types import SimpleNamespace
+        from io import BytesIO
+
+        name = self.name
+        wheel = b"fixture only"
+        wheels = {name: hashlib.sha256(wheel).hexdigest()}
+        raw = json.dumps({"schema": 1, "wheels": wheels}).encode()
+        pin = hashlib.sha256(raw).hexdigest()
+
+        class Entry:
+            def __init__(self, path, reparse):
+                self.path, self.reparse = path, reparse
+                self.name = path.rsplit("/", 1)[-1]
+
+            def __truediv__(self, name):
+                return Entry(self.path + "/" + name, self.reparse)
+
+            def lstat(self):
+                mode = stat.S_IFDIR if self.path == "root/wheels" else stat.S_IFREG
+                return SimpleNamespace(st_mode=mode, st_file_attributes=(
+                    stat.FILE_ATTRIBUTE_REPARSE_POINT if self.path == self.reparse else 0))
+
+            def exists(self):
+                return True
+
+            def is_dir(self):
+                return self.path == "root/wheels"
+
+            def is_symlink(self):
+                return False
+
+            def iterdir(self):
+                return iter([self / name])
+
+            def open(self, mode):
+                return BytesIO(raw if self.name == "manifest.json" else wheel)
+
+        self.assertEqual(installer.read_bundle(Entry("root", None), pin), (name, wheels))
+        for path, error in (("root/wheels", "Invalid wheelhouse directory"),
+                            ("root/manifest.json", "Missing or nonregular manifest"),
+                            ("root/wheels/" + name, "Wheel SHA-256 or file type mismatch")):
+            with self.subTest(path=path):
+                with self.assertRaisesRegex(ValueError, error):
+                    installer.read_bundle(Entry("root", path), pin)
+        with self.assertRaisesRegex(ValueError, "Manifest SHA-256 mismatch"):
+            installer.read_bundle(Entry("root", None), "0" * 64)
+
     def test_changed_and_unlisted_wheels_fail(self):
         want = self.seal()
         (self.wh / self.name).write_bytes(b"altered")

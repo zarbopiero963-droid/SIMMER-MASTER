@@ -9,10 +9,6 @@ import re
 from typing import Mapping
 
 _MAX_BODY = 1024 * 1024
-_DATE_TIME = re.compile(
-    r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})\Z",
-    re.ASCII,
-)
 
 
 class ProviderError(RuntimeError):
@@ -112,24 +108,3 @@ def _json_object(response: HttpResponse) -> dict:
     if not isinstance(payload, dict):
         raise ProviderError("SCHEMA_MISMATCH", "Provider response must be an object.")
     return payload
-
-
-def _timestamp(value: str) -> str:
-    if type(value) is not str or not _DATE_TIME.fullmatch(value):
-        raise ValueError("Expected RFC 3339 timestamp with offset.")
-    datetime.fromisoformat(value.replace("Z", "+00:00"))
-    return value
-
-
-def _decimal(value: int | Decimal | None) -> str | None:
-    if value is None:
-        return value
-    if type(value) not in {int, Decimal}:
-        raise ValueError("SIM amount expected to be a JSON number.")
-    number = Decimal(value)
-    if not number.is_finite() or abs(number.adjusted()) > 90 or abs(number.as_tuple().exponent) > 90:
-        raise ValueError("SIM amount exceeds projection bounds.")
-    result = format(number, "f")
-    if len(result) > 100:
-        raise ValueError("SIM amount exceeds projection bounds.")
-    return result
