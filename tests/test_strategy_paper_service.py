@@ -1967,6 +1967,13 @@ class PollEvidenceTests(unittest.TestCase):
             ledger.audit()
         self.assertGreater(filled, 100)
 
+    def test_the_levels_a_strategy_sees_are_the_worse_of_the_two_reads(self):
+        """Best first, and never a price without a quantity: conditions and protections look at the first one."""
+        shot = Snapshot("t", 1000, None, None, 1000, (("0.41", "2"), ("0.3", "5")), (("0.5", "1"), ("0.55", "9")),
+                        (("0.4", "3"), ("0.3", "1")), (("0.48", "1"), ("0.55", "4")), "OPEN", None, PollEvidence("K", "M", True))
+        self.assertEqual(shot.normalized("t", now_ms=1000, freshness_ms=1), (
+            ((F("0.4"), 2), (F("0.3"), 2)), ((F("0.5"), 1), (F("0.55"), 4))))
+
     def test_what_both_reads_offer_is_all_taken(self):
         for side, first, second, size, gross in (
                 ("BUY", (("0.5", "1"), ("0.55", "9")), (("0.48", "1"), ("0.55", "9")), "10", "5.45"),
