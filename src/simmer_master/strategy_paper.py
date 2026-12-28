@@ -354,6 +354,11 @@ class PaperStrategyEngine:
                     for group, spec, state in con.execute(
                         "SELECT s.id,s.spec,g.state FROM ps_selections s JOIN ps_groups g ON g.id=s.id").fetchall()}
 
+    @staticmethod
+    def _same(reference):
+        """The same Polymarket condition is one market, whichever protocol publishes it."""
+        return _json({name: value for name, value in reference.items() if name != "protocol_version"})
+
     def add_selected(self, group, selection, found, *, provider, now_ms):
         """(added, counts of those left out) of `found`, [(token, reference, start)], all in one transaction.
 
@@ -368,15 +373,16 @@ class PaperStrategyEngine:
             if (state != "RUNNING" or now != (_json(selection),)
                     or con.execute("SELECT halted FROM ps_engine").fetchone() != (0,)):
                 return None
-            had = set(con.execute("SELECT m.provider,m.reference FROM ps_markets m JOIN ps_strategies s ON s.token=m.token"
-                                  " WHERE json_extract(s.spec,'$.group')=?", (group,)))
+            had = {(name, self._same(json.loads(reference))) for name, reference in con.execute(
+                "SELECT m.provider,m.reference FROM ps_markets m JOIN ps_strategies s ON s.token=m.token"
+                " WHERE json_extract(s.spec,'$.group')=?", (group,))}
             places = spec["max_markets"] - self._trading(con, group)
             for token, reference, start in found:
                 key = provider, _json(reference)
                 row = con.execute("SELECT market,provider,reference FROM ps_markets WHERE token=?", (token,)).fetchone()
                 market = row[0] if row else "auto-" + _digest(["ps-selected-v1", provider, token])[:40]
                 strategy, member = self._member(group, spec, market)
-                why = ("STARTED" if start <= now_ms else "ALREADY_HAD" if key in had
+                why = ("STARTED" if start <= now_ms else "ALREADY_HAD" if (provider, self._same(reference)) in had
                        else "TOKEN_UNSUPPORTED" if not _TOKEN.fullmatch(token)
                        else "FINISHED" if self._ledger._untradeable(con, token)
                        else "MARKET_BOUND" if row and row[1:] != key
@@ -395,7 +401,7 @@ class PaperStrategyEngine:
                     self._change(con, self._row(con, strategy), "start", now_ms)
                 self._event(con, strategy, _ts(now_ms), "MARKET_SELECTED", detail={
                     "group": group, "reference": reference, "started": selection["start"]})
-                had.add(key)
+                had.add((provider, self._same(reference)))
                 added.append(strategy)
         return added, left
 
