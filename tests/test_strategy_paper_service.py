@@ -993,9 +993,9 @@ class LocalSafetyRegressionTests(ServiceCase):
                 await self.until(lambda: self.strategy(engine)["quantity"] != "0")
         self.assertEqual(self.world.game_gets, 0)
 
-    def clocked(self):
+    def clocked(self, *account):
         """A Kalshi source whose game is read by hand, at the times the test says."""
-        engine = self.open("KALSHI")
+        engine = self.open("KALSHI", *account)
         self.add(engine, "KALSHI", rules=[branch({"op": "GTE", "field": "goals_total", "value": 9})])
         at = Mock(return_value=10**12)
         program = self.service(kalshi=engine)
@@ -1044,7 +1044,7 @@ class LocalSafetyRegressionTests(ServiceCase):
         for refused in ({"live_data_delayed": True}, {"status": "closed"}):
             for times, told in ((4, 75), (40, None)):
                 with self.subTest(refused=refused, times=times):
-                    _, _, ask, _ = self.clocked()
+                    _, _, ask, _ = self.clocked(f"{next(iter(refused))[0]}{times}")
                     await ask(0, time="60'")
                     self.assertIsNotNone(await ask(15, time="61'"))
                     for _ in range(times):
