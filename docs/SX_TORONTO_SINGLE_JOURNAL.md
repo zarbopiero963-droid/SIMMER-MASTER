@@ -43,6 +43,6 @@ Sono garanzie del registro locale, non un'idempotenza del provider. Lo schema 2 
 - Una data di revisione errata e futura fa rifiutare le viste successive. Un file danneggiato dopo l'apertura può produrre un errore SQLite.
 - L'ACK di creazione associa l'`orderId` con il solo identificativo client. Un `orderId` errato, o con maiuscole diverse dalla vista successiva, fa rifiutare le viste e non è correggibile.
 - Un ordine terminale senza fill chiude a zero anche se un ACK dichiarava un'esecuzione o se `remainingSize` è inferiore allo stake: vale la vista che il chiamante dichiara completa. Un fill tardivo viene comunque registrato.
-- `min_resting` e la griglia delle quote dipendono dai metadati dinamici: la validazione spetta alla tranche che costruisce l'ordine.
+- `min_resting` e la griglia delle quote dipendono dai metadati dinamici: li valida `sx_toronto_send`, non il registro.
 - L'impegno copre l'intero stake fino al regolamento e non anticipa i rimborsi di capital efficiency.
 - Restano fuori: strumenti MCP, collegamento allo scheduler, parlay, quarter-line e bet credit.

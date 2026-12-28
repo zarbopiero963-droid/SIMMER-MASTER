@@ -103,6 +103,7 @@ class TorontoLimits:
     """The dynamic part of ``/metadata/obv3``, accepted only for the pinned test network."""
     ladder_step: int
     minimum: int
+    resting: int
 
     @classmethod
     def from_metadata(cls, data):
@@ -114,19 +115,22 @@ class TorontoLimits:
                       and domain["verifyingContract"].lower() == asset["escrowAddress"].lower() == ESCROW.lower()
                       and asset["baseToken"].lower() == BASE_TOKEN.lower()
                       and type(asset["decimals"]) is int and asset["decimals"] == 6)
-            step, minimum = data["oddsLadderStepSize"], limits["orderSizeMinimumBaseUnits"]
-            if type(minimum) is not str or re.fullmatch(r"[0-9]{1,19}", minimum) is None:
+            step = data["oddsLadderStepSize"]
+            sizes = limits["orderSizeMinimumBaseUnits"], limits["minRestingOrderSizeBaseUnits"]
+            if any(type(size) is not str or re.fullmatch(r"[0-9]{1,19}", size) is None for size in sizes):
                 raise TypeError
-            minimum = int(minimum)
+            minimum, resting = map(int, sizes)
         except (AttributeError, KeyError, TypeError):
             raise SigningError("METADATA_INVALID") from None
         if not pinned:
             raise SigningError("NOT_TORONTO")
-        if type(step) is not int or not 1 <= step <= 1000 or not 1 <= minimum <= MAX_UNITS:
+        if type(step) is not int or not 1 <= step <= 1000 or not all(1 <= size <= MAX_UNITS for size in (minimum, resting)):
             raise SigningError("METADATA_INVALID")
-        return cls(step, minimum)
+        return cls(step, minimum, resting)
 
-    def check(self, stake, percentage_odds):
+    def check(self, stake, percentage_odds, min_resting):
+        if min_resting != self.resting:
+            raise SigningError("MIN_RESTING_MISMATCH")
         if stake < self.minimum:
             raise SigningError("STAKE_BELOW_MINIMUM")
         if percentage_odds not in _ALWAYS_LEGAL and percentage_odds % (self.ladder_step * _STEP_UNIT):

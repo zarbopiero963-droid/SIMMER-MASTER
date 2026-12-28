@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 import json
 import re
 import secrets
+import sqlite3
 import time
 
 from .ledger import _integer
@@ -35,7 +36,10 @@ class OrderCredentials:
 
 def load_order_env(path):
     """Read ``orders.env``: private, separate from the read-only key, and named for Toronto only."""
-    fields = _private_fields(path, "orders.env", {KEY, SIGNING_KEY})
+    try:
+        fields = _private_fields(path, "orders.env", {KEY, SIGNING_KEY})
+    except ValueError as error:
+        raise ValueError(str(error).replace("_READ_ENV", "_ORDERS_ENV")) from None
     key, secret = fields.get(KEY, ""), fields.get(SIGNING_KEY, "")
     if (not _API_KEY.fullmatch(key) or set(key) & {'"', "'", "\\"}
             or re.fullmatch(r"(0x)?[0-9a-fA-F]{64}", secret) is None):
@@ -45,14 +49,17 @@ def load_order_env(path):
 
 def _delay_ms(metadata):
     """The longest betting delay published: an order that expires inside it is refused by the provider."""
-    values, pending = [0], [metadata.get("bettingDelay")]
+    delay = metadata.get("bettingDelay")
+    if type(delay) is not dict or not {"liveMsDefault", "pregameMsDefault"} <= delay.keys():
+        raise SendRefused("METADATA_INVALID")  # a delay that is not published is not a delay of zero
+    values, pending = [], [delay]
     while pending:
         value = pending.pop()
         if type(value) is dict:
             pending.extend(value.values())
         elif type(value) in (int, float) and 0 <= value <= _MAX_DELAY_MS:
             values.append(value)
-        elif value is not None:
+        else:
             raise SendRefused("METADATA_INVALID")
     return max(values)
 
@@ -80,7 +87,11 @@ class TorontoSender:
         return self._switch.halted() is False
 
     def send(self, intent, grant, *, ttl_s):
-        """Return the journal status. ``SendRefused`` means that nothing was sent; nothing else does."""
+        """Return the journal status. ``SendRefused`` means that nothing was sent; nothing else does.
+
+        ``ESITO_NON_REGISTRATO``: the request left, but the ledger could not keep
+        the answer. The permission stays consumed and the outcome uncertain.
+        """
         if type(intent) is not SingleIntent or type(grant) is not SendGrant:
             raise SendRefused("EXPLICIT_INTENT_AND_GRANT_REQUIRED")
         try:
@@ -91,12 +102,10 @@ class TorontoSender:
                 raise SendRefused("SIGNER_MISMATCH")
             metadata = self._metadata()
             limits = TorontoLimits.from_metadata(metadata)
-            limits.check(intent.stake, intent.percentage_odds)
-            if ttl_s * 1000 <= _delay_ms(metadata) + 2000:
-                raise SendRefused("EXPIRY_WITHIN_BETTING_DELAY")
-            now = self._clock()
+            limits.check(intent.stake, intent.percentage_odds, intent.min_resting)
+            margin_ms = _delay_ms(metadata) + 2000
             order = TorontoOrder(intent.market_hash, intent.stake, intent.percentage_odds,
-                                 secrets.randbelow(2**256 - 1) + 1, int(now) + ttl_s,
+                                 secrets.randbelow(2**256 - 1) + 1, int(self._clock()) + ttl_s,
                                  self._credentials.signer.address, intent.outcome_one)
             body = json.dumps({"orders": [{
                 "marketHash": order.market_hash, "maker": order.maker, "totalBetSize": str(order.stake),
@@ -104,7 +113,13 @@ class TorontoSender:
                 "baseToken": BASE_TOKEN, "isMakerBettingOutcomeOne": order.outcome_one, "timeInForce": intent.tif,
                 "orderSignature": self._credentials.signer.sign(order), "clientOrderId": intent.client_order_id,
                 "postOnly": intent.post_only}]}, separators=(",", ":"))
-            self._journal.claim(intent, grant, order_id=order.order_id, now_ms=int(now * 1000), allowed=self._running)
+
+            def clock_ms():  # read while the ledger is held: the wait for it may have been long
+                now_ms = int(self._clock() * 1000)
+                if order.expiry_s * 1000 - now_ms <= margin_ms:
+                    raise SendRefused("EXPIRY_WITHIN_BETTING_DELAY")
+                return now_ms
+            self._journal.claim(intent, grant, order_id=order.order_id, allowed=self._running, clock_ms=clock_ms)
         except SendRefused:
             raise
         except (SigningError, JournalError) as error:
@@ -124,6 +139,12 @@ class TorontoSender:
         return self._answered(intent, f"HTTP_{status:03d}_{code}", None)
 
     def _answered(self, intent, code, document):
+        try:
+            return self._record(intent, code, document)
+        except (OSError, sqlite3.Error, ValueError):
+            return "ESITO_NON_REGISTRATO"
+
+    def _record(self, intent, code, document):
         self._journal.record_answer(intent.account, intent.intent_id, code)
         data = (document or {}).get("data")
         rows = data.get("orders") if type(data) is dict else None
@@ -134,7 +155,9 @@ class TorontoSender:
 
     def cancel(self, account, intent_id):
         """Ask to cancel one recorded order. Allowed with the kill switch engaged: it only lowers exposure."""
-        order_id = self._journal.intent(account, intent_id)["order_id"]
+        order_id, signer = self._journal.sent_order(account, intent_id)
+        if signer != self._credentials.signer.address:
+            raise SendRefused("SIGNER_MISMATCH")
         if order_id is None:
             raise SendRefused("ORDER_ID_UNKNOWN")
         body = json.dumps({"orders": [{"orderId": order_id}]}, separators=(",", ":"))

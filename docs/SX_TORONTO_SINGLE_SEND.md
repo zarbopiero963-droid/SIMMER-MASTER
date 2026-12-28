@@ -19,9 +19,9 @@ Usare un portafoglio creato solo per le prove. La chiave non compare in rapporti
 
 ## Sequenza di `send`
 
-1. Kill switch, corrispondenza fra chiave e intento, metadati pubblici di Toronto, minimo, griglia delle quote e scadenza oltre il ritardo più lungo pubblicato, più due secondi.
+1. Kill switch, corrispondenza fra chiave e intento, metadati pubblici di Toronto, minimo, `min_resting` uguale a quello pubblicato e griglia delle quote. Se il ritardo di scommessa non è pubblicato l'invio è rifiutato.
 2. Ordine firmato in memoria. L'identificativo dell'ordine è l'impronta firmata: si conosce **prima** dell'invio.
-3. `claim`: in una sola transazione controlla permesso, budget e unicità, registra l'intento e l'identificativo, poi ricontrolla il kill switch.
+3. `claim`: in una sola transazione legge l'orario, controlla scadenza del permesso e dell'ordine (oltre il ritardo più lungo pubblicato, più due secondi), limiti, budget e unicità, registra l'intento e l'identificativo, poi ricontrolla il kill switch. L'attesa del registro avviene prima di leggere l'orario.
 4. Una sola richiesta HTTPS, senza redirect né ripetizioni.
 5. La risposta viene registrata come codice.
 
@@ -30,15 +30,19 @@ Usare un portafoglio creato solo per le prove. La chiave non compare in rapporti
 | Eccezione `SendRefused` | RIFIUTATO prima dell'invio: nulla è partito, nulla è stato consumato |
 | `INVIATO` | Il provider ha accettato la richiesta. Non è un'esecuzione |
 | `ESITO_INCERTO` | Nessuna risposta, errore HTTP o risposta non riferita a questo ordine |
+| `ESITO_NON_REGISTRATO` | La richiesta è partita, ma il registro non ha potuto conservare la risposta. L'esito resta incerto e il permesso consumato |
 
 Dopo il passo 3 il permesso è consumato, anche se il processo si interrompe subito. Lo stesso intento non può più partire: resta la riconciliazione, cercando l'ordine con il suo identificativo. Il provider dichiara di rifiutare un identificativo già inviato (`DUPLICATE`), ma il programma non si affida a questa garanzia.
 
-`cancel` chiede l'annullamento di un ordine registrato. Funziona anche con il kill switch attivo, perché riduce soltanto l'esposizione. La conferma non chiude l'ordine: serve l'osservazione.
+**Identità.** L'account deve essere quello canonico delle letture Toronto: proxy wallet in minuscolo, come account e come portafoglio, valuta `USDC`. Identificativo dell'intento e `clientOrderId` sono unici per firmatario, qualunque sia l'account dichiarato. Il permesso si conta sull'intero registro: non riparte cambiando account.
+
+`cancel` chiede l'annullamento di un ordine registrato, firmato dalla stessa chiave. Funziona anche con il kill switch attivo, perché riduce soltanto l'esposizione. La conferma non chiude l'ordine: serve l'osservazione.
 
 ## Limiti
 
-- Il kill switch ferma i nuovi invii. Non annulla gli ordini già presenti e non può richiamare una richiesta appena partita.
+- Il kill switch ferma i nuovi invii. Non annulla gli ordini già presenti e non può richiamare una richiesta appena partita. Fra l'ultimo controllo e la richiesta c'è solo il salvataggio del registro, che un altro lettore può rallentare di qualche secondo.
 - Un rifiuto esplicito del provider (HTTP 400) resta `ESITO_INCERTO`, con il codice in `send_answer` e lo stake impegnato, finché la riconciliazione non definisce una regola basata su evidenze autentiche.
 - La scadenza usa il ritardo più lungo pubblicato, quindi può essere più severa del necessario per un singolo mercato.
-- `min_resting` è dichiarato dal chiamante.
+- Le garanzie valgono per un solo file di registro. Due registri non condividono intenti, budget e permessi: usarne uno solo per ogni chiave.
+- L'orario è quello del computer: un orologio sbagliato falsa le scadenze.
 - Restano fuori: strumenti MCP, collegamento allo scheduler, riconciliazione automatica, parlay, quarter-line e bet credit.

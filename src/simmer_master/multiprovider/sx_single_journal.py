@@ -45,9 +45,11 @@ _SCHEMA = (
     "UNIQUE(namespace,client_id), UNIQUE(namespace,order_key))",
 )
 # Version 2. One row per permission consumed: it is never deleted, whatever the outcome.
-_CLAIMS = ("CREATE TABLE claim (scope TEXT NOT NULL, id TEXT NOT NULL, grant_id TEXT NOT NULL, "
-           "grant_terms TEXT NOT NULL, stake INTEGER NOT NULL, answer TEXT, "
-           "PRIMARY KEY(scope,id), FOREIGN KEY(scope,id) REFERENCES intent(scope,id))")
+# One send per signer and id: the signer is what the provider sees, whatever label the account carries.
+_CLAIMS = ("CREATE TABLE claim (scope TEXT NOT NULL, id TEXT NOT NULL, signer TEXT NOT NULL, client_id TEXT NOT NULL, "
+           "grant_id TEXT NOT NULL, grant_terms TEXT NOT NULL, stake INTEGER NOT NULL, answer TEXT, "
+           "PRIMARY KEY(scope,id), UNIQUE(signer,id), UNIQUE(signer,client_id), "
+           "FOREIGN KEY(scope,id) REFERENCES intent(scope,id))")
 
 
 class JournalError(ValueError):
@@ -374,22 +376,32 @@ class SXSingleJournal:
         except sqlite3.IntegrityError:
             raise JournalError("CLIENT_ORDER_ID_REUSED") from None
 
-    def claim(self, intent, grant, *, order_id, now_ms, allowed):
+    def claim(self, intent, grant, *, order_id, clock_ms, allowed):
         """Consume the permission for one send, durably and before it. It is never given back.
 
         Refusals leave no trace. After a return the order may have been sent,
         even if the process dies at once: an intent can be claimed only once and
-        what follows is reconciliation. ``allowed`` is the kill switch, asked last.
+        what follows is reconciliation. ``clock_ms`` is read once the ledger is
+        held, so waiting for it cannot outlive the grant; ``allowed`` is the
+        kill switch, asked last.
         """
         if type(intent) is not SingleIntent or type(grant) is not SendGrant:
             raise ValueError("Explicit single intent and grant required")
-        _integer(now_ms, 0, MAX_UNITS)
         scope, payload = self._scope(intent.account), _intent_payload(intent)
+        signer, wallet = intent.user_address.lower(), intent.wallet.lower()
+        if intent.account != Account(TORONTO, wallet, wallet, "USDC"):  # the identity every Toronto read uses
+            raise JournalError("ACCOUNT_NOT_CANONICAL")
         with self._tx() as db:
-            if db.execute("SELECT 1 FROM intent WHERE scope=? AND id=?", (scope, intent.intent_id)).fetchone():
+            now_ms = clock_ms()
+            _integer(now_ms, 0, MAX_UNITS)
+            if (db.execute("SELECT 1 FROM intent WHERE scope=? AND id=?", (scope, intent.intent_id)).fetchone()
+                    or db.execute("SELECT 1 FROM claim WHERE signer=? AND id=?", (signer, intent.intent_id)).fetchone()):
                 raise JournalError("INTENT_ALREADY_CLAIMED")
-            used = db.execute("SELECT grant_terms,stake FROM claim WHERE scope=? AND grant_id=?",
-                              (scope, grant.grant_id)).fetchall()
+            if db.execute("SELECT 1 FROM claim WHERE signer=? AND client_id=?",
+                          (signer, intent.client_order_id)).fetchone():
+                raise JournalError("CLIENT_ORDER_ID_REUSED")
+            # The whole ledger, not one account: a grant names none, so it is never worth more than its terms.
+            used = db.execute("SELECT grant_terms,stake FROM claim WHERE grant_id=?", (grant.grant_id,)).fetchall()
             if any(row["grant_terms"] != grant.terms() for row in used):
                 raise JournalError("GRANT_IS_IMMUTABLE")
             if intent.strategy != grant.strategy or now_ms > grant.not_after_ms:
@@ -401,8 +413,9 @@ class SXSingleJournal:
                 raise JournalError("BUDGET_EXCEEDED")
             self._insert(db, scope, intent, payload, now_ms)
             self._bind_order(db, self._row(db, scope, intent.intent_id), order_id)
-            db.execute("INSERT INTO claim (scope,id,grant_id,grant_terms,stake) VALUES (?,?,?,?,?)",
-                       (scope, intent.intent_id, grant.grant_id, grant.terms(), intent.stake))
+            db.execute("INSERT INTO claim (scope,id,signer,client_id,grant_id,grant_terms,stake) VALUES (?,?,?,?,?,?,?)",
+                       (scope, intent.intent_id, signer, intent.client_order_id, grant.grant_id, grant.terms(),
+                        intent.stake))
             if allowed() is not True:
                 raise JournalError("KILL_SWITCH")
 
@@ -415,6 +428,13 @@ class SXSingleJournal:
             if not db.execute("UPDATE claim SET answer=coalesce(answer,?) WHERE scope=? AND id=?",
                               (answer, scope, intent_id)).rowcount:
                 raise JournalError("UNKNOWN_CLAIM")
+
+    def sent_order(self, account, intent_id):
+        """The order id, if known, and the address that signed it: for the sender, not for reports."""
+        scope = self._scope(account)
+        with self._tx() as db:
+            row = self._row(db, scope, intent_id)
+            return row["order_id"], _load_intent(scope, row["payload"]).user_address.lower()
 
     @staticmethod
     def _bind_order(db, row, order_id):
@@ -539,7 +559,8 @@ class SXSingleJournal:
             row = self._row(db, self._scope(account), intent_id)
             claim = db.execute("SELECT grant_id,answer FROM claim WHERE scope=? AND id=?",
                                (row["scope"], intent_id)).fetchone()
-            return {"grant_id": claim and claim["grant_id"], "send_answer": claim and claim["answer"], "intent_id": row["id"], "strategy": row["strategy"], "status": _status(row),
+            return {"grant_id": claim and claim["grant_id"], "send_answer": claim and claim["answer"],
+                    "intent_id": row["id"], "strategy": row["strategy"], "status": _status(row),
                     "detail": row["result"], "create_ack": row["ack"], "cancel_ack": row["cancel_ack"],
                     "order_id": row["order_id"], "client_order_id": row["client_id"],
                     "stake": row["stake"], "held": row["held"], "realized_pnl": row["realized"],

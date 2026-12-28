@@ -2,22 +2,27 @@
 import json
 import os
 import sqlite3
+import subprocess
 import tempfile
+import threading
 import unittest
 from contextlib import closing
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from unittest.mock import patch
 
 from simmer_master.execution.sim_kill_switch import AutomationKillSwitch
 from simmer_master.multiprovider import sx_single_journal as module
+from simmer_master.multiprovider import sx_toronto_runtime as runtime
 from simmer_master.multiprovider.ledger import Account
 from simmer_master.multiprovider.sx_single_journal import JournalError, SendGrant, SingleIntent, SXSingleJournal
 from simmer_master.multiprovider.sx_toronto_send import OrderCredentials, SendRefused, TorontoSender, load_order_env
 from simmer_master.multiprovider.sx_toronto_signing import TorontoSigner
-from simmer_master.multiprovider.sx_v3_read import TORONTO
+from simmer_master.multiprovider.sx_v3_read import MAX_RESPONSE_BYTES, TORONTO
 from test_sx_toronto_signing import METADATA, metadata
 
 SECRET = (1).to_bytes(32, "big")  # the public number 1, nobody's account
-WALLET = "0x" + "5" * 40
+WALLET = "0x" + "5a" * 20
 NOW = 1_798_500_000
 API_KEY = "synthetic-api-key"
 
@@ -47,7 +52,8 @@ class SendTests(unittest.TestCase):
 
     def sender(self, **changes):
         return TorontoSender(self.journal, OrderCredentials(API_KEY, self.signer), changes.pop("switch", self.switch),
-                             lambda: self.metadata, request=changes.pop("request", self.request), clock=lambda: NOW)
+                             lambda: self.metadata, request=changes.pop("request", self.request),
+                             clock=changes.pop("clock", lambda: NOW))
 
     def intent(self, name="i1", **changes):
         return SingleIntent(**({"account": self.account, "intent_id": name, "strategy": "s", "client_order_id": name,
@@ -139,6 +145,11 @@ class SendTests(unittest.TestCase):
             def halted(self):
                 return self.answers.pop(0)
         self.refused("KILL_SWITCH", sender=self.sender(switch=Late()))
+        for unclear in (None, 0, ""):  # only an explicit False means running
+            class Unclear:
+                def halted(self):
+                    return unclear
+            self.refused("KILL_SWITCH", sender=self.sender(switch=Unclear()))
         self.switch.set(False)
         self.assertEqual(self.sender().send(self.intent(), self.grant(), ttl_s=60), "INVIATO")  # nothing was consumed
 
@@ -156,6 +167,92 @@ class SendTests(unittest.TestCase):
         self.refused("GRANT_EXHAUSTED", intent=self.intent("c", stake=1_000_000), grant=self.grant())
         self.refused("BUDGET_EXCEEDED", intent=self.intent("c", stake=45_000_000),
                      grant=self.grant(grant_id="h", max_stake=10**9, max_total_stake=10**9))
+
+    def test_permission_expiring_while_waiting_for_the_ledger_sends_nothing(self):
+        now = [NOW]
+        blocker = sqlite3.connect(self.path, isolation_level=None, check_same_thread=False)
+        self.addCleanup(blocker.close)
+        blocker.execute("BEGIN IMMEDIATE")
+
+        def release():
+            now[0] = NOW + 61  # the permission ends while another process holds the ledger
+            blocker.execute("ROLLBACK")
+
+        class Slow(TorontoSigner):
+            def sign(inner, order):
+                timer = threading.Timer(0.3, release)
+                self.addCleanup(timer.join)
+                timer.start()
+                return super().sign(order)
+
+        self.signer = Slow(SECRET)
+        self.refused("GRANT_NOT_VALID", sender=self.sender(clock=lambda: now[0]), ttl_s=600)
+        with self.assertRaises(JournalError):
+            self.report()
+
+    def test_one_intent_has_one_identity(self):
+        """Same signer, same ids: no spelling of the account, wallet or currency gives a second send."""
+        grant = self.grant(max_orders=1)
+        self.sender().send(self.intent(), grant, ttl_s=60)
+        self.calls.clear()
+        for account, code in ((Account(TORONTO, WALLET.upper().replace("0X", "0x"), WALLET, "USDC"), "ACCOUNT_NOT_CANONICAL"),
+                              (Account(TORONTO, "whatever", WALLET, "USDC"), "ACCOUNT_NOT_CANONICAL"),
+                              (Account(TORONTO, WALLET, "other", "USDC"), "ACCOUNT_NOT_CANONICAL"),
+                              (Account(TORONTO, WALLET, WALLET, "usdc"), "ACCOUNT_NOT_CANONICAL"),
+                              (Account(TORONTO, "0x" + "6b" * 20, "0x" + "6b" * 20, "USDC"), "INTENT_ALREADY_CLAIMED")):
+            wallet = account.account if account.account.startswith("0x6b") else WALLET
+            self.journal.open_budget(account, "s", 50_000_000)
+            for terms in (grant, self.grant(grant_id="other")):
+                with self.subTest(account=account.account, grant=terms.grant_id):
+                    self.refused(code, intent=self.intent(account=account, wallet=wallet), grant=terms)
+        self.refused("INTENT_ALREADY_CLAIMED", grant=self.grant(grant_id="other"),
+                     intent=self.intent(user_address=self.signer.address.upper().replace("0X", "0x"),
+                                        wallet=WALLET.upper().replace("0X", "0x")))
+        other = Account(TORONTO, "0x" + "6b" * 20, "0x" + "6b" * 20, "USDC")
+        self.refused("INTENT_ALREADY_CLAIMED", grant=self.grant(grant_id="other"), intent=self.intent(
+            account=other, wallet=other.account, user_address=self.signer.address.upper().replace("0X", "0x")))
+        for account, wallet in ((self.account, WALLET), (other, other.account)):
+            self.refused("CLIENT_ORDER_ID_REUSED", grant=self.grant(grant_id="other"),
+                         intent=self.intent("i9", client_order_id="i1", account=account, wallet=wallet))
+
+    def test_one_grant_covers_the_whole_ledger(self):
+        other = Account(TORONTO, "0x" + "6b" * 20, "0x" + "6b" * 20, "USDC")
+        self.journal.open_budget(other, "s", 50_000_000)
+        elsewhere = self.intent("i2", account=other, wallet=other.account)
+        self.sender().send(self.intent(), self.grant(max_orders=1), ttl_s=60)
+        self.calls.clear()
+        self.refused("GRANT_EXHAUSTED", intent=elsewhere, grant=self.grant(max_orders=1))
+        self.refused("GRANT_IS_IMMUTABLE", intent=elsewhere, grant=self.grant(max_orders=2))
+
+    def test_an_order_expiring_while_waiting_is_not_sent(self):
+        def later(seconds):  # signed at NOW with ttl 60; the longest delay is 5 s, plus 2
+            times = iter((NOW, NOW + seconds))
+            return self.sender(clock=lambda: next(times))
+        self.refused("EXPIRY_WITHIN_BETTING_DELAY", sender=later(53))
+        self.assertEqual(later(52).send(self.intent(), self.grant(), ttl_s=60), "INVIATO")
+
+    def test_a_ledger_failing_after_the_send_is_not_a_refusal(self):
+        def request(*sent):
+            answer = self.request(*sent)
+            self.path.chmod(0o644)
+            return answer
+        self.assertEqual(self.sender(request=request).send(self.intent(), self.grant(), ttl_s=60), "ESITO_NON_REGISTRATO")
+        self.path.chmod(0o600)
+        self.assertEqual((len(self.calls), self.report()["status"], self.report()["send_answer"]), (1, "ESITO_INCERTO", None))
+        self.calls.clear()
+        self.refused("INTENT_ALREADY_CLAIMED")
+
+    def test_every_time_in_force_is_sent_as_asked(self):
+        for tif in ("GTC", "IOC", "FOK"):
+            self.sender().send(self.intent(tif, tif=tif, post_only=False), self.grant(max_orders=3), ttl_s=60)
+        self.assertEqual([(sent["timeInForce"], sent["postOnly"]) for _, [sent] in self.calls],
+                         [("GTC", False), ("IOC", False), ("FOK", False)])
+
+    def test_the_whole_budget_can_be_used_and_no_more(self):
+        grant = self.grant(max_stake=10**9, max_total_stake=10**9)
+        self.sender().send(self.intent("a", stake=50_000_000), grant, ttl_s=60)
+        self.calls.clear()
+        self.refused("BUDGET_EXCEEDED", intent=self.intent("b", stake=1_000_000), grant=grant)
 
     def test_the_number_of_orders_counts_on_its_own(self):
         grant = self.grant(max_total_stake=50_000_000)
@@ -175,14 +272,19 @@ class SendTests(unittest.TestCase):
     def test_another_network_signer_or_rule_is_refused(self):
         self.metadata = metadata(chainId=4162, domain__chainId=4162)
         self.refused("NOT_TORONTO")
-        self.metadata = METADATA | {"bettingDelay": {"sportIdToMs": {"5": 58_000.5}}}
-        self.refused("EXPIRY_WITHIN_BETTING_DELAY")
-        self.metadata = METADATA | {"bettingDelay": "soon"}
-        self.refused("METADATA_INVALID")
+        for path, value, ttl_s in (("sportIdToMs", {"5": 58_000}, 60), ("liveMsDefault", 8000, 10),
+                                   ("pregameMsDefault", 60_000, 62)):
+            self.metadata = METADATA | {"bettingDelay": METADATA["bettingDelay"] | {path: value}}
+            self.refused("EXPIRY_WITHIN_BETTING_DELAY", ttl_s=ttl_s)
+        for delay in ("soon", None, {}, {"liveMsDefault": 0}, {"liveMsDefault": 0, "pregameMsDefault": None},
+                      {"liveMsDefault": 0, "pregameMsDefault": 60_001}, {"liveMsDefault": -1, "pregameMsDefault": 0}):
+            self.metadata = METADATA | {"bettingDelay": delay}
+            self.refused("METADATA_INVALID")  # a delay that is not published is not zero
         self.metadata = METADATA
         self.refused("SIGNER_MISMATCH", intent=self.intent(user_address="0x" + "7" * 40))
         self.refused("ODDS_NOT_ON_LADDER", intent=self.intent(percentage_odds=401 * 10**17))
         self.refused("STAKE_BELOW_MINIMUM", intent=self.intent(stake=999_999))
+        self.refused("MIN_RESTING_MISMATCH", intent=self.intent(min_resting=1))
         self.refused("PREPARATION_FAILED", ttl_s=0)
         self.refused("PREPARATION_FAILED", sender=TorontoSender(
             self.journal, OrderCredentials(API_KEY, self.signer), self.switch, lambda: 1 / 0, request=self.request))
@@ -196,7 +298,12 @@ class SendTests(unittest.TestCase):
         self.reply = lambda _: (200, {"data": {"cancelled": [{"orderId": order_id}]}})
         self.assertEqual(self.sender().cancel(self.account, "i1"), "ACK_CANCELLED")
         self.assertEqual((self.calls[-1], self.report()["held"]), (("DELETE", [{"orderId": order_id}]), 2_000_000))
-        for reply in ((500, b""), (200, b"x"), (200, {"data": {"cancelled": "no"}})):
+        with self.assertRaisesRegex(SendRefused, "SIGNER_MISMATCH"):
+            TorontoSender(self.journal, OrderCredentials(API_KEY, TorontoSigner((2).to_bytes(32, "big"))), self.switch,
+                          lambda: METADATA, request=self.request).cancel(self.account, "i1")
+        for reply in ((500, b""), (200, b"x"), (200, {"data": {"cancelled": "no"}}),
+                      (500, {"data": {"cancelled": [{"orderId": order_id}]}}),
+                      (200, b'{"data":{"cancelled":[{"orderId":"%b"}]}}' % order_id.encode() + b" " * MAX_RESPONSE_BYTES)):
             self.reply = lambda _, reply=reply: reply
             self.assertEqual(self.sender().cancel(self.account, "i1"), "UNKNOWN")
 
@@ -227,11 +334,66 @@ class SendTests(unittest.TestCase):
         self.assertNotIn(API_KEY, repr(loaded))
         self.assertNotIn(SECRET.hex(), repr(loaded))
         for text, mode in ((good, 0o644), (good.replace("TORONTO_SIGNING", "SIGNING"), 0o600), ("", 0o600),
-                           (good.replace(SECRET.hex(), "12"), 0o600), (good + "OTHER=1\n", 0o600)):
+                           (good.replace(SECRET.hex(), "12"), 0o600), (good + "OTHER=1\n", 0o600),
+                           (good.replace(API_KEY, 'synthetic"key-value'), 0o600), (good.replace(API_KEY, ""), 0o600)):
             write(text, mode)
             with self.assertRaises(ValueError) as caught:
                 load_order_env(path)
             self.assertNotIn(SECRET.hex(), str(caught.exception))
+            self.assertRegex(str(caught.exception), "^SX_TORONTO_ORDERS_ENV_")
+        with self.assertRaisesRegex(ValueError, "Explicit Toronto order credentials"):
+            TorontoSender(self.journal, (API_KEY, self.signer), self.switch, lambda: METADATA)
+
+
+class TransportTests(unittest.TestCase):
+    """The real curl against a local server; only the scheme allowed to it is changed."""
+
+    def exchange(self, status, answer, method, data):
+        received = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def handle_any(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                received.append((self.command, self.headers["x-sx-api-key"], self.headers["Content-Type"], body))
+                self.send_response(status)
+                self.send_header("Location", "/elsewhere")
+                self.send_header("Content-Length", str(len(answer)))
+                self.end_headers()
+                self.wfile.write(answer)
+            do_GET = do_POST = do_DELETE = handle_any
+
+            def log_message(self, *_):
+                pass
+        real, seen = subprocess.Popen, []
+
+        def popen(args, **options):
+            seen.append(args)
+            return real(["=http" if a == "=https" else a for a in args], **options)
+        with HTTPServer(("127.0.0.1", 0), Handler) as server:
+            thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.02})
+            thread.start()
+            try:
+                with patch.object(runtime.subprocess, "Popen", side_effect=popen):
+                    result = runtime._curl(f"http://127.0.0.1:{server.server_port}/orders-v3", API_KEY, method, data)
+            finally:
+                server.shutdown()
+                thread.join()
+        self.assertFalse(any(API_KEY in a or (data or "\0") in a for args in seen for a in args))
+        return result, received
+
+    def test_the_body_arrives_as_written_and_the_answer_is_kept(self):
+        for method, status, data in (("POST", 200, '{"a":"b"}'), ("DELETE", 200, '{"a":"b"}'),
+                                     ("POST", 400, "@/etc/hostname"), ("POST", 302, json.dumps({"q": '\\" \n\\\\'})),
+                                     ("POST", 429, '\\"'), ("POST", 503, 'x" url = "http://127.0.0.1:1/')):
+            with self.subTest(status=status, data=data):
+                result, received = self.exchange(status, b'{"message":"WHY"}', method, data)
+                self.assertEqual(result[:2], (status, b'{"message":"WHY"}'))
+                self.assertEqual(received, [(method, API_KEY, "application/json", data.encode())])  # once, no redirect
+
+    def test_reads_are_unchanged(self):
+        for status, body in ((200, b"{}"), (400, b"")):
+            result, received = self.exchange(status, b"{}", "GET", None)
+            self.assertEqual((result[:2], received), ((status, body), [("GET", API_KEY, None, b"")]))
 
 
 if __name__ == "__main__":

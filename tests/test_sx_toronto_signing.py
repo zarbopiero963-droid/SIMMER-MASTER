@@ -31,7 +31,8 @@ METADATA = {
     "domain": {"name": "OBv3 Escrow", "version": "1", "chainId": 79479957, "verifyingContract": signing.ESCROW},
     "activeAsset": {"symbol": "USDC", "baseToken": signing.BASE_TOKEN, "escrowAddress": signing.ESCROW, "decimals": 6},
     "oddsLadderStepSize": 125,
-    "limits": {"orderSizeMinimumBaseUnits": "1000000"},
+    "limits": {"orderSizeMinimumBaseUnits": "1000000", "minRestingOrderSizeBaseUnits": "100000"},
+    "bettingDelay": {"liveMsDefault": 5000, "pregameMsDefault": 0, "sportIdToMs": {"5": 3000}},
 }
 
 
@@ -116,7 +117,7 @@ class SigningTests(unittest.TestCase):
             self.code("KEY_NOT_EXPORTABLE", leak, item)
 
     def test_metadata_of_another_network_is_refused(self):
-        self.assertEqual(TorontoLimits.from_metadata(METADATA), TorontoLimits(125, 1000000))
+        self.assertEqual(TorontoLimits.from_metadata(METADATA), TorontoLimits(125, 1000000, 100000))
         mainnet_escrow = "0x890482680C3a0116aBB003B17e7D694D13a6c1eB"
         for change in ({"chainId": 4162, "domain__chainId": 4162}, {"domain__chainId": 4162}, {"chainId": 4162},
                        {"domain__verifyingContract": mainnet_escrow, "activeAsset__escrowAddress": mainnet_escrow},
@@ -127,16 +128,20 @@ class SigningTests(unittest.TestCase):
                 self.code("NOT_TORONTO", TorontoLimits.from_metadata, metadata(**change))
         for data in (None, {}, metadata(domain=None), metadata(oddsLadderStepSize=0), metadata(oddsLadderStepSize="125"),
                      metadata(limits__orderSizeMinimumBaseUnits=1000000), metadata(limits__orderSizeMinimumBaseUnits="0"),
-                     metadata(limits__orderSizeMinimumBaseUnits="-1")):
+                     metadata(limits__orderSizeMinimumBaseUnits="-1"),
+                     metadata(limits={"orderSizeMinimumBaseUnits": "1000000"}),
+                     metadata(limits__minRestingOrderSizeBaseUnits="0")):
             with self.subTest(data=data):
                 self.code("METADATA_INVALID", TorontoLimits.from_metadata, data)
 
     def test_minimum_and_ladder(self):
-        limits = TorontoLimits(125, 1000000)
+        limits = TorontoLimits(125, 1000000, 100000)
         for odds in (40 * 10**18, 40125 * 10**15, 10**17, 999 * 10**17):
-            limits.check(1000000, odds)
-        self.code("ODDS_NOT_ON_LADDER", limits.check, 1000000, 401 * 10**17)
-        self.code("STAKE_BELOW_MINIMUM", limits.check, 999999, 40 * 10**18)
+            limits.check(1000000, odds, 100000)
+        self.code("ODDS_NOT_ON_LADDER", limits.check, 1000000, 401 * 10**17, 100000)
+        self.code("STAKE_BELOW_MINIMUM", limits.check, 999999, 40 * 10**18, 100000)
+        for resting in (1, 100001):
+            self.code("MIN_RESTING_MISMATCH", limits.check, 1000000, 40 * 10**18, resting)
 
 
 if __name__ == "__main__":
