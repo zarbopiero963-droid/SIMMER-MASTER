@@ -1,5 +1,7 @@
 # Trasporto ordini SIM del provider: qualifica e attivazione
 
+> **Ritirato il 28/12/2026.** Il provider Simmer è stato eliminato dal progetto (#262, #263, #264). Questa pagina resta come fonte storica: comandi, moduli e procedure descritti qui possono non esistere più. Vedi il [registro di ritiro](../evidence/total-reconciliation-20261218/SIMMER_RETIREMENT_20261228.md).
+
 Questo percorso riguarda il saldo virtuale nativo di Simmer, non una simulazione locale né un ordine LIVE. Il trasporto di fixture rimane separato. L'avvio standard non abilita la scrittura. Il profilo proprietario STDIO opt-in ha un percorso provider condizionale; il listener HTTP non lo espone. Vedi la [direttiva nativa](SIM_NATIVE_ARCHITECTURE.md). Non si può abilitarlo con una variabile d'ambiente, una chiave generica, un valore `real_trading_enabled` o un risultato `dry_run`.
 
 ## Contratto di invio

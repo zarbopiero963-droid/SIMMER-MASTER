@@ -6,6 +6,7 @@ import time
 import unittest
 from unittest.mock import patch
 
+from simmer_master.execution.paper import _digest
 from simmer_master.multiprovider.kalshi_public import PRODUCTION_PUBLIC, KalshiPublicRead, ReadError
 from simmer_master.strategy_paper import EngineError
 from simmer_master import strategy_paper_service as service
@@ -15,6 +16,7 @@ from test_strategy_paper_groups import Base
 
 NOW = datetime(2026, 12, 28, 12, tzinfo=timezone.utc)
 NOW_MS = int(NOW.timestamp() * 1000)
+PAGE_PAUSE_S = service._PAGE_PAUSE_S  # the real one: the searches below use none
 FILTER = {"series": ["LEAGUE"], "side": "yes", "from_h": 0, "within_h": 48, "start": True}
 
 
@@ -198,6 +200,27 @@ class PlaceTests(Base):
         self.assertEqual(self.offer("B", start=2), ([], {"STARTED": 1}))
         self.assertEqual(len(self.offer("B", start=3)[0]), 1)
 
+    def test_an_automatic_name_already_given_never_stops_the_program(self):
+        """#258 R2-1."""
+        self.chosen(max_markets=9)
+        self.add("X")
+        automatic = lambda ticker: "auto-" + _digest(["ps-selected-v1", "KALSHI", "kalshi.yes." + ticker])[:40]
+        self.assertIn(automatic("X"), {row["market"] for row in self.engine.markets().values()})
+        self.engine.register_market(automatic("Y"), token="kalshi.yes.OTHER", provider="KALSHI", reference={"ticker": "OTHER"}, now_ms=1)
+        added, left = self.offer("Y", "Z")
+        self.assertEqual((len(added), left), (1, {"NAME_TAKEN": 1}))
+
+    def test_a_name_the_rules_refuse_is_never_added(self):
+        """#258 R2-2: it would take a place and never decide anything."""
+        self.chosen(max_markets=9)
+        for name, ticker in (("Mine", "X"), ("m.x", "Y")):
+            self.engine.register_market(name, token="kalshi.yes." + ticker, provider="KALSHI", reference={"ticker": ticker}, now_ms=1)
+            with self.assertRaisesRegex(EngineError, "ENGINE_MARKET_NAME"):
+                self.engine.add_group_market("g", market=name, now_ms=1)
+        added, left = self.offer("X", "Y", "Z")
+        self.assertEqual((len(added), left), (1, {"NAME_UNSUPPORTED": 2}))
+        self.assertEqual(list(self.states()), added)
+
     def test_ending_the_search_or_the_group(self):
         self.chosen()
         self.add("X")
@@ -287,6 +310,42 @@ class SearchTests(Base):
         with patch.object(service, "_SELECT_EVERY_S", 0):
             self.search()  # no free place: the provider is not asked, and the last result stays
         self.assertEqual((len(self.catalog.asked), self.view()), (asked, [view]))
+
+    def test_a_change_of_mind_ends_the_additions_and_is_explained(self):
+        """#258 R2-3, R2-4: markets are added a few at a time, and the program works in between."""
+        self.setUp()
+        self.engine.change_group("g", "stop", now_ms=1)
+        self.engine.edit_group("g", now_ms=1, **self.settings | {"max_markets": 50, "budget": "10", "market_budget": "0.1"})
+        self.engine.change_group("g", "start", now_ms=1)
+        self.catalog.pages = [[game(1, 5, names=tuple(f"N{n:02}" for n in range(12)))]]
+        real, sizes, between = self.engine.add_selected, [], []
+
+        def add(group, selection, found, **kw):
+            sizes.append(len(found))
+            answer = real(group, selection, found, **kw)
+            asyncio.get_running_loop().call_soon(lambda: (between.append(len(sizes)), self.engine.halt(now_ms=2)))
+            return answer
+        with patch.object(self.engine, "add_selected", side_effect=add):
+            self.search()
+        self.assertEqual((sizes, between), ([5, 5], [1, 2]))  # stopped between the first and the second, and not asked again
+        view, = self.view()
+        self.assertEqual((view["found"], view["added"], view["left_out"]), (12, 5, {"INTERRUPTED": 7}))
+
+    def test_the_start_is_checked_when_adding_not_when_searching(self):
+        """#258 R2-4."""
+        times = iter([NOW_MS] * 2)
+        self.program.clock = lambda: next(times, NOW_MS + 5 * 3600000)
+        self.search()
+        self.assertEqual((self.view()[0]["found"], self.view()[0]["left_out"], self.states()), (1, {"STARTED": 1}, {}))
+
+    def test_pages_leave_room_to_the_feeds(self):
+        """#258 R2-4."""
+        self.catalog.pages = [[game(n, 5)] for n in range(2)]
+        waits = []
+        with patch.object(service, "_PAGE_PAUSE_S", PAGE_PAUSE_S), patch.object(self.program.ending, "wait", side_effect=lambda s: waits.append(s)):
+            self.search()
+        self.assertEqual((len(self.catalog.asked), len(waits)), (2, 1))
+        self.assertGreaterEqual(waits[0], 1)
 
     def test_leaving_asks_for_no_further_page(self):
         """#258 R1-3."""

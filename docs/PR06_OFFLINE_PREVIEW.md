@@ -1,5 +1,7 @@
 # PR06 — Static, offline synthetic preview
 
+> **Ritirato il 28/12/2026.** Il provider Simmer è stato eliminato dal progetto (#262, #263, #264). Questa pagina resta come fonte storica: comandi, moduli e procedure descritti qui possono non esistere più. Vedi il [registro di ritiro](../evidence/total-reconciliation-20261218/SIMMER_RETIREMENT_20261228.md).
+
 Base 031e9ac; validate the shape of the frozen `sm_sim_order` V3.1 example, only in a local fixture. No MCP registration, automatic dispatch, authorization grant, provider quote, import, SDK client, account, wallet, network or order. The module cannot submit a trade. SIM provider execution and live trading are both unavailable here.
 
 ```sh

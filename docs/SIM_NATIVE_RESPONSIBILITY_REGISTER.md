@@ -1,5 +1,7 @@
 # Revisione per responsabilità: integrazione SIMMER MASTER
 
+> **Ritirato il 28/12/2026.** Il provider Simmer è stato eliminato dal progetto (#262, #263, #264). Questa pagina resta come fonte storica: comandi, moduli e procedure descritti qui possono non esistere più. Vedi il [registro di ritiro](../evidence/total-reconciliation-20261218/SIMMER_RETIREMENT_20261228.md).
+
 Tranche successiva al [registro per famiglie](SIM_NATIVE_GATEWAY_REGISTER.md). I riferimenti locali sono relativi a `src/simmer_master/` e, salvo le righe nuove, alla baseline `ff67b6f`. Un controllo necessario non rende automaticamente necessaria l'intera famiglia.
 
 In questa tranche: **28 responsabilità descritte** (22 con decisione, 6 aperte); **1 nuova ridondanza rimossa** (2 cumulative con G01), **1 nuova delega runtime** (storico prezzi nel profilo SDK già opt-in), 19 decisioni di mantenimento per specifica responsabilità e 1 osservazione non operativa. Questi sono numeri della tranche, non percentuali del repository. La copertura delle famiglie e l'integrazione nativa globale non hanno lo stesso denominatore. L'ultima certificazione HARD REAL non viene promossa da questa tranche.

@@ -460,6 +460,7 @@ class PaperService:
                             answer = self.guard(engine.add_selected, group, selection, found[first:first + _ADD_AT_ONCE],
                                                 provider=provider, now_ms=self.clock())
                             if answer is None:
+                                left["INTERRUPTED"] += len(found) - first
                                 break
                             view["added"] += len(answer[0])
                             left.update(answer[1])

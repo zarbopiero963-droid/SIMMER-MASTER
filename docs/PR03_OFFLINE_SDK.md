@@ -1,5 +1,7 @@
 # PR03 · Pinned SDK offline capability and guard
 
+> **Ritirato il 28/12/2026.** Il provider Simmer è stato eliminato dal progetto (#262, #263, #264). Questa pagina resta come fonte storica: comandi, moduli e procedure descritti qui possono non esistere più. Vedi il [registro di ritiro](../evidence/total-reconciliation-20261218/SIMMER_RETIREMENT_20261228.md).
+
 Uses the [SDK 0.27.3 PyPI source release](https://pypi.org/project/simmer-sdk/0.27.3/) as a separately supplied artifact, SHA-256 `28890f7244afed4444f98fe05822924d00483b0d1a91591953334305bbaefdf0`. No package install, no import of the SDK package, no runtime gateway registration. Do not fetch through this code; pass the already available pinned archive path deliberately.
 
 ```sh

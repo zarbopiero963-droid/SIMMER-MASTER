@@ -1,5 +1,7 @@
 # Configurazione operativa e assenza di fallback
 
+> **In parte ritirata il 28/12/2026.** Il provider Simmer è stato eliminato: ordini SIM, profili `sim-operator` e `sim-order-limits`, trasporto, grant di strategia e DEMO SIM valgono solo come storico. Restano in uso le sezioni [Backtest locale e osservazione rischio](#backtest-locale-e-osservazione-rischio), [Policy gerarchica locale v1](#policy-gerarchica-locale-v1) e [Capienza del journal del replay pianificato](#capienza-del-journal-del-replay-pianificato). Vedi il [registro di ritiro](../evidence/total-reconciliation-20261218/SIMMER_RETIREMENT_20261228.md).
+
 È l'operatore a scegliere esplicitamente quando attivare SIM o LIVE. Ogni richiesta dispositiva deve indicare la modalità: né il sorgente né una configurazione mancante ne scelgono una di default. La scelta e l'autorizzazione sono controlli separati: una richiesta LIVE non abilita la modalità, non autorizza un ordine e non modifica il profilo attuale. Senza profilo completo o in caso di conflitto tra profilo, richiesta e venue, rifiutare prima del journal e della rete. Nessun fallback, anche su errore, timeout, riavvio o cambio configurazione.
 
 Il perimetro operativo autorizzato al momento è solo SIM, **LIVE OFF**, pausa invariata. Il collaudo del DEMO resta subordinato alla prova del percorso esclusivamente virtuale; una chiave SIM-only non è l'unica prova ammessa. Questa specifica non attiva alcuna venue.
@@ -17,13 +19,13 @@ I test devono includere modalità o configurazione assente/errata, limiti utente
 ## Uso e stato corrente
 
 1. Scegliere esplicitamente la modalità richiesta. Con la configurazione attuale, la sola venue operativa ammissibile è `sim`; la richiesta LIVE non equivale a un'autorizzazione.
-2. Concordare separatamente il tetto di importo BUY in SIM e il tetto di quote SELL. Usare lo [schema](../config/sim-order-limits.schema.json) e il [file di esempio senza segreti](../config/sim-order-limits.example.json). Il costruttore dell'adattatore usa `SimOrderLimits.from_mapping()`; il file è un esempio per l'integrazione fidata, non un'opzione di attivazione CLI.
+2. Concordare separatamente il tetto di importo BUY in SIM e il tetto di quote SELL. Usare lo schema `config/sim-order-limits.schema.json` e il file di esempio senza segreti `config/sim-order-limits.example.json`. Il costruttore dell'adattatore usa `SimOrderLimits.from_mapping()`; il file è un esempio per l'integrazione fidata, non un'opzione di attivazione CLI.
 3. I limiti locali possono solo restringere l'operazione autorizzata. Precisione, restrizioni e disponibilità del provider restano indipendenti. Nessuna riscrittura automatica dell'importo o della venue.
 4. Questa tranche rimuove il default del selettore e sostituisce il tetto fisso del parser SIM con massimali utente facoltativi. Strategie e automazioni globali, esposizione in configurazione CLI e routing LIVE non sono completati da questa tranche.
 
 ### Profilo JSON dell'adattatore
 
-Per l'integrazione fidata utilizzare `SimOrders.from_operator_config()` con i byte del [profilo di esempio](../config/sim-operator.example.json) e separatamente le dipendenze operative e il permesso. Lo [schema del profilo](../config/sim-operator.schema.json) richiede esplicitamente `mode`, `venue` e `limits`. Questa corsia accetta solo SIM e venue `sim`; l'assenza di modalità, un conflitto, duplicati o campi estranei sono errori. Il profilo non contiene credenziali, grant o un interruttore per il provider. Non è caricato automaticamente dal CLI.
+Per l'integrazione fidata utilizzare `SimOrders.from_operator_config()` con i byte del profilo di esempio `config/sim-operator.example.json` e separatamente le dipendenze operative e il permesso. Lo schema del profilo `config/sim-operator.schema.json` richiede esplicitamente `mode`, `venue` e `limits`. Questa corsia accetta solo SIM e venue `sim`; l'assenza di modalità, un conflitto, duplicati o campi estranei sono errori. Il profilo non contiene credenziali, grant o un interruttore per il provider. Non è caricato automaticamente dal CLI.
 
 ### Importazione, esportazione e precedenza
 

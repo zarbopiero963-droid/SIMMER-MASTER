@@ -1,5 +1,7 @@
 # Matrice di configurabilità SIMMER MASTER
 
+> **Ritirato il 28/12/2026.** Il provider Simmer è stato eliminato dal progetto (#262, #263, #264). Questa pagina resta come fonte storica: comandi, moduli e procedure descritti qui possono non esistere più. Vedi il [registro di ritiro](../evidence/total-reconciliation-20261218/SIMMER_RETIREMENT_20261228.md). Il [censimento strutturale](#censimento-strutturale) e il suo comando di rigenerazione restano in uso.
+
 Attuazione di [MASTER CONTROL #88](https://github.com/zarbopiero963-droid/SIMMER-MASTER/issues/88#issuecomment-7603326750). Base del riesame semantico: `513bc17e9c64fbc69b45a649e63f2af6c6768aef`. Le 18 famiglie richieste sono mappate alle schede, **non dichiarate completate**. La qualifica del codice, la configurazione realmente disponibile e la prova operativa sono stati separati.
 
 | Famiglia | Schede #88 | Ingresso osservato | Vincolo o lavoro residuo |

@@ -33,7 +33,8 @@ richiesta aspetta fino alla scadenza.
 
 `add_market` lega un nome locale all'esito del provider: gli identificativi
 Polymarket hanno fino a 78 cifre, il nome di mercato di una regola R1 ammette al
-massimo 64 caratteri `a-z 0-9 _ -`. Un legame non si modifica.
+massimo 64 caratteri `a-z 0-9 _ -`. `add_market` accetta anche nomi diversi, ma un gruppo
+li rifiuta (`ENGINE_MARKET_NAME`) e un legame non si modifica: usare solo quei caratteri.
 
 | Provider | `token` | `reference` |
 | --- | --- | --- |
@@ -189,11 +190,15 @@ suoi filtri per sport e data non sono ancora qualificati.
 L'inizio è `start_date` della milestone di cui l'evento è primario. Se manca, se ce ne sono
 due diversi o se una milestone dello stesso evento è senza data o tipo, l'evento è escluso:
 non si usa la chiusura del mercato al suo posto. L'inizio si ricontrolla al momento
-dell'aggiunta. Un mercato che non si può aggiungere (nome già usato, identificativo troppo
-lungo, già concluso, legato ad altro) è escluso e contato; gli altri proseguono.
+dell'aggiunta. Un mercato che non si può aggiungere (nome già usato o non ammesso dalle
+regole, identificativo troppo lungo, già concluso, legato ad altro) è escluso e contato;
+gli altri proseguono.
 
 Lo stato mostra in `selections` l'ultima ricerca di ogni gruppo: trovati, aggiunti, esclusi e
 perché. Resta visibile anche a gruppo pieno, fermo o sospeso, finché la ricerca è attiva.
+`INTERRUPTED` conta i mercati non esaminati perché, durante le aggiunte, il gruppo è stato
+fermato, l'account bloccato o i filtri cambiati. Dopo lo sblocco si riprovano alla ricerca
+successiva, entro 10 minuti; con nuovi filtri subito.
 
 - La ricerca si ripete ogni 10 minuti e legge tutte le pagine, con un secondo di pausa fra una
   e l'altra. Usa lo stesso canale dei feed Kalshi: ogni pagina lenta li fa attendere, e un

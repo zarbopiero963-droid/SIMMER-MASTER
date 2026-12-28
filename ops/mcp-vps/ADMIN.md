@@ -56,97 +56,37 @@ modalità. Il totale ed il saldo riservato vengono letti dallo stesso snapshot
 SQLite; l'export include provenienza, scala e saldo disponibile/riservato.
 
 L'abilitazione riguarda soltanto le capacità locali esposte da questo profilo:
-non è un grant Simmer, non modifica impostazioni account, non spegne strategie
+non è un grant del provider, non modifica impostazioni account, non spegne strategie
 già in esecuzione e non sostituisce il kill switch o i gate provider. Un pannello
 web remoto, il lifecycle OAuth end-to-end, l'accesso ChatGPT/Claude, e
 attivazioni LIVE non sono certificati da questa implementazione.
 
-### Enforcement sul dispatcher MCP esistente
+### Copertura
 
-Il lanciatore locale può selezionare `diagnostics --account ID --agent ID
---strategy ID --venue ID` al posto di `mcp`, con gli stessi argomenti globali.
-Questa configurazione isola il dispatcher proprietario esistente e abilita
-esclusivamente `sm_sdk_adapter_status` in OFFLINE. Il tool compare e viene
-invocato solo con un grant esatto; dopo revoca scompare e la stessa sessione
-riceve diniego. Il profilo non costruisce un trasporto provider.
-
-| Criterio | Implementazione del candidato | Verifica |
+| Criterio | Implementazione | Verifica |
 |---|---|---|
-| DAG 09: ruolo e sette dimensioni | Valutazione esatta per dashboard, export e diagnostica; nessuna concessione implicita | Test locali di isolamento e diagnostica STDIO |
+| DAG 09: ruolo e sette dimensioni | Valutazione esatta per dashboard ed export; nessuna concessione implicita | Test locali di isolamento |
 | DAG 09 e #98: conferma, audit, revoca | Proposta MCP; conferma operatore su terminale; commit atomico; ricerca grant ad ogni chiamata | Replay/expiry/concorrenza; MCP già aperto |
 | DAG 09: LIVE OFF | Rifiuto mode LIVE; nessuna integrazione con mutatori LIVE | Test negativo locale |
 | M17: dashboard, report/export | Osservazione locale esplicita e saldi con provenienza nel ledger | Fixture e ledger locale; HARD-FINAL per stato produzione |
 | #98: controllo di ogni tool/categoria operativa e revoca delle strategie in esecuzione | Non coperto universalmente: altri gateway invariati, kill switch esistente resta separato | Non verificato |
 | #98: pannello remoto e OAuth effettivo per client esterni | Nessuna estensione del profilo read-only #122 | Non verificato |
 
-### Profilo operativo locale esplicito (unità 09)
+### Grant operativi delle versioni precedenti
 
-Il launcher STDIO ammette l'opzione congiunta
-`--sim-operational-admin-db`, `--sim-operational-admin-client` e
-`--sim-operational-admin-account` solo sulla corsia SIM già autorizzata.
-Il gestore locale decide il client. Il namespace account locale coincide con
-il pin dell’agente (non attesta un ID account del provider). Agente e strategia vengono
-dal permesso o grant già verificato della corsia, non dagli argomenti MCP.
-La modalità è SIM, la venue è sim e il trasporto è quello Simmer già fissato.
-In questo profilo sono governati `sm_sim_order` e
-`sm_sim_close_position` quando presenti nel registry. Nessun altro tool
-viene ammesso automaticamente; la diagnostica e il pannello restano
-profili separati. Un launcher di strategie provider SIM privo del binding completo è rifiutato.
-Il percorso manuale con il proprio intento e autorizzazione rimane indipendente.
+I grant per `sm_sim_order` e `sm_sim_close_position` valevano per il provider
+Simmer, eliminato il 28/12/2026. Non si propongono e non autorizzano più nulla.
+Su un database esistente si possono revocare: il profilo `admin` propone la
+revoca con l'ID del grant, il pannello la conferma. L'audit mostra solo le ultime
+100 voci, con l'ID ma senza lo scope.
 
-| Caso richiesto | Gate locale #125 e criterio di estensione |
-|---|---|
-| Strategia attiva | Registro strategia e grant amministrativo valgono entrambi a ogni nuova ammissione; per altri worker, prova di stop dei nuovi effetti nel rispettivo gate strategia. |
-| Operazione asincrona | Verifica dopo l'ultimo await esplicito di preparazione, prima dell'ammissione del trasporto. |
-| Retry/cooldown | Il trasporto corrente non ritenta; ogni futuro tentativo deve rivalutare il grant nel gate del worker. |
-| Prima dell'invio | Il pin del grant è riletto nella transazione di ammissione, serializzata con la revoca; Il lock privato del grant resta aperto durante il tentativo HTTP limitato; nessuna transazione SQLite resta aperta durante la rete. |
-| Più client | Sessioni contemporanee con identità launcher distinte non condividono il grant. Il test client remoti resta nell'unità 16 / gate per client. |
-| Riavvio | Revoca e audit SQLite persistono; non si rigenera un grant al restart. |
-| Scadenza | Scadenza controllata sia al pin sia al momento dell'ammissione. |
-| Sessione precedente | La revoca nega dispatch futuri e fa fallire un pin già acquisito ma non ammesso, anche con una nuova concessione identica. |
-| Isolamento | Account, agente, strategia, venue, modo, strumento e client esatti; provider Simmer fisso, nessun fallback. Altri adattatori richiedono binding e prova nel loro gate. |
-| Audit | Revoche e ammissioni registrate nel ledger amministrativo; stato di invio conservato separatamente dal Journal. |
+- la conferma mostra identificativi, scadenze e stati di tutti i grant
+  equivalenti dello stesso scope, che vengono revocati insieme;
+- se l'elenco cambia dopo l'anteprima, occorre rivederlo prima di confermare;
+- se un vecchio tentativo tiene ancora il lock del grant, la revoca resta
+  `PENDING`, è registrata in modo persistente e si completa ripetendo la
+  conferma dello stesso ID;
+- le revoche `PENDING` senza anteprima registrata vanno riviste dal proprietario.
 
-Se la revoca è confermata durante un tentativo ammesso, il pannello
-restituisce `PENDING`, registrato in modo persistente: da quel momento ogni
-nuova ammissione con il grant è negata. Il proprietario può ripetere la
-conferma dello stesso ID dopo il tentativo limitato o il riavvio; la revoca
-risulta completata soltanto quando il lock del grant è libero. Il lock è
-locale alla VPS Linux e rilasciato dal sistema operativo alla fine del
-processo. Nessuna transazione SQLite resta aperta durante la rete.
-
-L'audit associa l'ammissione al riferimento locale opaco del Journal,
-senza implicare atomicità tra i database o conferma di invio. Uno scope
-`READ_ONLY` separato consente `sm_operation_status` per i riferimenti
-correlati dello stesso client, agente e strategia. La riconciliazione resta
-in sola lettura, senza reinvio o liquidazione automatica. Il kill switch
-rimane indipendente; le operazioni manuali già autorizzate mantengono il proprio
-percorso. Le prove impiegano fixture offline; non certificano grant su
-strategie H24 future, OAuth remoto, provider aggiuntivi o LIVE.
-
-È consentito un solo grant operativo valido per scope esatto (inclusi client
-e strumento). I duplicati storici simultaneamente validi non autorizzano
-invii. Una sostituzione è negata mentre una revoca è pendente o un grant
-scaduto ha ancora un tentativo in corso. Controllare scope, scadenza e stato
-nella conferma della revoca: il pannello mostra anche gli identificativi,
-le scadenze e gli stati dei grant equivalenti che saranno revocati.
-
-Il campo `claim_recorded` distingue un'ammissione amministrativa dalla
-registrazione della presa in carico riuscita nel Journal; nessuno dei due
-dimostra un invio HTTP. Soltanto la seconda può autorizzare il recupero del
-client. Un arresto tra claim e registrazione lascia il tentativo incerto:
-niente reinvio; il proprietario usa i registri autorizzati per verificarlo.
-Su un DB preesistente con duplicati, revocare un grant operativo ritira
-tutti gli equivalenti dello stesso scope: la conferma attende il rilascio
-dei relativi tentativi, anche scaduti. I launcher governati devono usare
-lo stesso DB amministrativo privato e i relativi lock locali. Gli
-orari sono rilevazioni in secondi, non un timestamp di rete o commit;
-la sequenza del registro ordina attesa, completamento e ammissioni.
-
-La prima conferma della revoca è vincolata agli identificativi mostrati
-nell'anteprima: se l'elenco cambia, occorre rivederlo prima di confermare.
-Una revoca già accettata e persistita riprende lo stesso perimetro dopo il
-riavvio, anche se la proposta è scaduta. Le revoche PENDING di versioni
-precedenti prive dello snapshot devono essere riviste dal proprietario.
-ACTIVE indica eleggibilità, non ammissione: un tentativo equivalente
-ancora in corso può impedirla anche prima che la revoca sia PENDING.
+Nei vecchi tentativi l'audit riporta `claim_recorded`: dice se la presa in carico
+fu registrata nel Journal. Non dimostra un invio HTTP.
