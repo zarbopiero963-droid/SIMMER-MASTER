@@ -72,13 +72,15 @@ ACTIONS = {
     "select_markets": ("run", "Let a running group add future markets by the provider's own filters; null ends the search.",
                        {"group": _TEXT, "selection": {
                            "type": ["object", "null"], "additionalProperties": False,
-                           "required": ["series", "side", "from_h", "within_h", "start"], "properties": {
+                           "required": ["side", "from_h", "within_h", "start"], "properties": {
                                "series": {"type": "array", "minItems": 1, "maxItems": 20, "items": _TEXT,
-                                          "description": "Kalshi series: league and market type"},
+                                          "description": "Kalshi, required: series, each a league and a market type"},
+                               "tags": {"type": "array", "minItems": 1, "maxItems": 20, "items": _TEXT,
+                                        "description": "Polymarket, required: tag IDs of leagues, primaryTagId of its public /sports list"},
                                "types": {"type": "array", "minItems": 1, "maxItems": 50, "items": _TEXT,
-                                         "description": "Published milestone types, such as football_game"},
+                                         "description": "Kalshi: published milestone types, such as football_game. Polymarket, required: sports market types, such as moneyline"},
                                "outcomes": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"type": "string", "minLength": 1, "maxLength": 200},
-                                            "description": "Exact published text of the YES outcome"},
+                                            "description": "Exact published text of the YES outcome; for a market between two names, the name to take"},
                                "side": {"enum": ["yes", "no"]},
                                "from_h": {"type": "integer", "minimum": 0}, "within_h": {"type": "integer", "minimum": 1, "maximum": 1440},
                                "start": {"type": "boolean", "description": "false: added stopped, an operator starts them"}}}}, ()),

@@ -17,10 +17,12 @@ GAMMA = "https://gamma-api.polymarket.com"
 CLOB = "https://clob.polymarket.com"
 DATA = "https://data-api.polymarket.com"
 ROUTES = MappingProxyType(dict(events=GAMMA + "/events/keyset", markets=GAMMA + "/markets/keyset",
+                               games=GAMMA + "/markets/keyset",
                                book=CLOB + "/book", price=CLOB + "/price",
                                trades=DATA + "/v2/trades", resolution=DATA + "/v2/resolutions"))
 MAX_BYTES = 8 * 1024 * 1024
 MAX_PAGE = 100
+MAX_EVENTS = 50  # a longer page of events is served compressed only, which this transport refuses
 MAX_LEVELS = 1000
 DEADLINE = 10.0
 _BYTES32 = re.compile(r"0x[0-9a-fA-F]{64}")
@@ -28,11 +30,13 @@ _UINT = re.compile(r"[1-9][0-9]{0,77}")
 _NUMBER = re.compile(r"[0-9]{1,24}(?:\.[0-9]{1,30})?")
 _STAMP = re.compile(r"[0-9]{1,20}")
 _UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|\+00:00)")
+_GAME_START = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\+00")
 _STATUS = frozenset({"initialized", "posed", "proposed", "challenged", "reproposed",
                      "disputed", "resolved", "active", "arbitration"})
 _DIRECT_QUERIES = MappingProxyType({
     ROUTES["events"]: frozenset({"version", "closed", "limit", "after_cursor"}),
-    ROUTES["markets"]: frozenset({"version", "closed", "limit", "after_cursor", "condition_ids"}),
+    ROUTES["markets"]: frozenset({"version", "closed", "limit", "after_cursor", "condition_ids",
+                                  "tag_id", "sports_market_types", "include_tag"}),
     ROUTES["book"]: frozenset({"token_id"}),
     ROUTES["price"]: frozenset({"token_id", "side"}),
     ROUTES["trades"]: frozenset({"condition", "limit", "cursor", "taker_only"}),
@@ -206,6 +210,27 @@ def _catalog(row, operation, version, condition, profile=PAPER_PUBLIC):
     return result
 
 
+def _start(value):
+    """Milliseconds of one of the two published forms; anything else is no start."""
+    try:
+        if type(value) is str and _GAME_START.fullmatch(value):
+            value = value.replace(" ", "T") + ":00"
+        return int(datetime.fromisoformat(_utc_string(value).replace("Z", "+00:00")).timestamp() * 1000)
+    except ValueError:
+        return None
+
+
+def _game(row, context, profile):
+    """A market of one league and type. A page that does not show the filters asked for is refused, not trusted."""
+    result = _catalog(row, "markets", context["version"], None, profile)
+    if (row.get("sportsMarketType") != context["type"]
+            or context["tag"] not in {_object(tag)["id"] for tag in _array(row["tags"], 1000)}):
+        raise ReadError("FILTER_MISMATCH")
+    events = _array(row.get("events") or [], 1000)
+    return result | _fields(row, {"groupItemTitle": lambda x: _text(x, 512, allow_empty=True)}) | {
+        "starts_ms": _start(row.get("gameStartTime")), "event_starts_ms": tuple(_start(_object(x).get("startTime")) for x in events)}
+
+
 def _book_trade_price(value):
     return None if value == "" else _decimal(value, encoded=True, probability=True)
 
@@ -310,16 +335,17 @@ def _query(op, params, profile=PAPER_PUBLIC):
     fields = {
         "events": {"version", "closed", "limit", "cursor"},
         "markets": {"version", "closed", "condition", "limit", "cursor"},
+        "games": {"version", "tag", "type", "limit", "cursor"},
         "book": {"market", "asset_id"}, "price": {"market", "asset_id", "side"},
         "trades": {"condition", "limit", "cursor"}, "resolution": {"condition"},
     }[op]
     if params.keys() - fields:
         raise ReadError("UNKNOWN_PARAMETER")
     query, context = {}, {}
-    if op in {"events", "markets", "trades"}:
-        context["limit"] = _integer(params.get("limit", 20), lo=1, hi=MAX_PAGE)
+    if op in {"events", "markets", "games", "trades"}:
+        context["limit"] = _integer(params.get("limit", 20), lo=1, hi=MAX_EVENTS if op == "events" else MAX_PAGE)
         query["limit"] = str(context["limit"])
-    if op in {"events", "markets"}:
+    if op in {"events", "markets", "games"}:
         version = params.get("version", "v1")
         if type(version) is not str or version not in ("v1", "v2"):
             raise ValueError
@@ -329,6 +355,12 @@ def _query(op, params, profile=PAPER_PUBLIC):
             query["closed"] = "any"
         else:
             query["closed"] = "true" if _bool(closed) else "false"
+    if op == "games":
+        if type(params["tag"]) is not str or _UINT.fullmatch(params["tag"]) is None:
+            raise ValueError
+        query["tag_id"] = context["tag"] = params["tag"]
+        query["sports_market_types"] = context["type"] = _text(params["type"], 64)
+        query["include_tag"] = "true"
     if op in {"markets", "trades", "resolution"} and ("condition" in params or op != "markets"):
         context["condition"] = _bytes32(params["condition"])
         query["condition_ids" if op == "markets" else "condition"] = context["condition"]
@@ -345,7 +377,7 @@ def _query(op, params, profile=PAPER_PUBLIC):
         if (type(cursor) is not Cursor
                 or (cursor.profile, cursor.operation, cursor.filters) != (profile, op, filters)):
             raise ReadError("CURSOR_SCOPE_DENIED")
-        query["after_cursor" if op in {"events", "markets"} else "cursor"] = _text(cursor.token)
+        query["after_cursor" if op in {"events", "markets", "games"} else "cursor"] = _text(cursor.token)
     return tuple(sorted(query.items())), filters, context
 
 
@@ -371,6 +403,9 @@ def _project(op, raw, context, profile=PAPER_PUBLIC):
         if _bool(page["has_more"]) != (token is not None):
             raise ValueError
         return {"trades": data}, token
+    if op == "games":
+        data = tuple(_game(_object(x), context, profile) for x in _array(raw["markets"], context["limit"]))
+        return {op: data}, raw.get("next_cursor")
     data = tuple(_catalog(x, op, context["version"], context.get("condition"), profile)
                  for x in _array(raw[op], context["limit"]))
     if len({x["id"] for x in data}) != len(data):

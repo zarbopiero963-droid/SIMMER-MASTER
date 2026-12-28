@@ -10,6 +10,7 @@ abilitata per LIVE. Non usa Simmer o un altro provider come fallback.
 |---|---|---|
 | `events` | Gamma `GET /events/keyset` | Versione singola v1/v2, stato chiuso/aperto, ID/slug/titolo, cursore |
 | `markets` | Gamma `GET /markets/keyset` | Stesso filtro, con `condition_ids` opzionale (un solo condition); `closed=any` solo se condizionato |
+| `games` | Gamma `GET /markets/keyset` | Mercati sportivi aperti di una lega (`tag_id`) e di un tipo (`sports_market_types`); lega e tipo riscontrati su ogni riga; inizio del mercato e degli eventi, o assente |
 | `book` | CLOB `GET /book` | Asset di un Market PAPER Polymarket, condition e asset riscontrati; profondità e timestamp nativi |
 | `price` | CLOB `GET /price` | Asset e lato BUY/SELL espliciti, prezzo decimale; l'API non ripete gli identificativi; `REQUEST_ONLY` e campi `requested_*` non li attestano |
 | `trades` | Data API `GET /v2/trades` | Un condition, taker-only esplicito, cursore; senza profili, wallet o selettori utente |
@@ -50,7 +51,8 @@ sostituisce un timestamp del provider né prova la freschezza.
   dato non disponibile. Si conserva l'assenza, non si scrivono orario inventato
   o zero. Un mismatch tra asset/condition del book e Gamma è un errore,
   non un permesso per cercare un mercato alternativo.
-- Paginazione: 1–100 righe per richiesta (limite locale); token opaco legato a
+- Paginazione: 1–100 righe per richiesta (limite locale), 50 per `events`: oltre, dal
+  28/12/2026 risulta che il provider risponde 406 e serve solo pagine compresse, qui rifiutate; token opaco legato a
   profilo/operazione/filtri originari. Gamma invia `after_cursor`, Data v2
   invia `cursor` con gli stessi filtri (mai offset). Nessun ciclo automatico;
   un cursore identico a quello richiesto è rifiutato. Una pagina Data v2

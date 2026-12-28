@@ -8,9 +8,10 @@ from unittest.mock import patch
 
 from simmer_master.execution.paper import _digest
 from simmer_master.multiprovider.kalshi_public import PRODUCTION_PUBLIC, KalshiPublicRead, ReadError
+from simmer_master.multiprovider.polymarket_public import PolymarketPublicRead
 from simmer_master.strategy_paper import EngineError
 from simmer_master import strategy_paper_service as service
-from simmer_master.strategy_paper_service import AccountingStopped, KalshiSource, PaperService, ServiceError, operate
+from simmer_master.strategy_paper_service import AccountingStopped, KalshiSource, PaperService, PolymarketSource, ServiceError, operate
 from test_strategy_paper import branch, cond, recipe
 from test_strategy_paper_groups import Base
 
@@ -109,8 +110,97 @@ class FilterTests(unittest.TestCase):
             with self.subTest(wrong), self.assertRaises(ServiceError):
                 KalshiSource.check_selection(wrong)
         self.assertEqual(KalshiSource.check_selection(FILTER | {"within_h": 1440, "outcomes": ["Più di 2,5"]})["within_h"], 1440)
-        with self.assertRaisesRegex(ServiceError, "SELECTION_UNSUPPORTED"):
-            service.SOURCES["POLYMARKET"].check_selection(FILTER)
+
+
+POLY = {"tags": ["306"], "types": ["moneyline"], "side": "yes", "from_h": 0, "within_h": 48, "start": True}
+
+
+def sport(number, hours, *, version="v2", tag="306", kind="moneyline", labels=("Yes", "No"), title="HOME", **changes):
+    """A row with the fields and forms that the provider really publishes (read on 28 December 2026)."""
+    start = NOW + timedelta(hours=hours)
+    assets = [str(number * 10 + 1), str(number * 10 + 2)]
+    return {"id": str(number), "question": f"Will {title} win?", "slug": f"s-{number}", "conditionId": f"0x{number:064x}", "version": version,
+            "outcomes": json.dumps(labels), "groupItemTitle": title, "sportsMarketType": kind, "active": True, "closed": False,
+            "acceptingOrders": True, "enableOrderBook": True, "gameStartTime": start.strftime("%Y-%m-%d %H:%M:%S+00"),
+            "events": [{"id": "9", "startTime": start.strftime("%Y-%m-%dT%H:%M:%SZ")}], "tags": [{"id": "1"}, {"id": tag}],
+            **({"clobTokenIds": json.dumps(assets)} if version == "v1" else {"positionIds": assets})} | changes
+
+
+class PolyCatalog:
+    def __init__(self, *rows, size=100, blind=False):
+        self.rows, self.size, self.blind, self.asked = rows, size, blind, []
+        self.reader = PolymarketPublicRead(self.answer, lambda: NOW)
+
+    def answer(self, method, url, query):
+        query = dict(query)
+        self.asked.append((method, url, query))
+        rows = [row for row in self.rows if row["version"] == query["version"] and (self.blind or (
+            row["sportsMarketType"] == query["sports_market_types"] and {"id": query["tag_id"]} in row["tags"]))]
+        first = int(query.get("after_cursor", "0"))
+        more = {"next_cursor": str(first + self.size)} if first + self.size < len(rows) else {}
+        return 200, json.dumps({"markets": rows[first:first + self.size]} | more).encode()
+
+    def read(self, *args, **kw):
+        return self.reader.read(*args, **kw)
+
+
+def pick(catalog, **changes):
+    found, left = PolymarketSource.select(catalog, PolymarketSource.check_selection(POLY | changes), now=NOW_MS)
+    return [token for token, _, _ in found], dict(left)
+
+
+class PolymarketFilterTests(unittest.TestCase):
+    def test_both_protocols_in_the_window_in_order_of_start(self):
+        catalog = PolyCatalog(sport(1, 30), sport(2, 5, version="v1"), sport(3, 0), sport(4, 48), sport(5, 49), sport(6, -5))
+        self.assertEqual(pick(catalog), (["21", "11", "41"], {"TIME": 3}))
+        self.assertEqual(pick(catalog, side="no", from_h=5)[0], ["12", "42"])
+        method, url, query = catalog.asked[0]
+        self.assertEqual((method, url, query), ("GET", "https://gamma-api.polymarket.com/markets/keyset", {
+            "version": "v1", "closed": "false", "limit": "100", "tag_id": "306", "sports_market_types": "moneyline", "include_tag": "true"}))
+        for token, reference, begins in PolymarketSource.select(catalog, POLY, now=NOW_MS)[0]:
+            self.assertEqual(PolymarketSource.check(token, reference), reference)
+            self.assertGreater(begins, NOW_MS)
+
+    def test_what_is_not_published_or_not_open_is_left_out(self):
+        day = (NOW + timedelta(hours=6)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        rows = [sport(1, 5, gameStartTime=None), sport(2, 5, gameStartTime="tomorrow"), sport(3, 5, events=[]), sport(4, 5, events=[{"startTime": day}]),
+                sport(5, 5, events=[{"startTime": None}])]
+        self.assertEqual(pick(PolyCatalog(*rows)), ([], {"NO_SINGLE_START": 5}))
+        rows = [sport(1, 5, active=False), sport(2, 5, acceptingOrders=False), sport(3, 5, enableOrderBook=None), sport(4, 5, closed=True),
+                sport(5, 5, positionIds=None), sport(6, 5, outcomes=None)]
+        self.assertEqual(pick(PolyCatalog(*rows)), ([], {"NOT_ACTIVE": 6}))
+
+    def test_the_outcome_is_the_named_one(self):
+        catalog = PolyCatalog(sport(1, 5), sport(2, 5, title="AWAY"), sport(3, 5, labels=("Ann", "Bea"), title=None),
+                              sport(4, 5, labels=("Cat", "Dee"), title="HOME"), sport(5, 5, labels=("No", "Yes")))
+        self.assertEqual(pick(catalog), (["11", "21", "52"], {"OUTCOME": 2}))  # without a name, two players are no choice
+        self.assertEqual(pick(catalog, outcomes=["HOME", "Bea"]), (["11", "32", "52"], {"OUTCOME": 2}))
+        self.assertEqual(pick(catalog, outcomes=["Bea"], side="no"), (["31"], {"OUTCOME": 4}))
+        self.assertEqual(pick(catalog, outcomes=["Ann", "Bea"])[0], [])  # both: not a choice either
+
+    def test_leagues_types_and_pages_are_all_read(self):
+        catalog = PolyCatalog(*[sport(n, 5) for n in range(1, 6)], sport(7, 4, kind="totals"), sport(8, 3, tag="450"), size=2)
+        self.assertEqual(pick(catalog)[0], ["11", "21", "31", "41", "51"])
+        self.assertEqual(pick(catalog, types=["moneyline", "totals"], tags=["450", "306"])[0], ["81", "71", "11", "21", "31", "41", "51"])
+        with self.assertRaisesRegex(ServiceError, "SELECTION_TOO_WIDE"):
+            pick(PolyCatalog(*[sport(n, 5) for n in range(1, 12)], size=1))
+        with self.assertRaisesRegex(ServiceError, "SELECTION_STOPPED"):
+            PolymarketSource.select(catalog, POLY, now=NOW_MS, leave=lambda: True)
+
+    def test_a_provider_that_ignores_a_filter_is_not_trusted(self):
+        for row in (sport(1, 5, kind="totals"), sport(1, 5, tag="450")):
+            with self.assertRaisesRegex(ValueError, "FILTER_MISMATCH"):
+                pick(PolyCatalog(row, blind=True))
+
+    def test_filters_that_cannot_be_applied_are_refused(self):
+        many = [str(n) for n in range(1, 22)]
+        for wrong in ({"tags": []}, {"tags": [306]}, {"tags": ["0"]}, {"tags": ["306&x=1"]}, {"tags": many}, {"types": ["Money line"]}, {"types": []},
+                      {"tags": many[:7], "types": ["a", "b", "c"]}, {"series": ["X"]}, {"side": "both"}, {"from_h": 48}, {"outcomes": []}):
+            with self.subTest(wrong), self.assertRaisesRegex(ServiceError, "INVALID_SELECTION"):
+                PolymarketSource.check_selection(POLY | wrong)
+        for source, other in ((PolymarketSource, FILTER), (KalshiSource, POLY), (PolymarketSource, {k: v for k, v in POLY.items() if k != "types"})):
+            with self.assertRaisesRegex(ServiceError, "INVALID_SELECTION"):
+                source.check_selection(other)
 
 
 def found(*names, side="yes", start=1000):
