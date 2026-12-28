@@ -300,6 +300,12 @@ class PolymarketTests(ServiceCase):
         self.assertEqual(source.view["state"], "DOWN")
         source._offer(good[LONG])
         self.assertEqual(source.view["state"], "UP")
+        source._refuse("X", LONG)
+        for n in range(9):
+            self.assertEqual(source.view["state"], "UP")
+            source._refuse("X")  # and the other way round
+        self.assertEqual(source.view["state"], "DOWN")
+        source._offer(good[OTHER]), source._offer(good[LONG])
         engine.step.return_value = {"status": "NO_QUALIFIED_BOOK"}
         for _ in range(9):
             source._offer(good[OTHER])
