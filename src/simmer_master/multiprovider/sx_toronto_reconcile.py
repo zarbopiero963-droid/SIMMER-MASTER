@@ -43,8 +43,11 @@ def _less_filled(order, fills):
     if any(type(value) is not str or _UNITS.fullmatch(value) is None for value in amounts):
         return True
     total, remaining, *filled = map(int, amounts)
-    if order.get("inactiveReason") == "FILLED" and remaining == 0:
-        return False  # it may have discarded some dust: the reducer knows how much is allowed
+    if (order.get("inactiveReason") == "FILLED" and remaining == 0
+            and all(row.get("status") != "FAILED" for row in fills)):
+        # It may have discarded some dust: the reducer knows how much is allowed. Not beside a
+        # failed fill, whose replacement may still be missing and would look like dust.
+        return False
     return total - remaining > sum(filled)
 
 

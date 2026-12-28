@@ -256,6 +256,26 @@ class ReconcileTests(unittest.TestCase):
         self.fill(1, "a", STAKE - 50_000)
         self.assertEqual(self.one(), ("READ", "CONFERMATO", "TERMINAL_PARTIAL", STAKE - 50_000))
 
+    def test_a_failed_fill_is_not_taken_for_a_discarded_remainder(self):
+        """Below the dust limit too: the replacement of the failed fill is not published yet."""
+        paid = {"outcome": 1, "settleReturnAmount": "4875000", "settleFeeAmount": "0", "settleCeRefundAmount": "0"}
+        self.add(1, status="INACTIVE", reason="FILLED", remaining=0)
+        self.fill(1, "a", STAKE - 50_000, "SETTLED", settlement=paid)
+        self.fill(1, "b", 50_000, "FAILED")
+        for _ in range(2):  # still asked for at every round
+            self.assertEqual(self.one(), ("FILLS_INCOMPLETE", "INVIATO", None, STAKE))
+        self.fill(1, "c", 50_000)
+        self.assertEqual(self.one(), ("READ", "CONFERMATO", "TERMINAL_FULL", 50_000))
+
+    def test_a_long_list_of_fills_is_read_up_to_twenty_pages(self):
+        self.add(1, remaining=STAKE - 40)
+        for number in range(40):  # two per page
+            self.fill(1, f"f{number}", 1)
+        self.assertEqual(self.one(), ("READ", "INVIATO", "OPEN", STAKE))
+        self.assertEqual(self.calls.count("/fills-v3"), 20)
+        self.fill(1, "g", 1)
+        self.assertEqual(self.one()[0], "TOO_MANY_FILL_PAGES")
+
     def test_a_lost_answer_is_found_by_client_id(self):
         self.add(1, known=False)
         self.assertEqual(self.one(), ("READ", "INVIATO", "OPEN", STAKE))
@@ -296,7 +316,12 @@ class ReconcileTests(unittest.TestCase):
             self.assertNotIn(path + oid(3), self.calls)
         self.override = {"/fills-v3": (503, None)}
         self.assertEqual([r["read"] for r in self.reconciler().run()], ["PROVIDER_UNAVAILABLE"] * 2 + ["NOT_READ"] * 2)
-        reconciler, self.override = self.reconciler(), {}
+        self.override = {}
+        for code in ("TORONTO_TRANSPORT_FAILED", "TRANSPORT_FAILED"):
+            reconciler = self.reconciler()
+            with patch.object(reconciler, "reconcile", side_effect=runtime.ReadError(code)):
+                self.assertEqual([r["read"] for r in reconciler.run()], [code] * 2 + ["NOT_READ"] * 2)
+        reconciler = self.reconciler()
         reconciler._request = lambda *_: (_ for _ in ()).throw(runtime.ReadError("TORONTO_TRANSPORT_FAILED"))
         self.assertEqual([r["read"] for r in reconciler.run()], ["TORONTO_TRANSPORT_FAILED"] * 2 + ["NOT_READ"] * 2)
 
@@ -397,6 +422,8 @@ class ReconcileTests(unittest.TestCase):
         self.order(1, remaining=500_000)
         self.now += 1
         self.assertEqual(run(self.root / "journal.sqlite3")[0], 0)  # fills incomplete: nothing failed
+        self.orders.clear()
+        self.assertEqual((run(self.root / "journal.sqlite3")[0], self.one()[0]), (0, "ORDER_NOT_FOUND"))
         self.order(1, "INACTIVE", "SOMETHING_NEW")
         self.now += 1
         self.assertEqual(run(self.root / "journal.sqlite3")[0], 1)
