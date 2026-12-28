@@ -348,8 +348,8 @@ class MarketFeed:
         elif kind == "last_trade_price":
             a = self._asset_for(e["asset_id"])
             h = e.get("transaction_hash")
-            if h is not None:
-                h = _bytes32(h)
+            # Seen on 2026-12-28: a trade not yet on chain is published with an empty hash.
+            h = None if h is None or h == "" else _bytes32(h)
             trade = Trade(stamp, _decimal(e["price"], encoded=True, probability=True),
                           _decimal(e["size"], encoded=True, positive=True), _side(e["side"]), h, self._time())
             previous = self.trades.get(a)
@@ -387,8 +387,9 @@ class MarketFeed:
             self.revision += 1
         except FeedDenied:
             raise
-        except (ValueError, KeyError, TypeError, RecursionError, ArithmeticError):
-            self.end("INVALID_FRAME_OR_GAP")
+        except (ValueError, KeyError, TypeError, RecursionError, ArithmeticError) as exc:
+            # A FeedError only carries a fixed code: it says which check refused the frame, never its content.
+            self.end(str(exc) if isinstance(exc, FeedError) else "INVALID_FRAME")
             raise FeedError(self.last_reason) from None
         return True
 
