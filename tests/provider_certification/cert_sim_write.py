@@ -78,6 +78,14 @@ class StopRun(Exception):
     pass
 
 
+def published_shares(trade):
+    try:
+        shares = Decimal(str(trade["shares"]))
+    except (TypeError, KeyError, ArithmeticError):
+        return None  # no trade, or no usable quantity
+    return shares if shares.is_finite() else None
+
+
 class SimWriteRun:
     def __init__(self, ctx, auth, *, deps, journal_dir, kill_switch_path, pacer, now=None):
         self.ctx, self.auth, self.d, self.pacer = ctx, auth, deps, pacer
@@ -87,7 +95,8 @@ class SimWriteRun:
         self.journal = deps.Journal(journal_dir, ctx.pin, create=True)
         self.switch = deps.AutomationKillSwitch(kill_switch_path)
         self.writes = []          # (case_id, receipt_ref, matched trade ids, new trade ids)
-        self.unread = []          # case ids of writes whose trades were not read back
+        self.unread = []          # case ids of attempts not reconciled with the history
+        self.last = None          # last state read: nothing but this run may change it
         self.owned = Decimal(0)   # shares bought by THIS run and not yet sold
         self.protected = None     # digest of every position outside the market
         self.rate_limited = False
@@ -131,12 +140,20 @@ class SimWriteRun:
         if Decimal(state["position"]) != 0 or Decimal(state["other_side"]) != 0 or state["trades"]:
             raise CertificationRefused("MARKET_NOT_ISOLATED",
                                        "the authorized market already has a position or trades of this agent")
-        self.protected = state["outside_sha256"]
+        self.protected, self.last = state["outside_sha256"], state
         return state
 
     def require_protected(self, state):
         if state["outside_sha256"] != self.protected or Decimal(state["other_side"]) != 0:
             raise StopRun("pre-existing positions changed")
+
+    def before_write(self):
+        """The state must still be the one this run left: nobody else traded the market meanwhile."""
+        state = self.snapshot()
+        self.require_protected(state)
+        if any(state[k] != self.last[k] for k in ("trades", "position")):
+            raise StopRun("market changed between two writes of the run")
+        return state
 
     def _attempt(self, *, buy):
         """Gate for EVERY attempt that could reach the trade endpoint."""
@@ -165,38 +182,57 @@ class SimWriteRun:
                            identity=self.ctx.identity, permit=d.Order.parse(args),
                            post=d.ProviderSimPost(), kill_switch=self.switch)
 
-    def write(self, case_id, args, *, buy):
-        self._attempt(buy=buy)
-        before = self.snapshot()
-        self.unread.append(case_id)  # until its trades are read back, this write proves nothing
-        try:
-            result = self._manual(args).call(**args)
-            told, note = {"order_accepted": True, "receipt_ref": result["receipt_ref"]}, "order accepted"
-        except self.d.ProviderError as exc:
-            self.rate_limited |= exc.code == "RATE_LIMITED" or getattr(exc, "status", None) == 429
-            result, told, note = None, {"order_accepted": None}, f"{exc.code}: outcome uncertain"
+    def send(self, case_id, orders, args):
+        """The only place that sends. Returns (result, error, what is known of the order)."""
+        self.unread.append(case_id)  # until the history is read back, this attempt proves nothing
+        with self.d.count_trade_posts() as posts:
+            try:
+                result = orders.call(**args)
+            except Exception as exc:  # any failure after a possible send is an unknown outcome
+                code = getattr(exc, "code", type(exc).__name__)
+                self.rate_limited |= code == "RATE_LIMITED" or getattr(exc, "status", None) == 429
+                return None, exc, {"order_accepted": None if posts[0] else False, "code": code,
+                                   "trade_posts_built": posts[0]}
+        return result, None, {"order_accepted": True, "receipt_ref": result["receipt_ref"],
+                              "trade_posts_built": posts[0]}
+
+    def read_back(self, case_id, before, told):
+        """State after an attempt; a failed read or foreign activity ends the run, never the evidence."""
+        outcome = {True: "order accepted", False: f"{told.get('code')}: refused locally, nothing sent",
+                   None: f"{told.get('code')}: outcome uncertain"}[told["order_accepted"]]
         try:
             after = self.snapshot()
         except Exception as exc:
-            # Say what is known of the order, or a stopped run looks like one that sent nothing.
             self.ctx.log.record(case_id, "BLOCKED", state_before=before, evidence=told,
-                                note=f"{note}; state not re-read ({getattr(exc, 'code', type(exc).__name__)}); "
+                                note=f"{outcome}; state not re-read ({getattr(exc, 'code', type(exc).__name__)}); "
                                      "no retry, no further writes")
             raise StopRun(case_id) from None
         new = sorted(set(after["trades"]) - set(before["trades"]))
-        if result is None:
-            self.ctx.log.record(case_id, "BLOCKED", state_before=before, state_after=after,
-                                note=note + "; reconciled read-only, no retry", evidence={**told, "new_trades": new})
-            raise StopRun(case_id)
-        matched = [t for t in new if self.d.ref(("simmer-sim-trade:" + t).encode("ascii")) == result["receipt_ref"]]
-        self.writes.append((case_id, result["receipt_ref"], matched, new))
-        self.unread.remove(case_id)
+        matched = [t for t in new if self.d.ref(("simmer-sim-trade:" + t).encode("ascii")) == told.get("receipt_ref")]
+        if told["order_accepted"] is not None:
+            self.unread.remove(case_id)  # an uncertain outcome has no receipt to match: never reconciled
+        if new or told["order_accepted"]:
+            self.writes.append((case_id, told.get("receipt_ref"), matched, new))
         try:
             self.require_protected(after)
+            if any(after["trades"].get(t) != row for t, row in before["trades"].items()):
+                raise StopRun("a trade already read disappeared or changed")
         except StopRun as stop:
             self.ctx.log.record(case_id, "FAIL", state_before=before, state_after=after, evidence=told,
-                                note=f"{stop}; order accepted, no further writes")
+                                note=f"{stop}; {outcome}, no further writes")
             raise
+        self.last = after
+        return after, new, matched, outcome
+
+    def write(self, case_id, args, *, buy):
+        self._attempt(buy=buy)
+        before = self.before_write()
+        result, _, told = self.send(case_id, self._manual(args), args)
+        after, new, matched, outcome = self.read_back(case_id, before, told)
+        if result is None:
+            self.ctx.log.record(case_id, "BLOCKED", state_before=before, state_after=after,
+                                note=outcome + "; reconciled read-only, no retry", evidence={**told, "new_trades": new})
+            raise StopRun(case_id)
         return before, after, new, matched
 
     # --- cases ---------------------------------------------------------
@@ -210,25 +246,17 @@ class SimWriteRun:
         orders = d.SimOrders.for_strategy(
             journal=self.journal, pin=self.ctx.pin, api_key=self.ctx.api_key, identity=self.ctx.identity,
             post=d.ProviderSimPost(), strategy="cert-kill-switch", grant_id=grant, kill_switch=self.switch)
-        args = self._args("buy", a.buy_amount_sim, "kill-01")
         self._attempt(buy=True)  # counted and paced even though it must be refused
-        before = self.snapshot()
-        try:
-            orders.call(**args)
-        except d.ProviderError as exc:
-            after = self.snapshot()
-            denied = (exc.code, getattr(exc, "phase", None)) == ("POLICY_DENIED", "local_kill_switch")
-            unchanged = set(after["trades"]) == set(before["trades"])
-            self.ctx.log.record("SW-KILL-01", "PASS" if denied and unchanged else "FAIL",
-                                state_before=before, state_after=after,
-                                evidence={"code": exc.code, "phase": getattr(exc, "phase", None),
-                                          "history_unchanged": unchanged})
-            if not (denied and unchanged):
-                raise StopRun("SW-KILL-01")
-            return
-        self.ctx.log.record("SW-KILL-01", "FAIL", state_before=before, state_after=self.snapshot(),
-                            note="automated order was NOT stopped by the HALTED switch")
-        raise StopRun("SW-KILL-01")
+        before = self.before_write()
+        result, exc, told = self.send("SW-KILL-01", orders, self._args("buy", a.buy_amount_sim, "kill-01"))
+        after, new, _, _ = self.read_back("SW-KILL-01", before, told)
+        denied = (told.get("code"), getattr(exc, "phase", None)) == ("POLICY_DENIED", "local_kill_switch")
+        ok = denied and not told["trade_posts_built"] and not new
+        self.ctx.log.record("SW-KILL-01", "PASS" if ok else "FAIL", state_before=before, state_after=after,
+                            note="automated order was NOT stopped by the HALTED switch" if result is not None else "",
+                            evidence={**told, "phase": getattr(exc, "phase", None), "history_unchanged": not new})
+        if not ok:
+            raise StopRun("SW-KILL-01")
 
     def buy_case(self):
         halted = self.switch.state() == "HALTED"
@@ -240,7 +268,7 @@ class SimWriteRun:
         # The run owns exactly the shares of ITS trade (correlated by receipt), and
         # the position must have moved by that much, to its last published decimal: any other movement is
         # foreign activity and stops the run before a single SELL.
-        shares = Decimal(str(trade.get("shares"))) if trade is not None and trade.get("shares") is not None else None
+        shares = published_shares(trade)
         ok = (len(new) == 1 and trade is not None and trade.get("action") == "buy"
               and shares is not None and shares > 0 and bought > 0 and abs(bought - shares) < POSITION_STEP)
         if ok:
@@ -264,24 +292,18 @@ class SimWriteRun:
     def idempotency_case(self):
         args = self._args("buy", self.auth.buy_amount_sim, "buy-01")  # same key as SW-LIFE-01
         self._attempt(buy=True)  # a broken guard would send a second BUY: budget + cooldown apply
-        before = self.snapshot()
-        refused, code, status = False, None, None
-        with self.d.count_trade_posts() as posts:
-            try:
-                self._manual(args).call(**args)
-            except self.d.ProviderError as exc:
-                code, status = exc.code, getattr(exc, "status", None)
-                # Only the local duplicate refusal counts: AmbiguousOrder /
-                # AMBIGUOUS_COMMIT, no provider status, and no trade POST built.
-                refused = isinstance(exc, self.d.AmbiguousOrder) and code == "AMBIGUOUS_COMMIT" and status is None
-        sent = posts[0]
-        after = self.snapshot()
-        unchanged = set(after["trades"]) == set(before["trades"])
-        ok = refused and sent == 0 and unchanged
+        before = self.before_write()
+        _, exc, told = self.send("SW-IDEM-01", self._manual(args), args)
+        after, new, _, _ = self.read_back("SW-IDEM-01", before, told)
+        # Only the local duplicate refusal counts: AmbiguousOrder / AMBIGUOUS_COMMIT,
+        # no provider status, and no trade POST built.
+        status = getattr(exc, "status", None)
+        refused = isinstance(exc, self.d.AmbiguousOrder) and told.get("code") == "AMBIGUOUS_COMMIT" and status is None
+        ok = refused and told["trade_posts_built"] == 0 and not new
         self.ctx.log.record("SW-IDEM-01", "PASS" if ok else "FAIL",
                             state_before=before, state_after=after,
-                            evidence={"refused_locally": refused, "code": code, "provider_status": status,
-                                      "trade_posts_built": sent, "history_unchanged": unchanged})
+                            evidence={**told, "refused_locally": refused, "provider_status": status,
+                                      "history_unchanged": not new})
         if not ok:
             raise StopRun("SW-IDEM-01")
 
@@ -291,14 +313,16 @@ class SimWriteRun:
         before, after, new, matched = self.write(case_id, self._args("sell", quantity, suffix), buy=False)
         trade = after["trades"].get(matched[0]) if len(matched) == 1 else None
         sold = Decimal(before["position"]) - Decimal(after["position"])
-        # Two rounded positions can differ from the trade by one whole step; the trade itself cannot.
+        # Two rounded positions can differ from the trade by one whole step. The trade cannot: both
+        # figures travel as JSON numbers, so they must be the same number, not the same digits.
+        shares = published_shares(trade)
         exact = abs(sold - Decimal(quantity)) <= POSITION_STEP
         ok = (len(new) == 1 and trade is not None and trade.get("action") == "sell" and exact
-              and trade.get("shares") is not None and Decimal(str(trade["shares"])) == Decimal(quantity))
+              and shares is not None and float(shares) == float(quantity))
         if exact:
             self.owned -= Decimal(quantity)
         if full:
-            ok = ok and self.owned == 0 and Decimal(after["position"]) == 0  # a residue is not a close
+            ok = ok and Decimal(after["position"]) == 0  # a residue is not a close
         self.ctx.log.record(case_id, "PASS" if ok else "FAIL", state_before=before, state_after=after,
                             sim_trade_id=matched[0] if matched else None,
                             evidence={"requested": quantity, "position_delta": str(sold),
@@ -355,7 +379,13 @@ class SimWriteRun:
     def _balance_reconciliation(self, final):
         if "SW-RECON-02" not in self.auth.cases or self.balance_start is None:
             return
-        trades = [final["trades"][m[0]] for _, _, m, _ in self.writes if len(m) == 1 and m[0] in final["trades"]]
+        own = sorted(t for _, _, matched, _ in self.writes for t in matched)
+        if self.unread or len(own) != len(self.writes) or own != sorted(final["trades"]):
+            # The market had no history before the run: anything missing or extra is a discrepancy.
+            self.ctx.log.record("SW-RECON-02", "FAIL", evidence={"run_trades": own, "history": sorted(final["trades"])},
+                                note="the final history is not exactly the run's trades")
+            return
+        trades = [final["trades"][t] for t in own]
         costs = [(t.get("action"), t.get("cost")) for t in trades]
         if any(c is None for _, c in costs):
             self.ctx.log.record("SW-RECON-02", "NOT_VERIFIABLE", evidence={"costs": costs},
@@ -373,12 +403,12 @@ class SimWriteRun:
         results = self.ctx.log.results
         if "SW-RECON-01" in self.auth.cases and self.unread:
             self.ctx.log.record("SW-RECON-01", "BLOCKED", evidence={"not_reconciled": self.unread},
-                                note="a write was not read back: one match per write cannot be shown")
+                                note="an attempt was not reconciled: one match per write cannot be shown")
         elif "SW-RECON-01" in self.auth.cases and self.writes:
             exact = all(len(m) == 1 and len(n) == 1 for _, _, m, n in self.writes)
             self.ctx.log.record("SW-RECON-01", "PASS" if exact else "FAIL",
                                 evidence={"writes": [(c, len(m), len(n)) for c, _, m, n in self.writes]})
-        if "SW-FREE-01" in self.auth.cases and self.writes:
+        if "SW-FREE-01" in self.auth.cases and (self.writes or self.rate_limited):
             gaps = [b - a for a, b in zip(self.pacer.history, self.pacer.history[1:])]
             within = self.budget.used <= self.budget.maximum and all(g >= 120 for g in gaps)
             if self.rate_limited or not within:
