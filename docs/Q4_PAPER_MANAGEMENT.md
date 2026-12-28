@@ -45,7 +45,8 @@ di P&L e commissioni per strategia, guasti, arresti anomali (`unclean_stops`, og
 volta sola, anche se la ripresa è stata automatica). In più dice sempre che cosa non va
 adesso: incidenti aperti, blocco generale (`halted`), programma fermo (`program`) e, in
 `unprotected`, le quote le cui protezioni non possono agire, con il motivo: `INCIDENT`,
-`STOPPED` (strategia ferma) o `HEDGE_NOT_RUNNING` (copertura ferma o sospesa). Con il blocco o il
+`STOPPED` (strategia ferma), `HEDGE_NOT_RUNNING` (copertura ferma o sospesa) o
+`HEDGE_INCIDENT` (incidente sull'esito della copertura, che non può comprare). Con il blocco o il
 programma fermo nessuna protezione agisce, anche se la strategia non è elencata. Una
 strategia attiva a cui non è stata data alcuna protezione non è un guasto e non compare.
 
