@@ -28,6 +28,7 @@ import uvicorn
 from ..financial_policy import FinancialBoundaryError, require_sim_process
 from ..mcp import toronto_http, toronto_account_http, toronto_unified_http
 from ..multiprovider.sx_toronto_runtime import load_read_env
+from .host_memory import host_memory_counters as _host_memory_counters
 from . import profile_setup
 
 CATALOG = "TORONTO_CATALOG_READ"
@@ -216,28 +217,6 @@ def _port_status(port):
         try: sock.bind(("127.0.0.1",port))
         except OSError: return "BLOCKED_PORT_UNAVAILABLE"
     return "LOOPBACK_BIND_AVAILABLE_AT_CHECK"
-
-
-def _host_memory_counters():
-    """Read both Linux-visible RAM counters from a single bounded snapshot."""
-    try:
-        with open("/proc/meminfo", "rb") as stream:
-            raw = stream.read(65537)
-        if not raw or len(raw) > 65536:
-            return None, None
-        counters = []
-        for field in (b"MemTotal:", b"MemAvailable:"):
-            values = [line.split() for line in raw.splitlines() if line.startswith(field)]
-            if (len(values) != 1 or len(values[0]) != 3 or values[0][0] != field
-                    or values[0][2] != b"kB" or not values[0][1].isdigit()):
-                return None, None
-            counters.append(int(values[0][1]))
-        total, available = counters
-        if total > 0 and 0 <= available <= total:
-            return total * 1024, available * 1024
-    except (OSError, ValueError):
-        pass
-    return None, None
 
 
 def _resources(release_dir=None):
