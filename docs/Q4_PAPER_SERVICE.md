@@ -28,6 +28,14 @@ il programma gira: `add_market`, `create`, `edit`, `duplicate`, `duplicate_group
 `incidents`, `markets`, `digest`, `digest_seen`. Da ChatGPT o Claude: [gestione MCP](Q4_PAPER_MANAGEMENT.md). `status` e `request` vanno eseguiti con
 l'utente del servizio: il ledger di un altro utente è rifiutato.
 
+**`freshness_ms`: per quanto vale un book.**
+
+- Polymarket: si conta dall'orario del provider, che cambia solo quando qualcuno tocca il book. Prima di una partita passano anche due
+  minuti: con 60000 un mercato quieto diventa di continuo `STALE` e apre un incidente ogni volta. L'esempio usa 300000. Non significa
+  comprare su dati vecchi: ogni book si usa solo se una lettura REST fatta in quel momento lo conferma identico.
+- Kalshi: si conta dalla lettura fatta dal programma, quindi basta un valore di alcune volte `poll_ms`.
+- Fa parte del conto e non si cambia dopo: serve un conto nuovo.
+
 Un `cashout` vende sul primo book valido con offerte, una volta sola: una vendita
 parziale è definitiva e il resto richiede una nuova richiesta. Senza offerte la
 richiesta aspetta fino alla scadenza.
@@ -84,7 +92,7 @@ Restano comuni l'esito binario e il prezzo tra 0 e 1.
 | Errore in un mercato | si ferma e riprova solo quel mercato |
 | Crash o riavvio | il ledger conserva i dati; l'evento `SERVICE_STARTED` porta `after_crash`. Con mercati già associati e arresto non confermato, stato incerto: `UNCLEAN_SERVICE_STATE`, nessuna nuova lettura o modifica contabile automatica finché non si usa [`recover`](#ripresa-dopo-un-arresto-anomalo) |
 | Seconda istanza | esce con codice 4 |
-| Memoria o disco liberi sotto la soglia di `run`, per tre controlli di fila, uno ogni 10 secondi (ogni `poll_ms`, se è più lungo) | arresto regolare con `MEMORY_BELOW_FLOOR` o `DISK_BELOW_FLOOR`, codice 1: vedi [Memoria e disco](#memoria-e-disco) |
+| Memoria o disco liberi sotto la soglia di `run`, per tre controlli di fila, ad almeno 10 secondi l'uno dall'altro, al primo giro utile di `poll_ms` | arresto regolare con `MEMORY_BELOW_FLOOR` o `DISK_BELOW_FLOOR`, codice 1: vedi [Memoria e disco](#memoria-e-disco) |
 | Ledger occupato all'avvio | codice 1: systemd riprova |
 | Ledger illeggibile, non scrivibile o che non quadra | il programma si ferma (codice 3) e systemd non lo riavvia |
 | `halt` | persistente, anche dopo i riavvii: niente fill e cashout in attesa annullati. Il regolamento continua |
@@ -104,8 +112,8 @@ simmer-master-paper-service run --config C --min-memory-mib 1536 --min-disk-mib 
 - La memoria è quella disponibile di tutta la macchina (`MemAvailable`), il disco quello della cartella dei ledger. Un
   valore che non si riesce a leggere conta come insufficiente (`MEMORY_UNKNOWN`, `DISK_UNKNOWN`).
 - Sotto soglia si ferma **solo questo programma**, in modo regolare: l'evento `SERVICE_STOPPED` e l'avviso portano il motivo, `status` lo
-  mostra in `stopped_for`. Non serve `recover`, salvo che un altro processo tenga occupato un ledger per tutti e tre i tentativi di scrivere
-  l'arresto (circa 15 secondi): esce con `LEDGER_BUSY` e il riavvio risponde `UNCLEAN_SERVICE_STATE`, come in ogni arresto.
+  mostra in `stopped_for`. Non serve `recover`, salvo che un altro processo tenga occupato un ledger per tutti e cinque i tentativi di scrivere
+  l'arresto (circa 25 secondi in tutto): esce con `LEDGER_BUSY` e il riavvio risponde `UNCLEAN_SERVICE_STATE`, come in ogni arresto.
 - **Da fermo non ci sono stop loss né coperture**, come in ogni arresto.
 - Per partire servono 128 MiB oltre ogni soglia, così non continua a fermarsi e ripartire. Altrimenti esce con codice 1 prima di aprire i
   conti. Con systemd riprova ogni 20 secondi e riparte da solo quando c'è spazio.
@@ -202,7 +210,8 @@ il ledger sia vuoto e spostare altrove la sua cartella `paper-v1-…`.
 
 **Aggiornare il programma:**
 
-1. Fermare il servizio e i client MCP; un client ancora aperto continua con il programma vecchio.
+1. Fermare il servizio e i client MCP. Un servizio vecchio lasciato acceso continua a lavorare e ignora i limiti che non conosce; i
+   client MCP di gestione vecchi rispondono `ENGINE_VERSION` alla prima richiesta.
 2. Eseguire `backup` **con il programma vecchio**: quello nuovo segna la copia come sua e il vecchio non la riaprirebbe.
 3. Installare la versione nuova accanto alla vecchia, puntarci `current` e riavviare. I ledger si aggiornano da soli
    alla prima apertura; se i conti non tornano restano come prima e il programma non parte.

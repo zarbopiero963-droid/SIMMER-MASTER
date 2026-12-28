@@ -2205,7 +2205,7 @@ class CommandTests(ServiceCase):
 
     def test_a_ledger_held_at_the_stop_is_tried_again(self):
         """R1 N3 of #275: the stop is written as soon as the ledger is free, or the next start asks for a recover."""
-        for busy, ends in ((2, 1), (3, 0)):
+        for busy, ends in ((4, 1), (5, 0)):
             with self.subTest(busy=busy):
                 self.setUp()
                 path, left, note = self.config(), [busy], service_module.PaperStrategyEngine.note
@@ -2228,6 +2228,34 @@ class CommandTests(ServiceCase):
                 kinds = [row["kind"] for row in json.loads(self.request(path, action="events")[1])["result"]]
                 self.assertEqual(kinds.count("SERVICE_STOPPED"), ends)
 
+    def test_the_tries_at_the_stop_are_shared_and_only_for_a_held_ledger(self):
+        """R1 N2 and N4 of #276"""
+        from simmer_master.strategy_paper import EngineError
+        locked = sqlite3.OperationalError("database is locked")
+        locked.sqlite_errorcode = sqlite3.SQLITE_BUSY
+        for error, busy, wanted, tries in ((locked, 4, (1, "MEMORY_BELOW_FLOOR\n"), 6), (locked, 6, (1, "LEDGER_BUSY\n"), 5),
+                                           (EngineError("ENGINE_RECONCILIATION"), 1, (3, "LEDGER_FAILED\n"), 1)):
+            with self.subTest(error=error, busy=busy):
+                self.setUp()
+                rows = [{"account": name, "provider": "KALSHI", "opening_cash": "100", "fee_rate": "0", "freshness_ms": 15000} for name in "ab"]
+                path, asked, note = self.config(accounts=rows), [], service_module.PaperStrategyEngine.note
+                looks = [{"memory": 1700, "disk": 900}, {"memory": 1, "disk": 900}]
+                fails = [False] * 6
+                fails[:busy] = ([True, True, False, True, True, False] if busy == 4 else [True] * busy)
+
+                def held(engine, kind, **kw):
+                    if kind == "SERVICE_STOPPED":
+                        asked.append(1)
+                        if fails.pop(0):
+                            raise error
+                    return note(engine, kind, **kw)
+                with patch.object(service_module.Room, "look", lambda _: looks.pop(0) if len(looks) > 1 else looks[0]), \
+                        patch.object(service_module, "_CHECK_EVERY_S", 0), patch.object(service_module.PaperStrategyEngine, "note", held), \
+                        patch.object(service_module, "direct_readers", self.world.readers), patch.object(service_module, "print_notice"), \
+                        patch.object(service_module.asyncio, "wait_for", side_effect=self.no_wait):
+                    self.assertEqual(self.call("run", "--config", path, "--min-memory-mib", "1536"), wanted)
+                self.assertEqual(len(asked), tries)
+
     @staticmethod
     async def no_wait(waiting, _):
         waiting.close()
@@ -2240,12 +2268,37 @@ class CommandTests(ServiceCase):
         self.assertTrue(all(type(value) is int and value > 0 for value in found.values()), found)
         self.assertIsNone(room.short({"memory": None, "disk": 0}, 128))  # no floor: never short
         self.assertLess(abs(found["disk"] - (shutil.disk_usage(self.root).free >> 20)), 512)
-        for text, memory in (("MemTotal: 9999999 kB\nMemFree: 1 kB\nMemAvailable:    2097151 kB\n", 2047), ("MemFree: 1 kB\n", None),
-                             ("MemAvailable: x kB\n", None), ("MemAvailable:\n", None)):
-            with patch("builtins.open", return_value=io.StringIO(text)):
+        total, good = "MemTotal: 9999999 kB\n", "MemAvailable:    2097151 kB\n"
+        for text, memory in ((total + "MemFree: 1 kB\n" + good, 2047), (total, None), (good, None), (total + "MemAvailable: x kB\n", None),
+                             (total + "MemAvailable:\n", None), (total + good + "MemAvailable: 1 kB\n", None),
+                             (total + "MemAvailable: 2097151 B\n", None), ("MemTotal: 2097150 kB\n" + good, None)):
+            with self.subTest(text), patch("builtins.open", return_value=io.BytesIO(text.encode())):
                 self.assertEqual(room.look()["memory"], memory)
         with patch("builtins.open", side_effect=OSError):
             self.assertEqual(service_module.Room(str(self.root / "gone")).look(), {"memory": None, "disk": None})
+
+    def test_three_unreadable_figures_in_a_row_stop_the_program(self):
+        """From the text of the machine to the end of the program: a good figure in between starts the count again."""
+        path = self.config()
+        good, bad = b"MemTotal: 4000000 kB\nMemAvailable: 2000000 kB\n", b"MemTotal: 1 kB\nMemAvailable: 2000000 kB\n"
+        for texts, left in (([bad], 0), ([good, bad, bad, good, bad, bad, bad, good], 1)):
+            with self.subTest(texts=len(texts)):
+                real = open
+
+                def reading(name, *args, **kw):
+                    return io.BytesIO(texts.pop(0)) if name == "/proc/meminfo" else real(name, *args, **kw)
+                with patch("builtins.open", reading), patch.object(service_module, "_CHECK_EVERY_S", 0), \
+                        patch.object(service_module, "direct_readers", self.world.readers), patch.object(service_module, "print_notice"), \
+                        patch.object(service_module.asyncio, "wait_for", side_effect=self.no_wait):
+                    self.assertEqual(self.call("run", "--config", path, "--min-memory-mib", "1536"), (1, "MEMORY_UNKNOWN\n"))
+                self.assertEqual(len(texts), left)
+
+    def test_the_example_configuration_is_accepted(self):
+        value = json.loads((Path(__file__).parents[1] / "ops/paper/config.example.json").read_text())
+        path = self.root / "example.json"
+        path.write_text(json.dumps(value | {"root": str(self.root)}))
+        accounts = {row["provider"]: row["freshness_ms"] for row in service_module.load_config(path)["accounts"]}
+        self.assertEqual(accounts, {"POLYMARKET": 300000, "KALSHI": 15000})
 
     def test_program_runs_once_reports_and_stops_cleanly_or_after_a_kill(self):
         path = self.config()

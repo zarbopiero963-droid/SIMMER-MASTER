@@ -662,6 +662,11 @@ class EngineTests(unittest.TestCase):
         self.version(1)
         self.engine = self.reopen()
         self.assertEqual((self.version(), self.engine.report()["strategies"]), (2, before))
+        self.engine.halt(now_ms=3000)
+        self.version(1)
+        self.engine = self.reopen()
+        self.engine.arm()
+        self.assertEqual((self.version(), self.engine.report()["halted"]), (2, True))  # the kill switch stays
 
     def test_an_account_that_does_not_add_up_is_not_marked(self):
         self.add("s")

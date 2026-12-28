@@ -33,6 +33,7 @@ from .multiprovider.polymarket_market_stream import (
     FeedDenied, FeedError, FeedRateLimited, MarketFeed, _checked, _refused, find_market, now_ms, open_market_socket, retire)
 from .multiprovider.production_public import KalshiProductionPublicRead
 from .multiprovider.public_read_limits import RateLimitedGET
+from .ops.host_memory import host_memory_counters
 from .storage.journal import private_dir
 from .strategy_paper import DENIALS, GAME_MAX_AGE_S, SETTINGS, EngineError, PaperStrategyEngine
 from .strategy_paper_backup import BackupError, backup, restore, unfinished
@@ -597,7 +598,7 @@ def direct_readers():
 # Program -----------------------------------------------------------------
 
 _CHECK_EVERY_S, _SHORT_READS = 10, 3  # one low reading is not a shortage
-_STOP_TRIES = 3
+_STOP_TRIES = 5  # for all the accounts together, 5 s each: a stop has little time
 _START_MARGIN_MIB = 128  # more than the floor is asked to start, or it would go up and down
 
 
@@ -608,10 +609,8 @@ class Room:
         self.root, self.floors = root, {"memory": memory, "disk": disk}
 
     def look(self):
-        found = {"memory": None, "disk": None}
-        with suppress(OSError, ValueError, IndexError):
-            with open("/proc/meminfo") as lines:
-                found["memory"] = next((int(line.split()[1]) >> 10 for line in lines if line.startswith("MemAvailable:")), None)
+        available = host_memory_counters()[1]
+        found = {"memory": None if available is None else available >> 20, "disk": None}
         with suppress(OSError):
             disk = os.statvfs(self.root)
             found["disk"] = disk.f_bavail * disk.f_frsize >> 20
@@ -929,12 +928,14 @@ class PaperService:
         # closed until the operator diagnoses the uncertain state.
         self._verify()
         why = {"code": self.stopped_for} if self.stopped_for else {}
+        left = _STOP_TRIES
         for _, _, engine in self.accounts.values():
-            for left in reversed(range(_STOP_TRIES)):  # without this line the next start asks for a recover
+            while True:  # without this line the next start asks for a recover
                 try:
                     self.guard(engine.note, "SERVICE_STOPPED", now_ms=self.clock(), **why)
                     break
                 except FeedError:  # another process holds the ledger: every try has already waited
+                    left -= 1
                     if not left:
                         raise
         await self._last_notices()
