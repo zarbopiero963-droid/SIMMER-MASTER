@@ -144,6 +144,44 @@ class OwnerAuthTests(unittest.TestCase):
         self.assertEqual(config["webauthn"], {"disable": True})
         self.assertEqual(serialization.load_pem_private_key(oidc["jwks"][0]["key"].encode(), None).key_size, 2048)
 
+    def test_the_whole_issuer_configuration(self):
+        root = self.stage()
+        config = json.loads((root / "issuer/configuration.yml").read_text())
+        oidc, resource = config["identity_providers"]["oidc"], ISSUER + "/mcp"
+        hidden = [config["session"].pop("secret"), config["storage"].pop("encryption_key"), oidc.pop("hmac_secret"),
+                  oidc["jwks"][0].pop("key"), oidc["clients"][-1].pop("client_secret"),
+                  (root / "resource/introspection-secret").read_text().strip()]
+        self.assertEqual(len(set(hidden)), 6)
+        self.assertTrue(all(len(secret) >= 64 for secret in hidden))
+        client = lambda name: {
+            "client_id": name, "client_name": name, "public": True, "redirect_uris": [CLIENTS[name]], "audience": [resource],
+            "scopes": ["openid", "offline_access", "toronto:catalog:read", "toronto:market:read"],
+            "authorization_policy": "owner", "grant_types": ["authorization_code", "refresh_token"],
+            "response_types": ["code"], "require_pkce": True, "pkce_challenge_method": "S256",
+            "token_endpoint_auth_method": "none", "consent_mode": "explicit"}
+        self.assertEqual(config, {
+            "server": {"address": "tcp://127.0.0.1:19091"}, "log": {"level": "warn"},
+            "telemetry": {"metrics": {"enabled": False}},
+            "authentication_backend": {"password_reset": {"disable": True}, "password_change": {"disable": True},
+                                       "file": {"path": str(root / "issuer/users.yml"), "watch": False}},
+            "access_control": {"default_policy": "two_factor"},
+            "session": {"cookies": [{"domain": "mcp.example.test", "authelia_url": ISSUER}]},
+            "storage": {"local": {"path": str(root / "issuer/db.sqlite3")}},
+            "notifier": {"disable_startup_check": True, "filesystem": {"filename": str(root / "issuer/notifications.txt")}},
+            "webauthn": {"disable": True},
+            "identity_providers": {"oidc": {
+                "jwks": [{}], "enforce_pkce": "always",
+                "scopes": {"toronto:catalog:read": {"claims": []}, "toronto:market:read": {"claims": []}},
+                "authorization_policies": {"owner": {"default_policy": "deny", "rules": [
+                    {"policy": "two_factor", "subject": "user:synthetic"}]}},
+                "clients": [client("client-one"), client("client-two"), {
+                    "client_id": "simmer-master-resource", "client_name": "simmer-master-resource", "public": False,
+                    "redirect_uris": [], "scopes": [], "grant_types": ["client_credentials"], "response_types": [],
+                    "authorization_policy": "one_factor", "introspection_endpoint_auth_method": "client_secret_basic"}]}}})
+        self.assertEqual(json.loads((root / "issuer/users.yml").read_text()), {"users": {"synthetic": {
+            "disabled": False, "displayname": "synthetic", "password": HASH}}})
+        self.assertIs(json.loads((root / "resource/setup.json").read_text())["discovery"], True)
+
     def test_a_baseline_that_is_not_authentic_is_refused(self):
         sealed = (self.baseline / "baseline.aesgcm").read_bytes()
         for position in (0, 12, 200, len(sealed) - 1):
@@ -206,6 +244,13 @@ class OwnerAuthTests(unittest.TestCase):
                      "https://localhost", "https://127.0.0.1", "https://MCP.example.test")),
                  {"totp_export": EXPORT.replace("username: synthetic", "username: another")},
                  {"totp_export": EXPORT + "    - created_at: x\n"}, {"totp_export": EXPORT.replace("digits: 6", "digits: 1")},
+                 *({"totp_export": EXPORT.replace("period: 30", "period: " + period)} for period in ("00", "0", "14", "-30", "030", "100")),
+                 *({"totp_export": EXPORT.replace(SEED, seed)} for seed in (
+                     "A" * 32, SEED[:-1], base64.b64encode(b"A" * 31).decode(), base64.b64encode(b"a" * 32).decode())),
+                 {"totp_export": EXPORT.replace("2026-12-22", "2026-13-22")}, {"totp_export": EXPORT.replace("null", "2026-12-32T00:00:00Z")},
+                 {"totp_export": EXPORT.replace("issuer: Authelia", "issuer: {")},
+                 {"password_hash": HASH.replace("m=65536", "m=00000")}, {"password_hash": HASH.replace("t=3", "t=0")},
+                 {"password_hash": HASH.replace("p=4", "p=0")},
                  {"totp_export": ""}]
         for change in cases:
             with self.subTest(change=str(change)[:60]):
@@ -220,6 +265,14 @@ class OwnerAuthTests(unittest.TestCase):
                 self.seal(raw)
                 with self.assertRaises(setup.SetupError):
                     owner_auth.open_baseline(self.baseline)
+
+    def test_every_supported_mfa_export_is_kept_as_it_is(self):
+        for old, new in (("period: 30", "period: 15"), ("period: 30", "period: 99"), ("digits: 6", "digits: 8"),
+                         ("SHA1", "SHA512"), ("null", "2026-12-23T00:00:00Z")):
+            with self.subTest(new=new):
+                export = EXPORT.replace(old, new)
+                self.seal(content(totp_export=export))
+                self.assertEqual((self.stage(new[-4:].strip(": ")) / "issuer/totp.yml").read_text(), export)
 
     def test_the_baseline_is_never_the_destination(self):
         for target in (self.baseline / "new", self.baseline / "new" / "deeper"):
@@ -256,7 +309,7 @@ class OwnerAuthTests(unittest.TestCase):
         self.assertEqual(steps[-5:], [root, "COMPLETE", root + "/COMPLETE", root, str(self.root)])
         self.assertEqual({step for step in steps if step.startswith("/")}, {root, str(self.root), *(
             str(path) for path in (self.root / "ordered").rglob("*"))})
-        for ports in ({"issuer_port": 80}, {"resource_port": 70000}, {"issuer_port": 18761}, {"issuer_port": True}):
+        for ports in ({"issuer_port": 80}, {"resource_port": 70000}, {"issuer_port": 18761}, {"issuer_port": True}, {"resource_port": True}):
             with self.subTest(ports=ports), self.assertRaisesRegex(setup.SetupError, "PORT_INVALID"):
                 self.stage("ports", **ports)
         self.root.chmod(0o755)
@@ -282,6 +335,9 @@ class OwnerAuthTests(unittest.TestCase):
         self.assertEqual((code, report["mode"]), (0, "STAGED_NOT_STARTED"))
         code, report = run(*make)
         self.assertEqual((code, report["mode"], report["code"]), (2, "BLOCKED", "DESTINATION_EXISTS"))
+        lost = [str(self.root / "missing/new") if part.endswith("/new") else part for part in make]
+        self.assertEqual(run(*lost)[1]["code"], "DESTINATION_UNAVAILABLE")
+        self.assertEqual(run("check", "--baseline", "baseline")[1]["code"], "PATH_INVALID")
         self.assertEqual(run("check", "--baseline", str(self.root / "missing"))[1]["code"], "BASELINE_UNAVAILABLE")
         with patch.object(owner_auth, "open_baseline", side_effect=OSError(2, "private", str(self.root))):
             self.assertEqual(run("check", *base)[1]["code"], "OWNER_AUTH_FAILED")

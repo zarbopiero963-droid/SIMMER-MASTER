@@ -8,6 +8,7 @@ The baseline is only ever read. Nothing here contacts, starts or publishes anyth
 """
 import argparse
 import base64
+from datetime import datetime
 import hashlib
 import json
 import os
@@ -32,18 +33,20 @@ _POLICY = "TORONTO_CATALOG_ONLY"
 _SERVICE = "simmer-master-resource"  # the only client that introspects
 _SCOPES = ("openid", "offline_access", "toronto:catalog:read", "toronto:market:read")
 _USER = re.compile(r"[a-z0-9][a-z0-9._-]{0,63}")
-_HASH = re.compile(r"\$argon2id\$v=19\$m=\d{4,7},t=\d{1,2},p=\d{1,2}\$[A-Za-z0-9+/]{16,}\$[A-Za-z0-9+/]{32,}")
+_HASH = re.compile(r"\$argon2id\$v=19\$m=[1-9]\d{3,6},t=[1-9]\d?,p=[1-9]\d?\$[A-Za-z0-9+/]{16,}\$[A-Za-z0-9+/]{32,}")
 _UUID4 = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 _HOST = r"(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}"
 _ISSUER = re.compile(rf"https://{_HOST}")
 _REDIRECT = re.compile(rf"(?P<origin>https://{_HOST})(?:/(?!\.\.?(?:/|$))[A-Za-z0-9._~-]+)+")
 _SHA = re.compile(r"[0-9a-f]{64}")
 _CLIENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
-_TIME = r"[0-9T:.Z-]{20,35}"
+_TIME = r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,9})?Z"
+_SEED = re.compile(rb"[A-Z2-7]{32,}")  # at least 20 bytes, the issuer's own minimum
 _TOTP = re.compile(
-    rf"(?:# [^\n]*\n)?\n?totp_configurations:\n    - created_at: {_TIME}\n      last_used_at: (?:null|{_TIME})\n"
-    r"      username: (?P<username>[^\n]+)\n      issuer: [^\n]{1,64}\n      algorithm: SHA(?:1|256|512)\n"
-    r"      digits: [68]\n      period: \d{2}\n      secret: [A-Za-z0-9+/]{32,}={0,2}\n")
+    rf"(?:# [^\n]*\n)?\n?totp_configurations:\n    - created_at: (?P<created>{_TIME})\n      last_used_at: (?P<used>null|{_TIME})\n"
+    r"      username: (?P<username>[^\n]+)\n      issuer: [A-Za-z0-9][A-Za-z0-9 ._-]{0,63}\n      algorithm: SHA(?:1|256|512)\n"
+    # The issuer documents 15 seconds as the shortest period.
+    r"      digits: [68]\n      period: (?:1[5-9]|[2-9]\d)\n      secret: (?P<secret>[A-Za-z0-9+/]+={0,2})\n")
 
 
 def _validate(value):
@@ -71,6 +74,11 @@ def _validate(value):
     # The export repeats the user name: MFA of somebody else must not follow this password.
     if totp is None or totp["username"] != identity["username"]:
         raise ValueError
+    if not _SEED.fullmatch(base64.b64decode(totp["secret"], validate=True)):
+        raise ValueError
+    for moment in (totp["created"], totp["used"]):
+        if moment != "null":
+            datetime.fromisoformat(moment)
     setup._config(json.dumps(_resource(value, 18761)))  # what the resource server will accept
     return value
 

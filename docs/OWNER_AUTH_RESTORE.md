@@ -15,6 +15,8 @@ python -m simmer_master.ops.owner_auth check --baseline ARCHIVIO
 python -m simmer_master.ops.owner_auth stage --baseline ARCHIVIO --destination NUOVA --issuer-port 19091 --resource-port 18761
 ```
 
+- `ARCHIVIO` e `NUOVA` sono percorsi **assoluti**, senza `..` né collegamenti
+  simbolici: altrimenti il comando rifiuta.
 - `check` dice solo se l'archivio è autentico e compreso per intero.
 - `stage` crea `NUOVA` (0700, file 0600), che non deve esistere e deve stare in
   una cartella privata **fuori dall'archivio**. La cartella si usa solo se il
@@ -62,7 +64,9 @@ cartella 0700.
 - L'archivio è AES-256-GCM: un solo bit diverso, la chiave sbagliata, un file
   in più o in meno o permessi troppo larghi portano al rifiuto.
 - Lo schema è chiuso: un campo o un valore non previsto è un rifiuto, anche se
-  il sigillo è valido.
+  il sigillo è valido. Per la MFA: 6 o 8 cifre, periodo da 15 a 99 secondi
+  (15 è il minimo documentato da Authelia), segreto di almeno 20 byte. `check`
+  non sostituisce `authelia config validate`, che resta obbligatorio.
 - Solo il proprietario, solo con password **e** MFA. PKCE S256, consenso
   esplicito, scope e indirizzi di ritorno esatti. Reimpostazione e cambio della
   password disattivati.
