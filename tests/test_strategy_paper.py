@@ -63,6 +63,53 @@ class EngineTests(unittest.TestCase):
     def of(self, name):
         return next(row for row in self.engine.report()["strategies"] if row["strategy"] == name)
 
+    def test_a_void_market_closes_with_different_costs_after_a_partial_sale(self):
+        """#269 R2-1: the ledger gives back its own average cost, so the strategies share exactly that."""
+        for sold, results in (("0", ("0", "0")), ("1", None)):
+            with self.subTest(sold=sold):
+                self.setUp()
+                self.add("a", start=True)
+                self.step(1), self.step(2)
+                self.add("b", recipe(branch({"op": "ONCE", "condition": cond("GT", 0)})))
+                self.step(3), self.step(4, ask="0.9")
+                self.assertEqual([self.of(name)["basis"] for name in "ab"], ["1", "9/5"])
+                if sold != "0":
+                    self.engine.cashout("a", quantity=sold, snapshot=book(5, bid="0.4", ask="0.9"), now_ms=5000, request="r")
+                before = sum(F(self.of(name)["realized_net"]) - F(self.of(name)["basis"]) for name in "ab")
+                receipt = self.engine.settle(TOKEN, outcome="VOID", evidence_id="result-0001-abcdef", now_ms=6000)
+                rows = [self.of(name) for name in "ab"]
+                self.assertEqual([row["quantity"] for row in rows], ["0", "0"])
+                self.assertEqual(sum(F(row["realized_net"]) for row in rows), before + F(receipt["gross"]))
+                if results:
+                    self.assertEqual(tuple(row["realized_net"] for row in rows), results)
+                self.assertEqual(F(self.ledger.state()["cash"]), 100 + sum(F(row["realized_net"]) for row in rows))
+                self.ledger.audit()
+                self.reopen()  # the same accounts come out of the receipts
+
+    def test_a_result_pays_every_share_its_own_part(self):
+        for payout, net in (("0", "-1"), ("0.25", "-1/2"), ("1", "1")):
+            with self.subTest(payout=payout):
+                self.setUp()
+                self.add("s")
+                self.step(1), self.step(2)
+                self.engine.settle(TOKEN, outcome="RESOLVED", payout=payout, evidence_id="result-0001-abcdef", now_ms=3000)
+                self.assertEqual(self.of("s")["realized_net"], net)
+                self.reopen()
+
+    def test_a_rule_that_exchanges_nothing_leaves_no_receipt(self):
+        """#269 R2-2"""
+        self.add("s", recipe(branch(cond("GTE", 0, "bid_micros"))))
+        self.step(1)
+        for second in range(2, 6):
+            self.assertEqual(self.step(second, asks=())["s"], ["BUY_UNFILLED", "DECIDED"])
+        self.assertEqual(self.ledger.state()["receipt_count"], 0)
+        self.step(6), self.engine.change("s", "stop", now_ms=6000)
+        self.engine.edit("s", recipe=recipe(branch(cond("GTE", 0), "sell")), budget="10", max_quantity="20", max_positions=1, now_ms=6000)
+        self.engine.change("s", "start", now_ms=6000)
+        self.step(7)
+        self.assertEqual((self.step(8, bids=())["s"][0], self.of("s")["quantity"]), ("SELL_UNFILLED", "2"))
+        self.assertEqual(self.ledger.state()["receipt_count"], 1)
+
     def test_only_a_true_rule_buys_and_only_on_a_later_book(self):
         self.add("never", recipe(branch(cond("GTE", 1000000))))
         self.add("cheap")
