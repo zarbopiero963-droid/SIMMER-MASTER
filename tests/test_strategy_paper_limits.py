@@ -327,7 +327,7 @@ class LimitTests(EngineTests):
         self.add("s", ALWAYS, budget="50", cap="1000", max_slippage="0.5", max_price="0.52")
         self.step(1)
         self.assertEqual(self.step(2, ask="0.53")["s"][0], "BUY_UNFILLED")
-        self.add("t", ALWAYS, budget="40", cap="1000", max_slippage="0.1", stake="5.5")
+        self.add("t", ALWAYS, budget="40", cap="4", max_slippage="0.1", stake="5.5")  # the cap counts what is within the limit
         self.step(100)
         self.assertEqual(self.step(101, asks=(("0.55", "4"), ("0.56", "100")))["t"][0], "BUY_PARTIAL")
         self.add("u", recipe(branch({"op": "GT", "field": "bid_micros", "value": 0})), budget="5", max_slippage="0.1")

@@ -1152,7 +1152,7 @@ class PaperStrategyEngine:
             return "DAILY_TARGET"
         if spec.get("max_losses") and self._losses(con, row, spec) >= spec["max_losses"]:
             return "LOSSES_IN_A_ROW"
-        if spec.get("cooldown_minutes") and not held:
+        if spec.get("cooldown_minutes"):
             closed = self._turns(con, row["id"])[1]
             if closed is not None and now_ms - closed < spec["cooldown_minutes"] * 60000:
                 return "COOLDOWN"
