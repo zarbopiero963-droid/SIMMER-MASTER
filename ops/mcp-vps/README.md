@@ -26,9 +26,11 @@ Non eseguire su una VPS esistente senza autorizzazione al deploy.
    saltare la verifica TLS. Dietro NAT verificare il percorso dall'esterno.
 2. Installare il bundle approvato con [R26](../portable/README.md)
    in una directory nuova, con SHA manifest acquisito separatamente.
-   Predisporre /opt/simmer-mcp e i file applicativi come root; il servizio
-   usa un utente dinamico. La release contiene solo software, non segreti:
-   rendere l'albero applicativo leggibile e attraversabile al servizio,
+   Creare /opt/simmer-mcp come root con permessi 0700: l'installer rifiuta
+   una cartella aperta ad altri o un antenato scrivibile da altri. Il
+   servizio usa un utente dinamico e la release contiene solo software, non
+   segreti: solo a installazione riuscita portare /opt/simmer-mcp a 0755 e
+   rendere la release leggibile e attraversabile (`chmod -R a+rX`),
    lasciando la scrittura esclusivamente a root. Non puntare mai la
    release attiva a un'installazione fallita. Posizionare il launcher in
    /opt/simmer-mcp/gateway.py e la release selezionata sotto
