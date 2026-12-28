@@ -4,7 +4,7 @@ import hashlib
 import json
 from pathlib import Path
 
-from install import WHEEL, digest, read_bundle, regular
+from install import WHEEL, digest, plain_directory, read_bundle, regular
 
 
 def main():
@@ -12,6 +12,8 @@ def main():
     parser.add_argument("bundle", type=Path)
     opt = parser.parse_args()
     wheels = opt.bundle / "wheels"
+    if not plain_directory(wheels):
+        parser.error("Supply a regular wheelhouse directory")
     paths = sorted(wheels.iterdir())
     if not paths or any(not WHEEL.fullmatch(p.name) or not regular(p) for p in paths):
         parser.error("Supply only regular wheel files")
