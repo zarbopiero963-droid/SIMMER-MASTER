@@ -10,6 +10,7 @@ import stat
 import subprocess
 import tempfile
 import unittest
+from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
 from simmer_master.ops import product_ops as ops, product_setup as setup
@@ -1021,9 +1022,12 @@ class PrivateOpsTests(unittest.TestCase):
                     self.assertEqual(ops._host_available_ram(), expected)
         fd = os.open(self.config, os.O_DIRECTORY)
         try:
-            with patch.object(ops, "_host_available_ram", return_value=123):
-                self.assertEqual(ops._sample_resources(fd),
-                                 (123, os.fstatvfs(fd).f_bavail * os.fstatvfs(fd).f_frsize))
+            # Fixed numbers, all different: the free space of a real disk changes between two reads.
+            disk = SimpleNamespace(f_bavail=7, f_bfree=11, f_blocks=13, f_frsize=512, f_bsize=4096)
+            with patch.object(ops, "_host_available_ram", return_value=123), \
+                    patch.object(ops.os, "fstatvfs", return_value=disk) as asked:
+                self.assertEqual(ops._sample_resources(fd), (123, 7 * 512))
+            asked.assert_called_with(fd)
         finally:
             os.close(fd)
 

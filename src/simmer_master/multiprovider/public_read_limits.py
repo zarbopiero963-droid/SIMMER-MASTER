@@ -74,14 +74,15 @@ class RateLimitedGET:
     Constructed only at explicit local bootstrap. A new process must not be used
     to circumvent provider rate limits; this is not a distributed limiter.
     """
-    def __init__(self, request):
+    def __init__(self, request, *, beside=None):
+        """``beside``: another channel to the same provider. They do not wait for each other, but one pause holds both."""
         self.request = request
         self._lock = Lock()
-        self._until = 0.0
+        self._hold = {"until": 0.0} if beside is None else beside._hold
 
     def __call__(self, method, url, pairs):
         with self._lock:
-            if monotonic() < self._until:
+            if monotonic() < self._hold["until"]:
                 return 429, b""
             try:
                 status, body = self.request(method, url, pairs)
@@ -89,11 +90,14 @@ class RateLimitedGET:
                 # A transport raises a 503 only when it carries Retry-After.
                 if getattr(exc, "http_status", None) in (429, 503):
                     delay = getattr(exc, "retry_after", DEFAULT_DELAY)
-                    self._until = monotonic() + max(DEFAULT_DELAY, delay)
+                    self._pause(max(DEFAULT_DELAY, delay))
                 raise
             if type(status) is int and status == 429:
-                self._until = monotonic() + DEFAULT_DELAY
+                self._pause(DEFAULT_DELAY)
             return status, body
+
+    def _pause(self, delay):
+        self._hold["until"] = max(self._hold["until"], monotonic() + delay)
 
 
 def tls_detail(exc):

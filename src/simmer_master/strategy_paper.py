@@ -12,6 +12,7 @@ from fractions import Fraction
 import json
 
 from .execution.paper import PaperLedger, Snapshot, _TOKEN, _decimal, _digest, _json, _ts
+from .strategy_rules import Field
 from .replay.strategy_rules import OfflineRuleStream, compile_replay_strategy
 from .replay.tapes import TapeError, ident
 from .storage.journal import KEY, match
@@ -57,7 +58,7 @@ _ADDED = (
     "CREATE UNIQUE INDEX IF NOT EXISTS ps_incident_open ON ps_incidents(token) WHERE closed IS NULL",
 )
 _NOTES = {"SERVICE_STARTED", "SERVICE_STOPPED", "SERVICE_RESTORED", "FEED_UP", "FEED_DOWN", "FEED_DENIED", "RESULT_UNUSABLE", "CLIENT_REQUEST",
-          "SELECTION_REFUSED"}
+          "SELECTION_REFUSED", "GAME_UNAVAILABLE"}
 # SUSPENDED: no new entry and no rule, but stop loss, take profit, trailing stop and hedge keep working.
 _STATES = {"start": ({"STOPPED", "SUSPENDED"}, "RUNNING"), "suspend": ({"RUNNING"}, "SUSPENDED"),
            "stop": ({"RUNNING", "SUSPENDED"}, "STOPPED"), "remove": ({"STOPPED"}, "REMOVED")}
@@ -97,8 +98,25 @@ def _book_clock(snapshot, now_ms):
         _local_timestamp(value)
 
 
+# What a provider tells of the game itself. Older than this, or absent, a rule on it is UNKNOWN and nothing happens.
+GAME_MAX_AGE_S = 180
+GAME_FIELDS = {name: Field("decimal", timedelta(seconds=GAME_MAX_AGE_S))
+               for name in ("game_minute", "goals_home", "goals_away", "goals_total", "goals_difference")}
+
+
+def uses_game(recipe):
+    """Whether any condition of a valid recipe reads the game."""
+    return any(_reads(branch.condition.root) for branch in compile_replay_strategy({"market": "m"} | recipe, GAME_FIELDS)[1])
+
+
+def _reads(node, ops=None):
+    return node.field in GAME_FIELDS and (ops is None or node.op in ops) or any(_reads(child, ops) for child in node.children)
+
+
 def _specification(recipe, budget, max_quantity, max_positions, **settings):
-    market, branches = compile_replay_strategy(recipe)
+    market, branches = compile_replay_strategy(recipe, GAME_FIELDS)
+    if any(_reads(branch.condition.root, {"CROSS_ABOVE", "CROSS_BELOW"}) for branch in branches):
+        raise EngineError("ENGINE_GAME_CROSS")  # several books see the same score: a crossing would be lost
     cash, cap = _decimal(budget), _decimal(max_quantity)
     if cash <= 0 or cap <= 0 or type(max_positions) is not int or not 1 <= max_positions <= 10000:
         raise EngineError("ENGINE_LIMITS")
@@ -853,11 +871,12 @@ class PaperStrategyEngine:
 
     # Evaluation ---------------------------------------------------------
 
-    def step(self, snapshot, *, now_ms):
+    def step(self, snapshot, *, now_ms, game=None):
         """Offer one reconciled book to every running strategy of its token.
 
         A rule sees this book; its action can only fill on a strictly later one,
         as in the R1 replay. A stop loss, take profit, trailing stop or hedge fills on this book.
+        ``game``: (time published by the provider, {field: whole number}), from the caller's own trusted read.
         """
         now_ms = _ts(now_ms)
         with self._ledger._connect() as con:
@@ -877,7 +896,7 @@ class PaperStrategyEngine:
             for strategy in ids[turn:] + ids[:turn]:
                 con.execute("SAVEPOINT ps_strategy")
                 try:
-                    outcome = self._evaluate(con, self._row(con, strategy), snapshot, bids, asks, now_ms, blocked)
+                    outcome = self._evaluate(con, self._row(con, strategy), snapshot, bids, asks, now_ms, blocked, game)
                 except ValueError:
                     con.execute("ROLLBACK TO ps_strategy")
                     outcome = ["DENIED"]
@@ -892,17 +911,17 @@ class PaperStrategyEngine:
             self._reconcile(con)
             return {"status": "EVALUATED", "results": results}
 
-    def _evaluate(self, con, row, snapshot, bids, asks, now_ms, blocked):
+    def _evaluate(self, con, row, snapshot, bids, asks, now_ms, blocked, game):
         if row["seen"] is not None and snapshot.event_ms <= row["seen"]:
             return ["NOT_NEW"]
         spec = json.loads(row["spec"])
-        outcome = (self._hedge if "hedge" in spec else self._decide)(con, row, spec, snapshot, bids, asks, now_ms, blocked)
+        outcome = (self._hedge if "hedge" in spec else self._decide)(con, row, spec, snapshot, bids, asks, now_ms, blocked, game)
         con.execute("INSERT INTO ps_last VALUES (?,?,?,?,NULL,NULL,?) ON CONFLICT(strategy) DO UPDATE SET"
                     " stamp=excluded.stamp,bid=excluded.bid,ask=excluded.ask,outcome=excluded.outcome",
                     (row["id"], snapshot.event_ms, str(bids[0][0]) if bids else None, str(asks[0][0]) if asks else None, _json(outcome)))
         return outcome
 
-    def _hedge(self, con, row, spec, snapshot, bids, asks, now_ms, blocked):
+    def _hedge(self, con, row, spec, snapshot, bids, asks, now_ms, blocked, _):
         """Follow the parent: hold the opposite outcome while the protection is active, nothing of a position that is gone."""
         stamp, held = snapshot.event_ms, Fraction(row["qty"])
         con.execute("UPDATE ps_strategies SET seen=? WHERE id=?", (stamp, row["id"]))
@@ -930,7 +949,7 @@ class PaperStrategyEngine:
         con.execute("RELEASE ps_buy")
         return [over or "HEDGE_" + bought["status"]]
 
-    def _decide(self, con, row, spec, snapshot, bids, asks, now_ms, blocked):
+    def _decide(self, con, row, spec, snapshot, bids, asks, now_ms, blocked, game):
         stamp, outcome, pending = snapshot.event_ms, [], json.loads(row["pending"] or "null")
         if row["state"] != "RUNNING":
             pending = None
@@ -954,11 +973,11 @@ class PaperStrategyEngine:
         if row["state"] != "RUNNING":
             con.execute("UPDATE ps_strategies SET seen=?,pending=NULL WHERE id=?", (stamp, row["id"]))
             return outcome or ["SUSPENDED"]
-        _, branches = compile_replay_strategy(spec["recipe"])
+        _, branches = compile_replay_strategy(spec["recipe"], GAME_FIELDS)
         stream = (OfflineRuleStream.from_checkpoint(branches, json.loads(row["rules"])) if row["rules"]
                   else OfflineRuleStream(branches))
         at = _EPOCH + timedelta(milliseconds=stamp)
-        action, _, _, _ = stream.advance(self._fields(bids, asks, at), at=at)
+        action, _, _, _ = stream.advance(self._fields(bids, asks, at) | self._game_fields(game), at=at)
         decided = None
         after = _json(stream.checkpoint())
         if action is not None and blocked and action.action == "buy":
@@ -1327,6 +1346,21 @@ class PaperStrategyEngine:
                 whole, part = divmod(scaled.numerator, 10**12)
                 exact[name] = Observation(f"{whole}.{part:012d}", at)
         return exact
+
+    @staticmethod
+    def _game_fields(game):
+        if game is None:
+            return {}
+        stamp, values = game
+        at = _EPOCH + timedelta(milliseconds=stamp)
+        return {name: Observation(value, at) for name, value in values.items() if name in GAME_FIELDS}
+
+    def wants_game(self, tokens):
+        """Whether a running strategy on these outcomes has a condition on the game."""
+        with self._ledger._connect() as con:
+            specs = [json.loads(spec) for token in tokens for spec, in con.execute(
+                "SELECT spec FROM ps_strategies WHERE token=? AND state='RUNNING'", (token,))]
+        return any("hedge" not in spec and uses_game(spec["recipe"]) for spec in specs)  # a hedge has no rules
 
     @staticmethod
     def _row(con, strategy):

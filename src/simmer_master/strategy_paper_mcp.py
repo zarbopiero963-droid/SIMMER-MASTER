@@ -24,7 +24,9 @@ from .strategy_paper_service import ServiceError, _busy, _parse, load_config, op
 _TEXT = {"type": "string", "minLength": 1, "maxLength": 128}
 _NUMBER = {"type": "string", "pattern": r"^[0-9]{1,18}(\.[0-9]{1,18})?$", "description": "Exact decimal as text"}
 _COUNT = {"type": "integer", "minimum": 1, "maximum": 100}
-_SETTINGS = {"recipe": {"type": "object", "description": "R1 rules; their market is the local market name"},
+_SETTINGS = {"recipe": {"type": "object", "description": "R1 rules; their market is the local market name. Fields: bid_micros, ask_micros,"
+                        " spread_micros, bid_qty, ask_qty; for football on Polymarket also game_minute, goals_home, goals_away, goals_total,"
+                        " goals_difference (home minus away)"},
              "budget": _NUMBER, "max_quantity": _NUMBER, "max_positions": {"type": "integer", "minimum": 1, "maximum": 10000},
              "stop_loss": _NUMBER, "take_profit": _NUMBER, "trailing_stop": _NUMBER,
              "max_price": _NUMBER | {"description": "Most a share may cost, 0-1 (lowest decimal odds 1/price); without it a purchase takes any price"},

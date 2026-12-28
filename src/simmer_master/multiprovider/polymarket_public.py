@@ -17,7 +17,7 @@ GAMMA = "https://gamma-api.polymarket.com"
 CLOB = "https://clob.polymarket.com"
 DATA = "https://data-api.polymarket.com"
 ROUTES = MappingProxyType(dict(events=GAMMA + "/events/keyset", markets=GAMMA + "/markets/keyset",
-                               games=GAMMA + "/markets/keyset",
+                               games=GAMMA + "/markets/keyset", game=GAMMA + "/markets/keyset",
                                book=CLOB + "/book", price=CLOB + "/price",
                                trades=DATA + "/v2/trades", resolution=DATA + "/v2/resolutions"))
 MAX_BYTES = 8 * 1024 * 1024
@@ -31,6 +31,9 @@ _NUMBER = re.compile(r"[0-9]{1,24}(?:\.[0-9]{1,30})?")
 _STAMP = re.compile(r"[0-9]{1,20}")
 _UTC = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,9})?(?:Z|\+00:00)")
 _GAME_START = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}\+00")
+_SCORE = re.compile(r"([0-9]{1,3})-([0-9]{1,3})")
+_MINUTE = re.compile(r"[0-9]{1,2}|1[01][0-9]")
+_PERIODS = "1H", "HT", "2H"  # seen in play; what is written in extra time and penalties is not known
 _STATUS = frozenset({"initialized", "posed", "proposed", "challenged", "reproposed",
                      "disputed", "resolved", "active", "arbitration"})
 _DIRECT_QUERIES = MappingProxyType({
@@ -331,11 +334,30 @@ def _instrument(market, asset, profile=PAPER_PUBLIC):
     return condition, asset
 
 
+def _facts(row, condition):
+    """The game of one market as the provider shows it now. What it does not state plainly is None, never a zero."""
+    row = _object(row)
+    if _bytes32(row["conditionId"]) != condition:
+        raise ReadError("INSTRUMENT_MISMATCH")
+    tags = frozenset(_text(_object(tag)["slug"], 256) for tag in _array(row["tags"], 1000))
+    events = _array(row.get("events") or [], 1000)
+    if len(events) != 1:  # which game would it be?
+        return {"tags": tags, "live": None, "period": None, "score": None, "elapsed": None, "updated_ms": None}
+    event = _object(events[0])
+    score, elapsed, live, ended = (event.get(name) for name in ("score", "elapsed", "live", "ended"))
+    found = _SCORE.fullmatch(score) if type(score) is str else None
+    return {"tags": tags, "live": live is True and ended is False and not event.get("finishedTimestamp"),
+            "period": event["period"] if event.get("period") in _PERIODS else None,
+            "score": tuple(map(int, found.groups())) if found else None,
+            "elapsed": int(elapsed) if type(elapsed) is str and _MINUTE.fullmatch(elapsed) else None,
+            "updated_ms": _start(event.get("updatedAt"))}
+
+
 def _query(op, params, profile=PAPER_PUBLIC):
     fields = {
         "events": {"version", "closed", "limit", "cursor"},
         "markets": {"version", "closed", "condition", "limit", "cursor"},
-        "games": {"version", "tag", "type", "limit", "cursor"},
+        "games": {"version", "tag", "type", "limit", "cursor"}, "game": {"version", "condition"},
         "book": {"market", "asset_id"}, "price": {"market", "asset_id", "side"},
         "trades": {"condition", "limit", "cursor"}, "resolution": {"condition"},
     }[op]
@@ -345,13 +367,13 @@ def _query(op, params, profile=PAPER_PUBLIC):
     if op in {"events", "markets", "games", "trades"}:
         context["limit"] = _integer(params.get("limit", 20), lo=1, hi=MAX_EVENTS if op == "events" else MAX_PAGE)
         query["limit"] = str(context["limit"])
-    if op in {"events", "markets", "games"}:
+    if op in {"events", "markets", "games", "game"}:
         version = params.get("version", "v1")
         if type(version) is not str or version not in ("v1", "v2"):
             raise ValueError
         query["version"] = context["version"] = version
         closed = params.get("closed", False)
-        if op == "markets" and closed == "any" and "condition" in params:
+        if op == "game" or op == "markets" and closed == "any" and "condition" in params:
             query["closed"] = "any"
         else:
             query["closed"] = "true" if _bool(closed) else "false"
@@ -361,9 +383,11 @@ def _query(op, params, profile=PAPER_PUBLIC):
         query["tag_id"] = context["tag"] = params["tag"]
         query["sports_market_types"] = context["type"] = _text(params["type"], 64)
         query["include_tag"] = "true"
-    if op in {"markets", "trades", "resolution"} and ("condition" in params or op != "markets"):
+    if op == "game":
+        query |= {"include_tag": "true", "limit": "2"}
+    if op in {"markets", "game", "trades", "resolution"} and ("condition" in params or op != "markets"):
         context["condition"] = _bytes32(params["condition"])
-        query["condition_ids" if op == "markets" else "condition"] = context["condition"]
+        query["condition_ids" if op in {"markets", "game"} else "condition"] = context["condition"]
     if op in {"book", "price"}:
         context["condition"], context["asset"] = _instrument(params["market"], params["asset_id"], profile)
         query["token_id"] = context["asset"]
@@ -403,6 +427,11 @@ def _project(op, raw, context, profile=PAPER_PUBLIC):
         if _bool(page["has_more"]) != (token is not None):
             raise ValueError
         return {"trades": data}, token
+    if op == "game":
+        rows = _array(raw["markets"], 2)
+        if len(rows) != 1:
+            raise ReadError("INSTRUMENT_MISMATCH")
+        return _facts(rows[0], context["condition"]), None
     if op == "games":
         data = tuple(_game(_object(x), context, profile) for x in _array(raw["markets"], context["limit"]))
         return {op: data}, raw.get("next_cursor")

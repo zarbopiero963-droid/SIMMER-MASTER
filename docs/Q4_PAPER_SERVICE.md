@@ -129,16 +129,21 @@ simmer-master-paper-service restore --config C --source CARTELLA_DEL_BACKUP
   nessuna copia.
 - `restore` richiede il programma fermo e non sovrascrive mai: se un ledger esiste già, rifiuta
   (`LEDGER_EXISTS`). Controlla manifest, impronte e conti; la configurazione deve avere gli
-  stessi conti con gli stessi valori. Va eseguito con l'utente del servizio, proprietario
-  della cartella (altrimenti `NOT_THE_OWNER_OF_THE_LEDGERS`).
+  stessi conti con gli stessi valori. Come ogni altro comando va eseguito con l'utente del
+  servizio, proprietario della cartella: altrimenti `run`, `recover` e `restore` rispondono
+  `NOT_THE_OWNER_OF_THE_LEDGERS`, `request` e `backup` `INVALID_CONFIGURATION_OR_REQUEST`. Serve spazio per
+  due copie dei ledger, perché una copia precedente viene tolta solo dopo aver controllato la nuova.
 - Ripristina tutti i conti o nessuno. Appena comincia scrive `paper-restore.unfinished` nella
   cartella dei ledger e lo toglie solo a ripristino riuscito. Se si interrompe o fallisce, anche
-  per una copia danneggiata, tutti i comandi, `status` compreso, e i client MCP rispondono
-  `RESTORE_INCOMPLETE`: nessun conto può nascere vuoto. Ripetere `restore`, con la stessa copia o
+  per una copia danneggiata, tutti i comandi, `status` compreso, e il server MCP di gestione
+  rispondono `RESTORE_INCOMPLETE`: nessun conto può nascere vuoto. Il server di sola ispezione non
+  crea conti: legge quelli già rimessi. Ripetere `restore`, con la stessa copia o
   con una buona: toglie solo ciò che aveva messo e ricomincia.
 - Se `restore` risponde ancora `RESTORE_INCOMPLETE` o `LEDGER_EXISTS`, c'è una cartella
   `paper-v1-…` che non ha creato lui o che è cambiata: non la tocca. Fermare programma e client
-  MCP, spostarla altrove, ripetere `restore`. Per rinunciare al ripristino e ripartire da conti
+  MCP, spostarla altrove, ripetere `restore`. Se il blocco resta, il segno è illeggibile o di
+  un'altra configurazione: spostare anche `paper-restore.unfinished` e ripetere **subito** `restore`,
+  prima di ogni altro comando. Per rinunciare al ripristino e ripartire da conti
   vuoti, spostare altrove le cartelle `paper-v1-…` e `paper-restore.unfinished`.
 - Dopo un ripristino il programma non riparte da solo: serve `recover --confirm`, come dopo un
   arresto anomalo, anche se è attivo `--recover-after-crash` (`RESTORED_NEEDS_RECOVER`). Vale
@@ -251,6 +256,44 @@ compare `RESULT_UNUSABLE`. Le strategie del mercato regolato si fermano.
 - **SX Bet e Simmer non hanno un feed.** Il book SX V3 richiede una chiave con lettura
   dati di mercato; di Simmer è pubblico solo lo stato del servizio. Questo programma
   non usa credenziali, e una chiave in un processo permanente non è autorizzata.
+
+## Condizioni sulla partita
+
+Oltre al prezzo e alla profondità, una regola può leggere la partita. Quando si crea la strategia, un campo che
+non è in questa tabella viene rifiutato.
+
+| Campo | Significato | Polymarket, calcio | Polymarket, altri sport | Kalshi | SX Bet |
+| --- | --- | --- | --- | --- | --- |
+| `bid_micros`, `ask_micros`, `spread_micros` | prezzo, milionesimi | sì | sì | sì | nessun feed PAPER |
+| `bid_qty`, `ask_qty` | quantità al miglior prezzo | sì | sì | sì | nessun feed PAPER |
+| `game_minute` | minuto pubblicato | sì | mai vero né falso | rifiutato | nessun feed PAPER |
+| `goals_home`, `goals_away` | gol casa, gol trasferta | sì | mai vero né falso | rifiutato | nessun feed PAPER |
+| `goals_total`, `goals_difference` | somma; casa meno trasferta | sì | mai vero né falso | rifiutato | nessun feed PAPER |
+
+- Fonte: riga pubblica del mercato (`score`, `elapsed`, `period`, `live`, `ended`, `updatedAt` dell'evento), letta ogni
+  15 secondi circa e solo se una strategia attiva usa questi campi. Una partita alla volta, su un canale separato: una
+  risposta lenta non ritarda prezzi e protezioni.
+- Periodi accettati: `1H`, `HT`, `2H`. **Supplementari e rigori restano sconosciuti**, perché non è noto come li scriva
+  il provider. Nell'intervallo il punteggio c'è, il minuto no.
+- Un dato assente, scritto in un'altra forma (per esempio `45+2`) o aggiornato dal provider da più di
+  180 secondi rende la condizione **sconosciuta**: la regola non decide. Lo stesso vale prima dell'inizio e a
+  partita finita. Il perché è nell'evento `GAME_UNAVAILABLE`, che si legge con `events`: `SPORT_UNSUPPORTED`,
+  `GAME_NOT_LIVE`, `GAME_PERIOD_UNSUPPORTED`, `GAME_TIME_UNKNOWN`, `GAME_TOO_OLD` o il codice dell'errore di lettura.
+  Se manca solo il minuto o solo il punteggio non c'è un evento.
+- Stop loss, take profit, trailing stop e coperture non dipendono dalla partita e continuano se la lettura fallisce.
+  **Eccezione:** se il provider rifiuta l'accesso o impone un limite (401, 403, 429, 451), si ferma tutto il feed di quel
+  mercato, protezioni comprese, come per ogni altra lettura. La posizione compare tra quelle non protette.
+- **Ordine dei rami:** si valutano dall'alto e un ramo sconosciuto ferma quelli sotto. Mettere le regole sulla partita
+  dopo quelle sul solo prezzo, altrimenti queste non scattano finché la partita non è in corso.
+- `CROSS_ABOVE` e `CROSS_BELOW` su questi campi sono rifiutati (`ENGINE_GAME_CROSS`): usare `GTE` o `LTE` dentro `ONCE`.
+- Una regola si valuta quando arriva un nuovo book, non al momento del gol. Il punteggio arriva in ritardo rispetto
+  al campo e i prezzi si muovono prima: **non è un modo per anticipare il mercato**.
+- `updatedAt` riguarda l'intero evento: il provider non dichiara a parte l'ora del punteggio.
+- L'ordine casa-trasferta è verificato sul calcio, il 28/12/2026: concorda con il risultato ufficiale in 162 partite
+  concluse su 162, in 23 competizioni ([elenco](../evidence/polymarket-soccer-20261228/README.md)). Per gli altri sport
+  non c'è una prova, quindi non si usa.
+- Kalshi pubblica dati di gioco su un canale separato (`live_data`), non ancora collegato.
+- Il backtest su nastri di prezzi rifiuta questi campi, perché i nastri non li contengono.
 
 ## Selezione automatica dei mercati
 

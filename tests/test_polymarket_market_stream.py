@@ -84,8 +84,31 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.feed.snapshot_view("56")[1].bids, ())
         with self.assertRaises(FeedError):
             self.send(delta(4, stamp=STAMP+2))
-        self.assertEqual(self.feed.snapshot_view("56"), ("INVALID_FRAME_OR_GAP", None, None))
+        self.assertEqual(self.feed.snapshot_view("56"), ("SEQUENCE_GAP", None, None))
         self.assertIsNone(self.feed.snapshot_view("57")[1])
+
+    def test_a_refused_frame_says_which_check_refused_it_and_nothing_of_its_content(self):
+        for payload, code in ((json.dumps(whole(asset="999")), "ASSET_MISMATCH"), ("{", "INVALID_FRAME"),
+                              (json.dumps(whole(timestamp="secret")), "INVALID_FRAME")):
+            with self.subTest(code=code):
+                generation = self.feed.begin()
+                with self.assertRaisesRegex(FeedError, f"^{code}$"):
+                    self.feed.ingest(payload, generation)
+                self.assertEqual(self.feed.last_reason, code)
+
+    def test_a_trade_with_an_empty_hash_does_not_end_the_stream(self):
+        trade = {"event_type": "last_trade_price", "market": CONDITION, "asset_id": "56", "price": "0.47", "size": "10.63",
+                 "side": "BUY", "timestamp": str(STAMP), "fee_rate_bps": "0", "transaction_hash": ""}
+        self.send(whole())
+        self.send(trade)
+        state, book, seen = self.feed.snapshot_view("56")
+        self.assertEqual((state, seen.transaction_hash, seen.quantity), ("CURRENT", None, Decimal("10.63")))
+        self.assertIsNotNone(book)
+        self.assertEqual(asyncio.run(self.feed.correlate_trade("56", limit=5)), "INSUFFICIENT_IDENTITY")
+        for wrong in ("0x", " ", 0, False):
+            with self.subTest(wrong=wrong), self.assertRaisesRegex(FeedError, "^INVALID_FRAME$"):
+                self.gen = self.feed.begin()
+                self.send(trade | {"transaction_hash": wrong})
 
     def test_first_numbered_delta_does_not_anchor_unnumbered_snapshot(self):
         self.send(whole(hash=""))
