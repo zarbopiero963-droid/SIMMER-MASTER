@@ -311,7 +311,7 @@ class PolymarketTests(ServiceCase):
             self.assertEqual([row["strategy"] for row in engine.exposed()], ["s"])
 
     def test_a_good_book_of_one_outcome_does_not_hide_the_other(self):
-        engine, service = Mock(), Mock(clock=Mock(return_value=10**12))
+        engine, service = Mock(), Mock(clock=Mock(return_value=10**12), poll=FAST)
         service.guard = lambda call, *args, **kwargs: call(*args, **kwargs)
         engine.behind.return_value, engine.step.return_value = False, {"status": "EVALUATED"}
         source = service_module.PolymarketSource(service, engine, {"condition": "x"}, 60000)
@@ -351,7 +351,7 @@ class PolymarketTests(ServiceCase):
         """#278 R2 B1: the market is still down for the other outcome, but its own incident may be closed."""
         for trouble in ("refused", "missing", "reconnecting"):
             with self.subTest(trouble):
-                engine, service = Mock(), Mock(clock=Mock(return_value=10**12))
+                engine, service = Mock(), Mock(clock=Mock(return_value=10**12), poll=FAST)
                 service.guard = lambda call, *args, **kwargs: call(*args, **kwargs)
                 engine.behind.return_value, engine.step.return_value = False, {"status": "EVALUATED"}
                 source = service_module.PolymarketSource(service, engine, {"condition": "x"}, 60000)
