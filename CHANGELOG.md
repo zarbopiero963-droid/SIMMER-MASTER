@@ -19,7 +19,7 @@
 
 ### Aggiunto
 - Inventario completo: 580 mercati, CSV dettagliato `audit/phase-5a/market_inventory.csv`
-- Script scansione: `audit/phase-5a/inventory_scan.py`
+- Script scansione: `audit/phase-5a/inventory_scan.py` (rimosso il 2026-12-28 con il provider Simmer)
 
 ## [2026-12-02] — Fase 5 — Dutching & Order Types
 
