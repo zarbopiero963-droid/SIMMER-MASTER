@@ -1181,11 +1181,17 @@ class LocalSafetyRegressionTests(ServiceCase):
         self.assertEqual(await ask(300), (7200000, 4))  # moved by an hour
         self.world.game_http = 500
         self.assertEqual((await ask(300), codes()[1:]), ((7200000, 5), ["PROVIDER_HTTP_ERROR"]))  # the engine knows for how long it holds
-        self.world.game_http, self.world.milestones = 200, []
+        self.world.game_http, self.world.milestones, good = 200, [], self.world.milestones
         self.assertEqual(await ask(300), (None, 6))
+        self.world.milestones = good
+        self.assertEqual([await ask(15), await ask(-20)], [(7200000, 7), (7200000, 8)])  # a clock put back: read again
+        self.world.milestones = []
+        with patch.object(service_module, "_GAME_NOTE_EVERY_S", 0):
+            await ask(300), await ask(300)
+        self.assertEqual(codes()[2:], ["START_UNKNOWN"])  # known meanwhile, so this is news; told once
         engine.change("s", "stop", now_ms=at.return_value)
         source.start = 1, 2
-        self.assertEqual(await ask(300), (None, 6))
+        self.assertEqual(await ask(300), (None, 10))
         self.assertIsNone(source.game)
 
     async def test_kalshi_a_rule_on_the_start_decides_a_trade(self):
