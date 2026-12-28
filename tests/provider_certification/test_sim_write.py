@@ -67,6 +67,54 @@ class SimWriteTests(unittest.TestCase):
         self.assertNotIn(KEY, lines)
         self.assertIn("t-new-1", lines)
 
+    def test_lifecycle_with_the_precision_of_the_authentic_provider(self):
+        # 28/12: 1 $SIM bought 4.050559169717788 shares; the position showed 4.0505591697.
+        world, reads, bought = self.world, self.ctx.reads, Decimal("4.050559169717788")
+        original, positions = world.execute, reads.positions
+
+        def execute(args):
+            trade = original(args)
+            if args["action"] == "buy":
+                world.positions[(MARKET, "yes")] = bought
+                world.trades[-1]["shares"] = str(bought)
+            return trade
+        for rounding in ("ROUND_HALF_EVEN", "ROUND_UP", "ROUND_DOWN"):
+            def published(**args):
+                page = positions(**args)
+                for row in page["positions"]:
+                    row["shares"] = str(Decimal(row["shares"]).quantize(Decimal("1e-10"), rounding=rounding))
+                return page
+            with self.subTest(rounding=rounding), patch.object(world, "execute", execute), \
+                    patch.object(reads, "positions", published):
+                world.trades = [t for t in world.trades if t["market_id"] != MARKET]
+                world.positions.pop((MARKET, "yes"), None)
+                world.posts.clear()
+                self.log.results.clear()
+                self.pacer.history.clear()
+                results = run_sim_write(self.ctx, authorization(), journal_dir=self.root / rounding,
+                                        kill_switch_path=self.root / (rounding + ".json"), pacer=self.pacer,
+                                        deps=fake_deps(world), now=NOW)
+                self.assertEqual({c for c in ALL if results[c] != "PASS"}, set())
+                sold = sum(Decimal(p["shares"]) for p in world.posts if p["action"] == "sell")
+                self.assertTrue(0 <= bought - sold < Decimal("1e-10"), sold)
+
+    def test_an_accepted_order_that_cannot_be_re_read_is_reported_as_sent(self):
+        world, reads, positions = self.world, self.ctx.reads, self.ctx.reads.positions
+
+        def unreadable(**args):
+            if world.posts:
+                raise FakeProviderError("BLOCKED_PROVIDER_CONTRACT")
+            return positions(**args)
+        with patch.object(reads, "positions", unreadable):
+            results = self.run_suite()
+        self.assertEqual(results["SW-LIFE-01"], "BLOCKED")
+        self.assertEqual([p["action"] for p in world.posts], ["buy"])
+        rows = [json.loads(line) for line in (self.root / "evidence/evidence.jsonl").read_text().splitlines()]
+        row = next(r for r in rows if r["case_id"] == "SW-LIFE-01")
+        self.assertIn("order accepted", row["note"])
+        self.assertTrue(row["evidence"]["order_accepted"] and row["evidence"]["receipt_ref"])
+        self.assertEqual(row["state_before"]["position"], "0")
+
     def test_pause_case_is_not_verifiable_when_the_account_is_not_paused(self):
         self.world = World(paused=False)
         self.ctx.provider = ReadOnlyProvider(KEY, transport=self.world.transport())

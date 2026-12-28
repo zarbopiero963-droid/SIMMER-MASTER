@@ -23,6 +23,7 @@ PORTFOLIO_DISPATCH = {
     "sm_get_outcomes": "mixed_outcomes",
 }
 _ID = re.compile(r"[A-Za-z0-9_-]{1,128}")
+_NO_OFFSET = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?", re.ASCII)
 _CURSOR = re.compile(r"v1[.](0|[1-9][0-9]{0,4})[.]([a-f0-9]{64})")
 
 
@@ -123,6 +124,14 @@ def _provider_timestamp(value):
         reject("BLOCKED_PROVIDER_CONTRACT")
 
 
+def _resolves_at(value):
+    # Documented as a UTC timestamp, but published without an offset. Only this
+    # field: a missing offset anywhere else stays a contract violation.
+    if type(value) is str and _NO_OFFSET.fullmatch(value):
+        value += "Z"
+    return _provider_timestamp(value)[0]
+
+
 def verify_sim_projection_scope(raw):
     if (("venue" in raw and raw["venue"] != "sim") or
             ("currency" in raw and raw["currency"] not in ("SIM", "$SIM"))):
@@ -221,7 +230,7 @@ class PortfolioReads:
                     reject("BLOCKED_PROVIDER_CONTRACT")
                 used.add(key)
                 asof = row.get("resolves_at") if include_resolves_at else None
-                output.append((market,side,shares,_provider_timestamp(asof)[0] if asof is not None else None))
+                output.append((market,side,shares,_resolves_at(asof) if asof is not None else None))
         return output
 
     def positions(self, *, venue, page_size=50, cursor=None):

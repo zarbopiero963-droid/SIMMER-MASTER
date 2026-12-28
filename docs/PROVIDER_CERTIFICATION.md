@@ -104,6 +104,12 @@ Come si correlano le scritture: il repository restituisce `receipt_ref = sha256(
 
 Nello storico l'identificativo del trade è il campo `id`: è la forma osservata nella certificazione autentica READ_ONLY del 17/12, mentre l'OpenAPI acquisita non tipizza la risposta (`DOCS_UNVERIFIED`). `trade_id` compare solo nella risposta del POST. Il lettore richiede `id`; una riga con anche `trade_id` è accettata solo se i due valori coincidono, altrimenti viene rifiutata come ambigua (issue #102, 102-A). Che il `trade_id` del POST coincida con l'`id` dello storico non è ancora provato: lo stabilisce soltanto la certificazione SIM_WRITE autentica (102-C).
 
+**Precisione osservata (run `sw-20261228-01`, 28/12).** Lo stesso BUY risulta di 4,050559169717788 azioni nello storico e di 4,0505591697 nella posizione, che pubblica 10 decimali. Posizione e trade si confrontano quindi fino all'ultimo decimale pubblicato (`POSITION_STEP`); il run considera proprie le azioni secondo il minore dei due valori. Il saldo (SW-RECON-02) resta confrontato con uguaglianza esatta: come il provider arrotonda l'addebito non è ancora noto, e una differenza deve risultare FAIL.
+
+**`resolves_at`** nelle posizioni SIM arriva senza fuso (`2029-02-13T23:30:00`). Il provider lo documenta come UTC (`docs_acquired/Get_Market.md`): il lettore lo espone con `Z`. Ogni altro orario senza fuso resta rifiutato.
+
+Se il provider accetta l'ordine ma la rilettura fallisce, l'evidenza riporta `order_accepted` e la ricevuta: il caso è BLOCKED e non viene ripetuto.
+
 Un caso non eseguito è `NOT_RUN`, uno non dimostrabile è `NOT_VERIFIABLE`: nessuno dei due è mai un PASS, e il registro rifiuta un PASS per un caso di modalità `NOT_VERIFIABLE`. RO-FREE-01 è PASS solo se gli header di rate limit sono stati osservati e non c'è stato un 429; RO-HIST-01 verifica anche le righe grezze dello storico (agente, `venue=sim`, id unici, stesso numero della proiezione). Atomicità, idempotenza lato provider, persistenza H24 e contabilità completa non sono dichiarate certificate senza prova (vedi i casi `NV`).
 
 ## 5. Matrice dei test (generata da `catalog.py`)

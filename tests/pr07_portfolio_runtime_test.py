@@ -147,6 +147,26 @@ class PortfolioTests(unittest.TestCase):
         self.assertEqual([row["record_id"] for row in out["records"]], ["exact:yes"])
         self.assertFalse(out["page"]["truncated"])
 
+    def test_a_deadline_without_offset_is_the_documented_utc(self):
+        # Shape of the first authentic open SIM position (28/12/2026).
+        for deadline, utc in (("2026-01-01T04:00:00", "2026-01-01T04:00:00Z"),
+                              ("2026-01-01T03:59:59.123456", "2026-01-01T03:59:59.123456Z")):
+            with self.subTest(deadline=deadline):
+                self.f.payloads["/api/sdk/positions"] = {"positions": [dict(POSITION, resolves_at=deadline)]}
+                self.assertEqual(len(self.f.portfolio.positions(venue="sim")["positions"]), 1)
+                row = self.f.portfolio.expiring(hours=4)["records"][0]
+                self.assertEqual({x["field_id"]: x["value"] for x in row["fields"]}["resolves_at"], utc)
+        for deadline in ("2026-13-01T04:00:00", "2026-01-01 04:00:00", "2026-01-01", "2026-01-01T04:00:00\n", "", 0,
+                         "2026-01-01T04:00:00+99:00", "\u0662026-01-01T04:00:00"):
+            with self.subTest(deadline=deadline), self.assertRaises(ProviderError) as err:
+                self.f.payloads["/api/sdk/positions"] = {"positions": [dict(POSITION, resolves_at=deadline)]}
+                self.f.portfolio.positions(venue="sim")
+            self.assertEqual(err.exception.code, "BLOCKED_PROVIDER_CONTRACT")
+        # A trade time without offset is still refused: nothing documents its zone.
+        self.f.payloads["/api/sdk/trades"] = {"trades": [dict(TRADE, created_at="2026-01-01T00:00:00")], "total_count": 1}
+        with self.assertRaises(ProviderError):
+            self.f.portfolio.trades(venue="sim")
+
     def test_expiring_invalid_window_makes_no_request(self):
         for hours in (False, True, 0, 169, 1.0, "4"):
             with self.subTest(hours=hours), self.assertRaises(ProviderError) as err:

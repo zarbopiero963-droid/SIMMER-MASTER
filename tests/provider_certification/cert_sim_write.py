@@ -30,6 +30,8 @@ from .evidence import digest
 from .safety import BuyBudget, CertificationRefused, require_live_off, require_no_live_conflict
 
 ORDER_CASES = ("SW-LIFE-01", "SW-IDEM-01", "SW-LIFE-02", "SW-LIFE-03")
+# Positions are published with 10 decimals, trades with more (authentic run of 28/12).
+POSITION_STEP = Decimal("0.0000000001")
 DERIVED = ("SW-KILL-02", "SW-PAUSE-01", "SW-RECON-01", "SW-RECON-02", "SW-FREE-01")
 
 
@@ -174,7 +176,15 @@ class SimWriteRun:
                                 note=f"{exc.code}: outcome uncertain; reconciled read-only, no retry",
                                 evidence={"new_trades": sorted(set(after["trades"]) - set(before["trades"]))})
             raise StopRun(case_id)
-        after = self.snapshot()
+        try:
+            after = self.snapshot()
+        except Exception as exc:
+            # The order was accepted: say so, or a stopped run looks like one that sent nothing.
+            self.ctx.log.record(case_id, "BLOCKED", state_before=before,
+                                note=getattr(exc, "code", type(exc).__name__)
+                                + ": order accepted, state not re-read; no retry, no further writes",
+                                evidence={"order_accepted": True, "receipt_ref": result["receipt_ref"]})
+            raise StopRun(case_id) from None
         self.require_protected(after)
         new = sorted(set(after["trades"]) - set(before["trades"]))
         matched = [t for t in new if self.d.ref(("simmer-sim-trade:" + t).encode("ascii")) == result["receipt_ref"]]
@@ -220,13 +230,13 @@ class SimWriteRun:
         trade = after["trades"].get(matched[0]) if len(matched) == 1 else None
         bought = Decimal(after["position"]) - Decimal(before["position"])
         # The run owns exactly the shares of ITS trade (correlated by receipt), and
-        # the position must have moved by exactly that much: any other movement is
+        # the position must have moved by that much, to its last published decimal: any other movement is
         # foreign activity and stops the run before a single SELL.
         shares = Decimal(str(trade.get("shares"))) if trade is not None and trade.get("shares") is not None else None
         ok = (len(new) == 1 and trade is not None and trade.get("action") == "buy"
-              and shares is not None and shares > 0 and bought == shares)
+              and shares is not None and shares > 0 and abs(bought - shares) < POSITION_STEP)
         if ok:
-            self.owned += shares
+            self.owned += min(shares, bought)  # never more than either figure
         self.ctx.log.record("SW-LIFE-01", "PASS" if ok else "FAIL", state_before=before, state_after=after,
                             sim_trade_id=matched[0] if matched else None,
                             evidence={"new_trades": len(new), "receipt_matches": len(matched), "trade": trade,
@@ -273,12 +283,12 @@ class SimWriteRun:
         before, after, new, matched = self.write(case_id, self._args("sell", quantity, suffix), buy=False)
         trade = after["trades"].get(matched[0]) if len(matched) == 1 else None
         sold = Decimal(before["position"]) - Decimal(after["position"])
-        exact = sold == Decimal(quantity)
+        exact = abs(sold - Decimal(quantity)) <= POSITION_STEP
         ok = len(new) == 1 and trade is not None and trade.get("action") == "sell" and exact
         if exact:
-            self.owned -= sold
+            self.owned -= Decimal(quantity)
         if full:
-            ok = ok and self.owned == 0 and Decimal(after["position"]) == 0
+            ok = ok and self.owned == 0 and Decimal(after["position"]) <= POSITION_STEP
         self.ctx.log.record(case_id, "PASS" if ok else "FAIL", state_before=before, state_after=after,
                             sim_trade_id=matched[0] if matched else None,
                             evidence={"requested": quantity, "position_delta": str(sold),
