@@ -176,7 +176,9 @@ class _Source:
 
     def _settle(self, payouts, evidence):
         """payouts: token -> exact decimal text, only from an explicit final result."""
-        for token in list(self.tokens):
+        # An outcome nobody follows any more goes first: once the others are settled this market is not asked again.
+        left = [token for token in payouts if token not in self.tokens and self.service.guard(self.engine.has_incident, token)]
+        for token in (*left, *self.tokens):
             self.service.guard(self.engine.settle, token, outcome="RESOLVED", payout=payouts[token],
                                evidence_id=evidence, now_ms=self.service.clock())
         self._state("SETTLED")
