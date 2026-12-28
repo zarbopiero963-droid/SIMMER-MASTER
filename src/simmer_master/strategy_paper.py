@@ -29,7 +29,8 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # it then refuses the account instead of trading without that limit. 2: the settings added after the first release.
 # 3: daily target, losses in a row, longest holding and hours of entry. 4: the start of the game and the change of a price in a rule.
 # 5: slippage, pause after a position, depth in a rule, rules switched off.
-_VERSION = 6  # 6: exclusions of a search for markets, which an older program would not apply
+# 6: markets that a search must not add.
+_VERSION = 6
 _SCHEMA = (
     "CREATE TABLE ps_engine (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, halted INTEGER NOT NULL, halts INTEGER NOT NULL)",
     "CREATE TABLE ps_strategies (id TEXT PRIMARY KEY, token TEXT NOT NULL, spec TEXT NOT NULL, state TEXT NOT NULL,"
