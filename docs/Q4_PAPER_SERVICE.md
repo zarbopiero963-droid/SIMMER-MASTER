@@ -331,6 +331,7 @@ non è in questa tabella viene rifiutato.
 | --- | --- | --- | --- | --- | --- |
 | `bid_micros`, `ask_micros`, `spread_micros` | prezzo, milionesimi | sì | sì | sì | nessun feed PAPER |
 | `bid_qty`, `ask_qty` | quantità al miglior prezzo | sì | sì | sì | nessun feed PAPER |
+| `bid_depth`, `ask_depth` | quantità su tutti i livelli del book ricevuto | sì | sì | sì | nessun feed PAPER |
 | `bid_change_5m`, `_15m`, `_60m`; `ask_change_5m`, `_15m`, `_60m` | variazione percentuale del miglior prezzo rispetto a 5, 15, 60 minuti prima | sì | sì | sì | nessun feed PAPER |
 | `game_minute` | minuto pubblicato | sì | sì | mai vero né falso | nessun feed PAPER |
 | `goals_home`, `goals_away` | gol casa, gol trasferta | sì | sì | mai vero né falso | nessun feed PAPER |

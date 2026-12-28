@@ -25,6 +25,11 @@ Che cosa fa:
   a ogni book, finché serve. Senza `max_price`
   l'acquisto accetta qualunque prezzo; `report` lo mostra come `null`. Le vendite non
   hanno un limite;
+- `max_slippage` (facoltativo): di quanto può salire il prezzo fra la decisione e l'acquisto, come
+  parte del miglior prezzo visto alla decisione. Con 0.02 e prezzo 0,50 si compra fino a 0,51: se il
+  book successivo parte più in alto l'acquisto è perso (`SLIPPAGE`), altrimenti si compra la parte entro il limite. Vale
+  insieme a `max_price`, il più basso dei due. Se alla decisione non c'era un prezzo di acquisto:
+  `SLIPPAGE_UNKNOWN`. Le vendite e le coperture non hanno questo limite;
 - `min_price` (facoltativo, 0–1): nessun acquisto della regola se il miglior prezzo è più basso
   (`MIN_PRICE`), anche quando quel livello è già stato consumato da un'altra strategia. In quote decimali (1/prezzo), `max_price` fissa la quota **minima** e
   `min_price` quella **massima**;
@@ -57,6 +62,9 @@ Che cosa fa:
   ripartire. È una protezione come lo stop loss: vale anche con la strategia sospesa, agisce al
   primo book nuovo dopo la scadenza, non allo scoccare del minuto, e serve un
   book che assorba tutta la quantità e dopo la vendita la regola può comprare di nuovo;
+- `cooldown_minutes` (facoltativo): dopo che una vendita ha chiuso la posizione, nessun nuovo
+  ingresso della regola per questi minuti (`COOLDOWN`). Vale per ogni strategia, quindi per ogni mercato di un
+  gruppo separatamente, anche dopo un riavvio; un nuovo `start` non lo azzera;
 - `entry_hours` (facoltativo): la regola compra solo nella fascia indicata, per esempio
   `{"from": "18:00", "to": "23:30", "zone": "Europe/Rome", "days": [6, 7]}`. Fuori fascia:
   `OUTSIDE_HOURS`, come durante un incidente: l'acquisto non si consuma e i rami di vendita sotto
