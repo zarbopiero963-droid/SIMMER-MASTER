@@ -416,6 +416,9 @@ class StreamTests(unittest.IsolatedAsyncioTestCase):
         with patched:
             await self.feed.paper_snapshot("56")
         self.assertEqual(asked.count("book"), 2)
+        self.books["56"].pop("hash")  # with no sequence and no second hash nothing vouches for the book
+        with self.assertRaisesRegex(FeedError, "RECONCILIATION_REQUIRED"):
+            await self.feed.paper_snapshot("56")
 
     async def test_transition_recovers_legacy_fill_even_when_old_book_forgot_level(self):
         asks = [{"price": "0.45", "size": "1"}]
