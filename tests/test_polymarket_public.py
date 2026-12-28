@@ -271,6 +271,33 @@ class PublicReadTests(unittest.TestCase):
         self.queue({"data": [resolution(resolved_at=stamp, last_update_timestamp=stamp)]})
         self.deny("INVALID_RESPONSE", "resolution", condition=CONDITION)
 
+    def test_game_facts_are_exact_or_absent(self):
+        event = {"live": True, "ended": False, "score": "10-2", "elapsed": "85", "updatedAt": "2026-12-28T16:41:43.918153Z"}
+        calls = []
+
+        def game(rows):
+            def get(method, url, pairs):
+                calls.append((url, dict(pairs)))
+                return 200, json.dumps({"markets": rows}).encode()
+            return PolymarketPublicRead(get, lambda: LOCAL).read("game", version="v2", condition=CONDITION).data
+
+        def row(**change):
+            return market_row(tags=[{"id": "9", "slug": "soccer"}], events=[event | change])
+        self.assertEqual(game([row()]), {"tags": {"soccer"}, "live": True, "score": (10, 2), "elapsed": 85, "updated_ms": 1798476103918})
+        self.assertEqual(calls, [(GAMMA + "/markets/keyset", {"closed": "any", "condition_ids": CONDITION, "include_tag": "true",
+                                                              "limit": "2", "version": "v2"})])
+        for change, field in (({"score": "1:0"}, "score"), ({"score": "1-0 "}, "score"), ({"score": 1}, "score"), ({"score": "-1-0"}, "score"),
+                              ({"elapsed": "HT"}, "elapsed"), ({"elapsed": 85}, "elapsed"), ({"elapsed": ""}, "elapsed"),
+                              ({"updatedAt": "today"}, "updated_ms")):
+            with self.subTest(change):
+                self.assertIsNone(game([row(**change)])[field])
+        for change in ({"live": "true"}, {"live": None}, {"ended": True}):
+            with self.subTest(change):
+                self.assertFalse(game([row(**change)])["live"])
+        for rows in ([], [row(), row()], [row() | {"conditionId": OTHER}]):
+            with self.subTest(len(rows)), self.assertRaisesRegex(ReadError, "INSTRUMENT_MISMATCH"):
+                game(rows)
+
     def test_closed_surface_bounds_and_provider_denials(self):
         for op, args, expected in (
             ("execute", {}, "OPERATION_NOT_AVAILABLE"),

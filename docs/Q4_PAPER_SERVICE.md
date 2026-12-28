@@ -232,6 +232,34 @@ compare `RESULT_UNUSABLE`. Le strategie del mercato regolato si fermano.
   dati di mercato; di Simmer è pubblico solo lo stato del servizio. Questo programma
   non usa credenziali, e una chiave in un processo permanente non è autorizzata.
 
+## Condizioni sulla partita
+
+Oltre al prezzo e alla profondità, una regola può leggere la partita. Quando si crea la strategia, un campo che
+non è in questa tabella viene rifiutato.
+
+| Campo | Significato | Polymarket, calcio | Polymarket, altri sport | Kalshi | SX Bet |
+| --- | --- | --- | --- | --- | --- |
+| `bid_micros`, `ask_micros`, `spread_micros` | prezzo, milionesimi | sì | sì | sì | nessun feed PAPER |
+| `bid_qty`, `ask_qty` | quantità al miglior prezzo | sì | sì | sì | nessun feed PAPER |
+| `game_minute` | minuto pubblicato | sì | mai vero né falso | rifiutato | nessun feed PAPER |
+| `goals_home`, `goals_away` | gol casa, gol trasferta | sì | mai vero né falso | rifiutato | nessun feed PAPER |
+| `goals_total`, `goals_difference` | somma; casa meno trasferta | sì | mai vero né falso | rifiutato | nessun feed PAPER |
+
+- Fonte: riga pubblica del mercato (`score`, `elapsed`, `live`, `updatedAt` dell'evento), letta ogni 15 secondi e
+  solo se una strategia attiva usa questi campi.
+- Un dato assente, scritto in un'altra forma (per esempio `45+2`) o aggiornato dal provider da più di
+  180 secondi rende la condizione **sconosciuta**: la regola non decide. Lo stesso vale prima dell'inizio e a
+  partita finita. Il perché è nell'avviso `GAME_UNAVAILABLE` (`SPORT_UNSUPPORTED`, `GAME_NOT_LIVE`,
+  `GAME_TIME_UNKNOWN` o il codice dell'errore di lettura).
+- Stop loss, take profit, trailing stop e coperture non dipendono dalla partita.
+- Una regola si valuta quando arriva un nuovo book, non al momento del gol. Il punteggio arriva in ritardo rispetto
+  al campo e i prezzi si muovono prima: **non è un modo per anticipare il mercato**.
+- `updatedAt` riguarda l'intero evento: il provider non dichiara a parte l'ora del punteggio.
+- L'ordine casa-trasferta è verificato sul calcio, il 28/12/2026: in 8 partite su 8 con una squadra in vantaggio il mercato
+  le assegnava la probabilità più alta. Per gli altri sport non c'è una prova, quindi non si usa.
+- Kalshi pubblica dati di gioco su un canale separato (`live_data`), non ancora collegato.
+- Il backtest su nastri di prezzi rifiuta questi campi, perché i nastri non li contengono.
+
 ## Selezione automatica dei mercati
 
 Kalshi e Polymarket. Un gruppo appartiene a un solo provider, quello del suo conto; SX Bet non

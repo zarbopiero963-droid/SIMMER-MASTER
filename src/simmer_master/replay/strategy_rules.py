@@ -40,8 +40,10 @@ def _node_count(node):
     return 1 + sum(_node_count(c) for c in node.children)
 
 
-def compile_replay_strategy(strategy: dict) -> tuple[str, tuple[Branch, ...]]:
-    """Validate and compile an R1 recipe without market data or execution."""
+def compile_replay_strategy(strategy: dict, extra=None) -> tuple[str, tuple[Branch, ...]]:
+    """Validate and compile an R1 recipe without market data or execution.
+
+    ``extra``: fields that only the caller can observe; a tape has none of them."""
     if type(strategy) is not dict or set(strategy) != {"version", "market", "branches"}:
         raise TapeError("Invalid rule strategy")
     if type(strategy["version"]) is not int or strategy["version"] != 1:
@@ -50,7 +52,7 @@ def compile_replay_strategy(strategy: dict) -> tuple[str, tuple[Branch, ...]]:
     specs = strategy["branches"]
     if type(specs) is not list or not 1 <= len(specs) <= 8:
         raise TapeError("Invalid number of branches")
-    fields = {name: Field("decimal", timedelta()) for name in REPLAY_FIELD_NAMES}
+    fields = {name: Field("decimal", timedelta()) for name in REPLAY_FIELD_NAMES} | (extra or {})
     branches = []
     names = set()
     required = {"id", "condition", "action", "quantity", "expires_after_s"}

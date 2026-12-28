@@ -33,10 +33,11 @@ from .multiprovider.polymarket_market_stream import (
 from .multiprovider.production_public import KalshiProductionPublicRead
 from .multiprovider.public_read_limits import RateLimitedGET
 from .storage.journal import private_dir
-from .strategy_paper import DENIALS, SETTINGS, EngineError, PaperStrategyEngine
+from .strategy_paper import DENIALS, SETTINGS, EngineError, PaperStrategyEngine, uses_game
 from .strategy_paper_backup import BackupError, backup, restore
 
 _READ_ERRORS = (poly.ReadError, KalshiReadError)
+_GAME_EVERY_S = 15
 _RESULT_EVERY_S, _RATE_PAUSE_S, _MAX_PAUSE_S, _MAX_FILE = 60, 300, 300, 256 * 1024
 _SELECT_EVERY_S = 600
 _PAGE_PAUSE_S = 1  # between two pages: the feeds of the same provider use one channel
@@ -93,6 +94,7 @@ class _Source:
         self.service, self.engine, self.reference, self.freshness = service, engine, reference, freshness_ms
         self.tokens, self.told, self.asked, self.streak, self.noted = {}, False, 0, 0, None
         self.trouble, self.recorded = None, None  # incident to record, and the one already recorded
+        self.game = None  # what the provider last told of the game, if a rule asks for it
         self.view = {"state": "STARTING", "code": None, "accepted": 0, "refused": 0, "restarts": 0, "last_ok_ms": None,
                      "incident": None, "next_try_ms": None}
 
@@ -132,7 +134,7 @@ class _Source:
             self.view["refused"] += 1
             return self._state("DOWN", "BOOK_OLDER_THAN_LAST")  # typically the local clock went back
         self.service.guard(self.engine.serve_cashouts, snapshot, now_ms=now)
-        status = self.service.guard(self.engine.step, snapshot, now_ms=now)["status"]
+        status = self.service.guard(self.engine.step, snapshot, now_ms=now, game=self.game)["status"]
         if status == "NO_QUALIFIED_BOOK":
             return self._refuse(status)
         self.streak = 0
@@ -185,6 +187,8 @@ class _Source:
 
 class PolymarketSource(_Source):
     """Two channels: the socket book must equal an independent REST read (U39)."""
+
+    gameless = None  # why there is no game, already recorded
 
     def name(self):
         return self.reference["condition"]
@@ -265,6 +269,32 @@ class PolymarketSource(_Source):
                      "poly-" + condition[2:])
         return True
 
+    async def _ask_game(self):
+        """The game is a third channel: when it fails the prices go on, and the rules that need it wait."""
+        self.game = None
+        if not self.service.guard(self.engine.wants_game, list(self.tokens)):
+            return
+        try:
+            seen = (await asyncio.to_thread(self.service.readers["POLYMARKET"].read, "game", version=self.reference["protocol_version"],
+                                            condition=self.reference["condition"])).data
+        except poly.ReadError as exc:
+            _refused(exc)
+            return self._no_game(exc.code)
+        if "soccer" not in seen["tags"]:  # elsewhere the order of the score and the clock are not proved
+            return self._no_game("SPORT_UNSUPPORTED")
+        if not seen["live"] or seen["updated_ms"] is None:
+            return self._no_game("GAME_NOT_LIVE" if not seen["live"] else "GAME_TIME_UNKNOWN")
+        values = {} if seen["elapsed"] is None else {"game_minute": seen["elapsed"]}
+        if seen["score"] is not None:
+            home, away = seen["score"]
+            values |= {"goals_home": home, "goals_away": away, "goals_total": home + away, "goals_difference": home - away}
+        self.game, self.gameless = (seen["updated_ms"], values), None
+
+    def _no_game(self, code):
+        if code != self.gameless:
+            self.gameless = code
+            self.service.guard(self.engine.note, "GAME_UNAVAILABLE", now_ms=self.service.clock(), market=self.name(), code=code)
+
     async def run(self):
         service, rest = self.service, self.service.readers["POLYMARKET"]
         row = await asyncio.to_thread(find_market, rest, self.reference["condition"], self.reference["protocol_version"])
@@ -273,7 +303,7 @@ class PolymarketSource(_Source):
             raise FeedDenied("ASSET_MISMATCH")
         if await self._result(feed.assets):
             return
-        checked, connection = time.monotonic(), None
+        checked, connection, asked = time.monotonic(), None, None
         stream = asyncio.create_task(feed.run(service.open_socket))
         try:
             while True:
@@ -285,6 +315,9 @@ class PolymarketSource(_Source):
                     if await self._result(feed.assets):
                         return
                     checked = time.monotonic()
+                if asked is None or time.monotonic() - asked >= _GAME_EVERY_S:
+                    await self._ask_game()
+                    asked = time.monotonic()
                 if connection is not None and feed.generation is not connection:
                     self.view["restarts"] += 1
                     self._state("DOWN", "RECONNECTING")
@@ -792,6 +825,8 @@ def operate(engine, provider, request, *, now, client=""):
     if action == "add_market":
         values["reference"] = SOURCES[provider].check(values["token"], values["reference"])
         return engine.register_market(**values, provider=provider, now_ms=now)
+    if "recipe" in values and provider != "POLYMARKET" and type(values["recipe"]) is dict and uses_game(values["recipe"]):
+        raise ServiceError("FIELD_UNSUPPORTED")  # this provider's feed does not tell the game
     if action in ("create", "edit", "duplicate", "create_hedge"):
         return getattr(engine, action)(values.pop("strategy"), **values, now_ms=now)
     if action == "select_markets" and values["selection"] is not None:

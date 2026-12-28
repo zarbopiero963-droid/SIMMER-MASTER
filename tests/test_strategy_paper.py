@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 from simmer_master.execution.paper import PaperLedger, Snapshot
 from simmer_master.strategy_config import ConfigStore
-from simmer_master.strategy_paper import EngineError, PaperStrategyEngine
+from simmer_master.strategy_paper import uses_game, EngineError, PaperStrategyEngine
 from simmer_master.strategy_runtime import PaperRuntime
 
 TOKEN = "tok"
@@ -36,6 +36,16 @@ def recipe(*branches, market=TOKEN):
 
 
 CHEAP = {"op": "ONCE", "condition": cond("LTE", 500000)}
+
+
+class GameFieldTests(unittest.TestCase):
+    def test_a_tape_of_prices_has_no_game(self):
+        from simmer_master.replay.strategy_rules import compile_replay_strategy
+        rules = recipe(branch({"op": "GTE", "field": "goals_total", "value": 1}))
+        with self.assertRaisesRegex(ValueError, "Unknown field"):
+            compile_replay_strategy(rules)
+        self.assertTrue(uses_game(rules))
+        self.assertFalse(uses_game(recipe(branch(CHEAP))))
 
 
 class EngineTests(unittest.TestCase):
