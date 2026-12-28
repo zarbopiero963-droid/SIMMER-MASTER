@@ -40,7 +40,8 @@ _NAME = {"strategy": _TEXT}
 ACTIONS = {
     "status": ("read", "Whether the PAPER program is alive, and the state of every feed.", {}, ()),
     "report": ("read", "Every strategy: settings, simulated holdings, profit and loss, last book seen and its outcome.", {}, ()),
-    "digest": ("read", "What happened while this client was away: trades, profit and loss, feed failures, crashes and what is unprotected now."
+    "digest": ("read", "What happened while this client was away: trades, profit and loss, feed failures, crashes; and now: a halt, open incidents,"
+               " and in 'unprotected' the shares whose protections cannot act, with the reason."
                " Tell the user, then confirm with digest_seen.", {}, ()),
     "digest_seen": ("read", "Confirm a digest already shown to the user: the next one starts after its 'through'.",
                     {"through": {"type": "integer", "minimum": 0}}, ()),
