@@ -495,6 +495,80 @@ class PrivateOpsTests(unittest.TestCase):
             ops.diagnose(self.config, self.root / "release")
             m.assert_called_once_with(self.root / "release")
 
+    def test_diagnose_ram_counter_snapshot_and_threshold_fail_closed(self):
+        valid = b"MemTotal: 4194304 kB\nMemAvailable: 2097152 kB\n"
+        equal = b"MemTotal: 4194304 kB\nMemAvailable: 1572864 kB\n"
+        below = b"MemTotal: 4194304 kB\nMemAvailable: 1048576 kB\n"
+        zero = b"MemTotal: 4194304 kB\nMemAvailable: 0 kB\n"
+        cases = [
+            ("valid", valid, 4194304, 2097152, "ABOVE_OR_EQUAL_THRESHOLD", 0),
+            ("equal", equal, 4194304, 1572864, "ABOVE_OR_EQUAL_THRESHOLD", 0),
+            ("below", below, 4194304, 1048576, "BELOW_THRESHOLD", 2),
+            ("zero", zero, 4194304, 0, "BELOW_THRESHOLD", 2),
+        ]
+        invalid = {
+            "empty": b"",
+            "over_total": b"MemTotal: 100 kB\nMemAvailable: 2097152 kB\n",
+            "duplicate_available": valid + b"MemAvailable: 0 kB\n",
+            "duplicate_total": valid + b"MemTotal: 4194304 kB\n",
+            "wrong_unit": valid.replace(b"2097152 kB", b"2097152 MB"),
+            "missing_total": b"MemAvailable: 2097152 kB\n",
+            "missing_available": b"MemTotal: 4194304 kB\n",
+            "negative": valid.replace(b"2097152", b"-1"),
+            "plus": valid.replace(b"2097152", b"+2097152"),
+            "malformed": valid.replace(b"2097152", b"no-number"),
+            "bad_label": valid.replace(b"MemAvailable:", b"MemAvailable:suffix"),
+            "extra_field": valid.replace(b"2097152 kB", b"2097152 kB extra"),
+            "zero_total": valid.replace(b"4194304", b"0"),
+            "oversize": valid + b"x" * (65537 - len(valid)),
+        }
+        cases.append(("max_bytes", valid + b"x" * (65536 - len(valid)),
+                      4194304, 2097152, "ABOVE_OR_EQUAL_THRESHOLD", 0))
+        cases.extend((name, raw, None, None, "NOT_VERIFIABLE", 2)
+                     for name, raw in invalid.items())
+        cases.append(("read_error", None, None, None, "NOT_VERIFIABLE", 2))
+        for name, raw, total_kib, avail_kib, status, exit_code in cases:
+            with self.subTest(case=name):
+                reads = []
+                class CounterFile(io.BytesIO):
+                    def read(self, size=-1):
+                        reads.append(size)
+                        self.assert_bound(size)
+                        return super().read(size)
+
+                    @staticmethod
+                    def assert_bound(size):
+                        if size != 65537:
+                            raise AssertionError("MEMINFO_READ_NOT_BOUNDED")
+                def open_counter(path, mode):
+                    self.assertEqual((path, mode), ("/proc/meminfo", "rb"))
+                    if raw is None:
+                        raise OSError("fixture")
+                    return CounterFile(raw)
+                stdout = io.StringIO()
+                with patch("builtins.open", side_effect=open_counter), \
+                        patch.object(setup.shutil, "disk_usage",
+                                     return_value=type("Disk", (), {"free": 4 * 1024**3})()), \
+                        contextlib.redirect_stdout(stdout):
+                    code = ops.main(["diagnose", "--config-dir", str(self.config),
+                                     "--min-ram-mib", "1536", "--min-disk-mib", "1024"])
+                    running_counter = ops._host_available_ram()
+                report = json.loads(stdout.getvalue())
+                self.redact(report)
+                expected_total = total_kib * 1024 if total_kib is not None else None
+                expected_avail = avail_kib * 1024 if avail_kib is not None else None
+                self.assertEqual(report["resource_check"]["ram_total_bytes"], expected_total)
+                self.assertEqual(report["resource_check"]["ram_available_bytes"], expected_avail)
+                self.assertEqual(running_counter, expected_avail)
+                self.assertEqual(report["thresholds"]["ram_available"], status)
+                self.assertEqual(report["thresholds"]["disk_free"], "ABOVE_OR_EQUAL_THRESHOLD")
+                self.assertEqual(report["readiness"], "NOT_VERIFIED")
+                self.assertEqual(report["credentials"], "NOT_INSPECTED")
+                self.assertEqual(report["port_check"], "NOT_RUN")
+                self.assertEqual(report["resource_check"]["resource_h24"], "NOT_RUN")
+                self.assertEqual(code, exit_code)
+                self.assertEqual(reads, [] if raw is None else [65537, 65537])
+
     def test_pin_mismatch_bad_schema_and_noncanonical(self):
         receipt = ops.backup(self.config, self.backup)
         with self.assertRaisesRegex(setup.SetupError, "BACKUP_DIGEST_MISMATCH"):

@@ -26,7 +26,12 @@ Il check legge `setup.json` con le stesse verifiche del bootstrap #163,
 la ricevuta privata della release (quando indicata) e i contatori locali.
 Non legge `introspection-secret` o `read.env` (nemmeno per validarne
 l'esistenza), non costruisce un resource server, non verifica bind, rete,
-credenziali o autenticazione. Il contatore disco è marcato
+credenziali o autenticazione. La RAM totale e disponibile proviene da
+un'unica lettura Linux-visibile di `/proc/meminfo`, delimitata a 64 KiB
+(stesso parser conservativo dell'osservatore). Contatori mancanti, duplicati,
+non coerenti, unità diverse da kB, file troppo grande o errore di lettura
+rendono entrambi i valori non verificabili; non si ricade su fonti alternative.
+Il contatore disco è marcato
 `RELEASE_FILESYSTEM` quando la ricevuta corrisponde, altrimenti
 `CWD_FILESYSTEM`. Il report non contiene percorsi, URL, account o subject.
 Una soglia superata non implica readiness, né H24; se una soglia esplicita
