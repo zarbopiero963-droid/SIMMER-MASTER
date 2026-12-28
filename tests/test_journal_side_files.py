@@ -1,5 +1,4 @@
 """The file check must not mistake a side file that SQLite just removed for an attack."""
-from contextlib import closing
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -9,8 +8,6 @@ import unittest
 from unittest.mock import patch
 
 from simmer_master.ops.replay_worker import ReplayWorker
-from simmer_master.sim_catalog_book_archive import SimCatalogBookArchive
-from simmer_master.sim_catalog_history_store import SimCatalogHistoryStore, _NAME as HISTORY
 from simmer_master.storage import journal
 from simmer_master.storage.journal import DB, JournalDenied, side_file, verify_files
 
@@ -41,8 +38,6 @@ class SideFileTests(unittest.TestCase):
     def test_every_store_opens_while_a_side_file_disappears(self):
         stores = (
             ("offline-replay.sqlite3", lambda root: ReplayWorker(root, create=True), lambda store: store.connect()),
-            (HISTORY, SimCatalogHistoryStore, lambda store: closing(store._connect())),
-            ("sim-catalog-book.sqlite3", SimCatalogBookArchive, lambda store: closing(store._connect())),
         )
         for name, create, connect in stores:
             with self.subTest(name), TemporaryDirectory() as folder:

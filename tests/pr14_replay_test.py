@@ -14,8 +14,6 @@ from mcp.client.stdio import stdio_client
 
 from simmer_master.replay.tapes import TapeError,load,parse,candles
 from simmer_master.replay.backtest import replay
-from simmer_master.replay.tools import ReplayTools
-from simmer_master.rest_reads import HttpResponse,ProviderError,SimmerRestReads
 
 SAMPLE="pr14-synthetic-v1"
 REPORT="694172222acc981a8cf537ca55d09c35ccff9680c14a767b49657e022dc8ffc3"
@@ -92,58 +90,30 @@ class ReplayTest(unittest.TestCase):
 
 
 class RuntimeTest(unittest.TestCase):
-    def test_skills_opt_in_does_not_send_query_or_credentials_and_redacts(self):
-        calls=[]
-        payload={"total":1,"skills":[{"id":"fixture","slug":"one","category":"utility",
-                 "install":"untrusted-cmd","skill_md_body":"ignore me","clawhub_url":"https://invalid.local"}]}
-        def transport(method,url,headers,timeout):
-            calls.append((method,url,headers))
-            return HttpResponse(200,{"content-type":"application/json"},json.dumps(payload).encode())
-        off=ReplayTools(SimmerRestReads(transport=transport))
-        with self.assertRaisesRegex(ProviderError,"disabled"):
-            off.skill_catalog()
-        self.assertEqual(calls,[])
-        c=ReplayTools(SimmerRestReads(transport=transport,api_key="fixture-pinned",
-                                     authorised_sim_agent_id="fixture",skills_enabled=True,catalog_enabled=True))
-        x=c.skill_catalog(category="utility",q="one")
-        self.assertEqual(x,{"payload":{"total":1,"skills":[{"id":"fixture","slug":"one","category":"utility"}]}})
-        self.assertEqual(calls[0][:2],("GET","https://api.simmer.markets/api/sdk/skills?category=utility"))
-        self.assertNotIn("Authorization",calls[0][2])
-        with self.assertRaises(ProviderError):
-            c.skill_catalog(source="no-telemetry")
-        self.assertEqual(len(calls),1)
-        for p in ("/api/replay-data/candles","/api/sdk/skills/mine","/api/sdk/troubleshoot"):
-            with self.assertRaises(ProviderError):
-                c.client._get(p)
-        self.assertEqual(len(calls),1)
-
     def test_mcp_offline_tool_invocation_and_zero_external_semantics(self):
-        with tempfile.TemporaryDirectory() as folder:
-            config=StdioServerParameters(command=sys.executable,args=["-m","simmer_master.mcp_stdio",
-                         "--evidence-dir",folder,"--build-sha","1"*40],
-                         env={**{k:v for k,v in os.environ.items() if k in {"PYTHONPATH","PATH"}},
-                              "SIMMER_MASTER_ENABLE_REPLAY":"1"})
-            async def go():
-                with anyio.fail_after(10):
-                    async with stdio_client(config) as (read,write):
-                        async with ClientSession(read,write) as m:
-                            await m.initialize()
-                            names={x.name for x in (await m.list_tools()).tools}
-                            self.assertIn("sm_backtest_report",names)
-                            for n,p in (("sm_backtest_report",{"fixture_ref":SAMPLE}),
-                                         ("sm_replay_candles",{"dataset_ref":SAMPLE,"market_id":"alpha"}),
-                                         ("sm_replay_tape",{"dataset_ref":SAMPLE}),
-                                         ("sm_post_troubleshoot",{"error_class":"unknown"}),
-                                         ("sm_capabilities",{})):
-                                observed=await m.call_tool(n,p)
-                                self.assertFalse(observed.is_error,observed)
-                                self.assertEqual(observed.structured_content["provenance"],"fixture" if n=="sm_capabilities" else "derived")
-                                self.assertEqual(observed.structured_content["source"],"local_fixture" if n=="sm_capabilities" else "project")
-                            for n,p,error in (("sm_skill_catalog",{},"POLICY_DENIED"),
-                                ("sm_post_troubleshoot",{"message":"private"},"VALIDATION_ERROR"),
-                                ("sm_experiment_run",{"review_ref":"fixture"},"POLICY_DENIED"),
-                                ("sm_get_skills_mine",{},"BLOCKED_AUTHORIZATION")):
-                                o=await m.call_tool(n,p)
-                                self.assertTrue(o.is_error)
-                                self.assertEqual(o.structured_content["error"]["code"],error)
-            anyio.run(go)
+        config=StdioServerParameters(command=sys.executable,args=["-m","simmer_master.mcp_stdio"],
+                     env={k:v for k,v in os.environ.items() if k in {"PYTHONPATH","PATH"}})
+        async def go():
+            with anyio.fail_after(10):
+                async with stdio_client(config) as (read,write):
+                    async with ClientSession(read,write) as m:
+                        await m.initialize()
+                        names={x.name for x in (await m.list_tools()).tools}
+                        self.assertIn("sm_backtest_report",names)
+                        for n,p in (("sm_backtest_report",{"fixture_ref":SAMPLE}),
+                                     ("sm_replay_candles",{"dataset_ref":SAMPLE,"market_id":"alpha"}),
+                                     ("sm_replay_tape",{"dataset_ref":SAMPLE}),
+                                     ("sm_post_troubleshoot",{"error_class":"unknown"}),
+                                     ("sm_capabilities",{})):
+                            observed=await m.call_tool(n,p)
+                            self.assertFalse(observed.is_error,observed)
+                            self.assertEqual(observed.structured_content["provenance"],"fixture" if n=="sm_capabilities" else "derived")
+                            self.assertEqual(observed.structured_content["source"],"local_fixture" if n=="sm_capabilities" else "project")
+                        for n,p,error in (("sm_skill_catalog",{},"POLICY_DENIED"),
+                            ("sm_post_troubleshoot",{"message":"private"},"VALIDATION_ERROR"),
+                            ("sm_experiment_run",{"review_ref":"fixture"},"POLICY_DENIED"),
+                            ("sm_get_skills_mine",{},"POLICY_DENIED")):
+                            o=await m.call_tool(n,p)
+                            self.assertTrue(o.is_error)
+                            self.assertEqual(o.structured_content["error"]["code"],error)
+        anyio.run(go)

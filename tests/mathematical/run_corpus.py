@@ -1,4 +1,4 @@
-"""Reproducible synthetic HARD_MATHEMATICAL corpus; never accesses Simmer."""
+"""Reproducible synthetic HARD_MATHEMATICAL corpus; no provider."""
 import argparse
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -9,8 +9,8 @@ import random
 
 from simmer_master.execution.dutching import quote_plan
 from simmer_master.markets.correct_score import Quote, ScoreBook
-from simmer_master.rest_reads import ProviderError
-from simmer_master.settlement_sim import SettlementObservation, reconcile_settlement
+from simmer_master.provider_http import ProviderError
+from simmer_master.settlement.accounting import SettlementObservation, reconcile_settlement
 
 SEED = 248377917
 NOW = datetime(2026,1,1,tzinfo=timezone.utc)
