@@ -4,6 +4,7 @@ from fractions import Fraction as F
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 from simmer_master.execution.paper import PaperLedger
 from simmer_master.strategy_paper import EngineError, PaperStrategyEngine
@@ -260,11 +261,12 @@ class GroupTests(Base):
         self.assertEqual(self.total()["unprotected"], ["g.a", "h"])
 
     def test_two_groups_never_give_their_markets_the_same_name(self):
-        """#257 R1-3."""
+        """#257 R1-3. "a.b" is a name given before #258 R2-2: the rules never accepted it."""
         self.engine.register_market("a.b", token="tx", provider="KALSHI", reference={"ticker": "X"}, now_ms=1)
-        for group, market in (("g", "a.b"), ("g.a", "b")):
-            self.engine.create_group(group, now_ms=1, **self.settings)
-            self.engine.add_group_market(group, market=market, now_ms=1)
+        with patch.object(self.engine, "_ruled", return_value=True):
+            for group, market in (("g", "a.b"), ("g.a", "b")):
+                self.engine.create_group(group, now_ms=1, **self.settings)
+                self.engine.add_group_market(group, market=market, now_ms=1)
         self.assertEqual(len(self.states()), 2)
 
     def test_adding_a_market_starts_nothing_and_a_start_brings_it_in(self):

@@ -13,6 +13,7 @@ import json
 
 from .execution.paper import PaperLedger, Snapshot, _TOKEN, _decimal, _digest, _json, _ts
 from .replay.strategy_rules import OfflineRuleStream, compile_replay_strategy
+from .replay.tapes import TapeError, ident
 from .storage.journal import KEY, match
 from .strategy_config import identifier
 from .strategy_rules import Observation
@@ -287,6 +288,8 @@ class PaperStrategyEngine:
             bound = con.execute("SELECT token FROM ps_markets WHERE market=?", (identifier(market),)).fetchone()
             if bound is None:
                 raise EngineError("ENGINE_MARKET")
+            if not self._ruled(market):
+                raise EngineError("ENGINE_MARKET_NAME")
             strategy, member = self._member(group, spec, market)
             self._insert(con, strategy, bound[0], market, member, now_ms)
             if self._trading(con, group) > spec["max_markets"]:
@@ -339,7 +342,9 @@ class PaperStrategyEngine:
                        else "TOKEN_UNSUPPORTED" if not _TOKEN.fullmatch(token)
                        else "FINISHED" if self._ledger._untradeable(con, token)
                        else "MARKET_BOUND" if row and row[1:] != key
+                       else "NAME_UNSUPPORTED" if not self._ruled(market)
                        else "NAME_TAKEN" if con.execute("SELECT 1 FROM ps_strategies WHERE id=?", (strategy,)).fetchone()
+                       or row is None and con.execute("SELECT 1 FROM ps_markets WHERE market=?", (market,)).fetchone()
                        else "NO_PLACE" if len(added) >= places else None)
                 if why:
                     left[why] += 1
@@ -391,6 +396,14 @@ class PaperStrategyEngine:
             "SELECT h.parent FROM ps_hedges h JOIN ps_strategies s ON s.id=h.strategy WHERE s.state!='RUNNING'")}
         return [row["id"] for row in self._members(con, group)
                 if Fraction(row["qty"]) and (row["state"] == "STOPPED" or row["id"] in idle)]
+
+    @staticmethod
+    def _ruled(market):
+        """Whether the rules accept this name of a market: with another one they would never decide."""
+        try:
+            return bool(ident(market))
+        except TapeError:
+            return False
 
     @staticmethod
     def _member(group, spec, market):
