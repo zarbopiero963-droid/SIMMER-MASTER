@@ -123,3 +123,12 @@ test('the command line runs only the listed reads and hides every other error',a
   }
  }finally{await rm(home,{recursive:true,force:true});}
 });
+test('every refused status has one closed code and never the remote text',async()=>{
+ const {statusFailure}=await import('./read-resilience.mjs');
+ for(const [status,code] of [[502,'READ_UPSTREAM_UNAVAILABLE'],[503,'READ_UPSTREAM_UNAVAILABLE'],[504,'READ_UPSTREAM_UNAVAILABLE'],
+  [429,'READ_RATE_LIMITED'],[401,'READ_ACCESS_DENIED'],[403,'READ_ACCESS_DENIED'],[404,'READ_HTTP_ERROR'],[500,'READ_HTTP_ERROR']]){
+  const failure=statusFailure(status);
+  assert.deepEqual([failure.code,failure.httpStatus,failure.message],[code,status,code]);
+ }
+ for(const status of [200,302,600,'503',undefined])assert.equal(statusFailure(status).httpStatus,undefined);
+});
