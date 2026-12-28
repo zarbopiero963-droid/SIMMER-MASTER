@@ -24,6 +24,9 @@ jobs:
           python-version: '3.12'
       - run: python3 -m pip install .
       - run: PYTHONPATH=tests python3 -m unittest test_mcp_vps_install -v
+      # Hosted runners may leave /opt writable by everyone; the installer rightly
+      # refuses such an ancestor. A clean host needs no change.
+      - run: stat -c '%a %U %n' /opt && sudo chmod go-w /opt
       - run: bash ops/mcp-vps/prove-systemd.sh
   debian:
     runs-on: ubuntu-24.04
