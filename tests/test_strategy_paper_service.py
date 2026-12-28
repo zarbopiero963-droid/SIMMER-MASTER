@@ -839,6 +839,7 @@ class LocalSafetyRegressionTests(ServiceCase):
             clock.monotonic.return_value += 600  # and one that lasts is told again, once
             for _ in range(3):
                 await source._ask_game()
+                clock.monotonic.return_value += 600
             self.assertEqual((len(codes()), codes()[2]), (3, codes()[0]))
 
     async def test_an_accounting_error_of_the_game_is_never_lost(self):

@@ -154,6 +154,7 @@ class BackupTests(unittest.TestCase):
         with self.assertRaisesRegex(BackupError, "^BACKUP_DAMAGED$"):
             restore(self.moved, self.copy, now_ms=2)
         self.closed()
+        self.assertEqual(len(list((self.home / "new").glob(".paper-restore-*"))), 1)  # of the dead one, not of this one too
         self.assertEqual(sum(path.name.startswith("paper-v1-") for path in (self.home / "new").iterdir()), 1)  # #271 R3-3: not lost
         restore(self.moved, self.copy.with_name("good"), now_ms=3)
         self.whole()
