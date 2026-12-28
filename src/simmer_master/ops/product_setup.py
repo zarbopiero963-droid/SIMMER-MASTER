@@ -218,16 +218,30 @@ def _port_status(port):
     return "LOOPBACK_BIND_AVAILABLE_AT_CHECK"
 
 
-def _resources(release_dir=None):
-    try: total=os.sysconf("SC_PHYS_PAGES")*os.sysconf("SC_PAGE_SIZE")
-    except (OSError,ValueError): total=None
-    available=None
+def _host_memory_counters():
+    """Read both Linux-visible RAM counters from a single bounded snapshot."""
     try:
-        for line in Path("/proc/meminfo").read_text().splitlines():
-            if line.startswith("MemAvailable:"):
-                available=int(line.split()[1])*1024
-                break
-    except (OSError,ValueError,IndexError): pass
+        with open("/proc/meminfo", "rb") as stream:
+            raw = stream.read(65537)
+        if not raw or len(raw) > 65536:
+            return None, None
+        counters = []
+        for field in (b"MemTotal:", b"MemAvailable:"):
+            values = [line.split() for line in raw.splitlines() if line.startswith(field)]
+            if (len(values) != 1 or len(values[0]) != 3 or values[0][0] != field
+                    or values[0][2] != b"kB" or not values[0][1].isdigit()):
+                return None, None
+            counters.append(int(values[0][1]))
+        total, available = counters
+        if total > 0 and 0 <= available <= total:
+            return total * 1024, available * 1024
+    except (OSError, ValueError):
+        pass
+    return None, None
+
+
+def _resources(release_dir=None):
+    total,available=_host_memory_counters()
     disk_scope="RELEASE_FILESYSTEM" if release_dir is not None else "CWD_FILESYSTEM"
     try: disk=shutil.disk_usage(release_dir if release_dir is not None else ".").free
     except (OSError,ValueError,TypeError): disk=None

@@ -257,22 +257,8 @@ def _boottime_ns():
 
 
 def _host_available_ram():
-    try:
-        with open("/proc/meminfo", "rb") as stream:
-            raw = stream.read(65537)
-        if not raw or len(raw) > 65536:
-            return None
-        counters = []
-        for field in (b"MemTotal:", b"MemAvailable:"):
-            values = [line.split() for line in raw.splitlines() if line.startswith(field)]
-            if (len(values) != 1 or len(values[0]) != 3 or values[0][2] != b"kB"
-                    or not values[0][1].isdigit()):
-                return None
-            counters.append(int(values[0][1]))
-        total, available = counters
-        return available * 1024 if total > 0 and 0 <= available <= total else None
-    except (OSError, ValueError):
-        return None
+    _, available = setup._host_memory_counters()
+    return available
 
 
 def _sample_resources(fd):
