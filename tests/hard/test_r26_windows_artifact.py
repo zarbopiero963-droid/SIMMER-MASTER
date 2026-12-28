@@ -176,6 +176,60 @@ class ArtifactOnlyFixture(unittest.TestCase):
         self.assertFalse(wrong.exists())
 
     @unittest.skipUnless(os.name == "nt", "requires actual Windows junction and NTFS ACL")
+    def test_windows_input_wheelhouse_junction_denied(self):
+        # Verification only: the existing empty wheel is never installed.
+        ordinary = self.invoke(sys.executable, "-I", INSTALLER, self.bundle, self.pin)
+        self.assertEqual(ordinary.returncode, 0)
+        self.assertEqual(json.loads(ordinary.stdout), {"application_wheel": NAME,
+                         "verified_wheels": 1, "installed": False})
+        actual = self.private / "actual wheelhouse"
+        wheels = self.bundle / "wheels"
+        wheels.rename(actual)
+        original = (actual / NAME).read_bytes()
+        manifest = self.bundle / "manifest.json"
+        original_manifest = manifest.read_bytes()
+        seal_bundle = self.private / "seal junction bundle"
+        seal_bundle.mkdir()
+        seal_wheels = seal_bundle / "wheels"
+        for link in (wheels, seal_wheels):
+            run = subprocess.run([self.bin_env["COMSPEC"], "/d", "/c", "mklink", "/J",
+                                  str(link), str(actual)], env=self.bin_env, cwd=self.private,
+                                 capture_output=True, text=True, timeout=30)
+            self.assertEqual(run.returncode, 0, "native input junction creation failed")
+            self.addCleanup(link.rmdir)  # unlink fixture only, not its target
+            self.assertTrue(link.lstat().st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+        deny = self.invoke(sys.executable, "-I", INSTALLER, self.bundle, self.pin)
+        self.assertNotEqual(deny.returncode, 0)
+        self.assertIn("Invalid wheelhouse directory", deny.stderr)
+        self.assertEqual(deny.stdout, "")
+        # Isolated Python deliberately excludes script directory from sys.path.
+        # Add only trusted source path explicitly; no application import.
+        seal_script = INSTALLER.with_name("seal.py")
+        entry = ("import runpy,sys; from pathlib import Path; "
+                 "script=Path(sys.argv[1]); sys.path.insert(0,str(script.parent)); "
+                 "sys.argv=sys.argv[1:]; runpy.run_path(str(script),run_name='__main__')")
+        plain_bundle = self.private / "seal ordinary bundle"
+        (plain_bundle / "wheels").mkdir(parents=True)
+        (plain_bundle / "wheels" / NAME).write_bytes(original)
+        sealed = self.invoke(sys.executable, "-I", "-B", "-c", entry, seal_script, plain_bundle)
+        self.assertEqual(sealed.returncode, 0)
+        sealed_pin = hashlib.sha256((plain_bundle / "manifest.json").read_bytes()).hexdigest()
+        self.assertEqual(sealed.stdout.strip(), sealed_pin)
+        check = self.invoke(sys.executable, "-I", INSTALLER, plain_bundle, sealed_pin)
+        self.assertEqual(check.returncode, 0)
+        wrong = self.invoke(sys.executable, "-I", INSTALLER, plain_bundle, "0" * 64)
+        self.assertNotEqual(wrong.returncode, 0)
+        self.assertIn("Manifest SHA-256 mismatch", wrong.stderr)
+        denied_seal = self.invoke(sys.executable, "-I", "-B", "-c", entry, seal_script, seal_bundle)
+        self.assertNotEqual(denied_seal.returncode, 0)
+        self.assertIn("Supply a regular wheelhouse directory", denied_seal.stderr)
+        self.assertEqual(denied_seal.stdout, "")
+        self.assertFalse((seal_bundle / "manifest.json").exists())
+        self.assertEqual(manifest.read_bytes(), original_manifest)
+        self.assertEqual((actual / NAME).read_bytes(), original)
+        self.assertEqual({p.name for p in actual.iterdir()}, {NAME})
+
+    @unittest.skipUnless(os.name == "nt", "requires actual Windows junction and NTFS ACL")
     def test_windows_junction_ancestor_and_linux_inventory_denied(self):
         actual = self.private / "actual"
         actual.mkdir()
