@@ -133,7 +133,9 @@ un protocollo idempotente verificato.
 Se un altro processo tiene occupato il registro, la lettura degli avvisi attende
 al massimo 0,05 s e la conferma 0,5 s per conto, invece di 5 s: feed e protezioni
 PAPER non restano fermi per gli avvisi. Il conto risulta `FAILED` e si riprova al
-giro successivo; una conferma mancata ripete gli avvisi, non li perde. Le altre
+giro successivo; una conferma mancata ripete gli avvisi, non li perde. All'arresto
+non c'è un giro successivo: il programma attende il registro per circa 4 s in tutto,
+per l'insieme dei conti; ciò che resta viene inviato all'avvio seguente. Le altre
 operazioni sul registro conservano l’attesa di 5 s. Resta un limite: un callback
 che non ritorna trattiene gli avvisi dei conti successivi, non il programma.
 

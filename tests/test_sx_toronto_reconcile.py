@@ -225,6 +225,19 @@ class ReconcileTests(unittest.TestCase):
         self.add(2, status="INACTIVE", reason="SOMETHING_NEW")
         self.assertEqual(self.one("i2"), ("NOT_ACCEPTED", "INVIATO", None, STAKE))
 
+    def test_a_refused_view_is_not_called_read_because_of_its_time(self):
+        """Codex 8136361522: two rounds in the same millisecond, and the second contradicts the first."""
+        self.add(1, status="INACTIVE", reason="FILLED", remaining=0)
+        self.fill(1, "a", STAKE)
+        self.assertEqual(self.one()[0], "READ")
+        self.now -= 1  # ``one`` moves on by a second: the same instant again
+        self.assertEqual(self.one()[0], "READ")  # the same view is accepted again
+        self.order(1, remaining=STAKE)
+        self.now -= 1
+        self.assertEqual(self.one(), ("NOT_ACCEPTED", "ESITO_INCERTO", "TERMINAL_FULL", STAKE))
+        self.order(1, "INACTIVE", "FILLED", 0, revision=1)
+        self.assertEqual(self.one(), ("READ", "CONFERMATO", "TERMINAL_FULL", STAKE))
+
     def test_open_orders_are_read_before_those_waiting_for_settlement(self):
         for number in (1, 2):
             self.add(number, status="INACTIVE", reason="FILLED", remaining=0)
@@ -289,7 +302,7 @@ class ReconcileTests(unittest.TestCase):
 
     def test_an_unusable_ledger_is_not_an_answer_of_the_provider(self):
         self.add(1)
-        with patch.object(self.journal, "observe", side_effect=sqlite3.OperationalError("database is locked")):
+        with patch.object(self.journal, "accept_view", side_effect=sqlite3.OperationalError("database is locked")):
             with self.assertRaises(sqlite3.OperationalError):
                 self.reconciler().run()
 
@@ -387,7 +400,7 @@ class ReconcileTests(unittest.TestCase):
         self.order(1, "INACTIVE", "SOMETHING_NEW")
         self.now += 1
         self.assertEqual(run(self.root / "journal.sqlite3")[0], 1)
-        with patch.object(SXSingleJournal, "observe", side_effect=sqlite3.OperationalError):
+        with patch.object(SXSingleJournal, "accept_view", side_effect=sqlite3.OperationalError):
             self.assertEqual(run(self.root / "journal.sqlite3"), (2, "", "SX_TORONTO_RECONCILE_BLOCKED\n"))
         self.assertEqual(run(self.root / "mistyped"), (2, "", "SX_TORONTO_RECONCILE_BLOCKED\n"))
         self.assertFalse((self.root / "mistyped").exists())

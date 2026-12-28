@@ -716,14 +716,14 @@ class PaperStrategyEngine:
                             "recipe", "max_quantity", "max_positions", "stop_loss", "take_profit", "trailing_stop", "hedge")},
                         "incident": row["token"] in unsafe} for row in rows]}
 
-    def undelivered(self):
+    def undelivered(self, *, wait_s=_NOTICE_READ_S):
         """Notices not yet confirmed with delivered(); a crash in between repeats them, never loses them."""
-        with self._ledger._connect(wait_s=_NOTICE_READ_S) as con:
+        with self._ledger._connect(wait_s=max(wait_s, _NOTICE_READ_S)) as con:
             last = con.execute("SELECT seq FROM ps_delivered").fetchone() or (0,)
             return self._events(con, last[0], 100, True)
 
-    def delivered(self, seq):
-        with self._ledger._connect(wait_s=_NOTICE_CONFIRM_S) as con:
+    def delivered(self, seq, *, wait_s=_NOTICE_CONFIRM_S):
+        with self._ledger._connect(wait_s=max(wait_s, _NOTICE_CONFIRM_S)) as con:
             con.execute("INSERT INTO ps_delivered VALUES (1,?) ON CONFLICT(id) DO UPDATE SET seq=max(seq,excluded.seq)", (seq,))
 
     def events(self, *, after=0, limit=100, notices=False):

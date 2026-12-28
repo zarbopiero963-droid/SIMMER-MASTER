@@ -338,7 +338,7 @@ class PaperService:
         self.publish, self.notify, self.clock, self.open_socket = publish, notify, clock, open_socket
         self.started, self.sources, self.unbound, self.leaving = clock(), {}, {}, []
         self.retired = {}  # retain diagnostic evidence until the task is fully retired
-        self.telling, self.exposed = None, {}
+        self.telling, self.exposed, self._notices_end = None, {}, None
         # A newly started process has not inspected its local notification
         # queues. Keep per-account diagnostic health, not a financial state.
         self._notice_states = dict.fromkeys(accounts, "WAITING")
@@ -457,7 +457,7 @@ class PaperService:
         loop = asyncio.get_running_loop()
         for account, (_, _, engine) in self.accounts.items():
             try:
-                notices = self.guard(engine.undelivered)
+                notices = self.guard(engine.undelivered, wait_s=self._patience())
             except FeedError as exc:
                 if str(exc) != "LEDGER_BUSY":
                     raise
@@ -491,7 +491,7 @@ class PaperService:
             # or if the process stops in the delivery/confirmation window.
             if last is not None:
                 try:
-                    self.guard(engine.delivered, last)
+                    self.guard(engine.delivered, last, wait_s=self._patience())
                 except FeedError as exc:
                     if str(exc) != "LEDGER_BUSY":
                         raise
@@ -499,8 +499,13 @@ class PaperService:
                     continue
             self._notice_state(account, "OK" if complete else "FAILED")
 
+    def _patience(self):
+        """No later round follows the stop, so a busy ledger is waited for: one limit for all accounts."""
+        return 0 if self._notices_end is None else self._notices_end - time.monotonic()
+
     async def _last_notices(self):
         """A short wait for the notices of the stop itself; what remains is sent at the next start."""
+        self._notices_end = time.monotonic() + 2 * _NOTICE_WAIT_S
         for _ in range(2):  # one may be on its way, and it does not hold the last ones
             with suppress(FeedError):
                 self._tell()
