@@ -249,7 +249,8 @@ ledger, quindi resta anche dopo un riavvio.
    suo prezzo reale: una perdita maturata durante il guasto può superare la soglia.
 4. Dopo tre book validi l'incidente si chiude e gli ingressi riprendono. Una regola
    `ONCE` non si consuma mentre gli ingressi sono bloccati, e i rami di vendita sotto un acquisto bloccato restano attivi.
-5. Anche il risultato del mercato chiude l'incidente, pure su un esito che nessuna strategia segue più. Dopo la
+5. Anche il risultato del mercato chiude l'incidente, pure su un esito che nessuna strategia segue più, purché ne sia seguito l'altro: se nessuno segue
+   il mercato il risultato non viene letto. Dopo la
    conclusione su quell'esito non se ne aprono altri.
 
 Le protezioni non si duplicano: ogni book è valutato una volta per strategia.
@@ -365,18 +366,18 @@ non è in questa tabella viene rifiutato.
   quel provider. In entrambi i casi si fermano anche le protezioni e la posizione compare tra quelle non protette.
 - **Variazioni di prezzo:** `ask_change_15m` maggiore o uguale a 10 vuol dire che il miglior prezzo di acquisto è salito di almeno il 10% in un quarto d'ora
   (da 0,40 a 0,44; in quote decimali è una **discesa**, da 2,50 a 2,27). È relativa al prezzo di allora, non in punti, ed è arrotondata a sei decimali.
-  Serve l'intera finestra di osservazione continua: dopo un avvio, un incidente, un `halt`, una riapertura del feed o più di un minuto senza
+  Serve l'intera finestra di osservazione continua: dopo un avvio, un incidente, un `halt`, una riapertura del feed, un salto dell'orologio locale o più di un minuto senza
   un prezzo valido (con `poll_ms` alto, tre giri) la condizione è sconosciuta
   finché non sono passati di nuovo 5, 15 o 60 minuti. Conta l'ora in cui il programma ha visto il prezzo. Rifiuti più brevi di
   così non azzerano la finestra. Su prezzi molto bassi un solo centesimo è già una variazione grande.
 - **`minutes_to_start`** è l'orario in calendario, non il fischio d'inizio: con un ritardo diventa negativo a partita non
-  cominciata, e se il provider sposta la partita segue il nuovo orario. Esempio: solo nell'ultima ora prima dell'inizio, `BETWEEN` 0 e 60. Fonte Polymarket:
-  orario del mercato, solo se il suo unico evento pubblica lo stesso; letto ogni 15 secondi circa. Fonte Kalshi: `start_date`
+  cominciata, e se il provider sposta la partita segue il nuovo orario. Esempio: solo nell'ultima ora prima dell'inizio, `BETWEEN` 0 e 59 (a 60 minuti e mezzo il valore è ancora 60). Fonte Polymarket:
+  orario del mercato, solo se il suo unico evento pubblica lo stesso; letto ogni 15 secondi circa; una risposta con `updatedAt` più vecchio di una già vista è ignorata. Fonte Kalshi: `start_date`
   dell'unica `milestone` dell'evento; letto ogni 5 minuti circa. Se manca la condizione è sconosciuta (`GAME_UNAVAILABLE`,
   codice `START_UNKNOWN`); se la lettura fallisce l'ultimo orario vale ancora 10 minuti.
 - **Ordine dei rami:** si valutano dall'alto e un ramo sconosciuto ferma quelli sotto. Mettere le regole sulla partita
   dopo quelle sul solo prezzo, altrimenti queste non scattano finché la partita non è in corso.
-- `CROSS_ABOVE` e `CROSS_BELOW` su questi campi sono rifiutati (`ENGINE_GAME_CROSS`): usare `GTE` o `LTE` dentro `ONCE`.
+- `CROSS_ABOVE` e `CROSS_BELOW` sui campi della partita e su `minutes_to_start` sono rifiutati (`ENGINE_GAME_CROSS`): usare `GTE` o `LTE` dentro `ONCE`.
 - Una regola si valuta quando arriva un nuovo book, non al momento del gol. Il punteggio arriva in ritardo rispetto
   al campo e i prezzi si muovono prima: **non è un modo per anticipare il mercato**.
 - `updatedAt` riguarda l'intero evento: il provider non dichiara a parte l'ora del punteggio.
