@@ -33,7 +33,7 @@ Gli altri vincoli restano invariati:
 - la rotta è fissa (`POST /api/sdk/trade`), con `follow_redirects=False` e `retries=0`;
 - il profilo operatore accetta solo `SIM/sim`.
 
-## 3. Kill switch locale delle automazioni SIM (`execution/sim_kill_switch.py`)
+## 3. Kill switch locale delle automazioni SIM (`execution/kill_switch.py`)
 
 - Ferma **solo** gli ordini automatici (grant di strategia, compresi i cashout di strategia) prima di journal, letture provider e rete. Errore: `POLICY_DENIED`, fase `local_kill_switch`. Per il cashout di strategia (`SimClose`) il controllo avviene all'inizio della chiusura, prima del preflight e della lettura `/api/sdk/positions`, su entrambi i canali (`SimPost` e `ProviderSimPost`): 0 GET, 0 POST, nessun journal.
 - Gli ordini SIM manuali (intent singolo autorizzato) non sono mai bloccati.
@@ -45,9 +45,9 @@ Gli altri vincoli restano invariati:
 - Limite noto (non bloccante): a livello di libreria `SimOrders.for_strategy` accetta ancora `kill_switch=None` per i chiamanti interni e i test; l'unico punto di ingresso operativo (`mcp_stdio`) lo rende obbligatorio.
 
 ```
-python -m simmer_master.execution.sim_kill_switch PATH --status
-python -m simmer_master.execution.sim_kill_switch PATH --halt
-python -m simmer_master.execution.sim_kill_switch PATH --resume
+python -m simmer_master.execution.kill_switch PATH --status
+python -m simmer_master.execution.kill_switch PATH --halt
+python -m simmer_master.execution.kill_switch PATH --resume
 ```
 
 La pausa account del provider (`account-pause.mjs`, solo anteprima) **non** sostituisce questo switch: secondo Support non ferma SIM.

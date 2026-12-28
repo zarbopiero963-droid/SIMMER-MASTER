@@ -9,6 +9,8 @@ import stat
 from contextlib import contextmanager, closing
 from pathlib import Path
 
+from .strategy_config import RETIRED
+
 
 class DraftError(ValueError):
     pass
@@ -83,11 +85,14 @@ class DraftStore:
             raise DraftError("Explicit draft access mode required")
         self._read_only = read_only
         self._scope = json.dumps(tuple(map(_id, (subject, provider, environment, account))))
+        self._retired = provider.lower() in {name for name, _ in RETIRED}
         self._path = Path(path).absolute()
         if self._read_only or existing_only or access_guard is not None:
             with self._tx():
                 pass
             return
+        if self._retired and not self._path.exists():
+            raise DraftError("Provider removed: no new draft archive")
         try:
             fd = os.open(self._path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         except FileExistsError:
@@ -172,6 +177,11 @@ class DraftStore:
         except (sqlite3.Error, OSError) as exc:
             raise DraftError("Draft storage unavailable") from exc
 
+    def _writable(self):
+        # Access grants stay possible: the owner still reads old drafts and copies them out.
+        if self._retired:
+            raise DraftError("Provider removed: its drafts can only be read")
+
     @staticmethod
     def _result(draft, revision, payload, state="DRAFT"):
         return {"id": draft, "revision": revision, "state": state,
@@ -204,6 +214,7 @@ class DraftStore:
     def prepare_delete(self, draft, *, expected_revision):
         """Issue a revision-scoped confirmation for logical removal only."""
         draft, expected = _id(draft), _revision(expected_revision)
+        self._writable()
         with self._tx(write=True) as db:
             head = self._head(db, draft)
             if head is None or head[0] != expected or head[2] == "REMOVED":
@@ -232,6 +243,7 @@ class DraftStore:
                source=None, source_id=None, state="DRAFT", confirmation=None):
         draft, request = _id(draft), _id(request)
         expected = _revision(expected_revision)
+        self._writable()
         with self._tx(write=True) as db:
             prior = db.execute("""SELECT r.draft,r.revision,v.payload,v.state,r.operation
                 FROM b1_draft_requests r JOIN b1_draft_revisions v
@@ -455,6 +467,7 @@ class DraftStore:
         if record["state"] != "DRAFT":
             raise DraftError("Draft is not editable")
         summary = _encode(self._validate_for_review(record["payload"]))
+        self._writable()
         with self._tx(write=True) as db:
             if self._current_revision(db, draft) != expected:
                 raise DraftError("Draft revision conflict")
@@ -484,6 +497,7 @@ class DraftStore:
         """
         draft, review = _id(draft), _id(review_id)
         revision = _revision(revision)
+        self._writable()
         with self._tx(write=True) as db:
             row = db.execute("""SELECT r.summary,c.review FROM b1_draft_reviews r
                 LEFT JOIN b1_draft_confirmations c ON (c.scope,c.review)=(r.scope,r.review)

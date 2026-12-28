@@ -25,8 +25,7 @@ async def run():
     handshakes, series = [], []
     with tempfile.TemporaryDirectory() as d:
         params = StdioServerParameters(command=sys.executable,
-                                       args=["-m", "simmer_master.mcp_stdio",
-                                             "--build-sha", "1"*40, "--evidence-dir", d], env=ENV)
+                                       args=["-m", "simmer_master.mcp_stdio"], env=ENV, cwd=d)
         with anyio.fail_after(90):
             for _ in range(3):
                 async with stdio_client(params) as (read, write):
@@ -38,7 +37,7 @@ async def run():
                         samples = []
                         for i in range(1050):
                             start = time.perf_counter_ns()
-                            result = await m.call_tool("sm_get_health", {"fixture-unknown": 1})
+                            result = await m.call_tool("sm_capabilities", {"fixture-unknown": 1})
                             elapsed = (time.perf_counter_ns()-start)/1e6
                             assert result.is_error and result.structured_content["error"]["code"] == "VALIDATION_ERROR"
                             if i >= 50:

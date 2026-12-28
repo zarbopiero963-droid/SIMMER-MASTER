@@ -97,17 +97,20 @@ def request(path,token=None):
         data=b'{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}'
     if token: headers["Authorization"]="Bearer "+token
     try:
-        with opener.open(urllib.request.Request(base+path,data,headers),timeout=2) as res:
+        with opener.open(urllib.request.Request(base+path,data,headers),timeout=10) as res:
             return res.status,res.read()
     except urllib.error.HTTPError as error:
         return error.code,error.read()
-for _ in range(25):
+# The Debian proof runs on an emulated CPU, where starting Python alone takes seconds.
+started=time.monotonic()
+while time.monotonic()-started < 60:
     try:
         status,body=request("/.well-known/oauth-protected-resource/mcp")
         if status==200: break
     except OSError: pass
     time.sleep(.2)
 else: raise RuntimeError("HTTPS readiness failed")
+print(f"HTTPS ready after {time.monotonic()-started:.1f} s")
 assert json.loads(body)["resource"]==base+"/mcp"
 assert request("/mcp")[0]==401
 assert request("/mcp","fixture-invalid")[0]==401

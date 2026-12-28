@@ -118,7 +118,9 @@ class P1PortabilityTest(unittest.TestCase):
         store=DraftStore(self.path,**old);admin=DraftAccessAdmin(store,clock=lambda:self.now)
         admin.issue(client='client',grant='old-edit',permissions=('read','edit'),expires=200)
         with self.assertRaises(DraftError):self.make_service(target=old,target_grant='old-edit')
+        store._retired=False  # as when the previous version saved it
         store.save('previous',request='create',expected_revision=0,payload=PAYLOAD)
+        store=DraftStore(self.path,**old)
         service=self.make_service(base=old,source_grant='old-edit')
         p=service.preview('previous',source_revision=1,target_id='kept')
         copied=service.copy('previous',source_revision=1,target_id='kept',request='request',preview_sha256=p['preview_sha256'])
