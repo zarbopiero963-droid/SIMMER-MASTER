@@ -167,11 +167,7 @@ def management_server(config, grants, client, *, clock=time.time):
         if ACTIONS[action][0] != "read":  # who asked, written before it is done
             engine.note("CLIENT_REQUEST", now_ms=now_ms(), client=client, action=action)
         request = {"action": action, **{key: value for key, value in args.items() if key != "account"}}
-        result = operate(engine, provider, request, now=now_ms(), client=client)
-        if action == "digest":  # an old summary can look fine while nothing is running
-            state = read_status(current["root"], now=now_ms())
-            result["program"] = {"alive": state["alive"], "code": state["code"], "heartbeat_ms": state.get("heartbeat_ms")}
-        return result
+        return operate(engine, provider, request, now=now_ms(), client=client)
 
     @sdk_compat.register_list_tools(server)
     async def list_tools():

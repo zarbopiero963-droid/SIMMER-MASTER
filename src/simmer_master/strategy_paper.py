@@ -803,10 +803,18 @@ class PaperStrategyEngine:
                 # With a bound source, a missing clean-stop marker cannot prove
                 # that a provider refusal was recorded before the crash.
                 # Preserve the uncertainty until recover().
-                if detail["after_crash"] and con.execute("SELECT 1 FROM ps_markets LIMIT 1").fetchone():
+                if self._must_recover(con):
                     detail["recovery_required"] = True
             self._event(con, None, _ts(now_ms), kind, detail=detail)
             return not detail.get("recovery_required", False) if kind == "SERVICE_STARTED" else None
+
+    def must_recover(self):
+        """Whether the next start would be refused; nothing is recorded."""
+        with self._ledger._connect() as con:
+            return self._must_recover(con)
+
+    def _must_recover(self, con):
+        return self._unfinished(con) and con.execute("SELECT 1 FROM ps_markets LIMIT 1").fetchone() is not None
 
     @staticmethod
     def _unfinished(con):
@@ -824,7 +832,7 @@ class PaperStrategyEngine:
         now_ms = _ts(now_ms)
         with self._ledger._connect() as con:
             self._replay(con)
-            needed = self._unfinished(con) and con.execute("SELECT 1 FROM ps_markets LIMIT 1").fetchone() is not None
+            needed = self._must_recover(con)
             found = {
                 "needed": needed, "confirmed": bool(needed and confirm),
                 "last_event_ms": con.execute("SELECT max(stamp) FROM ps_events WHERE kind!='SERVICE_STARTED'").fetchone()[0],
@@ -1164,10 +1172,14 @@ class PaperStrategyEngine:
     def _uncovered(self, con):
         """Shares whose stop loss, take profit, trailing stop or hedge cannot act now, and why."""
         rows = [{"why": "INCIDENT", **row} for row in self._exposed(con)]
-        idle = self._idle_hedges(con)
+        # A hedge has its own outcome: an incident there stops its purchases, whatever the state of the parent's.
+        hedges = {parent: "HEDGE_INCIDENT" for parent, in con.execute(
+            "SELECT h.parent FROM ps_hedges h JOIN ps_strategies s ON s.id=h.strategy"
+            " JOIN ps_incidents i ON i.token=s.token AND i.closed IS NULL")}
+        hedges |= dict.fromkeys(self._idle_hedges(con), "HEDGE_NOT_RUNNING")
         for name, token, quantity, state in con.execute("SELECT id,token,qty,state FROM ps_strategies WHERE qty!='0' ORDER BY id"):
-            if state == "STOPPED" or name in idle:
-                rows.append({"why": "STOPPED" if state == "STOPPED" else "HEDGE_NOT_RUNNING",
+            if state == "STOPPED" or name in hedges:
+                rows.append({"why": "STOPPED" if state == "STOPPED" else hedges[name],
                              "strategy": name, "token": token, "quantity": quantity})
         return rows
 

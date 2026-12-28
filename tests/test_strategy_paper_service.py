@@ -706,6 +706,41 @@ class LocalSafetyRegressionTests(ServiceCase):
             with self.subTest(bad), self.assertRaisesRegex(ValueError, "Unknown field"):
                 self.add(self.open("POLYMARKET", bad), "POLYMARKET", rules=[branch(rule | {"field": bad})])
         self.assertEqual(engine.report()["strategies"], [])
+    async def test_an_account_refused_at_the_start_does_not_mark_the_others(self):
+        """#268 R2-1, B: one account closed cleanly, the other not."""
+        clean, crashed = self.open("KALSHI", "clean"), self.open("KALSHI", "crashed")
+        for engine, end in ((clean, "SERVICE_STOPPED"), (crashed, "FEED_UP")):
+            self.add(engine, "KALSHI", start=False)
+            engine.note("SERVICE_STARTED", now_ms=now())
+            engine.note(end, now_ms=now())
+        accounts = {"clean": ("KALSHI", 60000, clean), "crashed": ("KALSHI", 60000, crashed)}
+
+        def service():
+            return PaperService(accounts, poll_ms=1000, readers=self.world.readers(), open_socket=self.world.socket)
+        before = clean.events()
+        for _ in range(3):
+            with self.assertRaisesRegex(AccountingStopped, "UNCLEAN_SERVICE_STATE"):
+                await asyncio.wait_for(service().run(asyncio.Event()), 1)
+        self.assertEqual(clean.events(), before)
+        self.assertEqual([engine.recover(confirm=True, now_ms=now())["needed"] for engine in (clean, crashed)], [False, True])
+        async with self.running(service()):
+            await self.until(lambda: self.kinds(clean)[-1] == self.kinds(crashed)[-1] == "SERVICE_STARTED")
+        self.assertEqual([engine.digest("me", now_ms=now())["unclean_stops"] for engine in (clean, crashed)], [0, 1])
+
+    async def test_a_start_that_fails_half_way_leaves_no_account_interrupted(self):
+        engines = {name: self.open("KALSHI", name) for name in ("first", "second")}
+        for engine in engines.values():
+            self.add(engine, "KALSHI", start=False)
+        program = PaperService({name: ("KALSHI", 60000, engine) for name, engine in engines.items()}, poll_ms=1000,
+                               readers=self.world.readers(), open_socket=self.world.socket)
+        busy = sqlite3.OperationalError("database is locked")
+        busy.sqlite_errorcode = sqlite3.SQLITE_BUSY
+        with patch.object(engines["second"], "note", side_effect=busy):
+            with self.assertRaisesRegex(FeedError, "LEDGER_BUSY"):
+                await asyncio.wait_for(program.run(asyncio.Event()), 1)
+        self.assertEqual([engine.must_recover() for engine in engines.values()], [False, False])
+        self.assertEqual(self.kinds(engines["first"])[-2:], ["SERVICE_STARTED", "SERVICE_STOPPED"])
+        self.assertNotIn("SERVICE_STARTED", self.kinds(engines["second"]))
 
     async def test_recovery_never_reopens_a_provider_denial(self):
         engine = self.open("KALSHI")
@@ -1629,6 +1664,42 @@ class CommandTests(ServiceCase):
         for wrong in (("run", "--confirm"), ("recover", "--recover-after-crash")):
             with self.subTest(wrong=wrong), self.assertRaises(SystemExit):
                 self.call(wrong[0], "--config", path, wrong[1])
+
+    def test_one_kill_is_one_unclean_stop_in_every_account(self):
+        """#268 R2-1, A: real processes, one account without markets listed before one that has them."""
+        account = {"provider": "KALSHI", "opening_cash": "100", "fee_rate": "0", "freshness_ms": 1000}
+        path = self.config(accounts=[account | {"account": "a"}, account | {"account": "k"}])
+        self.assertEqual(self.request(path, action="add_market", market="m", token=YES, reference={"ticker": TICKER})[0], 0)
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join(sys.path)}
+
+        def run():
+            child = subprocess.Popen([sys.executable, "-m", "simmer_master.strategy_paper_service", "run", "--config", path],
+                                     env=env, stderr=subprocess.DEVNULL)
+            self.addCleanup(lambda: child.poll() is None and child.kill())
+            for _ in range(400):
+                value = read_status(self.root, now=now())
+                if child.poll() is not None or value["alive"] and value["pid"] == child.pid:
+                    return child
+                time.sleep(0.05)
+            self.fail("program did not start")
+
+        def stops():
+            file = self.root / "digest.json"
+            file.write_text('{"action": "digest"}')
+            got = [json.loads(self.call("request", "--config", path, "--account", name, "--file", str(file))[1])["result"] for name in "ak"]
+            return [row["unclean_stops"] for row in got], [row["program"]["alive"] for row in got]
+        first = run()
+        self.assertEqual(stops(), ([0, 0], [True, True]))
+        first.kill()
+        first.wait(10)
+        for _ in range(3):
+            self.assertEqual(run().wait(10), 3)
+        self.assertEqual(stops()[0][1], 1)
+        self.assertEqual(self.call("recover", "--config", path, "--confirm")[0], 0)
+        last = run()
+        last.send_signal(signal.SIGTERM)
+        self.assertEqual(last.wait(10), 0)
+        self.assertEqual(stops(), ([1, 1], [False, False]))
 
     def test_a_full_pipe_does_not_stop_the_program_or_its_end(self):
         """R1 B5, with the real process and standard error."""
