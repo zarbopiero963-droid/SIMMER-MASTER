@@ -842,6 +842,10 @@ class PaperStrategyEngine:
         with self._ledger._connect() as con:
             self._replay(con)
             needed = self._must_recover(con)
+            if needed and automatic and con.execute(
+                    "SELECT 1 FROM ps_events WHERE kind='SERVICE_RESTORED' AND seq>(SELECT coalesce(max(seq),0) FROM ps_events"
+                    " WHERE kind IN ('SERVICE_RECOVERED','SERVICE_STOPPED'))").fetchone():
+                raise EngineError("RESTORED_NEEDS_RECOVER")  # that consent is for crashes, not for an older copy
             found = {
                 "needed": needed, "confirmed": bool(needed and confirm),
                 "last_event_ms": con.execute("SELECT max(stamp) FROM ps_events WHERE kind!='SERVICE_STARTED'").fetchone()[0],

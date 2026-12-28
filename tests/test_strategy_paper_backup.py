@@ -3,6 +3,7 @@ from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
 import os
+import signal
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
@@ -13,7 +14,7 @@ from unittest.mock import patch
 from simmer_master import strategy_paper_backup as module
 from simmer_master.execution.paper import _DB, PaperLedger
 from simmer_master.strategy_paper_backup import BackupError, backup, restore
-from simmer_master.strategy_paper_service import EXIT_CONFIG, EXIT_RUNNING, main, open_accounts, single_instance
+from simmer_master.strategy_paper_service import EXIT_CONFIG, EXIT_RUNNING, ServiceError, main, open_accounts, single_instance
 from test_strategy_paper import CHEAP, book, branch, cond, recipe
 
 
@@ -139,10 +140,21 @@ class BackupTests(unittest.TestCase):
         with self.assertRaisesRegex(BackupError, "^BACKUP_OF_ANOTHER_CONFIGURATION$"):
             restore(self.moved | {"accounts": self.config["accounts"][:1]}, self.copy, now_ms=2)
         manifest = self.copy / "manifest.json"
-        for text in ("", "[]", "{}", '{"version": 1}'):
-            manifest.write_text(text)
-            with self.subTest(text), self.assertRaisesRegex(BackupError, "^BACKUP_INVALID$"):
+        kept = json.loads(manifest.read_text())
+        first, second = kept["accounts"]
+        for wrong in (None, [], {}, {"version": 1}, kept | {"version": 2}, kept | {"version": True}, kept | {"mode": "LIVE"},
+                      kept | {"created_ms": "yesterday"}, kept | {"created_ms": 1.5}, {k: v for k, v in kept.items() if k != "created_ms"}, kept | {"accounts": [first, first]},
+                      kept | {"accounts": [{k: v for k, v in first.items() if k != "sha256"}, second]}):
+            manifest.write_text(json.dumps(wrong) if wrong is not None else "")
+            with self.subTest(wrong), self.assertRaisesRegex(BackupError, "^BACKUP_INVALID$"):
                 restore(self.moved, self.copy, now_ms=2)
+        manifest.write_text(json.dumps(kept | {"accounts": [first | {"events": first["events"] + 1}, second]}))
+        with self.assertRaisesRegex(BackupError, "^BACKUP_DAMAGED$"):
+            restore(self.moved, self.copy, now_ms=2)
+        manifest.write_text(json.dumps(kept))
+        file.unlink()
+        with self.assertRaisesRegex(BackupError, "^BACKUP_INVALID$"):
+            restore(self.moved, self.copy, now_ms=2)
         self.assertEqual(list((self.home / "new").iterdir()), [])
 
     def test_accounts_that_do_not_add_up_are_not_copied(self):
@@ -163,6 +175,145 @@ class BackupTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             backup(self.config, self.copy, now_ms=1)
         self.assertEqual(list((self.home / "copies").iterdir()), [])
+
+    def test_a_copy_others_can_read_or_reached_by_a_link_is_refused(self):
+        backup(self.config, self.copy, now_ms=1)
+        folder = self.copy / PaperLedger.folder("a")
+        for path, wide, good in ((self.copy, 0o750, 0o700), (folder, 0o750, 0o700), (folder / _DB, 0o640, 0o600)):
+            path.chmod(wide)
+            with self.subTest(path.name), self.assertRaises(ValueError):
+                restore(self.moved, self.copy, now_ms=2)
+            path.chmod(good)
+        for path in (self.copy, folder, folder / _DB):
+            aside = self.home / "aside"
+            path.rename(aside)
+            path.symlink_to(aside)
+            with self.subTest(link=path.name), self.assertRaises(ValueError):
+                restore(self.moved, self.copy, now_ms=2)
+            path.unlink()
+            aside.rename(path)
+        with patch.object(module.os, "geteuid", return_value=os.geteuid() + 1), self.assertRaisesRegex(BackupError, "^NOT_THE_OWNER"):
+            restore(self.moved, self.copy, now_ms=2)
+        self.assertEqual(list((self.home / "new").iterdir()), [])
+
+    def killed(self, at):
+        """A process that really dies when it is about to put the account number ``at`` in its place."""
+        child = os.fork()
+        if not child:
+            real, calls = module._publish, []
+
+            def publish(scratch, target):
+                calls.append(target)
+                if len(calls) == at:
+                    os.kill(os.getpid(), signal.SIGKILL)
+                real(scratch, target)
+            try:
+                with patch.object(module, "_publish", publish):
+                    restore(self.moved, self.copy, now_ms=2)
+            finally:
+                os._exit(1)
+        self.assertEqual(os.waitstatus_to_exitcode(os.waitpid(child, 0)[1]), -signal.SIGKILL)
+
+    def test_a_restore_killed_half_way_never_becomes_an_empty_account(self):
+        """#271 B1"""
+        backup(self.config, self.copy, now_ms=1)
+        root = self.home / "new"
+        for at in (1, 2):
+            with self.subTest(at):
+                self.killed(at)
+                self.assertEqual(sum(path.name.startswith("paper-v1-") for path in root.iterdir()), at - 1)
+                for account in (None, "a", "b"):  # run, recover, request and MCP all open the ledgers here
+                    with self.assertRaisesRegex(ServiceError, "^RESTORE_INCOMPLETE$"):
+                        open_accounts(self.moved, account)
+                with self.assertRaisesRegex(BackupError, "^RESTORE_INCOMPLETE$"):
+                    backup(self.moved, self.copy.with_name("half"), now_ms=2)
+        restore(self.moved, self.copy, now_ms=3)
+        self.assertEqual(sorted(path.name for path in root.iterdir()), sorted(PaperLedger.folder(name) for name in "ab"))
+        engines = self.open(self.moved)
+        self.assertEqual(engines["a"].report()["strategies"][0]["quantity"], "2")
+        self.assertEqual({engine.events()[-1]["kind"] for engine in engines.values()}, {"SERVICE_RESTORED"})
+
+    def test_what_a_killed_restore_did_not_put_there_is_never_removed(self):
+        backup(self.config, self.copy, now_ms=1)
+        self.killed(2)
+        name = next(path for path in (self.home / "new").iterdir() if path.name.startswith("paper-v1-"))
+        with sqlite3.connect(name / _DB) as con:
+            con.execute("UPDATE ps_engine SET halted=1")
+        con.close()
+        there = (name / _DB).read_bytes()
+        for _ in range(2):
+            with self.assertRaisesRegex(BackupError, "^RESTORE_INCOMPLETE$"):
+                restore(self.moved, self.copy, now_ms=3)
+        self.assertEqual((name / _DB).read_bytes(), there)
+        with self.assertRaisesRegex(ServiceError, "^RESTORE_INCOMPLETE$"):
+            open_accounts(self.moved)
+
+    def test_an_error_after_the_name_appeared_undoes_it_too(self):
+        backup(self.config, self.copy, now_ms=1)
+        root, real = self.home / "new", module._sync
+        for account in "ab":
+            done = []
+
+            def sync(path):
+                if not done and Path(path) == root and (root / PaperLedger.folder(account)).exists():
+                    done.append(path)
+                    raise OSError("disk error")
+                real(path)
+            with self.subTest(account), patch.object(module, "_sync", sync), self.assertRaises(OSError):
+                restore(self.moved, self.copy, now_ms=2)
+            self.assertEqual((len(done), list(root.iterdir())), (1, []))
+
+    def test_every_file_is_on_disk_before_its_name_appears(self):
+        seen, real, rename = [], module._sync, os.rename
+
+        def sync(path):
+            seen.append(Path(path).name)
+            real(path)
+
+        def named(old, new):
+            seen.append("-> " + Path(new).name)
+            rename(old, new)
+        with patch.object(module, "_sync", sync), patch.object(module.os, "rename", named):
+            backup(self.config, self.copy, now_ms=1)
+            self.assertLess({_DB, "manifest.json"}, set(seen[:seen.index("-> one")]))
+            seen.clear()
+            restore(self.moved, self.copy, now_ms=2)
+        mark = seen.index("-> paper-restore.unfinished")
+        self.assertEqual(seen[mark - 1:mark + 3], ["paper-restore.unfinished", "-> paper-restore.unfinished", "new", _DB])
+        self.assertEqual(seen.count(_DB), 2)
+
+    def test_the_consent_to_recover_from_crashes_is_not_for_a_restore(self):
+        """#271 R1-2"""
+        backup(self.config, self.copy, now_ms=1)
+        restore(self.moved, self.copy, now_ms=2)
+        engines = self.open(self.moved)
+        with self.assertRaisesRegex(ValueError, "^RESTORED_NEEDS_RECOVER$"):
+            engines["a"].recover(confirm=True, automatic=True, now_ms=3)
+        engines["a"].note("SERVICE_STARTED", now_ms=3)  # a refused start changes nothing
+        with self.assertRaisesRegex(ValueError, "^RESTORED_NEEDS_RECOVER$"):
+            engines["a"].recover(confirm=True, automatic=True, now_ms=4)
+        self.assertFalse(engines["b"].recover(confirm=True, automatic=True, now_ms=4)["needed"])  # no market: nothing to protect
+        self.assertTrue(engines["a"].recover(confirm=True, now_ms=5)["confirmed"])
+        engines["a"].note("SERVICE_STARTED", now_ms=6)
+        self.assertTrue(engines["a"].recover(confirm=True, automatic=True, now_ms=7)["confirmed"])  # a later crash
+
+    def test_a_write_cut_off_asks_to_recover_first(self):
+        """#271 R1-5"""
+        file = self.engine._ledger.path / _DB
+        child = os.fork()
+        if not child:
+            con = sqlite3.connect(file)
+            con.execute("PRAGMA cache_size=1")
+            con.execute("BEGIN IMMEDIATE")
+            con.execute("CREATE TABLE big(x)")
+            con.executemany("INSERT INTO big VALUES (?)", [("y" * 4000,)] * 300)  # more than the cache: the file has changed
+            os.kill(os.getpid(), signal.SIGKILL)
+        os.waitpid(child, 0)
+        with self.assertRaisesRegex(BackupError, "^RECOVER_FIRST$"):
+            backup(self.config, self.copy, now_ms=1)
+        self.assertEqual(list((self.home / "copies").iterdir()), [])
+        self.open(self.config)
+        backup(self.config, self.copy, now_ms=1)
 
     def test_commands(self):
         for name, value in (("old", self.config), ("new", self.moved)):

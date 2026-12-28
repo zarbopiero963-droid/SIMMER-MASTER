@@ -129,10 +129,19 @@ simmer-master-paper-service restore --config C --source CARTELLA_DEL_BACKUP
   nessuna copia.
 - `restore` richiede il programma fermo e non sovrascrive mai: se un ledger esiste già, rifiuta
   (`LEDGER_EXISTS`). Controlla manifest, impronte e conti; la configurazione deve avere gli
-  stessi conti con gli stessi valori. Ripristina tutti i conti o nessuno.
+  stessi conti con gli stessi valori. Va eseguito con l'utente del servizio, proprietario
+  della cartella (altrimenti `NOT_THE_OWNER_OF_THE_LEDGERS`).
+- Ripristina tutti i conti o nessuno. Se viene interrotto a metà, ogni altro comando e i client
+  MCP rispondono `RESTORE_INCOMPLETE`: ripetere `restore`, che toglie solo ciò che aveva messo e
+  ricomincia. Se nel frattempo un ledger è cambiato non lo tocca e resta bloccato: va
+  esaminato a mano.
 - Dopo un ripristino il programma non riparte da solo: serve `recover --confirm`, come dopo un
-  arresto anomalo. Ciò che è avvenuto dopo il backup non c'è, e l'avviso `SERVICE_RESTORED` ne
+  arresto anomalo, anche se è attivo `--recover-after-crash` (`RESTORED_NEEDS_RECOVER`). Vale
+  se almeno un mercato è registrato. Ciò che è avvenuto dopo il backup non c'è, e l'avviso `SERVICE_RESTORED` ne
   riporta l'orario.
+- `RECOVER_FIRST` in un backup: un arresto ha troncato una scrittura. Eseguire prima `recover`.
+- Un backup interrotto può lasciare nella cartella di destinazione una cartella nascosta
+  `.paper-backup-…`: non è una copia valida e si può cancellare.
 - Il backup contiene solo i ledger. Configurazione e permessi dei client MCP sono file del
   proprietario, da conservare a parte. Le copie non sono cifrate: contengono strategie e
   conti simulati, nessuna credenziale.
@@ -141,8 +150,12 @@ simmer-master-paper-service restore --config C --source CARTELLA_DEL_BACKUP
 conservare i due file del proprietario, rimuovere il programma. I ledger restano in
 `/var/lib/simmer-paper` finché non si cancella quella cartella. Dopo la reinstallazione,
 se i ledger ci sono ancora basta riavviare; altrimenti `restore`, poi `recover --confirm`.
+Eseguire `restore` **prima** di avviare il programma o un client MCP: aprendo un conto mancante
+lo creano vuoto e `restore` risponde `LEDGER_EXISTS`. In quel caso fermare tutto, verificare che
+il ledger sia vuoto e spostare altrove la sua cartella `paper-v1-…`.
 
-Provato offline su ledger veri con dati sintetici, non sulla VPS. Un backup sulla stessa macchina
+Il 28/12/2026 una prima versione è stata provata sulla VPS su un ledger nato da book pubblici veri:
+backup e ripristino in un'altra cartella, conti uguali. L'interruzione a metà è provata solo offline. Un backup sulla stessa macchina
 non protegge dalla perdita della macchina.
 
 ## Incidenti e ripresa
