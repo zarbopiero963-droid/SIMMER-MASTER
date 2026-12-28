@@ -26,7 +26,7 @@ def service_class():
     assert {"__init__", "guard", "_tell", "_send", "_last_notices", "status"} <= {n.name for n in body}
     subset = ast.ClassDef(name="PaperService", bases=[], keywords=[], body=body, decorator_list=[])
     objects = [n for n in tree.body if getattr(n, "name", None) in {"_busy", "AccountingStopped"}]
-    namespace = {"asyncio": asyncio, "Thread": Thread, "suppress": suppress, "sqlite3": sqlite3,
+    namespace = {"asyncio": asyncio, "Event": Event, "Thread": Thread, "suppress": suppress, "sqlite3": sqlite3,
                  "FeedError": FeedError, "now_ms": lambda: 1, "open_market_socket": lambda *_: None,
                  "os": os, "time": time, "_NOTICE_WAIT_S": .01}
     exec(compile(ast.fix_missing_locations(ast.Module(body=[*objects, subset], type_ignores=[])),

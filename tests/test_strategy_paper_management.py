@@ -248,6 +248,15 @@ class HedgeTests(ManagedTests):
         self.assertEqual(self.go(8)["h"], ["NO_ACTION"])
         self.engine.report(), self.ledger.audit()
 
+    def test_a_suspended_hedge_still_leaves_with_its_parent(self):
+        """#257 R3-2."""
+        self.start()
+        self.step(4, token="y", bid="0.37", ask="0.47")
+        self.assertEqual(self.step(4, token="n", bid="0.53", ask="0.63")["h"], ["HEDGE_FILLED"])
+        self.engine.change("h", "suspend", now_ms=5000)
+        self.engine.cashout("p", quantity="4", snapshot=book(6, token="y"), now_ms=6000, request="out")
+        self.assertEqual(self.go(7)["h"], ["HEDGE_CLOSED_FILLED"])
+
     def test_no_loss_no_hedge(self):
         self.start(loss="0.9")
         self.assertEqual(self.go(3)["h"], ["NO_ACTION"])
@@ -357,7 +366,7 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
         for name in ("h", "s"):
             await self.ask("remove", strategy=name)
         self.assertEqual((await self.ask("incidents"), len(await self.ask("markets"))), ([], 2))
-        self.assertEqual(await self.ask("status"), {"alive": False, "code": "NEVER_STARTED", "feeds": [], "without_feed": [],
+        self.assertEqual(await self.ask("status"), {"alive": False, "code": "NEVER_STARTED", "feeds": [], "selections": [], "without_feed": [],
                                                     "unprotected": []})
         asked = [(row["client"], row["action"]) for row in await self.ask("events") if row["kind"] == "CLIENT_REQUEST"]
         self.assertEqual(asked[0], ("me", "add_market"))
@@ -385,6 +394,16 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.ask(action, **extra), "PAPER_DENIED")
         self.assertEqual(self.files(), before)
 
+    async def test_only_run_may_let_a_group_choose_markets(self):
+        """#258 R1-10: the search can start markets."""
+        for held in ("read", "strategies", "halt", "release"):
+            self.grant(held)
+            self.assertNotIn("select_markets", await self.tools())
+            self.assertEqual(await self.ask("select_markets", group="g", selection=None), "PAPER_DENIED")
+        self.grant("run")
+        self.assertIn("select_markets", await self.tools())
+        self.assertEqual(await self.ask("select_markets", group="g", selection=None), "ENGINE_GROUP_UNKNOWN")
+
     async def test_errors_never_repeat_what_was_sent(self):
         for action, args, code in (("start", {"strategy": "se cret"}, "INVALID_REQUEST"), ("start", {}, "INVALID_REQUEST"),
                                    ("start", {"strategy": "x"}, "ENGINE_STRATEGY_UNKNOWN"), ("events", {"limit": 101}, "ENGINE_PAGE")):
@@ -397,9 +416,11 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_another_accounts_feeds_are_not_shown(self):
         value = {"feeds": [{"account": "k", "market": "A"}, {"account": "z", "market": "B"}], "without_feed": {"z": ["t"]},
-                 "unprotected": {"z": [{"strategy": "s"}]}}
+                 "unprotected": {"z": [{"strategy": "s"}]},
+                 "selections": [{"account": "k", "group": "a"}, {"account": "z", "group": "b"}]}
         with patch.object(mcp_module, "read_status", return_value=value):
-            self.assertEqual(await self.ask("status"), {"feeds": [{"account": "k", "market": "A"}], "without_feed": [], "unprotected": []})
+            self.assertEqual(await self.ask("status"), {"feeds": [{"account": "k", "market": "A"}], "without_feed": [], "unprotected": [],
+                                                        "selections": [{"account": "k", "group": "a"}]})
 
     def test_the_grants_file_must_be_private_and_valid(self):
         self.grants.chmod(0o640)
