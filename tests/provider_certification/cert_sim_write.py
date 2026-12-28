@@ -87,6 +87,7 @@ class SimWriteRun:
         self.journal = deps.Journal(journal_dir, ctx.pin, create=True)
         self.switch = deps.AutomationKillSwitch(kill_switch_path)
         self.writes = []          # (case_id, receipt_ref, matched trade ids, new trade ids)
+        self.unread = []          # case ids of writes whose trades were not read back
         self.owned = Decimal(0)   # shares bought by THIS run and not yet sold
         self.protected = None     # digest of every position outside the market
         self.rate_limited = False
@@ -167,28 +168,35 @@ class SimWriteRun:
     def write(self, case_id, args, *, buy):
         self._attempt(buy=buy)
         before = self.snapshot()
+        self.unread.append(case_id)  # until its trades are read back, this write proves nothing
         try:
             result = self._manual(args).call(**args)
+            told, note = {"order_accepted": True, "receipt_ref": result["receipt_ref"]}, "order accepted"
         except self.d.ProviderError as exc:
             self.rate_limited |= exc.code == "RATE_LIMITED" or getattr(exc, "status", None) == 429
-            after = self.snapshot()
-            self.ctx.log.record(case_id, "BLOCKED", state_before=before, state_after=after,
-                                note=f"{exc.code}: outcome uncertain; reconciled read-only, no retry",
-                                evidence={"new_trades": sorted(set(after["trades"]) - set(before["trades"]))})
-            raise StopRun(case_id)
+            result, told, note = None, {"order_accepted": None}, f"{exc.code}: outcome uncertain"
         try:
             after = self.snapshot()
         except Exception as exc:
-            # The order was accepted: say so, or a stopped run looks like one that sent nothing.
-            self.ctx.log.record(case_id, "BLOCKED", state_before=before,
-                                note=getattr(exc, "code", type(exc).__name__)
-                                + ": order accepted, state not re-read; no retry, no further writes",
-                                evidence={"order_accepted": True, "receipt_ref": result["receipt_ref"]})
+            # Say what is known of the order, or a stopped run looks like one that sent nothing.
+            self.ctx.log.record(case_id, "BLOCKED", state_before=before, evidence=told,
+                                note=f"{note}; state not re-read ({getattr(exc, 'code', type(exc).__name__)}); "
+                                     "no retry, no further writes")
             raise StopRun(case_id) from None
-        self.require_protected(after)
         new = sorted(set(after["trades"]) - set(before["trades"]))
+        if result is None:
+            self.ctx.log.record(case_id, "BLOCKED", state_before=before, state_after=after,
+                                note=note + "; reconciled read-only, no retry", evidence={**told, "new_trades": new})
+            raise StopRun(case_id)
         matched = [t for t in new if self.d.ref(("simmer-sim-trade:" + t).encode("ascii")) == result["receipt_ref"]]
         self.writes.append((case_id, result["receipt_ref"], matched, new))
+        self.unread.remove(case_id)
+        try:
+            self.require_protected(after)
+        except StopRun as stop:
+            self.ctx.log.record(case_id, "FAIL", state_before=before, state_after=after, evidence=told,
+                                note=f"{stop}; order accepted, no further writes")
+            raise
         return before, after, new, matched
 
     # --- cases ---------------------------------------------------------
@@ -234,7 +242,7 @@ class SimWriteRun:
         # foreign activity and stops the run before a single SELL.
         shares = Decimal(str(trade.get("shares"))) if trade is not None and trade.get("shares") is not None else None
         ok = (len(new) == 1 and trade is not None and trade.get("action") == "buy"
-              and shares is not None and shares > 0 and abs(bought - shares) < POSITION_STEP)
+              and shares is not None and shares > 0 and bought > 0 and abs(bought - shares) < POSITION_STEP)
         if ok:
             self.owned += min(shares, bought)  # never more than either figure
         self.ctx.log.record("SW-LIFE-01", "PASS" if ok else "FAIL", state_before=before, state_after=after,
@@ -283,12 +291,14 @@ class SimWriteRun:
         before, after, new, matched = self.write(case_id, self._args("sell", quantity, suffix), buy=False)
         trade = after["trades"].get(matched[0]) if len(matched) == 1 else None
         sold = Decimal(before["position"]) - Decimal(after["position"])
+        # Two rounded positions can differ from the trade by one whole step; the trade itself cannot.
         exact = abs(sold - Decimal(quantity)) <= POSITION_STEP
-        ok = len(new) == 1 and trade is not None and trade.get("action") == "sell" and exact
+        ok = (len(new) == 1 and trade is not None and trade.get("action") == "sell" and exact
+              and trade.get("shares") is not None and Decimal(str(trade["shares"])) == Decimal(quantity))
         if exact:
             self.owned -= Decimal(quantity)
         if full:
-            ok = ok and self.owned == 0 and Decimal(after["position"]) <= POSITION_STEP
+            ok = ok and self.owned == 0 and Decimal(after["position"]) == 0  # a residue is not a close
         self.ctx.log.record(case_id, "PASS" if ok else "FAIL", state_before=before, state_after=after,
                             sim_trade_id=matched[0] if matched else None,
                             evidence={"requested": quantity, "position_delta": str(sold),
@@ -361,7 +371,10 @@ class SimWriteRun:
 
     def _derived(self):
         results = self.ctx.log.results
-        if "SW-RECON-01" in self.auth.cases and self.writes:
+        if "SW-RECON-01" in self.auth.cases and self.unread:
+            self.ctx.log.record("SW-RECON-01", "BLOCKED", evidence={"not_reconciled": self.unread},
+                                note="a write was not read back: one match per write cannot be shown")
+        elif "SW-RECON-01" in self.auth.cases and self.writes:
             exact = all(len(m) == 1 and len(n) == 1 for _, _, m, n in self.writes)
             self.ctx.log.record("SW-RECON-01", "PASS" if exact else "FAIL",
                                 evidence={"writes": [(c, len(m), len(n)) for c, _, m, n in self.writes]})
