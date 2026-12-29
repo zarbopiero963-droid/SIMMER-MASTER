@@ -782,7 +782,7 @@ class PaperService:
                 continue
             self.asked[provider] = now
             try:
-                found = {"rows": await asyncio.to_thread(leagues.READERS[provider], self.readers[provider])}
+                found = {"rows": await asyncio.to_thread(leagues.READERS[provider], self.readers[provider], self.ending.is_set)}
             except leagues.LeagueError as exc:
                 found = {"code": str(exc)}
             except Exception as exc:
@@ -796,7 +796,6 @@ class PaperService:
     async def _select(self):
         """Look for new markets from time to time. A trouble here never touches the markets already followed."""
         while True:
-            await self._list()
             for account, (provider, _, engine) in self.accounts.items():
                 try:
                     chosen = self.guard(engine.selections)
@@ -839,6 +838,7 @@ class PaperService:
                         kind, code = classify(exc)
                         view.update(state=kind, code=code)
                     self.searches[account, group] = view
+            await self._list()  # last: a slow provider does not hold the first search
             await asyncio.sleep(self.poll)
 
     def _drop(self, key):

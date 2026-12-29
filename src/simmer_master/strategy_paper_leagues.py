@@ -33,12 +33,14 @@ def _whole(text):
 
 
 def _name(text):
-    return text if text and _whole(text) else None
+    return text if text and plain(text) and _whole(text) else None
 
 
-def sx_bet(rest):
-    """The competitions with open events; the sport is the one whose number they carry."""
+def sx_bet(rest, leave=lambda: False):
+    """The competitions with open events; the sport is the one whose number they carry. `leave` ends it between two reads."""
     sports = {row["sportId"]: _name(row.get("label")) for row in rest.read("getSports").data}
+    if leave():
+        raise LeagueError("STOPPED")
     rows = [{"code": str(row["leagueId"]), "name": _name(row.get("label")), "sports": [sports[row["sportId"]]] if sports.get(row.get("sportId")) else []}
             for row in rest.read("getActiveLeagues").data]
     if not rows:
@@ -46,10 +48,10 @@ def sx_bet(rest):
     return sorted(rows, key=lambda row: int(row["code"]))
 
 
-def kalshi(rest):
+def kalshi(rest, leave=None):
     """A series is often one competition and one type of market; its tags are the sports. A text that cannot be read is left out."""
     rows = [{"code": row["ticker"], "name": _name(row.get("title")),
-             "sports": list(filter(_whole, row.get("tags") or []))}
+             "sports": list(filter(_name, row.get("tags") or []))}
             for row in rest.read("GetSeriesList", category="Sports").data["series"] if "Sports" in row.get("categories", ("Sports",))]
     if not rows:
         raise LeagueError("LIST_EMPTY")
@@ -66,6 +68,8 @@ def load(root):
             raw = stream.read(_MOST + 1)
         value = json.loads(raw) if len(raw) <= _MOST else None
         for entry in value.values():
+            if not _whole(entry["code"] or ""):
+                return {}
             if (type(entry["at_ms"]) not in (int, type(None)) or type(entry["tried_ms"]) is not int
                     or type(entry["code"]) not in (str, type(None)) or type(entry["rows"]) is not list):
                 return {}

@@ -48,16 +48,18 @@ class Lists:
         return self.reader.read(*args, **kw)
 
 
-def sx_reader(failure=None, leagues_open=True):
+def sx_reader(failure=None, leagues_open=True, asked=None, **changes):
     """The real SX Bet reader over answers made here."""
     data = {"/sports": [{"sportId": 5, "label": "Soccer"}, {"sportId": 1, "label": "Basketball"}, {"sportId": 8}],
             "/leagues/active": [{"leagueId": 30, "sportId": 5}, {"leagueId": 9, "sportId": 5, "label": "Serie A"}, {"leagueId": 4, "sportId": 1, "label": "NBA"},
-                                {"leagueId": 6, "sportId": 8, "label": "No sport"}] if leagues_open else []}
+                                {"leagueId": 6, "sportId": 8, "label": "No sport"}] if leagues_open else []} | changes
 
     def answer(method, url, query):
         if failure:
             raise failure
         path = url.removeprefix(SX_ORIGIN)
+        if asked is not None:
+            asked.append(path)
         return 200, json.dumps({"status": "success", "data": data.get(path, {"chainId": 4162, "domain": {"chainId": 4162}})}).encode()
     return SXMainnetPublicRead(answer, lambda: datetime.now(timezone.utc))
 
@@ -214,10 +216,13 @@ class LeagueTests(Base):
         self.assertEqual(self.ask("leagues")[0]["sports"], [{"sport": "Soccer", "leagues": 2}])
         with self.assertRaisesRegex(ServiceError, "^INVALID_REQUEST$"):
             self.apply("\ud800")
+        rows = leagues.sx_bet(sx_reader(**{"/sports": [{"sportId": 5, "label": "So\udc00"}, {"sportId": 1, "label": "\t"}, {"sportId": 2, "label": "Golf"}],
+            "/leagues/active": [{"leagueId": 1, "sportId": 5, "label": "A"}, {"leagueId": 2, "sportId": 1, "label": "B"}, {"leagueId": 3, "sportId": 2, "label": "C\ud800"}]}))
+        self.assertEqual([(row["name"], row["sports"]) for row in rows], [("A", []), ("B", []), (None, ["Golf"])])
         path = self.root / leagues._FILE
         good = path.read_text()
-        for old in ('"code": "B"', '"Soccer"', '"Citt'):
-            path.write_text(good.replace(old, old.rstrip('"') + "\\ud800" + ('"' if old.endswith('"') else "")))
+        for old, new in (('"code": null', '"code": "\\ud800"'), ('"code": "B"', '"code": "B\\ud800"'), ('"Soccer"', '"Soccer\\ud800"'), ('"Citt', '"Citt\\ud800')):
+            path.write_text(good.replace(old, new))
             self.assertNotEqual(path.read_text(), good)
             self.assertEqual(self.ask("leagues")[0]["code"], "NOT_READ_YET")
 
@@ -326,6 +331,27 @@ class ReadingTests(unittest.IsolatedAsyncioTestCase, Base):
         self.assertEqual(self.lists.asked, [])
         program.root = str(self.root) + "/gone"
         await program._list()  # a file that cannot be written does not stop the program
+
+    async def test_a_stop_ends_it_between_two_reads(self):
+        asked = []
+        program = PaperService({}, poll_ms=1000, clock=lambda: self.now, root=self.root, readers={"SX_BET": sx_reader(asked=asked)})
+        program.ending.set()
+        await program._list()
+        self.assertEqual((asked, leagues.load(self.root)["SX_BET"]["code"]), (["/metadata/obv3", "/sports"], "STOPPED"))
+        program = PaperService({}, poll_ms=1000, clock=lambda: self.now + 900000, root=self.root, readers={"SX_BET": sx_reader(asked=asked)})
+        await program._list()  # a stop is not a refusal, nor a list
+        self.assertEqual((len(asked), len(leagues.load(self.root)["SX_BET"]["rows"])), (6, 4))
+
+    async def test_the_markets_are_looked_for_before_the_lists(self):
+        order, program = [], self.program()
+
+        async def listed():
+            order.append("lists")
+            raise asyncio.CancelledError
+        with patch.object(program, "_list", listed), patch.object(self.engine, "selections", lambda: order.append("search") or {}), \
+                self.assertRaises(asyncio.CancelledError):
+            await program._select()
+        self.assertEqual(order, ["search", "lists"])
 
     async def test_the_loop_of_the_program_reads_it(self):
         task = asyncio.create_task(self.program()._select())
