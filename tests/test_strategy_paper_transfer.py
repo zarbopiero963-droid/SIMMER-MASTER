@@ -346,8 +346,9 @@ class CopyTests(Base):
             (self.folder / name).mkdir()
             os.utime(self.folder / name, (now / 1000 - age,) * 2)
         os.symlink(self.home, self.folder / ".old-copy-0000000000001")
+        (self.folder / ".old-copy-0000000000002").touch()
         backup_and_prune(self.config, self.folder, 1, now_ms=now)
-        self.assertEqual(sorted(os.listdir(self.folder)), [".old-copy-0000000000001", ".paper-backup-ijklmnop", ".paper-backup-x", f"copy-{now:013d}"])
+        self.assertEqual(sorted(os.listdir(self.folder)), [".old-copy-0000000000001", ".old-copy-0000000000002", ".paper-backup-ijklmnop", ".paper-backup-x", f"copy-{now:013d}"])
 
     def test_copies_of_a_clock_that_was_ahead_go_first(self):
         for now in (1000, 2000, 3000, 10, 20, 30):
@@ -449,6 +450,32 @@ class CopyProgramTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(PaperService, "guard", staticmethod(guard)):
             await self.run_for(30, now=[3_600_000, 0])
         self.assertEqual((len(refused), [len(self.told(name)) for name in "abp"]), (3, [1, 1, 1]))
+
+    async def test_an_account_still_busy_at_the_stop_is_told_too(self):
+        real, refused = PaperService.guard, []
+
+        def guard(call, *args, **kw):
+            if args[:1] == ("BACKUP_DONE",) and call.__self__._ledger.account == "a" and len(refused) < 3:
+                refused.append(1)
+                raise service.FeedError("LEDGER_BUSY")
+            return real(call, *args, **kw)
+        with patch.object(PaperService, "guard", staticmethod(guard)):
+            await self.run_for(1, now=[3_600_000, 0])
+        self.assertEqual((len(refused), [len(self.told(name)) for name in "abp"]), (3, [1, 1, 1]))
+
+    async def test_a_journal_that_goes_away_is_not_a_failure(self):
+        """#299 R2 1"""
+        path = open_accounts(self.config, "a")["a"][2]._ledger.path
+        real = Path.iterdir
+        with patch.object(Path, "iterdir", lambda place: [*real(place), *([path / "paper.sqlite3-journal"] if place == path else [])]):
+            await self.run_for(20, now=[3_600_000, 0])
+        self.assertEqual(self.told(), [("BACKUP_DONE", "ORDINARY", "copy-0000003600000")])
+
+    async def test_the_disk_of_the_copies_counts_too(self):
+        real = Room.look
+        with patch.object(Room, "look", lambda room: {"memory": None, "disk": 200} if room.root == str(self.folder) else real(room)):
+            await self.run_for(20, now=[3_600_000, 0])
+        self.assertEqual((self.told()[-1][2], copies(self.folder)), ("NO_ROOM_FOR_A_COPY", []))
 
     async def test_after_a_failure_it_waits_before_trying_again(self):
         with patch.object(service, "backup_and_prune", side_effect=OSError) as made:

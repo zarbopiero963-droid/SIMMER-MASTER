@@ -563,9 +563,9 @@ class KalshiSource(_Polled):
         if start and self._no_start():
             codes.add("START_UNKNOWN")
         seen = await self._asked(self._read_game(), codes) if live else None
-        return None if seen is None else self._tell_game(seen)
+        return None if seen is None else self._tell_game(seen, codes)
 
-    def _tell_game(self, seen):
+    def _tell_game(self, seen, codes):
         begun, facts = seen
         if facts["code"]:
             return facts["code"]
@@ -586,9 +586,13 @@ class KalshiSource(_Polled):
             return "GAME_TOO_OLD" if still else self.game
         if still:
             return "GAME_TOO_OLD"
-        if facts["score"] is not None and facts["score"] != self.scores[-1]:
-            return "GAME_SCORE_UNCERTAIN"  # one left within the same minute: an older page, or a goal taken back
-        return (self.told_ms, self._values(facts["minute"], facts["score"])) if self.clock_ms else None  # until it moves once
+        if not self.clock_ms:
+            return None  # until it moves once
+        score = facts["score"]
+        if score is not None and score != self.scores[-1]:
+            codes.add("GAME_SCORE_UNCERTAIN")  # one left within the same minute: an older page, or a goal taken back
+            score = None
+        return self.told_ms, self._values(facts["minute"], score)
 
     @staticmethod
     def check(token, reference):
@@ -1237,11 +1241,19 @@ class PaperService:
         config, plan = self.copies, self.copies["copies"]
 
         def work():
-            need = sum(file.stat().st_size for _, _, engine in accounts for file in engine._ledger.path.iterdir()) >> 20
-            if self.room is not None and self.room.lacks(self.left, _START_MARGIN_MIB + need).get("disk") == "DISK_BELOW_FLOOR":
-                raise BackupError("NO_ROOM_FOR_A_COPY")
-            if due(plan["folder"], plan["every_hours"], now_ms=now):
-                return backup_and_prune(config, plan["folder"], plan["keep"], now_ms=now)
+            if not due(plan["folder"], plan["every_hours"], now_ms=now):
+                return None
+            need = 0
+            for _, _, engine in accounts:
+                for file in engine._ledger.path.iterdir():
+                    with suppress(FileNotFoundError):  # the journal of a write that has just ended
+                        need += file.stat().st_size
+            if self.room is not None:  # the copies can be on a disk of their own
+                there = Room(plan["folder"], disk=self.room.floors["disk"])
+                for room, left in ((self.room, self.left), (there, there.look())):
+                    if room.lacks(left, _START_MARGIN_MIB + (need >> 20)).get("disk") == "DISK_BELOW_FLOOR":
+                        raise BackupError("NO_ROOM_FOR_A_COPY")
+            return backup_and_prune(config, plan["folder"], plan["keep"], now_ms=now)
         now, accounts = self.clock(), list(self.accounts.values())
         self.copying = asyncio.create_task(asyncio.to_thread(work))
 
@@ -1345,6 +1357,9 @@ class PaperService:
                 self.copies = None
                 with suppress(FeedError):
                     self._copy()
+            for _ in range(_STOP_TRIES):  # those a busy ledger has not taken yet
+                if self.copy_news:
+                    self._copy_told()
         # Never write SERVICE_STOPPED if a refusal is still pending.
         # If this fails, the durable startup marker keeps the next run
         # closed until the operator diagnoses the uncertain state.

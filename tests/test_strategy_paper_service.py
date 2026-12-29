@@ -1341,7 +1341,10 @@ class LocalSafetyRegressionTests(ServiceCase):
                 ("minute that stands still", [("90'", 1), *[("90'", 1)] * 9, ("90'", 2), ("90'", 2)], [10]),
                 ("older page in between", [("61'", 1), ("61'", 2), ("61'", 1), ("61'", 2), ("61'", 1), ("61'", 2), ("62'", 2)], [1]),
                 ("goal taken back", [("61'", 1), ("61'", 2), ("61'", 1), ("61'", 1), ("62'", 1)], [1, 4]),
-                ("two goals", [("61'", 1), ("61'", 2), ("61'", 3)], [1, 2])):
+                ("two goals", [("61'", 1), ("61'", 2), ("61'", 3)], [1, 2]),
+                ("taken back and scored again", [("61'", 2), ("62'", 1), ("62'", 1), ("62'", 2), ("63'", 2)], [1, 3]),
+                ("older minute with a score never seen", [("61'", 1), ("60'", 4), ("61'", 1), ("61'", 4)], [3]),
+                ("a page without the score", [("61'", 1), ("61'", None), ("61'", 1), ("61'", 2)], [3])):
             with self.subTest(name):
                 engine, source, ask, codes = self.clocked(name.replace(" ", "-"))
                 state = TemporalEvaluator(compile_rule({"version": 1, "condition": rule}, RULE_FIELDS))
@@ -1350,6 +1353,9 @@ class LocalSafetyRegressionTests(ServiceCase):
                 for turn, (minute, score) in enumerate(reads):
                     now = source.service.clock.return_value + 15000
                     await ask(15, time=minute, home_same_game_score=score)
+                    if source.game and minute != "60'":  # the minute is known also when the score is not
+                        self.assertEqual(source.game[1]["game_minute"], int(minute[:-1]))
+                        self.assertIn(source.game[1].get("goals_home"), (None, score))  # never one that the page does not say
                     if state.step(engine._game_fields(source.game), at=datetime.fromtimestamp(now / 1000, timezone.utc)).truth is Truth.TRUE:
                         seen.append(turn)
                 self.assertEqual(seen, expected)

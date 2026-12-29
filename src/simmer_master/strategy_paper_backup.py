@@ -125,7 +125,7 @@ def backup_and_prune(config, folder, keep, *, now_ms):
     folder, name = private_dir(folder), f"copy-{now_ms:013d}"
     for left in os.listdir(folder):
         path = folder / left
-        if not path.is_symlink() and (_LEFT.fullmatch(left) or _CUT.fullmatch(left) and now_ms - path.stat().st_mtime * 1000 > _CUT_AFTER_MS):
+        if not path.is_symlink() and path.is_dir() and (_LEFT.fullmatch(left) or _CUT.fullmatch(left) and now_ms - path.stat().st_mtime * 1000 > _CUT_AFTER_MS):
             shutil.rmtree(path)
     backup(config, folder / name, now_ms=now_ms)
     whole = []
