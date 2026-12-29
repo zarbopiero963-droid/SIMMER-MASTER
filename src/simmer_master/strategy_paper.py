@@ -1142,9 +1142,9 @@ class PaperStrategyEngine:
             refused = "COOLDOWN"
         # A sale is never decided without shares: it would be spent for nothing, and be missing from the next position.
         flat = not Fraction(self._row(con, row["id"])["qty"])
-        closed = _EXITS & set(outcome)  # by a protection, on this very book: nothing is decided
-        refuse = ("buy", "sell") if closed or refused and flat else ("buy",) if refused else ()
-        # Its rule still comes before those below it: letting them buy would buy and sell over and over.
+        # A purchase is not decided on the book on which a protection sold everything.
+        refuse = ("buy",) if refused or _EXITS & set(outcome) else ()
+        # The rule of a sale still comes before those below it: letting them buy would buy and sell over and over.
         action, _, examined, _ = stream.advance(self._fields(bids, asks, at) | game, at=at, refuse=refuse, off=spec.get("off", ()),
                                                hold=("sell",) if flat else ())
         decided = None
