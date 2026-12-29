@@ -306,10 +306,11 @@ def _excluded(selection, codes, names):
 
     Capitals and spaces do not count: a filter that fails here adds what was not wanted."""
     def plain(texts):
-        return {" ".join(text.split()).casefold() for text in texts}
+        return {" ".join((text or "").split()).casefold() for text in texts}
+    names = plain(names)
     unwanted = selection.get("exclude_outcomes")
     return not plain(codes).isdisjoint(plain(selection.get("exclude", ()))) or unwanted is not None and (
-        not all(names) or not plain(names).isdisjoint(plain(unwanted)))
+        "" in names or not names.isdisjoint(plain(unwanted)))
 
 
 class PolymarketSource(_Source):

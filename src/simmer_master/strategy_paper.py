@@ -29,8 +29,8 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # it then refuses the account instead of trading without that limit. 2: the settings added after the first release.
 # 3: daily target, losses in a row, longest holding and hours of entry. 4: the start of the game and the change of a price in a rule.
 # 5: slippage, pause after a position, depth in a rule, rules switched off.
-# 6: markets that a search must not add.
-_VERSION = 6
+# 6: markets that a search must not add. 7: the most a purchase may pay in fees.
+_VERSION = 7
 _SCHEMA = (
     "CREATE TABLE ps_engine (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, halted INTEGER NOT NULL, halts INTEGER NOT NULL)",
     "CREATE TABLE ps_strategies (id TEXT PRIMARY KEY, token TEXT NOT NULL, spec TEXT NOT NULL, state TEXT NOT NULL,"
@@ -83,7 +83,7 @@ _CLEAN = 3  # good books in a row before entries are allowed again after an inci
 _EXITS = {"STOP_LOSS", "TAKE_PROFIT", "TRAILING_STOP", "MAX_HOLD"}
 # Optional settings. Exact decimals above zero, with the most each can be; then whole numbers from 1, likewise.
 _AMOUNTS = {"stop_loss": 1, "take_profit": None, "trailing_stop": 1, "min_price": 1, "max_price": 1,
-            "stake": None, "stake_share": 1, "max_daily_loss": None, "daily_target": None, "max_slippage": None}
+            "stake": None, "stake_share": 1, "max_daily_loss": None, "daily_target": None, "max_slippage": None, "max_fee": 1}
 _COUNTS = {"max_losses": 1000, "max_hold_minutes": 525600, "cooldown_minutes": 525600}
 SETTINGS = (*_AMOUNTS, *_COUNTS, "entry_hours")
 _CLOCK = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]|24:00")
@@ -1098,13 +1098,14 @@ class PaperStrategyEngine:
         if not refused and self._cooling(con, row, spec, now_ms):  # as outside the hours: the rule is not spent
             refused = "COOLDOWN"
         # Nor is a sale, which without shares would be spent for nothing and be missing from the next position.
-        refuse = () if not refused else ("buy",) if Fraction(self._row(con, row["id"])["qty"]) else ("buy", "sell")
+        closed = _EXITS & set(outcome)  # on this very book: nothing is decided
+        refuse = (("buy", "sell") if closed or refused and not Fraction(self._row(con, row["id"])["qty"]) else ("buy",) if refused else ())
         action, _, examined, _ = stream.advance(self._fields(bids, asks, at) | game, at=at, refuse=refuse,
                                                off=spec.get("off", ()))
         decided = None
-        if "buy" in stream.refused:
+        if refused and "buy" in stream.refused:
             outcome.append(refused)
-        if action is not None and not _EXITS & set(outcome):
+        if action is not None:
             decided = _json({"side": action.action.upper(), "quantity": str(action.quantity), "decided_ms": stamp, "rule": examined[-1]["rule_id"],
                              "ask": str(asks[0][0]) if asks else None,
                              "expires_ms": stamp + action.expires_after_s * 1000})
@@ -1234,8 +1235,13 @@ class PaperStrategyEngine:
     def _trade(self, con, row, side, quantity, snapshot, now_ms, key, budget=None, cap=None):
         """What a rule decided. Nothing exchanged leaves no receipt: a rule always true would add one per book."""
         con.execute("SAVEPOINT ps_rule")
-        status = self._fill(con, row, side, quantity, snapshot, now_ms, key, "RULE", cap)["status"]
-        over = self._over_budget(con, row["id"], budget) if budget else None
+        receipt = self._fill(con, row, side, quantity, snapshot, now_ms, key, "RULE", cap)
+        status, over = receipt["status"], None
+        if budget:
+            over = self._over_budget(con, row["id"], budget)
+            most = budget.get("max_fee")
+            if not over and most and Fraction(receipt["fee"]) > _decimal(most) * Fraction(receipt["gross"]):
+                over = "MAX_FEE"
         if over or status == "UNFILLED":
             con.execute("ROLLBACK TO ps_rule")
         con.execute("RELEASE ps_rule")

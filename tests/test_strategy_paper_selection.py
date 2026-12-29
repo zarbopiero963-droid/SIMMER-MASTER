@@ -101,6 +101,7 @@ class FilterTests(unittest.TestCase):
                          (["LEAGUE-2-HOME", "LEAGUE-3-AWAY", "LEAGUE-4-HOME"], {"EXCLUDED": 3}))
         self.assertEqual(select(catalog, exclude_outcomes=["HOME"]), (["LEAGUE-1-Tie", "LEAGUE-2-Tie", "LEAGUE-3-AWAY"], {"EXCLUDED": 3}))
         self.assertEqual(select(catalog, exclude=["league-1"], exclude_outcomes=["  aWay"]), (["LEAGUE-2-HOME", "LEAGUE-2-Tie"], {"EXCLUDED": 4}))
+        self.assertEqual(select(Catalog(game(1, 5, yes_sub_title="   ")), exclude_outcomes=["HOME"]), ([], {"EXCLUDED": 1}))  # as if not published
         spaced = Catalog(game(1, 5, yes_sub_title="Real  Madrid "))
         self.assertEqual(select(spaced, exclude_outcomes=["real madrid"]), ([], {"EXCLUDED": 1}))
         self.assertEqual(select(catalog, outcomes=["HOME", "Tie"], exclude_outcomes=["Tie", "tie"]),
@@ -240,7 +241,13 @@ class SchemaTests(unittest.TestCase):
         common = {"outcomes": ["A"], "exclude_outcomes": ["B"]}
         kalshi = KalshiSource.check_selection(FILTER | common | {"types": ["T"], "exclude": ["E"]})
         poly = PolymarketSource.check_selection(POLY | common | {"exclude": [f"0x{1:064x}"]})
-        self.assertEqual(set(ACTIONS["select_markets"][2]["selection"]["properties"]), {*kalshi, *poly})
+        schema = ACTIONS["select_markets"][2]["selection"]["properties"]
+        self.assertEqual(set(schema), {*kalshi, *poly})
+        for name, most in (("exclude", 200), ("exclude_outcomes", 50), ("outcomes", 50)):
+            self.assertEqual(schema[name]["maxItems"], most)
+            KalshiSource.check_selection(FILTER | {name: [f"N{n}" for n in range(most)]})
+            with self.assertRaises(ServiceError):
+                KalshiSource.check_selection(FILTER | {name: [f"N{n}" for n in range(most + 1)]})
 
 
 def found(*names, side="yes", start=1000):
