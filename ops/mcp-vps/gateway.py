@@ -34,14 +34,27 @@ def _private_credential(file_info, directory_info):
             and not directory_info.st_mode & 0o027)
 
 
+def _open_regular_text(path, code):
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise StartupError(code)
+        stream = os.fdopen(fd, encoding="utf-8")
+    except BaseException:
+        os.close(fd)
+        raise
+    return stream
+
+
 def build(config_path, credentials_dir):
     require_sim_process(os.environ)
-    config = json.loads(config_path.read_text(encoding="utf-8"))
+    with _open_regular_text(config_path, "CONFIG_SCHEMA") as stream:
+        config = json.load(stream)
     if type(config) is not dict or set(config) != {
         "resource", "issuer", "introspection_url", "client_id", "subject",
     } or any(type(value) is not str or not value.strip() for value in config.values()):
         raise StartupError("CONFIG_SCHEMA")
-    with (credentials_dir / "introspection-secret").open(encoding="utf-8") as stream:
+    with _open_regular_text(credentials_dir / "introspection-secret", "CREDENTIAL_NOT_PRIVATE") as stream:
         info = os.fstat(stream.fileno())
         directory_info = credentials_dir.lstat() if stat.S_IMODE(info.st_mode) == 0o440 else None
         if not _private_credential(info, directory_info):
