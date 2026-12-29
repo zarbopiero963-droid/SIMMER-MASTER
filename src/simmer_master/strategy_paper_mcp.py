@@ -103,6 +103,8 @@ ACTIONS = {
                                            "description": "Never add these. Kalshi: event or market tickers. Polymarket: conditions, lower case. What was already added stays"},
                                "exclude_outcomes": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"type": "string", "minLength": 1, "maxLength": 200},
                                                     "description": "Never add a market whose published name, or either of its two names, is one of these texts; capitals and spaces do not count. Kalshi: only that market, not the others of its event"},
+                               "min_volume_24h": {"type": "integer", "minimum": 1, "maximum": 10**12,
+                                                  "description": "Only markets with at least this published volume of the last 24 hours when they are found: contracts on Kalshi, volume24hr on Polymarket. One without it is left out"},
                                "side": {"enum": ["yes", "no"]},
                                "from_h": {"type": "integer", "minimum": 0}, "within_h": {"type": "integer", "minimum": 1, "maximum": 1440},
                                "start": {"type": "boolean", "description": "false: added stopped, an operator starts them"}}}}, ()),

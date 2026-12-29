@@ -114,8 +114,16 @@ class FilterTests(unittest.TestCase):
             select(Catalog(pages=[[game(n, 5)] for n in range(11)]))
         self.assertEqual(len(select(Catalog(pages=[[game(n, 5)] for n in range(10)]))[0]), 10)
 
+    def test_a_market_traded_too_little_is_left_out(self):
+        """RB07: a volume not published is not a zero, and neither is it enough."""
+        catalog = Catalog(game(1, 5, volume_24h_fp="99.99"), game(2, 6, volume_24h_fp="100.00"), game(3, 7), game(4, 8, volume_24h_fp=None, volume_fp="500.00"),
+                          game(5, 9, volume_24h_fp="0.00", yes_sub_title="Tie"))
+        self.assertEqual(select(catalog, min_volume_24h=100, outcomes=["HOME"]), (["LEAGUE-2-HOME"], {"VOLUME": 1, "VOLUME_UNKNOWN": 2, "OUTCOME": 1}))
+        self.assertEqual(len(select(catalog)[0]), 5)
+
     def test_filters_that_cannot_be_applied_are_refused(self):
-        for wrong in ({"series": []}, {"series": ["A", "A"]}, {"series": "LEAGUE"}, {"series": ["a b"]}, {"series": [1]}, {"series": [["A"]]},
+        for wrong in ({"min_volume_24h": 0}, {"min_volume_24h": True}, {"min_volume_24h": "5"}, {"min_volume_24h": 1.5}, {"min_volume_24h": 10**12 + 1},
+                      {"min_volume_24h": None}, {"series": []}, {"series": ["A", "A"]}, {"series": "LEAGUE"}, {"series": ["a b"]}, {"series": [1]}, {"series": [["A"]]},
                       {"series": [str(n) for n in range(21)]}, {"side": "both"}, {"start": 1}, {"from_h": -1}, {"from_h": 48}, {"from_h": True},
                       {"within_h": 1441}, {"within_h": "5"}, {"types": []}, {"outcomes": ["a\n"]}, {"sport": "football"},
                       {"exclude": []}, {"exclude": ["a b"]}, {"exclude": [str(n) for n in range(201)]}, {"exclude_outcomes": []},
@@ -222,6 +230,13 @@ class PolymarketFilterTests(unittest.TestCase):
         with self.assertRaisesRegex(ServiceError, "SELECTION_STOPPED"):
             PolymarketSource.select(catalog, POLY, now=NOW_MS, leave=lambda: True)
 
+    def test_a_market_traded_too_little_is_left_out(self):
+        """RB07: what cannot be read is unknown, and does not refuse the page."""
+        catalog = PolyCatalog(sport(1, 5, volume24hr=99.99), sport(2, 6, volume24hr=100), sport(3, 7), sport(4, 8, volume24hr=None),
+                              sport(5, 9, volume24hr="500"), sport(6, 10, volume24hr=-1), sport(7, 11, volume24hr=1234.5678901234))
+        self.assertEqual(pick(catalog, min_volume_24h=100), (["21", "71"], {"VOLUME": 1, "VOLUME_UNKNOWN": 4}))
+        self.assertEqual(len(pick(catalog)[0]), 7)
+
     def test_a_provider_that_ignores_a_filter_is_not_trusted(self):
         for row in (sport(1, 5, kind="totals"), sport(1, 5, tag="450")):
             with self.assertRaisesRegex(ValueError, "FILTER_MISMATCH"):
@@ -242,7 +257,7 @@ class PolymarketFilterTests(unittest.TestCase):
 class SchemaTests(unittest.TestCase):
     def test_a_client_can_send_every_filter(self):
         """#281 R1 N5: the schema refuses a name that it does not list."""
-        common = {"outcomes": ["A"], "exclude_outcomes": ["B"]}
+        common = {"outcomes": ["A"], "exclude_outcomes": ["B"], "min_volume_24h": 100}
         kalshi = KalshiSource.check_selection(FILTER | common | {"types": ["T"], "exclude": ["E"]})
         poly = PolymarketSource.check_selection(POLY | common | {"exclude": [f"0x{1:064x}"]})
         schema = ACTIONS["select_markets"][2]["selection"]["properties"]

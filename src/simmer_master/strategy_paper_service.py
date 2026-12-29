@@ -288,17 +288,25 @@ class _Source:
         def texts(name, top, form):
             rows = value[name]
             return type(rows) is list and 1 <= len(rows) <= top and len(set(rows)) == len(rows) and all(map(form.fullmatch, rows))
-        needed = needed | {"side", "from_h", "within_h", "start"}
+        needed, optional = needed | {"side", "from_h", "within_h", "start"}, optional | {"min_volume_24h"}
         try:
             good = (needed <= set(value) <= needed | optional and all(texts(name, *lists[name]) for name in lists if name in value)
                     and value["side"] in ("yes", "no") and type(value["start"]) is bool
                     and all(type(value[name]) is int for name in ("from_h", "within_h"))
-                    and 0 <= value["from_h"] < value["within_h"] <= 24 * 60)
+                    and 0 <= value["from_h"] < value["within_h"] <= 24 * 60
+                    and ("min_volume_24h" not in value or type(value["min_volume_24h"]) is int and 1 <= value["min_volume_24h"] <= 10**12))
         except TypeError:
             good = False
         if not good:
             raise ServiceError("INVALID_SELECTION")
         return value
+
+
+def _thin(selection, volume):
+    """The reason to leave out a market traded less than asked in the last 24 hours, in the provider's own unit, or None."""
+    if "min_volume_24h" not in selection:
+        return None
+    return "VOLUME_UNKNOWN" if volume is None else "VOLUME" if Decimal(volume) < selection["min_volume_24h"] else None
 
 
 def _excluded(selection, codes, names):
@@ -418,9 +426,19 @@ class PolymarketSource(_Source):
             if first is None:
                 left["OUTCOME"] += 1
                 continue
+<<<<<<< HEAD
             found.append((begins, condition, version, row["outcomeAssetIds"][first if selection["side"] == "yes" else 1 - first]))
         return [(token, {"condition": condition, "protocol_version": version}, begins)
                 for begins, condition, version, token in sorted(found)], left
+=======
+            thin = _thin(selection, row.get("volume24hr"))
+            if thin:
+                left[thin] += 1
+                continue
+            found.append((begins, condition, version, row["outcomeAssetIds"][first if selection["side"] == "yes" else 1 - first], row.get("gameId") or None))
+        return [(token, {"condition": condition, "protocol_version": version}, begins, game)
+                for begins, condition, version, token, game in sorted(found, key=lambda row: row[:4])], left
+>>>>>>> 8c2d2f3 (Volume minimo delle ultime 24 ore nella selezione automatica (RB07))
 
     async def _result(self, assets):
         rest, condition = self.service.readers["POLYMARKET"], self.reference["condition"]
@@ -645,6 +663,8 @@ class KalshiSource(_Source):
                         left["EXCLUDED"] += 1
                     elif "outcomes" in selection and market.get("yes_sub_title") not in selection["outcomes"]:
                         left["OUTCOME"] += 1
+                    elif thin := _thin(selection, market.get("volume_24h_fp")):
+                        left[thin] += 1
                     else:
                         found.append((begins, market["ticker"]))
         return [("kalshi." + selection["side"] + "." + ticker, {"ticker": ticker}, begins)
