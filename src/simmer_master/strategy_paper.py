@@ -1131,9 +1131,10 @@ class PaperStrategyEngine:
         at = _EPOCH + timedelta(milliseconds=stamp)
         if not refused and self._cooling(con, row, spec, now_ms):  # as outside the hours: the rule is not spent
             refused = "COOLDOWN"
-        # Nor is a sale, which without shares would be spent for nothing and be missing from the next position.
-        closed = _EXITS & set(outcome)  # on this very book: nothing is decided
-        refuse = (("buy", "sell") if closed or refused and not Fraction(self._row(con, row["id"])["qty"]) else ("buy",) if refused else ())
+        # A sale is never decided without shares: it would be spent for nothing, and stop the branches below it.
+        # On the book on which a protection sold everything nothing is decided at all.
+        held = Fraction(self._row(con, row["id"])["qty"])
+        refuse = (() if held else ("sell",)) + (("buy",) if refused or _EXITS & set(outcome) else ())
         action, _, examined, _ = stream.advance(self._fields(bids, asks, at) | game, at=at, refuse=refuse,
                                                off=spec.get("off", ()))
         decided = None

@@ -417,6 +417,26 @@ class LimitTests(EngineTests):
                 self.assertEqual(self.step(at + 71, ask="0.6", bid=bid)[name], [later])
             self.engine.change(name, "stop", now_ms=(at + 72) * 1000)
 
+    def test_a_sale_waits_for_shares(self):
+        """#282 R2 N2: on any book, whoever sold them, and without stopping the branches below."""
+        sale = {"op": "ONCE", "condition": cond("LTE", 350000, "bid_micros")}
+        rules = recipe(branch(sale, "sell", 20, "exit"), branch(cond("BETWEEN", [490000, 500000]), name="in"))
+        self.add("s", rules, budget="30", cap="1000", stop_loss="0.4")
+        self.assertEqual(self.step(1, bid="0.3")["s"], ["DECIDED"])  # the purchase, although the sale comes first and is true
+        self.step(2, ask="0.55")
+        self.assertEqual(self.step(3, ask="0.6", bid="0.3")["s"], ["STOP_LOSS"])
+        self.assertEqual([self.step(at, ask="0.6", bid="0.3")["s"] for at in (4, 5)], [["NO_ACTION"]] * 2)
+        self.engine.change("s", "stop", now_ms=5000)
+        two = recipe(branch(cond("BETWEEN", [490000, 500000]), name="in"),
+                     *(branch({"op": "ONCE", "condition": cond("GTE", least, "bid_micros")}, "sell", 20, name) for name, least in (("a", 700000), ("b", 600000))))
+        self.add("t", two, budget="30", cap="1000")
+        for at, ask, bid in ((11, "0.5", "0.4"), (12, "0.8", "0.7"), (13, "0.8", "0.7")):
+            got = self.step(at, ask=ask, bid=bid)["t"]
+        self.assertEqual(got, ["SELL_FILLED", "NO_ACTION"])
+        for at, ask, bid in ((14, "0.5", "0.4"), (15, "0.8", "0.6"), (16, "0.8", "0.6")):
+            got = self.step(at, ask=ask, bid=bid)["t"]
+        self.assertEqual((got[0], self.of("t")["quantity"]), ("SELL_FILLED", "0"))
+
     def test_a_rule_still_sells_a_part_when_a_protection_finds_no_depth(self):
         """#282 R1 N5: only a protection that sold ends what the book decides."""
         rules = recipe(branch(cond("BETWEEN", [490000, 500000]), quantity=10, name="in"), branch(cond("LTE", 300000, "bid_micros"), "sell", 3, "part"))
