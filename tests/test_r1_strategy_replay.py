@@ -1,6 +1,7 @@
 import json
 import unittest
 from datetime import datetime, timezone
+from random import Random
 
 from simmer_master.replay.strategy_rules import OfflineRuleStream, compile_replay_strategy, replay_rules
 from simmer_master.strategy_rules import Observation
@@ -36,13 +37,12 @@ class TestRuleReplay(unittest.TestCase):
         replay = report["replay"]
         self.assertEqual(replay["outcomes"],
                          [(0, "virtual_fill", 2, 43, 2, 1),
-                          (1, "virtual_fill", 4, 50, 2, 1),
-                          (2, "censored", None, None, 0, 0)])
+                          (1, "virtual_fill", 4, 50, 2, 1)])  # and no sale of what has just been sold
         self.assertEqual(replay["ending_cash_micros"], 212)
         self.assertEqual(replay["fee_micros"], 2)
         self.assertEqual(replay["slippage_micros"], 4)
         self.assertEqual((report["gross_pnl_micros"], report["net_pnl_micros"]), (14, 12))
-        self.assertEqual([x["signal_index"] for x in report["trace"]], [0, 1, 2])
+        self.assertEqual([x["signal_index"] for x in report["trace"]], [0, 1, None])
         self.assertEqual([x["rule_id"] for x in report["trace"][1]["examined"]],
                          ["entry", "exit"])
 
@@ -95,6 +95,48 @@ class TestRuleReplay(unittest.TestCase):
         report = self.evaluate()
         self.assertEqual([b["rule_id"] for b in report["trace"][0]["examined"]], ["entry"])
         self.assertEqual(report["replay"]["outcomes"][0], (0, "virtual_fill", 2, 43, 2, 1))
+
+    def test_a_sale_without_shares_is_not_spent_and_stops_the_branches_below(self):
+        """As in PAPER: a ONCE sale stays for the first position, and no purchase below it slips in."""
+        sale = branch("exit", "GTE", "bid_micros", 40, "sell")
+        sale["condition"]["condition"] = {"op": "ONCE", "condition": sale["condition"]["condition"]}
+        self.strategy["branches"] = [sale, branch("entry", "GTE", "ask_micros", 1, "buy")]
+        self.tape["quotes"] = [[1, "m", 45, 46, 4, 4], [2, "m", 30, 31, 4, 4], [3, "m", 41, 42, 4, 4], [4, "m", 41, 42, 4, 4], [5, "m", 42, 43, 4, 4]]
+        report = self.evaluate(cutoff=6)
+        self.assertEqual([x["signal_index"] for x in report["trace"]], [None, 0, 1, 2, 3])
+        self.assertEqual([x.get("nothing_to_sell") for x in report["trace"]], [True, None, None, None, None])
+        self.assertEqual([b["rule_id"] for b in report["trace"][0]["examined"]], ["exit"])
+        self.assertEqual([(x[1], x[4]) for x in report["replay"]["outcomes"]],
+                         [("virtual_fill", 2), ("virtual_fill", 2), ("virtual_fill", 2), ("censored", 0)])
+
+    def test_the_shares_are_those_the_replay_reports(self):
+        """The position seen by the rules must follow every way in which an instruction gets nothing."""
+        self.strategy["branches"] = [branch("exit", "GTE", "bid_micros", 40, "sell"), branch("entry", "LTE", "ask_micros", 32, "buy")]
+        rows = [[1, "m", 30, 31, 4, 4], [2, "m", 45, 46, 4, 4], [3, "m", 45, 46, 4, 4], [4, "m", 45, 46, 4, 4]]
+        for change, state, sales in (({}, "virtual_fill", 1), ({"starting_cash_micros": 50}, "insufficient_cash", 0),
+                                     ({"quotes": [rows[0], [2, "m", 45, 46, 4, 1], *rows[2:]]}, "no_liquidity", 0),
+                                     ({"quotes": [rows[0], *([ts + 9, *rest] for ts, *rest in rows[1:])]}, "expired", 0),
+                                     ({"starting_cash_micros": 95}, "virtual_fill", 1), ({"starting_cash_micros": 94}, "insufficient_cash", 0)):
+            with self.subTest(change):
+                self.tape |= {"quotes": rows, "starting_cash_micros": 200} | change
+                report = replay_rules(json.dumps(self.tape).encode(), self.strategy, end_epoch_s=30, slippage_bps=100)
+                self.assertEqual([x[1] for x in report["replay"]["outcomes"]][:1 + sales], [state] + ["virtual_fill"] * sales)
+                self.assertEqual(len(report["replay"]["outcomes"]), 1 + sales)
+                self.assertEqual(sum("nothing_to_sell" in x for x in report["trace"]), 2 if sales else 3)
+
+    def test_at_every_row_the_rules_and_the_replay_agree_on_the_shares(self):
+        draw, seen = Random(20261229), set()
+        self.strategy["branches"] = [branch("entry", "LTE", "ask_micros", 32, "buy"), branch("exit", "GTE", "bid_micros", 0, "sell")]
+        for _ in range(60):
+            stamps = sorted(draw.sample(range(1, 40), 12))
+            self.tape |= {"starting_cash_micros": draw.choice((66, 70, 90, 200)), "quotes": [
+                [ts, "m", ask - 1, ask, draw.choice((1, 4, 4)), draw.choice((1, 4, 4))] for ts in stamps for ask in (draw.choice((28, 31, 32, 34, 60)),)]}
+            for ts, row in zip(stamps, self.evaluate(cutoff=50)["trace"]):
+                if len(row["examined"]) == 2:  # the purchase has declined: only the shares decide on the sale
+                    held = bool(self.evaluate(cutoff=ts + 1)["replay"]["positions"])
+                    self.assertEqual("nothing_to_sell" not in row, held)
+                    seen.add(held)
+        self.assertEqual(seen, {True, False})
 
     def test_rejects_mixed_inputs_missing_market_and_duplicate_ids(self):
         branch2 = self.strategy["branches"][1]

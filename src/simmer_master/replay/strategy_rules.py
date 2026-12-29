@@ -7,7 +7,7 @@ from simmer_master.strategy_rules import (
     Field, Observation, Rule, TemporalEvaluator, Truth, compile_rule, content_sha256,
 )
 
-from .backtest import replay
+from .backtest import execute, replay
 from .tapes import Signal, TapeError, bounded, ident, parse
 
 REPLAY_FIELD_NAMES = ("bid_micros", "ask_micros", "bid_qty", "ask_qty", "spread_micros")
@@ -144,6 +144,8 @@ def replay_rules(
     The cutoff is exclusive for decisions, fills and marks. Each ordered branch
     is eligible only when every higher-priority branch declined the row.
     FALSE may select an explicit ELSE. UNKNOWN blocks lower branches and ELSE.
+    As in PAPER, without shares a sale still comes before the branches below it,
+    but is not decided and does not consume ONCE: its row says ``nothing_to_sell``.
     """
     dataset = parse(raw_tape)
     bounded(end_epoch_s, 2, 4_102_444_800)
@@ -156,24 +158,38 @@ def replay_rules(
         raise TapeError("No quotes observed for selected market within window")
     if len(rows) * sum(_node_count(b.condition.root) for b in branches) > 150_000:
         raise TapeError("Potential decision trace exceeds offline limit")
+    if type(slippage_bps) is not int or not 0 <= slippage_bps <= 10_000:
+        raise ValueError("Invalid slippage bps")
     signals = []
     trace = []
+    cash, held, pending = dataset.starting_cash, 0, None
     for q in rows:
+        # The instruction of the row before gets this row or nothing, as in the replay below.
+        if pending is not None and q.ts <= pending.deadline:
+            state, _, _, notion, fee = execute(pending, q, slippage_bps=slippage_bps, fee_bps=dataset.fee_bps,
+                                               used=0, cash=cash, held=held)
+            if state == "virtual_fill":
+                buy = pending.action == "buy"
+                held += pending.quantity if buy else -pending.quantity
+                cash += -notion - fee if buy else notion - fee
+        pending = None
         at = datetime.fromtimestamp(q.ts, timezone.utc)
         snapshot = {name: Observation(value, at) for name, value in {
             "bid_micros": q.bid, "ask_micros": q.ask, "bid_qty": q.bid_qty,
             "ask_qty": q.ask_qty, "spread_micros": q.ask - q.bid,
         }.items()}
-        action, selected_side, examined, deferred = stream.advance(snapshot, at=at)
+        action, selected_side, examined, deferred = stream.advance(snapshot, at=at, hold=() if held else ("sell",))
         selected = None
         if action is not None:
             if len(signals) >= 2000:
                 raise TapeError("Generated signal count exceeds tape limit")
             selected = len(signals)
-            signals.append(Signal(q.ts, market, action.action, action.quantity,
-                                  min(q.ts + action.expires_after_s, 4_102_444_800)))
+            pending = Signal(q.ts, market, action.action, action.quantity,
+                             min(q.ts + action.expires_after_s, 4_102_444_800))
+            signals.append(pending)
         trace.append({"epoch_s": q.ts, "examined": list(examined), "deferred": list(deferred),
-                      "selected_side": selected_side, "signal_index": selected})
+                      "selected_side": selected_side, "signal_index": selected}
+                     | ({"nothing_to_sell": True} if stream.held else {}))
     result = replay(replace(dataset, quote_rows=rows, signals=tuple(signals)),
                     slippage_bps=slippage_bps, end_epoch_s=end_epoch_s)
     report = dict(version=1, environment="OFFLINE", strategy_sha256=content_sha256(
