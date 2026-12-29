@@ -25,7 +25,7 @@ import sys
 from threading import Event, Thread
 import time
 
-from .execution.paper import _DB, PaperLedger, PollEvidence, Snapshot
+from .execution.paper import PaperLedger, PollEvidence, Snapshot
 from .multiprovider import polymarket_public as poly
 from .multiprovider.kalshi_game import KalshiGameRead, production_get as kalshi_game_get
 from .multiprovider.kalshi_public import ReadError as KalshiReadError
@@ -36,7 +36,7 @@ from .multiprovider.production_public import ReadError as ProductionReadError
 from .multiprovider.public_read_limits import RateLimitedGET
 from .ops.host_memory import host_memory_counters
 from .storage.journal import private_dir
-from .strategy_paper import ACCOUNT, DENIALS, GAME_MAX_AGE_S, SETTINGS, START_MAX_AGE_S, EngineError, PaperStrategyEngine
+from .strategy_paper import _NOTICE_CONFIRM_S, ACCOUNT, DENIALS, GAME_MAX_AGE_S, SETTINGS, START_MAX_AGE_S, EngineError, PaperStrategyEngine
 from . import strategy_paper_leagues as leagues
 from .strategy_paper_backup import BackupError, backup, restore, unfinished
 
@@ -741,11 +741,12 @@ class Room:
                 found["disk"] = disk.f_bavail * disk.f_frsize >> 20
         return found
 
+    def lacks(self, found, margin=0):
+        return {name: name.upper() + ("_UNKNOWN" if found[name] is None else "_BELOW_FLOOR")
+                for name, floor in self.floors.items() if floor and (found[name] is None or found[name] < floor + margin)}
+
     def short(self, found, margin=0):
-        for name, floor in self.floors.items():
-            if floor and (found[name] is None or found[name] < floor + margin):
-                return name.upper() + ("_UNKNOWN" if found[name] is None else "_BELOW_FLOOR")
-        return None
+        return next(iter(self.lacks(found, margin).values()), None)
 
 
 class PaperService:
@@ -769,6 +770,7 @@ class PaperService:
         # queues. Keep per-account diagnostic health, not a financial state.
         self._notice_states = dict.fromkeys(accounts, "WAITING")
         self.notices = "WAITING" if accounts else "OK"
+        self.warned = set()  # (account, memory or disk) already told that little is left
 
     async def _list(self):
         """Read the competitions of every provider from time to time, also of one without an account: the operator chooses from them.
@@ -945,15 +947,18 @@ class PaperService:
             task.result()  # an accounting error stops the program; a busy ledger is tried again
         self.telling = asyncio.create_task(self._send())
 
-    def _warn(self, code):
-        """In every account, because each has its own readers; a busy one is not waited for."""
-        done = True
-        for _, _, engine in self.accounts.values():
-            try:
-                self.guard(engine.note, "ROOM_LOW", now_ms=self.clock(), code=code, left_mib=self.left)
-            except FeedError:
-                done = False
-        return done
+    def _warn(self):
+        """Memory and disk each once, until well above again, in every account, because each has its own readers.
+
+        A busy one is told at the next look, and the others are not told again."""
+        low, near = self.room.lacks(self.left, 2 * _START_MARGIN_MIB), self.room.lacks(self.left, _START_MARGIN_MIB)
+        self.warned = {(account, name) for account, name in self.warned if name in low}
+        for account, (_, _, engine) in self.accounts.items():
+            for name, code in near.items():
+                if (account, name) not in self.warned:
+                    with suppress(FeedError):
+                        self.guard(engine.note, "ROOM_LOW", now_ms=self.clock(), wait_s=_NOTICE_CONFIRM_S, code=code, left_mib=self.left)
+                        self.warned.add((account, name))
 
     def _notice_state(self, account, state):
         self._notice_states[account] = state
@@ -1061,18 +1066,14 @@ class PaperService:
             # the operator, or a consent given beforehand, must recover first.
             raise AccountingStopped("UNCLEAN_SERVICE_STATE")
         self.searching = asyncio.create_task(self._select())
-        checked, low, told, summed = float("-inf"), 0, False, float("-inf")
+        checked, low, summed = float("-inf"), 0, float("-inf")
         try:
             while not stop.is_set():
                 if self.room is not None and time.monotonic() - checked >= _CHECK_EVERY_S:
                     checked, self.left = time.monotonic(), self.room.look()
                     code = self.room.short(self.left)
                     low = low + 1 if code else 0
-                    if near := self.room.short(self.left, _START_MARGIN_MIB):
-                        if not told:  # before the stop, while an operator can still do something
-                            told = self._warn(near)
-                    elif not self.room.short(self.left, 2 * _START_MARGIN_MIB):
-                        told = False  # well above again: the next time is told too
+                    self._warn()  # before the stop, while an operator can still do something
                     if low >= _SHORT_READS:
                         self.stopped_for = code  # in order, while there is still room to write how it ended
                         break
@@ -1144,7 +1145,7 @@ _REQUESTS = {
     "positions": (set(), {"strategy", "group", "from_ms", "to_ms", "after", "limit", "csv"}),
     "report": (set(), set()), "events": (set(), {"after", "limit", "notices"}), "incidents": (set(), {"limit"}),
     "notifications": (set(), {"after", "history", "limit", "level", "kinds", "strategy", "from_ms", "to_ms", "chosen"}), "choose_notices": (set(), {"mute", "summary"}),
-    "markets": (set(), set()), "digest": (set(), set()), "digest_seen": ({"through"}, set()),
+    "markets": (set(), set()), "digest": (set(), set()), "digest_seen": ({"through", "history"}, set()),
 }
 
 
@@ -1181,7 +1182,7 @@ def operate(engine, provider, request, *, now, client=""):
         return engine.digest(client, now_ms=now) | {
             "program": {"alive": state["alive"], "code": state["code"], "heartbeat_ms": state.get("heartbeat_ms")}}
     if action == "digest_seen":
-        return engine.digest_seen(client, values["through"])
+        return engine.digest_seen(client, **values)
     return getattr(engine, action)(**values)
 
 
@@ -1194,8 +1195,8 @@ def halt_all(config, *, now, only=None, client=""):
         account = row["account"]
         if only is None or account in only:
             try:
-                ledger = Path(config["root"]) / PaperLedger.folder(account) / _DB
-                if not ledger.exists() or not ledger.stat().st_size:  # opening it would create an empty one, and hide the loss
+                if not unfinished(config["root"]) and not PaperLedger.exists(config["root"], account):
+                    # Opening it would create an empty one, and hide the loss.
                     raise ServiceError("LEDGER_MISSING")
                 engine = open_accounts(config, account)[account][2]
                 engine.halt(now_ms=now)

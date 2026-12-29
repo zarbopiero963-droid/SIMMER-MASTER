@@ -253,6 +253,20 @@ class PaperLedger:
             pass
         return obj
 
+    @classmethod
+    def exists(cls, root, account):
+        """Whether this account has a ledger. It creates and changes nothing, and does not wait for who holds it."""
+        with _LOCAL_CONNECTIONS:
+            try:
+                fd = os.open(Path(root) / cls.folder(account) / _DB, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+            except FileNotFoundError:
+                return False
+            try:
+                header = os.pread(fd, 72, 0)
+            finally:
+                os.close(fd)
+        return any(header[68:72])  # the application id, written with the first account
+
     @staticmethod
     def folder(account):
         return "paper-v1-" + _digest(match(SCOPE, account))

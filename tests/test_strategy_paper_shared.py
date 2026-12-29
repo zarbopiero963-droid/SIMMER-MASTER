@@ -330,6 +330,23 @@ class HaltAllTests(unittest.TestCase):
         self.assertEqual(halt_all(self.config, now=1), {"halted": ["c"], "failed": [{"account": "a", "code": "LEDGER_MISSING"}, {"account": "b", "code": "LEDGER_MISSING"}], "all": False})
         self.assertEqual((gone.exists(), (empty / "paper.sqlite3").stat().st_size, self.command()), (False, 0, 1))
 
+    def test_a_file_that_is_no_ledger_is_told_and_not_replaced(self):
+        """#296 R1-4."""
+        short, foreign = self.ledger("a") / "paper.sqlite3", self.ledger("b") / "paper.sqlite3"
+        short.write_bytes(b"x"), foreign.unlink()
+        con = sqlite3.connect(foreign)
+        con.execute("PRAGMA user_version=1"), con.commit(), con.close()
+        os.chmod(foreign, 0o600)
+        before = short.read_bytes(), foreign.read_bytes()
+        self.assertEqual(halt_all(self.config, now=1), {"halted": ["c"], "failed": [
+            {"account": "a", "code": "LEDGER_MISSING"}, {"account": "b", "code": "LEDGER_MISSING"}], "all": False})
+        self.assertEqual((short.read_bytes(), foreign.read_bytes()), before)
+
+    def test_during_a_restore_it_says_so(self):
+        self.ledger("a").rename(self.root / "aside")
+        (self.root / "ledger" / "paper-restore.unfinished").write_text("{}")
+        self.assertEqual(halt_all(self.config, now=1)["failed"], [{"account": name, "code": "RESTORE_INCOMPLETE"} for name in "abc"])
+
     def halted(self):
         return {name: row[2].report()["halted"] for name, row in open_accounts(self.config).items()}
 

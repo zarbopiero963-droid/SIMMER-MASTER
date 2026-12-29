@@ -18,7 +18,7 @@ from mcp.server.stdio import stdio_server
 from .mcp import sdk_compat
 from .multiprovider.polymarket_market_stream import now_ms
 from .strategy_config import identifier
-from .strategy_paper import SETTINGS, EngineError
+from .strategy_paper import _CRITICAL, _NOTICES, SETTINGS, EngineError
 from .strategy_paper_service import ServiceError, _busy, _parse, halt_all, load_config, open_accounts, operate, read_status
 
 _TEXT = {"type": "string", "minLength": 1, "maxLength": 128}
@@ -77,7 +77,7 @@ _ACCOUNT = {"max_open_cost": _NUMBER | {"description": "Most the open positions 
             "max_entries_minute": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "Most purchases of all rules in 60 seconds"},
             "max_entries_day": {"type": "integer", "minimum": 1, "maximum": 100000, "description": "The same since midnight UTC"},
             "refuse_opposite": {"type": "boolean", "enum": [True], "description": "No entry of a rule while another strategy holds the other outcome of the same market; hedges are not concerned"}}
-_KINDS = {"type": "array", "minItems": 1, "maxItems": 60, "items": _TEXT}
+_KINDS = {"type": "array", "minItems": 1, "maxItems": 60, "items": {"type": "string", "enum": list(_NOTICES)}}
 _NAMES = {"type": "array", "maxItems": 100, "items": _TEXT}
 _ORDER = {"type": "array", "minItems": 1, "items": _TEXT, "description": "Every rule id once, in the new order"}
 _WHEN = ["side", "from_h", "within_h", "start"]
@@ -113,21 +113,22 @@ ACTIONS = {
     "digest": ("read", "What happened while this client was away: trades, profit and loss, feed failures, crashes; and now: a halt, open incidents,"
                " and in 'unprotected' the shares whose protections cannot act, with the reason."
                " Tell the user, then confirm with digest_seen.", {}, ()),
-    "digest_seen": ("read", "Confirm a digest already shown to the user: the next one starts after its 'through'.",
-                    {"through": {"type": "integer", "minimum": 0}}, ()),
+    "digest_seen": ("read", "Confirm a digest already shown to the user: the next one starts after its 'through'. Give back its 'history' too: ENGINE_HISTORY means that"
+                    " the ledger was put back from a copy meanwhile, so ask for the digest again.",
+                    {"through": {"type": "integer", "minimum": 0}, "history": _TEXT}, ()),
     "events": ("read", "Recorded facts in order. notices=true keeps only what an operator should know.",
                {"after": {"type": "integer", "minimum": 0}, "limit": _COUNT, "notices": {"type": "boolean"}}, ("after", "limit", "notices")),
     "notifications": ("read", "The history of the notices, oldest first, each with its level: CRITICAL asks for somebody now. Ask again with after=cursor and"
                       " the history of the last answer: nothing is lost or repeated, also after a restart. reset=true: the ledger was put back from a copy and these start again from"
                       " its beginning. A notice is identified by account, history and seq together.",
                       {"after": {"type": "integer", "minimum": 0}, "history": _TEXT, "limit": _COUNT, "level": {"type": "string", "enum": ["CRITICAL", "ORDINARY"]},
-                       "kinds": _KINDS, "strategy": _TEXT, "from_ms": {"type": "integer", "minimum": 0}, "to_ms": {"type": "integer", "minimum": 0},
+                       "kinds": _KINDS, "strategy": _TEXT, "from_ms": {"type": "integer", "minimum": 1}, "to_ms": {"type": "integer", "minimum": 1},
                        "chosen": {"type": "boolean", "description": "Leave out the kinds that the operator turned off"}},
                       ("after", "history", "limit", "level", "kinds", "strategy", "from_ms", "to_ms", "chosen")),
     "accounts": ("read", "The accounts this client may read, with provider and its permissions on each.", {}, ()),
     "choose_notices": ("run", "Which ordinary notices the program does not deliver, and how often it writes a SUMMARY; it replaces the choice before."
                        " Critical ones cannot be turned off, and everything stays in notifications.",
-                       {"mute": _KINDS | {"minItems": 0}, "summary": {"type": "string", "enum": ["DAILY", "WEEKLY"], "description": "By UTC days, or weeks from Monday"}},
+                       {"mute": _KINDS | {"minItems": 0, "items": {"type": "string", "enum": [kind for kind in _NOTICES if kind not in _CRITICAL]}}, "summary": {"type": "string", "enum": ["DAILY", "WEEKLY"], "description": "By UTC days, or weeks from Monday"}},
                        ("mute", "summary")),
     "incidents": ("read", "Feed failures, open ones first, with their class.", {"limit": _COUNT}, ("limit",)),
     "markets": ("read", "Local market names and the provider outcomes they are bound to.", {}, ()),
@@ -193,7 +194,7 @@ ACTIONS = {
 PERMISSIONS = {row[0] for row in ACTIONS.values()}
 _INSTRUCTIONS = ("PAPER only: everything is simulated. At the start of a conversation call sm_paper_digest once for each account, "
                  "tell the user what happened since the last time, first of all anything unprotected, halted or not running, "
-                 "then call sm_paper_digest_seen with its 'through'.")
+                 "then call sm_paper_digest_seen with its 'through' and 'history'.")
 _PREFIX = "sm_paper_"
 
 

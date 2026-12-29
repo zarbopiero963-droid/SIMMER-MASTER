@@ -77,6 +77,8 @@ _ADDED = (
     "CREATE TABLE IF NOT EXISTS ps_refused (strategy TEXT NOT NULL, reason TEXT NOT NULL, PRIMARY KEY(strategy,reason))",
     # Up to where each client has confirmed the summary of what happened while it was away.
     "CREATE TABLE IF NOT EXISTS ps_digests (client TEXT PRIMARY KEY, seq INTEGER NOT NULL)",
+    # Which history the numbers of the events belong to: drawn by chance at the birth of a ledger and at every restore.
+    "CREATE TABLE IF NOT EXISTS ps_history (id INTEGER PRIMARY KEY CHECK(id=1), born TEXT NOT NULL)",
     "CREATE UNIQUE INDEX IF NOT EXISTS ps_incident_open ON ps_incidents(token) WHERE closed IS NULL",
 )
 _NOTES = {"SERVICE_STARTED", "SERVICE_STOPPED", "SERVICE_RESTORED", "FEED_UP", "FEED_DOWN", "FEED_DENIED", "RESULT_UNUSABLE", "CLIENT_REQUEST",
@@ -96,7 +98,7 @@ _NOTICES = ("SERVICE_STARTED", "SERVICE_STOPPED", "SERVICE_RECOVERED", "SERVICE_
 # Those that ask for somebody now: they cannot be turned off. Some kinds are critical only with a certain detail.
 _CRITICAL = ("FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "RESULT_UNUSABLE", "HALTED", "EVALUATION_DENIED", "ROOM_LOW")
 _IS_CRITICAL = ("(kind IN (%s) OR kind='SERVICE_STARTED' AND json_extract(detail,'$.after_crash') OR kind='SERVICE_STOPPED' AND json_extract(detail,'$.code')"
-                " IS NOT NULL OR kind='NOT_EXECUTED' AND json_extract(detail,'$.reason')='EXIT_DEPTH_INSUFFICIENT')" % ",".join(f"'{kind}'" for kind in _CRITICAL))
+                " IS NOT NULL OR kind='NOT_EXECUTED' AND (json_extract(detail,'$.reason')='EXIT_DEPTH_INSUFFICIENT' OR json_extract(detail,'$.hedge')))" % ",".join(f"'{kind}'" for kind in _CRITICAL))
 # Told once for each position: a limit that stopped a purchase, or a book too thin to work out the protections.
 _TOLD = {"BUDGET", "GROUP_BUDGET", "MARKET_BUDGET", "SHARED_BUDGET", "MAX_FEE", "OPPOSITE_HELD", "OPPOSITE_UNKNOWN", "DAILY_TARGET", "DRAWDOWN",
          "LOSSES_IN_A_ROW", "WINS_IN_A_ROW", "ACCOUNT_OPEN_COST", "ACCOUNT_MIN_CASH", "ACCOUNT_POSITIONS", "EXIT_DEPTH_INSUFFICIENT",
@@ -297,6 +299,7 @@ class PaperStrategyEngine:
                 con.execute(statement)
             # An account from before this table: its history is not news.
             con.execute("INSERT OR IGNORE INTO ps_delivered SELECT 1,coalesce(max(seq),0) FROM ps_events")
+            con.execute("INSERT OR IGNORE INTO ps_history VALUES (1,lower(hex(randomblob(16))))")
             self._replay(con)
             con.execute("UPDATE ps_engine SET version=? WHERE version<>?", (_VERSION, _VERSION))
 
@@ -1129,11 +1132,13 @@ class PaperStrategyEngine:
             "SELECT s.id,s.token,s.qty,i.class,i.code,i.opened FROM ps_strategies s JOIN ps_incidents i"
             " ON i.token=s.token AND i.closed IS NULL WHERE s.qty!='0' ORDER BY s.id")]
 
-    def note(self, kind, *, now_ms, **detail):
+    def note(self, kind, *, now_ms, wait_s=5.0, **detail):
         """Persist an operating fact (service or feed) next to the trades it explains."""
         if kind not in _NOTES:
             raise EngineError("ENGINE_NOTE")
-        with self._ledger._connect() as con:
+        with self._ledger._connect(wait_s=wait_s) as con:
+            if kind == "SERVICE_RESTORED":  # the numbers after the copy are given again, to other events
+                con.execute("UPDATE ps_history SET born=lower(hex(randomblob(16)))")
             if kind == "SERVICE_STARTED":
                 detail["after_crash"] = self._unfinished(con)
                 # With a bound source, a missing clean-stop marker cannot prove
@@ -1248,7 +1253,8 @@ class PaperStrategyEngine:
                     (row["id"], snapshot.event_ms, str(bids[0][0]) if bids else None, str(asks[0][0]) if asks else None, _json(outcome)))
         for reason in outcome:
             if reason in _TOLD and con.execute("INSERT OR IGNORE INTO ps_refused VALUES (?,?)", (row["id"], reason)).rowcount:
-                self._event(con, row["id"], now_ms, "NOT_EXECUTED", detail={"reason": reason, "book_ms": snapshot.event_ms})
+                self._event(con, row["id"], now_ms, "NOT_EXECUTED", detail={"reason": reason, "book_ms": snapshot.event_ms}
+                            | ({"hedge": True} if "hedge" in spec else {}))  # a protection that does not act
         return outcome
 
     def _hedge(self, con, row, spec, snapshot, bids, asks, now_ms, blocked, _):
@@ -1711,7 +1717,7 @@ class PaperStrategyEngine:
                     changed.append({"strategy": name, "token": token, "state": state, "events": kinds.get(name, {}),
                                     "quantity": str(new[name][0]), "quantity_before": str(old[name][0]),
                                     "realized_net_change": str(new[name][2] - old[name][2]), "fees_change": str(new[name][3] - old[name][3])})
-            return {"first": seen is None, "after": after, "through": through, "to_ms": now_ms,
+            return {"first": seen is None, "after": after, "through": through, "history": self._history_id(con), "to_ms": now_ms,
                     "from_ms": con.execute("SELECT max(stamp) FROM ps_events WHERE seq=?", (after,)).fetchone()[0],
                     "events": dict(sorted(counts.items())), "strategies": changed,
                     "realized_net_change": str(sum((new[name][2] - old[name][2] for name in new), _ZERO)),
@@ -1751,11 +1757,15 @@ class PaperStrategyEngine:
         return {parent for parent, in con.execute(
             "SELECT h.parent FROM ps_hedges h JOIN ps_strategies s ON s.id=h.strategy WHERE s.state!='RUNNING'")}
 
-    def digest_seen(self, client, through):
-        """The client has the summary up to this event: the next one starts after it. It never goes back."""
+    def digest_seen(self, client, through, history):
+        """The client has the summary up to this event of this history: the next one starts after it. It never goes back.
+
+        A confirmation that arrives after a restore is refused: the same numbers are now of events that nobody has seen."""
         if type(through) is not int or through < 0:
             raise EngineError("ENGINE_PAGE")
         with self._ledger._connect() as con:
+            if history != self._history_id(con):
+                raise EngineError("ENGINE_HISTORY")
             if through > con.execute("SELECT coalesce(max(seq),0) FROM ps_events").fetchone()[0]:
                 raise EngineError("ENGINE_PAGE")
             con.execute("INSERT INTO ps_digests VALUES (?,?) ON CONFLICT(client) DO UPDATE SET seq=max(seq,excluded.seq)", (client, through))
@@ -1808,9 +1818,7 @@ class PaperStrategyEngine:
     @staticmethod
     def _history_id(con):
         """Which history the numbers belong to: a ledger put back from a copy starts another one, even when it has grown past the old numbers."""
-        born = con.execute("SELECT stamp FROM ps_events ORDER BY seq LIMIT 1").fetchone()
-        back = con.execute("SELECT seq,stamp FROM ps_events WHERE kind='SERVICE_RESTORED' ORDER BY seq DESC LIMIT 1").fetchone()
-        return _digest(["ps-history-v1", born, back])[:16]
+        return con.execute("SELECT born FROM ps_history").fetchone()[0]
 
     def notifications(self, *, after=0, history=None, limit=100, level=None, kinds=None, strategy=None, from_ms=None, to_ms=None, chosen=False):
         """The history of the notices, oldest first. A reader that asks again with after=cursor and the same history loses and

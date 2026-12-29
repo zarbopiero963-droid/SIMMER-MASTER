@@ -56,7 +56,9 @@ strategia attiva a cui non è stata data alcuna protezione non è un guasto e no
 - Il server chiede al client di chiamarlo all'inizio della conversazione, nelle istruzioni
   inviate alla connessione. **È una richiesta al modello, non una garanzia**: il server non può
   scrivere in una chat da solo. Senza client gli avvisi restano nello storico locale.
-- `digest_seen` conferma il riepilogo con il suo `through`: il successivo parte da lì, e ciò che
+- `digest_seen` conferma il riepilogo con il suo `through` e la sua `history`. Una conferma arrivata dopo un ripristino da copia è
+  rifiutata (`ENGINE_HISTORY`): gli stessi numeri sono ormai di fatti che nessuno ha visto, quindi si chiede di nuovo `digest`.
+  Il successivo parte da `through`, e ciò che
   è già stato detto non torna. Senza conferma si ripete. Il server non verifica
   che il client abbia letto o mostrato ciò che conferma; i fatti restano comunque in `events`. Un fatto
   avvenuto fra lettura e conferma finisce nel successivo.

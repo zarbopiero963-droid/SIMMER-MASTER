@@ -2,6 +2,8 @@
 import asyncio
 import json
 import os
+import sqlite3
+import time
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
@@ -47,6 +49,40 @@ class NoticeTests(EngineTests):
     def test_every_kind_is_known_and_critical_ones_are_notices(self):
         self.assertLessEqual(set(module._CRITICAL), set(module._NOTICES))
         self.assertEqual(len(module._NOTICES), len(set(module._NOTICES)))
+
+    def test_the_level_of_every_kind(self):
+        """#296 R1-7: a kind that asks for somebody must not become an ordinary one, that can be turned off."""
+        critical = {"FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "RESULT_UNUSABLE", "HALTED", "EVALUATION_DENIED", "ROOM_LOW"}
+        with self.engine._ledger._connect() as con:
+            for kind in module._NOTICES:
+                self.engine._event(con, None, 1, kind)
+        for level, kinds in (("CRITICAL", critical), ("ORDINARY", set(module._NOTICES) - critical)):
+            self.assertEqual(set(self.kinds(level=level)), kinds)
+        for kind in critical:
+            with self.subTest(kind), self.assertRaisesRegex(EngineError, "^ENGINE_NOTICES$"):
+                self.engine.choose_notices(mute=[kind], now_ms=1)
+
+    def test_the_reasons_that_are_told(self):
+        limits = {"DAILY_LOSS", "WEEKLY_LOSS", "MONTHLY_LOSS", "ENTRIES_DAY"}
+        self.assertEqual(module._TOLD, limits | {"ACCOUNT_" + name for name in limits} | {
+            "BUDGET", "GROUP_BUDGET", "MARKET_BUDGET", "SHARED_BUDGET", "MAX_FEE", "OPPOSITE_HELD", "OPPOSITE_UNKNOWN", "DAILY_TARGET", "DRAWDOWN",
+            "LOSSES_IN_A_ROW", "WINS_IN_A_ROW", "ACCOUNT_OPEN_COST", "ACCOUNT_MIN_CASH", "ACCOUNT_POSITIONS", "EXIT_DEPTH_INSUFFICIENT"})
+
+    def test_a_note_can_have_less_patience_with_a_busy_ledger(self):
+        other = sqlite3.connect(self.ledger.path / module_db(), isolation_level=None)
+        self.addCleanup(other.close)
+        other.execute("BEGIN IMMEDIATE")
+        begun = time.monotonic()
+        with self.assertRaises(sqlite3.OperationalError):
+            self.engine.note("ROOM_LOW", now_ms=1, wait_s=0.05)
+        self.assertLess(time.monotonic() - begun, 3)
+
+    def test_a_reader_of_a_new_ledger_is_not_told_of_a_restore(self):
+        """#296 R1-3."""
+        read = self.engine.notifications()
+        self.engine.note("ROOM_LOW", now_ms=1)
+        got = self.engine.notifications(after=read["cursor"], history=read["history"])
+        self.assertEqual((read["cursor"], got["reset"], len(got["notifications"])), (0, False, 1))
 
     def test_the_filters(self):
         self.add("s", ALWAYS), self.add("t", ALWAYS)
@@ -113,6 +149,52 @@ class NoticeTests(EngineTests):
         new.note("ROOM_LOW", now_ms=9)  # a ledger born again, without a copy
         self.assertTrue(new.notifications(after=1, history=read["history"])["reset"])
 
+    def test_two_restores_at_the_same_instant_are_two_histories(self):
+        """Codex 8188324071: the clock says nothing about which history it is, and a late confirmation belongs to the old one."""
+        config = {"root": str(self.root), "accounts": [{"account": "a", "provider": "KALSHI", "opening_cash": "100", "fee_rate": "0", "freshness_ms": 60000}]}
+        engine = open_accounts(config)["a"][2]
+        for n in range(10):
+            engine.note("ROOM_LOW", now_ms=n + 1)
+        copies = self.root / "copies"
+        copies.mkdir(mode=0o700)
+        backup(config, copies / "one", now_ms=11)
+        engines, reads = [], []
+        for turn, kind in enumerate(("ROOM_LOW", "SELECTION_REFUSED")):
+            moved = config | {"root": str(self.root / f"moved{turn}")}
+            os.mkdir(moved["root"], 0o700)
+            restore(moved, copies / "one", now_ms=100)
+            engine = open_accounts(moved)["a"][2]
+            for n in range(9):
+                engine.note(kind, now_ms=200)
+            engines.append(open_accounts(moved)["a"][2]), reads.append(engine.notifications())  # the same after a restart
+            self.assertEqual(engines[-1].notifications()["history"], reads[-1]["history"])
+        self.assertEqual([read["cursor"] for read in reads], [20, 20])
+        got = engines[1].notifications(after=20, history=reads[0]["history"])
+        self.assertEqual((got["reset"], [row["kind"] for row in got["notifications"]][11:]), (True, ["SELECTION_REFUSED"] * 9))
+        old, new = (engine.digest("me", now_ms=300) for engine in engines)
+        self.assertEqual(old["through"], new["through"])
+        ask = {"action": "digest_seen", "through": old["through"]}
+        with self.assertRaisesRegex(EngineError, "^ENGINE_HISTORY$"):
+            operate(engines[1], "KALSHI", ask | {"history": old["history"]}, now=300, client="me")
+        with self.assertRaisesRegex(service.ServiceError, "^INVALID_REQUEST$"):
+            operate(engines[1], "KALSHI", ask, now=300, client="me")
+        self.assertEqual(engines[1].digest("me", now_ms=300), new)  # nothing was taken as seen
+        self.assertEqual(operate(engines[1], "KALSHI", ask | {"history": new["history"]}, now=300, client="me"), {"after": 20})
+
+    def test_what_a_client_confirmed_before_the_copy_is_not_told_again(self):
+        config = {"root": str(self.root), "accounts": [{"account": "a", "provider": "KALSHI", "opening_cash": "100", "fee_rate": "0", "freshness_ms": 60000}]}
+        engine = open_accounts(config)["a"][2]
+        engine.note("ROOM_LOW", now_ms=1)
+        read = engine.digest("me", now_ms=2)
+        engine.digest_seen("me", read["through"], read["history"])
+        copies = self.root / "copies"
+        copies.mkdir(mode=0o700)
+        backup(config, copies / "one", now_ms=3)
+        moved = config | {"root": str(self.root / "moved")}
+        os.mkdir(moved["root"], 0o700)
+        restore(moved, copies / "one", now_ms=4)
+        self.assertEqual(open_accounts(moved)["a"][2].digest("me", now_ms=5)["events"], {"SERVICE_RESTORED": 1})
+
     def test_reading_writes_nothing(self):
         self.add("s", ALWAYS)
         self.step(1), self.step(2)
@@ -162,6 +244,22 @@ class NoticeTests(EngineTests):
         self.step(1, bid="0.49"), self.step(2, bid="0.49")
         self.step(3, bid="0.1", ask="0.95", depth="9"), self.step(4, bid="0.1", ask="0.95", depth="9")
         self.assertEqual([row["reason"] for row in self.engine.notifications(level="CRITICAL")["notifications"]], ["EXIT_DEPTH_INSUFFICIENT"])
+
+    def test_a_hedge_that_a_limit_stops_is_critical(self):
+        """#296 R1-6."""
+        for market, token in (("y", "tok"), ("n", "na")):
+            self.engine.register_market(market, token=token, provider="KALSHI", reference={"ticker": "T"}, now_ms=1)
+        self.add("s", recipe(branch({"op": "ONCE", "condition": cond("GT", 0)}, quantity=10), market="y"), budget="50", cap="1000")
+        self.engine.create_hedge("h", parent="s", token="na", loss="0.2", ratio="1", budget="50", now_ms=1)
+        self.engine.change("h", "start", now_ms=1)
+        self.step(1), self.step(2)
+        self.engine.limit_account(max_open_cost="6", now_ms=2000)
+        self.step(3, bid="0.1", ask="0.2")
+        self.assertEqual(self.step(4, token="na")["h"], ["ACCOUNT_OPEN_COST"])
+        row, = self.engine.notifications(kinds=["NOT_EXECUTED"], level="CRITICAL")["notifications"]
+        self.assertEqual((row["strategy"], row["reason"], row["hedge"]), ("h", "ACCOUNT_OPEN_COST", True))
+        self.engine.choose_notices(mute=["NOT_EXECUTED"], now_ms=5000)
+        self.assertEqual([row["strategy"] for row in self.engine.undelivered() if row["kind"] == "NOT_EXECUTED"], ["h"])
 
     def test_what_an_operator_does_not_want_is_not_delivered_and_stays_in_the_history(self):
         self.engine.choose_notices(mute=["RUNNING", "SERVICE_STOPPED"], now_ms=1)
@@ -270,6 +368,46 @@ class ProgramTests(unittest.IsolatedAsyncioTestCase):
         row = open_accounts(self.config)["a"][2].notifications(kinds=["ROOM_LOW"])["notifications"][0]
         self.assertEqual((row["code"], row["left_mib"], row["level"]), ("MEMORY_BELOW_FLOOR", {"memory": 1127, "disk": None}, "CRITICAL"))
 
+    async def test_memory_and_disk_are_told_apart(self):
+        """#296 R1-2."""
+        room, stop = Room(self.config["root"], memory=1000, disk=1000), asyncio.Event()
+        left = [(1100, 9000), (1100, 1050), (5000, 1050), (1100, 1050), (5000, 5000)]
+
+        def look():
+            if len(left) == 1:
+                stop.set()
+            return dict(zip(("memory", "disk"), left.pop(0) if left else (5000, 5000)))
+        room.look = look
+        with patch.object(service, "_CHECK_EVERY_S", 0):
+            await PaperService(open_accounts(self.config), poll_ms=1, readers={}, room=room).run(stop)
+        for _, _, engine in open_accounts(self.config).values():
+            self.assertEqual([row["code"] for row in engine.notifications(kinds=["ROOM_LOW"])["notifications"]],
+                             ["MEMORY_BELOW_FLOOR", "DISK_BELOW_FLOOR", "MEMORY_BELOW_FLOOR"])
+
+    async def test_a_busy_account_is_told_later_and_the_others_once(self):
+        """#296 R1-1."""
+        note, asked = PaperStrategyEngine.note, []
+
+        def held(engine, kind, **kw):
+            if kind == "ROOM_LOW":
+                asked.append((engine._ledger.account, kw["wait_s"]))
+                if asked.count(asked[-1]) < 3 and engine._ledger.account == "a":
+                    busy = sqlite3.OperationalError("database is locked")
+                    busy.sqlite_errorcode = sqlite3.SQLITE_BUSY
+                    raise busy
+            return note(engine, kind, **kw)
+        with patch.object(PaperStrategyEngine, "note", held):
+            await self.run_with(1100, 1100, 1100, 1100, 1100)
+        self.assertEqual(self.told("ROOM_LOW"), {"a": 1, "b": 1})
+        self.assertEqual(sorted(asked), [("a", 0.5)] * 3 + [("b", 0.5)])  # not the five seconds of the rest
+
+    async def test_the_summaries_are_looked_at_while_it_runs(self):
+        open_accounts(self.config)["b"][2].choose_notices(summary="DAILY", now_ms=1000)
+        times = iter([2000] * 6)
+        clock = lambda: next(times, 2 * DAY * 1000)  # the day ends after the start
+        await self.run_with(*[2000] * 40, clock=clock)
+        self.assertEqual(self.told("SUMMARY"), {"a": 0, "b": 1})
+
     async def test_the_program_writes_the_summaries(self):
         open_accounts(self.config)["b"][2].choose_notices(summary="DAILY", now_ms=1000)
         await self.run_with(2000, 2000, 2000, clock=lambda: 2 * DAY * 1000)
@@ -287,6 +425,15 @@ class NoticeMcpTests(McpTests):
     async def test_a_client_sees_its_accounts_and_reads_their_notices(self):
         self.assertEqual(await self.every(), [{"account": "k", "provider": "KALSHI", "permissions": ["halt", "read", "run", "strategies"]}])
         self.assertEqual(await self.every(account="k"), "PAPER_DENIED")
+        from mcp import Client
+        from simmer_master.strategy_paper_mcp import management_server
+        async with Client(management_server(self.config, self.grants, "me", clock=lambda: self.now), mode="legacy") as client:
+            tools = {row.name.removeprefix("sm_paper_"): row.input_schema for row in (await client.session.list_tools()).tools}
+        self.assertEqual(tools["accounts"]["properties"], {})
+        self.assertEqual(tools["notifications"]["properties"]["kinds"]["items"]["enum"], list(module._NOTICES))
+        self.assertEqual(set(tools["choose_notices"]["properties"]["mute"]["items"]["enum"]), set(module._NOTICES) - set(module._CRITICAL))
+        self.assertEqual([tools["notifications"]["properties"][name]["minimum"] for name in ("from_ms", "to_ms")], [1, 1])
+        self.assertEqual(set(tools["digest_seen"]["required"]), {"account", "through", "history"})
         await self.ask("choose_notices", mute=["RULE"])
         await self.ask("halt")
         got = await self.ask("notifications", level="CRITICAL")
