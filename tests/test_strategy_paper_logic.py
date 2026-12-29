@@ -123,6 +123,20 @@ class ExpressionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "TemporalEvaluator"):
             evaluate(compiled, seen(goals=1), at=NOW)
 
+    def test_one_observation_that_says_two_things_is_not_a_change(self):
+        """Codex 8193467389, on #298: 0, 1, 0, 1 with one timestamp gave a change every time."""
+        compiled = rule({"op": "CHANGED", "field": "goals", "max_gap_s": 100})
+        for restart in (False, True):
+            engine, got = TemporalEvaluator(compiled), []
+            for second, at, value in ((1, 0, 0), (2, 0, 1), (3, 0, 0), (4, 0, 1), (5, 5, 1), (6, 5, 0), (7, 5, 1), (8, 4, 0), (9, 9, 1), (10, 10, 0), (11, 10, 0)):
+                made = engine.step(seen(NOW + timedelta(seconds=at), goals=value), at=NOW + timedelta(seconds=second))
+                got.append(made.reason if made.truth is Truth.UNKNOWN else made.truth.value)
+                if restart:
+                    engine = TemporalEvaluator.from_checkpoint(compiled, engine.checkpoint())
+            two = "CONTRADICTORY_OBSERVATION"
+            with self.subTest(restart=restart):
+                self.assertEqual(got, ["NO_CONTIGUOUS_PREDECESSOR", two, "FALSE", two, "TRUE", two, "FALSE", "NONADVANCING_OBSERVATION", "FALSE", "TRUE", "FALSE"])
+
     def test_the_rules_of_before_keep_their_digest(self):
         """The memory of a strategy that runs is bound to it: another one would refuse every evaluation after an update."""
         node = {"op": "AND", "children": [cond("CROSS_ABOVE", "1", "a") | {"max_gap_s": 5}, cond("BETWEEN", ["1", "2"], "b")]}
@@ -159,6 +173,18 @@ class LogicTests(EngineTests):
         for second, at, goals in ((1, 1, 0), (2, 1, 0), (3, 3, 1), (4, 3, 1)):
             got.append(self.engine.step(book(second), now_ms=second * 1000, game=(at * 1000, {"goals_total": goals}))["results"][0]["outcome"])
         self.assertEqual(got, [["NO_ACTION"], ["DECIDED"], ["BUY_FILLED", "DECIDED"], ["BUY_FILLED", "DECIDED"]])
+    def test_a_score_that_contradicts_itself_decides_nothing(self):
+        self.add("s", recipe(branch({"op": "CHANGED", "field": "goals_total", "max_gap_s": 300})))
+        got = []
+        for second, at, goals in ((1, 1, 0), (2, 1, 1), (3, 1, 0), (4, 1, 1), (5, 5, 1), (6, 5, 0), (7, 5, 1)):
+            if second in (3, 7):
+                self.engine = self.reopen()
+                self.engine.arm()
+            got.append(self.engine.step(book(second), now_ms=second * 1000, game=(at * 1000, {"goals_total": goals}))["results"][0]["outcome"])
+        self.assertEqual(got, [["NO_ACTION"]] * 4 + [["DECIDED"], ["BUY_FILLED"], ["NO_ACTION"]])
+        self.assertEqual(self.ledger.state()["receipt_count"], 1)
+
+    def test_a_crossing_of_the_game_is_refused(self):
         for op in ("CROSS_ABOVE", "CROSS_BELOW"):
             with self.assertRaisesRegex(EngineError, "^ENGINE_GAME_CROSS$"):
                 self.add("x", recipe(branch(cond(op, 1, "goals_total") | {"max_gap_s": 5})))

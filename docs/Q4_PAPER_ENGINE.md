@@ -296,6 +296,8 @@ Un lato del book mancante rende la regola UNKNOWN: non diventa mai zero.
 - **`CHANGED`**: `{"op": "CHANGED", "field": "goals_total", "max_gap_s": 300}` è vero sul primo book che vede un valore diverso dal
   precedente, falso sui successivi. Accetta anche i campi della partita. È sconosciuto alla prima osservazione e se dall'ultima sono
   passati più di `max_gap_s` secondi (massimo 3600). Il cambiamento si vede una volta: se quel book non porta a un acquisto, è perso.
+  Due valori diversi con lo stesso istante di osservazione si contraddicono: la condizione è sconosciuta e vale ancora il primo, finché non
+  arriva un'osservazione più recente. Una più vecchia è ignorata.
 - L'elenco dei campi, con unità, significato, provenienza ed età massima, è in `sm_paper_fields`. **`bid_probability` e `ask_probability`
   sono il prezzo stesso, 0–1: la probabilità implicita del mercato, non la stima di un modello.**
 - Un dato nuovo si aggiunge con una riga in `DATA` (`strategy_paper.py`) e una lettura che lo fornisce, senza toccare il motore. Le
