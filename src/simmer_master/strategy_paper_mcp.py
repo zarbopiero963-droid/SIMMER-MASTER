@@ -107,7 +107,7 @@ ACTIONS = {
     "start_group": ("run", "Start every market of a group: simulated fills only.", {"group": _TEXT}, ()),
     "suspend_group": ("run", "No new entry in the group. Protections and hedges keep working, except on the markets the answer names as unprotected: stopped, or with a hedge that is not running. An open incident or a halt also stops them: see report and status.", {"group": _TEXT}, ()),
     "stop_group": ("run", "Stop every market of a group, protections included. Nothing is sold.", {"group": _TEXT}, ()),
-    "leagues": ("read", "The sports each provider publishes or, for one sport, its competitions with name and code; and whether PAPER can use them."
+    "leagues": ("read", "The sports each provider publishes or, for one sport, its competitions with name and code; and whether PAPER can use them: 'usable_in_paper' false is only to be seen."
                 " Show them and let the user choose: never choose for the user.", {"sport": _TEXT}, ("sport",)),
     "apply_group": ("strategies", "Apply the user's own group to the competitions the user named, also for future matches: a new STOPPED group with the same settings."
                     " Names or codes from sm_paper_leagues. If one is unknown or shared, nothing is created and the answer lists the candidates: ask the user."

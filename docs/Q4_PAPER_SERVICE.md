@@ -402,19 +402,22 @@ Chi usa il programma crea la strategia, chiede quali campionati ci sono e scegli
 
 - `leagues`: per ogni provider gli sport o, per uno sport, i campionati con nome e codice. Sport e nomi sono quelli pubblicati, nella lingua del
   provider; un nome assente è `null`.
-- **Oggi solo Kalshi ha un elenco**, e sono le sue **serie**: di solito una serie è un campionato con un tipo di mercato, quindi lo stesso
+- **Kalshi** ha un elenco, e sono le sue **serie**: di solito una serie è un campionato con un tipo di mercato, quindi lo stesso
   campionato può comparire in più voci, ma il provider non garantisce che ogni serie sia un campionato. L'elenco non è una copertura
-  verificata: decide chi legge il nome. Polymarket risponde `LIST_NOT_SUPPORTED`: i codici si danno ancora a mano in `select_markets`. SX Bet risponde
-  `NO_PAPER_FEED`: PAPER non riceve i suoi prezzi, e i suoi campionati non sono ancora mostrati.
-- L'elenco lo legge il programma mentre gira, una volta al giorno (`at_ms`); dopo un errore (anche del disco) riprova ogni 15 minuti e tiene l'ultimo valido, con
-  l'errore in `code`. Dopo un rifiuto del provider riprova solo al prossimo avvio. Lo strumento MCP legge il file e non accede alla rete.
+  verificata: decide chi legge il nome. Polymarket risponde `LIST_NOT_SUPPORTED`: i codici si danno ancora a mano in `select_markets`.
+- **SX Bet** ha un elenco dei campionati con eventi aperti, ma con `usable_in_paper: false`: PAPER non riceve i suoi prezzi, quindi si
+  vedono e non si possono usare (`LEAGUES_UNAVAILABLE`). La lettura è pubblica, senza chiave.
+- Gli elenchi li legge il programma mentre gira, anche di un provider senza conto, una volta al giorno (`at_ms`); dopo un errore (anche del disco) riprova ogni 15 minuti e tiene l'ultimo valido, con
+  l'errore in `code`; un errore del disco non può essere scritto e si vede solo da `at_ms` che non avanza. Dopo un rifiuto del provider riprova solo al prossimo avvio. Lo strumento MCP legge il file e non accede alla rete.
 - `apply_group` copia le impostazioni di un gruppo in un gruppo nuovo e **fermo**, con la ricerca sui campionati indicati; parte solo con `start_group`.
-  Il gruppo di origine non cambia. Un errore o un'interruzione non lasciano un gruppo a metà; ripetere la richiesta dà `ENGINE_GROUP_EXISTS`.
+  Il gruppo di origine non cambia. Un errore o un'interruzione non lasciano un gruppo a metà; ripetere la richiesta dà `ENGINE_GROUP_EXISTS`;
+  un'origine rimossa dà `ENGINE_TRANSITION`.
 - **Vale per un solo conto, quindi per un provider.** `source` è il gruppo con quel nome in quel conto: in un altro conto lo stesso nome può avere
   regole diverse, o non esistere (`ENGINE_GROUP_UNKNOWN`). La risposta mostra conto, provider, impostazioni copiate, nomi scelti e data dell'elenco (`listed_at_ms`, con l'eventuale errore in `list_code`). Per usare la stessa strategia su un
   altro provider va prima creata in quel conto, con i limiti decisi da chi la usa. **Il budget non è in comune:** 100 in due conti sono 200.
 - Un nome vale se è uguale a quello pubblicato, senza contare maiuscole e spazi; un codice dev'essere identico. Se anche uno solo è sconosciuto
   (`LEAGUE_UNKNOWN`) o comune a più voci, anche codice di una e nome di un'altra (`LEAGUE_AMBIGUOUS`), **non viene creato nulla** e la risposta elenca fino a 20 alternative.
+  Se una voce resta ambigua comunque la si chiami, il suo codice si dà in `select_markets`.
 - Un doppione conta una volta. Al massimo 20 codici per gruppo, come nella selezione.
 
 ## Selezione automatica dei mercati
