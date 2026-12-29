@@ -116,7 +116,7 @@ class FilterTests(unittest.TestCase):
 
     def test_a_market_traded_too_little_is_left_out(self):
         """RB07: a volume not published is not a zero, and neither is it enough."""
-        catalog = Catalog(game(1, 5, volume_24h_fp="99.99"), game(2, 6, volume_24h_fp="100.00"), game(3, 7), game(4, 8, volume_24h_fp=None, volume_fp="500.00"),
+        catalog = Catalog(game(1, 5, volume_24h_fp="99.99"), game(2, 6, volume_24h_fp="100.00"), game(3, 7, volume_fp="500.00"), game(4, 8, volume_24h_fp=None, volume_fp="500.00"),
                           game(5, 9, volume_24h_fp="0.00", yes_sub_title="Tie"))
         self.assertEqual(select(catalog, min_volume_24h=100, outcomes=["HOME"]), (["LEAGUE-2-HOME"], {"VOLUME": 1, "VOLUME_UNKNOWN": 2, "OUTCOME": 1}))
         self.assertEqual(len(select(catalog)[0]), 5)
