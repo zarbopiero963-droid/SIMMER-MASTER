@@ -19,7 +19,7 @@ from .mcp import sdk_compat
 from .multiprovider.polymarket_market_stream import now_ms
 from .strategy_config import identifier
 from .strategy_paper import SETTINGS, EngineError
-from .strategy_paper_service import ServiceError, _busy, _parse, load_config, open_accounts, operate, read_status
+from .strategy_paper_service import ServiceError, _busy, _parse, halt_all, load_config, open_accounts, operate, read_status
 
 _TEXT = {"type": "string", "minLength": 1, "maxLength": 128}
 _NUMBER = {"type": "string", "pattern": r"^[0-9]{1,18}(\.[0-9]{1,18})?$", "description": "Exact decimal as text"}
@@ -75,7 +75,9 @@ _ACCOUNT = {"max_open_cost": _NUMBER | {"description": "Most the open positions 
                for name, since in (("max_daily_loss", "midnight"), ("max_weekly_loss", "Monday midnight"), ("max_monthly_loss", "the first of the month"))},
             "max_open_positions": {"type": "integer", "minimum": 1, "maximum": 10000, "description": "Most strategies that hold shares at the same time, hedges not counted"},
             "max_entries_minute": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "Most purchases of all rules in 60 seconds"},
-            "max_entries_day": {"type": "integer", "minimum": 1, "maximum": 100000, "description": "The same since midnight UTC"}}
+            "max_entries_day": {"type": "integer", "minimum": 1, "maximum": 100000, "description": "The same since midnight UTC"},
+            "refuse_opposite": {"type": "boolean", "enum": [True], "description": "No entry of a rule while another strategy holds the other outcome of the same market; hedges are not concerned"}}
+_NAMES = {"type": "array", "maxItems": 100, "items": _TEXT}
 _ORDER = {"type": "array", "minItems": 1, "items": _TEXT, "description": "Every rule id once, in the new order"}
 _WHEN = ["side", "from_h", "within_h", "start"]
 _FILTERS = {
@@ -166,6 +168,12 @@ ACTIONS = {
     "limit_account": ("run", "Replace the limits of this whole account, over those of every strategy; one left out is removed, so read them first in 'limits' of the report."
                       " They stop new purchases, never a sale: max_open_cost and min_cash also those of hedges, the others only the entries of the rules.",
                       _ACCOUNT, tuple(_ACCOUNT)),
+    "share_budget": ("run", "One more budget, over their own, that these strategies and groups spend together, with their hedges; the same name replaces it, also while they run."
+                     " At least two in all. A purchase beyond it is refused; nothing is sold.",
+                     {"pool": _TEXT, "budget": _NUMBER, "strategies": _NAMES, "groups": _NAMES}, ("strategies", "groups")),
+    "unshare_budget": ("run", "Remove a shared budget; their own ones stay.", {"pool": _TEXT}, ()),
+    "halt_all": ("halt", "Kill switch of every account this client may halt, in one call. 'failed' could not be reached, and 'all' is false when any account"
+                 " of the program is not halted by it: tell the user. Each account is released alone.", {}, ()),
     "halt": ("halt", "Kill switch of the account: no fill at all until it is released.", {}, ()),
     "release": ("release", "Release the kill switch.", {}, ()),
 }
@@ -198,11 +206,11 @@ def permissions(path, client, *, now_s):
 
 def tool(action):
     permission, description, fields, optional = ACTIONS[action]
-    fields = {"account": _TEXT, **fields}
+    fields = fields if action == "halt_all" else {"account": _TEXT, **fields}
     return types.Tool(name=_PREFIX + action, description="PAPER, simulated. " + description, inputSchema={
         "type": "object", "properties": fields, "required": [name for name in fields if name not in optional],
         "additionalProperties": False}, annotations=types.ToolAnnotations(
-            readOnlyHint=permission == "read" and action != "digest_seen", destructiveHint=action in ("remove", "remove_group", "cashout", "halt"),
+            readOnlyHint=permission == "read" and action != "digest_seen", destructiveHint=action in ("remove", "remove_group", "cashout", "halt", "halt_all"),
             idempotentHint=permission == "read", openWorldHint=False))
 
 
@@ -219,6 +227,11 @@ def management_server(config, grants, client, *, clock=time.time):
 
     def perform(name, args):
         action = name.removeprefix(_PREFIX)
+        if action == "halt_all":
+            mine = {account for account, held in allowed().items() if "halt" in held}
+            if args or not mine:
+                raise ServiceError("PAPER_DENIED")
+            return halt_all(load_config(config), now=now_ms(), only=mine, client=client)
         fields = {"account": None, **ACTIONS[action][2]}
         account = args.get("account")
         if type(account) is not str or not set(args) <= set(fields) or ACTIONS[action][0] not in allowed().get(account, ()):
