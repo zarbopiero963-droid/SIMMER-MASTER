@@ -41,6 +41,7 @@ _SETTINGS = {"recipe": {"type": "object", "description": "R1 rules; their market
                             " until an operator starts the strategy again, or the whole group"},
              "max_hold_minutes": {"type": "integer", "minimum": 1, "maximum": 525600, "description": "Sell everything once the position has been open this long"},
              "cooldown_minutes": {"type": "integer", "minimum": 1, "maximum": 525600, "description": "No new entry of the rule for this long after a sale closed the position"},
+             "max_fee": _NUMBER | {"description": "Most fees of one purchase, as a share of what its shares cost without them (0.02 is 2 per cent); above it nothing is bought"},
              "max_slippage": _NUMBER | {"description": "Most the price may rise between the decision and the purchase, as a share of the best price then (0.02 is 2 per cent)"},
              "entry_hours": {"type": "object", "additionalProperties": False, "required": ["from", "to", "zone"], "description":
                              "Buy only between these local times, also past midnight; days are 1 Monday to 7 Sunday, of the day the window opens",

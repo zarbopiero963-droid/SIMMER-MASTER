@@ -1,6 +1,8 @@
 """Daily target, losses in a row, longest holding and hours of entry. Offline and synthetic."""
 from datetime import datetime, timezone
 from fractions import Fraction as F
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import Mock, patch
 
@@ -372,6 +374,77 @@ class LimitTests(EngineTests):
         self.assertEqual(self.step(66, ask="0.6", bid="0.3")["s"][0], "SELL_FILLED")
         self.assertEqual(self.of("s")["quantity"], "0")
 
+    def test_a_sale_is_not_spent_without_shares_when_purchases_are_refused(self):
+        """#281 R2 N1: outside the hours and during an incident too."""
+        rules = recipe(branch(cond("LTE", 500000), name="in"), branch({"op": "ONCE", "condition": cond("LTE", 350000, "bid_micros")}, "sell", 20, "exit"))
+        low = dict(ask="0.36", bid="0.35")
+        self.add("s", rules, budget="50", cap="1000", entry_hours={"from": "01:00", "to": "02:00", "zone": "UTC"})
+        self.assertEqual(self.step(1, **low)["s"], ["OUTSIDE_HOURS"])
+        self.add("t", rules, budget="50", cap="1000")
+        self.engine.incident([TOKEN], "TEMPORARY", code="X", now_ms=2000)
+        self.assertEqual(self.step(3, **low)["t"][-1], "ENTRY_BLOCKED")
+        for second in range(4, 4 + module._CLEAN):  # good books close the incident
+            self.step(second, ask="0.7", bid="0.6")
+        for second, ask, bid in ((3600, "0.5", "0.4"), (3601, "0.5", "0.4"), (3602, "0.6", "0.3"), (3603, "0.6", "0.3")):
+            self.step(second, ask=ask, bid=bid)
+        self.assertEqual([self.of(name)["quantity"] for name in "st"], ["0", "0"])
+
+    def test_a_rule_is_not_spent_on_the_book_that_closes_the_position(self):
+        """#281 R2 N1, N5: with a pause and without."""
+        rules = recipe(branch(cond("BETWEEN", [490000, 500000]), name="in"), branch({"op": "ONCE", "condition": cond("LTE", 350000, "bid_micros")}, "sell", 20, "exit"))
+        self.add("s", rules, budget="40", cap="1000", stop_loss="0.25", cooldown_minutes=1)
+        self.add("t", rules, budget="40", cap="1000", stop_loss="0.25")
+        self.add("u", ALWAYS, budget="20", cap="1000", stop_loss="0.25")  # its purchase is not decided, nor called refused
+        self.step(1), self.step(2)
+        self.assertEqual(self.step(3, ask="0.6", bid="0.3"), dict.fromkeys("stu", ["BUY_FILLED", "STOP_LOSS"]))
+        with self.engine._ledger._connect() as con:
+            for (state,) in con.execute("SELECT rules FROM ps_strategies").fetchall():
+                self.assertNotIn('"once_used":true', state.replace(" ", ""))
+
+    def test_every_protection_that_closes_leaves_the_rule_unspent(self):
+        """#282 R1 N1, N5: the purchase not yet used can be decided on the next book, unless there is a pause."""
+        rules = recipe(branch({"op": "ONCE", "condition": cond("BETWEEN", [490000, 500000])}, name="in"),
+                       branch({"op": "ONCE", "condition": cond("GTE", 600000)}, name="again"))
+        for start, (reason, bid, later, limits) in enumerate((
+                ("STOP_LOSS", "0.3", "DECIDED", {"stop_loss": "0.25"}), ("TAKE_PROFIT", "0.59", "DECIDED", {"take_profit": "0.1"}),
+                ("TRAILING_STOP", "0.45", "DECIDED", {"trailing_stop": "0.05"}), ("MAX_HOLD", "0.5", "DECIDED", {"max_hold_minutes": 1}),
+                ("TAKE_PROFIT", "0.59", "COOLDOWN", {"take_profit": "0.1", "cooldown_minutes": 5}))):
+            name, at = f"s{start}", 1 + 100 * start
+            self.add(name, rules, budget="10", cap="1000", **limits)
+            self.step(at), self.step(at + 1, bid="0.49"), self.step(at + 2, bid="0.49")
+            with self.subTest(reason, later=later):
+                self.assertEqual(self.step(at + 70, ask="0.6", bid=bid)[name][0], reason)
+                self.assertEqual(self.step(at + 71, ask="0.6", bid=bid)[name], [later])
+            self.engine.change(name, "stop", now_ms=(at + 72) * 1000)
+
+    def test_a_rule_still_sells_a_part_when_a_protection_finds_no_depth(self):
+        """#282 R1 N5: only a protection that sold ends what the book decides."""
+        rules = recipe(branch(cond("BETWEEN", [490000, 500000]), quantity=10, name="in"), branch(cond("LTE", 300000, "bid_micros"), "sell", 3, "part"))
+        self.add("s", rules, budget="10", cap="1000", stop_loss="0.25")
+        self.step(1), self.step(2, bid="0.4")
+        self.step(3, ask="0.6")
+        shallow = dict(ask="0.6", bids=(("0.2", "3"),))
+        self.assertEqual(self.step(4, **shallow)["s"], ["EXIT_DEPTH_INSUFFICIENT", "DECIDED"])
+        self.assertEqual(self.step(5, **shallow)["s"][0], "SELL_FILLED")
+        self.assertEqual(self.of("s")["quantity"], "7")
+
+    def test_the_fees_of_a_purchase(self):
+        """RB08: the fee of the account is rate x price x (1 - price), so 5% of what is paid at 0.5."""
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name).resolve()  # another account: the fee of one never changes
+        self.engine = self.reopen(fee="0.1")
+        self.engine.arm()
+        self.add("s", ALWAYS, budget="40", cap="1000", max_fee="0.05")
+        self.add("t", ALWAYS, budget="40", cap="1000", max_fee="0.049")
+        self.step(1)
+        got = self.step(2)
+        self.assertEqual((got["s"][0], got["t"][0]), ("BUY_FILLED", "MAX_FEE"))
+        self.assertEqual((self.of("t")["quantity"], self.of("t")["fees"], F(self.of("s")["fees"])), ("0", "0", F(1, 4)))
+        self.assertEqual(self.engine._ledger.audit()["receipt_count"], 1)
+        self.engine.cashout("s", quantity="10", snapshot=book(3, bid="0.1", ask="0.6"), now_ms=3000, request="out")  # 9%: a sale has no limit
+        self.assertEqual(self.of("s")["quantity"], "0")
+
     def test_a_sale_alone_during_the_pause_is_not_called_refused(self):
         self.add("s", recipe(branch(cond("GTE", 500000), name="in"), branch(cond("LTE", 350000, "bid_micros"), "sell", 20, "exit")),
                  budget="50", cap="1000", cooldown_minutes=1)
@@ -476,7 +549,8 @@ class LimitTests(EngineTests):
         good = {"from": "18:00", "to": "20:00", "zone": "Europe/Rome"}
         for extra in ({"daily_target": "0"}, {"daily_target": 3}, {"max_losses": 0}, {"max_losses": 1001}, {"max_losses": "2"},
                       {"max_losses": True}, {"max_hold_minutes": 0}, {"max_hold_minutes": 1.5}, {"max_hold_minutes": 525601},
-                      {"cooldown_minutes": 0}, {"cooldown_minutes": 525601}, {"max_slippage": "0"}, {"max_slippage": 0.1}):
+                      {"cooldown_minutes": 0}, {"cooldown_minutes": 525601}, {"max_slippage": "0"}, {"max_slippage": 0.1},
+                      {"max_fee": "0"}, {"max_fee": "1.01"}, {"max_fee": 0.1}):
             with self.subTest(extra), self.assertRaises(ValueError):
                 self.add("x", **extra)
         for hours in ([], {}, good | {"to": "18:00"}, good | {"from": "24:00"}, good | {"from": "8:00"}, good | {"to": "25:00"},
@@ -488,7 +562,7 @@ class LimitTests(EngineTests):
         self.assertEqual(self.engine.report()["strategies"], [])
 
     def test_the_settings_are_reported_copied_and_replaced(self):
-        wanted = {"daily_target": "3", "max_losses": 2, "max_hold_minutes": 90, "cooldown_minutes": 5, "max_slippage": "0.02",
+        wanted = {"daily_target": "3", "max_losses": 2, "max_hold_minutes": 90, "cooldown_minutes": 5, "max_slippage": "0.02", "max_fee": "0.03",
                   "entry_hours": {"from": "18:00", "to": "20:00", "zone": "Europe/Rome", "days": [6, 7]}}
         self.add("s", start=False, **wanted)
         self.engine.duplicate("t", source="s", now_ms=1)

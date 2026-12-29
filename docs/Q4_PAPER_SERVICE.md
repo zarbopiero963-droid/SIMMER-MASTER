@@ -402,9 +402,11 @@ Esclusioni, facoltative, per entrambi; vincono sempre sugli altri filtri e lo st
   escluso. Vale per il singolo mercato: per escludere una partita intera su Kalshi serve, in `exclude`, il ticker
   dell'evento di ognuna delle serie indicate.
 
-Maiuscole e spazi non contano; per il resto il testo deve essere quello pubblicato. **Un errore di scrittura non è
-segnalato: se `EXCLUDED` resta a zero, l'esclusione non ha trovato nulla.** Su Polymarket, un mercato escluso in un
-protocollo lo è anche nell'altro; il conteggio è di righe, quindi può valere due.
+Maiuscole e spazi esterni o ripetuti non contano; per il resto il testo deve essere quello pubblicato, accenti compresi. **Un
+errore di scrittura non è segnalato.** `EXCLUDED` conta solo i mercati attivi e nella finestra oraria, compresi quelli
+esclusi perché senza nome, e a zero non compare: da solo non prova che ogni voce sia giusta. Conviene copiare i testi
+dai mercati pubblicati. Su Polymarket, un mercato escluso in un protocollo lo è anche nell'altro, anche quando
+in uno dei due manca il nome; il conteggio è di righe, quindi può valere due.
 
 Un'esclusione vale per le aggiunte future: i mercati già nel gruppo restano.
 

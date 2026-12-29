@@ -30,6 +30,10 @@ Che cosa fa:
   book successivo parte più in alto l'acquisto è perso (`SLIPPAGE`), altrimenti si compra la parte entro il limite. Vale
   insieme a `max_price`, il più basso dei due. Se alla decisione non c'era un prezzo di acquisto:
   `SLIPPAGE_UNKNOWN`. Le vendite e le coperture non hanno questo limite;
+- `max_fee` (facoltativo, 0–1): commissioni massime di ogni acquisto della regola, come parte del costo delle quote
+  senza commissioni. Con 0.02 e quote per 10 si pagano al massimo 0,20 di commissioni. Oltre il limite non si compra nulla (`MAX_FEE`) e la
+  decisione è persa. Il calcolo usa la commissione dichiarata per il conto (`fee_rate`), non un dato letto dal
+  provider: con `fee_rate` 0 il limite non scatta mai. Vendite, protezioni e coperture non hanno questo limite;
 - `min_price` (facoltativo, 0–1): nessun acquisto della regola se il miglior prezzo è più basso
   (`MIN_PRICE`), anche quando quel livello è già stato consumato da un'altra strategia. In quote decimali (1/prezzo), `max_price` fissa la quota **minima** e
   `min_price` quella **massima**;
@@ -65,10 +69,15 @@ Che cosa fa:
 - `cooldown_minutes` (facoltativo): dopo che una vendita ha chiuso la posizione, nessun nuovo
   ingresso della regola per questi minuti (`COOLDOWN`). Vale per ogni strategia, quindi per ogni mercato di un
   gruppo separatamente, anche dopo un riavvio; un nuovo `start` non lo azzera. Durante la pausa la regola non si
-  consuma, come fuori fascia oraria, e non si consuma una vendita finché non ci sono quote; un acquisto già deciso prima della chiusura invece è perso;
+  consuma, come fuori fascia oraria, e non si consuma una vendita finché non ci sono quote; un acquisto già deciso prima della chiusura invece è perso.
+  Lo stesso vale per una vendita già decisa se un cashout vende tutto prima del book successivo: la sua `ONCE` è consumata;
+- sul book in cui una **protezione** (stop loss, take profit, trailing stop, durata massima) chiude la posizione la regola non
+  decide e non si consuma. **Senza `cooldown_minutes`, quindi, un acquisto `ONCE` non ancora usato può ricomprare già dai book
+  successivi, se la sua condizione è ancora vera**, come farebbe una regola senza `ONCE`: per evitarlo serve una pausa. Se invece a
+  chiudere è una vendita della regola, un secondo ramo di vendita `ONCE` vero su quel book si consuma senza quote;
 - `entry_hours` (facoltativo): la regola compra solo nella fascia indicata, per esempio
   `{"from": "18:00", "to": "23:30", "zone": "Europe/Rome", "days": [6, 7]}`. Fuori fascia:
-  `OUTSIDE_HOURS`, come durante un incidente: l'acquisto non si consuma e i rami di vendita sotto
+  `OUTSIDE_HOURS`, come durante un incidente: l'acquisto non si consuma, una vendita senza quote nemmeno, e i rami di vendita sotto
   di esso sono valutati lo stesso. Le osservazioni continuano, quindi un attraversamento
   (`CROSS_ABOVE`, `CROSS_BELOW`) avvenuto fuori fascia non fa comprare al rientro, mentre
   il tempo di un `FOR` matura anche fuori fascia: se la condizione è già durata abbastanza, si compra subito. Un acquisto
