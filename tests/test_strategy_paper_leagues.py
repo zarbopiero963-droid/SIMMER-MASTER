@@ -246,12 +246,12 @@ class ReadingTests(unittest.IsolatedAsyncioTestCase, Base):
             self.assertEqual((await self.seen(program))[0], 1)
             self.assertEqual((await self.seen(program, 899))[0], 1)
             self.assertEqual((await self.seen(program, 1))[0], 2)
-        self.assertEqual([path.name for path in self.root.glob(leagues._FILE + "*")], [])  # no part left on a full disk
             leagues_file = self.root / leagues._FILE
             leagues_file.write_text(json.dumps({"KALSHI": {"at_ms": 5, "tried_ms": 5, "code": None, "rows": []}}))  # nor beside an older good list
             self.assertEqual((await self.seen(program, 900))[0], 3)
             self.assertEqual((await self.seen(program, 900))[0], 4)
             leagues_file.unlink()
+        self.assertEqual([path.name for path in self.root.glob(leagues._FILE + "*")], [])  # no part left on a full disk
         with patch.object(leagues, "_MOST", 500):
             self.assertEqual(await self.seen(program, 900), (5, "LIST_TOO_LARGE", None, 0))
             self.assertEqual((await self.seen(program, 899))[0], 5)
