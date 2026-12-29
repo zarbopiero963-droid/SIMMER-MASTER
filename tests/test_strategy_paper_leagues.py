@@ -185,6 +185,21 @@ class LeagueTests(Base):
             self.apply("BUNDES", group="late")
         self.assertNotIn("late", self.engine.selections())
 
+    def test_half_a_character_never_reaches_a_client(self):
+        """#286 R2 N1: the answer could not be encoded and the server ended."""
+        self.listed([series("A", "Cup \ud800", "Soccer", "So\udc00"), series("B", "Città ⚽", "Soccer")])
+        answer = self.ask("leagues", sport="Soccer")
+        self.assertEqual(answer[0]["leagues"], [{"code": "A", "name": None}, {"code": "B", "name": "Città ⚽"}])
+        self.assertEqual(self.ask("leagues")[0]["sports"], [{"sport": "Soccer", "leagues": 2}])
+        with self.assertRaisesRegex(ServiceError, "^INVALID_REQUEST$"):
+            self.apply("\ud800")
+        path = self.root / leagues._FILE
+        good = path.read_text()
+        for old in ('"code": "B"', '"Soccer"', '"Citt'):
+            path.write_text(good.replace(old, old.rstrip('"') + "\\ud800" + ('"' if old.endswith('"') else "")))
+            self.assertNotEqual(path.read_text(), good)
+            self.assertEqual(self.ask("leagues")[0]["code"], "NOT_READ_YET")
+
     def test_a_client_sees_the_lists_and_cannot_send_codes_beside_them(self):
         self.assertEqual((ACTIONS["leagues"][0], ACTIONS["apply_group"][0]), ("read", "strategies"))
         filters = ACTIONS["select_markets"][2]["selection"]["properties"]

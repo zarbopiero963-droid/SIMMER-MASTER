@@ -22,9 +22,19 @@ def plain(text):
     return " ".join((text or "").split()).casefold()
 
 
+def _whole(text):
+    """Half a character cannot be sent to a client: its server would stop."""
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def kalshi(rest):
-    """A series is one competition and one type of market; its tags are the sports."""
-    rows = [{"code": row["ticker"], "name": row.get("title") or None, "sports": row.get("tags") or []}
+    """A series is often one competition and one type of market; its tags are the sports. A text that cannot be read is left out."""
+    rows = [{"code": row["ticker"], "name": row.get("title") if row.get("title") and _whole(row["title"]) else None,
+             "sports": list(filter(_whole, row.get("tags") or []))}
             for row in rest.read("GetSeriesList", category="Sports").data["series"] if "Sports" in row.get("categories", ("Sports",))]
     if not rows:
         raise LeagueError("LIST_EMPTY")
@@ -46,6 +56,8 @@ def load(root):
                 return {}
             for row in entry["rows"]:
                 if type(row["code"]) is not str or type(row["name"]) not in (str, type(None)) or type(row["sports"]) is not list or any(type(x) is not str for x in row["sports"]):
+                    return {}
+                if not all(map(_whole, (row["code"], row["name"] or "", *row["sports"]))):
                     return {}
         return value
     except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
@@ -103,7 +115,7 @@ def choose(root, provider, sport, wanted):
 
     A text that is the code of one row and the name of another is as unclear as a name of two rows."""
     if (type(sport) is not str or not plain(sport) or type(wanted) is not list or not 1 <= len(wanted) <= 100
-            or any(type(text) is not str or not plain(text) for text in wanted)):
+            or any(type(text) is not str or not plain(text) or not _whole(text) for text in wanted)):
         raise LeagueError("INVALID_REQUEST")
     entry = load(root).get(provider)
     if provider not in READERS or entry is None or entry["at_ms"] is None:
