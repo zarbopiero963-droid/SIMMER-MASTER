@@ -27,10 +27,10 @@ class Case(unittest.TestCase):
             s=p.lstat()
             ans.append((str(p.relative_to(self.root)),s.st_mode,s.st_size,s.st_mtime_ns,hash_bytes(p.read_bytes()) if stat.S_ISREG(s.st_mode) else None))
         return ans
-    def invalid(self,bundle=None,pin=None):
+    def invalid(self,bundle=None,pin=None,reason=''):
         before=self.snapshots()
         new=self.call(CANDIDATE,bundle,pin)
-        self.assertEqual((new.returncode,new.stdout,new.stderr),(2,'','WHEELHOUSE_VERIFICATION_FAILED\n'))
+        self.assertEqual((new.returncode,new.stdout,new.stderr),(2,'','WHEELHOUSE_VERIFICATION_FAILED'+reason+'\n'))
         self.assertEqual(before,self.snapshots())
     def replace(self,b):
         self.raw=b;self.m.write_bytes(b)
@@ -63,6 +63,13 @@ class Case(unittest.TestCase):
     def test_missing_wheel(self):self.wheel.unlink();self.invalid()
     def test_tampered_wheel(self):self.wheel.write_bytes(b'changed');self.invalid()
     def test_extra_wheel(self):(self.wheels/'other.whl').write_bytes(b'extra');self.invalid()
+    def test_missing_wheelhouse_directory(self):
+        self.wheels.rename(self.root/'old-wheels')
+        self.invalid(reason=': Invalid wheelhouse directory')
+    @unittest.skipIf(os.name=='nt', 'symlink requires OS-specific privileges')
+    def test_wheelhouse_symlink(self):
+        target=self.root/'old-wheels';self.wheels.rename(target);self.wheels.symlink_to(target, target_is_directory=True)
+        self.invalid(reason=': Invalid wheelhouse directory')
     def test_not_a_folder(self):
         point=self.root/'file';point.write_bytes(b'not a directory');self.invalid(bundle=point)
 if __name__=='__main__':unittest.main(verbosity=2)
