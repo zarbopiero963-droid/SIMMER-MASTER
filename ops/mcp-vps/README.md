@@ -20,6 +20,8 @@ Non eseguire su una VPS esistente senza autorizzazione al deploy.
 
 1. Eseguire `python3 ops/mcp-vps/preflight.py` come inventario non mutativo, non come certificazione. Su macchina pulita verificare /etc/os-release, architettura, disco/RAM,
    disponibilità 8765 su loopback, 443 sul frontend e supervisore attivo.
+   Un valore null indica un dato non disponibile, non un esito negativo o una conferma.
+   La riuscita di un bind momentaneo non dimostra TLS o avvio permanente.
    Verificare che hostname DNS (A e, se presente, AAAA) punti al server,
    che IPv4/IPv6 e firewall corrispondano alla configurazione effettiva
    e che il certificato sia valido per quell'hostname. Non usare HTTP o
@@ -60,7 +62,9 @@ Non eseguire su una VPS esistente senza autorizzazione al deploy.
 
 Le fixture esercitano il vero gateway OAuth con introspezione iniettata,
 non un provider reale. Non attestano issuer, OAuth lato client, DNS/TLS
-pubblico né riavvio su VPS. Aggiornamento/rollback e ripristino tra host
+pubblico né riavvio su VPS. Il launcher Linux rifiuta file di configurazione o credenziali
+non regolari senza attendere l'apertura di FIFO; queste verifiche non
+sostituiscono il confine di isolamento systemd. Aggiornamento/rollback e ripristino tra host
 restano U-98-HOST-RECOVERY; nessun deploy pubblico in questa PR.
 
 La prova CI `prove-systemd.sh` è riservata al runner hosted effimero:
