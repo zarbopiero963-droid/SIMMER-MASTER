@@ -79,6 +79,50 @@ class ExitTests(EngineTests):
         self.assertEqual(self.of("s")["quantity"], "10")
         self.assertNotIn("BREAK_EVEN", self.at("0.4", first=7))
 
+    RISE = {"break_even_from": "0.2"}, {"trailing_profit": "0.1", "trailing_profit_from": "0.2"}
+
+    def test_a_lower_purchase_is_not_a_gain(self):
+        """#290 R1: ten shares at 0.5 and ten at 0.3 cost 8; the best exit seen before, 0.49 a share, is not 20 per cent of anything."""
+        for kw in self.RISE:
+            with self.subTest(kw):
+                self.setUp()
+                self.add("s", ALWAYS, budget="50", cap="20", **kw)
+                self.step(1, bid="0.49"), self.step(2, bid="0.49")
+                self.assertNotIn(next(iter(module._EXITS & set(self.step(3, bid="0.29", ask="0.3")["s"])), None), module._EXITS)
+                self.assertEqual(self.left(), ("20", F(0)))
+                self.restart()
+                self.assertFalse(module._EXITS & set(self.at("0.29", "0.39", "0.3", first=4)))
+                self.assertEqual(self.left(), ("20", F(0)))
+                self.assertIn(self.at("0.6", "0.4", first=7)[1], ("BREAK_EVEN", "TRAILING_PROFIT"))  # now it did gain, on what it cost then
+
+    def test_a_higher_purchase_after_the_gain_asks_for_more(self):
+        """Ten at 0.5, worth 0.6, then ten at 0.8: 13 for twenty shares, which were never worth 15.6."""
+        again = branch({"op": "ONCE", "condition": cond("EQ", 800000)}, quantity=10, name="again")
+        for kw in self.RISE:
+            with self.subTest(kw):
+                self.setUp()
+                self.held(rules=recipe(branch({"op": "ONCE", "condition": cond("LTE", 500000)}, quantity=10), again), positions=2, **kw)
+                self.step(3, bid="0.6", ask="0.7"), self.step(4, bid="0.6", ask="0.8"), self.step(5, bid="0.6", ask="0.8")
+                self.assertEqual(self.left(), ("20", F(0)))
+                self.restart()
+                self.assertFalse(module._EXITS & set(self.at("0.5", "0.75", "0.6", first=6)))
+                self.assertIn(self.at("0.78", "0.65", first=9)[1], ("BREAK_EVEN", "TRAILING_PROFIT"))
+
+    def test_the_gain_of_a_closed_position_is_not_of_the_next(self):
+        """The first one gains and is sold; the second buys at 0.5 and at 0.3, and never gains."""
+        for kw in self.RISE:
+            with self.subTest(kw):
+                self.setUp()
+                self.add("s", ALWAYS, budget="50", cap="10", **kw)
+                self.step(1, bid="0.49"), self.step(2, bid="0.49")
+                self.assertIn(self.at("0.6", "0.5")[1], ("BREAK_EVEN", "TRAILING_PROFIT"))
+                self.engine.change("s", "stop", now_ms=5000)
+                self.engine.edit("s", recipe=ALWAYS, budget="50", max_quantity="20", max_positions=10, now_ms=5000, **kw)
+                self.engine.change("s", "start", now_ms=5000)
+                self.step(6, bid="0.49"), self.step(7, bid="0.49"), self.step(8, bid="0.29", ask="0.3")
+                self.assertFalse(module._EXITS & set(self.at("0.29", first=9)))
+                self.assertEqual(self.of("s")["quantity"], "20")
+
     def test_parts_are_sold_once_each_also_after_a_restart(self):
         self.held(partial_exits=HALVES)
         self.assertEqual(self.at("0.59", "0.6", "0.6"), ["NO_ACTION", "PARTIAL_PROFIT", "NO_ACTION"])
@@ -133,7 +177,7 @@ class ExitTests(EngineTests):
 
     def test_the_fees_of_both_sides_count(self):
         """Rate 0.02 on price * (1 - price): ten shares cost 5.05, and give back 5.952 at 0.6 and 3.952 at 0.4."""
-        for kw, prices, want in (({"take_profit_amount": "0.9"}, ("0.59", "0.6"), "TAKE_PROFIT"), ({"stop_loss_amount": "1.05"}, ("0.41", "0.4"), "STOP_LOSS"),
+        for kw, prices, want in (({"take_profit_amount": "0.9"}, ("0.59", "0.599", "0.6"), "TAKE_PROFIT"), ({"stop_loss_amount": "1.05"}, ("0.41", "0.4"), "STOP_LOSS"),
                                  ({"break_even_from": "0.1"}, ("0.6", "0.51", "0.505"), "BREAK_EVEN")):
             with self.subTest(kw):
                 self.setUp()
@@ -160,6 +204,26 @@ class ExitTests(EngineTests):
         self.assertEqual(self.at("0.6"), ["NO_ACTION"])
         self.assertEqual(self.step(90, bid="0.5", ask="0.95")["s"][0], "TRAILING_STOP")
 
+    def test_the_order_of_the_exits_on_one_book(self):
+        """The first name wins; all of them are true on the last book."""
+        rise = {"break_even_from": "0.1", "trailing_profit": "0.1", "trailing_profit_from": "0.2"}
+        for kw, prices, want in (({"stop_loss": "0.2", "trailing_stop": "0.1"}, ["0.4"], "STOP_LOSS"), (rise, ["0.6", "0.5"], "BREAK_EVEN")):
+            with self.subTest(want):
+                self.setUp()
+                self.held(**kw)
+                self.assertEqual(self.at(*prices)[-1], want)
+        self.setUp()
+        self.held(max_hold_minutes=1, partial_exits=HALVES)
+        self.assertEqual(self.step(90, bid="0.6", ask="0.95")["s"][0], "MAX_HOLD")
+        self.assertEqual(self.left()[0], "0")
+
+    def test_after_a_part_a_rule_may_still_decide_a_sale(self):
+        sell = branch({"op": "ONCE", "condition": cond("GTE", 900000)}, action="sell", quantity=3, name="out")
+        self.held(rules=recipe(branch({"op": "ONCE", "condition": cond("LTE", 500000)}, quantity=10), sell), partial_exits=HALVES)
+        self.assertEqual(self.step(3, bid="0.6", ask="0.95")["s"], ["PARTIAL_PROFIT", "DECIDED"])
+        self.step(4, bid="0.6", ask="0.95")
+        self.assertEqual(self.left()[0], "2")
+
     def round(self, second, bid):
         self.step(second)
         got = self.step(second + 1)["s"][0]
@@ -182,7 +246,7 @@ class ExitTests(EngineTests):
         part = {"gain": "0.2", "share": "0.5"}
         bad = [{"stop_loss_amount": "0"}, {"take_profit_amount": "0"}, {"break_even_from": "0"}, {"max_wins": 0}, {"max_wins": True},
                {"trailing_profit": "0.1"}, {"trailing_profit_from": "0.2"}, {"trailing_profit": "0.1", "trailing_profit_from": "0.1"},
-               {"trailing_profit": "1", "trailing_profit_from": "9"}]
+               {"trailing_profit": "1", "trailing_profit_from": "9"}, {"max_wins": 1001}, {"budget": "5", "stop_loss_amount": "5"}]
         parts = [[], {}, "x", [part] * 2, [part | {"gain": "0"}], [part | {"share": "1"}], [part | {"share": "0"}], [part | {"x": 1}], [{"gain": "0.2"}], ["x"],
                  [part | {"gain": "0.3"}, part], [part | {"gain": f"0.{n}"} for n in range(1, 7)]]
         for kw in bad:
@@ -194,7 +258,7 @@ class ExitTests(EngineTests):
         with self.assertRaisesRegex(EngineError, "^ENGINE_PARTS$"):  # it would never be reached
             self.add("s", partial_exits=[part], take_profit="0.2")
         self.assertEqual(self.engine.report()["strategies"], [])
-        self.add("s", trailing_profit="0.2", trailing_profit_from="0.25", partial_exits=[part], take_profit="0.21")
+        self.add("s", trailing_profit="0.2", trailing_profit_from="0.25", partial_exits=[part], take_profit="0.21", max_wins=1000, budget="5", stop_loss_amount="4.99")
 
     def test_the_settings_are_reported_and_copied(self):
         wanted = {"stop_loss_amount": "1", "take_profit_amount": "2", "break_even_from": "0.1", "trailing_profit": "0.1", "trailing_profit_from": "0.2",

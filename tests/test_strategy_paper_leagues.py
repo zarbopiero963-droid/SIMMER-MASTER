@@ -307,6 +307,24 @@ class ReadingTests(unittest.IsolatedAsyncioTestCase, Base):
                 leagues.save(self.root, "SX_BET", now_ms=6, rows=good)
         self.assertEqual(leagues.load(self.root), {"KALSHI": {"tried_ms": 5, "code": None, "at_ms": 5, "rows": good}})
 
+    def test_an_entry_of_another_program_stays_as_it_is(self):
+        """#290 R1: a newer one writes KALSHI otherwise; this one cannot use it, and must not lose it."""
+        good = [{"code": "S", "name": "Serie A", "sports": ["Soccer"]}]
+        newer = {"tried_ms": 5, "code": None, "at_ms": 5, "pages": [good]}
+        (self.root / leagues._FILE).write_text(json.dumps({"KALSHI": newer}))
+        leagues.save(self.root, "SX_BET", now_ms=6, rows=good)
+        self.assertEqual(json.loads((self.root / leagues._FILE).read_text())["KALSHI"], newer)
+        self.assertEqual(set(leagues.load(self.root)), {"SX_BET"})
+        with patch.object(leagues, "_MOST", 150):  # it takes room too
+            leagues.save(self.root, "SX_BET", now_ms=7, rows=good)
+            self.assertEqual((leagues.load(self.root)["SX_BET"]["code"], leagues.load(self.root)["SX_BET"]["rows"]), ("LIST_TOO_LARGE", good))
+        leagues.save(self.root, "KALSHI", now_ms=8, code="ACCESS_DENIED")  # its own provider replaces it
+        self.assertEqual(leagues.load(self.root)["KALSHI"], {"tried_ms": 8, "code": "ACCESS_DENIED", "at_ms": None, "rows": []})
+        self.assertEqual(set(leagues.load(self.root)), {"KALSHI", "SX_BET"})
+
+    def test_the_notes_have_room_for_every_code(self):
+        self.assertGreaterEqual(leagues._NOTES, 64 * 1024)
+
     def test_a_list_without_room_never_costs_the_one_of_another_provider(self):
         """A good list as large as the limit, then others: it stays, with its own time, also after they are refused."""
         row = {"code": "S", "name": "", "sports": ["Soccer"]}

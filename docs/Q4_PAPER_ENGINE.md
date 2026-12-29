@@ -74,7 +74,7 @@ Che cosa fa:
   consuma, come fuori fascia oraria, e non si consuma una vendita finché non ci sono quote; un acquisto già deciso prima della chiusura invece è perso.
   Lo stesso vale per una vendita già decisa se un cashout vende tutto prima del book successivo: la sua `ONCE` è consumata;
 - sul book in cui una **protezione** (ogni uscita qui sotto, anche parziale, e la durata massima) vende, la regola non
-  decide e non si consuma. **Senza `cooldown_minutes`, quindi, un acquisto `ONCE` non ancora usato può ricomprare già dai book
+  decide un acquisto e non lo consuma; dopo un'uscita parziale una regola di **vendita** invece può decidere sullo stesso book (`ONCE` compresa) e vende dal successivo. **Senza `cooldown_minutes`, quindi, un acquisto `ONCE` non ancora usato può ricomprare già dai book
   successivi, se la sua condizione è ancora vera**, come farebbe una regola senza `ONCE`. Una pausa lo rimanda soltanto: quando finisce, se la condizione è ancora vera, compra;
 - **senza quote un ramo di vendita non decide e non si consuma**, ma ferma lo stesso i rami sotto di esso ogni volta che toccherebbe a
   lui: anche se è `ONCE`, con un `else` che vende quando la condizione è falsa, o se manca il dato che gli serve. Finché dura, un
@@ -137,7 +137,8 @@ Che cosa fa:
 - `trailing_stop`: vende tutto quando il ricavo netto per quota scende della frazione
   indicata sotto il massimo raggiunto da quando la posizione è aperta;
 - `stop_loss_amount` e `take_profit_amount`: le stesse uscite di `stop_loss` e `take_profit` (e gli stessi esiti), ma in
-  importo invece che in frazione del costo, commissioni comprese. Con entrambe le forme vale la prima raggiunta;
+  importo invece che in frazione del costo, commissioni comprese. Con entrambe le forme vale la prima raggiunta. Uno
+  `stop_loss_amount` pari o superiore al budget (nei gruppi: a quello di un mercato) non potrebbe mai scattare: `ENGINE_LIMITS`;
 - `break_even_from`: dopo che la posizione ha guadagnato almeno questa frazione del costo, anche una volta sola, vende tutto
   quando il ricavo non supera più il costo (`BREAK_EVEN`). Fra un book e l'altro il prezzo può saltare: **si può vendere sotto il costo**;
 - `trailing_profit` e `trailing_profit_from`, sempre insieme: un `trailing_stop` che comincia solo dopo il guadagno indicato
@@ -149,8 +150,10 @@ Che cosa fa:
   `PARTIAL_TOO_SMALL`, non vende e non ferma i passi successivi. I guadagni sono crescenti e sotto `take_profit`, altrimenti
   `ENGINE_PARTS`. Se i passi cambiano a posizione aperta, contano solo quelli sopra il guadagno più alto già venduto;
 - **ordine sullo stesso book**: stop loss, trailing stop, pareggio, trailing sul guadagno, take profit, durata massima, uscita parziale.
-  Una sola per book. Il guadagno già raggiunto si confronta con il costo medio attuale: un nuovo acquisto più caro può
-  rimandare pareggio e trailing sul guadagno;
+  Una sola per book. Per pareggio e trailing sul guadagno la posizione deve aver raggiunto davvero il guadagno indicato, sul costo
+  di quel momento, e il suo ricavo massimo deve superarlo anche sul costo medio attuale: un nuovo acquisto più basso non crea un
+  guadagno, uno più caro può rimandare l'uscita. Si contano i book letti con la posizione aperta e almeno una protezione o una
+  copertura attiva: un guadagno di quando non ce n'erano, a strategia ferma o su un book che non copriva la posizione, non vale;
 - `suspend`: niente regole né ingressi, ma tutte le uscite di protezione
   restano attive. `stop` spegne anche le protezioni. Nessuno dei due vende;
 - `edit` sostituisce tutte le impostazioni di una strategia ferma; esito, quote e

@@ -128,7 +128,7 @@ ACTIONS = {
                        {"group": _TEXT, "selection": {"type": ["object", "null"], "additionalProperties": False, "required": _WHEN, "properties": _FILTERS}}, ()),
     "remove": ("strategies", "Remove a stopped strategy that holds nothing.", _NAME, ()),
     "start": ("run", "Start a strategy: simulated fills only.", _NAME, ()),
-    "suspend": ("run", "No new entry; stop loss, take profit and trailing stop keep working.", _NAME, ()),
+    "suspend": ("run", "No new entry; every protective exit keeps working, those that sell a part too.", _NAME, ()),
     "stop": ("run", "Stop a strategy, protections included. Nothing is sold.", _NAME, ()),
     "switch_rule": ("run", "Switch one rule of a strategy off or on again, also while it runs; what it had decided is withdrawn. The other rules are not touched.",
                     {**_NAME, "rule": _TEXT, "on": {"type": "boolean"}}, ()),
