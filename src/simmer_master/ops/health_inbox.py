@@ -7,6 +7,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 _STATE = "health-inbox.json"
+_BACKUP = "health-inbox-backup.json"
 _STAGE = ".health-inbox-stage"
 _SCHEMA = 1
 _MAX_INCIDENTS = 512
@@ -133,16 +134,16 @@ def _validate(state):
     return state
 
 
-def _read(fd):
+def _read_raw(fd, name):
     try:
-        opened = os.open(_STATE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+        opened = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
                          dir_fd=fd)
     except FileNotFoundError:
         _fail("HEALTH_INBOX_NOT_INITIALIZED")
     try:
         info = os.fstat(opened)
         _check_file(info)
-        _named_file(fd, _STATE, info)
+        _named_file(fd, name, info)
         with os.fdopen(os.dup(opened), "rb") as stream:
             raw = stream.read(_MAX_BYTES + 1)
         after = os.fstat(opened)
@@ -151,21 +152,25 @@ def _read(fd):
                 or info.st_mtime_ns != after.st_mtime_ns
                 or info.st_ctime_ns != after.st_ctime_ns):
             _fail("HEALTH_INBOX_FILE_CHANGED")
-        _named_file(fd, _STATE, after)
+        _named_file(fd, name, after)
         try:
             state = json.loads(raw.decode("utf-8"), object_pairs_hook=_pairs)
         except (ValueError, RecursionError):
             raise HealthInboxError("HEALTH_INBOX_INVALID") from None
-        return _validate(state), info
+        return _validate(state), info, raw
     finally:
         os.close(opened)
 
 
-def _confirm_durable(path, fd, previous):
+def _read(fd):
+    state, info, _ = _read_raw(fd, _STATE)
+    return state, info
+
+def _confirm_durable(path, fd, previous, name=_STATE):
     # A previous replace may be visible although its directory fsync failed.
     # Reconfirm the exact state inode and directory under the same lock.
     _check_directory(path, fd)
-    opened = os.open(_STATE, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+    opened = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
                      dir_fd=fd)
     try:
         def check():
@@ -176,7 +181,7 @@ def _confirm_durable(path, fd, previous):
                     or previous.st_mtime_ns != info.st_mtime_ns
                     or previous.st_ctime_ns != info.st_ctime_ns):
                 _fail("HEALTH_INBOX_FILE_CHANGED")
-            _named_file(fd, _STATE, info)
+            _named_file(fd, name, info)
         check()
         os.fsync(opened)
         os.fsync(fd)
@@ -309,3 +314,18 @@ def acknowledge(directory, incident_id):
 def resolve(directory, incident_id):
     """Resolve this exact episode; does not restart or change any workload."""
     return _mark(directory, incident_id, "resolved")
+
+
+
+def _snapshot_bytes(directory, *, backup=False):
+    """Read the exact durable schema1 snapshot while holding the private lock."""
+    name = _BACKUP if backup else _STATE
+    with _locked(directory) as fd:
+        if backup and set(os.listdir(fd)) != {_BACKUP}:
+            _fail("HEALTH_INBOX_BACKUP_LAYOUT")
+        _, info, raw = _read_raw(fd, name)
+        _confirm_durable(directory, fd, info, name)
+        if backup and set(os.listdir(fd)) != {_BACKUP}:
+            _fail("HEALTH_INBOX_BACKUP_LAYOUT")
+        _check_directory(directory, fd)
+        return raw
