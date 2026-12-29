@@ -56,7 +56,7 @@ _ORDER = {"type": "array", "minItems": 1, "items": _TEXT, "description": "Every 
 _WHEN = ["side", "from_h", "within_h", "start"]
 _FILTERS = {
     "series": {"type": "array", "minItems": 1, "maxItems": 20, "items": _TEXT,
-               "description": "Kalshi, required: series, each a league and a market type"},
+               "description": "Kalshi, required: series, often a league and a market type"},
     "tags": {"type": "array", "minItems": 1, "maxItems": 20, "items": _TEXT,
              "description": "Polymarket, required: tag IDs of leagues, primaryTagId of its public /sports list"},
     "types": {"type": "array", "minItems": 1, "maxItems": 50, "items": _TEXT,
@@ -110,7 +110,7 @@ ACTIONS = {
     "apply_group": ("strategies", "Apply the user's own group to the competitions the user named, also for future matches: a new STOPPED group with the same settings."
                     " Names or codes from sm_paper_leagues. If one is unknown or shared, nothing is created and the answer lists the candidates: ask the user."
                     " It does nothing until the user asks to start it. The source is the group of that name in this account: another account may have a different one, or none."
-                    " Show the user the account and the settings of the answer: its budget is of this account alone, not shared with the others.",
+                    " Show the user the account, the names in 'leagues', the age of the list and the settings of the answer: its budget is of this account alone, not shared with the others.",
                     {"group": _TEXT, "source": _TEXT, "sport": _TEXT, "leagues": {"type": "array", "minItems": 1, "maxItems": 100, "items": _TEXT},
                      "selection": {"type": "object", "additionalProperties": False, "required": _WHEN,
                                    "properties": {name: row for name, row in _FILTERS.items() if name not in ("series", "tags")}}}, ()),

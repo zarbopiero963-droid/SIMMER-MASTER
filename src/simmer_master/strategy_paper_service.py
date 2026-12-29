@@ -751,7 +751,8 @@ class PaperService:
 
     def __init__(self, accounts, *, poll_ms, readers, publish=lambda _: None, notify=lambda _: None, clock=now_ms,
                  open_socket=open_market_socket, room=None, root=None):
-        self.root, self.denied = root, set()  # where the lists of competitions are kept; providers that refused theirs
+        # Where the lists of competitions are kept; providers that refused theirs; when each was last asked, written or not.
+        self.root, self.denied, self.asked = root, set(), {}
         self.room, self.left, self.stopped_for = room, None, None
         self.accounts, self.poll, self.readers = accounts, poll_ms / 1000, readers
         self.game_turn = asyncio.Lock()
@@ -773,9 +774,11 @@ class PaperService:
         A trouble here is only told next to the list; a refusal is not asked again until the next start."""
         for provider in {row[0] for row in self.accounts.values()} & set(leagues.READERS) if self.root else ():
             entry, now = leagues.load(self.root).get(provider), self.clock()
-            wait = _LIST_EVERY_S if entry and entry["code"] is None else _LIST_RETRY_S
-            if provider in self.denied or entry and 0 <= now - entry["tried_ms"] < wait * 1000:
+            asked = self.asked.get(provider, entry["tried_ms"] if entry else None)
+            wait = _LIST_EVERY_S if entry and entry["code"] is None and entry["tried_ms"] == asked else _LIST_RETRY_S
+            if provider in self.denied or asked is not None and 0 <= now - asked < wait * 1000:
                 continue
+            self.asked[provider] = now
             try:
                 found = {"rows": await asyncio.to_thread(leagues.READERS[provider], self.readers[provider])}
             except leagues.LeagueError as exc:
@@ -1166,16 +1169,17 @@ def _leagues(engine, provider, action, values, now):
             if sport is not None and (type(sport) is not str or not leagues.plain(sport)):
                 raise ServiceError("INVALID_REQUEST")
             return leagues.show(root, sport)
-        codes, problems = leagues.choose(root, provider, values["sport"], values["leagues"])
+        chosen, problems, listed = leagues.choose(root, provider, values["sport"], values["leagues"])
     except leagues.LeagueError as exc:
         raise ServiceError(str(exc)) from None
     if problems:
         return {"applied": False, "problems": problems}
     if type(values["selection"]) is not dict or "series" in values["selection"]:
         raise ServiceError("INVALID_SELECTION")
-    selection = SOURCES[provider].check_selection(values["selection"] | {"series": codes})
+    selection = SOURCES[provider].check_selection(values["selection"] | {"series": [row["code"] for row in chosen]})
     settings = engine.duplicate_group(values["group"], source=values["source"], selection=selection, now_ms=now)
     return {"applied": True, "group": values["group"], "state": "STOPPED", "selection": selection,
+            "leagues": chosen, "listed_at_ms": listed["at_ms"], "list_code": listed["code"],
             "account": engine._ledger.account, "provider": provider, "source": values["source"], "settings": settings}
 
 
