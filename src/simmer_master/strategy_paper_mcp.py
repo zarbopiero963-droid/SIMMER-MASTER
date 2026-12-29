@@ -19,7 +19,7 @@ from .mcp import sdk_compat
 from .multiprovider.polymarket_market_stream import now_ms
 from .strategy_config import identifier
 from .strategy_paper import _CRITICAL, _NOTICES, SETTINGS, EngineError, fields_known
-from .strategy_paper_service import ServiceError, _busy, _parse, halt_all, load_config, open_accounts, operate, read_status
+from .strategy_paper_service import ServiceError, _busy, _parse, halt_all, load_config, open_accounts, operate, overview, read_status
 
 _TEXT = {"type": "string", "minLength": 1, "maxLength": 128}
 _NUMBER = {"type": "string", "pattern": r"^[0-9]{1,18}(\.[0-9]{1,18})?$", "description": "Exact decimal as text"}
@@ -143,6 +143,17 @@ ACTIONS = {
                       ("after", "history", "limit", "level", "kinds", "strategy", "from_ms", "to_ms", "chosen")),
     "accounts": ("read", "The accounts this client may read, with provider and its permissions on each.", {}, ()),
     "fields": ("read", "What a rule can read, each with unit, meaning, source and how old it may be. Only what is listed exists: nothing else can be promised.", {}, ()),
+    "overview": ("read", "Every account this client may read, side by side: cash, budgets, what is open. A budget is of one account alone:"
+                 " what is listed in same_name has a budget in each, so tell the user the sum.", {}, ()),
+    "export_settings": ("read", "The settings of strategies and groups with their hedges, as a document for import_settings; without names, all of them. No results, holdings, account limits or shared budgets.",
+                        {"strategies": _NAMES, "groups": _NAMES}, ("strategies", "groups")),
+    "import_settings": ("strategies", "Create in this account what such a document describes: all of it, STOPPED, or nothing. Show the user the account and the budgets first, with only_check."
+                        " From another provider every market must be named in 'markets' {its name there: a market registered here}, and searches are not carried over.",
+                        {"document": {"type": "object"}, "names": {"type": "object", "description": "{name in the document: name here}"},
+                         "markets": {"type": "object"}, "only_check": {"type": "boolean", "description": "Say what would happen, and create nothing"}},
+                        ("names", "markets", "only_check")),
+    "settings_history": ("read", "The settings of a strategy or a group now, and the changes made to them, the last first. To go back, give the 'before' of a change to edit.",
+                         {"strategy": _TEXT, "group": _TEXT, "limit": _COUNT}, ("strategy", "group", "limit")),
     "choose_notices": ("run", "Which ordinary notices the program does not deliver, and how often it writes a SUMMARY; it replaces the choice before."
                        " Critical ones cannot be turned off, and everything stays in notifications.",
                        {"mute": _KINDS | {"minItems": 0, "items": {"type": "string", "enum": [kind for kind in _NOTICES if kind not in _CRITICAL]}}, "summary": {"type": "string", "enum": ["DAILY", "WEEKLY"], "description": "By UTC days, or weeks from Monday"}},
@@ -235,7 +246,7 @@ def permissions(path, client, *, now_s):
     return granted
 
 
-_EVERY = ("halt_all", "accounts", "fields")  # of every account that the client may use, so they name none
+_EVERY = ("halt_all", "accounts", "fields", "overview")  # of every account that the client may use, so they name none
 
 
 def tool(action):
@@ -261,12 +272,14 @@ def management_server(config, grants, client, *, clock=time.time):
 
     def perform(name, args):
         action = name.removeprefix(_PREFIX)
-        if action in ("accounts", "fields"):
+        if action in ("accounts", "fields", "overview"):
             held = {account: names for account, names in allowed().items() if "read" in names}
             if args or not held:
                 raise ServiceError("PAPER_DENIED")
             if action == "fields":
                 return fields_known()
+            if action == "overview":
+                return overview(load_config(config), only=set(held))
             return [{"account": row["account"], "provider": row["provider"], "permissions": sorted(held[row["account"]])}
                     for row in load_config(config)["accounts"] if row["account"] in held]
         if action == "halt_all":

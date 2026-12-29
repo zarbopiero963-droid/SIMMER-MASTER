@@ -103,6 +103,30 @@ def backup(config, destination, *, now_ms):
     return {"created_ms": now_ms, "accounts": accounts}
 
 
+_COPY = re.compile(r"copy-([0-9]{13})")  # by the program itself, with the time of each
+
+
+def copies(folder):
+    """The names of the automatic copies in a folder, the oldest first. Anything else there is not ours."""
+    return sorted(name for name in os.listdir(private_dir(folder)) if _COPY.fullmatch(name) and not (Path(folder) / name).is_symlink())
+
+
+def due(folder, every_hours, *, now_ms):
+    """Whether the last copy is old enough; one from a time to come was made with a wrong clock and counts for nothing."""
+    times = [int(name[5:]) for name in copies(folder)]
+    return not any(0 <= now_ms - stamp < every_hours * 3_600_000 for stamp in times)
+
+
+def backup_and_prune(config, folder, keep, *, now_ms):
+    """One more automatic copy and, only once it is whole, no more than `keep` of them."""
+    name = f"copy-{now_ms:013d}"
+    backup(config, Path(folder) / name, now_ms=now_ms)
+    for old in [other for other in copies(folder) if other != name][:-(keep - 1) or None]:
+        _read(Path(folder) / old / _MANIFEST)  # what is not a copy is not removed, whatever its name
+        shutil.rmtree(Path(folder) / old)
+    return name
+
+
 def unfinished(root):
     """Whether a restore began here and did not end: no ledger may be opened, or a missing account would be born empty."""
     return os.path.lexists(Path(root) / _UNFINISHED)
@@ -176,9 +200,10 @@ def _withdraw(root, scratch, placed):
     _sync(root)
 
 
-def restore(config, source, *, now_ms):
+def restore(config, source, *, now_ms, account=None):
     """Put a copy in the place of ledgers that do not exist. The program then asks for recover, as after a crash.
 
+    ``account``: only that one, while the others stay as they are.
     The caller must hold the lock of the program. From the first write to the end a mark keeps everybody else out:
     whatever stops a restore, the accounts stay closed, and the next restore takes back what this one had placed.
     """
@@ -186,7 +211,9 @@ def restore(config, source, *, now_ms):
     manifest = _read(source / _MANIFEST)
     known = {row["account"]: row for row in manifest["accounts"]}
     rows = config["accounts"]
-    if set(known) != {row["account"] for row in rows} or any(
+    if account is not None:
+        rows = [row for row in rows if row["account"] == account]
+    if not rows or not (set(known) == {row["account"] for row in rows} if account is None else account in known) or any(
             known[row["account"]][name] != row[name] for row in rows for name in _POLICY):
         raise BackupError("BACKUP_OF_ANOTHER_CONFIGURATION")
     names = {row["account"]: PaperLedger.folder(row["account"]) for row in rows}

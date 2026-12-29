@@ -15,6 +15,7 @@ from contextlib import contextmanager, suppress
 from datetime import datetime, timezone
 from decimal import Decimal
 import fcntl
+from fractions import Fraction
 from itertools import product
 import json
 import os
@@ -40,7 +41,7 @@ from .ops.host_memory import host_memory_counters
 from .storage.journal import private_dir
 from .strategy_paper import _NOTICE_CONFIRM_S, ACCOUNT, DENIALS, GAME_MAX_AGE_S, SETTINGS, START_MAX_AGE_S, EngineError, PaperStrategyEngine
 from . import strategy_paper_leagues as leagues
-from .strategy_paper_backup import BackupError, backup, restore, unfinished
+from .strategy_paper_backup import BackupError, backup, backup_and_prune, due, restore, unfinished
 
 _READ_ERRORS = (poly.ReadError, KalshiReadError, ProductionReadError)
 _GAME_EVERY_S, _GAME_PAUSE_S = 15, 0.5  # for one market; between two markets
@@ -65,6 +66,8 @@ _HASH, _NUMBER = re.compile(r"0x[0-9a-f]{64}"), re.compile(r"0|[1-9][0-9]{0,8}")
 _DOWN_AFTER = 10  # refused books in a row
 _NOTICE_WAIT_S = 2
 _CONFIG = {"version", "mode", "root", "poll_ms", "accounts"}
+_COPIES = {"folder", "every_hours", "keep"}
+_COPY_AGAIN_S = 900  # after a copy that failed
 _ACCOUNT = {"account", "provider", "opening_cash", "fee_rate", "freshness_ms"}
 EXIT_TEMPORARY, EXIT_CONFIG, EXIT_ACCOUNTING, EXIT_RUNNING = 1, 2, 3, 4
 
@@ -938,9 +941,10 @@ class PaperService:
     """Keeps one feed per watched market alive; accounting errors stop everything."""
 
     def __init__(self, accounts, *, poll_ms, readers, publish=lambda _: None, notify=lambda _: None, clock=now_ms,
-                 open_socket=open_market_socket, room=None, root=None):
+                 open_socket=open_market_socket, room=None, root=None, copies=None):
         # Where the lists of competitions are kept; providers that refused theirs; when each was last asked, written or not.
         self.root, self.denied, self.asked = root, set(), {}
+        self.copies, self.copying, self.copy_at, self.copy_told = copies, None, 0, None  # the configuration, if it asks for automatic copies
         self.room, self.left, self.stopped_for = room, None, None
         self.accounts, self.poll, self.readers = accounts, poll_ms / 1000, readers
         self.game_turn = asyncio.Lock()
@@ -1201,6 +1205,38 @@ class PaperService:
                     continue
             self._notice_state(account, "OK" if complete else "FAILED")
 
+    def _copy(self):
+        """An automatic copy when it is time, beside the work of the feeds. Every account is told how it ended; a failure once until it works again."""
+        if self.copying is not None:
+            if not self.copying.done():
+                return
+            task, self.copying = self.copying, None
+            try:
+                kind, detail = "BACKUP_DONE", {"copy": task.result()}
+                if detail["copy"] is None:  # it was not time yet
+                    kind = None
+            except Exception as exc:
+                kind, detail = "BACKUP_FAILED", {"code": str(exc) if isinstance(exc, BackupError) else "BACKUP_UNREADABLE" if isinstance(exc, ValueError)
+                                                 else "BACKUP_NOT_WRITTEN"}
+                self.copy_at = time.monotonic() + _COPY_AGAIN_S
+            if kind == "BACKUP_DONE" or kind and self.copy_told != detail:
+                for _, _, engine in self.accounts.values():
+                    self.guard(engine.note, kind, now_ms=self.clock(), **detail)
+            if kind:
+                self.copy_told = None if kind == "BACKUP_DONE" else detail
+        if self.copies is None or time.monotonic() < self.copy_at:
+            return
+        self.copy_at = time.monotonic() + _CHECK_EVERY_S
+        config, plan = self.copies, self.copies["copies"]
+
+        def work():
+            if self.room is not None and self.room.short(self.left, _START_MARGIN_MIB) == "DISK_BELOW_FLOOR":
+                raise BackupError("NO_ROOM_FOR_A_COPY")
+            if due(plan["folder"], plan["every_hours"], now_ms=now):
+                return backup_and_prune(config, plan["folder"], plan["keep"], now_ms=now)
+        now = self.clock()
+        self.copying = asyncio.create_task(asyncio.to_thread(work))
+
     def _patience(self):
         """No later round follows the stop, so a busy ledger is waited for: one limit for all accounts."""
         return 0 if self._notices_end is None else self._notices_end - time.monotonic()
@@ -1272,6 +1308,7 @@ class PaperService:
                         for _, _, engine in self.accounts.values():
                             self.guard(engine.summarize, now_ms=self.clock())
                         summed = time.monotonic()
+                    self._copy()
                     self._tell()
                 self.guard(self.publish, self.status())
                 with suppress(TimeoutError):
@@ -1285,6 +1322,11 @@ class PaperService:
             for key in list(self.sources):
                 self._drop(key)
             await asyncio.gather(*self.leaving, return_exceptions=True)
+            if self.copying is not None:  # whole, or not there: it is told at the end like any other
+                await asyncio.wait([self.copying])
+                self.copies = None
+                with suppress(FeedError):
+                    self._copy()
         # Never write SERVICE_STOPPED if a refusal is still pending.
         # If this fails, the durable startup marker keeps the next run
         # closed until the operator diagnoses the uncertain state.
@@ -1334,6 +1376,8 @@ _REQUESTS = {
     "positions": (set(), {"strategy", "group", "from_ms", "to_ms", "after", "limit", "csv"}),
     "report": (set(), set()), "events": (set(), {"after", "limit", "notices", "history"}), "incidents": (set(), {"limit"}),
     "notifications": (set(), {"after", "history", "limit", "level", "kinds", "strategy", "from_ms", "to_ms", "chosen"}), "choose_notices": (set(), {"mute", "summary"}),
+    "export_settings": (set(), {"strategies", "groups"}), "import_settings": ({"document"}, {"names", "markets", "only_check"}),
+    "settings_history": (set(), {"strategy", "group", "limit"}),
     "markets": (set(), set()), "digest": (set(), set()), "digest_seen": ({"through", "history"}, set()),
 }
 
@@ -1352,6 +1396,12 @@ def operate(engine, provider, request, *, now, client=""):
         return engine.register_market(**values, provider=provider, now_ms=now)
     if action in ("create", "edit", "duplicate", "create_hedge", "switch_rule", "order_rules"):
         return getattr(engine, action)(values.pop("strategy"), **values, now_ms=now)
+    if action == "export_settings":
+        return engine.export_settings(**values, provider=provider, now_ms=now)
+    if action == "import_settings":
+        source = SOURCES[provider]
+        answer = engine.import_settings(**values, provider=provider, now_ms=now, check=source.check, check_selection=source.check_selection)
+        return answer | {"account": engine._ledger.account, "provider": provider}
     if action in ("leagues", "apply_group"):
         return _leagues(engine, provider, action, values, now)
     if action == "select_markets" and values["selection"] is not None:
@@ -1402,6 +1452,27 @@ def halt_all(config, *, now, only=None, client=""):
     return {"halted": halted, "failed": failed, "all": len(halted) == len(config["accounts"])}
 
 
+def overview(config, *, only=None):
+    """Every account beside the others. Budgets are of one account each: what has the same name in two is counted twice, and is told."""
+    accounts, named = [], {}
+    for row in config["accounts"]:
+        if only is not None and row["account"] not in only:
+            continue
+        report = open_accounts(config, row["account"])[row["account"]][2].report()
+        held = [("strategy", item["strategy"], item["state"], item["budget"]) for item in report["strategies"]
+                if item["group"] is None and item["state"] != "REMOVED"]
+        held += [("group", item["group"], item["state"], item["budget"]) for item in report["groups"] if item["state"] != "REMOVED"]
+        for kind, name, state, budget in held:
+            named.setdefault((kind, name), []).append({"account": row["account"], "provider": row["provider"], "state": state, "budget": budget})
+        accounts.append({"account": row["account"], "provider": row["provider"], "halted": report["halted"], "cash": report["cash"],
+                         "open_cost": str(sum((Fraction(item["basis"]) for item in report["strategies"]), Fraction(0))),
+                         "budgets": str(sum((Fraction(budget) for *_, budget in held), Fraction(0))),
+                         "strategies": sum(kind == "strategy" for kind, *_ in held), "groups": sum(kind == "group" for kind, *_ in held)})
+    return {"accounts": accounts, "open_cost": str(sum((Fraction(row["open_cost"]) for row in accounts), Fraction(0))),
+            "same_name": [{kind: name, "in": places, "budgets_together": str(sum((Fraction(row["budget"]) for row in places), Fraction(0)))}
+                          for (kind, name), places in sorted(named.items()) if len(places) > 1]}
+
+
 def _leagues(engine, provider, action, values, now):
     """The lists of competitions, or a new stopped group for those chosen by name; nothing at all if one is not clear."""
     root = engine._ledger.root
@@ -1441,13 +1512,19 @@ def _parse(stream):
 
 def load_config(path):
     config = _load(path)
-    if (type(config) is not dict or set(config) != _CONFIG or type(config["version"]) is not int or config["version"] != 1
+    if (type(config) is not dict or not _CONFIG <= set(config) <= _CONFIG | {"copies"} or type(config["version"]) is not int or config["version"] != 1
             or config["mode"] != "PAPER" or type(config["root"]) is not str or not config["root"].startswith("/")
             or type(config["poll_ms"]) is not int or not 1000 <= config["poll_ms"] <= 60000
             or type(config["accounts"]) is not list or not 1 <= len(config["accounts"]) <= 16):
         raise ServiceError("INVALID_CONFIGURATION")
     for row in config["accounts"]:
         if type(row) is not dict or set(row) != _ACCOUNT or type(row["provider"]) is not str or row["provider"] not in SOURCES:
+            raise ServiceError("INVALID_CONFIGURATION")
+    if "copies" in config:
+        copy = config["copies"]
+        if (type(copy) is not dict or set(copy) != _COPIES or type(copy["folder"]) is not str or not copy["folder"].startswith("/")
+                or type(copy["every_hours"]) is not int or not 1 <= copy["every_hours"] <= 744 or type(copy["keep"]) is not int or not 1 <= copy["keep"] <= 100
+                or Path(copy["folder"]).resolve().is_relative_to(Path(config["root"]).resolve())):  # lost with what it should save
             raise ServiceError("INVALID_CONFIGURATION")
     names = [row["account"] for row in config["accounts"]]
     if any(type(name) is not str for name in names) or len(set(names)) != len(names):
@@ -1520,16 +1597,16 @@ async def _serve(config, accounts, room, sx_keys=()):
     # Reads of one provider are serial: slow ones must not take every thread from another.
     loop.set_default_executor(ThreadPoolExecutor(64, thread_name_prefix="public-read"))
     program = PaperService(accounts, poll_ms=config["poll_ms"], readers=direct_readers(sx_keys), room=room, root=config["root"],
-                           publish=lambda value: write_status(config["root"], value), notify=print_notice)
+                           publish=lambda value: write_status(config["root"], value), notify=print_notice, copies=config if "copies" in config else None)
     await program.run(stop)
     return program.stopped_for
 
 
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("command", choices=("run", "status", "request", "halt-all", "recover", "backup", "restore"))
+    cli.add_argument("command", choices=("run", "status", "request", "halt-all", "recover", "backup", "restore", "overview"))
     cli.add_argument("--config", required=True)
-    cli.add_argument("--account", help="for request")
+    cli.add_argument("--account", help="for request; for restore: only this account, the others stay as they are")
     cli.add_argument("--file", help="for request: a JSON object with an action")
     cli.add_argument("--confirm", action="store_true", help="for recover: allow the next start after an unfinished run")
     cli.add_argument("--recover-after-crash", action="store_true",
@@ -1544,7 +1621,8 @@ def main(argv=None):
     args = cli.parse_args(argv)
     if (args.command == "backup") != (args.destination is not None) or (args.command == "restore") != (args.source is not None):
         cli.error("backup needs --destination, restore needs --source")
-    if (args.command == "request") != (args.account is not None and args.file is not None):
+    if (args.command == "request") != (args.file is not None) or args.command == "request" and args.account is None or (
+            args.account is not None and args.command not in ("request", "restore")):
         cli.error("request needs --account and --file")
     if args.confirm and args.command != "recover" or args.recover_after_crash and args.command != "run":
         cli.error("--confirm is for recover, --recover-after-crash for run")
@@ -1568,6 +1646,9 @@ def main(argv=None):
             provider, _, engine = accounts[args.account]
             print(json.dumps({"result": operate(engine, provider, _load(args.file), now=now_ms())}, indent=2))
             return 0
+        if args.command == "overview":
+            print(json.dumps(overview(config), indent=2))
+            return 0
         if args.command == "halt-all":
             value = halt_all(config, now=now_ms())
             print(json.dumps(value, indent=2))
@@ -1581,7 +1662,7 @@ def main(argv=None):
                 print("ALREADY_RUNNING", file=sys.stderr)
                 return EXIT_RUNNING
             if args.command == "restore":
-                print(json.dumps(restore(config, args.source, now_ms=now_ms()), indent=2))
+                print(json.dumps(restore(config, args.source, now_ms=now_ms(), account=args.account), indent=2))
                 return 0
             room = Room(config["root"], memory=args.min_memory_mib, disk=args.min_disk_mib)
             if code := room.short(room.look(), _START_MARGIN_MIB):
