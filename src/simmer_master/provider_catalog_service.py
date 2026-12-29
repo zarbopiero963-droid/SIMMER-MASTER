@@ -60,7 +60,7 @@ class Keeper:
         begun = {(row["provider"], part["scope"]): part["last"] for row in catalog.status() for part in row["lists"]}
         for provider, adapter in self.adapters.items():  # a program that starts again and again does not ask again and again
             last = begun.get((provider, adapter.scope))
-            if last is not None and last["begun_ms"] <= clock():
+            if last is not None:
                 self.at[provider] = last["begun_ms"] + (every_ms if last["complete"] else _RETRY_S * 1000)
 
     def turn(self):

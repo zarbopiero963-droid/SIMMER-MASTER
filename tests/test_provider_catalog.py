@@ -145,6 +145,9 @@ class ReadingTests(Base):
         gone = self.catalog.search("MARKET", observed=False)["items"][0]
         self.assertEqual((gone["observed"], gone["state"], gone["over"], gone["last_ms"]), ("NOT_OBSERVED", "active", False, first))  # not called closed
         self.assertEqual(self.last()["absent"], 2)
+        self.assertEqual(self.ids("MARKET", new_since_ms=self.now), ["E3-1"])
+        self.read(rest)
+        self.assertEqual(self.last()["absent"], 0)  # told once
         self.read(FakeKalshi([event("E1"), event("E2")]))
         self.assertEqual(self.ids("MARKET", new_since_ms=first + 1), [])  # E2 came back and is not new; E3 is not there
 
@@ -190,6 +193,14 @@ class ReadingTests(Base):
         for code, kw in (("STOPPED", {"pause": lambda: True}), ("DISK_BELOW_FLOOR", {"room": lambda: "DISK_BELOW_FLOOR"})):
             self.assertEqual(self.read(FakeKalshi([]), **kw), code)
             self.assertEqual((self.ids("MARKET"), self.last()["code"]), (["E1-1", "E2-1"], code))
+        self.read(FakeKalshi([event("E1")]))
+        rest = FakeKalshi([event("E1")])
+        self.read(rest, pause=lambda: True)
+        self.assertNotIn("GetMarkets", [name for name, _ in rest.asked])  # E2 waits for a whole reading
+        left = [None] * 2 + ["DISK_BELOW_FLOOR"]
+        self.assertIsNone(self.read(rest, room=lambda: left.pop(0)))
+        self.assertNotIn("GetMarkets", [name for name, _ in rest.asked])
+        self.read(FakeKalshi([event("E1")], [event("E2")]))
         with patch.object(module, "_PAGES", 2):
             self.assertEqual(self.read(FakeKalshi([event("E1")], [event("E3")])), "PAGE_BUDGET")
         self.assertEqual(self.ids("MARKET"), ["E1-1", "E2-1"])
@@ -207,6 +218,29 @@ class ReadingTests(Base):
             self.read(rest)
         self.assertEqual((self.ids("LEAGUE"), self.last()["code"]), (["KXA", "KXB", "KXN"], "LIST_EMPTY"))
 
+        class NoLeagues(FakeSX):
+            def read(self, operation, **values):
+                return Page([], None) if operation == "getActiveLeagues" else super().read(operation, **values)
+        with self.assertRaisesRegex(CatalogError, "^LIST_EMPTY$"):
+            self.read(NoLeagues([]), "SX_BET")
+
+    def test_a_page_that_comes_back_is_not_the_end_of_the_list(self):
+        """#297, 8189992753, here too: what was not seen would have been told as gone."""
+        for provider, fake, name, first, second in (("KALSHI", FakeKalshi, "cursor", [event("E1")], [event("E2")]),
+                                                    ("SX_BET", FakeSX, "paginationKey", [sx_market("a")], [sx_market("b", event="L2")])):
+            self.assertIsNone(self.read(fake(first, second), provider))
+            for back in ("1", "0"):  # the same page at once, or after a longer turn
+                class Turning(fake):
+                    def read(self, operation, **values):
+                        page = super().read(operation, **values)
+                        return Page(page.data, back) if values.get(name) == "1" else page
+                with self.subTest(provider=provider, back=back):
+                    self.now += HOUR
+                    with self.assertRaisesRegex(CatalogError, "^PAGES_REPEATED$"):
+                        self.read(Turning(first, []), provider)
+                    self.assertEqual(self.last(provider)["code"], "PAGES_REPEATED")
+                    self.assertEqual(self.catalog.unexplained(provider, 10), [])
+
     def test_two_lists_of_one_provider_do_not_deny_each_other(self):
         def reading(scope, *names, code=None):
             self.now += 1
@@ -216,6 +250,9 @@ class ReadingTests(Base):
         reading("one", "a", "b"), reading("two", "b", "c")
         self.assertEqual((reading("one", "a"), self.ids("MARKET")), (1, ["a", "b", "c"]))  # b is still in the other
         self.assertEqual((reading("two", "c"), self.ids("MARKET"), self.ids("MARKET", observed=False)), (1, ["a", "c"], ["b"]))
+        self.now += 40 * 24 * HOUR
+        reading("one", "a")
+        self.assertEqual(self.ids("MARKET", observed=None), ["a", "c"])  # c is old, but its own list still has it
         reading("three", "d")
         self.assertEqual(self.ids("MARKET", new_since_ms=0), [])  # the first of its own list
         self.assertEqual({row["scope"] for row in self.catalog.status()[0]["lists"]}, {"one", "two", "three"})
@@ -350,15 +387,17 @@ class KeeperTests(Base):
         self.now += 1
         self.assertEqual(keeper.turn(), {"KALSHI": None})
         self.now += 15 * 60000
-        self.assertEqual(keeper.turn(), {"SX_BET": None})
+        good.list = [[sx_market("a")], [sx_market("a")]]
+        self.assertEqual(keeper.turn(), {"SX_BET": "LIST_CHANGED_WHILE_READ"})
         self.now += 15 * 60000
-        self.assertEqual(keeper.turn(), {"KALSHI": None})
+        self.assertEqual(keeper.turn(), {"KALSHI": None})  # a list that moved is read again in its time, not before
 
     def test_a_refusal_is_not_asked_again_and_a_limit_is_respected(self):
         for status, retry, after, expected in ((403, 60, 86400, {}), (401, 60, 86400, {}), (429, 3600, 3599, {}), (429, 3600, 3600, {"KALSHI": None}),
-                                               (429, float("inf"), 86400, {"KALSHI": None}), (429, 1, 899, {}), (429, 1, 900, {"KALSHI": None})):
+                                               (429, float("inf"), 86400, {"KALSHI": None}), (429, 1, 899, {}), (429, 1, 900, {"KALSHI": None}),
+                                               (503, 3600, 3599, {}), (500, 3600, 900, {"KALSHI": None}), (None, 60, 86400, {})):
             rest = FakeKalshi([event("E1")])
-            rest.fail[1] = ReadError("PROVIDER_X", status, retry)
+            rest.fail[1] = ReadError("PROVIDER_X", status, retry, detail=None if status else "TLS_UNVERIFIED")
             with self.subTest(status=status, retry=retry, after=after):
                 self.now += 100 * 24 * HOUR
                 keeper = self.keeper({"KALSHI": rest}, every_ms=24 * HOUR)
@@ -370,6 +409,13 @@ class KeeperTests(Base):
         rest = FakeKalshi([event("E1")])
         self.keeper({"KALSHI": rest}).turn()
         self.now += 30 * 60000 - 1
+        self.assertEqual(self.keeper({"KALSHI": rest}).turn(), {})
+        self.now += 1
+        self.assertEqual(self.keeper({"KALSHI": rest}).turn(), {"KALSHI": None})
+        rest.fail[len(rest.asked) + 1] = ReadError("TRANSPORT_FAILED")
+        self.now += HOUR
+        self.keeper({"KALSHI": rest}).turn()
+        self.now += 15 * 60000 - 1
         self.assertEqual(self.keeper({"KALSHI": rest}).turn(), {})
         self.now += 1
         self.assertEqual(self.keeper({"KALSHI": rest}).turn(), {"KALSHI": None})
@@ -429,7 +475,7 @@ class ClientTests(Base, unittest.IsolatedAsyncioTestCase):
         with single_writer(self.folder) as mine:
             self.assertTrue(mine)
             self.assertTrue((await self.ask("status"))["program_running"])
-        for action, values in (("search", {}), ("search", {"kind": "LEAGUE", "x": 1}), ("status", {"x": 1}), ("remove", {}), ("search", {"kind": 5})):
+        for action, values in (("search", {}), ("search", {"kind": "LEAGUE", "x": 1}), ("status", {"x": 1}), ("remove", {"kind": "LEAGUE"}), ("search", {"kind": 5})):
             self.assertEqual(await self.ask(action, **values), "INVALID_REQUEST")
         self.assertEqual((self.folder / module._FILE).read_bytes(), before)
 
@@ -453,6 +499,9 @@ class CommandTests(Base):
         with patch.object(service, "direct_readers", lambda names: {name: FakeKalshi([event("E1")]) if name == "KALSHI" else FakeSX([sx_market("a")]) for name in names}), patch.object(
                 service, "_SPACING_S", 0), patch.object(service.signal, "signal"):
             self.assertEqual(self.run_main("once", "--providers", "KALSHI")[0], 0)
+            self.assertEqual(self.run_main("once", "--providers", "KALSHI")[:2], (0, "{}\n"))  # not yet
+            with patch.object(service, "read_all", return_value="CATALOG_FULL"):
+                self.assertEqual(self.run_main("once", "--providers", "SX_BET")[0], 1)
             with single_writer(self.folder):
                 self.assertEqual(self.run_main("once")[::2], (4, "ALREADY_RUNNING"))
         found = json.loads(self.run_main("search", "--filter", "kind=MARKET", "--filter", "limit=1")[1])

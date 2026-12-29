@@ -52,6 +52,7 @@ simmer-master-catalog mcp    --folder CARTELLA            # server STDIO, solo l
 - Rete o risposta non valida: nuovo tentativo dopo 15 minuti, gli altri provider proseguono. Limite di frequenza: si aspetta quanto chiede il provider, al massimo un giorno.
   Accesso rifiutato (401, 403, 451) o certificato non valido: non si richiede più fino al prossimo avvio.
 - Un riavvio non rilegge prima del tempo. Una lettura interrotta è segnata `INTERRUPTED`.
+- `PAGES_REPEATED`: il provider ha ridato una pagina già letta. L'elenco non è completo: di ciò che non si è visto non si conclude nulla.
 - `CATALOG_FULL`, `MEMORY_…`, `DISK_…`: la lettura si ferma; ciò che c'è resta consultabile.
 - Il file è derivato: se è illeggibile (`CATALOG_UNREADABLE`) si può spostare altrove e il programma lo ricrea, senza lo storico delle prime comparse.
 

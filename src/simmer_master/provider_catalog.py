@@ -11,6 +11,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
+from functools import partial
 import hashlib
 import json
 import os
@@ -338,6 +339,20 @@ def _ms(text):
     return None if text is None else int(datetime.fromisoformat(text).timestamp() * 1000)
 
 
+def _walk(read, name, **asked):
+    """The data of every page. The list ends where the provider names no other page: one already read, coming back, is not its end."""
+    cursor, seen = None, set()
+    while True:
+        page = read(**asked, **({} if cursor is None else {name: cursor}))
+        yield page.data
+        cursor = page.cursor
+        if cursor is None:
+            return
+        if cursor in seen:
+            raise CatalogError("PAGES_REPEATED")  # nothing is concluded about what was not seen
+        seen.add(cursor)
+
+
 class Kalshi:
     """The series of the category Sports, and their open events with the markets. A series is often one competition and one type of market."""
     scope = "category=Sports;status=open"
@@ -360,13 +375,8 @@ class Kalshi:
                       data={"sports": row.get("tags"), "category": row.get("category")}) for ticker, row in series.items()]
         for start in range(0, len(rows), _MOST_ROWS):
             yield rows[start:start + _MOST_ROWS]
-        cursor = None
-        while True:
-            page = self.rest.read("GetEvents", status="open", limit=100, with_nested_markets=True, with_milestones=True, **({} if cursor is None else {"cursor": cursor}))
-            yield [item for row in page.data["events"] if row["series_ticker"] in series for item in self._event(row, page.data.get("milestones", ()))]
-            cursor = page.cursor
-            if cursor is None:
-                return
+        for data in _walk(partial(self.rest.read, "GetEvents"), "cursor", status="open", limit=100, with_nested_markets=True, with_milestones=True):
+            yield [item for row in data["events"] if row["series_ticker"] in series for item in self._event(row, data.get("milestones", ()))]
 
     def _event(self, row, milestones):
         known = {(stone.get("start_date"), stone.get("type")) for stone in milestones if row["event_ticker"] in stone.get("primary_event_tickers", ())}
@@ -407,13 +417,8 @@ class SXBet:
         leagues = {str(row["leagueId"]) for row in rows}
         yield [Item("LEAGUE", str(row["leagueId"]), row.get("label"), sports=(sports.get(row.get("sportId")),) if _name(sports.get(row.get("sportId"))) else (),
                     data={"sports": [sports[row["sportId"]]] if _name(sports.get(row.get("sportId"))) else None}) for row in rows]
-        cursor = None
-        while True:
-            page = self.rest.read("getActiveMarkets", pageSize=100, **({} if cursor is None else {"paginationKey": cursor}))
-            yield self._rows(page.data["markets"], leagues)
-            if page.cursor is None or page.cursor == cursor:
-                return
-            cursor = page.cursor
+        for data in _walk(partial(self.rest.read, "getActiveMarkets"), "paginationKey", pageSize=100):
+            yield self._rows(data["markets"], leagues)
 
     def _rows(self, rows, leagues=frozenset()):
         items = {}
