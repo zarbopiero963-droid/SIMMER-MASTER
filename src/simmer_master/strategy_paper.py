@@ -30,7 +30,8 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # 3: daily target, losses in a row, longest holding and hours of entry. 4: the start of the game and the change of a price in a rule.
 # 5: slippage, pause after a position, depth in a rule, rules switched off.
 # 6: markets that a search must not add. 7: the most a purchase may pay in fees.
-_VERSION = 7
+# 8: the least a market must have traded for a search to add it.
+_VERSION = 8
 _SCHEMA = (
     "CREATE TABLE ps_engine (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, halted INTEGER NOT NULL, halts INTEGER NOT NULL)",
     "CREATE TABLE ps_strategies (id TEXT PRIMARY KEY, token TEXT NOT NULL, spec TEXT NOT NULL, state TEXT NOT NULL,"
@@ -1150,6 +1151,8 @@ class PaperStrategyEngine:
         decided = None
         if refused and "buy" in stream.refused:
             outcome.append(refused)
+        if stream.held and not outcome:
+            outcome.append("NOTHING_TO_SELL")  # otherwise a purchase that waits below would have no explanation
         if action is not None:
             decided = _json({"side": action.action.upper(), "quantity": str(action.quantity), "decided_ms": stamp, "rule": examined[-1]["rule_id"],
                              "ask": str(asks[0][0]) if asks else None,

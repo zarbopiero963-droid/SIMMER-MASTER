@@ -424,11 +424,11 @@ class LimitTests(EngineTests):
         sale = {"op": "ONCE", "condition": cond("LTE", 350000, "bid_micros")}
         rules = recipe(branch(sale, "sell", 20, "exit"), branch(cond("BETWEEN", [490000, 500000]), name="in"))
         self.add("s", rules, budget="30", cap="1000", stop_loss="0.4")
-        self.assertEqual(self.step(1, bid="0.3")["s"], ["NO_ACTION"])  # the sale is true: no purchase, and it is kept
+        self.assertEqual(self.step(1, bid="0.3")["s"], ["NOTHING_TO_SELL"])  # the sale is true: no purchase, and it is kept
         self.assertEqual(self.step(2)["s"], ["DECIDED"])
         self.step(3, ask="0.55")
         self.assertEqual(self.step(4, ask="0.6", bid="0.3")["s"], ["STOP_LOSS"])
-        self.assertEqual([self.step(at, ask="0.6", bid="0.3")["s"] for at in (5, 6)], [["NO_ACTION"]] * 2)
+        self.assertEqual([self.step(at, ask="0.6", bid="0.3")["s"] for at in (5, 6)], [["NOTHING_TO_SELL"]] * 2)
         self.engine.change("s", "stop", now_ms=6000)
         two = recipe(branch(cond("BETWEEN", [490000, 500000]), name="in"),
                      *(branch({"op": "ONCE", "condition": cond("GTE", least, "bid_micros")}, "sell", 20, name) for name, least in (("a", 700000), ("b", 600000))))
@@ -441,11 +441,11 @@ class LimitTests(EngineTests):
         self.assertEqual((got[0], self.of("t")["quantity"]), ("SELL_FILLED", "0"))
 
     def test_a_sale_and_a_purchase_true_together_do_not_trade_over_and_over(self):
-        """#284 R1 N1, N2: nothing is bought, as in a backtest of the same recipe."""
+        """#284 R1 N1, R2 1: nothing is bought, and the outcome says why."""
         for name, sale in (("s", cond("LTE", 350000, "bid_micros")), ("t", {"op": "ONCE", "condition": cond("LTE", 350000, "bid_micros")})):
             self.add(name, recipe(branch(sale, "sell", 10, "exit"), branch(cond("LTE", 500000), quantity=10, name="in")), budget="40", cap="1000")
         for second in range(1, 11):
-            self.assertEqual(self.step(second, ask="0.34", bid="0.32"), {"s": ["NO_ACTION"], "t": ["NO_ACTION"]})
+            self.assertEqual(self.step(second, ask="0.34", bid="0.32"), {"s": ["NOTHING_TO_SELL"], "t": ["NOTHING_TO_SELL"]})
         self.step(11, ask="0.5", bid="0.4"), self.step(12, ask="0.6", bid="0.4")
         self.assertEqual(self.of("t")["quantity"], "10")
         self.step(13, ask="0.6", bid="0.3"), self.step(14, ask="0.6", bid="0.3")
@@ -485,7 +485,7 @@ class LimitTests(EngineTests):
         self.step(1), self.step(2)
         self.engine.cashout("s", quantity=self.of("s")["quantity"], snapshot=book(3, bid="0.4"), now_ms=3000, request="all")
         self.step(4, ask="0.36", bid="0.35")
-        self.assertEqual(self.step(5, ask="0.36", bid="0.35")["s"], ["NO_ACTION"])
+        self.assertEqual(self.step(5, ask="0.36", bid="0.35")["s"], ["NOTHING_TO_SELL"])
 
     def test_an_old_purchase_of_nothing_is_not_a_closed_position(self):
         """#280 R1 N4."""
@@ -612,6 +612,20 @@ class LimitTests(EngineTests):
         with self.assertRaisesRegex(EngineError, "^ENGINE_TRANSITION$"):
             self.engine.order_rules("r", rules=["b"], now_ms=14000)
         self.assertEqual([ACTIONS[name][0] for name in ("order_rules", "order_group_rules")], ["run", "run"])  # as for switch_rule
+
+    def test_the_order_of_a_group_passes_over_its_removed_markets(self):
+        """#284 R2 5: they keep the rules they had, which may be others."""
+        def rules(*names):
+            return {name: value for name, value in recipe(*(branch(cond("LTE", 500000), name=name) for name in names)).items() if name != "market"}
+        terms = dict(budget="20", market_budget="10", max_markets=3, max_quantity="100", max_positions=5, now_ms=1000)
+        self.engine.create_group("g", recipe=rules("a", "b"), **terms)
+        for market, token in (("one", "11"), ("two", "22")):
+            self.engine.register_market(market, token=token, provider="KALSHI", reference={"m": market}, now_ms=1000)
+            self.engine.add_group_market("g", market=market, now_ms=1000)
+        self.engine.change("g.one", "remove", now_ms=1000)
+        self.engine.edit_group("g", recipe=rules("c", "d"), **terms)
+        self.engine.order_group_rules("g", rules=["d", "c"], now_ms=1000)
+        self.assertEqual([[b["id"] for b in self.of(name)["settings"]["recipe"]["branches"]] for name in ("g.one", "g.two")], [["a", "b"], ["d", "c"]])
 
     def test_the_order_of_a_group_is_the_one_of_all_its_markets(self):
         for market, token in (("one", "11"), ("two", "22")):

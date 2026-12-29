@@ -74,13 +74,16 @@ Che cosa fa:
 - sul book in cui una **protezione** (stop loss, take profit, trailing stop, durata massima) chiude la posizione la regola non
   decide e non si consuma. **Senza `cooldown_minutes`, quindi, un acquisto `ONCE` non ancora usato può ricomprare già dai book
   successivi, se la sua condizione è ancora vera**, come farebbe una regola senza `ONCE`. Una pausa lo rimanda soltanto: quando finisce, se la condizione è ancora vera, compra;
-- **senza quote un ramo di vendita non decide e non si consuma**, ma se la sua condizione è vera ferma lo stesso i rami sotto di
-  esso: una vendita elencata prima di un acquisto lo impedisce finché resta vera, anche se è `ONCE`. **Il backtest invece consuma quella
-  `ONCE`**, e può quindi mostrare un acquisto successivo che PAPER non fa;
+- **senza quote un ramo di vendita non decide e non si consuma**, ma ferma lo stesso i rami sotto di esso ogni volta che toccherebbe a
+  lui: anche se è `ONCE`, con un `else` che vende quando la condizione è falsa, o se manca il dato che gli serve. Finché dura, un
+  acquisto elencato sotto non scatta e l'esito è `NOTHING_TO_SELL` (`NO_ACTION` se manca il dato). La vendita resta disponibile per
+  la posizione successiva, e dopo di essa un acquisto sotto può scattare ancora. **Il backtest invece consuma quella `ONCE`**, quindi può
+  mostrare acquisti che PAPER non fa, e non mostrare vendite che PAPER fa;
 - `entry_hours` (facoltativo): la regola compra solo nella fascia indicata, per esempio
   `{"from": "18:00", "to": "23:30", "zone": "Europe/Rome", "days": [6, 7]}`. Fuori fascia:
   `OUTSIDE_HOURS`, come durante un incidente: l'acquisto non si consuma, una vendita senza quote nemmeno, e i rami di vendita sotto
-  di esso sono valutati lo stesso. Le osservazioni continuano, quindi un attraversamento
+  di esso sono valutati lo stesso. Se senza quote una vendita vera precede l'acquisto, l'esito è `NOTHING_TO_SELL` anche fuori fascia,
+  durante un incidente o in pausa. Le osservazioni continuano, quindi un attraversamento
   (`CROSS_ABOVE`, `CROSS_BELOW`) avvenuto fuori fascia non fa comprare al rientro, mentre
   il tempo di un `FOR` matura anche fuori fascia: se la condizione è già durata abbastanza, si compra subito. Un acquisto
   **già deciso** in fascia ma non ancora eseguito alla chiusura è perso, e con lui la sua `ONCE`. `from` è compreso, `to`

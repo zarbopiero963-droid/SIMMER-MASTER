@@ -293,7 +293,8 @@ class _Source:
             good = (needed <= set(value) <= needed | optional and all(texts(name, *lists[name]) for name in lists if name in value)
                     and value["side"] in ("yes", "no") and type(value["start"]) is bool
                     and all(type(value[name]) is int for name in ("from_h", "within_h"))
-                    and 0 <= value["from_h"] < value["within_h"] <= 24 * 60)
+                    and 0 <= value["from_h"] < value["within_h"] <= 24 * 60
+                    and ("min_volume_24h" not in value or type(value["min_volume_24h"]) is int and 1 <= value["min_volume_24h"] <= 10**12))
         except TypeError:
             good = False
         if not good:
@@ -594,7 +595,7 @@ class KalshiSource(_Source):
     @staticmethod
     def check_selection(value):
         """Only what the provider publishes: series, milestone type and start, and the text of the YES outcome."""
-        return _Source._filters(value, {"series"}, {"types", "outcomes", "exclude", "exclude_outcomes"}, {
+        return _Source._filters(value, {"series"}, {"types", "outcomes", "exclude", "exclude_outcomes", "min_volume_24h"}, {
             "series": (20, _SERIES), "types": (50, _LABEL), "outcomes": (50, _LABEL),
             "exclude": (200, _EVENT), "exclude_outcomes": (50, _LABEL)})
 
@@ -645,6 +646,10 @@ class KalshiSource(_Source):
                         left["EXCLUDED"] += 1
                     elif "outcomes" in selection and market.get("yes_sub_title") not in selection["outcomes"]:
                         left["OUTCOME"] += 1
+                    elif "min_volume_24h" in selection and (volume := market.get("volume_24h_fp")) is None:
+                        left["VOLUME_UNKNOWN"] += 1
+                    elif "min_volume_24h" in selection and Decimal(volume) < selection["min_volume_24h"]:
+                        left["VOLUME"] += 1
                     else:
                         found.append((begins, market["ticker"]))
         return [("kalshi." + selection["side"] + "." + ticker, {"ticker": ticker}, begins)
@@ -728,7 +733,8 @@ class Room:
         found = {"memory": None if available is None else available >> 20, "disk": None}
         with suppress(OSError):
             disk = os.statvfs(self.root)
-            found["disk"] = disk.f_bavail * disk.f_frsize >> 20
+            if disk.f_frsize > 0 and 0 <= disk.f_bavail <= disk.f_bfree <= disk.f_blocks:  # otherwise the figures contradict each other
+                found["disk"] = disk.f_bavail * disk.f_frsize >> 20
         return found
 
     def short(self, found, margin=0):

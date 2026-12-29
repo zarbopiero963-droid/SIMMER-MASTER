@@ -114,7 +114,8 @@ simmer-master-paper-service run --config C --min-memory-mib 1536 --min-disk-mib 
 
 - Le due soglie sono facoltative: senza, il programma non si ferma. Il file systemd di esempio le usa.
 - La memoria è quella disponibile di tutta la macchina (`MemAvailable`), il disco quello della cartella dei ledger. Un
-  valore che non si riesce a leggere conta come insufficiente (`MEMORY_UNKNOWN`, `DISK_UNKNOWN`).
+  valore che non si riesce a leggere, o in contraddizione con gli altri della macchina, conta come insufficiente
+  (`MEMORY_UNKNOWN`, `DISK_UNKNOWN`).
 - Sotto soglia si ferma **solo questo programma**, in modo regolare: l'evento `SERVICE_STOPPED` e l'avviso portano il motivo, `status` lo
   mostra in `stopped_for`. Non serve `recover`, salvo che un altro processo tenga occupato un ledger per tutti e cinque i tentativi di scrivere
   l'arresto (circa 25 secondi in tutto): esce con `LEDGER_BUSY` e il riavvio risponde `UNCLEAN_SERVICE_STATE`, come in ogni arresto.
@@ -423,6 +424,11 @@ Un'esclusione vale per le aggiunte future: i mercati già nel gruppo restano.
 - `outcomes` (facoltativo): testo esatto dell'esito YES. Senza, si prendono i
   mercati di tutti gli esiti, finché ci sono posti: un evento può entrare a metà;
 - `from_h`, `within_h`: inizio tra quante ore, al massimo 60 giorni.
+- `min_volume_24h` (facoltativo): numero intero di contratti scambiati nelle ultime 24 ore, come pubblicati da Kalshi
+  (`volume_24h_fp`). Lo stato conta in `VOLUME` i mercati sotto la soglia e in `VOLUME_UNKNOWN` quelli senza il dato: restano
+  fuori entrambi. Il controllo avviene quando il mercato è trovato: a una ricerca successiva un mercato cresciuto può
+  entrare, mentre uno già nel gruppo resta anche se il volume cala. **Polymarket rifiuta questo filtro**, perché il suo
+  schema ufficiale non dichiara l'unità del volume.
 
 L'inizio è `start_date` della milestone di cui l'evento è primario. Se manca, se ce ne sono
 due diversi o se una milestone dello stesso evento è senza data o tipo, l'evento è escluso:

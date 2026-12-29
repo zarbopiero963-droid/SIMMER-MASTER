@@ -114,8 +114,16 @@ class FilterTests(unittest.TestCase):
             select(Catalog(pages=[[game(n, 5)] for n in range(11)]))
         self.assertEqual(len(select(Catalog(pages=[[game(n, 5)] for n in range(10)]))[0]), 10)
 
+    def test_a_market_traded_too_little_is_left_out(self):
+        """RB07: a volume not published is not a zero, and neither is it enough."""
+        catalog = Catalog(game(1, 5, volume_24h_fp="99.99"), game(2, 6, volume_24h_fp="100.00"), game(3, 7), game(4, 8, volume_24h_fp=None, volume_fp="500.00"),
+                          game(5, 9, volume_24h_fp="0.00", yes_sub_title="Tie"))
+        self.assertEqual(select(catalog, min_volume_24h=100, outcomes=["HOME"]), (["LEAGUE-2-HOME"], {"VOLUME": 1, "VOLUME_UNKNOWN": 2, "OUTCOME": 1}))
+        self.assertEqual(len(select(catalog)[0]), 5)
+
     def test_filters_that_cannot_be_applied_are_refused(self):
-        for wrong in ({"series": []}, {"series": ["A", "A"]}, {"series": "LEAGUE"}, {"series": ["a b"]}, {"series": [1]}, {"series": [["A"]]},
+        for wrong in ({"min_volume_24h": 0}, {"min_volume_24h": True}, {"min_volume_24h": "5"}, {"min_volume_24h": 1.5}, {"min_volume_24h": 10**12 + 1},
+                      {"min_volume_24h": None}, {"series": []}, {"series": ["A", "A"]}, {"series": "LEAGUE"}, {"series": ["a b"]}, {"series": [1]}, {"series": [["A"]]},
                       {"series": [str(n) for n in range(21)]}, {"side": "both"}, {"start": 1}, {"from_h": -1}, {"from_h": 48}, {"from_h": True},
                       {"within_h": 1441}, {"within_h": "5"}, {"types": []}, {"outcomes": ["a\n"]}, {"sport": "football"},
                       {"exclude": []}, {"exclude": ["a b"]}, {"exclude": [str(n) for n in range(201)]}, {"exclude_outcomes": []},
@@ -231,7 +239,8 @@ class PolymarketFilterTests(unittest.TestCase):
         many = [str(n) for n in range(1, 22)]
         for wrong in ({"tags": []}, {"tags": [306]}, {"tags": ["0"]}, {"tags": ["306&x=1"]}, {"tags": many}, {"types": ["Money line"]}, {"types": []},
                       {"tags": many[:7], "types": ["a", "b", "c"]}, {"series": ["X"]}, {"side": "both"}, {"from_h": 48}, {"outcomes": []},
-                      {"exclude": ["0x" + "A" * 64]}, {"exclude": ["LEAGUE-1"]}, {"exclude_outcomes": []}):
+                      {"exclude": ["0x" + "A" * 64]}, {"exclude": ["LEAGUE-1"]}, {"exclude_outcomes": []},
+                      {"min_volume_24h": 100}):  # its unit is not declared
             with self.subTest(wrong), self.assertRaisesRegex(ServiceError, "INVALID_SELECTION"):
                 PolymarketSource.check_selection(POLY | wrong)
         for source, other in ((PolymarketSource, FILTER), (KalshiSource, POLY), (PolymarketSource, {k: v for k, v in POLY.items() if k != "types"})):
@@ -243,7 +252,7 @@ class SchemaTests(unittest.TestCase):
     def test_a_client_can_send_every_filter(self):
         """#281 R1 N5: the schema refuses a name that it does not list."""
         common = {"outcomes": ["A"], "exclude_outcomes": ["B"]}
-        kalshi = KalshiSource.check_selection(FILTER | common | {"types": ["T"], "exclude": ["E"]})
+        kalshi = KalshiSource.check_selection(FILTER | common | {"types": ["T"], "exclude": ["E"], "min_volume_24h": 100})
         poly = PolymarketSource.check_selection(POLY | common | {"exclude": [f"0x{1:064x}"]})
         schema = ACTIONS["select_markets"][2]["selection"]["properties"]
         self.assertEqual(set(schema), {*kalshi, *poly})
@@ -252,6 +261,13 @@ class SchemaTests(unittest.TestCase):
             KalshiSource.check_selection(FILTER | {name: [f"N{n}" for n in range(most)]})
             with self.assertRaises(ServiceError):
                 KalshiSource.check_selection(FILTER | {name: [f"N{n}" for n in range(most + 1)]})
+        for name, low, high in (("min_volume_24h", 1, 10**12),):  # #285 R1 N2: the schema and the check have the same bounds
+            self.assertEqual((schema[name]["minimum"], schema[name]["maximum"]), (low, high))
+            for value in (low, high):
+                self.assertEqual(KalshiSource.check_selection(FILTER | {name: value})[name], value)
+            for value in (low - 1, high + 1):
+                with self.assertRaises(ServiceError):
+                    KalshiSource.check_selection(FILTER | {name: value})
 
 
 def found(*names, side="yes", start=1000):
