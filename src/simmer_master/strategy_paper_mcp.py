@@ -152,7 +152,7 @@ ACTIONS = {
                         {"document": {"type": "object"}, "names": {"type": "object", "description": "{name in the document: name here}"},
                          "markets": {"type": "object"}, "only_check": {"type": "boolean", "description": "Say what would happen, and create nothing"}},
                         ("names", "markets", "only_check")),
-    "settings_history": ("read", "The settings of a strategy or a group now, and the changes made to them, the last first. To go back, give the 'before' of a change to edit, then switch off again the rules in 'rules_off_before': edit turns every rule on.",
+    "settings_history": ("read", "The settings of a strategy or a group now, and the changes made to them, the last first. To go back, give the 'before' of a change to edit, then switch off again the rules in 'rules_off_before': edit turns every rule on, and to switch one off the client needs the 'run' permission too.",
                          {"strategy": _TEXT, "group": _TEXT, "limit": _COUNT}, ("strategy", "group", "limit")),
     "choose_notices": ("run", "Which ordinary notices the program does not deliver, and how often it writes a SUMMARY; it replaces the choice before."
                        " Critical ones cannot be turned off, and everything stays in notifications.",

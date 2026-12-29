@@ -321,14 +321,14 @@ class CopyTests(Base):
         for turn in range(1, 5):
             self.assertEqual(backup_and_prune(self.config, self.folder, 2, now_ms=turn * hour), f"copy-{turn * hour:013d}")
         self.assertEqual(copies(self.folder), [f"copy-{turn * hour:013d}" for turn in (3, 4)])
-        self.assertEqual(sorted(set(os.listdir(self.folder)) - set(copies(self.folder))), ["copy-0000000000001", "copy-00000000000010", "copy-1", "mine"])
+        self.assertEqual(sorted(set(os.listdir(self.folder)) - set(copies(self.folder)))[1:], ["copy-0000000000001", "copy-00000000000010", "copy-1", "mine"])
         backup_and_prune(self.config, self.folder, 1, now_ms=5 * hour)
         self.assertEqual(copies(self.folder), [f"copy-{5 * hour:013d}"])
         self.assertEqual((backup_and_prune(self.config, self.folder, 1, now_ms=4 * hour), copies(self.folder)), (f"copy-{4 * hour:013d}", [f"copy-{4 * hour:013d}"]))  # a clock put back
         backup_and_prune(self.config, self.folder, 1, now_ms=5 * hour)
         for hours, now, expected in ((1, 6 * hour - 1, False), (1, 6 * hour, True), (2, 6 * hour, False), (1, 5 * hour - 1, True)):
             with self.subTest(hours=hours, now=now):
-                self.assertEqual(due(self.folder, hours, now_ms=now), expected)
+                self.assertEqual(due(self.config, self.folder, hours, now_ms=now), expected)
 
     def test_a_folder_that_only_looks_like_a_copy_is_not_removed(self):
         (self.folder / "copy-0000000000001").mkdir()
@@ -336,18 +336,176 @@ class CopyTests(Base):
             backup_and_prune(self.config, self.folder, 1, now_ms=turn)
         self.assertEqual(copies(self.folder), ["copy-0000000000001", "copy-0000000000007"])
 
+    def spoiled(self, kind, name="copy-0000000000005"):
+        """Something with the name of a copy that is not one, or no longer."""
+        place = self.folder / name
+        if kind == "file":
+            return place.touch(0o600)
+        if kind == "empty folder":
+            return place.mkdir(0o700)
+        backup(self.config, place, now_ms=int(name[5:]))
+        ledger = place / open_accounts(self.config, "b")["b"][2]._ledger.path.name
+        if kind == "manifest":
+            (place / "manifest.json").write_text("{}")
+        elif kind == "ledger missing":
+            shutil.rmtree(ledger)
+        elif kind == "ledger damaged":
+            with open(ledger / "paper.sqlite3", "r+b") as stream:
+                stream.seek(100)
+                stream.write(b"xx")
+        elif kind == "ledger open to others":
+            (ledger / "paper.sqlite3").chmod(0o644)
+        elif kind == "open to others":
+            place.chmod(0o755)
+        elif kind == "another time":
+            place.rename(self.folder / "copy-0000000000006")
+
+    def test_only_a_whole_copy_of_these_accounts_puts_off_the_next(self):
+        """Codex 8195142689, on #299: any folder or file with the right name put it off, up to 31 days, and nobody was told."""
+        for kind in ("file", "empty folder", "manifest", "ledger missing", "ledger damaged", "open to others", "ledger open to others", "another time", "whole"):
+            with self.subTest(kind):
+                self.spoiled(kind)
+                self.assertEqual(due(self.config, self.folder, 744, now_ms=9), kind != "whole")
+                if kind != "whole":
+                    for turn in (10, 11):  # it is not one of the two, and it stays
+                        backup_and_prune(self.config, self.folder, 2, now_ms=turn)
+                    self.assertEqual(len(copies(self.folder)), 3)
+                    self.assertFalse(due(self.config, self.folder, 744, now_ms=12))
+                    for name in copies(self.folder):
+                        (os.unlink if (self.folder / name).is_file() else shutil.rmtree)(self.folder / name)
+        for accounts in (self.config["accounts"][:2], [self.config["accounts"][0] | {"fee_rate": "0.01"}, *self.config["accounts"][1:]]):
+            self.assertTrue(due(self.config | {"accounts": accounts}, self.folder, 744, now_ms=9))
+
+    def test_what_spoils_every_copy_does_not_fill_the_disk(self):
+        """#300 R1 B2: a snapshot by hard links, or a job that opens them to others, and there was a new one at every look."""
+        hour, linked = 3_600_000, self.home / "linked"
+        linked.mkdir()
+
+        def links():
+            for name in copies(self.folder):
+                for file in (self.folder / name).glob("*/paper.sqlite3"):
+                    if file.lstat().st_nlink == 1:
+                        os.link(file, linked / f"{name}-{file.parent.name}")
+
+        def opens():
+            for name in copies(self.folder):
+                (self.folder / name).chmod(0o755)
+
+        def takes():
+            for name in copies(self.folder):
+                shutil.rmtree(self.folder / name)
+        for number, (spoil, left) in enumerate(((links, 3), (opens, 3), (takes, 1)), 1):
+            made, told = [], 0
+            for turn in range(6 * 24 * 5):  # five days, every ten minutes, one copy a day
+                now = 10**12 * number + turn * hour // 6
+                try:
+                    if due(self.config, self.folder, 24, now_ms=now):
+                        made.append(backup_and_prune(self.config, self.folder, 2, now_ms=now))
+                        most = len(copies(self.folder))
+                        self.assertLessEqual(most, left)
+                except BackupError as exc:
+                    self.assertEqual(str(exc), "COPY_NOT_WHOLE")
+                    told += 1
+                spoil()
+            with self.subTest(spoil.__name__):
+                self.assertEqual((len(made), told, most), (10, 710, left))
+            takes()
+
+    def test_two_programs_in_one_folder_leave_each_other_alone(self):
+        """#300 R1 B2: each took away the copy of the other, which made it again at once."""
+        other, made = self.config | {"accounts": self.config["accounts"][:1]}, []
+        for turn in range(1, 100):
+            for config in (self.config, other):
+                if due(config, self.folder, 1, now_ms=turn * 60_000):
+                    made.append(backup_and_prune(config, self.folder, 1, now_ms=turn * 60_000 + (config is other)))
+        self.assertEqual((len(made), copies(self.folder)), (4, sorted(made[2:])))
+
+    def test_a_manifest_with_another_number_of_events_does_not_put_off_the_next(self):
+        self.spoiled("whole")
+        file = self.folder / "copy-0000000000005" / "manifest.json"
+        rows = json.loads(file.read_text())
+        self.assertFalse(due(self.config, self.folder, 1, now_ms=9))
+        rows["accounts"][1]["events"] += 1
+        file.write_text(json.dumps(rows))
+        self.assertTrue(due(self.config, self.folder, 1, now_ms=9))
+
+    def test_two_faults_together_do_not_repeat_the_copies(self):
+        """#300 R3 1: the copies are spoiled, and the record or the removal of the oldest fails."""
+        record, rename = copies_module._made(self.config, self.folder)[0], os.rename
+
+        def stuck(old, new):
+            if "copy-" in str(old) and ".old-" in str(new):
+                raise OSError("busy")
+            rename(old, new)
+        for name in ("record", "removal"):
+            made, tried = [], 0
+            backup_and_prune(self.config, self.folder, 1, now_ms=5)
+            if name == "record":
+                record.unlink()
+                record.mkdir()
+            for turn in range(48):
+                now = 10**12 + turn * 900_000
+                try:
+                    if due(self.config, self.folder, 24, now_ms=now, known=made):
+                        tried += 1
+                        with patch.object(copies_module.os, "rename", stuck if name == "removal" else rename):
+                            backup_and_prune(self.config, self.folder, 1, now_ms=now, made=made)
+                except (BackupError, OSError):
+                    pass
+                for copy in copies(self.folder):
+                    (self.folder / copy).chmod(0o755)
+            with self.subTest(name):
+                self.assertEqual((tried, len(made)), (2, 2))
+                self.assertEqual(len(copies_module._made(self.config, self.folder)[1]), 0 if name == "record" else 3)
+            shutil.rmtree(self.folder)
+            self.folder.mkdir(0o700)
+
+    def test_a_record_that_cannot_be_written_does_not_stop_the_oldest_from_going(self):
+        """#300 R2 5"""
+        file = copies_module._made(self.config, self.folder)[0]
+        file.mkdir()
+        for turn in (5, 6, 7):
+            with self.assertRaises(OSError):
+                backup_and_prune(self.config, self.folder, 1, now_ms=turn)
+        self.assertEqual(copies(self.folder), ["copy-0000000000007"])
+
+    def test_a_record_of_the_copies_that_cannot_be_read_is_none(self):
+        backup_and_prune(self.config, self.folder, 1, now_ms=5)
+        file = next(self.folder.glob(".made-*"))
+        self.assertEqual((json.loads(file.read_text()), copies_module.made_lately(self.config, self.folder, 1, now_ms=6)), ([5], [5]))
+        for text in ("", "5", "{", '["x", null]'):
+            file.write_text(text)
+            self.assertEqual(copies_module.made_lately(self.config, self.folder, 1, now_ms=6), [])
+        backup_and_prune(self.config, self.folder, 1, now_ms=7)
+        self.assertEqual(json.loads(file.read_text()), [7])
+
+    def test_a_copy_is_read_again_only_when_its_files_change(self):
+        self.spoiled("whole")
+        with patch.object(copies_module, "_checksum", side_effect=copies_module._checksum) as read:
+            for now in (6, 7, 8):
+                self.assertFalse(due(self.config, self.folder, 1, now_ms=now))
+            self.assertEqual(read.call_count, 3)  # once for each account
+            ledger = next((self.folder / "copy-0000000000005").glob("*/paper.sqlite3"))
+            old = ledger.stat()
+            with open(ledger, "r+b") as stream:
+                stream.seek(100)
+                stream.write(b"xx")
+            os.utime(ledger, ns=(old.st_atime_ns, old.st_mtime_ns))  # as if nothing had happened
+            self.assertTrue(due(self.config, self.folder, 1, now_ms=9))
+
     def test_what_a_cut_leaves_is_removed(self):
         backup_and_prune(self.config, self.folder, 1, now_ms=5)
         with patch.object(copies_module.shutil, "rmtree", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             backup_and_prune(self.config, self.folder, 1, now_ms=6)
-        self.assertEqual(sorted(os.listdir(self.folder)), [".old-copy-0000000000005", "copy-0000000000006"])
+        self.assertEqual(sorted(os.listdir(self.folder))[1:], [".old-copy-0000000000005", "copy-0000000000006"])
         now = 10**12
         for name, age in ((".paper-backup-abcdefgh", 86_401), (".paper-backup-ijklmnop", 86_399), (".paper-backup-x", 86_401)):
             (self.folder / name).mkdir()
             os.utime(self.folder / name, (now / 1000 - age,) * 2)
         os.symlink(self.home, self.folder / ".old-copy-0000000000001")
+        (self.folder / ".old-copy-0000000000002").touch()
         backup_and_prune(self.config, self.folder, 1, now_ms=now)
-        self.assertEqual(sorted(os.listdir(self.folder)), [".old-copy-0000000000001", ".paper-backup-ijklmnop", ".paper-backup-x", f"copy-{now:013d}"])
+        self.assertEqual(sorted(os.listdir(self.folder))[1:], [".old-copy-0000000000001", ".old-copy-0000000000002", ".paper-backup-ijklmnop", ".paper-backup-x", f"copy-{now:013d}"])
 
     def test_copies_of_a_clock_that_was_ahead_go_first(self):
         for now in (1000, 2000, 3000, 10, 20, 30):
@@ -376,7 +534,7 @@ class CopyTests(Base):
 
 
 class CopyProgramTests(unittest.IsolatedAsyncioTestCase):
-    setUp, ask = CopyTests.setUp, Base.ask
+    setUp, ask, spoiled = CopyTests.setUp, Base.ask, CopyTests.spoiled
 
     def told(self, account="a"):
         rows = open_accounts(self.config, account)[account][2].notifications(kinds=["BACKUP_DONE", "BACKUP_FAILED"])["notifications"]
@@ -450,6 +608,65 @@ class CopyProgramTests(unittest.IsolatedAsyncioTestCase):
             await self.run_for(30, now=[3_600_000, 0])
         self.assertEqual((len(refused), [len(self.told(name)) for name in "abp"]), (3, [1, 1, 1]))
 
+    async def test_an_account_still_busy_at_the_stop_is_told_too(self):
+        real, refused = PaperService.guard, []
+
+        def guard(call, *args, **kw):
+            if args[:1] == ("BACKUP_DONE",) and call.__self__._ledger.account == "a" and len(refused) < 3:
+                refused.append(1)
+                raise service.FeedError("LEDGER_BUSY")
+            return real(call, *args, **kw)
+        with patch.object(PaperService, "guard", staticmethod(guard)):
+            await self.run_for(1, now=[3_600_000, 0])
+        self.assertEqual((len(refused), [len(self.told(name)) for name in "abp"]), (3, [1, 1, 1]))
+
+    async def test_a_journal_that_goes_away_is_not_a_failure(self):
+        """#299 R2 1"""
+        path = open_accounts(self.config, "a")["a"][2]._ledger.path
+        real = Path.iterdir
+        with patch.object(Path, "iterdir", lambda place: [*real(place), *([path / "paper.sqlite3-journal"] if place == path else [])]):
+            await self.run_for(20, now=[3_600_000, 0])
+        self.assertEqual(self.told(), [("BACKUP_DONE", "ORDINARY", "copy-0000003600000")])
+
+    async def test_what_only_looks_like_a_copy_does_not_keep_the_program_from_making_one(self):
+        self.spoiled("ledger damaged", "copy-0000003599999")
+        for _ in range(2):  # and again after a restart
+            await self.run_for(20, now=[3_600_000, 0], every_hours=744)
+        self.assertEqual(self.told(), [("BACKUP_DONE", "ORDINARY", "copy-0000003600000")])
+        restored = self.config | {"root": str(self.home / "new")}
+        self.assertEqual(restore(restored, self.folder / "copy-0000003600000", now_ms=9)["accounts"], ["a", "b", "p"])
+
+    async def test_a_copy_that_is_spoiled_is_told_and_made_again_once(self):
+        """#300 R1 B2"""
+        await self.run_for(20, now=[3_600_000, 0])
+        for turn in range(2):
+            for name in copies(self.folder):
+                (self.folder / name).chmod(0o755)
+            await self.run_for(30, now=[3_600_001 + turn, 0])
+        spoiled = "BACKUP_FAILED", "CRITICAL", "COPY_NOT_WHOLE"
+        self.assertEqual(self.told(), [("BACKUP_DONE", "ORDINARY", "copy-0000003600000"), spoiled, ("BACKUP_DONE", "ORDINARY", "copy-0000003600001"), spoiled])
+        await self.run_for(20, now=[7_300_000, 0])  # the next interval
+        self.assertEqual(self.told()[4:], [("BACKUP_DONE", "ORDINARY", "copy-0000007300000")])
+
+    async def test_who_empties_the_folder_is_told_too(self):
+        """#300 R2 6: the record of the copies goes with them."""
+        real = service.due
+
+        def emptied(*args, **kw):
+            for name in os.listdir(self.folder):
+                (shutil.rmtree if (self.folder / name).is_dir() else os.unlink)(self.folder / name)
+            return real(*args, **kw)
+        with patch.object(service, "due", emptied):
+            await self.run_for(60, now=[3_600_000, 1])
+        self.assertEqual([row[::2] for row in self.told()], [("BACKUP_DONE", self.told()[0][2]), ("BACKUP_FAILED", "COPY_NOT_WHOLE"), ("BACKUP_DONE", self.told()[2][2]),
+                                                             ("BACKUP_FAILED", "COPY_NOT_WHOLE")])
+
+    async def test_the_disk_of_the_copies_counts_too(self):
+        real = Room.look
+        with patch.object(Room, "look", lambda room: {"memory": None, "disk": 200} if room.root == str(self.folder) else real(room)):
+            await self.run_for(20, now=[3_600_000, 0])
+        self.assertEqual((self.told()[-1][2], copies(self.folder)), ("NO_ROOM_FOR_A_COPY", []))
+
     async def test_after_a_failure_it_waits_before_trying_again(self):
         with patch.object(service, "backup_and_prune", side_effect=OSError) as made:
             await self.run_for(30, again=900, now=[3_600_000, 0])
@@ -465,7 +682,7 @@ class CopyProgramTests(unittest.IsolatedAsyncioTestCase):
                 PaperService, "_arrange", side_effect=lambda: rounds.append(1) or len(rounds) == 15 and gate.set()):
             await self.run_for(20, now=[3_600_000, 0])
         self.assertGreaterEqual(len(rounds), 20)
-        self.assertEqual(made.call_count, len(self.told()))
+        self.assertEqual(made.call_count, len([row for row in self.told() if row[0] == "BACKUP_DONE"]))
 
 
 class TransferMcpTests(McpTests):

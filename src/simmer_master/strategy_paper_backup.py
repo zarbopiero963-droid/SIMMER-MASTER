@@ -4,7 +4,8 @@ Local files only: no network, credential or order.
 """
 from __future__ import annotations
 
-from contextlib import closing, suppress
+from contextlib import closing
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -106,6 +107,8 @@ def backup(config, destination, *, now_ms):
 _COPY = re.compile(r"copy-([0-9]{13})")  # by the program itself, with the time of each
 _LEFT = re.compile(r"\.old-copy-[0-9]{13}")  # one being removed when the program was cut off
 _CUT = re.compile(r"\.paper-backup-[a-z0-9_]{8}")  # one being made, as by mkdtemp
+_MADE = ".made-"  # when the copies of a configuration were made, whatever became of them
+_TWICE = 2  # copies in one interval: the one that was due, and one more if something spoils it
 _CUT_AFTER_MS = 86_400_000  # nobody is still making it
 
 
@@ -114,31 +117,106 @@ def copies(folder):
     return sorted(name for name in os.listdir(private_dir(folder)) if _COPY.fullmatch(name) and not (Path(folder) / name).is_symlink())
 
 
-def due(folder, every_hours, *, now_ms):
-    """Whether the last copy is old enough; one from a time to come was made with a wrong clock and counts for nothing."""
-    times = [int(name[5:]) for name in copies(folder)]
-    return not any(0 <= now_ms - stamp < every_hours * 3_600_000 for stamp in times)
+@lru_cache(maxsize=1024)
+def _same(files):
+    for path, *_, checksum, events in files:
+        if _checksum(path) != checksum:
+            return False
+        with closing(sqlite3.connect(Path(path).as_uri() + "?mode=ro&immutable=1", uri=True)) as con:
+            if con.execute("SELECT coalesce(max(seq),0) FROM ps_events").fetchone()[0] != events:
+                return False
+    return True
 
 
-def backup_and_prune(config, folder, keep, *, now_ms):
-    """One more automatic copy and, only once it is whole, no more than `keep` of them."""
+def _accounts(rows):
+    return sorted([row[name] for name in _POLICY] for row in rows)
+
+
+def _made(config, folder):
+    """The file with the times of the copies of these accounts in this folder, and the times."""
+    file = Path(folder) / (_MADE + hashlib.sha256(json.dumps(_accounts(config["accounts"])).encode()).hexdigest()[:16])
+    try:
+        times = json.loads(file.read_bytes())
+        return file, [time for time in times if type(time) is int]
+    except (OSError, ValueError, TypeError):
+        return file, []
+
+
+def _of(config, place):
+    """Whether it is an automatic copy of these accounts by its own manifest, even if restore would no longer take it."""
+    try:
+        manifest = _read(place / _MANIFEST) if not place.is_symlink() else None
+        return manifest is not None and manifest["created_ms"] == int(place.name[5:]) and _accounts(manifest["accounts"]) == _accounts(config["accounts"])
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def _whole(place):
+    """The manifest of an automatic copy that restore would take, or None. The ledgers are read again only if their files changed."""
+    try:
+        manifest, files = _read(private_dir(place) / _MANIFEST), []
+        for row in manifest["accounts"]:
+            ledger = private_dir(place / PaperLedger.folder(row["account"]))
+            verify_files(ledger, _DB)
+            info = (ledger / _DB).lstat()
+            files.append((str(ledger / _DB), info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns, row["sha256"], row["events"]))
+        good = files and manifest["created_ms"] == int(place.name[5:]) and _same(tuple(files))
+    except (OSError, ValueError, sqlite3.Error):
+        good = False
+    return manifest if good else None
+
+
+def due(config, folder, every_hours, *, now_ms, known=()):
+    """Whether these accounts have no whole copy young enough; one from a time to come was made with a wrong clock and counts for nothing.
+
+    What spoils or takes away one copy can do it to every other: after the second in one interval it is told and nothing more is written."""
+    if any(0 <= now_ms - int(name[5:]) < every_hours * 3_600_000 and _of(config, Path(folder) / name) and _whole(Path(folder) / name) for name in copies(folder)):
+        return False
+    if len(made_lately(config, folder, every_hours, now_ms=now_ms, known=known)) >= _TWICE:
+        raise BackupError("COPY_NOT_WHOLE")
+    return True
+
+
+def made_lately(config, folder, every_hours, *, now_ms, known=()):
+    """When copies were made in this interval, by the record in the folder and by what the program itself remembers: the record can go with the copies."""
+    return [time for time in {*_made(config, folder)[1], *known} if 0 <= now_ms - time < every_hours * 3_600_000]
+
+
+def backup_and_prune(config, folder, keep, *, now_ms, made=None):
+    """One more automatic copy and, only once it is whole, no more than `keep` of these accounts. Those of other accounts stay.
+
+    Its time goes into ``made`` as soon as it is there, and into the record, whatever fails afterwards: it takes room all the same."""
     folder, name = private_dir(folder), f"copy-{now_ms:013d}"
     for left in os.listdir(folder):
         path = folder / left
-        if not path.is_symlink() and (_LEFT.fullmatch(left) or _CUT.fullmatch(left) and now_ms - path.stat().st_mtime * 1000 > _CUT_AFTER_MS):
+        if not path.is_symlink() and path.is_dir() and (_LEFT.fullmatch(left) or _CUT.fullmatch(left) and now_ms - path.stat().st_mtime * 1000 > _CUT_AFTER_MS):
             shutil.rmtree(path)
     backup(config, folder / name, now_ms=now_ms)
-    whole = []
-    for other in copies(folder):
-        with suppress(BackupError):  # what is not a copy is not removed, whatever its name, and stops nothing
-            if other != name:
-                _read(folder / other / _MANIFEST)
-                whole.append(other)
-    whole.sort(key=lambda other: (int(other[5:]) <= now_ms, other))  # first those of a clock that was ahead: they would never be old
-    for old in whole[:-(keep - 1) or None]:
+    if made is not None:
+        made.append(now_ms)
+    try:
+        _record(config, folder, now_ms)
+    finally:
+        _prune(config, folder, keep, name, now_ms)
+    return name
+
+
+def _prune(config, folder, keep, name, now_ms):
+    # What does not say to be a copy of these accounts is not removed, whatever its name. One that is no longer whole does not count
+    # among the good ones, but there are no more of those than of these.
+    ours = [other for other in copies(folder) if other != name and _of(config, folder / other)]
+    ours.sort(key=lambda other: (int(other[5:]) <= now_ms, other))  # first those of a clock that was ahead: they would never be old
+    whole = [other for other in ours if _whole(folder / other)]
+    for old in [*whole[:-(keep - 1) or None], *[other for other in ours if other not in whole][:-keep]]:
         os.rename(folder / old, folder / f".old-{old}")  # at once: never half a copy under its name
         shutil.rmtree(folder / f".old-{old}")
-    return name
+
+
+def _record(config, folder, now_ms):
+    file, times = _made(config, folder)
+    with open(os.open(scratch := folder / f"{file.name}.new", os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600), "w") as stream:
+        json.dump([*times[-_TWICE:], now_ms], stream)
+    os.replace(scratch, file)
 
 
 def unfinished(root):
