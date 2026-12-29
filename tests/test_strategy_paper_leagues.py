@@ -4,7 +4,7 @@ import json
 import os
 import unittest
 from datetime import datetime, timezone
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 
 from simmer_master import strategy_paper_leagues as leagues
 from simmer_master import strategy_paper_service as service
@@ -134,6 +134,10 @@ class LeagueTests(Base):
                                  (False, [(name, code, codes)]))
         self.assertEqual((set(self.groups()), self.engine.selections()), ({"mine"}, {}))
         self.assertEqual(self.apply("Super Cup", sport="Basketball")["selection"]["series"], ["CUP-BK"])  # the same name in another sport
+        self.listed([series("CUP", "Women Cup", "Soccer"), series("XX", "CUP", "Soccer")])  # the code of one is the name of another
+        problem, = self.apply("CUP", group="other")["problems"]
+        self.assertEqual((problem["code"], [row["code"] for row in problem["candidates"]]), ("LEAGUE_AMBIGUOUS", ["CUP", "XX"]))
+        self.assertEqual(self.apply("women cup", "XX", group="both")["leagues"], [{"code": "CUP", "name": "Women Cup"}, {"code": "XX", "name": "CUP"}])
         many = [series(f"N{n}", f"Cup number {n}", "Soccer") for n in range(30)]
         self.listed(many)
         problem, = self.apply("cup", group="other")["problems"]
@@ -164,10 +168,22 @@ class LeagueTests(Base):
         self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
         good = json.loads(path.read_text())
         for text in ("", "[]", "{", '{"KALSHI": 1}', json.dumps({"KALSHI": good["KALSHI"] | {"rows": [{"code": 1, "name": None, "sports": []}]}}),
-                     json.dumps({"KALSHI": good["KALSHI"] | {"at_ms": "5"}})):
+                     json.dumps({"KALSHI": good["KALSHI"] | {"at_ms": "5"}}), json.dumps({"KALSHI": {"at_ms": 5, "tried_ms": 5, "rows": []}}),
+                     json.dumps({"KALSHI": good["KALSHI"] | {"code": 5}}), json.dumps({"KALSHI": good["KALSHI"] | {"rows": {}}}),
+                     json.dumps({"KALSHI": good["KALSHI"] | {"rows": [{"code": "A", "name": None, "sports": "Soccer"}]}}), "[" * 200000):
             with self.subTest(text[:20]):
                 path.write_text(text)
                 self.assertEqual((self.ask("leagues")[0]["code"], self.ask("leagues")[0]["available"]), ("NOT_READ_YET", False))
+
+    def test_the_answer_tells_how_old_the_list_is_and_a_removed_group_is_no_source(self):
+        self.listed()
+        leagues.save(self.root, "KALSHI", now_ms=9, code="ACCESS_DENIED")
+        answer = self.apply("BUNDES")
+        self.assertEqual((answer["listed_at_ms"], answer["list_code"]), (5, "ACCESS_DENIED"))
+        self.ask("remove_group", group="mine")
+        with self.assertRaisesRegex(EngineError, "^ENGINE_TRANSITION$"):
+            self.apply("BUNDES", group="late")
+        self.assertNotIn("late", self.engine.selections())
 
     def test_a_client_sees_the_lists_and_cannot_send_codes_beside_them(self):
         self.assertEqual((ACTIONS["leagues"][0], ACTIONS["apply_group"][0]), ("read", "strategies"))
@@ -217,6 +233,39 @@ class ReadingTests(unittest.IsolatedAsyncioTestCase, Base):
             self.assertEqual(read.call_count, 1)
             await self.seen(self.program(), 0)
             self.assertEqual(read.call_count, 2)
+
+    async def test_a_list_that_cannot_be_kept_is_not_asked_at_every_turn(self):
+        program = self.program()
+        real = os.replace
+
+        def full(source, target):
+            if str(target).endswith(leagues._FILE):
+                raise OSError(28, "full")
+            return real(source, target)
+        with patch.object(leagues.os, "replace", full):
+            self.assertEqual((await self.seen(program))[0], 1)
+            self.assertEqual((await self.seen(program, 899))[0], 1)
+            self.assertEqual((await self.seen(program, 1))[0], 2)
+            leagues_file = self.root / leagues._FILE
+            leagues_file.write_text(json.dumps({"KALSHI": {"at_ms": 5, "tried_ms": 5, "code": None, "rows": []}}))  # nor beside an older good list
+            self.assertEqual((await self.seen(program, 900))[0], 3)
+            self.assertEqual((await self.seen(program, 900))[0], 4)
+            leagues_file.unlink()
+        self.assertEqual([path.name for path in self.root.glob(leagues._FILE + "*")], [])  # no part left on a full disk
+        with patch.object(leagues, "_MOST", 500):
+            self.assertEqual(await self.seen(program, 900), (5, "LIST_TOO_LARGE", None, 0))
+            self.assertEqual((await self.seen(program, 899))[0], 5)
+        self.assertEqual((await self.seen(program, 1))[1:], (None, self.now, 10))
+
+    async def test_a_damaged_file_does_not_stop_the_search(self):
+        (self.root / leagues._FILE).write_text(json.dumps({"KALSHI": {"at_ms": 5, "tried_ms": self.now, "rows": []}}))
+        self.assertEqual((await self.seen(self.program()))[1:], (None, self.now, 10))
+
+    async def test_the_command_gives_its_folder_to_the_program(self):
+        with patch.object(service, "PaperService") as made:
+            made.return_value.run = AsyncMock()
+            await service._serve({"root": self.root, "poll_ms": 1000}, {}, None)
+        self.assertEqual(made.call_args.kwargs["root"], self.root)
 
     async def test_without_a_place_or_a_list_nothing_is_read(self):
         await self.program("POLYMARKET")._list()

@@ -463,7 +463,9 @@ class PaperStrategyEngine:
         The answer is the settings copied: the source is the group of that name in this account, whatever another one has."""
         group = identifier(group)
         with self._ledger._connect() as con:
-            name, spec, _ = self._group(con, source)
+            name, spec, state = self._group(con, source)
+            if selection is not None and state == "REMOVED":
+                raise EngineError("ENGINE_TRANSITION")
             self._insert_group(con, group, spec, now_ms, {"source": name})
             if selection is not None:
                 con.execute("INSERT INTO ps_selections VALUES (?,?)", (group, _json(selection)))

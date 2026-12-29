@@ -41,13 +41,14 @@ def load(root):
             raw = stream.read(_MOST + 1)
         value = json.loads(raw) if len(raw) <= _MOST else None
         for entry in value.values():
-            if type(entry["at_ms"]) not in (int, type(None)) or type(entry["tried_ms"]) is not int:
+            if (type(entry["at_ms"]) not in (int, type(None)) or type(entry["tried_ms"]) is not int
+                    or type(entry["code"]) not in (str, type(None)) or type(entry["rows"]) is not list):
                 return {}
             for row in entry["rows"]:
-                if type(row["code"]) is not str or type(row["name"]) not in (str, type(None)) or any(type(x) is not str for x in row["sports"]):
+                if type(row["code"]) is not str or type(row["name"]) not in (str, type(None)) or type(row["sports"]) is not list or any(type(x) is not str for x in row["sports"]):
                     return {}
         return value
-    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return {}
 
 
@@ -57,11 +58,18 @@ def save(root, provider, *, now_ms, rows=None, code=None):
     before = lists.get(provider, {"at_ms": None, "rows": []})
     lists[provider] = {"tried_ms": now_ms, "code": code, "at_ms": before["at_ms"] if rows is None else now_ms,
                        "rows": before["rows"] if rows is None else rows}
+    text = json.dumps(lists)
+    if rows is not None and len(text) > _MOST:  # it could not be read again
+        return save(root, provider, now_ms=now_ms, code="LIST_TOO_LARGE")
     scratch = Path(root) / (_FILE + ".tmp")
     fd = os.open(scratch, os.O_CREAT | os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
-    with os.fdopen(fd, "w") as stream:
-        json.dump(lists, stream)
-    os.replace(scratch, Path(root) / _FILE)
+    try:
+        with os.fdopen(fd, "w") as stream:
+            stream.write(text)
+        os.replace(scratch, Path(root) / _FILE)
+    except OSError:
+        scratch.unlink(missing_ok=True)  # on a full disk the ledgers need the room
+        raise
 
 
 def _of(rows, sport):
@@ -91,22 +99,24 @@ def show(root, sport=None):
 
 
 def choose(root, provider, sport, wanted):
-    """(codes, problems) for names or codes of one sport. Any problem means that nothing should be applied."""
+    """(rows, problems, entry) for names or codes of one sport. Any problem means that nothing should be applied.
+
+    A text that is the code of one row and the name of another is as unclear as a name of two rows."""
     if (type(sport) is not str or not plain(sport) or type(wanted) is not list or not 1 <= len(wanted) <= 100
             or any(type(text) is not str or not plain(text) for text in wanted)):
         raise LeagueError("INVALID_REQUEST")
     entry = load(root).get(provider)
     if provider not in READERS or entry is None or entry["at_ms"] is None:
         raise LeagueError("LEAGUES_UNAVAILABLE")
-    rows, codes, problems = _of(entry["rows"], sport), [], []
+    rows, chosen, problems = _of(entry["rows"], sport), {}, []
     if not rows:
         raise LeagueError("SPORT_UNKNOWN")
     for text in dict.fromkeys(wanted):
-        same = [row for row in rows if row["code"] == text] or [row for row in rows if plain(row["name"]) == plain(text)]
+        same = [row for row in rows if row["code"] == text or plain(row["name"]) == plain(text)]
         if len(same) == 1:
-            codes.append(same[0]["code"])
+            chosen[same[0]["code"]] = {"code": same[0]["code"], "name": same[0]["name"]}
             continue
         near = same or [row for row in rows if plain(text) in plain(row["name"])]
         problems.append({"asked": text, "code": "LEAGUE_AMBIGUOUS" if same else "LEAGUE_UNKNOWN", "found": len(near),
                          "candidates": [{"code": row["code"], "name": row["name"]} for row in near[:_SHOWN]]})
-    return list(dict.fromkeys(codes)), problems
+    return list(chosen.values()), problems, entry
