@@ -109,7 +109,8 @@ ACTIONS = {
                 " Show them and let the user choose: never choose for the user.", {"sport": _TEXT}, ("sport",)),
     "apply_group": ("strategies", "Apply the user's own group to the competitions the user named, also for future matches: a new STOPPED group with the same settings."
                     " Names or codes from sm_paper_leagues. If one is unknown or shared, nothing is created and the answer lists the candidates: ask the user."
-                    " It does nothing until the user asks to start it. Each account has its own budget.",
+                    " It does nothing until the user asks to start it. The source is the group of that name in this account: another account may have a different one, or none."
+                    " Show the user the account and the settings of the answer: its budget is of this account alone, not shared with the others.",
                     {"group": _TEXT, "source": _TEXT, "sport": _TEXT, "leagues": {"type": "array", "minItems": 1, "maxItems": 100, "items": _TEXT},
                      "selection": {"type": "object", "additionalProperties": False, "required": _WHEN,
                                    "properties": {name: row for name, row in _FILTERS.items() if name not in ("series", "tags")}}}, ()),

@@ -9,7 +9,8 @@ from unittest.mock import patch
 from simmer_master import strategy_paper_leagues as leagues
 from simmer_master import strategy_paper_service as service
 from simmer_master.multiprovider.kalshi_public import PRODUCTION_PUBLIC, KalshiPublicRead, ReadError
-from simmer_master.strategy_paper import EngineError
+from simmer_master.execution.paper import PaperLedger
+from simmer_master.strategy_paper import EngineError, PaperStrategyEngine
 from simmer_master.strategy_paper_mcp import ACTIONS
 from simmer_master.strategy_paper_service import PaperService, ServiceError, operate
 from test_strategy_paper import branch, cond, recipe
@@ -90,6 +91,38 @@ class LeagueTests(Base):
         self.ask("start_group", group="new")
         self.assertEqual(self.engine.selections()["new"], (answer["selection"], True))
         self.assertEqual(self.groups()["mine"]["state"], "STOPPED")
+
+    def test_a_name_means_the_group_of_this_account(self):
+        """Codex 8177634681: the same name elsewhere can be another strategy, or none."""
+        self.listed()
+        other, bare = (PaperStrategyEngine(PaperLedger(self.root, name, mode="PAPER", opening_cash="100", fee_rate="0", freshness_ms=5000)) for name in ("other", "bare"))
+        other.create_group("mine", recipe=RULES, budget="7", market_budget="3", max_markets=1, max_quantity="9", max_positions=2, now_ms=1)
+        ask = {"action": "apply_group", "group": "new", "source": "mine", "sport": "Soccer", "leagues": ["BUNDES"], "selection": WHEN}
+        first, second = operate(self.engine, "KALSHI", ask, now=1000), operate(other, "KALSHI", ask, now=1000)
+        self.assertEqual([(row["account"], row["provider"], row["source"], row["settings"]["budget"], row["settings"]["stop_loss"]) for row in (first, second)],
+                         [("fixture", "KALSHI", "mine", "20", "0.2"), ("other", "KALSHI", "mine", "7", None)])
+        with self.assertRaisesRegex(EngineError, "^ENGINE_GROUP_UNKNOWN$"):
+            operate(bare, "KALSHI", ask, now=1000)
+        self.assertEqual((bare.report()["groups"], bare.selections()), ([], {}))
+        for engine in (self.engine, other):
+            self.assertEqual({row["group"]: row["state"] for row in engine.report()["groups"]}, {"mine": "STOPPED", "new": "STOPPED"})
+
+    def test_an_interrupted_request_leaves_nothing_and_a_repeated_one_adds_nothing(self):
+        self.listed()
+        event = self.engine._event
+
+        def dies(con, strategy, now_ms, kind, **kw):
+            if kind == "SELECTION_CHANGED":  # the group is written, its filters are not finished
+                raise KeyboardInterrupt
+            return event(con, strategy, now_ms, kind, **kw)
+        with patch.object(self.engine, "_event", dies), self.assertRaises(KeyboardInterrupt):
+            self.apply("BUNDES")
+        self.engine = self.reopen()
+        self.assertEqual((set(self.groups()), self.engine.selections()), ({"mine"}, {}))
+        chosen = self.apply("BUNDES")["selection"]
+        with self.assertRaisesRegex(EngineError, "^ENGINE_GROUP_EXISTS$"):
+            self.apply("LIGUE1")
+        self.assertEqual((set(self.groups()), self.engine.selections()), ({"mine", "new"}, {"new": (chosen, False)}))
 
     def test_nothing_is_created_if_one_name_is_not_clear(self):
         self.listed()

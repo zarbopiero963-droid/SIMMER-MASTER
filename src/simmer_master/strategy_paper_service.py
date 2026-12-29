@@ -1174,8 +1174,9 @@ def _leagues(engine, provider, action, values, now):
     if type(values["selection"]) is not dict or "series" in values["selection"]:
         raise ServiceError("INVALID_SELECTION")
     selection = SOURCES[provider].check_selection(values["selection"] | {"series": codes})
-    engine.duplicate_group(values["group"], source=values["source"], selection=selection, now_ms=now)
-    return {"applied": True, "group": values["group"], "state": "STOPPED", "selection": selection}
+    settings = engine.duplicate_group(values["group"], source=values["source"], selection=selection, now_ms=now)
+    return {"applied": True, "group": values["group"], "state": "STOPPED", "selection": selection,
+            "account": engine._ledger.account, "provider": provider, "source": values["source"], "settings": settings}
 
 
 # Files -------------------------------------------------------------------
