@@ -9,7 +9,7 @@ from pathlib import Path
 from threading import Lock
 
 from . import sx_v3_read as sx
-from .production_public import SX_CHAIN_ID, SX_ORIGIN, ReadError, _bounded_get, _invoke
+from .production_public import SX_CHAIN_ID, SX_ORIGIN, ReadError, _bounded_get, _invoke, _sx_validate_context
 from .public_read_limits import RateLimitedGET
 from .sx_production_projection import project_public
 from .sx_safe import TORONTO_CHAIN_ID
@@ -95,6 +95,9 @@ class SXPaperRead:
         data = self._read(operation, params, self.catalogue)
         try:
             data = project_public(operation, data)
+            _sx_validate_context(operation, data, params)
+        except ReadError:
+            raise
         except (ValueError, TypeError, KeyError, RecursionError):
             raise ReadError("INVALID_RESPONSE") from None
         return Page(data, data.get("nextKey") if type(data) is dict else None)

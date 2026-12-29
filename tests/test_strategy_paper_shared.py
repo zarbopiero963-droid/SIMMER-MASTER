@@ -6,10 +6,13 @@ import os
 from pathlib import Path
 import sqlite3
 from tempfile import TemporaryDirectory
+import threading
 from unittest.mock import patch
 import unittest
 
 from simmer_master import strategy_paper_service as service
+from simmer_master.execution import paper
+from simmer_master.execution.paper import PaperLedger
 from simmer_master.strategy_paper import EngineError
 from simmer_master.strategy_paper_service import halt_all, load_config, main, open_accounts, operate
 from test_strategy_paper import EngineTests, book, branch, cond, recipe
@@ -341,6 +344,25 @@ class HaltAllTests(unittest.TestCase):
         self.assertEqual(halt_all(self.config, now=1), {"halted": ["c"], "failed": [
             {"account": "a", "code": "LEDGER_MISSING"}, {"account": "b", "code": "LEDGER_MISSING"}], "all": False})
         self.assertEqual((short.read_bytes(), foreign.read_bytes()), before)
+
+    def test_a_ledger_behind_a_link_or_held_by_the_program_is_not_opened(self):
+        db = self.ledger("a") / "paper.sqlite3"
+        db.rename(self.root / "aside")
+        db.symlink_to(self.root / "aside")
+        self.assertEqual([row["account"] for row in halt_all(self.config, now=1)["failed"]], ["a"])
+        with self.assertRaises(OSError):
+            PaperLedger.exists(self.root / "ledger", "a")
+        ledger, held, asked = open_accounts(self.config, "b")["b"][2]._ledger, threading.Event(), threading.Event()
+        def hold():
+            with paper._LOCAL_CONNECTIONS:
+                held.set()
+                asked.wait(0.3)
+        holder = threading.Thread(target=hold)
+        holder.start(), held.wait()
+        # Closing a file drops the locks of this process on it: never while another thread is using the ledger.
+        with patch.object(paper.os, "open", side_effect=lambda *args, real=os.open, **kw: (self.assertFalse(holder.is_alive()), real(*args, **kw))[1]):
+            self.assertTrue(PaperLedger.exists(ledger.root, "b"))
+        holder.join()
 
     def test_during_a_restore_it_says_so(self):
         self.ledger("a").rename(self.root / "aside")

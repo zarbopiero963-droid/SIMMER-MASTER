@@ -356,7 +356,7 @@ compare `RESULT_UNUSABLE`. Le strategie del mercato regolato si fermano.
 
 Stato: **codice e prove offline; nessuna lettura autentica fatta da questo programma**. Il book di SX Bet richiede una chiave con il
 permesso «Market data: read». Senza `--sx-read-env` il programma non ne legge nessuna e un conto SX Bet resta
-`DENIED`, codice `SX_KEY_MISSING`. **Usarla in un processo permanente richiede un'autorizzazione del proprietario.**
+`DENIED`, codice `SX_KEY_MISSING`; riavviando il programma con la chiave riprende da sé, senza un nuovo `start`. **Usarla in un processo permanente richiede un'autorizzazione del proprietario.**
 
 ```
 simmer-master-paper-service run --config C --sx-read-env /percorso/privato/mainnet-read.env
@@ -376,9 +376,11 @@ accompagna solo il book. Prima di ogni altra lettura si verificano rete e decima
   prezzo di vendita dell'altro: uno meno il suo. L'importo diventa quote dividendo per il prezzo, arrotondate per difetto al
   milionesimo. Fonte: [The order book](https://docs.sx.bet/developers/order-book.md), il cui esempio è una prova di regressione.
 - **Book valido.** Come Kalshi: book, stato del mercato, book, e conta solo ciò che c'era in entrambi. In più la versione pubblicata
-  non può tornare indietro (`BOOK_VERSION_BACK`). Il provider non dà l'ora del book: vale quella locale, e `freshness_ms` si sceglie come per Kalshi.
-- **Risultato.** Solo `outcome` con `reportedDate` su un mercato non più attivo: 1, 2, oppure 0 (annullato), che restituisce il costo delle
-  quote ancora in mano. Ogni altro valore è `RESULT_UNUSABLE`: la posizione resta.
+  non può tornare indietro (`BOOK_VERSION_BACK`), anche se il feed viene riaperto. L'ultima versione è ricordata finché il programma è
+  acceso: **subito dopo un riavvio** una copia vecchia, se il provider la dà in entrambe le letture, non si riconosce. Il provider non dà l'ora del book: vale quella locale, e `freshness_ms` si sceglie come per Kalshi.
+- **Risultato.** Solo `outcome` con `reportedDate` su un mercato `INACTIVE`: 1, 2, oppure 0 (annullato), che restituisce il costo delle
+  quote ancora in mano. Ogni altro valore è `RESULT_UNUSABLE`: la posizione resta. Un mercato `ACTIVE` con un risultato, o con uno stato
+  diverso da questi due, non si scambia e non si regola (`MARKET_STATUS_UNKNOWN`).
 - **Linee a quarti** (`-0,75`, `2,25`) e multiple sono rifiutate (`MARKET_TYPE_UNSUPPORTED`): possono pagare a metà e il
   risultato pubblicato non lo dice.
 - `minutes_to_start` usa `gameTime` della riga del mercato. Minuto e gol non sono usati (`GAME_NOT_SUPPORTED`): formato e verso
@@ -391,9 +393,12 @@ Differenze dal vero, da conoscere prima di leggere un risultato:
   qualcosa che nel vero non pagherebbe.
 - Su SX Bet non si vende: si punta sull'esito opposto. Una vendita simulata al prezzo di acquisto dà lo stesso risultato se il mercato si
   conclude, **ma se è annullato** nel vero tornano entrambe le puntate, mentre qui il guadagno o la perdita della parte venduta resta.
+  Non riguarda solo le partite annullate: anche il pareggio esatto su una linea intera (`NO_GAME_OR_EVEN`) è un annullamento.
 - Non sono simulati il ritardo sulle puntate (`bettingDelay`), l'importo minimo e la commissione sui rimborsi.
 - Ogni giro legge un mercato con una richiesta al catalogo e due al book. SX Bet ammette 500 richieste al catalogo al minuto per indirizzo:
-  con `poll_ms` 5000 al massimo una quarantina di mercati, ricerca compresa.
+  con `poll_ms` 5000 al massimo circa 36 mercati, ricerca compresa.
+- **Per tornare a un programma che non conosce SX Bet** bisogna prima togliere i suoi conti dalla configurazione: altrimenti rifiuta tutto,
+  anche i conti Kalshi e Polymarket (`INVALID_CONFIGURATION`). I registri restano e si possono rimettere dopo.
 
 ## Condizioni sulla partita
 
@@ -475,7 +480,7 @@ Chi usa il programma crea la strategia, chiede quali campionati ci sono e scegli
   campionato può comparire in più voci, ma il provider non garantisce che ogni serie sia un campionato. L'elenco non è una copertura
   verificata: decide chi legge il nome. Polymarket risponde `LIST_NOT_SUPPORTED`: i codici si danno ancora a mano in `select_markets`.
 - **SX Bet** ha un elenco dei campionati con eventi aperti. L'elenco è pubblico; per usarne uno serve la [chiave di lettura](#sx-bet), altrimenti la ricerca
-  è rifiutata (`SX_KEY_MISSING`). `SX_BET_TORONTO` compare solo dove è in uso.
+  è rifiutata (`SX_KEY_MISSING`). `SX_BET_TORONTO` compare solo dove è o è stato in uso.
 - Gli elenchi li legge il programma mentre gira, anche di un provider senza conto, una volta al giorno (`at_ms`); dopo un errore (anche del disco) riprova ogni 15 minuti e tiene l'ultimo valido, con
   l'errore in `code`; un errore del disco non può essere scritto e si vede solo da `at_ms` che non avanza. Dopo un rifiuto del provider riprova solo al prossimo avvio. La lettura viene dopo la ricerca dei mercati, ma se è lenta
   ritarda la ricerca successiva; prezzi e protezioni non aspettano. All'arresto si attendono al massimo le due richieste di una lettura SX Bet. Lo strumento MCP legge il file e non accede alla rete.
@@ -552,8 +557,11 @@ gli altri proseguono.
 - `outcomes` (facoltativo): nome esatto dell'esito **da comprare**, linea compresa. Con `side` `no`, per esempio `Under 2.5`;
 - `min_volume_24h` è rifiutato: SX Bet pubblica solo se un mercato è mai stato scambiato.
 
-Linee a quarti e multiple sono contate in `TYPE`. Se la risposta contiene un altro campionato o tipo la ricerca è rifiutata
-(`SELECTION_FILTER_IGNORED`).
+Linee a quarti e multiple sono contate in `TYPE`. Con `exclude`, un mercato di cui non si sa con certezza la partita è lasciato fuori
+(`EVENT_UNKNOWN`). L'elenco finisce solo quando il provider non indica un'altra pagina, e una ricerca incompleta **non aggiunge nulla**:
+se la risposta contiene un altro campionato o tipo (`SELECTION_FILTER_IGNORED`) o una pagina già vista ritorna
+(`SELECTION_PAGES_REPEATED`) è `REFUSED`, fino a filtri nuovi o a un riavvio; se un mercato compare due volte (`SELECTION_PAGES_MOVED`)
+l'elenco è cambiato durante la lettura, e si ripete alla ricerca successiva.
 
 ### Polymarket
 

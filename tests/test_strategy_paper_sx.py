@@ -132,15 +132,30 @@ class ReaderTests(unittest.TestCase):
                 call()
 
 
+class ListTests(unittest.TestCase):
+    def test_a_list_with_a_wrong_or_repeated_number_is_refused(self):
+        def ask(operation, rows):
+            world = SXWorld()
+            def http(method, url, pairs):
+                return world(method, url, pairs) if url.endswith("/metadata/obv3") else (200, json.dumps({"status": "success", "data": rows}).encode())
+            return sx.SXPaperRead("SX_BET", http, http, True).read(operation).data
+        for operation, key in (("getSports", "sportId"), ("getActiveLeagues", "leagueId")):
+            good = {"label": "Name", "sportId": 5, "leagueId": 30}
+            self.assertEqual([row[key] for row in ask(operation, [good, good | {key: 31}])], [30 if key == "leagueId" else 5, 31])
+            for rows in ([good, good], [good | {key: -1}], [{name: value for name, value in good.items() if name != key}]):
+                with self.subTest(operation, rows=rows), self.assertRaises(ReadError):
+                    ask(operation, rows)
+
+
 class TransportTests(unittest.TestCase):
     """The real transport, over a client that answers here."""
 
-    def ask(self, provider, key, path, *, origin=None, method="GET", body=b"{}"):
+    def ask(self, provider, key, path, *, origin=None, method="GET", body=b"{}", status=200):
         self.seen, real = [], httpx.Client
 
         def answer(request):
             self.seen.append(request)
-            return httpx.Response(200, stream=httpx.ByteStream(body))
+            return httpx.Response(status, headers={"location": "https://other.example/"} if status != 200 else {}, stream=httpx.ByteStream(body))
         with patch.object(public.httpx, "Client", lambda **kw: real(**{**kw, "transport": httpx.MockTransport(answer), "verify": True})):
             return sx._get(provider, key)(method, (origin or sx.ENVIRONMENTS[provider][0]) + path, ())
 
@@ -160,6 +175,15 @@ class TransportTests(unittest.TestCase):
             with self.subTest(kw), self.assertRaisesRegex(ReadError, "^TRANSPORT_DENIED$"):
                 self.ask("SX_BET", **{"key": KEY, **kw})
             self.assertEqual(self.seen, [])
+
+    def test_the_key_never_follows_a_redirect(self):
+        for status in (301, 302, 303, 307, 308):
+            with self.subTest(status):
+                try:
+                    self.assertNotEqual(self.ask("SX_BET", KEY, "/orderbook-v3/snapshot/market", status=status)[0], 200)
+                except ReadError:
+                    pass
+                self.assertEqual([request.url.host for request in self.seen], ["api.sx.bet"])
 
     def test_a_key_that_comes_back_is_not_passed_on(self):
         with self.assertRaisesRegex(ReadError, "^SECRET_IN_RESPONSE$") as caught:
@@ -251,6 +275,35 @@ class SourceTests(ServiceCase):
         self.assertEqual(F(self.strategy(engine)["basis"]), 1)
         self.assertEqual(engine._ledger.receipt(1)["source_evidence"]["kind"], "PUBLIC_POLL_COMMON_V1")
 
+    async def test_the_worse_of_the_two_reads_counts_also_when_it_is_the_first(self):
+        engine = self.open("SX_BET", "sx")
+        self.add_sx(engine)
+        self.sx.two, self.sx.later = [level(50, 13)], [level(52, 13)]
+        async with self.running(self.program_of(engine)):
+            await self.until(lambda: self.strategy(engine)["quantity"] == "2")
+        self.assertEqual(F(self.strategy(engine)["basis"]), 1)
+
+    async def test_a_status_that_says_neither_open_nor_over_does_nothing(self):
+        engine = self.open("SX_BET", "sx")
+        self.add_sx(engine)
+        with patch.object(service, "_MAX_PAUSE_S", 0.02), patch.object(service, "_RESULT_EVERY_S", 0):
+            for change in ({"outcome": 1, "reportedDate": 9}, {"reportedDate": 9}, {"status": "PAUSED"}, {"status": "PAUSED", "outcome": 1, "reportedDate": 9}, {"status": ..., "outcome": 1, "reportedDate": 9}):
+                with self.subTest(change):
+                    self.sx.rows[A] = {name: value for name, value in row(**change).items() if value is not ...}
+                    async with self.running(self.program_of(engine)):
+                        await self.until(lambda: self.program.sources and self.program.status()["feeds"][0]["code"] == "MARKET_STATUS_UNKNOWN")
+                    self.assertEqual((self.strategy(engine)["quantity"], self.strategy(engine)["state"]), ("0", "RUNNING"))
+
+    async def test_a_market_that_is_over_is_asked_for_less_often(self):
+        engine = self.open("SX_BET", "sx")
+        self.add_sx(engine)
+        self.sx.rows[A]["status"] = "INACTIVE"
+        async with self.running(self.program_of(engine)):
+            await self.until(lambda: self.program.sources and self.program.status()["feeds"][0]["code"] == "MARKET_NOT_ACTIVE")
+            asked = len(self.sx.asked)
+            await asyncio.sleep(10 * FAST)
+            self.assertEqual(len(self.sx.asked), asked)
+
     async def test_an_older_copy_of_the_book_is_refused(self):
         engine = self.open("SX_BET", "sx")
         self.add_sx(engine, rules=[branch(cond("LTE", 1))])
@@ -267,6 +320,14 @@ class SourceTests(ServiceCase):
         self.assertEqual(source.view["code"], "BOOK_EMPTY")
         source._offer_both(now(), ("012", *book), ("013", ((), ()), ((), ())))
         self.assertEqual(source.view["code"], "BOOK_CHANGED_BETWEEN_READS")
+        again = SXBetSource(self.program, engine, {"market": A}, 60000)  # opened again after a fault, or for one more outcome
+        again.tokens = {ONE: 0}
+        again._offer_both(now(), ("012", *book), ("013", *book))
+        self.assertEqual((again.view["code"], again.view["accepted"]), ("BOOK_VERSION_BACK", 0))
+        other = SXBetSource(self.program, engine, {"market": B}, 60000)
+        other.tokens = {}
+        other._offer_both(now(), ("001", *book), ("001", *book))
+        self.assertNotEqual(other.view["code"], "BOOK_VERSION_BACK")  # each market has its own
 
     async def test_without_a_key_there_are_no_prices_and_nothing_is_asked(self):
         for number, reader in enumerate((None, "public")):
@@ -276,6 +337,9 @@ class SourceTests(ServiceCase):
                 await self.until(lambda: self.program.sources and self.program.status()["feeds"][0]["state"] == "DENIED")
                 self.assertEqual(self.program.status()["feeds"][0]["code"], "SX_KEY_MISSING")
         self.assertEqual(self.sx.asked, [])
+        async with self.running(self.program_of(engine)):  # the same account, now with the key: no new start is needed
+            await self.until(lambda: self.strategy(engine)["quantity"] == "2")
+        self.assertEqual([row["code"] for row in engine.incidents() if not row["closed_ms"]], [])
 
     async def test_a_key_refused_is_not_tried_again(self):
         for status, kind in ((401, "REVOKED"), (403, "REFUSED")):
@@ -289,6 +353,9 @@ class SourceTests(ServiceCase):
                     self.assertEqual(self.program.status()["feeds"][0]["incident"], kind)
                     asked = len(self.sx.asked)
                     await asyncio.sleep(10 * FAST)
+                    self.assertEqual(len(self.sx.asked), asked)
+                async with self.running(self.program_of(engine)):  # nor after a restart: this one is the provider's word
+                    await self.until(lambda: self.program.sources and self.program.status()["feeds"][0]["state"] == "DENIED")
                     self.assertEqual(len(self.sx.asked), asked)
 
     async def test_an_outage_is_waited_out(self):
@@ -350,6 +417,30 @@ class SourceTests(ServiceCase):
             async with self.running(self.program_of(engine)):
                 await self.until(lambda: self.strategy(engine)["quantity"] == "2")
 
+    async def test_a_search_that_is_not_whole_adds_nothing(self):
+        """#297, 8189992753, from the program: refused when a page comes back, done again when the list moved."""
+        soon = now() // 1000 + 1800
+        def page(market, then=None, **changes):
+            return {"markets": [row(market, gameTime=soon, **changes)], **({"nextKey": then} if then else {})}
+        for number, (pages, state, code) in enumerate((
+                ({"": page(A, "a"), "a": page(B, "a")}, "REFUSED", "SELECTION_PAGES_REPEATED"), ({"": page(A, "a"), "a": page(A, line=3.5)}, "TEMPORARY", "SELECTION_PAGES_MOVED"),
+                ({"": page(A, "a"), "a": page(B)}, "OK", None))):
+            with self.subTest(code):
+                engine, rules = self.open("SX_BET", f"g{number}"), recipe(branch(CHEAP))
+                rules.pop("market")
+                operate(engine, "SX_BET", {"action": "create_group", "group": "g", "recipe": rules, "budget": "20", "market_budget": "5", "max_markets": 5, "max_quantity": "20", "max_positions": 1}, now=now())
+                operate(engine, "SX_BET", {"action": "select_markets", "group": "g", "selection": {"series": ["30"], "side": "yes", "from_h": 0, "within_h": 1, "start": True}}, now=now())
+                operate(engine, "SX_BET", {"action": "start_group", "group": "g"}, now=now())
+                self.sx.pages = pages
+                with patch.object(service, "_SELECT_EVERY_S", FAST), patch.object(service, "_PAGE_PAUSE_S", 0):
+                    async with self.running(self.program_of(engine)):
+                        await self.until(lambda: self.program.searches and self.program.status()["selections"][0]["state"] == state)
+                        self.assertEqual((self.program.status()["selections"][0]["code"], len(engine.markets())), (code, 2 if state == "OK" else 0))
+                        if state != "OK":
+                            self.sx.pages = {"": page(B)}
+                            await (self.until(lambda: engine.markets()) if state == "TEMPORARY" else asyncio.sleep(20 * FAST))
+                            self.assertEqual(len(engine.markets()), state == "TEMPORARY")
+
     async def test_toronto_is_another_provider(self):
         self.sx = SXWorld("SX_BET_TORONTO")
         engine = self.open("SX_BET_TORONTO", "sx")
@@ -397,6 +488,42 @@ class SelectionTests(unittest.TestCase):
                 self.assertEqual(self.choose([changed], **kw), ([], Counter({why: 1})))
         self.assertEqual(len(self.choose([row(gameTime=4600)])[0]), 1)
         self.assertEqual(len(self.choose([row()], exclude_outcomes=["Under 2.5"])[0]), 1)  # only the outcome to buy counts
+
+    def scan(self, pages, **changes):
+        world = SXWorld()
+        world.pages = {key: {"markets": rows, **({"nextKey": then} if then else {})} for key, (rows, then) in pages.items()}
+        selection = SXBetSource.check_selection({"series": ["30"], "side": "yes", "from_h": 0, "within_h": 1, "start": True} | changes)
+        try:
+            return SXBetSource.select(world.reader(), selection, now=self.NOW)
+        finally:
+            self.asked = len(world.asked) - 1
+
+    def test_a_list_that_was_not_read_to_its_end_is_refused(self):
+        """#297, 8189992753: a cursor that comes back is not the end."""
+        first, second, third = ([row(market)] for market in (A, B, "0x" + "c" * 64))
+        self.assertEqual(len(self.scan({"": (first, "a"), "a": (second, "b"), "b": (third, None)})[0]), 3)
+        self.assertEqual(len(self.scan({"": (first, "a"), "a": ([], "b"), "b": (second, None)})[0]), 2)  # an empty page is not the end either
+        for pages, asked in (({"": (first, "a"), "a": (second, "a")}, 2), ({"": ([], "a"), "a": (second, "b"), "b": (third, "a")}, 3), ({"": ([], "a"), "a": ([], "a")}, 2)):
+            with self.subTest(pages=pages):
+                with self.assertRaisesRegex(ServiceError, "^SELECTION_PAGES_REPEATED$"):
+                    self.scan(pages)
+                self.assertEqual(self.asked, asked)
+
+    def test_the_same_market_twice_means_that_the_list_moved(self):
+        for again in (row(), row(gameTime=3000), row(A.upper().replace("0X", "0x"))):
+            for pages in ({"": ([row()], "a"), "a": ([again], None)}, {"": ([row(), again], None)}):
+                with self.subTest(pages=pages), self.assertRaisesRegex(service.FeedError, "^SELECTION_PAGES_MOVED$"):
+                    self.scan(pages)
+
+    def test_with_an_exclusion_the_event_must_be_known(self):
+        without = {name: value for name, value in row().items() if name != "sportXeventId"}
+        for changed in (without, row(sportXEventId="L2")):
+            with self.subTest(changed=changed):
+                self.assertEqual(self.choose([changed], exclude=["L9"]), ([], Counter({"EVENT_UNKNOWN": 1})))
+                self.assertEqual(len(self.choose([changed])[0]), 1)
+        self.assertEqual(len(self.choose([row(sportXEventId="L1")], exclude=["L9"])[0]), 1)
+        self.assertEqual(self.choose([without | {"sportXEventId": "L9"}], exclude=["L9"])[1], Counter({"EXCLUDED": 1}))
+        self.assertEqual(self.choose([row(outcome=1)])[1], Counter({"NOT_ACTIVE": 1}))
 
     def test_the_type_is_asked_for_and_checked(self):
         self.assertEqual(len(self.choose([row()], types=["2", "3"])[0]), 1)
@@ -452,6 +579,8 @@ class CommandTests(ServiceCase):
     def test_the_network_follows_from_the_file(self):
         mainnet, toronto = self.files()
         self.assertEqual((sx.load_key(mainnet), sx.load_key(toronto)), (("SX_BET", KEY), ("SX_BET_TORONTO", "t" + KEY)))
+        lying = self.private("read.env", f"SX_TORONTO_READ_API_KEY={KEY}\n", "mainnet-read.env")
+        self.assertEqual(sx.load_key(lying)[0], "SX_BET_TORONTO")  # the name of the file, not of its folder
         for paths, priced in (((), {"SX_BET": False}), ((mainnet,), {"SX_BET": True}), ((toronto,), {"SX_BET": False, "SX_BET_TORONTO": True}),
                               ((toronto, mainnet), {"SX_BET": True, "SX_BET_TORONTO": True})):
             with self.subTest(paths=paths):

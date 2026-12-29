@@ -39,7 +39,7 @@ non conceda `run`.
 ed esito dell'ultima valutazione: è il controllo delle condizioni sui mercati reali.
 `accounts` elenca i conti che il client può leggere. `notifications` dà lo storico degli avvisi con livello, filtri e cursore:
 vedi [avvisi](Q4_PAPER_SERVICE.md#storico-livelli-e-scelta-degli-avvisi). `events` dà tutti i fatti; con `notices: true` solo gli avvisi. Per riprendere da un
-numero (`after`) si indica anche `history`, data da `digest` e `notifications`: dopo un ripristino la richiesta è rifiutata (`ENGINE_HISTORY`) e si riparte dall'inizio. In `positions` `after` è
+numero (`after`) si indica anche `history`, data da `digest` e `notifications`: dopo un ripristino la richiesta è rifiutata (`ENGINE_HISTORY`) e si riparte dall'inizio. In `events` con il solo `after` non c'è questa protezione. In `positions` `after` è
 solo la pagina di una stessa lettura, da non conservare.
 
 ## Report al rientro

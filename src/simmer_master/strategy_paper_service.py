@@ -718,10 +718,15 @@ class SXBetSource(_Polled):
     """Two reads of a book without a time around a read of the market, as for Kalshi. The book needs a read key."""
 
     provider, prefix = "SX_BET", "sx"
-    row, version = None, ""  # the market as last read, and when; the newest book seen
+    row = None  # the market as last read, and when
 
     def name(self):
         return self.reference["market"]
+
+    @property
+    def version(self):
+        """The newest book seen. Of the program, as the time of a game: a feed is opened again."""
+        return self.service.versions.get((self.provider, self.name()), "")
 
     async def _game_or_start(self, live, start, codes):
         """The start is on the row that the prices need anyway. What the provider tells of a live game is not verified: not used."""
@@ -752,10 +757,14 @@ class SXBetSource(_Polled):
         line = row.get("line")
         return not row.get("legs") and row.get("isQuarterLineMarket") is not True and (line is None or line * 2 % 1 == 0)
 
+    @staticmethod
+    def _reported(row):
+        return row.get("outcome") is not None or row.get("reportedDate") is not None
+
     def _result(self, row):
         """False when there is none that can be applied."""
         outcome, reported = row.get("outcome"), row.get("reportedDate")
-        if outcome is None and reported is None:
+        if not self._reported(row):
             self._state("CLOSED", "MARKET_NOT_ACTIVE")
             return False
         if outcome not in (0, 1, 2) or reported is None or reported <= 0:
@@ -778,10 +787,10 @@ class SXBetSource(_Polled):
         """(markets in order of start, counts of those left out). What is not published is left out, never guessed."""
         if rest is None or not rest.priced:
             raise ServiceError("SX_KEY_MISSING")  # markets without prices would only be refused
-        rows, left, begun = {}, Counter(), False
+        rows, left, begun = {}, Counter(), False  # the whole list or an error: a part of it would look like all there is
         kinds = {"type": [int(kind) for kind in selection["types"]]} if "types" in selection else {}
         for league in selection["series"]:
-            cursor = None
+            cursor, asked = None, set()
             for _ in range(_SX_PAGES):
                 if begun and leave():
                     raise ServiceError("SELECTION_STOPPED")
@@ -791,24 +800,32 @@ class SXBetSource(_Polled):
                 for row in page.data["markets"]:
                     if row.get("leagueId") != int(league) or kinds and row.get("type") not in kinds["type"]:
                         raise ServiceError("SELECTION_FILTER_IGNORED")
+                    if row["marketHash"].lower() in rows:
+                        raise FeedError("SELECTION_PAGES_MOVED")  # the list changed between two pages: something may be missing. Another search can be right
                     rows[row["marketHash"].lower()] = row
-                if page.cursor is None or page.cursor == cursor:
+                if page.cursor is None:
                     break
+                if page.cursor in asked:
+                    raise ServiceError("SELECTION_PAGES_REPEATED")  # the end is told by its absence, not by a page that comes back
                 cursor = page.cursor
+                asked.add(cursor)
             else:
                 raise ServiceError("SELECTION_TOO_WIDE")
         found, second = [], selection["side"] == "no"
         for market, row in rows.items():
             start, name = row.get("gameTime"), row.get("outcomeTwoName" if second else "outcomeOneName")
+            event = {row[field] for field in ("sportXeventId", "sportXEventId") if type(row.get(field)) is str}
             if type(start) is not int or start <= 0:
                 left["NO_SINGLE_START"] += 1
             elif not now + selection["from_h"] * 3600000 < start * 1000 <= now + selection["within_h"] * 3600000:
                 left["TIME"] += 1
-            elif row.get("status") != "ACTIVE":
+            elif row.get("status") != "ACTIVE" or cls._reported(row):
                 left["NOT_ACTIVE"] += 1
             elif not cls._whole(row):
                 left["TYPE"] += 1
-            elif _excluded(selection, {market, row.get("sportXeventId", row.get("sportXEventId"))}, {name}):
+            elif "exclude" in selection and len(event) != 1:
+                left["EVENT_UNKNOWN"] += 1  # it could be one of those excluded
+            elif _excluded(selection, {market, *event}, {name}):
                 left["EXCLUDED"] += 1
             elif "outcomes" in selection and name not in selection["outcomes"]:
                 left["OUTCOME"] += 1
@@ -838,7 +855,9 @@ class SXBetSource(_Polled):
                 self.row = begun, row
                 if not self._whole(row):
                     raise FeedDenied("MARKET_TYPE_UNSUPPORTED")
-                if row.get("status") != "ACTIVE":
+                if row.get("status") not in ("ACTIVE", "INACTIVE") or row["status"] == "ACTIVE" and self._reported(row):
+                    raise FeedError("MARKET_STATUS_UNKNOWN")  # neither open nor over: nothing is traded and nothing is settled
+                if row["status"] == "INACTIVE":
                     if self._result(row):
                         return
                     pause = max(pause, _RESULT_EVERY_S)
@@ -856,7 +875,7 @@ class SXBetSource(_Polled):
         (older, *early), (newer, *late) = first, second
         if not self.version <= older <= newer:
             return self._refuse("BOOK_VERSION_BACK")  # an older copy: what it shows may be gone
-        self.version = newer
+        self.service.versions[self.provider, market] = newer
         if not any(here and there for here, there in zip(early[0], late[0], strict=True)):
             return self._refuse("BOOK_EMPTY" if early == late else "BOOK_CHANGED_BETWEEN_READS")
         proof = PollEvidence(self.provider + "_REST", market, early != late)
@@ -926,6 +945,7 @@ class PaperService:
         self.accounts, self.poll, self.readers = accounts, poll_ms / 1000, readers
         self.game_turn = asyncio.Lock()
         self.game_seen = {}  # (source, market) -> newest time its provider told of the game
+        self.versions = {}  # (provider, market) -> newest book, where the provider numbers them
         self.publish, self.notify, self.clock, self.open_socket = publish, notify, clock, open_socket
         self.started, self.sources, self.unbound, self.leaving = clock(), {}, {}, []
         self.searches, self.searching = {}, None  # (account, group) -> how the last search for markets went
@@ -1099,7 +1119,8 @@ class PaperService:
                 self._drop(key)  # new outcomes, or a start given after the provider's refusal: do not wait
             source = kind(self, engine, reference, freshness)
             source.tokens, source.asked = tokens, asked
-            denied = max((row for row in self.guard(engine.denied, sorted(tokens)) if row[0] > asked), default=None)
+            denied = max((row for row in self.guard(engine.denied, sorted(tokens)) if row[0] > asked
+                          and not (row[2] == "SX_KEY_MISSING" and getattr(self.readers.get(kind.provider), "priced", False))), default=None)
             if denied:  # also after a restart, or when another outcome of the market is no longer needed
                 source.view.update(state="DENIED", incident=denied[1], code=denied[2])
             self.sources[key] = (source, asyncio.create_task(asyncio.sleep(0) if denied else self._keep(source)))
