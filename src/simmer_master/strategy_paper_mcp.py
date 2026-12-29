@@ -159,6 +159,18 @@ ACTIONS = {
                         ("names", "markets", "only_check")),
     "settings_history": ("read", "The settings of a strategy or a group now, and the changes made to them, the last first. To go back, give the 'before' of a change to edit, then switch off again the rules in 'rules_off_before': edit turns every rule on, and to switch one off the client needs the 'run' permission too.",
                          {"strategy": _TEXT, "group": _TEXT, "limit": _COUNT}, ("strategy", "group", "limit")),
+    "tapes": ("read", "The recorded prices an operator made available for backtest.", {}, ()),
+    "backtest": ("read", "Try strategies and groups of this account, as they are set now, on recorded prices: the same program, in an empty account thrown away at the end."
+                 " Nothing of the account changes. It says what would have happened on that tape, never what will happen: say it to the user, with the source of the tape,"
+                 " what was left out and what had no prices. At most 3000 rows at a time: choose a period.",
+                 {"tape": _TEXT, "strategies": _NAMES, "groups": _NAMES, "markets": {"type": "object", "description": "{market here: market of the tape}, when they differ"},
+                  "group_markets": {"type": "object", "description": "{group: [markets of the tape]}, in the place of its search"},
+                  "stress": {"type": "object", "additionalProperties": False, "description": "Make it harder: the least time between two prices, a share of the sizes, a worse price, no offers every so many prices, periods without prices",
+                             "properties": {"gap_ms": {"type": "integer", "minimum": 0, "maximum": 86400000}, "depth_share": _TEXT, "worse_price": _TEXT,
+                                            "empty_every": {"type": "integer", "minimum": 0, "maximum": 1000000}, "outages": {"type": "array", "items": {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 2, "maxItems": 2}}}},
+                  "from_ms": {"type": "integer", "minimum": 1}, "to_ms": {"type": "integer", "minimum": 1},
+                  "by": {"type": "string", "enum": ["strategy", "group", "market", "day", "month"]}},
+                 ("strategies", "groups", "markets", "group_markets", "stress", "from_ms", "to_ms", "by")),
     "choose_notices": ("run", "Which ordinary notices the program does not deliver, and how often it writes a SUMMARY; it replaces the choice before."
                        " Critical ones cannot be turned off, and everything stays in notifications.",
                        {"mute": _KINDS | {"minItems": 0, "items": {"type": "string", "enum": [kind for kind in _NOTICES if kind not in _CRITICAL]}}, "summary": {"type": "string", "enum": ["DAILY", "WEEKLY"], "description": "By UTC days, or weeks from Monday"}},

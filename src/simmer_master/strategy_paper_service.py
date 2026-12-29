@@ -1415,7 +1415,8 @@ _REQUESTS = {
     "report": (set(), set()), "events": (set(), {"after", "limit", "notices", "history"}), "incidents": (set(), {"limit"}),
     "notifications": (set(), {"after", "history", "limit", "level", "kinds", "strategy", "from_ms", "to_ms", "chosen"}), "choose_notices": (set(), {"mute", "summary"}),
     "export_settings": (set(), {"strategies", "groups"}), "import_settings": ({"document"}, {"names", "markets", "only_check"}),
-    "settings_history": (set(), {"strategy", "group", "limit"}),
+    "settings_history": (set(), {"strategy", "group", "limit"}), "tapes": (set(), set()),
+    "backtest": ({"tape"}, {"strategies", "groups", "markets", "group_markets", "stress", "from_ms", "to_ms", "by"}),
     "markets": (set(), set()), "digest": (set(), set()), "digest_seen": ({"through", "history"}, set()),
 }
 
@@ -1440,6 +1441,12 @@ def operate(engine, provider, request, *, now, client=""):
         source = SOURCES[provider]
         answer = engine.import_settings(**values, provider=provider, now_ms=now, check=source.check, check_selection=source.check_selection)
         return answer | {"account": engine._ledger.account, "provider": provider}
+    if action in ("tapes", "backtest"):
+        from . import strategy_paper_replay as past
+        try:
+            return past.tapes(engine._ledger.root) if action == "tapes" else past.ask(engine, provider, SOURCES[provider].check, now=now, **values)
+        except past.ReplayError as exc:
+            raise ServiceError(str(exc)) from None
     if action in ("leagues", "apply_group"):
         return _leagues(engine, provider, action, values, now)
     if action == "select_markets" and values["selection"] is not None:

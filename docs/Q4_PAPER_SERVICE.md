@@ -303,6 +303,54 @@ Il 28/12/2026 una prima versione è stata provata sulla VPS su un ledger nato da
 backup e ripristino in un'altra cartella, conti uguali. L'interruzione a metà è provata solo offline. Un backup sulla stessa macchina
 non protegge dalla perdita della macchina.
 
+## Backtest con lo stesso motore
+
+`simmer-master-paper-backtest` prova le strategie PAPER su prezzi passati. Non imita il
+programma: usa lo stesso motore, in un conto vuoto che alla fine viene cancellato. Stop,
+limiti, budget condivisi, coperture, gruppi, commissioni e profondità sono quindi quelli
+del PAPER. Non usa rete né credenziali, e i conti del programma non vengono aperti.
+
+```
+simmer-master-paper-backtest convert --table prezzi.csv --markets mercati.json --tape nastro.jsonl
+simmer-master-paper-backtest run --tape nastro.jsonl --settings mie.json [--options opzioni.json]
+simmer-master-paper-backtest walk --tape nastro.jsonl --settings a.json --settings b.json --train-ms N --test-ms N
+```
+
+- `--settings` è il file di `export_settings`; più file vengono confrontati.
+- Il **nastro** è un file privato (0600) di righe JSON. La prima dice formato, fonte
+  (`imported` o `synthetic`), provider e mercati. Le altre, in ordine di tempo UTC in
+  millisecondi, sono:
+  - `["book", quando, esito, [[prezzo, quantità]…], [[prezzo, quantità]…], {game, start_ms}]`:
+    offerte di acquisto e di vendita, a più livelli; l'ultimo elemento può mancare;
+  - `["down", quando, esito, tipo]`: un guasto della fonte;
+  - `["result", quando, esito, valore]`: il risultato, `null` se il mercato è annullato.
+- Una riga non valida, fuori ordine o doppia fa rifiutare tutto il nastro.
+- `convert` lo crea da un CSV con le colonne `at_ms,market,bid,ask,bid_qty,ask_qty,result`.
+  Un prezzo senza quantità è rifiutato: la quantità non si inventa.
+- `opzioni.json`: `opening_cash`, `fee_rate`, `markets` (nome nel file → nome nel nastro),
+  `groups` (mercati di un gruppo, al posto della selezione automatica), `limits` e `pools`
+  del conto, `from_ms`, `to_ms`, `by` e un elenco `stress`.
+- `stress` rende il passato più difficile: `gap_ms` (tempo minimo fra due prezzi),
+  `depth_share` (parte della quantità), `worse_price` (prezzo peggiore), `empty_every`
+  (un prezzo ogni tanti resta senza offerte), `outages` (periodi senza prezzi).
+- `walk` sceglie in un periodo le impostazioni migliori fra quelle date e le prova sul
+  periodo successivo, che la scelta non ha visto. Non ne inventa e non ne modifica. Ogni
+  periodo parte da un conto vuoto. Un periodo senza prezzi, o con una posizione aperta che
+  non ha mai avuto un prezzo di acquisto, è segnalato e non conta nella somma.
+
+La risposta riporta le impronte del nastro e delle impostazioni, i risultati, le posizioni
+rimaste aperte al costo e all'ultimo prezzo di acquisto, gli acquisti non eseguiti con il
+motivo, ciò che non è stato possibile portare (`left_out`) e le strategie senza prezzi.
+
+Con il server MCP un client con il permesso `read` vede con `tapes` i nastri che l'operatore
+ha messo nella cartella privata `tapes` accanto ai conti, e con `backtest` prova le proprie
+strategie come sono impostate ora, con limiti e budget condivisi del conto. Nel conto non
+cambia nulla. Il limite è di 3000 righe per richiesta.
+
+**Che cosa non dice.** Un backtest dice che cosa sarebbe successo su quel nastro, non che
+cosa succederà. Gli ordini simulati non muovono il mercato. Prezzi assenti dal nastro non
+esistono per il motore. Il programma non registra ancora nastri da sé.
+
 ## Incidenti e ripresa
 
 Un guasto del feed apre un incidente per ogni esito interessato. È salvato nel
