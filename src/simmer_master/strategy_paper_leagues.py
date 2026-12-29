@@ -65,8 +65,18 @@ READERS = {"KALSHI": kalshi, "SX_BET": sx_bet}
 def load(root):
     """{provider: {"at_ms", "tried_ms", "code", "rows"}}; a file that cannot be used is no list."""
     try:
+        return _load(root)
+    except OSError:
+        return {}
+
+
+def _load(root):
+    try:
         with open(Path(root) / _FILE, "rb") as stream:
             raw = stream.read(_MOST + _NOTES + 1)
+    except FileNotFoundError:
+        return {}
+    try:
         value = json.loads(raw) if len(raw) <= _MOST + _NOTES else None
         for entry in value.values():
             if not _whole(entry["code"] or ""):
@@ -80,18 +90,18 @@ def load(root):
                 if not all(map(_whole, (row["code"], row["name"] or "", *row["sports"]))):
                     return {}
         return value
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError):
         return {}
 
 
 def save(root, provider, *, now_ms, rows=None, code=None):
-    """After a failed read the last good list stays, with its own time."""
-    lists = load(root)
+    """After a failed read the last good list stays, with its own time. A file that cannot be read now is not replaced: it may hold good ones."""
+    lists = _load(root)
     before = lists.get(provider, {"at_ms": None, "rows": []})
     lists[provider] = {"tried_ms": now_ms, "code": code, "at_ms": before["at_ms"] if rows is None else now_ms,
                        "rows": before["rows"] if rows is None else rows}
     text = json.dumps(lists)
-    if rows is not None and len(text) > _MOST:  # the good lists already there stay, of this provider and of the others
+    if rows is not None and sum(len(json.dumps(entry["rows"])) for entry in lists.values() if entry["rows"]) > _MOST:  # the good lists already there stay, of this provider and of the others
         return save(root, provider, now_ms=now_ms, code="LIST_TOO_LARGE")
     scratch = Path(root) / (_FILE + ".tmp")
     fd = os.open(scratch, os.O_CREAT | os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)

@@ -31,6 +31,14 @@ _SETTINGS = {"recipe": {"type": "object", "description": "R1 rules; their market
                         " bid_change_5m, _15m, _60m and ask_change_5m, _15m, _60m, in per cent"},
              "budget": _NUMBER, "max_quantity": _NUMBER, "max_positions": {"type": "integer", "minimum": 1, "maximum": 10000},
              "stop_loss": _NUMBER, "take_profit": _NUMBER, "trailing_stop": _NUMBER,
+             "stop_loss_amount": _NUMBER | {"description": "Sell everything once it would return this much less than it cost, fees included. With stop_loss, the first reached"},
+             "take_profit_amount": _NUMBER | {"description": "Sell everything once it would return this much more than it cost, fees included. With take_profit, the first reached"},
+             "break_even_from": _NUMBER | {"description": "Once the position has gained this share of its cost (0.1 is 10 per cent), sell everything if it returns no more than its cost"},
+             "trailing_profit": _NUMBER | {"description": "As trailing_stop, but only after a gain of trailing_profit_from: both or neither"},
+             "trailing_profit_from": _NUMBER | {"description": "Gain, as a share of the cost, from which trailing_profit works; too small a one for that distance is refused"},
+             "partial_exits": {"type": "array", "minItems": 1, "maxItems": 5, "description":
+                               "Sell a part, once per position, at each of these gains, rising and below take_profit: 'share' is of the shares held then, rounded down to whole ones",
+                               "items": {"type": "object", "additionalProperties": False, "required": ["gain", "share"], "properties": {"gain": _NUMBER, "share": _NUMBER}}},
              "max_price": _NUMBER | {"description": "Most a share may cost, 0-1 (lowest decimal odds 1/price); without it a purchase takes any price"},
              "min_price": _NUMBER | {"description": "No purchase while the best price is below this, 0-1 (highest decimal odds 1/price)"},
              "stake": _NUMBER | {"description": "Most one entry may cost, fees included; the rule's quantity stays the most it buys"},
@@ -39,6 +47,7 @@ _SETTINGS = {"recipe": {"type": "object", "description": "R1 rules; their market
              "daily_target": _NUMBER | {"description": "No new entry once the net profit realized since midnight UTC reaches this; counted as max_daily_loss, so a later loss can lower it again"},
              "max_losses": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "No new entry after this many positions closed at a loss in a row,"
                             " until an operator starts the strategy again, or the whole group"},
+             "max_wins": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "No new entry after this many positions closed at a gain in a row; as max_losses"},
              "max_hold_minutes": {"type": "integer", "minimum": 1, "maximum": 525600, "description": "Sell everything once the position has been open this long"},
              "cooldown_minutes": {"type": "integer", "minimum": 1, "maximum": 525600, "description": "No new entry of the rule for this long after a sale closed the position"},
              "max_fee": _NUMBER | {"description": "Most fees of one purchase, as a share of what its shares cost without them (0.02 is 2 per cent); above it nothing is bought"},

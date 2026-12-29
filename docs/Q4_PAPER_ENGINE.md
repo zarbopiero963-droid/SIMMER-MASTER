@@ -61,6 +61,8 @@ Che cosa fa:
   quando si apre a quando è tutta venduta o il mercato si conclude; una posizione chiusa senza
   perdita azzera il conto, ma non toglie il blocco già scattato. In un gruppo la serie è una sola per tutti i mercati, in ordine di
   chiusura, e la azzera solo `start_group`. Le coperture non contano;
+- `max_wins` (facoltativo): lo stesso per le posizioni chiuse in **utile** una di seguito all'altra (`WINS_IN_A_ROW`). Una posizione
+  chiusa in pari o in perdita azzera il conto. I due conti sono separati e possono valere insieme;
 - `max_hold_minutes` (facoltativo): vende tutto quando la posizione è aperta da almeno questi
   minuti (`MAX_HOLD`), contati dal primo acquisto; gli acquisti successivi non li fanno
   ripartire. È una protezione come lo stop loss: vale anche con la strategia sospesa, agisce al
@@ -71,7 +73,7 @@ Che cosa fa:
   gruppo separatamente, anche dopo un riavvio; un nuovo `start` non lo azzera. Durante la pausa la regola non si
   consuma, come fuori fascia oraria, e non si consuma una vendita finché non ci sono quote; un acquisto già deciso prima della chiusura invece è perso.
   Lo stesso vale per una vendita già decisa se un cashout vende tutto prima del book successivo: la sua `ONCE` è consumata;
-- sul book in cui una **protezione** (stop loss, take profit, trailing stop, durata massima) chiude la posizione la regola non
+- sul book in cui una **protezione** (ogni uscita qui sotto, anche parziale, e la durata massima) vende, la regola non
   decide e non si consuma. **Senza `cooldown_minutes`, quindi, un acquisto `ONCE` non ancora usato può ricomprare già dai book
   successivi, se la sua condizione è ancora vera**, come farebbe una regola senza `ONCE`. Una pausa lo rimanda soltanto: quando finisce, se la condizione è ancora vera, compra;
 - **senza quote un ramo di vendita non decide e non si consuma**, ma ferma lo stesso i rami sotto di esso ogni volta che toccherebbe a
@@ -134,8 +136,23 @@ Che cosa fa:
   liquidità già consumata;
 - `trailing_stop`: vende tutto quando il ricavo netto per quota scende della frazione
   indicata sotto il massimo raggiunto da quando la posizione è aperta;
-- `suspend`: niente regole né ingressi, ma stop loss, take profit e trailing stop
-  restano attivi. `stop` spegne anche le protezioni. Nessuno dei due vende;
+- `stop_loss_amount` e `take_profit_amount`: le stesse uscite di `stop_loss` e `take_profit` (e gli stessi esiti), ma in
+  importo invece che in frazione del costo, commissioni comprese. Con entrambe le forme vale la prima raggiunta;
+- `break_even_from`: dopo che la posizione ha guadagnato almeno questa frazione del costo, anche una volta sola, vende tutto
+  quando il ricavo non supera più il costo (`BREAK_EVEN`). Fra un book e l'altro il prezzo può saltare: **si può vendere sotto il costo**;
+- `trailing_profit` e `trailing_profit_from`, sempre insieme: un `trailing_stop` che comincia solo dopo il guadagno indicato
+  (`TRAILING_PROFIT`). Con 0.1 e 0.2 su quote pagate 0,50: niente finché il ricavo non arriva a 0,60, poi vende se scende del 10%
+  sotto il massimo. Se la distanza è così grande che si venderebbe in perdita per costruzione, `ENGINE_LIMITS`;
+- `partial_exits`: da uno a cinque passi, per esempio `[{"gain": "0.2", "share": "0.5"}, {"gain": "0.4", "share": "0.5"}]`. A ogni
+  guadagno raggiunto vende quella parte delle quote possedute **in quel momento**, arrotondata per difetto a quote intere
+  (`PARTIAL_PROFIT`). Ogni passo una volta per posizione, anche dopo un riavvio; un passo per book, dal più basso. Meno di una quota:
+  `PARTIAL_TOO_SMALL`, non vende e non ferma i passi successivi. I guadagni sono crescenti e sotto `take_profit`, altrimenti
+  `ENGINE_PARTS`. Se i passi cambiano a posizione aperta, contano solo quelli sopra il guadagno più alto già venduto;
+- **ordine sullo stesso book**: stop loss, trailing stop, pareggio, trailing sul guadagno, take profit, durata massima, uscita parziale.
+  Una sola per book. Il guadagno già raggiunto si confronta con il costo medio attuale: un nuovo acquisto più caro può
+  rimandare pareggio e trailing sul guadagno;
+- `suspend`: niente regole né ingressi, ma tutte le uscite di protezione
+  restano attive. `stop` spegne anche le protezioni. Nessuno dei due vende;
 - `edit` sostituisce tutte le impostazioni di una strategia ferma; esito, quote e
   conti restano. Tutte le regole tornano accese e ripartono da zero;
 - `switch_rule` spegne o riaccende una sola regola, indicata dal suo `id`, anche a strategia attiva;
@@ -168,8 +185,8 @@ Comportamenti da conoscere:
   copertura con `cashout` mentre è attiva, al book successivo ricompra: fermala prima.
   Se i BID non bastano per uscire dalla principale, la perdita non è misurabile e la
   copertura non parte;
-- **se i BID non coprono tutta la posizione, stop loss e take profit non
-  vendono nulla**: l'esito è `EXIT_DEPTH_INSUFFICIENT` e si riprova sul book
+- **se i BID non coprono tutta la posizione, nessuna protezione vende
+  nulla, nemmeno un'uscita parziale**: l'esito è `EXIT_DEPTH_INSUFFICIENT` e si riprova sul book
   successivo;
 - una regola `ONCE` si consuma quando decide, anche se poi l'azione scade, è
   negata o non trova liquidità. Per un'uscita che deve insistere usare una

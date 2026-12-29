@@ -31,7 +31,8 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # 5: slippage, pause after a position, depth in a rule, rules switched off.
 # 6: markets that a search must not add. 7: the most a purchase may pay in fees.
 # 8: the least a market must have traded for a search to add it.
-_VERSION = 8
+# 9: exits by amount, at cost, after a gain and in parts; gains in a row.
+_VERSION = 9
 _SCHEMA = (
     "CREATE TABLE ps_engine (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, halted INTEGER NOT NULL, halts INTEGER NOT NULL)",
     "CREATE TABLE ps_strategies (id TEXT PRIMARY KEY, token TEXT NOT NULL, spec TEXT NOT NULL, state TEXT NOT NULL,"
@@ -72,21 +73,26 @@ _NOTES = {"SERVICE_STARTED", "SERVICE_STOPPED", "SERVICE_RESTORED", "FEED_UP", "
 _STATES = {"start": ({"STOPPED", "SUSPENDED"}, "RUNNING"), "suspend": ({"RUNNING"}, "SUSPENDED"),
            "stop": ({"RUNNING", "SUSPENDED"}, "STOPPED"), "remove": ({"STOPPED"}, "REMOVED")}
 _WORKING = "state IN ('RUNNING','SUSPENDED')"
+# The protections, in the order in which they are looked at. PARTIAL_PROFIT sells a part, the others everything.
+_ORDERED = ("STOP_LOSS", "TRAILING_STOP", "BREAK_EVEN", "TRAILING_PROFIT", "TAKE_PROFIT", "MAX_HOLD", "PARTIAL_PROFIT")
+_EXITS = set(_ORDERED)
 # What an operator wants to know without asking.
 _NOTICES = ("SERVICE_STARTED", "SERVICE_STOPPED", "SERVICE_RECOVERED", "SERVICE_RESTORED", "FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "INCIDENT_CLOSED",
-            "STOP_LOSS", "TAKE_PROFIT", "TRAILING_STOP", "MAX_HOLD", "HEDGE", "HEDGE_CLOSED", "CASHOUT", "RULE", "SETTLED",
+            *_ORDERED, "HEDGE", "HEDGE_CLOSED", "CASHOUT", "RULE", "SETTLED",
             "RESULT_UNUSABLE", "MARKET_SELECTED", "SELECTION_REFUSED", "HALTED", "RELEASED", "EVALUATION_DENIED")
 # Patience with a ledger another process holds: feeds and protections wait meanwhile, notices are tried again.
 _NOTICE_READ_S, _NOTICE_CONFIRM_S = 0.05, 0.5
 DENIALS = ("REFUSED", "REVOKED", "PERMANENT")  # only an operator's new start asks the provider again
 INCIDENTS = ("TEMPORARY", "RATE_LIMITED", *DENIALS)
 _CLEAN = 3  # good books in a row before entries are allowed again after an incident
-_EXITS = {"STOP_LOSS", "TAKE_PROFIT", "TRAILING_STOP", "MAX_HOLD"}
+_PROTECTIONS = ("stop_loss", "take_profit", "trailing_stop", "max_hold_minutes",
+                "stop_loss_amount", "take_profit_amount", "break_even_from", "trailing_profit", "partial_exits")
 # Optional settings. Exact decimals above zero, with the most each can be; then whole numbers from 1, likewise.
 _AMOUNTS = {"stop_loss": 1, "take_profit": None, "trailing_stop": 1, "min_price": 1, "max_price": 1,
-            "stake": None, "stake_share": 1, "max_daily_loss": None, "daily_target": None, "max_slippage": None, "max_fee": 1}
-_COUNTS = {"max_losses": 1000, "max_hold_minutes": 525600, "cooldown_minutes": 525600}
-SETTINGS = (*_AMOUNTS, *_COUNTS, "entry_hours")
+            "stake": None, "stake_share": 1, "max_daily_loss": None, "daily_target": None, "max_slippage": None, "max_fee": 1,
+            "stop_loss_amount": None, "take_profit_amount": None, "break_even_from": None, "trailing_profit": 1, "trailing_profit_from": None}
+_COUNTS = {"max_losses": 1000, "max_wins": 1000, "max_hold_minutes": 525600, "cooldown_minutes": 525600}
+SETTINGS = (*_AMOUNTS, *_COUNTS, "entry_hours", "partial_exits")
 _CLOCK = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]|24:00")
 _DAY_MS = 86_400_000
 
@@ -175,6 +181,15 @@ def _closed(hours, now_ms):
     return None if inside and day in hours.get("days", range(1, 8)) else "OUTSIDE_HOURS"
 
 
+def _parts(value, whole):
+    """[{"gain": "0.1", "share": "0.5"}]: up to five, by rising gain, and all below the gain that sells everything."""
+    if type(value) is not list or not 1 <= len(value) <= 5 or any(type(part) is not dict or set(part) != {"gain", "share"} for part in value):
+        raise EngineError("ENGINE_PARTS")
+    gains = [_ZERO, *(_decimal(part["gain"]) for part in value), *([] if whole is None else [_decimal(whole)])]
+    if any(low >= high for low, high in zip(gains, gains[1:])) or not all(0 < _decimal(part["share"]) < 1 for part in value):
+        raise EngineError("ENGINE_PARTS")
+
+
 def _specification(recipe, budget, max_quantity, max_positions, **settings):
     market, branches = compile_replay_strategy(recipe, RULE_FIELDS)
     if any(_reads(branch.condition.root, {"CROSS_ABOVE", "CROSS_BELOW"}) for branch in branches):
@@ -194,6 +209,12 @@ def _specification(recipe, budget, max_quantity, max_positions, **settings):
             raise EngineError("ENGINE_LIMITS")
     if settings["entry_hours"] is not None:
         _hours(settings["entry_hours"])
+    if settings["partial_exits"] is not None:
+        _parts(settings["partial_exits"], settings["take_profit"])
+    back, gained = settings["trailing_profit"], settings["trailing_profit_from"]
+    # Without a first gain it is a trailing stop, and with one too small it would sell at a loss by design.
+    if (back is None) != (gained is None) or back is not None and (1 + _decimal(gained)) * (1 - _decimal(back)) < 1:
+        raise EngineError("ENGINE_LIMITS")
     low, high = settings["min_price"], settings["max_price"]
     if None not in (low, high) and _decimal(low) > _decimal(high) or None not in (settings["stake"], settings["stake_share"]):
         raise EngineError("ENGINE_LIMITS")
@@ -1134,11 +1155,12 @@ class PaperStrategyEngine:
                 outcome.append(self._attempt(con, row, spec, pending, snapshot, asks, now_ms, key))
             row = self._row(con, row["id"])
         covered = con.execute("SELECT 1 FROM ps_hedges WHERE parent=?", (row["id"],)).fetchone()
-        if Fraction(row["qty"]) and (covered or any(spec.get(name) for name in ("stop_loss", "take_profit", "trailing_stop", "max_hold_minutes"))):
-            reason = self._protect(con, row, spec, snapshot, now_ms)
+        if Fraction(row["qty"]) and (covered or any(spec.get(name) for name in _PROTECTIONS)):
+            reason, part = self._protect(con, row, spec, snapshot, now_ms)
             if reason in _EXITS:
-                self._fill(con, row, "SELL", Fraction(row["qty"]), snapshot, now_ms,
-                           _digest(["ps-exit-v1", row["id"], stamp]), reason)
+                quantity, gain = part or (Fraction(row["qty"]), None)
+                self._fill(con, row, "SELL", quantity, snapshot, now_ms,
+                           _digest(["ps-exit-v1", row["id"], stamp]), reason, extra={"gain": gain} if part else {})
             if reason:
                 outcome.append(reason)
         if row["state"] != "RUNNING":
@@ -1152,7 +1174,7 @@ class PaperStrategyEngine:
             refused = "COOLDOWN"
         # A sale is never decided without shares: it would be spent for nothing, and be missing from the next position.
         flat = not Fraction(self._row(con, row["id"])["qty"])
-        # A purchase is not decided on the book on which a protection sold everything.
+        # A purchase is not decided on the book on which a protection sold.
         refuse = ("buy",) if refused or _EXITS & set(outcome) else ()
         # The rule of a sale still comes before those below it: letting them buy would buy and sell over and over.
         action, _, examined, _ = stream.advance(self._fields(bids, asks, at) | game, at=at, refuse=refuse, off=spec.get("off", ()),
@@ -1172,7 +1194,9 @@ class PaperStrategyEngine:
         return outcome or ["NO_ACTION"]
 
     def _protect(self, con, row, spec, snapshot, now_ms):
-        """Threshold on what a full exit would really return: this book less the depth already used."""
+        """(what to do, None or the part to sell and its gain).
+
+        Every threshold is on what a full exit would really return: this book less the depth already used."""
         qty, basis = Fraction(row["qty"]), Fraction(row["basis"])
         con.execute("SAVEPOINT ps_exit")
         try:
@@ -1182,7 +1206,7 @@ class PaperStrategyEngine:
             con.execute("ROLLBACK TO ps_exit")
             con.execute("RELEASE ps_exit")
         if trial["status"] != "FILLED":
-            return "EXIT_DEPTH_INSUFFICIENT"  # nothing is sold: see the documentation
+            return "EXIT_DEPTH_INSUFFICIENT", None  # nothing is sold: see the documentation
         value = Fraction(trial["gross"]) - Fraction(trial["fee"])
         change = (value - basis) / basis
         # The peak is per share, so buying more shares does not look like a gain.
@@ -1193,27 +1217,49 @@ class PaperStrategyEngine:
         con.execute("UPDATE ps_hedges SET active=? WHERE parent=? AND active=0 AND ?", (
             snapshot.event_ms, row["id"], any(change <= -_decimal(loss) for loss, in con.execute(
                 "SELECT loss FROM ps_hedges WHERE parent=?", (row["id"],)).fetchall())))
-        if spec["stop_loss"] and change <= -_decimal(spec["stop_loss"]):
-            return "STOP_LOSS"
-        if spec.get("trailing_stop") and share <= peak * (1 - _decimal(spec["trailing_stop"])):
-            return "TRAILING_STOP"
-        if spec["take_profit"] and change >= _decimal(spec["take_profit"]):
-            return "TAKE_PROFIT"
+        def reached(gain):  # at any time since the position was opened, on the cost it has now
+            return peak * qty >= basis * (1 + _decimal(gain))
+
+        def loses(share_of_peak):
+            return share <= peak * (1 - _decimal(share_of_peak))
         longest = spec.get("max_hold_minutes")
-        return "MAX_HOLD" if longest and now_ms - self._turns(con, row["id"])[0] >= longest * 60000 else None
+        opened, _, taken = self._turns(con, row["id"]) if longest or spec.get("partial_exits") else (None, None, None)
+        true = {
+            "STOP_LOSS": spec["stop_loss"] and change <= -_decimal(spec["stop_loss"])
+            or spec.get("stop_loss_amount") and basis - value >= _decimal(spec["stop_loss_amount"]),
+            "TRAILING_STOP": spec.get("trailing_stop") and loses(spec["trailing_stop"]),
+            "BREAK_EVEN": spec.get("break_even_from") and value <= basis and reached(spec["break_even_from"]),
+            "TRAILING_PROFIT": spec.get("trailing_profit") and loses(spec["trailing_profit"]) and reached(spec["trailing_profit_from"]),
+            "TAKE_PROFIT": spec["take_profit"] and change >= _decimal(spec["take_profit"])
+            or spec.get("take_profit_amount") and value - basis >= _decimal(spec["take_profit_amount"]),
+            "MAX_HOLD": longest and now_ms - opened >= longest * 60000}
+        for reason in _ORDERED:
+            if true.get(reason):
+                return reason, None
+        small = None
+        for part in spec.get("partial_exits") or ():
+            if change >= _decimal(part["gain"]) > taken:
+                whole = Fraction(int(qty * _decimal(part["share"])))
+                if whole:
+                    return "PARTIAL_PROFIT", (whole, part["gain"])
+                small = "PARTIAL_TOO_SMALL"
+        return small, None
 
     def _turns(self, con, strategy):
-        """When the last position was opened, by its first purchase, and when it was last closed by a sale."""
-        held, opened, closed = _ZERO, None, None
-        for stamp, side, filled in con.execute(
-                "SELECT e.stamp,json_extract(r.payload,'$.side'),json_extract(r.payload,'$.quantity') FROM ps_events e"
+        """When the last position was opened, by its first purchase; when it was last closed by a sale;
+        and the highest gain at which a part of it was already sold."""
+        held, opened, closed, taken = _ZERO, None, None, _ZERO
+        for stamp, gain, side, filled in con.execute(
+                "SELECT e.stamp,json_extract(e.detail,'$.gain'),json_extract(r.payload,'$.side'),json_extract(r.payload,'$.quantity') FROM ps_events e"
                 " JOIN receipts r ON r.seq=e.receipt WHERE e.strategy=? ORDER BY e.seq", (strategy,)):
             if not held:
-                opened = stamp
+                opened, taken = stamp, _ZERO
+            if gain:
+                taken = _decimal(gain)  # always above the ones before
             held += Fraction(filled) if side == "BUY" else -Fraction(filled)
             if not held and side == "SELL":  # accounts of old programs have purchases of nothing
                 closed = stamp
-        return opened, closed
+        return opened, closed, taken
 
     def _cooling(self, con, row, spec, now_ms):
         if not spec.get("cooldown_minutes"):
@@ -1221,10 +1267,10 @@ class PaperStrategyEngine:
         closed = self._turns(con, row["id"])[1]
         return closed is not None and now_ms - closed < spec["cooldown_minutes"] * 60000
 
-    def _losses(self, con, row, spec):
-        """Positions closed at a loss one after the other since the last start of the strategy, or of its whole group.
+    def _streak(self, con, row, spec, limit, sign):
+        """Positions closed at a loss (sign -1) or at a gain (1) one after the other since the last start of the strategy, or of its whole group.
 
-        Once the limit is reached the count stays there: a position that was already open cannot lower it by closing well.
+        Once the limit is reached the count stays there: a position that was already open cannot lower it by closing otherwise.
         A hedge is not counted. From the receipts and the results of the markets, so it is the same after a restart."""
         group, streak, accounts = spec.get("group"), 0, {}  # only the receipts of its own strategies are read
         members = {row["id"]} if group is None else {member["id"] for member in self._members(con, group)
@@ -1248,7 +1294,7 @@ class PaperStrategyEngine:
                 self._post(account, receipt["side"], *(Fraction(receipt[name]) for name in ("quantity", "gross", "fee")))
                 closed = receipt["side"] == "SELL" and not account[0]
             if closed:
-                streak = streak + 1 if account[2] < 0 else streak if streak >= spec["max_losses"] else 0
+                streak = streak + 1 if account[2] * sign > 0 else streak if streak >= limit else 0
                 accounts[strategy] = [_ZERO] * 4
         return streak
 
@@ -1262,8 +1308,9 @@ class PaperStrategyEngine:
             return "DAILY_LOSS"
         if spec.get("daily_target") and self._today(con, row, spec, now_ms) >= _decimal(spec["daily_target"]):
             return "DAILY_TARGET"
-        if spec.get("max_losses") and self._losses(con, row, spec) >= spec["max_losses"]:
-            return "LOSSES_IN_A_ROW"
+        for name, sign, reason in (("max_losses", -1, "LOSSES_IN_A_ROW"), ("max_wins", 1, "WINS_IN_A_ROW")):
+            if spec.get(name) and self._streak(con, row, spec, spec[name], sign) >= spec[name]:
+                return reason
         if self._cooling(con, row, spec, now_ms):  # closed after the decision
             return "COOLDOWN"
         cap = None
@@ -1342,7 +1389,7 @@ class PaperStrategyEngine:
         limit = json.loads(row["spec"]).get("max_price")
         return min(_HIGHEST if limit is None else _decimal(limit), _HIGHEST if cap is None else cap)
 
-    def _fill(self, con, row, side, quantity, snapshot, now_ms, key, reason, cap=None):
+    def _fill(self, con, row, side, quantity, snapshot, now_ms, key, reason, cap=None, extra={}):
         # Every exit takes what the book gives; only an entry has a price that is too high.
         limit = self._buy_limit(row, cap) if side == "BUY" else _LOWEST
         receipt = self._ledger._match(con, key, row["token"], side, quantity, limit,
@@ -1357,7 +1404,7 @@ class PaperStrategyEngine:
         if side == "SELL" and not account[0]:
             self._flat(con, row["id"])  # here, because the same book can open the next position
         self._event(con, row["id"], now_ms, reason, receipt["sequence"], {
-            "side": side, "book_ms": snapshot.event_ms, **{name: receipt[name] for name in ("status", "quantity", "gross", "fee")}})
+            "side": side, "book_ms": snapshot.event_ms, **{name: receipt[name] for name in ("status", "quantity", "gross", "fee")}, **extra})
         return receipt
 
     @staticmethod
