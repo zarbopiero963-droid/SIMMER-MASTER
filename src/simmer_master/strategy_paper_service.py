@@ -39,7 +39,7 @@ from .multiprovider.public_read_limits import RateLimitedGET
 from .multiprovider.sx_paper_read import SXPaperRead, load_key
 from .ops.host_memory import host_memory_counters
 from .storage.journal import private_dir
-from .strategy_paper import _NOTICE_CONFIRM_S, ACCOUNT, DENIALS, GAME_MAX_AGE_S, SETTINGS, START_MAX_AGE_S, EngineError, PaperStrategyEngine
+from .strategy_paper import _NOTICE_CONFIRM_S, ACCOUNT, DENIALS, GAME_MAX_AGE_S, SETTINGS, START_MAX_AGE_S, EngineError, OpenCost, PaperStrategyEngine
 from . import strategy_paper_leagues as leagues
 from .strategy_paper_backup import BackupError, backup, backup_and_prune, due, made_lately, restore, unfinished
 
@@ -954,12 +954,13 @@ class PaperService:
     """Keeps one feed per watched market alive; accounting errors stop everything."""
 
     def __init__(self, accounts, *, poll_ms, readers, publish=lambda _: None, notify=lambda _: None, clock=now_ms,
-                 open_socket=open_market_socket, room=None, root=None, copies=None):
+                 open_socket=open_market_socket, room=None, root=None, copies=None, total=None):
         # Where the lists of competitions are kept; providers that refused theirs; when each was last asked, written or not.
         self.root, self.denied, self.asked = root, set(), {}
         self.copies, self.copying, self.copy_at, self.copy_told, self.copy_news, self.copied = copies, None, 0, None, [], []  # the configuration, if it asks for automatic copies
         self.room, self.left, self.stopped_for = room, None, None
         self.accounts, self.poll, self.readers = accounts, poll_ms / 1000, readers
+        self.total = OpenCost(total) if total else None  # one for all the accounts
         self.game_turn = asyncio.Lock()
         self.game_seen = {}  # (source, market) -> newest time its provider told of the game
         self.versions = {}  # (account, market) -> newest book, where the provider numbers them
@@ -1300,6 +1301,7 @@ class PaperService:
                                for (account, group), view in sorted(self.searches.items())],
                 "notices": self.notices, "stopped_for": self.stopped_for,
                 "room_mib": self.left and {"left": self.left, "floors": self.room.floors},
+                "total_open_cost": self.total and {"limit": str(self.total.limit), "left": str(self.total.left())},
                 "unprotected": {account: rows for account, rows in self.exposed.items() if rows},
                 "without_feed": {account: tokens for account, tokens in self.unbound.items() if tokens}}
 
@@ -1308,6 +1310,8 @@ class PaperService:
         for _, _, engine in self.accounts.values():
             engine.disarm()
         engines = [engine for _, _, engine in self.accounts.values()]
+        for engine in engines if self.total else ():
+            self.guard(engine.share, self.total)
         held = [engine for engine in engines if self.guard(engine.must_recover)]
         begun = []
         try:
@@ -1560,7 +1564,7 @@ def _parse(stream):
 
 def load_config(path):
     config = _load(path)
-    if (type(config) is not dict or not _CONFIG <= set(config) <= _CONFIG | {"copies"} or type(config["version"]) is not int or config["version"] != 1
+    if (type(config) is not dict or not _CONFIG <= set(config) <= _CONFIG | {"copies", "total_open_cost"} or type(config["version"]) is not int or config["version"] != 1
             or config["mode"] != "PAPER" or type(config["root"]) is not str or not config["root"].startswith("/")
             or type(config["poll_ms"]) is not int or not 1000 <= config["poll_ms"] <= 60000
             or type(config["accounts"]) is not list or not 1 <= len(config["accounts"]) <= 16):
@@ -1568,6 +1572,11 @@ def load_config(path):
     for row in config["accounts"]:
         if type(row) is not dict or set(row) != _ACCOUNT or type(row["provider"]) is not str or row["provider"] not in SOURCES:
             raise ServiceError("INVALID_CONFIGURATION")
+    if "total_open_cost" in config:
+        try:
+            OpenCost(config["total_open_cost"])
+        except ValueError:
+            raise ServiceError("INVALID_CONFIGURATION") from None
     if "copies" in config:
         copy = config["copies"]
         if (type(copy) is not dict or set(copy) != _COPIES or type(copy["folder"]) is not str or not copy["folder"].startswith("/")
@@ -1645,7 +1654,8 @@ async def _serve(config, accounts, room, sx_keys=()):
     # Reads of one provider are serial: slow ones must not take every thread from another.
     loop.set_default_executor(ThreadPoolExecutor(64, thread_name_prefix="public-read"))
     program = PaperService(accounts, poll_ms=config["poll_ms"], readers=direct_readers(sx_keys), room=room, root=config["root"],
-                           publish=lambda value: write_status(config["root"], value), notify=print_notice, copies=config if "copies" in config else None)
+                           publish=lambda value: write_status(config["root"], value), notify=print_notice, copies=config if "copies" in config else None,
+                           total=config.get("total_open_cost"))
     await program.run(stop)
     return program.stopped_for
 

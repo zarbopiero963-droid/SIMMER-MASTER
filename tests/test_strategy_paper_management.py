@@ -564,6 +564,12 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(mcp_module, "read_status", return_value=value):
             self.assertEqual(await self.ask("status"), {"feeds": [{"account": "k", "market": "A"}], "without_feed": [], "unprotected": [],
                                                         "selections": [{"account": "k", "group": "a"}]})
+        total = {"limit": "5", "left": "2"}
+        with patch.object(mcp_module, "read_status", return_value=value | {"total_open_cost": total}):  # of all of them: only for who can read all
+            self.assertIsNone((await self.ask("status"))["total_open_cost"])
+            grants = {row["account"]: {"read"} for row in json.loads(self.config.read_text())["accounts"]}
+            with patch.object(mcp_module, "permissions", return_value=grants):
+                self.assertEqual((await self.ask("status"))["total_open_cost"], total)
 
     def test_the_grants_file_must_be_private_and_valid(self):
         self.grants.chmod(0o640)

@@ -334,7 +334,8 @@ def management_server(config, grants, client, *, clock=time.time):
                 raise ServiceError("INVALID_REQUEST")
             status = read_status(current["root"], now=now_ms())
             # Other accounts are none of this client's business.
-            return status | {"feeds": [row for row in status.get("feeds", []) if row["account"] == account],
+            everything = {row["account"] for row in current["accounts"]} <= {name for name, scopes in allowed().items() if "read" in scopes}
+            return status | ({} if everything or "total_open_cost" not in status else {"total_open_cost": None}) | {"feeds": [row for row in status.get("feeds", []) if row["account"] == account],
                              "selections": [row for row in status.get("selections", []) if row["account"] == account],
                              "without_feed": status.get("without_feed", {}).get(account, []),
                              "unprotected": status.get("unprotected", {}).get(account, [])}

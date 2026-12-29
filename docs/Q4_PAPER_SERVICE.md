@@ -221,6 +221,22 @@ simmer-master-paper-service restore --config C --source CARTELLA_DEL_BACKUP
   proprietario, da conservare a parte. Le copie non sono cifrate: contengono strategie e
   conti simulati, nessuna credenziale.
 
+### Un tetto comune a tutti i conti
+
+Facoltativo, spento se non si aggiunge alla configurazione:
+
+```json
+"total_open_cost": "150"
+```
+
+- È il costo massimo delle posizioni aperte di **tutti** i conti della configurazione insieme, commissioni comprese. Oltre, l'acquisto non si
+  fa (`TOTAL_OPEN_COST`), coperture comprese. Non vende nulla e non tocca le protezioni. Si aggiunge ai limiti di ogni conto e si cambia
+  solo qui, con un riavvio: nessun client MCP può farlo.
+- Gli importi sono simulati e si sommano come sono, senza cambio fra le valute dei provider; un conto della rete di prova conta come gli altri.
+- Lo stato mostra il tetto e quanto resta; un client MCP lo vede solo se può leggere tutti i conti. Se una vendita arriva da un altro processo,
+  per esempio `cashout`, il posto si libera al book successivo di quel conto: nel frattempo si compra meno, mai di più.
+- Una versione precedente del programma rifiuta questa voce (`INVALID_CONFIGURATION`): per tornare indietro bisogna toglierla.
+
 ### Copie automatiche
 
 Facoltative, spente se non si aggiunge alla configurazione:

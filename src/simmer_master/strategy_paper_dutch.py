@@ -190,6 +190,8 @@ def _room(engine, con, name, spec, legs, now_ms):
     taken = sum((left for _, left in promised), _ZERO)
     limits, cash = engine._limits(con), engine._ledger._wallet(con)[0] - taken
     room.append(cash - _decimal(limits.get("min_cash") or "0"))
+    if engine._together:
+        room.append(engine._together.left() - taken)
     if limits.get("max_open_cost"):
         room.append(_decimal(limits["max_open_cost"]) - taken - sum((Fraction(cost) for cost, in con.execute("SELECT basis FROM ps_strategies")), _ZERO))
     return min(room)

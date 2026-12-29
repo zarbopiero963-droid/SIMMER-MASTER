@@ -110,7 +110,7 @@ _IS_CRITICAL = ("(kind IN (%s) OR kind='SERVICE_STARTED' AND json_extract(detail
                 " IS NOT NULL OR kind='NOT_EXECUTED' AND (json_extract(detail,'$.reason')='EXIT_DEPTH_INSUFFICIENT' OR json_extract(detail,'$.hedge')))" % ",".join(f"'{kind}'" for kind in _CRITICAL))
 # Told once for each position: a limit that stopped a purchase, or a book too thin to work out the protections.
 _TOLD = {"DUTCH_ENTRIES_MINUTE", "BUDGET", "GROUP_BUDGET", "MARKET_BUDGET", "LEAGUE_BUDGET", "LEAGUE_UNKNOWN", "SHARED_BUDGET", "MAX_FEE", "OPPOSITE_HELD", "OPPOSITE_UNKNOWN", "DAILY_TARGET", "DRAWDOWN", "CYCLES", "MIN_STAKE",
-         "LOSSES_IN_A_ROW", "WINS_IN_A_ROW", "ACCOUNT_OPEN_COST", "ACCOUNT_MIN_CASH", "ACCOUNT_POSITIONS", "EXIT_DEPTH_INSUFFICIENT",
+         "LOSSES_IN_A_ROW", "WINS_IN_A_ROW", "ACCOUNT_OPEN_COST", "TOTAL_OPEN_COST", "ACCOUNT_MIN_CASH", "ACCOUNT_POSITIONS", "EXIT_DEPTH_INSUFFICIENT",
          *(prefix + name for prefix in ("", "ACCOUNT_") for name in ("DAILY_LOSS", "WEEKLY_LOSS", "MONTHLY_LOSS", "ENTRIES_DAY"))}
 # Patience with a ledger another process holds: feeds and protections wait meanwhile, notices are tried again.
 _NOTICE_READ_S, _NOTICE_CONFIRM_S = 0.05, 0.5
@@ -374,6 +374,20 @@ def _group_specification(recipe, budget, market_budget, max_markets, league_budg
                     **({} if league_budget is None else {"league_budget": league_budget})}
 
 
+class OpenCost:
+    """The most that the open positions of several accounts can cost together. One program buys for all of them: it holds it in memory.
+
+    What another process sells is seen at the next book of that account: until then it counts, and nothing too much is bought."""
+
+    def __init__(self, limit):
+        self.limit, self.costs = _decimal(limit), {}
+        if not self.limit:
+            raise EngineError("ENGINE_LIMITS")
+
+    def left(self):
+        return max(_ZERO, self.limit - sum(self.costs.values(), _ZERO))
+
+
 class PaperStrategyEngine:
     """One writer for a dedicated PAPER account; opening it never starts anything."""
 
@@ -385,6 +399,7 @@ class PaperStrategyEngine:
         # must arm it again. Holds the number of halts seen when it was armed.
         self._armed = None
         self._prices = {}  # token -> best prices as they were seen, without a gap; in memory on purpose, like the arming
+        self._together = None  # what its account shares with others, given by the program that holds them all
         self._before = {}  # the start of a day, a week or a month: the results realized before it
         with ledger._connect() as con:
             names = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
@@ -960,6 +975,16 @@ class PaperStrategyEngine:
         return sum(row["state"] != "REMOVED" and "hedge" not in json.loads(row["spec"])
                    and not self._ledger._untradeable(con, row["token"]) for row in self._members(con, group))
 
+    @staticmethod
+    def _open_cost(con):
+        return sum((Fraction(basis) for basis, in con.execute("SELECT basis FROM ps_strategies")), _ZERO)
+
+    def share(self, together):
+        """Count this account in, before any of them buys."""
+        with self._ledger._connect() as con:
+            together.costs[self._ledger.account] = self._open_cost(con)
+        self._together = together
+
     def _over_budget(self, con, strategy, spec):
         """After a purchase, inside its savepoint: its own budget, those it shares, the capital of the account."""
         row = self._row(con, strategy)
@@ -984,10 +1009,12 @@ class PaperStrategyEngine:
         for _, shared, names, basis, realized in self._pools(con):
             if strategy in names and basis > self._allowance(shared, realized):
                 return "SHARED_BUDGET"
-        limits = self._limits(con)
+        limits, spent = self._limits(con), self._open_cost(con)
         most = limits.get("max_open_cost")
-        if most and sum((Fraction(basis) for basis, in con.execute("SELECT basis FROM ps_strategies")), _ZERO) > _decimal(most):
+        if most and spent > _decimal(most):
             return "ACCOUNT_OPEN_COST"
+        if self._together and spent + sum((cost for account, cost in self._together.costs.items() if account != self._ledger.account), _ZERO) > self._together.limit:
+            return "TOTAL_OPEN_COST"
         if limits.get("min_cash") and self._ledger._wallet(con)[0] < _decimal(limits["min_cash"]):
             return "ACCOUNT_MIN_CASH"
         return None
@@ -2260,6 +2287,8 @@ class PaperStrategyEngine:
         if (orphan or {k: v for k, v in held.items() if v} != stored
                 or self._ledger.initial - spent != self._ledger._wallet(con)[0]):
             raise EngineError("ENGINE_RECONCILIATION")
+        if self._together:
+            self._together.costs[self._ledger.account] = self._open_cost(con)
 
     def _book(self, snapshot, token, now_ms):
         # The local clock domain is smaller than the shared _ts domain.
