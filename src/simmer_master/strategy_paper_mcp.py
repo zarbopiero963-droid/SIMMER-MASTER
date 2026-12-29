@@ -53,6 +53,25 @@ _GROUP = {"group": _TEXT, **_SETTINGS, "market_budget": _NUMBER, "max_markets": 
           "recipe": {"type": "object", "description": "R1 rules without a market: every market of the group fills it in"}}
 _NAME = {"strategy": _TEXT}
 _ORDER = {"type": "array", "minItems": 1, "items": _TEXT, "description": "Every rule id once, in the new order"}
+_WHEN = ["side", "from_h", "within_h", "start"]
+_FILTERS = {
+    "series": {"type": "array", "minItems": 1, "maxItems": 20, "items": _TEXT,
+               "description": "Kalshi, required: series, each a league and a market type"},
+    "tags": {"type": "array", "minItems": 1, "maxItems": 20, "items": _TEXT,
+             "description": "Polymarket, required: tag IDs of leagues, primaryTagId of its public /sports list"},
+    "types": {"type": "array", "minItems": 1, "maxItems": 50, "items": _TEXT,
+              "description": "Kalshi: published milestone types, such as football_game. Polymarket, required: sports market types, such as moneyline"},
+    "outcomes": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"type": "string", "minLength": 1, "maxLength": 200},
+                 "description": "Exact published text of the YES outcome; for a market between two names, the name to take"},
+    "exclude": {"type": "array", "minItems": 1, "maxItems": 200, "items": _TEXT,
+                "description": "Never add these. Kalshi: event or market tickers. Polymarket: conditions, lower case. What was already added stays"},
+    "exclude_outcomes": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"type": "string", "minLength": 1, "maxLength": 200},
+                         "description": "Never add a market whose published name, or either of its two names, is one of these texts; capitals and spaces do not count. Kalshi: only that market, not the others of its event"},
+    "min_volume_24h": {"type": "integer", "minimum": 1, "maximum": 10**12,
+                       "description": "Kalshi only: markets with at least this many contracts traded in the last 24 hours, as published when they are found. One without the figure is left out"},
+    "side": {"enum": ["yes", "no"]},
+    "from_h": {"type": "integer", "minimum": 0}, "within_h": {"type": "integer", "minimum": 1, "maximum": 1440},
+    "start": {"type": "boolean", "description": "false: added stopped, an operator starts them"}}
 # action: (permission, description, fields, optional fields)
 ACTIONS = {
     "status": ("read", "Whether the PAPER program is alive, and the state of every feed.", {}, ()),
@@ -86,28 +105,17 @@ ACTIONS = {
     "start_group": ("run", "Start every market of a group: simulated fills only.", {"group": _TEXT}, ()),
     "suspend_group": ("run", "No new entry in the group. Protections and hedges keep working, except on the markets the answer names as unprotected: stopped, or with a hedge that is not running. An open incident or a halt also stops them: see report and status.", {"group": _TEXT}, ()),
     "stop_group": ("run", "Stop every market of a group, protections included. Nothing is sold.", {"group": _TEXT}, ()),
+    "leagues": ("read", "The sports each provider publishes or, for one sport, its competitions with name and code; and whether PAPER can use them."
+                " Show them and let the user choose: never choose for the user.", {"sport": _TEXT}, ("sport",)),
+    "apply_group": ("strategies", "Apply the user's own group to the competitions the user named, also for future matches: a new STOPPED group with the same settings."
+                    " Names or codes from sm_paper_leagues. If one is unknown or shared, nothing is created and the answer lists the candidates: ask the user."
+                    " It does nothing until the user asks to start it. Each account has its own budget.",
+                    {"group": _TEXT, "source": _TEXT, "sport": _TEXT, "leagues": {"type": "array", "minItems": 1, "maxItems": 100, "items": _TEXT},
+                     "selection": {"type": "object", "additionalProperties": False, "required": _WHEN,
+                                   "properties": {name: row for name, row in _FILTERS.items() if name not in ("series", "tags")}}}, ()),
     # Not "strategies": in a running group it can start markets that no one started one by one.
     "select_markets": ("run", "Let a running group add future markets by the provider's own filters; null ends the search.",
-                       {"group": _TEXT, "selection": {
-                           "type": ["object", "null"], "additionalProperties": False,
-                           "required": ["side", "from_h", "within_h", "start"], "properties": {
-                               "series": {"type": "array", "minItems": 1, "maxItems": 20, "items": _TEXT,
-                                          "description": "Kalshi, required: series, each a league and a market type"},
-                               "tags": {"type": "array", "minItems": 1, "maxItems": 20, "items": _TEXT,
-                                        "description": "Polymarket, required: tag IDs of leagues, primaryTagId of its public /sports list"},
-                               "types": {"type": "array", "minItems": 1, "maxItems": 50, "items": _TEXT,
-                                         "description": "Kalshi: published milestone types, such as football_game. Polymarket, required: sports market types, such as moneyline"},
-                               "outcomes": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"type": "string", "minLength": 1, "maxLength": 200},
-                                            "description": "Exact published text of the YES outcome; for a market between two names, the name to take"},
-                               "exclude": {"type": "array", "minItems": 1, "maxItems": 200, "items": _TEXT,
-                                           "description": "Never add these. Kalshi: event or market tickers. Polymarket: conditions, lower case. What was already added stays"},
-                               "exclude_outcomes": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"type": "string", "minLength": 1, "maxLength": 200},
-                                                    "description": "Never add a market whose published name, or either of its two names, is one of these texts; capitals and spaces do not count. Kalshi: only that market, not the others of its event"},
-                               "min_volume_24h": {"type": "integer", "minimum": 1, "maximum": 10**12,
-                                                  "description": "Kalshi only: markets with at least this many contracts traded in the last 24 hours, as published when they are found. One without the figure is left out"},
-                               "side": {"enum": ["yes", "no"]},
-                               "from_h": {"type": "integer", "minimum": 0}, "within_h": {"type": "integer", "minimum": 1, "maximum": 1440},
-                               "start": {"type": "boolean", "description": "false: added stopped, an operator starts them"}}}}, ()),
+                       {"group": _TEXT, "selection": {"type": ["object", "null"], "additionalProperties": False, "required": _WHEN, "properties": _FILTERS}}, ()),
     "remove": ("strategies", "Remove a stopped strategy that holds nothing.", _NAME, ()),
     "start": ("run", "Start a strategy: simulated fills only.", _NAME, ()),
     "suspend": ("run", "No new entry; stop loss, take profit and trailing stop keep working.", _NAME, ()),

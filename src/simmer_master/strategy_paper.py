@@ -450,12 +450,17 @@ class PaperStrategyEngine:
         with self._ledger._connect() as con:
             self._insert_group(con, group, spec, now_ms)
 
-    def duplicate_group(self, group, *, source, now_ms):
-        """A new stopped group with the settings of another one. Its markets and their search are not copied."""
+    def duplicate_group(self, group, *, source, now_ms, selection=None):
+        """A new stopped group with the settings of another one. Its markets and their search are not copied.
+
+        `selection`: the filters of the new group, which searches only once an operator starts it."""
         group = identifier(group)
         with self._ledger._connect() as con:
             name, spec, _ = self._group(con, source)
             self._insert_group(con, group, spec, now_ms, {"source": name})
+            if selection is not None:
+                con.execute("INSERT INTO ps_selections VALUES (?,?)", (group, _json(selection)))
+                self._event(con, None, _ts(now_ms), "SELECTION_CHANGED", detail={"group": group, "selection": selection})
 
     def _insert_group(self, con, group, spec, now_ms, detail=None):
         if con.execute("SELECT 1 FROM ps_groups WHERE id=?", (group,)).fetchone():

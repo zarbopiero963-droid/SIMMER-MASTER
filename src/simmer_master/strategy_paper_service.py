@@ -36,6 +36,7 @@ from .multiprovider.public_read_limits import RateLimitedGET
 from .ops.host_memory import host_memory_counters
 from .storage.journal import private_dir
 from .strategy_paper import DENIALS, GAME_MAX_AGE_S, SETTINGS, START_MAX_AGE_S, EngineError, PaperStrategyEngine
+from . import strategy_paper_leagues as leagues
 from .strategy_paper_backup import BackupError, backup, restore, unfinished
 
 _READ_ERRORS = (poly.ReadError, KalshiReadError)
@@ -49,6 +50,7 @@ _PRICE_GAP_S = 60  # a price not known for longer than this interrupts its histo
 _CONFIRM_EVERY_S = 60  # a book that does not move, while something is held
 _RESULT_EVERY_S, _RATE_PAUSE_S, _MAX_PAUSE_S, _MAX_FILE = 60, 300, 300, 256 * 1024
 _SELECT_EVERY_S = 600
+_LIST_EVERY_S, _LIST_RETRY_S = 24 * 3600, 900  # the competitions of a provider: after a good read; after a failed one
 _PAGE_PAUSE_S = 1  # between two pages: the feeds of the same provider use one channel
 _ADD_AT_ONCE = 5  # markets added in one go: feeds and protections wait meanwhile
 _PAGES = 10  # of 200 events for one series: beyond this the choice would be made on a part of them
@@ -748,7 +750,8 @@ class PaperService:
     """Keeps one feed per watched market alive; accounting errors stop everything."""
 
     def __init__(self, accounts, *, poll_ms, readers, publish=lambda _: None, notify=lambda _: None, clock=now_ms,
-                 open_socket=open_market_socket, room=None):
+                 open_socket=open_market_socket, room=None, root=None):
+        self.root, self.denied = root, set()  # where the lists of competitions are kept; providers that refused theirs
         self.room, self.left, self.stopped_for = room, None, None
         self.accounts, self.poll, self.readers = accounts, poll_ms / 1000, readers
         self.game_turn = asyncio.Lock()
@@ -764,9 +767,31 @@ class PaperService:
         self._notice_states = dict.fromkeys(accounts, "WAITING")
         self.notices = "WAITING" if accounts else "OK"
 
+    async def _list(self):
+        """Read the competitions of each provider in use from time to time, for the operator to choose from.
+
+        A trouble here is only told next to the list; a refusal is not asked again until the next start."""
+        for provider in {row[0] for row in self.accounts.values()} & set(leagues.READERS) if self.root else ():
+            entry, now = leagues.load(self.root).get(provider), self.clock()
+            wait = _LIST_EVERY_S if entry and entry["code"] is None else _LIST_RETRY_S
+            if provider in self.denied or entry and 0 <= now - entry["tried_ms"] < wait * 1000:
+                continue
+            try:
+                found = {"rows": await asyncio.to_thread(leagues.READERS[provider], self.readers[provider])}
+            except leagues.LeagueError as exc:
+                found = {"code": str(exc)}
+            except Exception as exc:
+                kind, code = classify(exc)
+                found = {"code": code}
+                if kind in DENIALS:
+                    self.denied.add(provider)
+            with suppress(OSError):  # the feeds and the ledgers do not need it
+                leagues.save(self.root, provider, now_ms=now, **found)
+
     async def _select(self):
         """Look for new markets from time to time. A trouble here never touches the markets already followed."""
         while True:
+            await self._list()
             for account, (provider, _, engine) in self.accounts.items():
                 try:
                     chosen = self.guard(engine.selections)
@@ -1080,6 +1105,7 @@ _REQUESTS = {
     "create": ({"strategy", "token", "recipe", "budget", "max_quantity", "max_positions"}, _OPTIONAL),
     "edit": ({"strategy", "recipe", "budget", "max_quantity", "max_positions"}, _OPTIONAL),
     "duplicate": ({"strategy", "source"}, {"market"}), "duplicate_group": ({"group", "source"}, set()),
+    "apply_group": ({"group", "source", "sport", "leagues", "selection"}, set()), "leagues": (set(), {"sport"}),
     "create_hedge": ({"strategy", "parent", "token", "loss", "ratio", "budget"}, {"max_price"}),
     "create_group": (_GROUP, _OPTIONAL), "edit_group": (_GROUP, _OPTIONAL),
     "add_group_market": ({"group", "market"}, set()), "select_markets": ({"group", "selection"}, set()),
@@ -1108,6 +1134,8 @@ def operate(engine, provider, request, *, now, client=""):
         return engine.register_market(**values, provider=provider, now_ms=now)
     if action in ("create", "edit", "duplicate", "create_hedge", "switch_rule", "order_rules"):
         return getattr(engine, action)(values.pop("strategy"), **values, now_ms=now)
+    if action in ("leagues", "apply_group"):
+        return _leagues(engine, provider, action, values, now)
     if action == "select_markets" and values["selection"] is not None:
         SOURCES[provider].check_selection(values["selection"])
     if action in ("create_group", "edit_group", "duplicate_group", "add_group_market", "select_markets", "switch_group_rule", "order_group_rules"):
@@ -1127,6 +1155,27 @@ def operate(engine, provider, request, *, now, client=""):
     if action == "digest_seen":
         return engine.digest_seen(client, values["through"])
     return getattr(engine, action)(**values)
+
+
+def _leagues(engine, provider, action, values, now):
+    """The lists of competitions, or a new stopped group for those chosen by name; nothing at all if one is not clear."""
+    root = engine._ledger.root
+    try:
+        if action == "leagues":
+            sport = values.get("sport")
+            if sport is not None and (type(sport) is not str or not leagues.plain(sport)):
+                raise ServiceError("INVALID_REQUEST")
+            return leagues.show(root, sport)
+        codes, problems = leagues.choose(root, provider, values["sport"], values["leagues"])
+    except leagues.LeagueError as exc:
+        raise ServiceError(str(exc)) from None
+    if problems:
+        return {"applied": False, "problems": problems}
+    if type(values["selection"]) is not dict or "series" in values["selection"]:
+        raise ServiceError("INVALID_SELECTION")
+    selection = SOURCES[provider].check_selection(values["selection"] | {"series": codes})
+    engine.duplicate_group(values["group"], source=values["source"], selection=selection, now_ms=now)
+    return {"applied": True, "group": values["group"], "state": "STOPPED", "selection": selection}
 
 
 # Files -------------------------------------------------------------------
@@ -1223,7 +1272,7 @@ async def _serve(config, accounts, room):
         loop.add_signal_handler(number, stop.set)
     # Reads of one provider are serial: slow ones must not take every thread from another.
     loop.set_default_executor(ThreadPoolExecutor(64, thread_name_prefix="public-read"))
-    program = PaperService(accounts, poll_ms=config["poll_ms"], readers=direct_readers(), room=room,
+    program = PaperService(accounts, poll_ms=config["poll_ms"], readers=direct_readers(), room=room, root=config["root"],
                            publish=lambda value: write_status(config["root"], value), notify=print_notice)
     await program.run(stop)
     return program.stopped_for
