@@ -16,7 +16,7 @@ ops/hosting/profiles.json,ops,contract_or_config,d7044964e088426f89cb51797f7f55f
 ops/hosting/review_plan.py,ops,python,769b0d3c19dc83057de2b3526fa53b0027539d82a3464e7cf98f08e6bcf84a23,load;main;review;unique,review.raw,,PENDING_SEMANTIC_REVIEW
 ops/mcp-vps/ADMIN.md,ops,documentation,7f7bb13fd3fb0c5687e33d372c4daab9ad5a998eb93e5a5b32275118ae2aa657,,,,PENDING_SEMANTIC_REVIEW
 ops/mcp-vps/README.md,ops,documentation,3d4397b3b351020f29948776951cb2acadcb309b0c73b778fc8eb2e2c222323d,,,,PENDING_SEMANTIC_REVIEW
-ops/mcp-vps/gateway.py,ops,python,82728f7389e8e70b77e6beb39ccec8421367049a9e230b9b7dd115cb70d31860,build;main,,PORT,PENDING_SEMANTIC_REVIEW
+ops/mcp-vps/gateway.py,ops,python,83657c17ccf417a55abe43e181c8979c3426d117adee68284b8f969a73f2348d,build;main,,PORT,PENDING_SEMANTIC_REVIEW
 ops/mcp-vps/nginx-mcp.conf.example,ops,deployment_or_script,2fd77b7f10971d5289b61ba62f8a5b597e7e9d7612005001471abe2d1cc5ecf6,,,,PENDING_SEMANTIC_REVIEW
 ops/mcp-vps/oauth.example.json,ops,contract_or_config,3ddf0d26c85da91f63e2756ca0761a3c7b43db1cd4cb0e66fde4d750606c71af,,,,PENDING_SEMANTIC_REVIEW
 ops/mcp-vps/preflight.py,ops,python,68a32372c252b2a1a9bd967d707abfe0b80c4ce53471bedf34043d19af5e4501,report,,,PENDING_SEMANTIC_REVIEW
