@@ -48,6 +48,11 @@ _SETTINGS = {"recipe": {"type": "object", "description": "R1 rules; their market
              "max_losses": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "No new entry after this many positions closed at a loss in a row,"
                             " until an operator starts the strategy again, or the whole group"},
              "max_wins": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "No new entry after this many positions closed at a gain in a row; as max_losses"},
+             "max_weekly_loss": _NUMBER | {"description": "As max_daily_loss, since Monday midnight UTC"},
+             "max_monthly_loss": _NUMBER | {"description": "As max_daily_loss, since the first of the month, midnight UTC"},
+             "max_drawdown": _NUMBER | {"description": "No new entry once the realized net result, with hedges, has fallen by this from its best since the last start, until an operator starts again"},
+             "max_entries_minute": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "Most purchases of the rules in 60 seconds, for the strategy or the whole group"},
+             "max_entries_day": {"type": "integer", "minimum": 1, "maximum": 100000, "description": "The same since midnight UTC"},
              "max_hold_minutes": {"type": "integer", "minimum": 1, "maximum": 525600, "description": "Sell everything once the position has been open this long"},
              "cooldown_minutes": {"type": "integer", "minimum": 1, "maximum": 525600, "description": "No new entry of the rule for this long after a sale closed the position"},
              "max_fee": _NUMBER | {"description": "Most fees of one purchase, as a share of what its shares cost without them (0.02 is 2 per cent); above it nothing is bought"},
@@ -61,6 +66,13 @@ _OPTIONAL = tuple(SETTINGS)
 _GROUP = {"group": _TEXT, **_SETTINGS, "market_budget": _NUMBER, "max_markets": _COUNT,
           "recipe": {"type": "object", "description": "R1 rules without a market: every market of the group fills it in"}}
 _NAME = {"strategy": _TEXT}
+_ACCOUNT = {"max_open_cost": _NUMBER | {"description": "Most the open positions of all strategies may cost together, fees included"},
+            "min_cash": _NUMBER | {"description": "Simulated cash that no purchase may touch"},
+            **{name: _NUMBER | {"description": f"No new entry once all strategies together have realized this net loss since {since}, UTC"}
+               for name, since in (("max_daily_loss", "midnight"), ("max_weekly_loss", "Monday midnight"), ("max_monthly_loss", "the first of the month"))},
+            "max_open_positions": {"type": "integer", "minimum": 1, "maximum": 10000, "description": "Most strategies that hold shares at the same time, hedges not counted"},
+            "max_entries_minute": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "Most purchases of all rules in 60 seconds"},
+            "max_entries_day": {"type": "integer", "minimum": 1, "maximum": 100000, "description": "The same since midnight UTC"}}
 _ORDER = {"type": "array", "minItems": 1, "items": _TEXT, "description": "Every rule id once, in the new order"}
 _WHEN = ["side", "from_h", "within_h", "start"]
 _FILTERS = {
@@ -140,6 +152,10 @@ ACTIONS = {
     "cashout": ("run", "Simulated exit on the next good book, for part or all of what is held.",
                 {**_NAME, "request": _TEXT, "expires_after_s": {"type": "integer", "minimum": 1, "maximum": 86400}, "quantity": _NUMBER},
                 ("quantity",)),
+    # Not "strategies": it can loosen the limits of what already runs.
+    "limit_account": ("run", "Replace the limits of this whole account, over those of every strategy; one left out is removed, so read them first in 'limits' of the report."
+                      " They stop new purchases, never a sale: max_open_cost and min_cash also those of hedges, the others only the entries of the rules.",
+                      _ACCOUNT, tuple(_ACCOUNT)),
     "halt": ("halt", "Kill switch of the account: no fill at all until it is released.", {}, ()),
     "release": ("release", "Release the kill switch.", {}, ()),
 }

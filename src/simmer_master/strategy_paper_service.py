@@ -36,7 +36,7 @@ from .multiprovider.production_public import ReadError as ProductionReadError
 from .multiprovider.public_read_limits import RateLimitedGET
 from .ops.host_memory import host_memory_counters
 from .storage.journal import private_dir
-from .strategy_paper import DENIALS, GAME_MAX_AGE_S, SETTINGS, START_MAX_AGE_S, EngineError, PaperStrategyEngine
+from .strategy_paper import ACCOUNT, DENIALS, GAME_MAX_AGE_S, SETTINGS, START_MAX_AGE_S, EngineError, PaperStrategyEngine
 from . import strategy_paper_leagues as leagues
 from .strategy_paper_backup import BackupError, backup, restore, unfinished
 
@@ -1116,6 +1116,7 @@ _REQUESTS = {
     **{verb + "_group": ({"group"}, set()) for verb in ("start", "suspend", "stop", "remove")},
     "start": ({"strategy"}, set()), "suspend": ({"strategy"}, set()), "stop": ({"strategy"}, set()), "remove": ({"strategy"}, set()),
     "switch_rule": ({"strategy", "rule", "on"}, set()), "switch_group_rule": ({"group", "rule", "on"}, set()),
+    "limit_account": (set(), set(ACCOUNT)),
     "order_rules": ({"strategy", "rules"}, set()), "order_group_rules": ({"group", "rules"}, set()),
     "cashout": ({"strategy", "request", "expires_after_s"}, {"quantity"}),
     "halt": (set(), set()), "release": (set(), set()),
@@ -1150,8 +1151,8 @@ def operate(engine, provider, request, *, now, client=""):
         return engine.change(values["strategy"], action, now_ms=now)
     if action == "cashout":
         return engine.ask_cashout(values.pop("strategy"), **values, now_ms=now)
-    if action in ("halt", "release"):
-        return getattr(engine, action)(now_ms=now)
+    if action in ("halt", "release", "limit_account"):
+        return getattr(engine, action)(**values, now_ms=now)
     if action == "digest":
         state = read_status(engine._ledger.root, now=now)  # an old summary can look fine while nothing is running
         return engine.digest(client, now_ms=now) | {

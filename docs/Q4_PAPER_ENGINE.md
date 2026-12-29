@@ -54,6 +54,13 @@ Che cosa fa:
   la soglia, nessun nuovo ingresso della regola fino alla mezzanotte successiva
   (`DAILY_TARGET`). Si conta come `max_daily_loss`, quindi è un saldo: se una posizione ancora
   aperta chiude poi in perdita e il totale scende sotto la soglia, gli ingressi riprendono;
+- `max_weekly_loss`, `max_monthly_loss` (facoltativi): come `max_daily_loss`, dal lunedì (`WEEKLY_LOSS`) o dal primo del mese
+  (`MONTHLY_LOSS`), a mezzanotte UTC;
+- `max_drawdown` (facoltativo): quando il risultato netto realizzato, coperture comprese, è sceso di questo importo dal suo massimo
+  dopo l'ultimo avvio, nessun nuovo ingresso della regola (`DRAWDOWN`) finché un operatore non avvia di nuovo la strategia o il
+  gruppo. Il massimo parte da zero a ogni avvio; le perdite non realizzate non contano;
+- `max_entries_minute`, `max_entries_day` (facoltativi): quanti acquisti della regola in 60 secondi (`ENTRIES_MINUTE`) e dalla
+  mezzanotte UTC (`ENTRIES_DAY`), della strategia o di tutto il gruppo. Un acquisto non eseguito non conta, una copertura nemmeno;
 - `max_losses` (facoltativo): dopo questo numero di posizioni chiuse in perdita una di seguito
   all'altra, nessun nuovo ingresso della regola (`LOSSES_IN_A_ROW`) finché un operatore non avvia
   di nuovo la strategia (`stop` o `suspend`, poi `start`). Non riprende da sola, nemmeno a
@@ -99,6 +106,13 @@ Che cosa fa:
   l'ora dell'orologio della macchina, non il minuto di gioco. Se il fuso non è più noto alla
   macchina nessun ingresso (`ENTRY_HOURS_UNKNOWN`). Serve il database dei fusi del sistema (su
   Debian e Ubuntu il pacchetto `tzdata`): senza, ogni fascia è rifiutata con `ENGINE_HOURS`, anche in `UTC`. Vendite, protezioni e coperture continuano;
+- **limiti dell'intero conto** (`limit_account`), sopra quelli di ogni strategia, anche mentre il programma lavora:
+  `max_open_cost` (costo massimo di tutte le posizioni aperte, `ACCOUNT_OPEN_COST`), `min_cash` (contante che nessun acquisto tocca,
+  `ACCOUNT_MIN_CASH`), `max_open_positions` (strategie con quote nello stesso momento, coperture escluse, `ACCOUNT_POSITIONS`),
+  `max_daily_loss`, `max_weekly_loss`, `max_monthly_loss`, `max_entries_minute`, `max_entries_day` (come sopra, per tutte le strategie
+  insieme, con `ACCOUNT_` davanti all'esito). Ogni comando sostituisce **tutti** i limiti: quello non indicato è tolto. `report` li
+  mostra in `limits`. I primi due valgono anche per le coperture, che quindi possono non partire; gli altri solo per gli ingressi
+  delle regole. Nessuno vende o ferma una vendita. Valgono per un conto: due conti hanno limiti separati;
 - `duplicate` crea una strategia ferma con le impostazioni di un'altra, sullo stesso mercato o
   su un altro già registrato; `duplicate_group` copia le impostazioni di un gruppo. Quote,
   risultati, copertura, mercati e ricerca automatica non si copiano, e il budget va di nuovo
