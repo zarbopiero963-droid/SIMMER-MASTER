@@ -955,7 +955,17 @@ def main() -> None:
     if opt.new_release is None:
         if opt.record_inventory:
             p.error("--record-inventory requires a new release path")
-        app, wheels = read_bundle(opt.bundle.resolve(strict=True), opt.manifest_sha256)
+        try:
+            try:
+                bundle = opt.bundle.resolve(strict=True)
+            except RuntimeError:
+                # Older pathlib versions raise RuntimeError for a symlink loop.
+                raise ValueError("Invalid bundle path") from None
+            app, wheels = read_bundle(bundle, opt.manifest_sha256)
+        except (ValueError, OSError, RecursionError):
+            # Do not expose local paths, supplied values or malformed manifest content.
+            print("WHEELHOUSE_VERIFICATION_FAILED", file=sys.stderr)
+            raise SystemExit(2) from None
         print(json.dumps({"application_wheel": app, "verified_wheels": len(wheels), "installed": False}))
     else:
         try:
