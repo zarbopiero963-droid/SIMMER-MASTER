@@ -210,7 +210,7 @@ class LeagueTests(Base):
 
     def test_half_a_character_never_reaches_a_client(self):
         """#286 R2 N1: the answer could not be encoded and the server ended."""
-        self.listed([series("A", "Cup \ud800", "Soccer", "So\udc00"), series("B", "Città ⚽", "Soccer")])
+        self.listed([series("A", "Cup \ud800", "Soccer", " ", "So\udc00"), series("B", "Città ⚽", "Soccer")])
         answer = self.ask("leagues", sport="Soccer")
         self.assertEqual(answer[0]["leagues"], [{"code": "A", "name": None}, {"code": "B", "name": "Città ⚽"}])
         self.assertEqual(self.ask("leagues")[0]["sports"], [{"sport": "Soccer", "leagues": 2}])
@@ -297,6 +297,31 @@ class ReadingTests(unittest.IsolatedAsyncioTestCase, Base):
             self.assertEqual(await self.seen(program, 900), (5, "LIST_TOO_LARGE", None, 0))
             self.assertEqual((await self.seen(program, 899))[0], 5)
         self.assertEqual((await self.seen(program, 1))[1:], (None, self.now, 10))
+
+    def test_a_list_without_room_never_costs_the_one_of_another_provider(self):
+        """A good list as large as the limit, then others: it stays, with its own time, also after they are refused."""
+        row, path = {"code": "S", "name": "", "sports": ["Soccer"]}, self.root / leagues._FILE
+        with patch.object(leagues, "_MOST", 5000):
+            leagues.save(self.root, "KALSHI", now_ms=5, rows=[row])
+            large = [row | {"name": "x" * (5000 - path.stat().st_size)}]
+            leagues.save(self.root, "KALSHI", now_ms=5, rows=large)
+            self.assertEqual(path.stat().st_size, 5000)
+            for now in (6, 7):
+                leagues.save(self.root, "SX_BET", now_ms=now, rows=[{"code": "1", "name": "Serie A", "sports": ["Soccer"]}])
+                self.assertGreater(path.stat().st_size, 5000)
+                self.assertEqual(leagues.load(self.root), {"KALSHI": {"tried_ms": 5, "code": None, "at_ms": 5, "rows": large},
+                                                           "SX_BET": {"tried_ms": now, "code": "LIST_TOO_LARGE", "at_ms": None, "rows": []}})
+            leagues.save(self.root, "KALSHI", now_ms=8, rows=[large[0] | {"name": "x" * 6000}])  # nor its own, when the next is too large
+            kalshi = leagues.load(self.root)["KALSHI"]
+            self.assertEqual((kalshi["at_ms"], kalshi["tried_ms"], kalshi["code"], kalshi["rows"]), (5, 8, "LIST_TOO_LARGE", large))
+            self.assertEqual(leagues.choose(self.root, "KALSHI", "soccer", ["S"])[0], [{"code": "S", "name": large[0]["name"]}])
+            shown = {view["provider"]: (view["available"], view["code"], view.get("at_ms")) for view in leagues.show(self.root, "Soccer")}
+            self.assertEqual((shown["KALSHI"], shown["SX_BET"]), ((True, "LIST_TOO_LARGE", 5), (False, "LIST_TOO_LARGE", None)))
+            leagues.save(self.root, "KALSHI", now_ms=9, rows=[row])  # with room again both are there
+            leagues.save(self.root, "SX_BET", now_ms=9, rows=[row])
+            self.assertEqual([entry["code"] for entry in leagues.load(self.root).values()], [None, None])
+            path.write_text(path.read_text() + " " * (5000 + leagues._NOTES))
+            self.assertEqual(leagues.load(self.root), {})
 
     async def test_a_damaged_file_does_not_stop_the_search(self):
         (self.root / leagues._FILE).write_text(json.dumps({"KALSHI": {"at_ms": 5, "tried_ms": self.now, "rows": []}}))
