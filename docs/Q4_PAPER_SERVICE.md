@@ -293,10 +293,10 @@ coda. Un canale bloccato o chiuso non ferma il programma. Invii esterni
 - **Livello.** `CRITICAL` chiede qualcuno adesso: rifiuto di un provider (`FEED_DENIED`), incidente aperto o cambiato, risultato
   inutilizzabile, blocco generale, valutazione rifiutata, poco spazio (`ROOM_LOW`), arresto con un motivo, avvio dopo un arresto
   anomalo, book troppo sottile per calcolare le protezioni. Tutto il resto è `ORDINARY`, stop loss compreso: è il motore che fa il suo lavoro.
-- **Ripresa.** Il lettore conserva `cursor` e richiede con `after`: non perde e non ripete nulla, anche dopo una disconnessione o un
-  riavvio. L'identità di un avviso è la coppia conto/`seq`. Un cursore oltre la fine è `ENGINE_PAGE`: il registro è stato ripristinato da
-  una copia, si riparte da 0. Se dopo il ripristino il registro ha già superato il vecchio cursore il rifiuto non c'è: fa fede l'avviso
-  `SERVICE_RESTORED`.
+- **Ripresa.** Il lettore conserva `cursor` e `history` dell'ultima risposta e richiede con `after` e `history`: non perde e non ripete nulla,
+  anche dopo una disconnessione o un riavvio. `after` senza `history` è rifiutato (`ENGINE_HISTORY`). Un ripristino da una copia comincia
+  un'altra storia: la risposta ha `reset: true` e riparte dall'inizio, anche se il registro ha già superato il vecchio cursore.
+  L'identità di un avviso è conto, `history` e `seq` insieme. Non si riconosce una copia rimessa a mano, senza `restore`.
 - **Filtri.** `level`, `kinds`, `strategy`, `from_ms` compreso, `to_ms` escluso; `chosen: true` toglie ciò che l'operatore ha spento.
 - **Non eseguito** (`NOT_EXECUTED`, con `reason`): un budget, un limite, la commissione massima o un esito opposto hanno fermato un acquisto. È
   detto una volta per strategia e motivo, fino al prossimo scambio o a un nuovo `start`. Una strategia già piena, in pausa o al limite

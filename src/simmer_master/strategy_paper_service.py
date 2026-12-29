@@ -1143,7 +1143,7 @@ _REQUESTS = {
     "results": (set(), {"strategy", "group", "from_ms", "to_ms", "by"}),
     "positions": (set(), {"strategy", "group", "from_ms", "to_ms", "after", "limit", "csv"}),
     "report": (set(), set()), "events": (set(), {"after", "limit", "notices"}), "incidents": (set(), {"limit"}),
-    "notifications": (set(), {"after", "limit", "level", "kinds", "strategy", "from_ms", "to_ms", "chosen"}), "choose_notices": (set(), {"mute", "summary"}),
+    "notifications": (set(), {"after", "history", "limit", "level", "kinds", "strategy", "from_ms", "to_ms", "chosen"}), "choose_notices": (set(), {"mute", "summary"}),
     "markets": (set(), set()), "digest": (set(), set()), "digest_seen": ({"through"}, set()),
 }
 

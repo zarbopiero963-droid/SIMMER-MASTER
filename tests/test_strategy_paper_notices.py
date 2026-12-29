@@ -9,7 +9,9 @@ import unittest
 
 from simmer_master import strategy_paper as module
 from simmer_master import strategy_paper_service as service
-from simmer_master.strategy_paper import EngineError
+from simmer_master.execution.paper import PaperLedger
+from simmer_master.strategy_paper import EngineError, PaperStrategyEngine
+from simmer_master.strategy_paper_backup import backup, restore
 from simmer_master.strategy_paper_service import PaperService, Room, load_config, open_accounts, operate
 from test_strategy_paper import EngineTests, book, branch, cond, recipe
 from test_strategy_paper_management import McpTests
@@ -57,25 +59,59 @@ class NoticeTests(EngineTests):
         self.assertEqual(self.kinds(strategy="nobody"), [])
 
     def test_a_reader_that_goes_away_loses_and_repeats_nothing(self):
-        cursor, seen = 0, []
+        cursor, history, seen = 0, None, []
         for turn in range(4):
             for n in range(5):
                 self.engine.note("ROOM_LOW" if n % 2 else "FEED_UP", now_ms=turn * 10 + n + 1)  # FEED_UP is not a notice
             if turn == 2:
                 self.engine = self.reopen()
             while True:
-                got = self.engine.notifications(after=cursor, limit=1)
+                got = self.engine.notifications(after=cursor, history=history, limit=1)
+                self.assertFalse(got["reset"])
                 seen += [row["seq"] for row in got["notifications"]]
-                cursor = got["cursor"]
+                cursor, history = got["cursor"], got["history"]
                 if not got["more"]:
                     break
-            self.assertEqual(self.engine.notifications(after=cursor), got | {"notifications": [], "cursor": cursor, "more": False})
+            self.assertEqual(self.engine.notifications(after=cursor, history=history), got | {"notifications": [], "cursor": cursor, "more": False})
         self.assertEqual((seen, len(seen)), (sorted(set(seen)), 8))
         self.assertEqual(cursor, 20)  # also over what is no notice, or the same events would be read again each time
         self.assertFalse(self.engine.notifications(limit=8)["more"])
         self.assertTrue(self.engine.notifications(limit=7)["more"])
         with self.assertRaisesRegex(EngineError, "^ENGINE_PAGE$"):
-            self.engine.notifications(after=21)
+            self.engine.notifications(after=21, history=history)
+        for after, wrong, code in ((5, None, "ENGINE_HISTORY"), (5, 7, "ENGINE_PAGE")):
+            with self.assertRaisesRegex(EngineError, f"^{code}$"):
+                self.engine.notifications(after=after, history=wrong)
+
+    def test_a_ledger_put_back_that_has_grown_past_the_cursor_is_another_history(self):
+        """Codex 8185025982: read up to 20, put back a copy with 10, write 15 more before the next reading."""
+        config = {"root": str(self.root), "accounts": [{"account": "a", "provider": "KALSHI", "opening_cash": "100", "fee_rate": "0", "freshness_ms": 60000}]}
+        engine = open_accounts(config)["a"][2]
+        for n in range(10):
+            engine.note("ROOM_LOW", now_ms=n + 1)
+        copies = self.root / "copies"
+        copies.mkdir(mode=0o700)
+        backup(config, copies / "one", now_ms=11)
+        for n in range(10, 20):
+            engine.note("ROOM_LOW", now_ms=n + 1)
+        read = engine.notifications()
+        self.assertEqual((read["cursor"], read["reset"]), (20, False))
+        histories = {read["history"]}
+        for turn in range(2):  # the same copy twice: two histories
+            moved = config | {"root": str(self.root / f"moved{turn}")}
+            os.mkdir(moved["root"], 0o700)
+            restore(moved, copies / "one", now_ms=100 + turn)
+            engine = open_accounts(moved)["a"][2]
+            for n in range(15):
+                engine.note("ROOM_LOW", now_ms=200 + n)
+            got = engine.notifications(after=read["cursor"], history=read["history"])
+            self.assertEqual((got["reset"], [row["seq"] for row in got["notifications"]], got["cursor"]), (True, list(range(1, 27)), 26))
+            self.assertEqual(engine.notifications(after=26, history=got["history"]), got | {"reset": False, "notifications": []})
+            histories.add(got["history"])
+        self.assertEqual(len(histories), 3)
+        new = PaperStrategyEngine(PaperLedger(self.root / "copies", "b", mode="PAPER", opening_cash="100", fee_rate="0", freshness_ms=60000))
+        new.note("ROOM_LOW", now_ms=9)  # a ledger born again, without a copy
+        self.assertTrue(new.notifications(after=1, history=read["history"])["reset"])
 
     def test_reading_writes_nothing(self):
         self.add("s", ALWAYS)

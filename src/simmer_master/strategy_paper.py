@@ -1797,12 +1797,21 @@ class PaperStrategyEngine:
         return (f" AND ({_IS_CRITICAL} OR kind NOT IN (SELECT value FROM json_each(?)) AND seq>coalesce((SELECT value FROM json_each(?) WHERE key=kind),0))",
                 (_json(choice["mute"]), _json(choice["from"])))
 
-    def notifications(self, *, after=0, limit=100, level=None, kinds=None, strategy=None, from_ms=None, to_ms=None, chosen=False):
-        """The history of the notices, oldest first. `seq` never changes and never comes back: a reader that asks again
-        with after=cursor loses and repeats nothing, also after it was away or the program was restarted."""
+    @staticmethod
+    def _history_id(con):
+        """Which history the numbers belong to: a ledger put back from a copy starts another one, even when it has grown past the old numbers."""
+        born = con.execute("SELECT stamp FROM ps_events ORDER BY seq LIMIT 1").fetchone()
+        back = con.execute("SELECT seq,stamp FROM ps_events WHERE kind='SERVICE_RESTORED' ORDER BY seq DESC LIMIT 1").fetchone()
+        return _digest(["ps-history-v1", born, back])[:16]
+
+    def notifications(self, *, after=0, history=None, limit=100, level=None, kinds=None, strategy=None, from_ms=None, to_ms=None, chosen=False):
+        """The history of the notices, oldest first. A reader that asks again with after=cursor and the same history loses and
+        repeats nothing, also after it was away or the program was restarted. After a restore the answer says `reset` and starts again."""
         if (type(after) is not int or after < 0 or type(limit) is not int or not 1 <= limit <= 100 or type(chosen) is not bool
-                or level not in (None, "CRITICAL", "ORDINARY")):
+                or type(history) not in (str, type(None)) or level not in (None, "CRITICAL", "ORDINARY")):
             raise EngineError("ENGINE_PAGE")
+        if after and history is None:
+            raise EngineError("ENGINE_HISTORY")  # a number alone may be of a ledger that was replaced
         if kinds is not None and (type(kinds) not in (list, tuple) or not kinds or any(type(kind) is not str or kind not in _NOTICES for kind in kinds)):
             raise EngineError("ENGINE_NOTICES")
         where, values = "", []
@@ -1817,14 +1826,16 @@ class PaperStrategyEngine:
             if chosen:
                 more, others = self._chosen(con)
                 where, values = where + more, [*values, *others]
-            last = con.execute("SELECT coalesce(max(seq),0) FROM ps_events").fetchone()[0]
+            last, now = con.execute("SELECT coalesce(max(seq),0) FROM ps_events").fetchone()[0], self._history_id(con)
+            reset = history not in (None, now)
+            after = 0 if reset else after
             if after > last:
-                raise EngineError("ENGINE_PAGE")  # of another ledger, or of one put back from a copy: start again from 0
+                raise EngineError("ENGINE_PAGE")
             rows = self._events(con, after, limit + 1, True, where, values)
             critical = {seq for seq, in con.execute(f"SELECT seq FROM ps_events WHERE seq IN (SELECT value FROM json_each(?)) AND {_IS_CRITICAL}",
                                                     (_json([row["seq"] for row in rows]),))}
             page = [row | {"level": "CRITICAL" if row["seq"] in critical else "ORDINARY"} for row in rows[:limit]]
-            return {"notifications": page, "cursor": page[-1]["seq"] if len(rows) > limit else last, "more": len(rows) > limit,
+            return {"notifications": page, "cursor": page[-1]["seq"] if len(rows) > limit else last, "more": len(rows) > limit, "history": now, "reset": reset,
                     "choice": {name: value for name, value in self._choice(con).items() if name in ("mute", "summary")}}
 
     def summarize(self, *, now_ms):

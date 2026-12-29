@@ -117,12 +117,13 @@ ACTIONS = {
                     {"through": {"type": "integer", "minimum": 0}}, ()),
     "events": ("read", "Recorded facts in order. notices=true keeps only what an operator should know.",
                {"after": {"type": "integer", "minimum": 0}, "limit": _COUNT, "notices": {"type": "boolean"}}, ("after", "limit", "notices")),
-    "notifications": ("read", "The history of the notices, oldest first, each with its level: CRITICAL asks for somebody now. Ask again with after=cursor:"
-                      " nothing is lost or repeated, also after a restart. ENGINE_PAGE for a cursor beyond the end: the ledger was put back from a copy, start from 0.",
-                      {"after": {"type": "integer", "minimum": 0}, "limit": _COUNT, "level": {"type": "string", "enum": ["CRITICAL", "ORDINARY"]},
+    "notifications": ("read", "The history of the notices, oldest first, each with its level: CRITICAL asks for somebody now. Ask again with after=cursor and"
+                      " the history of the last answer: nothing is lost or repeated, also after a restart. reset=true: the ledger was put back from a copy and these start again from"
+                      " its beginning. A notice is identified by account, history and seq together.",
+                      {"after": {"type": "integer", "minimum": 0}, "history": _TEXT, "limit": _COUNT, "level": {"type": "string", "enum": ["CRITICAL", "ORDINARY"]},
                        "kinds": _KINDS, "strategy": _TEXT, "from_ms": {"type": "integer", "minimum": 0}, "to_ms": {"type": "integer", "minimum": 0},
                        "chosen": {"type": "boolean", "description": "Leave out the kinds that the operator turned off"}},
-                      ("after", "limit", "level", "kinds", "strategy", "from_ms", "to_ms", "chosen")),
+                      ("after", "history", "limit", "level", "kinds", "strategy", "from_ms", "to_ms", "chosen")),
     "accounts": ("read", "The accounts this client may read, with provider and its permissions on each.", {}, ()),
     "choose_notices": ("run", "Which ordinary notices the program does not deliver, and how often it writes a SUMMARY; it replaces the choice before."
                        " Critical ones cannot be turned off, and everything stays in notifications.",
