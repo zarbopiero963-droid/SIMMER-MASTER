@@ -1120,6 +1120,8 @@ _REQUESTS = {
     "order_rules": ({"strategy", "rules"}, set()), "order_group_rules": ({"group", "rules"}, set()),
     "cashout": ({"strategy", "request", "expires_after_s"}, {"quantity"}),
     "halt": (set(), set()), "release": (set(), set()),
+    "results": (set(), {"strategy", "group", "from_ms", "to_ms", "by"}),
+    "positions": (set(), {"strategy", "group", "from_ms", "to_ms", "after", "limit", "csv"}),
     "report": (set(), set()), "events": (set(), {"after", "limit", "notices"}), "incidents": (set(), {"limit"}),
     "markets": (set(), set()), "digest": (set(), set()), "digest_seen": ({"through"}, set()),
 }

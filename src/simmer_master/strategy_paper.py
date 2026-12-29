@@ -19,6 +19,7 @@ from .replay.strategy_rules import OfflineRuleStream, compile_replay_strategy
 from .replay.tapes import TapeError, ident
 from .storage.journal import KEY, match
 from .strategy_config import identifier
+from . import strategy_paper_results as outcomes
 from .strategy_rules import Observation
 
 _ZERO = Fraction(0)
@@ -1435,13 +1436,13 @@ class PaperStrategyEngine:
             return "MAX_QUANTITY"
         if row["entries"] >= spec["max_positions"]:
             return "MAX_POSITIONS"
-        status, over = self._trade(con, row, side, wanted, snapshot, now_ms, key, spec, cap)
+        status, over = self._trade(con, row, side, wanted, snapshot, now_ms, key, spec, cap, pending["ask"])
         return over or "BUY_" + status
 
-    def _trade(self, con, row, side, quantity, snapshot, now_ms, key, budget=None, cap=None):
+    def _trade(self, con, row, side, quantity, snapshot, now_ms, key, budget=None, cap=None, ask=None):
         """What a rule decided. Nothing exchanged leaves no receipt: a rule always true would add one per book."""
         con.execute("SAVEPOINT ps_rule")
-        receipt = self._fill(con, row, side, quantity, snapshot, now_ms, key, "RULE", cap)
+        receipt = self._fill(con, row, side, quantity, snapshot, now_ms, key, "RULE", cap, {"decided_ask": ask} if ask else {})
         status, over = receipt["status"], None
         if budget:
             over = self._over_budget(con, row["id"], budget)
@@ -1551,6 +1552,41 @@ class PaperStrategyEngine:
                 "markets": [{"strategies": names, "basis": str(spent), "realized_net": str(result), "budget_left": str(max(
                     _ZERO, self._allowance({"budget": spec["market_budget"]}, result) - spent))}
                     for spent, result, names in self._market_accounts(con, group).values()]}
+
+    def results(self, *, strategy=None, group=None, from_ms=None, to_ms=None, by=None):
+        """What was realized in a period, by the whole account, a group or a strategy: see strategy_paper_results."""
+        if by is not None and (type(by) is not str or by not in outcomes.GROUPINGS):
+            raise EngineError("ENGINE_RESULTS")
+        moves, closed, capital = self._outcomes(strategy, group, from_ms, to_ms)
+        return outcomes.results(moves, closed, since=from_ms, until=to_ms, by=by, capital=capital)
+
+    def positions(self, *, strategy=None, group=None, from_ms=None, to_ms=None, after=0, limit=100, csv=False):
+        """The closed positions of the same choice, oldest first."""
+        if type(after) is not int or after < 0 or type(limit) is not int or not 1 <= limit <= 100 or type(csv) is not bool:
+            raise EngineError("ENGINE_PAGE")
+        _, closed, _ = self._outcomes(strategy, group, from_ms, to_ms)
+        return outcomes.positions(closed, since=from_ms, until=to_ms, after=after, limit=limit, as_csv=csv)
+
+    def _outcomes(self, strategy, group, since, until):
+        """(money, closed positions, capital) of one strategy, of a group with its hedges, or of the account."""
+        if None not in (strategy, group):
+            raise EngineError("ENGINE_RESULTS")
+        for stamp in (since, until):
+            if stamp is not None:
+                _ts(stamp)
+        if None not in (since, until) and since >= until:
+            raise EngineError("ENGINE_RESULTS")
+        with self._ledger._connect() as con:
+            self._replay(con)
+            if strategy is not None:
+                row = self._row(con, strategy)
+                names, capital = {row["id"]}, _decimal(json.loads(row["spec"])["budget"])
+            elif group is not None:
+                name, spec, _ = self._group(con, group)
+                names, capital = {row["id"] for row in self._members(con, name)}, _decimal(spec["budget"])
+            else:
+                names, capital = {name for name, in con.execute("SELECT id FROM ps_strategies")}, self._ledger.initial
+            return *outcomes.read(con, names), capital
 
     def digest(self, client, *, now_ms):
         """What happened since the summary this client last confirmed with digest_seen(). Reading confirms nothing."""
