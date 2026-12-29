@@ -4,7 +4,11 @@ from collections import Counter
 from contextlib import redirect_stderr, redirect_stdout
 from fractions import Fraction as F
 import io
+import itertools
 import json
+import threading
+import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import AsyncMock, patch
 
@@ -283,6 +287,30 @@ class SourceTests(ServiceCase):
             await self.until(lambda: self.strategy(engine)["quantity"] == "2")
         self.assertEqual(F(self.strategy(engine)["basis"]), 1)
 
+    async def test_two_accounts_on_a_moving_book_do_not_refuse_each_other(self):
+        """#297 R2 B1, from the program: every read finds a newer book, and the reads of the two overlap."""
+        engines, number, lock = {name: self.open("SX_BET", name) for name in ("one", "two")}, itertools.count(1), threading.Lock()
+        for engine in engines.values():
+            self.add_sx(engine)
+        world, sent = self.sx, SXWorld.__call__
+
+        def moving(this, method, url, pairs):
+            if "/orderbook-v3/" not in url:
+                return sent(this, method, url, pairs)
+            with lock:
+                version = next(number)
+                this.versions = [f"{version:06}"]
+                answer = sent(this, method, url, pairs)
+            time.sleep(0.002 * (version % 3))
+            return answer
+        with patch.object(SXWorld, "__call__", moving):
+            program = service.PaperService({name: ("SX_BET", 60000, engine) for name, engine in engines.items()}, poll_ms=1000,
+                                           readers={"SX_BET": world.reader()}, open_socket=None)
+            program.poll, self.program = FAST, program
+            async with self.running(program):
+                await self.until(lambda: len(program.status()["feeds"]) == 2 and min(feed["accepted"] for feed in program.status()["feeds"]) >= 12)
+                self.assertEqual([feed["refused"] for feed in program.status()["feeds"]], [0, 0])
+
     async def test_a_status_that_says_neither_open_nor_over_does_nothing(self):
         engine = self.open("SX_BET", "sx")
         self.add_sx(engine)
@@ -328,6 +356,12 @@ class SourceTests(ServiceCase):
         other.tokens = {}
         other._offer_both(now(), ("001", *book), ("001", *book))
         self.assertNotEqual(other.view["code"], "BOOK_VERSION_BACK")  # each market has its own
+        # #297 R2: two accounts read the same market each by itself, and one can start before the other and end after it.
+        beside = SXBetSource(self.program, self.open("SX_BET", "beside"), {"market": A}, 60000)
+        beside.tokens = {ONE: 0}
+        for version, source in (("020", source), ("019", beside), ("021", source), ("020", beside)):
+            source._offer_both(now(), (version, *book), (version, *book))
+            self.assertNotEqual(source.view["code"], "BOOK_VERSION_BACK")
 
     async def test_without_a_key_there_are_no_prices_and_nothing_is_asked(self):
         for number, reader in enumerate((None, "public")):
@@ -503,11 +537,24 @@ class SelectionTests(unittest.TestCase):
         first, second, third = ([row(market)] for market in (A, B, "0x" + "c" * 64))
         self.assertEqual(len(self.scan({"": (first, "a"), "a": (second, "b"), "b": (third, None)})[0]), 3)
         self.assertEqual(len(self.scan({"": (first, "a"), "a": ([], "b"), "b": (second, None)})[0]), 2)  # an empty page is not the end either
-        for pages, asked in (({"": (first, "a"), "a": (second, "a")}, 2), ({"": ([], "a"), "a": (second, "b"), "b": (third, "a")}, 3), ({"": ([], "a"), "a": ([], "a")}, 2)):
+        for pages, asked in (({"": (first, "a"), "a": (second, "a")}, 2), ({"": ([], "a"), "a": (second, "b"), "b": (third, "a")}, 3), ({"": ([], "a"), "a": ([], "a")}, 2),
+                             ({"": (first, "a"), "a": (first, "a")}, 2)):  # the last one: a provider that does not look at the cursor
             with self.subTest(pages=pages):
                 with self.assertRaisesRegex(ServiceError, "^SELECTION_PAGES_REPEATED$"):
                     self.scan(pages)
                 self.assertEqual(self.asked, asked)
+
+    def test_two_leagues_can_have_the_same_cursors(self):
+        rows = {("30", None): (A, "a"), ("30", "a"): (B, None), ("31", None): ("0x" + "c" * 64, "a"), ("31", "a"): ("0x" + "d" * 64, None)}
+
+        class Rest:
+            priced = True
+
+            def read(self, operation, *, leagueId, paginationKey=None, **_):
+                market, cursor = rows[str(leagueId), paginationKey]
+                return SimpleNamespace(data={"markets": [row(market, leagueId=leagueId)]}, cursor=cursor)
+        selection = SXBetSource.check_selection({"series": ["30", "31"], "side": "yes", "from_h": 0, "within_h": 1, "start": True})
+        self.assertEqual(len(SXBetSource.select(Rest(), selection, now=self.NOW)[0]), 4)
 
     def test_the_same_market_twice_means_that_the_list_moved(self):
         for again in (row(), row(gameTime=3000), row(A.upper().replace("0X", "0x"))):
@@ -517,7 +564,7 @@ class SelectionTests(unittest.TestCase):
 
     def test_with_an_exclusion_the_event_must_be_known(self):
         without = {name: value for name, value in row().items() if name != "sportXeventId"}
-        for changed in (without, row(sportXEventId="L2")):
+        for changed in (without, row(sportXEventId="L2"), row(sportXeventId=""), row(sportXeventId=" "), row(sportXEventId="")):
             with self.subTest(changed=changed):
                 self.assertEqual(self.choose([changed], exclude=["L9"]), ([], Counter({"EVENT_UNKNOWN": 1})))
                 self.assertEqual(len(self.choose([changed])[0]), 1)

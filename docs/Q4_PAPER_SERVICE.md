@@ -376,7 +376,7 @@ accompagna solo il book. Prima di ogni altra lettura si verificano rete e decima
   prezzo di vendita dell'altro: uno meno il suo. L'importo diventa quote dividendo per il prezzo, arrotondate per difetto al
   milionesimo. Fonte: [The order book](https://docs.sx.bet/developers/order-book.md), il cui esempio è una prova di regressione.
 - **Book valido.** Come Kalshi: book, stato del mercato, book, e conta solo ciò che c'era in entrambi. In più la versione pubblicata
-  non può tornare indietro (`BOOK_VERSION_BACK`), anche se il feed viene riaperto. L'ultima versione è ricordata finché il programma è
+  non può tornare indietro (`BOOK_VERSION_BACK`), anche se il feed viene riaperto. Ogni conto confronta solo i book letti da sé. L'ultima versione è ricordata finché il programma è
   acceso: **subito dopo un riavvio** una copia vecchia, se il provider la dà in entrambe le letture, non si riconosce. Il provider non dà l'ora del book: vale quella locale, e `freshness_ms` si sceglie come per Kalshi.
 - **Risultato.** Solo `outcome` con `reportedDate` su un mercato `INACTIVE`: 1, 2, oppure 0 (annullato), che restituisce il costo delle
   quote ancora in mano. Ogni altro valore è `RESULT_UNUSABLE`: la posizione resta. Un mercato `ACTIVE` con un risultato, o con uno stato

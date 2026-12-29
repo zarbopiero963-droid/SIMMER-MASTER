@@ -725,8 +725,8 @@ class SXBetSource(_Polled):
 
     @property
     def version(self):
-        """The newest book seen. Of the program, as the time of a game: a feed is opened again."""
-        return self.service.versions.get((self.provider, self.name()), "")
+        """The newest book this account saw, also through a feed opened before. Another account reads by itself: neither is late for the other."""
+        return self.service.versions.get((self.engine._ledger.account, self.name()), "")
 
     async def _game_or_start(self, live, start, codes):
         """The start is on the row that the prices need anyway. What the provider tells of a live game is not verified: not used."""
@@ -797,6 +797,8 @@ class SXBetSource(_Polled):
                 begun = True
                 page = rest.read("getActiveMarkets", leagueId=int(league), pageSize=100, **kinds,
                                  **({} if cursor is None else {"paginationKey": cursor}))
+                if page.cursor in asked:
+                    raise ServiceError("SELECTION_PAGES_REPEATED")  # the end is told by its absence, not by a page that comes back
                 for row in page.data["markets"]:
                     if row.get("leagueId") != int(league) or kinds and row.get("type") not in kinds["type"]:
                         raise ServiceError("SELECTION_FILTER_IGNORED")
@@ -805,8 +807,6 @@ class SXBetSource(_Polled):
                     rows[row["marketHash"].lower()] = row
                 if page.cursor is None:
                     break
-                if page.cursor in asked:
-                    raise ServiceError("SELECTION_PAGES_REPEATED")  # the end is told by its absence, not by a page that comes back
                 cursor = page.cursor
                 asked.add(cursor)
             else:
@@ -814,7 +814,7 @@ class SXBetSource(_Polled):
         found, second = [], selection["side"] == "no"
         for market, row in rows.items():
             start, name = row.get("gameTime"), row.get("outcomeTwoName" if second else "outcomeOneName")
-            event = {row[field] for field in ("sportXeventId", "sportXEventId") if type(row.get(field)) is str}
+            event = {row[field] if type(row[field]) is str and _EVENT.fullmatch(row[field]) else None for field in ("sportXeventId", "sportXEventId") if field in row}
             if type(start) is not int or start <= 0:
                 left["NO_SINGLE_START"] += 1
             elif not now + selection["from_h"] * 3600000 < start * 1000 <= now + selection["within_h"] * 3600000:
@@ -823,7 +823,7 @@ class SXBetSource(_Polled):
                 left["NOT_ACTIVE"] += 1
             elif not cls._whole(row):
                 left["TYPE"] += 1
-            elif "exclude" in selection and len(event) != 1:
+            elif "exclude" in selection and (len(event) != 1 or None in event):
                 left["EVENT_UNKNOWN"] += 1  # it could be one of those excluded
             elif _excluded(selection, {market, *event}, {name}):
                 left["EXCLUDED"] += 1
@@ -875,7 +875,7 @@ class SXBetSource(_Polled):
         (older, *early), (newer, *late) = first, second
         if not self.version <= older <= newer:
             return self._refuse("BOOK_VERSION_BACK")  # an older copy: what it shows may be gone
-        self.service.versions[self.provider, market] = newer
+        self.service.versions[self.engine._ledger.account, market] = newer
         if not any(here and there for here, there in zip(early[0], late[0], strict=True)):
             return self._refuse("BOOK_EMPTY" if early == late else "BOOK_CHANGED_BETWEEN_READS")
         proof = PollEvidence(self.provider + "_REST", market, early != late)
@@ -945,7 +945,7 @@ class PaperService:
         self.accounts, self.poll, self.readers = accounts, poll_ms / 1000, readers
         self.game_turn = asyncio.Lock()
         self.game_seen = {}  # (source, market) -> newest time its provider told of the game
-        self.versions = {}  # (provider, market) -> newest book, where the provider numbers them
+        self.versions = {}  # (account, market) -> newest book, where the provider numbers them
         self.publish, self.notify, self.clock, self.open_socket = publish, notify, clock, open_socket
         self.started, self.sources, self.unbound, self.leaving = clock(), {}, {}, []
         self.searches, self.searching = {}, None  # (account, group) -> how the last search for markets went
