@@ -1,0 +1,68 @@
+# Catalogo dei provider
+
+Che cosa pubblicano i provider, tenuto aggiornato da solo in un file privato: sport, campionati, partite, mercati con esiti e prezzi.
+**Non serve un conto PAPER**, né una strategia o una chiave; non crea, modifica o avvia nulla. Funziona anche a strategie ferme o con una
+ripresa in sospeso, perché non apre i ledger.
+
+Stato: codice e prove offline con dati finti. **Nessuna prova con i provider veri, su Windows o con un client MCP vero.**
+
+## Uso
+
+```
+simmer-master-catalog run    --folder CARTELLA            # resta acceso e aggiorna, ogni 30 minuti
+simmer-master-catalog once   --folder CARTELLA            # una lettura, poi termina
+simmer-master-catalog status --folder CARTELLA
+simmer-master-catalog search --folder CARTELLA --filter kind=LEAGUE --filter sport=Soccer
+simmer-master-catalog mcp    --folder CARTELLA            # server STDIO, solo lettura del file
+```
+
+- La cartella deve esistere ed essere solo del catalogo; su Linux privata (`0700`). Su Windows il programma non controlla i permessi: usarne una nel profilo dell'utente.
+- `--providers KALSHI SX_BET SX_BET_TORONTO` (senza: i primi due), `--every-minutes` 5–1440, `--keep-days` 30, `--max-mib` 1024,
+  `--min-memory-mib` e `--min-disk-mib` (spenti a 0). Un valore che non si riesce a leggere non basta mai: su Windows la memoria oggi non si
+  legge, quindi `--min-memory-mib` ferma ogni lettura con `MEMORY_UNKNOWN`.
+- Un solo programma per cartella (`ALREADY_RUNNING`, codice 4). `mcp`, `status` e `search` leggono insieme a lui.
+
+## Che cosa c'è
+
+| Provider | Elenco letto | Prezzi |
+|---|---|---|
+| Kalshi | serie della categoria Sports e loro eventi aperti, con i mercati | quelli pubblicati con l'elenco |
+| SX Bet, SX Bet Toronto | sport, campionati con eventi aperti, mercati attivi | `null`, con `NEED_A_READ_KEY`: servono una chiave e un'altra lettura |
+| Polymarket | niente: `LIST_NOT_SUPPORTED` | – |
+
+- Codici, nomi e stati sono quelli del provider. Lo stesso campionato ha codici diversi in provider diversi e nessuno li abbina. Una serie Kalshi è
+  di solito un campionato **con un tipo di mercato**.
+- Un dato non pubblicato è `null`, mai zero. L'inizio di un evento Kalshi manca se il provider ne pubblica due diversi.
+- **I prezzi sono vecchi per natura**: `last_ms` dice di quando. Servono a guardare; il motore PAPER decide solo sui propri book dal vivo.
+
+## Completa, parziale, sparita
+
+- Ogni pagina è scritta per intero o per niente. Se la lettura si ferma, ciò che è stato letto vale e `status` dice perché (`code`), con l'ora
+  dell'ultima lettura completa.
+- **Completa** vuol dire arrivata all'ultima pagina, non fotografia di un istante. Se un mercato compare in due pagine l'elenco si è mosso durante la lettura:
+  `LIST_CHANGED_WHILE_READ`, non è considerata completa.
+- Solo una lettura completa può dire che qualcosa non c'è più: diventa `NOT_OBSERVED`, che **non significa chiuso**. I mercati spariti vengono
+  allora chiesti per codice, fino a 300 per lettura; se il provider risponde, `state` riporta la sua parola e `over` è vero solo se c'è un esito finale.
+- Ogni elenco (`scope`) vale per sé: ciò che manca in uno ma c'è in un altro resta osservato.
+- `new_since_ms` trova ciò che è comparso dopo la prima lettura completa del suo elenco. La prima volta tutto è nuovo, quindi niente lo è.
+- Ciò che non è più in nessun elenco si dimentica dopo `--keep-days`; se torna, risulta nuovo.
+
+## Guasti
+
+- Rete o risposta non valida: nuovo tentativo dopo 15 minuti, gli altri provider proseguono. Limite di frequenza: si aspetta quanto chiede il provider, al massimo un giorno.
+  Accesso rifiutato (401, 403, 451) o certificato non valido: non si richiede più fino al prossimo avvio.
+- Un riavvio non rilegge prima del tempo. Una lettura interrotta è segnata `INTERRUPTED`.
+- `CATALOG_FULL`, `MEMORY_…`, `DISK_…`: la lettura si ferma; ciò che c'è resta consultabile.
+- Il file è derivato: se è illeggibile (`CATALOG_UNREADABLE`) si può spostare altrove e il programma lo ricrea, senza lo storico delle prime comparse.
+
+## Client
+
+`sm_catalog_status` e `sm_catalog_search`, entrambi in sola lettura. Filtri: `kind` (`SPORT`, `LEAGUE`, `EVENT`, `MARKET`), `provider`, `sport`, `league`,
+`event`, `text`, `state`, `from_ms`, `to_ms`, `new_since_ms`, `observed`; pagine fino a 200 voci con `next`.
+
+- «Tutti i campionati di calcio»: `kind` LEAGUE, `sport` con il nome usato dal provider.
+- «Le partite di domani»: `kind` EVENT con `from_ms` e `to_ms`; «le quote»: `kind` MARKET con le stesse ore.
+- «Campionati nuovi»: `kind` LEAGUE con `new_since_ms`.
+
+Applicare una strategia ai campionati scelti resta un'azione del [programma PAPER](Q4_PAPER_SERVICE.md#campionati-per-nome), decisa e avviata da chi lo usa.
+Una voce nuova del catalogo non entra in nessun gruppo da sola.

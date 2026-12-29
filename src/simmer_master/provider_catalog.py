@@ -1,0 +1,475 @@
+"""What the providers publish, kept in one private file: sports, competitions, events, markets with their outcomes and prices.
+
+It stands alone: no PAPER account, ledger, strategy or key is needed or touched, and nothing here starts or changes one.
+Prices are those of the last reading, to look at and never to decide with: PAPER only decides on its own live books.
+What a provider does not publish stays absent. What a list no longer shows is NOT_OBSERVED, which is not the same as closed.
+"""
+from __future__ import annotations
+
+from base64 import urlsafe_b64decode, urlsafe_b64encode
+from contextlib import closing, contextmanager
+from dataclasses import dataclass, field
+from datetime import datetime
+from decimal import Decimal
+import hashlib
+import json
+import os
+from pathlib import Path
+import sqlite3
+import stat
+
+_FILE, _LOCK, _VERSION = "provider-catalog.db", "provider-catalog.lock.db", 1
+KINDS = "SPORT", "LEAGUE", "EVENT", "MARKET"
+_PAGES, _MOST_ROWS, _TEXT = 5000, 5000, 512
+_LOOKED_AT = 300  # absent markets asked for by name after a complete reading
+_KEPT_READINGS = 200  # of each provider
+_DAY = 86_400_000
+_SCHEMA = """
+CREATE TABLE items (provider TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, league TEXT, event TEXT, name TEXT, folded TEXT NOT NULL,
+ state TEXT, state_ms INTEGER, starts_ms INTEGER, source_ms INTEGER, first_ms INTEGER NOT NULL, last_ms INTEGER NOT NULL, looked_ms INTEGER,
+ later INTEGER NOT NULL, final INTEGER NOT NULL, data TEXT NOT NULL, PRIMARY KEY (provider,kind,id)) WITHOUT ROWID;
+CREATE INDEX items_league ON items(kind,provider,league);
+CREATE INDEX items_event ON items(kind,provider,event);
+CREATE INDEX items_start ON items(kind,starts_ms);
+CREATE TABLE sports (provider TEXT NOT NULL, league TEXT NOT NULL, folded TEXT NOT NULL, PRIMARY KEY (provider,league,folded)) WITHOUT ROWID;
+CREATE TABLE sightings (provider TEXT NOT NULL, scope TEXT NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, reading INTEGER NOT NULL, present INTEGER NOT NULL,
+ PRIMARY KEY (provider,scope,kind,id)) WITHOUT ROWID;
+CREATE INDEX sightings_item ON sightings(provider,kind,id,present);
+CREATE TABLE readings (id INTEGER PRIMARY KEY, provider TEXT NOT NULL, scope TEXT NOT NULL, begun_ms INTEGER NOT NULL, ended_ms INTEGER,
+ complete INTEGER NOT NULL, code TEXT, pages INTEGER NOT NULL, seen INTEGER NOT NULL, added INTEGER NOT NULL, absent INTEGER NOT NULL);
+CREATE INDEX readings_scope ON readings(provider,scope,id);
+"""
+
+
+class CatalogError(ValueError):
+    """Fixed diagnostics only."""
+
+
+@dataclass(frozen=True)
+class Item:
+    """One thing as published. ``state`` is the provider's own word; ``final``: the provider says that it is over."""
+    kind: str
+    id: str
+    name: str | None = None
+    league: str | None = None
+    event: str | None = None
+    state: str | None = None
+    starts_ms: int | None = None
+    source_ms: int | None = None
+    final: bool = False
+    sports: tuple = ()
+    data: dict = field(default_factory=dict)
+
+
+def plain(text):
+    return " ".join((text or "").split()).casefold()
+
+
+def _whole(text):
+    """Half a character cannot be sent to a client: its server would stop."""
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _name(text):
+    return text if type(text) is str and plain(text) and _whole(text) else None
+
+
+def _json(value):
+    def other(x):
+        if isinstance(x, Decimal):
+            return format(x, "f")
+        raise TypeError
+    return json.dumps(value, default=other, separators=(",", ":"), sort_keys=True)
+
+
+def private_folder(folder):
+    """An existing folder; where the system has permissions, only its owner may open it."""
+    folder = Path(folder)
+    try:
+        found = os.lstat(folder)
+    except OSError:
+        raise CatalogError("FOLDER_UNAVAILABLE") from None
+    if not stat.S_ISDIR(found.st_mode) or os.name == "posix" and (found.st_mode & 0o077 or found.st_uid != os.geteuid()):
+        raise CatalogError("FOLDER_NOT_PRIVATE")
+    return folder
+
+
+@contextmanager
+def single_writer(folder):
+    """True for one program at a time. SQLite holds the lock, on every system, and the system drops it with the process."""
+    with closing(sqlite3.connect(private_folder(folder) / _LOCK, timeout=0, isolation_level=None)) as con:
+        try:
+            con.execute("BEGIN EXCLUSIVE")
+        except sqlite3.OperationalError:
+            yield False
+            return
+        yield True
+
+
+class Catalog:
+    """The file. ``write``: by the one program that keeps it; everybody else only reads."""
+
+    def __init__(self, folder, *, write=False):
+        self.path = private_folder(folder) / _FILE
+        self._write = write
+        if write:
+            if not self.path.exists():
+                os.close(os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+            with self._open() as con:
+                con.execute("PRAGMA journal_mode=WAL")
+                if not (version := con.execute("PRAGMA user_version").fetchone()[0]) and not con.execute("SELECT 1 FROM sqlite_master").fetchone():
+                    con.execute("BEGIN IMMEDIATE")
+                    for statement in _SCHEMA.split(";\n"):
+                        if statement.strip():
+                            con.execute(statement)
+                    con.execute(f"PRAGMA user_version={version or _VERSION}")
+                    con.execute("COMMIT")
+                con.execute("UPDATE readings SET ended_ms=begun_ms, code='INTERRUPTED' WHERE ended_ms IS NULL")
+        if not self.path.exists():
+            raise CatalogError("NEVER_READ")
+
+    @contextmanager
+    def _open(self):
+        try:
+            with closing(sqlite3.connect(self.path if self._write else self.path.resolve().as_uri() + "?mode=ro", uri=not self._write, timeout=5,
+                                         isolation_level=None)) as con:
+                con.row_factory = sqlite3.Row
+                if con.execute("PRAGMA user_version").fetchone()[0] not in ((0, _VERSION) if self._write else (_VERSION,)):
+                    raise CatalogError("CATALOG_OF_ANOTHER_VERSION")
+                yield con
+        except sqlite3.Error:
+            raise CatalogError("CATALOG_UNREADABLE") from None
+
+    @contextmanager
+    def _changing(self):
+        with self._open() as con:
+            con.execute("BEGIN IMMEDIATE")
+            try:
+                yield con
+            except BaseException:
+                con.execute("ROLLBACK")
+                raise
+            con.execute("COMMIT")
+
+    def size(self):
+        return sum(os.path.getsize(path) for path in (self.path, Path(str(self.path) + "-wal")) if path.exists())
+
+    # Writing --------------------------------------------------------------
+
+    def begin(self, provider, scope, *, now_ms):
+        with self._changing() as con:
+            return con.execute("INSERT INTO readings (provider,scope,begun_ms,complete,pages,seen,added,absent) VALUES (?,?,?,0,0,0,0,0)",
+                               (provider, scope, now_ms)).lastrowid
+
+    def page(self, reading, items, *, now_ms):
+        """One page, whole or not at all. Returns how many of its markets were already in this reading: a list that moved while it was read."""
+        rows = list(items)
+        if len(rows) > _MOST_ROWS:
+            raise CatalogError("INVALID_PAGE")
+        with self._changing() as con:
+            provider, scope = con.execute("SELECT provider,scope FROM readings WHERE id=? AND ended_ms IS NULL", (reading,)).fetchone()
+            later = con.execute("SELECT 1 FROM readings WHERE provider=? AND scope=? AND complete=1 LIMIT 1", (provider, scope)).fetchone() is not None
+            again = added = seen = 0
+            for item in rows:
+                added += self._put(con, provider, item, now_ms, later)
+                old = con.execute("SELECT reading FROM sightings WHERE (provider,scope,kind,id)=(?,?,?,?)", (provider, scope, item.kind, item.id)).fetchone()
+                twice = old is not None and old[0] == reading
+                again += twice and item.kind == "MARKET"  # the event of several markets is in several pages
+                seen += not twice
+                con.execute("INSERT OR REPLACE INTO sightings VALUES (?,?,?,?,?,1)", (provider, scope, item.kind, item.id, reading))
+            con.execute("UPDATE readings SET pages=pages+1,seen=seen+?,added=added+? WHERE id=?", (seen, added, reading))
+            return again
+
+    @staticmethod
+    def _put(con, provider, item, now_ms, later):
+        if (item.kind not in KINDS or type(item.id) is not str or not 0 < len(item.id) <= _TEXT or not _whole(item.id)
+                or any(value is not None and type(value) is not int for value in (item.starts_ms, item.source_ms))):
+            raise CatalogError("INVALID_PAGE")
+        key = provider, item.kind, item.id
+        old = con.execute("SELECT state,state_ms,source_ms,first_ms,later,looked_ms FROM items WHERE (provider,kind,id)=(?,?,?)", key).fetchone()
+        if old is not None and None not in (old["source_ms"], item.source_ms) and item.source_ms < old["source_ms"]:
+            con.execute("UPDATE items SET last_ms=? WHERE (provider,kind,id)=(?,?,?)", (now_ms, *key))
+            return 0  # an older copy of the provider: what is here is newer
+        name = _name(item.name)
+        con.execute("INSERT OR REPLACE INTO items VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+            *key, item.league, item.event, name, plain(name), item.state, now_ms if old is None or old["state"] != item.state else old["state_ms"],
+            item.starts_ms, item.source_ms, now_ms if old is None else old["first_ms"], now_ms, old and old["looked_ms"],
+            later if old is None else old["later"], item.final, _json(item.data)))
+        if item.kind == "LEAGUE":
+            con.execute("DELETE FROM sports WHERE provider=? AND league=?", (provider, item.id))
+            con.executemany("INSERT INTO sports VALUES (?,?,?)", {(provider, item.id, plain(sport)) for sport in item.sports if _name(sport)})
+        return old is None
+
+    def end(self, reading, *, now_ms, code=None, keep_days=30):
+        """Only a complete reading can say that something is no longer in the list."""
+        with self._changing() as con:
+            provider, scope = con.execute("SELECT provider,scope FROM readings WHERE id=? AND ended_ms IS NULL", (reading,)).fetchone()
+            absent = 0
+            if code is None:
+                absent = con.execute("UPDATE sightings SET present=0 WHERE provider=? AND scope=? AND present=1 AND reading!=?",
+                                     (provider, scope, reading)).rowcount
+            con.execute("UPDATE readings SET ended_ms=?,complete=?,code=?,absent=? WHERE id=?", (now_ms, code is None, code, absent, reading))
+            con.execute("DELETE FROM readings WHERE provider=? AND id<=? AND id NOT IN (SELECT max(id) FROM readings WHERE complete=1 GROUP BY provider,scope)"
+                        " AND id NOT IN (SELECT id FROM readings WHERE provider=? ORDER BY id DESC LIMIT ?)", (provider, reading, provider, _KEPT_READINGS))
+            old = con.execute("SELECT i.kind,i.id FROM items i WHERE i.provider=? AND i.last_ms<? AND NOT EXISTS (SELECT 1 FROM sightings s"
+                              " WHERE (s.provider,s.kind,s.id,s.present)=(i.provider,i.kind,i.id,1))", (provider, now_ms - keep_days * _DAY)).fetchall()
+            for kind, name in old:
+                con.execute("DELETE FROM items WHERE (provider,kind,id)=(?,?,?)", (provider, kind, name))
+                con.execute("DELETE FROM sightings WHERE (provider,kind,id)=(?,?,?)", (provider, kind, name))
+                if kind == "LEAGUE":
+                    con.execute("DELETE FROM sports WHERE provider=? AND league=?", (provider, name))
+            return absent
+
+    def unexplained(self, provider, limit):
+        """Markets that no list shows and that nobody said are over: those never asked for by name first."""
+        with self._open() as con:
+            return [row[0] for row in con.execute(
+                "SELECT i.id FROM items i WHERE i.provider=? AND i.kind='MARKET' AND NOT i.final AND NOT EXISTS (SELECT 1 FROM sightings s"
+                " WHERE (s.provider,s.kind,s.id,s.present)=(i.provider,i.kind,i.id,1)) ORDER BY i.looked_ms IS NOT NULL,i.looked_ms,i.id LIMIT ?", (provider, limit))]
+
+    def places(self, provider, names):
+        """{market: (competition, start)}, which a market asked for by name does not tell again."""
+        with self._open() as con:
+            return {row[0]: (row[1], row[2]) for row in con.execute(
+                "SELECT id,league,starts_ms FROM items WHERE provider=? AND kind='MARKET' AND id IN (SELECT value FROM json_each(?))", (provider, _json(names)))}
+
+    def explain(self, provider, asked, items, *, now_ms):
+        """What the provider says of markets asked for by name. One it does not return stays as it was."""
+        with self._changing() as con:
+            for item in items:
+                if item.id not in asked or item.kind != "MARKET":
+                    raise CatalogError("INVALID_PAGE")
+                self._put(con, provider, item, now_ms, True)
+            con.executemany("UPDATE items SET looked_ms=? WHERE provider=? AND kind='MARKET' AND id=?", [(now_ms, provider, name) for name in asked])
+
+    # Reading --------------------------------------------------------------
+
+    def status(self):
+        """For every provider how its last readings went, and how much there is."""
+        with self._open() as con:
+            answer = {}
+            for provider, scope in con.execute("SELECT DISTINCT provider,scope FROM readings ORDER BY provider,scope").fetchall():
+                last = con.execute("SELECT * FROM readings WHERE provider=? AND scope=? ORDER BY id DESC LIMIT 1", (provider, scope)).fetchone()
+                good = con.execute("SELECT * FROM readings WHERE provider=? AND scope=? AND complete=1 ORDER BY id DESC LIMIT 1", (provider, scope)).fetchone()
+                view = answer.setdefault(provider, {"provider": provider, "lists": [], "held": {}})
+                view["lists"].append({
+                    "scope": scope, "last": {name: last[name] for name in ("begun_ms", "ended_ms", "code", "pages", "seen", "added", "absent")} | {
+                        "complete": bool(last["complete"])}, "complete_ms": good and good["ended_ms"]})
+            for provider, kind, held, shown in con.execute(
+                    "SELECT i.provider,i.kind,count(*),sum(EXISTS (SELECT 1 FROM sightings s WHERE (s.provider,s.kind,s.id,s.present)=(i.provider,i.kind,i.id,1)))"
+                    " FROM items i GROUP BY i.provider,i.kind").fetchall():
+                if provider in answer:
+                    answer[provider]["held"][kind] = {"known": held, "observed": shown}
+            return list(answer.values())
+
+    def search(self, kind, *, provider=None, sport=None, league=None, event=None, text=None, state=None, from_ms=None, to_ms=None,
+               new_since_ms=None, observed=True, limit=50, cursor=None):
+        """A page of things of one kind, by start and then by identity. ``new_since_ms``: seen first since then, and not in the first reading of all."""
+        texts = {"provider": provider, "sport": sport, "league": league, "event": event, "text": text, "state": state}
+        times = {"from_ms": from_ms, "to_ms": to_ms, "new_since_ms": new_since_ms}
+        if (type(kind) is not str or kind not in KINDS or any(value is not None and (type(value) is not str or not plain(value) or len(value) > _TEXT or not _whole(value)) for value in texts.values())
+                or any(value is not None and (type(value) is not int or not 0 <= value < 2**53) for value in times.values())
+                or type(observed) not in (bool, type(None)) or type(limit) is not int or not 1 <= limit <= 200):
+            raise CatalogError("INVALID_REQUEST")
+        digest = hashlib.sha256(_json([kind, texts, times, observed]).encode()).hexdigest()[:16]
+        where, values = ["i.kind=?"], [kind]
+        for name in ("provider", "league", "event", "state"):
+            if texts[name] is not None:
+                where.append("i.id=?" if name == kind.lower() else f"i.{name}=?")
+                values.append(texts[name])
+        if sport is not None:
+            where.append("i.folded=?" if kind == "SPORT" else "(i.provider," + ("i.id" if kind == "LEAGUE" else "i.league") + ") IN (SELECT provider,league FROM sports WHERE folded=?)")
+            values.append(plain(sport))
+        if text is not None:
+            where.append("instr(i.folded,?)")
+            values.append(plain(text))
+        for name, test in (("from_ms", "i.starts_ms>=?"), ("to_ms", "i.starts_ms<?"), ("new_since_ms", "i.later AND i.first_ms>=?")):
+            if times[name] is not None:
+                where.append(test)
+                values.append(times[name])
+        seen = "EXISTS (SELECT 1 FROM sightings s WHERE (s.provider,s.kind,s.id,s.present)=(i.provider,i.kind,i.id,1))"
+        if observed is not None:
+            where.append(seen if observed else "NOT " + seen)
+        if cursor is not None:
+            where.append("(coalesce(i.starts_ms,9007199254740992),i.provider,i.id)>(?,?,?)")
+            values += _place(cursor, digest)
+        with self._open() as con:
+            rows = con.execute(f"SELECT i.*,{seen} AS seen FROM items i WHERE {' AND '.join(where)}"
+                               " ORDER BY coalesce(i.starts_ms,9007199254740992),i.provider,i.id LIMIT ?", (*values, limit + 1)).fetchall()
+            more, rows = len(rows) > limit, rows[:limit]
+            return {"items": [self._view(con, row) for row in rows], "next": _mark(rows[-1], digest) if more else None}
+
+    @staticmethod
+    def _view(con, row):
+        def name(kind, code):
+            found = code and con.execute("SELECT name FROM items WHERE (provider,kind,id)=(?,?,?)", (row["provider"], kind, code)).fetchone()
+            return found[0] if found else None
+        view = {"provider": row["provider"], "kind": row["kind"], "id": row["id"], "name": row["name"], "state": row["state"],
+                "observed": "OBSERVED" if row["seen"] else "NOT_OBSERVED", "over": bool(row["final"]),
+                **{key: row[key] for key in ("starts_ms", "source_ms", "first_ms", "last_ms", "state_ms")}, **json.loads(row["data"])}
+        if row["kind"] in ("EVENT", "MARKET"):
+            view |= {"league": row["league"], "league_name": name("LEAGUE", row["league"])}
+        if row["kind"] == "MARKET":
+            view |= {"event": row["event"], "event_name": name("EVENT", row["event"])}
+        return view
+
+
+def _mark(row, digest):
+    return urlsafe_b64encode(_json([digest, 9007199254740992 if row["starts_ms"] is None else row["starts_ms"], row["provider"], row["id"]]).encode()).decode()
+
+
+def _place(cursor, digest):
+    try:
+        found, start, provider, name = json.loads(urlsafe_b64decode(cursor.encode("ascii")))
+        if found != digest or type(start) is not int or type(provider) is not str or type(name) is not str:
+            raise ValueError
+    except (AttributeError, ValueError, TypeError, RecursionError):
+        raise CatalogError("INVALID_CURSOR") from None
+    return start, provider, name
+
+
+# Providers ---------------------------------------------------------------
+
+def _ms(text):
+    return None if text is None else int(datetime.fromisoformat(text).timestamp() * 1000)
+
+
+class Kalshi:
+    """The series of the category Sports, and their open events with the markets. A series is often one competition and one type of market."""
+    scope = "category=Sports;status=open"
+    batch = 50
+    _FIELDS = ("event_ticker", "market_type", "yes_sub_title", "no_sub_title", "yes_bid_dollars", "yes_ask_dollars", "no_bid_dollars", "no_ask_dollars", "last_price_dollars",
+               "yes_bid_size_fp", "yes_ask_size_fp", "volume_fp", "volume_24h_fp", "open_interest_fp", "open_time", "close_time", "expected_expiration_time", "result")
+
+    def __init__(self, rest):
+        self.rest = rest
+
+    def pages(self):
+        series = {}
+        for row in self.rest.read("GetSeriesList", category="Sports").data["series"]:
+            if "Sports" in row.get("categories", ("Sports",)):
+                series[row["ticker"]] = row
+        if not series:
+            raise CatalogError("LIST_EMPTY")
+        rows = [Item("SPORT", plain(tag), tag) for tag in {plain(tag): tag for row in series.values() for tag in row.get("tags") or () if _name(tag)}.values()]
+        rows += [Item("LEAGUE", ticker, row.get("title"), source_ms=_ms(row.get("last_updated_ts")), sports=tuple(row.get("tags") or ()),
+                      data={"sports": row.get("tags"), "category": row.get("category")}) for ticker, row in series.items()]
+        for start in range(0, len(rows), _MOST_ROWS):
+            yield rows[start:start + _MOST_ROWS]
+        cursor = None
+        while True:
+            page = self.rest.read("GetEvents", status="open", limit=100, with_nested_markets=True, with_milestones=True, **({} if cursor is None else {"cursor": cursor}))
+            yield [item for row in page.data["events"] if row["series_ticker"] in series for item in self._event(row, page.data.get("milestones", ()))]
+            cursor = page.cursor
+            if cursor is None:
+                return
+
+    def _event(self, row, milestones):
+        known = {(stone.get("start_date"), stone.get("type")) for stone in milestones if row["event_ticker"] in stone.get("primary_event_tickers", ())}
+        (start, kind), = known if len(known) == 1 else {(None, None)}
+        begins, league = _ms(start) if kind is not None else None, row["series_ticker"]
+        yield Item("EVENT", row["event_ticker"], row.get("title"), league, starts_ms=begins, source_ms=_ms(row.get("last_updated_ts")),
+                   data={"sub_title": row.get("sub_title"), "type": kind, "category": row.get("category")})
+        for market in row.get("markets", ()):
+            yield self._market(market, league, begins)
+
+    def _market(self, row, league, begins):
+        yes, no = ({"name": row.get(side + "_sub_title"), "side": side, "token": f"kalshi.{side}.{row['ticker']}", "bid": row.get(side + "_bid_dollars"),
+                    "ask": row.get(side + "_ask_dollars")} for side in ("yes", "no"))
+        return Item("MARKET", row["ticker"], row.get("title"), league, row["event_ticker"], row["status"], begins, _ms(row.get("updated_time")),
+                    row["status"] == "finalized", data={"outcomes": [yes, no], "prices": "PUBLISHED_WITH_THE_LIST", "native": {key: row[key] for key in self._FIELDS if key in row}})
+
+    def look(self, names, known):
+        rows = self.rest.read("GetMarkets", tickers=",".join(names)).data["markets"]
+        return [self._market(row, *known[row["ticker"]]) for row in rows if row["ticker"] in known]
+
+
+class SXBet:
+    """The competitions with open events, and the active markets. Prices need a read key and are not here."""
+    scope = "markets=active"
+    batch = 30
+    _FIELDS = ("type", "line", "group1", "group2", "mainLine", "liveEnabled", "hasVolume", "isQuarterLineMarket", "outcomeVoidName", "outcome", "teamOneScore",
+               "teamTwoScore", "reportedDate")
+
+    def __init__(self, rest):
+        self.rest = rest
+
+    def pages(self):
+        sports = {row["sportId"]: row.get("label") for row in self.rest.read("getSports").data}
+        yield [Item("SPORT", plain(name), name, data={"code": code}) for code, name in {code: name for code, name in sports.items() if _name(name)}.items()]
+        rows = self.rest.read("getActiveLeagues").data
+        if not rows:
+            raise CatalogError("LIST_EMPTY")
+        leagues = {str(row["leagueId"]) for row in rows}
+        yield [Item("LEAGUE", str(row["leagueId"]), row.get("label"), sports=(sports.get(row.get("sportId")),) if _name(sports.get(row.get("sportId"))) else (),
+                    data={"sports": [sports[row["sportId"]]] if _name(sports.get(row.get("sportId"))) else None}) for row in rows]
+        cursor = None
+        while True:
+            page = self.rest.read("getActiveMarkets", pageSize=100, **({} if cursor is None else {"paginationKey": cursor}))
+            yield self._rows(page.data["markets"], leagues)
+            if page.cursor is None or page.cursor == cursor:
+                return
+            cursor = page.cursor
+
+    def _rows(self, rows, leagues=frozenset()):
+        items = {}
+        for row in rows:
+            league, event, sport = str(row["leagueId"]) if "leagueId" in row else None, row.get("sportXeventId", row.get("sportXEventId")), row.get("sportLabel")
+            if leagues and league is not None and league not in leagues:  # listed with a market only
+                items["LEAGUE", league] = Item("LEAGUE", league, row.get("leagueLabel"), sports=(sport,) if _name(sport) else (), data={"sports": [sport] if _name(sport) else None})
+            start = row.get("gameTime")
+            start = int(start) * 1000 if type(start) in (int, Decimal) and start > 0 else None
+            teams = [row.get("teamOneName"), row.get("teamTwoName")]
+            if event:
+                items["EVENT", event] = Item("EVENT", event, " - ".join(teams) if all(map(_name, teams)) else None, league, starts_ms=start, data={"teams": teams})
+            items["MARKET", row["marketHash"].lower()] = Item(
+                "MARKET", row["marketHash"].lower(), " / ".join(name for name in (row.get("outcomeOneName"), row.get("outcomeTwoName")) if _name(name)), league, event,
+                row.get("status"), start, None, row.get("outcome") is not None,
+                data={"outcomes": [{"name": row.get(key), "bid": None, "ask": None} for key in ("outcomeOneName", "outcomeTwoName")], "prices": "NEED_A_READ_KEY",
+                      "native": {key: row[key] for key in self._FIELDS if key in row}})
+        return list(items.values())
+
+    def look(self, names, known):
+        return [item for item in self._rows(self.rest.read("findMarkets", marketHashes=names).data) if item.kind == "MARKET" and item.id in names]
+
+
+ADAPTERS = {"KALSHI": Kalshi, "SX_BET": SXBet, "SX_BET_TORONTO": SXBet}
+UNSUPPORTED = {"POLYMARKET": "LIST_NOT_SUPPORTED"}
+
+
+def read_all(catalog, provider, adapter, *, clock, pause=lambda: False, room=lambda: None, keep_days=30):
+    """One reading of everything. ``pause`` waits between two requests, and ends it when true; ``room`` says why there is no more of it.
+
+    Returns its code, None when complete; an error of the provider is noted and raised again for whoever decides when to try again."""
+    reading, moved, code = catalog.begin(provider, adapter.scope, now_ms=clock()), 0, None
+    try:
+        for count, items in enumerate(adapter.pages(), 1):
+            if (code := room()) is not None:
+                break
+            moved += catalog.page(reading, items, now_ms=clock())
+            if count >= _PAGES:
+                code = "PAGE_BUDGET"
+            elif pause():
+                code = "STOPPED"
+            if code is not None:
+                break
+    except Exception as exc:
+        catalog.end(reading, now_ms=clock(), code=getattr(exc, "code", None) or (str(exc) if isinstance(exc, CatalogError) else "INVALID_RESPONSE"), keep_days=keep_days)
+        raise
+    if code is None and moved:
+        code = "LIST_CHANGED_WHILE_READ"  # something may have moved out of a page not yet read as well
+    catalog.end(reading, now_ms=clock(), code=code, keep_days=keep_days)
+    if code in (None, "LIST_CHANGED_WHILE_READ"):
+        names = catalog.unexplained(provider, _LOOKED_AT)
+        for start in range(0, len(names), adapter.batch):
+            asked = names[start:start + adapter.batch]
+            if room() is not None:
+                break
+            catalog.explain(provider, asked, adapter.look(asked, catalog.places(provider, asked)), now_ms=clock())
+            if pause():
+                break
+    return code

@@ -1,0 +1,473 @@
+"""The catalogue of the providers: pages, new and missing things, prices, interruptions, clients. Offline and synthetic."""
+from contextlib import redirect_stderr, redirect_stdout
+from decimal import Decimal
+import io
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from threading import Event
+import unittest
+from unittest.mock import patch
+
+from simmer_master import provider_catalog as module
+from simmer_master import provider_catalog_service as service
+from simmer_master.multiprovider.production_public import ReadError
+from simmer_master.multiprovider.sx_paper_read import Page
+from simmer_master.provider_catalog import Catalog, CatalogError, Item, Kalshi, SXBet, read_all, single_writer
+from simmer_master.provider_catalog_service import Keeper, answer, catalog_server, main
+
+HOUR = 3_600_000
+START = "2027-01-10T18:00:00Z"
+START_MS = 1799604000000
+
+
+def market(ticker, event, state="active", bid="0.40", **kw):
+    return {"ticker": ticker, "event_ticker": event, "market_type": "binary", "status": state, "title": "T " + ticker, "yes_sub_title": "Home", "no_sub_title": "Not Home",
+            "yes_bid_dollars": bid, "yes_ask_dollars": "0.45", "volume_24h_fp": "10.00"} | kw
+
+
+def event(ticker, series="KXA", markets=("1",), **kw):
+    return {"event_ticker": ticker, "series_ticker": series, "title": "Event " + ticker, "markets": [market(f"{ticker}-{name}", ticker, **kw) for name in markets]}
+
+
+class FakeKalshi:
+    """Pages of events as given; a cursor is the number of the next one."""
+
+    def __init__(self, *pages, series=None):
+        self.series = series or [{"ticker": "KXA", "title": "Serie A", "tags": ["Soccer"]}, {"ticker": "KXB", "title": "Bundesliga", "tags": ["Soccer"]},
+                                 {"ticker": "KXN", "title": "NBA", "tags": ["Basketball"]}]
+        self.list, self.named, self.asked, self.fail = list(pages), {}, [], {}
+
+    def read(self, operation, **values):
+        self.asked.append((operation, values))
+        if (error := self.fail.get(len(self.asked))) is not None:
+            raise error
+        if operation == "GetSeriesList":
+            return Page({"series": self.series}, None)
+        if operation == "GetMarkets":
+            return Page({"markets": [self.named[name] for name in values["tickers"].split(",") if name in self.named]}, None)
+        at = int(values.get("cursor", 0))
+        rows = self.list[at] if self.list else []
+        stones = [{"id": row["event_ticker"], "type": "soccer", "start_date": START, "primary_event_tickers": [row["event_ticker"]]} for row in rows]
+        return Page({"events": rows, "milestones": stones}, str(at + 1) if at + 1 < len(self.list) else None)
+
+
+def sx_market(name, league=30, sport=5, status="ACTIVE", event="L1", **kw):
+    return {"marketHash": "0x" + name * 64, "status": status, "leagueId": league, "sportId": sport, "sportLabel": "Soccer", "leagueLabel": "Serie A", "gameTime": 1799604000,
+            "teamOneName": "Roma", "teamTwoName": "Lazio", "outcomeOneName": "Over 2.5", "outcomeTwoName": "Under 2.5", "sportXeventId": event, "type": 2, "line": Decimal("2.5")} | kw
+
+
+class FakeSX:
+    def __init__(self, *pages):
+        self.list, self.named = list(pages), {}
+
+    def read(self, operation, **values):
+        if operation == "getSports":
+            return Page([{"sportId": 5, "label": "Soccer"}, {"sportId": 1, "label": "Basketball"}], None)
+        if operation == "getActiveLeagues":
+            return Page([{"leagueId": 30, "label": "Serie A", "sportId": 5}, {"leagueId": 1, "label": "NBA", "sportId": 1}], None)
+        if operation == "findMarkets":
+            return Page([self.named[name] for name in values["marketHashes"] if name in self.named], None)
+        at = int(values.get("paginationKey", 0))
+        return Page({"markets": self.list[at]}, str(at + 1) if at + 1 < len(self.list) else None)
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        folder = TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name).resolve() / "catalog"
+        self.folder.mkdir(0o700)
+        self.catalog, self.now = Catalog(self.folder, write=True), HOUR
+
+    def read(self, rest, provider="KALSHI", **kw):
+        self.now += HOUR
+        return read_all(self.catalog, provider, (Kalshi if provider == "KALSHI" else SXBet)(rest), clock=lambda: self.now, **kw)
+
+    def ids(self, kind, **kw):
+        return [row["id"] for row in Catalog(self.folder).search(kind, **kw)["items"]]
+
+    def last(self, provider="KALSHI"):
+        return next(row for row in self.catalog.status() if row["provider"] == provider)["lists"][0]["last"]
+
+
+class ReadingTests(Base):
+    def test_every_page_of_kalshi_with_names_prices_and_start(self):
+        rest = FakeKalshi([event("E1", markets=("1", "2"))], [event("E2", "KXN"), event("P1", "KXPOLITICS")])
+        self.assertIsNone(self.read(rest))
+        self.assertEqual((self.ids("SPORT"), self.ids("LEAGUE"), self.ids("EVENT"), self.ids("MARKET")),
+                         (["basketball", "soccer"], ["KXA", "KXB", "KXN"], ["E1", "E2"], ["E1-1", "E1-2", "E2-1"]))  # another category is outside this list
+        self.assertEqual((self.ids("LEAGUE", sport="SOCCER"), self.ids("EVENT", sport="basketball"), self.ids("MARKET", league="KXA"), self.ids("MARKET", event="E2")),
+                         (["KXA", "KXB"], ["E2"], ["E1-1", "E1-2"], ["E2-1"]))
+        row = Catalog(self.folder).search("MARKET", event="E2")["items"][0]
+        self.assertEqual((row["league_name"], row["event_name"], row["starts_ms"], row["state"], row["over"], row["observed"], row["last_ms"]),
+                         ("NBA", "Event E2", START_MS, "active", False, "OBSERVED", self.now))
+        self.assertEqual(row["outcomes"][0], {"name": "Home", "side": "yes", "token": "kalshi.yes.E2-1", "bid": "0.40", "ask": "0.45"})
+        self.assertEqual((row["outcomes"][1]["bid"], row["native"]["volume_24h_fp"]), (None, "10.00"))  # not published is not zero
+        self.assertEqual({name: self.last()[name] for name in ("complete", "code", "pages", "seen", "added", "absent")},
+                         {"complete": True, "code": None, "pages": 3, "seen": 10, "added": 10, "absent": 0})
+
+    def test_an_event_without_one_clear_start_has_none(self):
+        class Two(FakeKalshi):
+            def read(self, operation, **values):
+                page = super().read(operation, **values)
+                if operation == "GetEvents":
+                    page.data["milestones"] = [{"id": "a", "type": "soccer", "start_date": START, "primary_event_tickers": ["E1"]},
+                                               {"id": "b", "type": "soccer", "start_date": "2027-01-11T18:00:00Z", "primary_event_tickers": ["E1"]},
+                                               {"id": "c", "start_date": START, "primary_event_tickers": ["E2"]}]
+                return page
+        self.read(Two([event("E1"), event("E2"), event("E3")]))
+        self.assertEqual({row["starts_ms"] for row in self.catalog.search("EVENT")["items"]}, {None})
+
+    def test_sx_bet_says_that_prices_need_a_key(self):
+        self.assertIsNone(self.read(FakeSX([sx_market("a"), sx_market("b", 77, event="L2", leagueLabel="Coppa")], [sx_market("c")]), "SX_BET"))
+        self.assertEqual((self.ids("LEAGUE"), self.ids("LEAGUE", sport="Soccer"), self.ids("EVENT"), self.ids("EVENT", sport="Soccer")), (["1", "30", "77"], ["30", "77"], ["L1", "L2"], ["L1", "L2"]))
+        row = self.catalog.search("MARKET", league="30")["items"][0]
+        self.assertEqual((row["prices"], row["outcomes"], row["native"]["line"], row["starts_ms"], row["event_name"], row["name"]),
+                         ("NEED_A_READ_KEY", [{"name": "Over 2.5", "bid": None, "ask": None}, {"name": "Under 2.5", "bid": None, "ask": None}], "2.5", 1799604000000, "Roma - Lazio", "Over 2.5 / Under 2.5"))
+        self.assertEqual(self.last("SX_BET")["seen"], 10)  # an event in two pages is one, and no sign of a list that moved
+
+    def test_new_changed_and_missing_things(self):
+        self.read(FakeKalshi([event("E1"), event("E2")]))
+        first = self.now
+        self.assertEqual(self.ids("MARKET", new_since_ms=0), [])  # everything is new the first time, so nothing is
+        rest = FakeKalshi([event("E1", bid="0.60"), event("E3", "KXC")])
+        rest.series += [{"ticker": "KXC", "title": "Ligue 1", "tags": ["Soccer"]}]
+        self.read(rest)
+        self.assertEqual((self.ids("LEAGUE", new_since_ms=first), self.ids("MARKET", new_since_ms=first), self.ids("MARKET", new_since_ms=self.now + 1)), (["KXC"], ["E3-1"], []))
+        self.assertEqual((self.ids("MARKET"), self.ids("MARKET", observed=False), self.ids("MARKET", observed=None)), (["E1-1", "E3-1"], ["E2-1"], ["E1-1", "E2-1", "E3-1"]))
+        row = self.catalog.search("MARKET", event="E1")["items"][0]
+        self.assertEqual((row["outcomes"][0]["bid"], row["first_ms"], row["last_ms"], row["state_ms"]), ("0.60", first, self.now, first))
+        gone = self.catalog.search("MARKET", observed=False)["items"][0]
+        self.assertEqual((gone["observed"], gone["state"], gone["over"], gone["last_ms"]), ("NOT_OBSERVED", "active", False, first))  # not called closed
+        self.assertEqual(self.last()["absent"], 2)
+        self.read(FakeKalshi([event("E1"), event("E2")]))
+        self.assertEqual(self.ids("MARKET", new_since_ms=first + 1), [])  # E2 came back and is not new; E3 is not there
+
+    def test_a_missing_market_is_asked_for_by_name(self):
+        self.read(FakeKalshi([event("E1"), event("E2"), event("E3")]))
+        rest = FakeKalshi([event("E1")])
+        rest.named = {"E2-1": market("E2-1", "E2", "finalized", result="yes")}
+        self.read(rest)
+        self.assertEqual(rest.asked[-1], ("GetMarkets", {"tickers": "E2-1,E3-1"}))
+        rows = {row["id"]: row for row in self.catalog.search("MARKET", observed=False)["items"]}
+        self.assertEqual([(rows[name]["state"], rows[name]["over"], rows[name]["league"], rows[name]["starts_ms"], rows[name]["native"].get("result")) for name in ("E2-1", "E3-1")],
+                         [("finalized", True, "KXA", START_MS, "yes"), ("active", False, "KXA", START_MS, None)])
+        self.assertEqual(rows["E2-1"]["state_ms"], self.now)
+        self.read(rest)
+        self.assertEqual(rest.asked[-1], ("GetMarkets", {"tickers": "E3-1"}))  # what is over is not asked again
+
+    def test_those_never_asked_for_come_first(self):
+        self.read(FakeKalshi([event("E1", markets=[str(n) for n in range(5)])]))
+        with patch.object(module, "_LOOKED_AT", 2):
+            self.assertEqual(self.catalog.unexplained("KALSHI", 2), [])
+            self.read(FakeKalshi([]))
+        self.assertEqual(self.catalog.unexplained("KALSHI", 4), ["E1-2", "E1-3", "E1-4", "E1-0"])
+        with self.assertRaisesRegex(CatalogError, "^INVALID_PAGE$"):
+            self.catalog.explain("KALSHI", ["E1-0"], [Item("MARKET", "other")], now_ms=5)
+
+    def test_sx_bet_tells_the_result_of_a_missing_market(self):
+        self.read(FakeSX([sx_market("a"), sx_market("b")]), "SX_BET")
+        rest = FakeSX([sx_market("a")])
+        rest.named = {"0x" + "b" * 64: sx_market("b", status="INACTIVE", outcome=1, reportedDate=1799610000)}
+        self.read(rest, "SX_BET")
+        row = self.catalog.search("MARKET", observed=False)["items"][0]
+        self.assertEqual((row["state"], row["over"], row["native"]["outcome"]), ("INACTIVE", True, 1))
+
+    def test_a_reading_that_is_not_complete_removes_nothing(self):
+        self.read(FakeKalshi([event("E1")], [event("E2")]))
+        rest = FakeKalshi([event("E1", bid="0.50")], [event("E2")])
+        rest.fail[3] = ReadError("TRANSPORT_TIMEOUT")
+        with self.assertRaises(ReadError):
+            self.read(rest)
+        self.assertEqual((self.ids("MARKET"), self.last()["complete"], self.last()["code"], self.last()["ended_ms"]), (["E1-1", "E2-1"], False, "TRANSPORT_TIMEOUT", self.now))
+        self.assertEqual(self.catalog.search("MARKET", event="E1")["items"][0]["outcomes"][0]["bid"], "0.50")  # what was read is good
+        self.assertEqual(self.catalog.status()[0]["lists"][0]["complete_ms"], self.now - HOUR)
+        for code, kw in (("STOPPED", {"pause": lambda: True}), ("DISK_BELOW_FLOOR", {"room": lambda: "DISK_BELOW_FLOOR"})):
+            self.assertEqual(self.read(FakeKalshi([]), **kw), code)
+            self.assertEqual((self.ids("MARKET"), self.last()["code"]), (["E1-1", "E2-1"], code))
+        with patch.object(module, "_PAGES", 2):
+            self.assertEqual(self.read(FakeKalshi([event("E1")], [event("E3")])), "PAGE_BUDGET")
+        self.assertEqual(self.ids("MARKET"), ["E1-1", "E2-1"])
+
+    def test_a_list_that_moved_while_it_was_read_removes_nothing(self):
+        self.read(FakeKalshi([event("E1")], [event("E2")]))
+        self.assertEqual(self.read(FakeKalshi([event("E1")], [event("E1")])), "LIST_CHANGED_WHILE_READ")
+        self.assertEqual((self.ids("MARKET"), self.last()["complete"], self.last()["seen"]), (["E1-1", "E2-1"], False, 7))
+
+    def test_an_empty_list_of_competitions_is_no_list(self):
+        self.read(FakeKalshi([event("E1")]))
+        rest = FakeKalshi()
+        rest.series = []
+        with self.assertRaisesRegex(CatalogError, "^LIST_EMPTY$"):
+            self.read(rest)
+        self.assertEqual((self.ids("LEAGUE"), self.last()["code"]), (["KXA", "KXB", "KXN"], "LIST_EMPTY"))
+
+    def test_two_lists_of_one_provider_do_not_deny_each_other(self):
+        def reading(scope, *names, code=None):
+            self.now += 1
+            number = self.catalog.begin("KALSHI", scope, now_ms=self.now)
+            self.catalog.page(number, [Item("MARKET", name, name) for name in names], now_ms=self.now)
+            return self.catalog.end(number, now_ms=self.now, code=code)
+        reading("one", "a", "b"), reading("two", "b", "c")
+        self.assertEqual((reading("one", "a"), self.ids("MARKET")), (1, ["a", "b", "c"]))  # b is still in the other
+        self.assertEqual((reading("two", "c"), self.ids("MARKET"), self.ids("MARKET", observed=False)), (1, ["a", "c"], ["b"]))
+        reading("three", "d")
+        self.assertEqual(self.ids("MARKET", new_since_ms=0), [])  # the first of its own list
+        self.assertEqual({row["scope"] for row in self.catalog.status()[0]["lists"]}, {"one", "two", "three"})
+
+    def test_an_older_copy_does_not_replace_a_newer_one(self):
+        self.read(FakeKalshi([event("E1", bid="0.60", updated_time="2027-01-02T00:00:00Z")]))
+        self.read(FakeKalshi([event("E1", bid="0.10", updated_time="2027-01-01T00:00:00Z")]))
+        row = self.catalog.search("MARKET")["items"][0]
+        self.assertEqual((row["outcomes"][0]["bid"], row["last_ms"]), ("0.60", self.now))
+        self.read(FakeKalshi([event("E1", bid="0.70", updated_time="2027-01-02T00:00:00Z")]))
+        self.assertEqual(self.catalog.search("MARKET")["items"][0]["outcomes"][0]["bid"], "0.70")
+
+    def test_an_interrupted_reading_is_told_at_the_next_start(self):
+        self.read(FakeKalshi([event("E1")]))
+        number = self.catalog.begin("KALSHI", Kalshi.scope, now_ms=5)
+        self.catalog.page(number, [Item("MARKET", "E9-1", "x")], now_ms=5)
+        self.assertIsNone(self.last()["ended_ms"])
+        again = Catalog(self.folder, write=True)
+        self.assertEqual((again.status()[0]["lists"][0]["last"]["code"], self.ids("MARKET")), ("INTERRUPTED", ["E1-1", "E9-1"]))
+
+    def test_a_page_with_an_error_is_not_written_at_all(self):
+        number = self.catalog.begin("KALSHI", "s", now_ms=5)
+        for wrong in (Item("OTHER", "a"), Item("MARKET", ""), Item("MARKET", "a" * 513), Item("MARKET", "\ud800"), Item("MARKET", "a", starts_ms="1"), Item("MARKET", None)):
+            with self.subTest(wrong), self.assertRaisesRegex(CatalogError, "^INVALID_PAGE$"):
+                self.catalog.page(number, [Item("MARKET", "good"), wrong], now_ms=5)
+        with self.assertRaisesRegex(CatalogError, "^INVALID_PAGE$"):
+            self.catalog.page(number, [Item("MARKET", str(n)) for n in range(5001)], now_ms=5)
+        self.assertEqual(self.ids("MARKET"), [])
+        self.catalog.page(number, [Item("LEAGUE", "a", "\ud800", sports=("\ud800",)), Item("LEAGUE", "b", "  ")], now_ms=5)
+        self.assertEqual([row["name"] for row in self.catalog.search("LEAGUE")["items"]], [None, None])
+
+    def test_what_is_in_no_list_is_forgotten_after_a_while(self):
+        self.read(FakeKalshi([event("E1"), event("E2")]))
+        self.now += 2 * 24 * HOUR
+        self.read(FakeKalshi([event("E1")], series=[{"ticker": "KXA", "title": "Serie A", "tags": ["Soccer"]}]), keep_days=3)
+        self.assertEqual(self.ids("MARKET", observed=None), ["E1-1", "E2-1"])
+        self.now += 24 * HOUR
+        rest = FakeKalshi([event("E1")], series=[{"ticker": "KXA", "title": "Serie A", "tags": ["Soccer"]}])
+        self.read(rest, keep_days=3)
+        self.assertEqual((self.ids("MARKET", observed=None), self.ids("LEAGUE", observed=None)), (["E1-1"], ["KXA"]))
+        with sqlite3.connect(self.folder / module._FILE) as con:
+            self.assertEqual([con.execute(f"SELECT count(*) FROM {table}").fetchone()[0] for table in ("items", "sightings", "sports")], [4, 4, 1])
+
+    def test_old_readings_go_but_the_last_complete_one_stays(self):
+        self.read(FakeKalshi([event("E1")]))
+        good = self.now
+        with patch.object(module, "_KEPT_READINGS", 2):
+            for _ in range(4):
+                self.read(FakeKalshi([]), pause=lambda: True)
+        with sqlite3.connect(self.folder / module._FILE) as con:
+            self.assertEqual(con.execute("SELECT count(*) FROM readings").fetchone()[0], 3)
+        self.assertEqual(self.catalog.status()[0]["lists"][0]["complete_ms"], good)
+
+
+class SearchTests(Base):
+    def test_pages_do_not_skip_or_repeat(self):
+        self.read(FakeKalshi([event(f"E{n:02d}", markets=("1", "2")) for n in range(9)]))
+        self.read(FakeSX([sx_market("a")]), "SX_BET")
+        found, cursor = [], None
+        while True:
+            page = self.catalog.search("MARKET", limit=4, cursor=cursor)
+            found += [row["id"] for row in page["items"]]
+            cursor = page["next"]
+            if cursor is None:
+                break
+        self.assertEqual((len(found), len(set(found)), found), (19, 19, self.ids("MARKET", limit=200)))
+        exact = self.catalog.search("MARKET", limit=19)
+        self.assertIsNone(exact["next"])
+        cursor = self.catalog.search("MARKET", limit=4)["next"]
+        for wrong in ({"cursor": cursor, "provider": "KALSHI"}, {"cursor": "x"}, {"cursor": "é"}, {"cursor": 1}, {"cursor": "W10="}):
+            with self.subTest(wrong), self.assertRaisesRegex(CatalogError, "^INVALID_CURSOR$"):
+                self.catalog.search("MARKET", **wrong)
+
+    def test_filters(self):
+        self.read(FakeKalshi([event("E1"), event("E2", "KXB", state="inactive")]))
+        self.read(FakeSX([sx_market("a")]), "SX_BET")
+        self.assertEqual(sorted(self.ids("LEAGUE", text="serie a")), ["30", "KXA"])  # the same name at two providers: two things
+        self.assertEqual((self.ids("LEAGUE", text="SERIE", provider="KALSHI"), self.ids("LEAGUE", league="KXB"), self.ids("EVENT", event="E2"), self.ids("SPORT", sport="Soccer", provider="KALSHI")),
+                         (["KXA"], ["KXB"], ["E2"], ["soccer"]))
+        self.assertEqual((self.ids("MARKET", state="inactive"), self.ids("EVENT", from_ms=START_MS, provider="KALSHI"), self.ids("EVENT", to_ms=START_MS), self.ids("EVENT", from_ms=START_MS + 1)),
+                         (["E2-1"], ["E1", "E2"], [], []))
+        self.assertEqual(self.ids("LEAGUE", text="%"), [])
+        for wrong in ({"kind": "X"}, {"kind": []}, {"kind": "MARKET", "limit": 0}, {"kind": "MARKET", "limit": 201}, {"kind": "MARKET", "limit": True}, {"kind": "MARKET", "text": " "},
+                      {"kind": "MARKET", "text": 1}, {"kind": "MARKET", "league": "x" * 513}, {"kind": "MARKET", "from_ms": -1}, {"kind": "MARKET", "from_ms": 2**53}, {"kind": "MARKET", "observed": 1},
+                      {"kind": "MARKET", "text": "\ud800"}):
+            with self.subTest(wrong), self.assertRaisesRegex(CatalogError, "^INVALID_REQUEST$"):
+                self.catalog.search(**wrong)
+
+    def test_a_reader_never_writes_and_needs_a_file(self):
+        reader = Catalog(self.folder)
+        with self.assertRaisesRegex(CatalogError, "^CATALOG_UNREADABLE$"):
+            reader.begin("KALSHI", "s", now_ms=1)
+        with sqlite3.connect(self.folder / module._FILE) as con:
+            con.execute("PRAGMA user_version=2")
+        for write in (False, True):
+            with self.assertRaisesRegex(CatalogError, "^CATALOG_OF_ANOTHER_VERSION$"):
+                Catalog(self.folder, write=write).status()
+        empty = self.folder / "empty"
+        empty.mkdir(0o700)
+        with self.assertRaisesRegex(CatalogError, "^NEVER_READ$"):
+            Catalog(empty)
+        self.assertEqual(os.listdir(empty), [])
+        (empty / module._FILE).write_bytes(b"not a database at all" * 100)
+        with self.assertRaisesRegex(CatalogError, "^CATALOG_UNREADABLE$"):
+            Catalog(empty).status()
+
+    @unittest.skipUnless(os.name == "posix", "permissions of this system")
+    def test_the_folder_is_private(self):
+        self.assertEqual((self.folder / module._FILE).stat().st_mode & 0o077, 0)
+        self.folder.chmod(0o755)
+        with self.assertRaisesRegex(CatalogError, "^FOLDER_NOT_PRIVATE$"):
+            Catalog(self.folder)
+        self.folder.chmod(0o700)
+        os.symlink(self.folder, self.folder.parent / "link")
+        with self.assertRaisesRegex(CatalogError, "^FOLDER_NOT_PRIVATE$"):
+            Catalog(self.folder.parent / "link")
+        with self.assertRaisesRegex(CatalogError, "^FOLDER_UNAVAILABLE$"):
+            Catalog(self.folder / "none")
+
+
+class KeeperTests(Base):
+    def keeper(self, readers, **kw):
+        return Keeper(self.catalog, readers, **{"every_ms": 30 * 60000, "clock": lambda: self.now, "spacing": 0} | kw)
+
+    def test_each_provider_in_its_own_time_and_one_error_is_not_everybodys(self):
+        bad, good = FakeKalshi([event("E1")]), FakeSX([sx_market("a")])
+        bad.fail[1] = ReadError("TRANSPORT_FAILED")
+        keeper = self.keeper({"KALSHI": bad, "SX_BET": good})
+        self.assertEqual((keeper.turn(), keeper.turn()), ({"KALSHI": "TRANSPORT_FAILED", "SX_BET": None}, {}))
+        self.now += 15 * 60000 - 1
+        self.assertEqual(keeper.turn(), {})
+        self.now += 1
+        self.assertEqual(keeper.turn(), {"KALSHI": None})
+        self.now += 15 * 60000
+        self.assertEqual(keeper.turn(), {"SX_BET": None})
+        self.now += 15 * 60000
+        self.assertEqual(keeper.turn(), {"KALSHI": None})
+
+    def test_a_refusal_is_not_asked_again_and_a_limit_is_respected(self):
+        for status, retry, after, expected in ((403, 60, 86400, {}), (401, 60, 86400, {}), (429, 3600, 3599, {}), (429, 3600, 3600, {"KALSHI": None}),
+                                               (429, float("inf"), 86400, {"KALSHI": None}), (429, 1, 899, {}), (429, 1, 900, {"KALSHI": None})):
+            rest = FakeKalshi([event("E1")])
+            rest.fail[1] = ReadError("PROVIDER_X", status, retry)
+            with self.subTest(status=status, retry=retry, after=after):
+                self.now += 100 * 24 * HOUR
+                keeper = self.keeper({"KALSHI": rest}, every_ms=24 * HOUR)
+                self.assertEqual(keeper.turn(), {"KALSHI": "PROVIDER_X"})
+                self.now += after * 1000
+                self.assertEqual(keeper.turn(), expected)
+
+    def test_another_start_does_not_ask_again_before_time(self):
+        rest = FakeKalshi([event("E1")])
+        self.keeper({"KALSHI": rest}).turn()
+        self.now += 30 * 60000 - 1
+        self.assertEqual(self.keeper({"KALSHI": rest}).turn(), {})
+        self.now += 1
+        self.assertEqual(self.keeper({"KALSHI": rest}).turn(), {"KALSHI": None})
+        self.now -= 10 * HOUR  # a clock put back does not stop it for ten hours
+        self.assertEqual(self.keeper({"KALSHI": rest}).turn(), {"KALSHI": None})
+
+    def test_a_clock_put_back_while_it_runs(self):
+        keeper = self.keeper({"KALSHI": FakeKalshi([event("E1")])})
+        keeper.turn()
+        self.now -= 10 * HOUR
+        self.assertEqual(keeper.turn(), {"KALSHI": None})
+
+    def test_an_answer_of_another_shape_is_told(self):
+        rest = FakeKalshi([{"event_ticker": "E1"}])
+        self.assertEqual((self.keeper({"KALSHI": rest}).turn(), self.last()["code"]), ({"KALSHI": "INVALID_RESPONSE"}, "INVALID_RESPONSE"))
+
+    def test_the_file_itself_is_not_a_provider(self):
+        keeper = self.keeper({"KALSHI": FakeKalshi([event("E1")])})
+        with patch.object(Catalog, "page", side_effect=CatalogError("CATALOG_UNREADABLE")), self.assertRaisesRegex(CatalogError, "^CATALOG_UNREADABLE$"):
+            keeper.turn()
+
+    def test_it_ends_between_two_requests(self):
+        stop, rest = Event(), FakeKalshi([event("E1")], [event("E2")])
+        real = rest.read
+        rest.read = lambda *a, **kw: (stop.set(), real(*a, **kw))[1]
+        told = []
+        self.keeper({"KALSHI": rest, "SX_BET": FakeSX([])}, stop=stop).run(told.append)
+        self.assertEqual(([(row["provider"], row["code"]) for row in told], len(rest.asked)), ([("KALSHI", "STOPPED")], 1))
+
+    def test_room(self):
+        floors = {"memory_mib": 0, "disk_mib": 0, "most_mib": 1024}
+        for change, memory, disk, code in (({}, None, None, None), ({"memory_mib": 100}, 100 << 20, None, None), ({"memory_mib": 100}, (100 << 20) - 1, None, "MEMORY_BELOW_FLOOR"),
+                                           ({"memory_mib": 100}, None, None, "MEMORY_UNKNOWN"), ({"disk_mib": 100}, None, 100 << 20, None), ({"disk_mib": 100}, None, (100 << 20) - 1, "DISK_BELOW_FLOOR")):
+            with self.subTest(change=change, memory=memory, disk=disk), patch.object(service, "host_memory_counters", lambda: (None, memory)), patch.object(
+                    service.shutil, "disk_usage", lambda _: type("U", (), {"free": disk})):
+                self.assertEqual(service.room(self.folder, self.catalog, **floors | change), code)
+        with patch.object(Catalog, "size", lambda _: 1 << 20):
+            self.assertEqual(service.room(self.folder, self.catalog, **floors | {"most_mib": 1}), "CATALOG_FULL")
+        self.assertGreater(self.catalog.size(), 0)
+
+
+class ClientTests(Base, unittest.IsolatedAsyncioTestCase):
+    async def ask(self, action, **values):
+        from mcp import Client
+        async with Client(catalog_server(self.folder), mode="legacy") as client:
+            out = await client.session.call_tool("sm_catalog_" + action, values)
+            return out.content[0].text if out.is_error else out.structured_content["result"]
+
+    async def test_a_client_asks_and_cannot_change(self):
+        self.read(FakeKalshi([event("E1")]))
+        before = (self.folder / module._FILE).read_bytes()
+        got = await self.ask("search", kind="LEAGUE", sport="soccer", limit=1)
+        self.assertEqual(([row["name"] for row in got["items"]], bool(got["next"])), (["Serie A"], True))
+        got = await self.ask("status")
+        self.assertEqual((got["program_running"], [(row["provider"], row.get("code")) for row in got["providers"]]),
+                         (False, [("KALSHI", None), ("POLYMARKET", "LIST_NOT_SUPPORTED"), ("SX_BET", "NEVER_READ")]))
+        with single_writer(self.folder) as mine:
+            self.assertTrue(mine)
+            self.assertTrue((await self.ask("status"))["program_running"])
+        for action, values in (("search", {}), ("search", {"kind": "LEAGUE", "x": 1}), ("status", {"x": 1}), ("remove", {}), ("search", {"kind": 5})):
+            self.assertEqual(await self.ask(action, **values), "INVALID_REQUEST")
+        self.assertEqual((self.folder / module._FILE).read_bytes(), before)
+
+    async def test_the_tools_say_that_they_only_read(self):
+        from mcp import Client
+        async with Client(catalog_server(self.folder), mode="legacy") as client:
+            tools = (await client.session.list_tools()).tools
+        self.assertEqual({(tool.name, tool.annotations.read_only_hint) for tool in tools}, {("sm_catalog_status", True), ("sm_catalog_search", True)})
+
+
+class CommandTests(Base):
+    def run_main(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main([args[0], "--folder", str(self.folder), *args[1:]])
+        return code, out.getvalue(), err.getvalue().strip()
+
+    def test_from_an_empty_folder_without_accounts_or_ledgers(self):
+        (self.folder / module._FILE).unlink()
+        self.assertEqual(self.run_main("status")[::2], (2, "NEVER_READ"))
+        with patch.object(service, "direct_readers", lambda names: {name: FakeKalshi([event("E1")]) if name == "KALSHI" else FakeSX([sx_market("a")]) for name in names}), patch.object(
+                service, "_SPACING_S", 0), patch.object(service.signal, "signal"):
+            self.assertEqual(self.run_main("once", "--providers", "KALSHI")[0], 0)
+            with single_writer(self.folder):
+                self.assertEqual(self.run_main("once")[::2], (4, "ALREADY_RUNNING"))
+        found = json.loads(self.run_main("search", "--filter", "kind=MARKET", "--filter", "limit=1")[1])
+        self.assertEqual([row["id"] for row in found["items"]], ["E1-1"])
+        self.assertEqual({name.split("-")[0] for name in os.listdir(self.folder)}, {"provider"})
+        self.assertEqual(self.run_main("search")[::2], (2, "INVALID_REQUEST"))
+
+    def test_nothing_of_paper_is_loaded_and_nothing_that_only_linux_has(self):
+        code = ("import sys; sys.modules['fcntl'] = None\n"
+                "from simmer_master import provider_catalog_service as s\n"
+                "s.direct_readers(['KALSHI', 'SX_BET'])\n"
+                "print([m for m in sys.modules if 'strategy' in m or 'execution' in m])")
+        done = subprocess.run([sys.executable, "-B", "-c", code], capture_output=True, text=True, env={**os.environ}, timeout=60)
+        self.assertEqual((done.stdout.strip(), done.returncode), ("[]", 0), done.stderr[-500:])
+
+
+if __name__ == "__main__":
+    unittest.main()
