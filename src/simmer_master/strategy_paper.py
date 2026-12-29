@@ -28,7 +28,8 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # To be raised by every change that an older program would misread, such as a limit it does not know:
 # it then refuses the account instead of trading without that limit. 2: the settings added after the first release.
 # 3: daily target, losses in a row, longest holding and hours of entry. 4: the start of the game and the change of a price in a rule.
-_VERSION = 4
+# 5: slippage, pause after a position, depth in a rule, rules switched off.
+_VERSION = 5
 _SCHEMA = (
     "CREATE TABLE ps_engine (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, halted INTEGER NOT NULL, halts INTEGER NOT NULL)",
     "CREATE TABLE ps_strategies (id TEXT PRIMARY KEY, token TEXT NOT NULL, spec TEXT NOT NULL, state TEXT NOT NULL,"
@@ -81,8 +82,8 @@ _CLEAN = 3  # good books in a row before entries are allowed again after an inci
 _EXITS = {"STOP_LOSS", "TAKE_PROFIT", "TRAILING_STOP", "MAX_HOLD"}
 # Optional settings. Exact decimals above zero, with the most each can be; then whole numbers from 1, likewise.
 _AMOUNTS = {"stop_loss": 1, "take_profit": None, "trailing_stop": 1, "min_price": 1, "max_price": 1,
-            "stake": None, "stake_share": 1, "max_daily_loss": None, "daily_target": None}
-_COUNTS = {"max_losses": 1000, "max_hold_minutes": 525600}
+            "stake": None, "stake_share": 1, "max_daily_loss": None, "daily_target": None, "max_slippage": None}
+_COUNTS = {"max_losses": 1000, "max_hold_minutes": 525600, "cooldown_minutes": 525600}
 SETTINGS = (*_AMOUNTS, *_COUNTS, "entry_hours")
 _CLOCK = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]|24:00")
 _DAY_MS = 86_400_000
@@ -117,7 +118,8 @@ GAME_FIELDS = {name: Field("decimal", timedelta(seconds=GAME_MAX_AGE_S)) for nam
 # How much the best price has moved, in per cent of what it was that long ago. Only while the feed never stopped.
 _WINDOWS = {"5m": 300_000, "15m": 900_000, "60m": 3_600_000}
 RULE_FIELDS = GAME_FIELDS | {f"{side}_change_{window}": Field("decimal", timedelta(seconds=GAME_MAX_AGE_S))
-                             for side in ("bid", "ask") for window in _WINDOWS}
+                             for side in ("bid", "ask") for window in _WINDOWS} | {
+    name: Field("decimal", timedelta()) for name in ("bid_depth", "ask_depth")}
 
 
 def uses_game(recipe, fields=GAME_FIELDS):
@@ -355,6 +357,44 @@ class PaperStrategyEngine:
             con.execute("UPDATE ps_strategies SET spec=?,rules=NULL,pending=NULL WHERE id=?", (spec, row["id"]))
             self._funded(con)
             self._event(con, row["id"], _ts(now_ms), "EDITED", detail={"before": old, "after": json.loads(spec)})
+
+    def switch_rule(self, strategy, *, rule, on, now_ms):
+        """Switch one rule off or on again, also while running. The others keep their order, their memory and their decisions."""
+        with self._ledger._connect() as con:
+            row = self._row(con, strategy)
+            spec = json.loads(row["spec"])
+            if "hedge" in spec:
+                raise EngineError("ENGINE_HEDGE")
+            if "group" in spec:
+                raise EngineError("ENGINE_GROUP")  # its settings are those of the group
+            if row["state"] == "REMOVED":
+                raise EngineError("ENGINE_TRANSITION")
+            self._switch(con, [row], spec, rule, on)
+            self._event(con, row["id"], _ts(now_ms), "RULE_ON" if on else "RULE_OFF", detail={"rule": rule})
+
+    def switch_group_rule(self, group, *, rule, on, now_ms):
+        """The same for every market of a group, and for those added later."""
+        with self._ledger._connect() as con:
+            group, spec, state = self._group(con, group)
+            if state == "REMOVED":
+                raise EngineError("ENGINE_TRANSITION")
+            off = self._switch(con, [row for row in self._members(con, group) if row["state"] != "REMOVED"
+                                     and "hedge" not in json.loads(row["spec"])], spec, rule, on)
+            con.execute("UPDATE ps_groups SET spec=? WHERE id=?", (_json(spec | {"off": off}), group))
+            self._event(con, None, _ts(now_ms), "GROUP_RULE_ON" if on else "GROUP_RULE_OFF", detail={"group": group, "rule": rule})
+
+    @staticmethod
+    def _switch(con, rows, spec, rule, on):
+        if type(on) is not bool or rule not in [branch["id"] for branch in spec["recipe"]["branches"]]:
+            raise EngineError("ENGINE_RULE")
+        off = sorted({*spec.get("off", ()), rule} - ({rule} if on else set()))
+        for row in rows:
+            # What this rule had decided is withdrawn with it. A decision from before version 5 does not say whose it is.
+            pending = json.loads(row["pending"] or "null")
+            stays = pending and (on or pending.get("rule", rule) != rule)
+            con.execute("UPDATE ps_strategies SET spec=?,pending=? WHERE id=?",
+                        (_json(json.loads(row["spec"]) | {"off": off}), row["pending"] if stays else None, row["id"]))
+        return off
 
     # Groups: one configuration, several markets, one budget ---------------
 
@@ -1054,12 +1094,14 @@ class PaperStrategyEngine:
         stream = (OfflineRuleStream.from_checkpoint(branches, json.loads(row["rules"])) if row["rules"]
                   else OfflineRuleStream(branches))
         at = _EPOCH + timedelta(milliseconds=stamp)
-        action, _, _, _ = stream.advance(self._fields(bids, asks, at) | game, at=at, refuse="buy" if refused else None)
+        action, _, examined, _ = stream.advance(self._fields(bids, asks, at) | game, at=at, refuse="buy" if refused else None,
+                                               off=spec.get("off", ()))
         decided = None
         if stream.refused:
             outcome.append(refused)
         if action is not None and not _EXITS & set(outcome):
-            decided = _json({"side": action.action.upper(), "quantity": str(action.quantity), "decided_ms": stamp,
+            decided = _json({"side": action.action.upper(), "quantity": str(action.quantity), "decided_ms": stamp, "rule": examined[-1]["rule_id"],
+                             "ask": str(asks[0][0]) if asks else None,
                              "expires_ms": stamp + action.expires_after_s * 1000})
             outcome.append("DECIDED")
         con.execute("UPDATE ps_strategies SET rules=?,seen=?,pending=? WHERE id=?",
@@ -1095,18 +1137,20 @@ class PaperStrategyEngine:
         if spec["take_profit"] and change >= _decimal(spec["take_profit"]):
             return "TAKE_PROFIT"
         longest = spec.get("max_hold_minutes")
-        return "MAX_HOLD" if longest and now_ms - self._opened(con, row["id"]) >= longest * 60000 else None
+        return "MAX_HOLD" if longest and now_ms - self._turns(con, row["id"])[0] >= longest * 60000 else None
 
-    def _opened(self, con, strategy):
-        """When the position held now was opened: its first purchase since the strategy was last flat."""
-        held, opened = _ZERO, None
+    def _turns(self, con, strategy):
+        """When the last position was opened, by its first purchase, and when it was last closed by a sale."""
+        held, opened, closed = _ZERO, None, None
         for stamp, side, filled in con.execute(
                 "SELECT e.stamp,json_extract(r.payload,'$.side'),json_extract(r.payload,'$.quantity') FROM ps_events e"
                 " JOIN receipts r ON r.seq=e.receipt WHERE e.strategy=? ORDER BY e.seq", (strategy,)):
             if not held:
                 opened = stamp
             held += Fraction(filled) if side == "BUY" else -Fraction(filled)
-        return opened
+            if not held:
+                closed = stamp
+        return opened, closed
 
     def _losses(self, con, row, spec):
         """Positions closed at a loss one after the other since the last start of the strategy, or of its whole group.
@@ -1151,36 +1195,47 @@ class PaperStrategyEngine:
             return "DAILY_TARGET"
         if spec.get("max_losses") and self._losses(con, row, spec) >= spec["max_losses"]:
             return "LOSSES_IN_A_ROW"
+        if spec.get("cooldown_minutes"):
+            closed = self._turns(con, row["id"])[1]
+            if closed is not None and now_ms - closed < spec["cooldown_minutes"] * 60000:
+                return "COOLDOWN"
+        cap = None
+        if spec.get("max_slippage"):
+            if not pending["ask"]:
+                return "SLIPPAGE_UNKNOWN"
+            cap = Fraction(pending["ask"]) * (1 + _decimal(spec["max_slippage"]))
+            if asks and asks[0][0] > cap:
+                return "SLIPPAGE"
         if spec.get("min_price") and asks and asks[0][0] < _decimal(spec["min_price"]):
             return "MIN_PRICE"
         stake = (_decimal(spec["stake"]) if spec.get("stake") else
                  _decimal(spec["stake_share"]) * self._allowance(spec, row["realized"]) if spec.get("stake_share") else None)
         got = wanted
         if stake is not None:
-            wanted, got = self._affordable(con, row, int(wanted), stake, snapshot, now_ms)
+            wanted, got = self._affordable(con, row, int(wanted), stake, snapshot, now_ms, cap)
             if not wanted:
                 return "STAKE_TOO_SMALL"
         if held + got > _decimal(spec["max_quantity"]):
             return "MAX_QUANTITY"
         if row["entries"] >= spec["max_positions"]:
             return "MAX_POSITIONS"
-        status, over = self._trade(con, row, side, wanted, snapshot, now_ms, key, spec)
+        status, over = self._trade(con, row, side, wanted, snapshot, now_ms, key, spec, cap)
         return over or "BUY_" + status
 
-    def _trade(self, con, row, side, quantity, snapshot, now_ms, key, budget=None):
+    def _trade(self, con, row, side, quantity, snapshot, now_ms, key, budget=None, cap=None):
         """What a rule decided. Nothing exchanged leaves no receipt: a rule always true would add one per book."""
         con.execute("SAVEPOINT ps_rule")
-        status = self._fill(con, row, side, quantity, snapshot, now_ms, key, "RULE")["status"]
+        status = self._fill(con, row, side, quantity, snapshot, now_ms, key, "RULE", cap)["status"]
         over = self._over_budget(con, row["id"], budget) if budget else None
         if over or status == "UNFILLED":
             con.execute("ROLLBACK TO ps_rule")
         con.execute("RELEASE ps_rule")
         return status, over
 
-    def _affordable(self, con, row, wanted, stake, snapshot, now_ms):
+    def _affordable(self, con, row, wanted, stake, snapshot, now_ms, cap):
         """The most whole shares, up to `wanted`, that cost no more than `stake` on this very book, fees included,
         and how many of them the book really gives."""
-        limit, low, got = self._buy_limit(row), 0, _ZERO
+        limit, low, got = self._buy_limit(row, cap), 0, _ZERO
         while low < wanted:
             middle = (low + wanted + 1) // 2
             con.execute("SAVEPOINT ps_stake")
@@ -1211,13 +1266,13 @@ class PaperStrategyEngine:
             {"name": spec.get("group", row["id"])})), _ZERO)
 
     @staticmethod
-    def _buy_limit(row):
+    def _buy_limit(row, cap=None):
         limit = json.loads(row["spec"]).get("max_price")
-        return _HIGHEST if limit is None else _decimal(limit)
+        return min(_HIGHEST if limit is None else _decimal(limit), _HIGHEST if cap is None else cap)
 
-    def _fill(self, con, row, side, quantity, snapshot, now_ms, key, reason):
+    def _fill(self, con, row, side, quantity, snapshot, now_ms, key, reason, cap=None):
         # Every exit takes what the book gives; only an entry has a price that is too high.
-        limit = self._buy_limit(row) if side == "BUY" else _LOWEST
+        limit = self._buy_limit(row, cap) if side == "BUY" else _LOWEST
         receipt = self._ledger._match(con, key, row["token"], side, quantity, limit,
                                       self._intent(row["token"], side, quantity, limit), snapshot, now_ms)
         filled, gross, fee = (Fraction(receipt[name]) for name in ("quantity", "gross", "fee"))
@@ -1259,7 +1314,7 @@ class PaperStrategyEngine:
                             ("book_ms", "bid", "ask", "exit_change", "peak_per_share", "outcome"), last[row["id"]]))
                         if row["id"] in last else None,
                         "settings": {name: json.loads(row["spec"]).get(name) for name in (
-                            "recipe", "max_quantity", "max_positions", "hedge", *SETTINGS)},
+                            "recipe", "max_quantity", "max_positions", "hedge", "off", *SETTINGS)},
                         "group": json.loads(row["spec"]).get("group"), "incident": row["token"] in unsafe} for row in rows],
                     "groups": [self._group_report(con, name) for name, in con.execute("SELECT id FROM ps_groups ORDER BY id").fetchall()]}
 
@@ -1458,9 +1513,11 @@ class PaperStrategyEngine:
         """A missing side stays missing, so its rules are UNKNOWN; never a zero."""
         values = {}
         if bids:
-            values |= {"bid_micros": bids[0][0] * 10**6, "bid_qty": bids[0][1]}
+            values |= {"bid_micros": bids[0][0] * 10**6, "bid_qty": bids[0][1],
+                       "bid_depth": sum(quantity for _, quantity in bids)}
         if asks:
-            values |= {"ask_micros": asks[0][0] * 10**6, "ask_qty": asks[0][1]}
+            values |= {"ask_micros": asks[0][0] * 10**6, "ask_qty": asks[0][1],
+                       "ask_depth": sum(quantity for _, quantity in asks)}
         if bids and asks:
             values["spread_micros"] = values["ask_micros"] - values["bid_micros"]
         exact = {}

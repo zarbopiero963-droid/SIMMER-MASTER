@@ -23,7 +23,7 @@ simmer-master-paper-service recover --config C [--confirm]    # dopo un arresto 
 Un conto PAPER appartiene a un solo provider e ha contante, commissione e
 freschezza propri. Le richieste (`R.json`, campo `action`) valgono anche mentre
 il programma gira: `add_market`, `create`, `edit`, `duplicate`, `duplicate_group`, `create_hedge`, `create_group`,
-`edit_group`, `add_group_market`, `select_markets`, `start_group`, `suspend_group`, `stop_group`, `remove_group`, `start`,
+`edit_group`, `add_group_market`, `select_markets`, `start_group`, `suspend_group`, `stop_group`, `remove_group`, `start`, `switch_rule`, `switch_group_rule`,
 `suspend`, `stop`, `remove`, `cashout`, `halt`, `release`, `report`, `events`,
 `incidents`, `markets`, `digest`, `digest_seen`. Da ChatGPT o Claude: [gestione MCP](Q4_PAPER_MANAGEMENT.md). `status` e `request` vanno eseguiti con
 l'utente del servizio: il ledger di un altro utente è rifiutato.
@@ -334,6 +334,7 @@ non è in questa tabella viene rifiutato.
 | --- | --- | --- | --- | --- | --- |
 | `bid_micros`, `ask_micros`, `spread_micros` | prezzo, milionesimi | sì | sì | sì | nessun feed PAPER |
 | `bid_qty`, `ask_qty` | quantità al miglior prezzo | sì | sì | sì | nessun feed PAPER |
+| `bid_depth`, `ask_depth` | quantità su tutti i livelli del book ricevuto | sì | sì | sì | nessun feed PAPER |
 | `bid_change_5m`, `_15m`, `_60m`; `ask_change_5m`, `_15m`, `_60m` | variazione percentuale del miglior prezzo rispetto a 5, 15, 60 minuti prima | sì | sì | sì | nessun feed PAPER |
 | `game_minute` | minuto pubblicato | sì | sì | mai vero né falso | nessun feed PAPER |
 | `goals_home`, `goals_away` | gol casa, gol trasferta | sì | sì | mai vero né falso | nessun feed PAPER |
@@ -366,14 +367,15 @@ non è in questa tabella viene rifiutato.
   quel provider. In entrambi i casi si fermano anche le protezioni e la posizione compare tra quelle non protette.
 - **Variazioni di prezzo:** `ask_change_15m` maggiore o uguale a 10 vuol dire che il miglior prezzo di acquisto è salito di almeno il 10% in un quarto d'ora
   (da 0,40 a 0,44; in quote decimali è una **discesa**, da 2,50 a 2,27). È relativa al prezzo di allora, non in punti, ed è arrotondata a sei decimali.
-  Serve l'intera finestra di osservazione continua: dopo un avvio, un incidente, un `halt`, una riapertura del feed, un salto dell'orologio locale o più di un minuto senza
+  Serve l'intera finestra di osservazione continua: dopo un avvio, un incidente, un `halt`, una riapertura del feed, un salto dell'orologio locale di oltre 5 secondi o più di un minuto senza
   un prezzo valido (con `poll_ms` alto, tre giri) la condizione è sconosciuta
   finché non sono passati di nuovo 5, 15 o 60 minuti. Conta l'ora in cui il programma ha visto il prezzo. Rifiuti più brevi di
   così non azzerano la finestra. Su prezzi molto bassi un solo centesimo è già una variazione grande.
 - **`minutes_to_start`** è l'orario in calendario, non il fischio d'inizio: con un ritardo diventa negativo a partita non
   cominciata, e se il provider sposta la partita segue il nuovo orario. Esempio: solo nell'ultima ora prima dell'inizio, `BETWEEN` 0 e 59 (a 60 minuti e mezzo il valore è ancora 60). Fonte Polymarket:
   orario del mercato, solo se il suo unico evento pubblica lo stesso; letto ogni 15 secondi circa; una risposta con `updatedAt` più vecchio di una già vista è ignorata. Fonte Kalshi: `start_date`
-  dell'unica `milestone` dell'evento; letto ogni 5 minuti circa. Se manca la condizione è sconosciuta (`GAME_UNAVAILABLE`,
+  dell'unica `milestone` dell'evento; letto ogni 5 minuti circa, o dopo un minuto se la lettura fallisce; anche qui una pagina con `last_updated_ts` più vecchio è ignorata.
+  Quest'ordine resta se il feed si riapre, non dopo un riavvio del programma. Se manca la condizione è sconosciuta (`GAME_UNAVAILABLE`,
   codice `START_UNKNOWN`); se la lettura fallisce l'ultimo orario vale ancora 10 minuti.
 - **Ordine dei rami:** si valutano dall'alto e un ramo sconosciuto ferma quelli sotto. Mettere le regole sulla partita
   dopo quelle sul solo prezzo, altrimenti queste non scattano finché la partita non è in corso.

@@ -26,7 +26,7 @@ _NUMBER = {"type": "string", "pattern": r"^[0-9]{1,18}(\.[0-9]{1,18})?$", "descr
 _CLOCK = {"type": "string", "pattern": r"^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$"}
 _COUNT = {"type": "integer", "minimum": 1, "maximum": 100}
 _SETTINGS = {"recipe": {"type": "object", "description": "R1 rules; their market is the local market name. Fields: bid_micros, ask_micros,"
-                        " spread_micros, bid_qty, ask_qty; for football also game_minute, goals_home, goals_away, goals_total,"
+                        " spread_micros, bid_qty, ask_qty at the best price, bid_depth, ask_depth on the whole book; for football also game_minute, goals_home, goals_away, goals_total,"
                         " goals_difference (home minus away); for any sport minutes_to_start, below zero after the published start;"
                         " bid_change_5m, _15m, _60m and ask_change_5m, _15m, _60m, in per cent"},
              "budget": _NUMBER, "max_quantity": _NUMBER, "max_positions": {"type": "integer", "minimum": 1, "maximum": 10000},
@@ -40,6 +40,8 @@ _SETTINGS = {"recipe": {"type": "object", "description": "R1 rules; their market
              "max_losses": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "No new entry after this many positions closed at a loss in a row,"
                             " until an operator starts the strategy again, or the whole group"},
              "max_hold_minutes": {"type": "integer", "minimum": 1, "maximum": 525600, "description": "Sell everything once the position has been open this long"},
+             "cooldown_minutes": {"type": "integer", "minimum": 1, "maximum": 525600, "description": "No new entry of the rule for this long after a sale closed the position"},
+             "max_slippage": _NUMBER | {"description": "Most the price may rise between the decision and the purchase, as a share of the best price then (0.02 is 2 per cent)"},
              "entry_hours": {"type": "object", "additionalProperties": False, "required": ["from", "to", "zone"], "description":
                              "Buy only between these local times, also past midnight; days are 1 Monday to 7 Sunday, of the day the window opens",
                              "properties": {"from": _CLOCK | {"description": "Not 24:00, and not the same as to"}, "to": _CLOCK, "zone": _TEXT | {"description": "IANA name, such as Europe/Rome"},
@@ -102,6 +104,10 @@ ACTIONS = {
     "start": ("run", "Start a strategy: simulated fills only.", _NAME, ()),
     "suspend": ("run", "No new entry; stop loss, take profit and trailing stop keep working.", _NAME, ()),
     "stop": ("run", "Stop a strategy, protections included. Nothing is sold.", _NAME, ()),
+    "switch_rule": ("run", "Switch one rule of a strategy off or on again, also while it runs; what it had decided is withdrawn. The other rules are not touched.",
+                    {**_NAME, "rule": _TEXT, "on": {"type": "boolean"}}, ()),
+    "switch_group_rule": ("run", "The same for every market of a group, and for those added later.",
+                          {"group": _TEXT, "rule": _TEXT, "on": {"type": "boolean"}}, ()),
     "cashout": ("run", "Simulated exit on the next good book, for part or all of what is held.",
                 {**_NAME, "request": _TEXT, "expires_after_s": {"type": "integer", "minimum": 1, "maximum": 86400}, "quantity": _NUMBER},
                 ("quantity",)),

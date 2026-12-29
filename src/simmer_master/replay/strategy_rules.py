@@ -103,8 +103,10 @@ class OfflineRuleStream:
             raise ValueError("Inconsistent branch times")
         return stream
 
-    def advance(self, snapshot, *, at, refuse=None):
-        """``refuse``: "buy" or "sell", not allowed on this row. Its branch declines, and does not consume ONCE."""
+    def advance(self, snapshot, *, at, refuse=None, off=()):
+        """``refuse``: "buy" or "sell", not allowed on this row. Its branch declines, and does not consume ONCE.
+
+        ``off``: names of branches passed over whatever they say. They go on observing."""
         self.refused = False
         # Even deferred branches update observation histories. Only the branch
         # that won arbitration may consume ONCE.
@@ -113,6 +115,8 @@ class OfflineRuleStream:
                       for b, d in zip(self._branches, decisions, strict=True))
         for i, (branch, engine, found) in enumerate(
                 zip(self._branches, self._evaluators, decisions, strict=True)):
+            if branch.name in off:
+                continue
             if found.truth == Truth.UNKNOWN:
                 return None, None, trace[:i + 1], trace[i + 1:]
             action = branch.then if found.truth == Truth.TRUE else branch.otherwise

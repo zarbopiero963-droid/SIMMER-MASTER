@@ -23,7 +23,7 @@ client, un conto e fino a `expires_s`. File assente, non privato o errato: tutto
 | --- | --- |
 | `read` | `digest`, `digest_seen`, `status`, `report`, `events`, `incidents`, `markets` |
 | `strategies` | `add_market`, `create`, `edit`, `duplicate`, `duplicate_group`, `create_hedge`, `create_group`, `edit_group`, `add_group_market`, `remove`, `remove_group` |
-| `run` | `start`, `suspend`, `stop`, `select_markets`, `start_group`, `suspend_group`, `stop_group`, `cashout` |
+| `run` | `start`, `suspend`, `stop`, `select_markets`, `start_group`, `suspend_group`, `stop_group`, `switch_rule`, `switch_group_rule`, `cashout` |
 | `halt` | `halt` |
 | `release` | `release` |
 

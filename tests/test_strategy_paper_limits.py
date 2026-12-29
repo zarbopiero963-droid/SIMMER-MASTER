@@ -314,10 +314,107 @@ class LimitTests(EngineTests):
         self.step(1000)
         self.assertEqual(self.step(1300, ask="0.55"), {"s": ["DECIDED"], "t": ["NO_ACTION"]})
 
+    def test_a_price_that_rises_after_the_decision_is_not_followed(self):
+        self.add("s", ALWAYS, budget="50", cap="1000", max_slippage="0.1")
+        self.assertEqual(self.step(1), {"s": ["DECIDED"]})
+        self.assertEqual(self.step(2, ask="0.551")["s"], ["SLIPPAGE", "DECIDED"])  # from 0.5; and the next decision sees 0.551
+        self.assertEqual(self.step(3, ask="0.6061")["s"][0], "BUY_FILLED")
+        self.assertEqual(self.step(4, bid="0.4", ask="0.5")["s"][0], "BUY_FILLED")  # cheaper is always good
+        self.assertEqual(self.step(5, asks=(("0.55", "4"), ("0.56", "100")))["s"][0], "BUY_PARTIAL")  # only what is within it
+        self.assertEqual(F(self.of("s")["quantity"]), 24)
+
+    def test_slippage_goes_with_the_other_limits(self):
+        self.add("s", ALWAYS, budget="50", cap="1000", max_slippage="0.5", max_price="0.52")
+        self.step(1)
+        self.assertEqual(self.step(2, ask="0.53")["s"][0], "BUY_UNFILLED")
+        self.add("t", ALWAYS, budget="40", cap="4", max_slippage="0.1", stake="5.5")  # the cap counts what is within the limit
+        self.step(100)
+        self.assertEqual(self.step(101, asks=(("0.55", "4"), ("0.56", "100")))["t"][0], "BUY_PARTIAL")
+        self.add("u", recipe(branch({"op": "GT", "field": "bid_micros", "value": 0})), budget="5", max_slippage="0.1")
+        self.assertEqual(self.step(200, asks=())["u"], ["DECIDED"])
+        self.assertEqual(self.step(201)["u"][0], "SLIPPAGE_UNKNOWN")
+
+    def test_no_new_entry_for_a_while_after_a_position(self):
+        self.add("s", ALWAYS, budget="50", cap="1000", cooldown_minutes=10)
+        self.step(1)
+        self.assertEqual(self.step(2)["s"][0], "BUY_FILLED")
+        self.assertEqual(self.step(3)["s"][0], "BUY_FILLED")  # the same position: nothing was closed
+        self.engine.cashout("s", quantity="5", snapshot=book(4, bid="0.4"), now_ms=4000, request="part")
+        self.step(5)
+        self.assertEqual(self.step(6)["s"][0], "BUY_FILLED")
+        self.engine.cashout("s", quantity=self.of("s")["quantity"], snapshot=book(7, bid="0.4"), now_ms=7000, request="all")
+        self.step(8)
+        self.assertEqual(self.step(9)["s"][0], "COOLDOWN")
+        self.restart()
+        self.start(500)
+        self.step(605)
+        self.assertEqual(self.step(606)["s"][0], "COOLDOWN")
+        self.assertEqual(self.step(607)["s"][0], "BUY_FILLED")
+        self.assertEqual(self.step(608)["s"][0], "BUY_FILLED")
+
+    def test_the_depth_of_the_whole_book_in_a_rule(self):
+        self.add("s", recipe(branch({"op": "AND", "children": [{"op": "GTE", "field": "ask_depth", "value": 30}, {"op": "GTE", "field": "bid_depth", "value": 12}]})))
+        levels = dict(asks=(("0.5", "10"), ("0.6", "20")), bids=(("0.4", "2"), ("0.3", "10")))
+        self.assertEqual(self.step(1, **levels), {"s": ["DECIDED"]})
+        self.assertEqual(self.step(100, **levels | {"asks": (("0.5", "10"), ("0.6", "19"))})["s"][-1], "EXPIRED")
+        self.assertEqual(self.step(200, **levels | {"bids": (("0.4", "2"),)})["s"], ["NO_ACTION"])
+
+    def test_a_rule_that_is_off_does_not_touch_the_others(self):
+        rules = recipe(branch({"op": "ONCE", "condition": {"op": "LTE", "field": "ask_micros", "value": 500000}}, quantity=7, name="first"),
+                       branch({"op": "GTE", "field": "goals_home", "value": 0}, quantity=5, name="unknown"),
+                       branch({"op": "LTE", "field": "ask_micros", "value": 500000}, quantity=3, name="last"))
+        self.add("s", rules, budget="90", cap="1000")
+        self.assertEqual(self.step(1), {"s": ["DECIDED"]})
+        self.engine.switch_rule("s", rule="last", on=False, now_ms=1000)  # not whose decision is waiting
+        self.engine.switch_rule("s", rule="last", on=True, now_ms=1000)
+        self.engine.switch_rule("s", rule="first", on=True, now_ms=1000)  # it was already
+        self.assertTrue(self.of("s")["waiting"])
+        self.engine.switch_rule("s", rule="first", on=False, now_ms=1000)
+        self.assertFalse(self.of("s")["waiting"])  # withdrawn with it
+        self.assertEqual(self.step(2), {"s": ["NO_ACTION"]})  # the second has no data, so the third does not speak
+        self.engine.switch_rule("s", rule="unknown", on=False, now_ms=2000)
+        self.assertEqual(self.of("s")["settings"]["off"], ["first", "unknown"])
+        self.assertEqual(self.step(3), {"s": ["DECIDED"]})
+        self.restart()
+        self.step(4)
+        self.assertEqual(F(self.of("s")["quantity"]), 3)
+        for rule in ("first", "unknown"):
+            self.engine.switch_rule("s", rule=rule, on=True, now_ms=4000)
+        self.engine.switch_rule("s", rule="first", on=False, now_ms=4000)
+        self.assertTrue(self.of("s")["waiting"])
+        self.engine.switch_rule("s", rule="first", on=True, now_ms=4000)
+        self.assertTrue(self.of("s")["waiting"])  # the third had decided again
+        self.assertEqual(self.of("s")["settings"]["off"], [])
+        self.step(5), self.step(6)  # ONCE was consumed by its own decision, before it was switched off
+        self.assertEqual(F(self.of("s")["quantity"]), 6)
+        self.assertEqual([row["kind"] for row in self.engine.events(limit=100) if row["kind"].startswith("RULE_O")],
+                         ["RULE_OFF", "RULE_ON", "RULE_ON", "RULE_OFF", "RULE_OFF", "RULE_ON", "RULE_ON", "RULE_OFF", "RULE_ON"])
+
+    def test_a_rule_of_a_group_is_switched_for_all_its_markets(self):
+        for market, token in (("one", "11"), ("two", "22")):
+            self.engine.register_market(market, token=token, provider="KALSHI", reference={"m": market}, now_ms=1000)
+        rules = {name: value for name, value in ALWAYS.items() if name != "market"}
+        self.engine.create_group("g", recipe=rules, budget="20", market_budget="10", max_markets=3, max_quantity="100", max_positions=5, now_ms=1000)
+        self.engine.add_group_market("g", market="one", now_ms=1000)
+        name = rules["branches"][0]["id"]
+        self.engine.switch_group_rule("g", rule=name, on=False, now_ms=1000)
+        self.engine.add_group_market("g", market="two", now_ms=1000)
+        self.engine.duplicate_group("copy", source="g", now_ms=1000)
+        self.assertEqual([row["settings"]["off"] for row in self.engine.report()["strategies"]], [[name], [name]])
+        self.assertEqual([row["settings"]["off"] for row in self.engine.report()["groups"]], [[name], [name]])
+        for call, code in ((lambda: self.engine.switch_rule("g.one", rule=name, on=True, now_ms=1000), "ENGINE_GROUP"),
+                           (lambda: self.engine.switch_group_rule("g", rule="none", on=True, now_ms=1000), "ENGINE_RULE"),
+                           (lambda: self.engine.switch_group_rule("g", rule=name, on=1, now_ms=1000), "ENGINE_RULE")):
+            with self.assertRaisesRegex(EngineError, f"^{code}$"):
+                call()
+        self.engine.switch_group_rule("g", rule=name, on=True, now_ms=1000)
+        self.assertEqual([row["settings"]["off"] for row in self.engine.report()["strategies"]], [[], []])
+
     def test_wrong_settings_are_refused(self):
         good = {"from": "18:00", "to": "20:00", "zone": "Europe/Rome"}
         for extra in ({"daily_target": "0"}, {"daily_target": 3}, {"max_losses": 0}, {"max_losses": 1001}, {"max_losses": "2"},
-                      {"max_losses": True}, {"max_hold_minutes": 0}, {"max_hold_minutes": 1.5}, {"max_hold_minutes": 525601}):
+                      {"max_losses": True}, {"max_hold_minutes": 0}, {"max_hold_minutes": 1.5}, {"max_hold_minutes": 525601},
+                      {"cooldown_minutes": 0}, {"cooldown_minutes": 525601}, {"max_slippage": "0"}, {"max_slippage": 0.1}):
             with self.subTest(extra), self.assertRaises(ValueError):
                 self.add("x", **extra)
         for hours in ([], {}, good | {"to": "18:00"}, good | {"from": "24:00"}, good | {"from": "8:00"}, good | {"to": "25:00"},
@@ -329,7 +426,7 @@ class LimitTests(EngineTests):
         self.assertEqual(self.engine.report()["strategies"], [])
 
     def test_the_settings_are_reported_copied_and_replaced(self):
-        wanted = {"daily_target": "3", "max_losses": 2, "max_hold_minutes": 90,
+        wanted = {"daily_target": "3", "max_losses": 2, "max_hold_minutes": 90, "cooldown_minutes": 5, "max_slippage": "0.02",
                   "entry_hours": {"from": "18:00", "to": "20:00", "zone": "Europe/Rome", "days": [6, 7]}}
         self.add("s", start=False, **wanted)
         self.engine.duplicate("t", source="s", now_ms=1)

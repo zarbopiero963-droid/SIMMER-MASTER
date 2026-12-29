@@ -299,11 +299,15 @@ class PolymarketTests(ServiceCase):
         program = self.service(polymarket=engine)
         source, at = service_module.PolymarketSource(program, engine, POLY_REF, 300000), Mock(return_value=10**12)
         program.clock = at
-        with patch.object(engine, "forget_prices") as forget:
-            for after, calls in ((0, 1), (30, 1), (59, 1), (60, 2), (1, 2), (-59, 2), (-60, 3), (4 * 3600, 4)):
-                at.return_value += after * 1000
-                source.known[LONG] = source._after_silence(LONG)
-                self.assertEqual(forget.call_count, calls)
+        with patch.object(engine, "forget_prices") as forget, patch.object(service_module.time, "monotonic", return_value=5000.0) as steady:
+            for poll, passed, local, forgotten in (
+                    (1, 0, 0, True), (1, 30, 30, False), (1, 59, 59, False), (1, 60, 60, True), (1, 1, 6, False), (1, 1, 6.1, True),
+                    (1, 1, 1, False), (1, 1, -4.1, True), (1, 58, 1, True), (1, 1, 4 * 3600, True), (60, 179, 179, False), (60, 180, 180, True)):
+                with self.subTest(poll=poll, passed=passed, local=local):
+                    program.poll, steady.return_value, at.return_value = poll, steady.return_value + passed, at.return_value + local * 1000
+                    forget.reset_mock()
+                    source.known[LONG] = source._after_silence(LONG)
+                    self.assertEqual(forget.called, forgotten)
         program = self.service(polymarket=engine)
         async with self.running(program):
             await self.until(lambda: engine._prices, tick=True)
@@ -964,6 +968,11 @@ class LocalSafetyRegressionTests(ServiceCase):
                 self.assertEqual(await ask(row(fresh + 3600_000, 30)), 1440)  # a time to come is not believed either
                 self.assertEqual(await ask(row(fresh - 60_000, 1500)), 1500)  # the same time is not older
                 self.assertIsNone(await ask(row(None, 30, updatedAt=None)))  # it could be an old one
+                self.assertIsNone(await ask(row(fresh - 600_000, 30)))  # which did not make the old one good
+                again = service_module.PolymarketSource(source.service, engine, POLY_REF, 300000)
+                again.tokens, source = source.tokens, again  # the feed is opened again
+                self.assertIsNone(await ask(row(fresh - 600_000, 30)))
+                self.assertEqual(await ask(row(fresh - 60_000, 1500)), 1500)
                 codes = [event["code"] for event in engine.events() if event["kind"] == "GAME_UNAVAILABLE"]
                 self.assertEqual("START_UNKNOWN" in codes, True)
                 self.assertEqual("GAME_NOT_LIVE" in codes, number == 1)  # N3: one reason does not hide the other
@@ -1465,6 +1474,37 @@ class LocalSafetyRegressionTests(ServiceCase):
         self.world.milestones_http = 403  # a refusal still ends the feed
         with self.assertRaises(FeedDenied):
             await ask(400)
+
+    async def test_kalshi_an_older_page_does_not_bring_back_the_old_start(self):
+        """#279 R2 N1, N5."""
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI", rules=[branch({"op": "BETWEEN", "field": "minutes_to_start", "value": [0, 59]})])
+        program = self.service(kalshi=engine)
+        at = program.clock = Mock(return_value=1798488000000)  # 20:00
+        source = service_module.KalshiSource(program, engine, {"ticker": TICKER}, 60000)
+        source.tokens, source.event = {YES: None}, "KXTEST-26"
+        self.enterContext(self.fast())
+
+        async def ask(after, starts, updated, http=200):
+            at.return_value += after * 1000
+            self.world.milestones_http = http
+            self.world.milestones = [self.world.milestones[0] | {"start_date": f"2026-12-{starts}Z", "last_updated_ts": updated and f"2026-12-{updated}Z"}]
+            seen = self.world.game_gets
+            await source._ask_game()
+            return source.start and (source.start[1] - 1798488000000) // 60000, self.world.game_gets - seen
+        old, new = ("28T20:30:00", "28T19:00:00"), ("29T20:00:00", "28T19:09:00")
+        self.assertEqual(await ask(0, *old), (30, 1))
+        self.assertEqual(await ask(300, *new), (1440, 1))
+        self.assertEqual(await ask(300, *old), (1440, 1))
+        self.assertEqual(await ask(59, *new), (1440, 0))  # not at every round
+        self.assertEqual(await ask(1, *new), (1440, 1))
+        self.assertEqual(await ask(300, old[0], "28T23:00:00"), (1440, 1))  # a time to come
+        self.assertEqual(await ask(60, *new, http=500), (1440, 1))
+        self.assertEqual([await ask(after, *new, http=500) for after in (15, 44, 1)], [(1440, 0), (1440, 0), (1440, 1)])
+        self.assertEqual(await ask(-3600, *new), (1440, 1))  # a clock put back does not wait
+        self.assertEqual(await ask(300, old[0], None), (None, 1))
+        self.assertEqual([row["code"] for row in engine.events() if row["kind"] == "GAME_UNAVAILABLE"],
+                         ["GAME_TIME_AHEAD", "PROVIDER_HTTP_ERROR", "START_UNKNOWN"])
 
     async def test_kalshi_a_rule_on_the_start_decides_a_trade(self):
         engine = self.open("KALSHI")
