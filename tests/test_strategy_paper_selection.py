@@ -261,6 +261,13 @@ class SchemaTests(unittest.TestCase):
             KalshiSource.check_selection(FILTER | {name: [f"N{n}" for n in range(most)]})
             with self.assertRaises(ServiceError):
                 KalshiSource.check_selection(FILTER | {name: [f"N{n}" for n in range(most + 1)]})
+        for name, low, high in (("min_volume_24h", 1, 10**12),):  # #285 R1 N2: the schema and the check have the same bounds
+            self.assertEqual((schema[name]["minimum"], schema[name]["maximum"]), (low, high))
+            for value in (low, high):
+                self.assertEqual(KalshiSource.check_selection(FILTER | {name: value})[name], value)
+            for value in (low - 1, high + 1):
+                with self.assertRaises(ServiceError):
+                    KalshiSource.check_selection(FILTER | {name: value})
 
 
 def found(*names, side="yes", start=1000):
