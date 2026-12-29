@@ -152,7 +152,7 @@ Che cosa fa:
   indicata sotto il massimo raggiunto da quando la posizione è aperta;
 - `stop_loss_amount` e `take_profit_amount`: le stesse uscite di `stop_loss` e `take_profit` (e gli stessi esiti), ma in
   importo invece che in frazione del costo, commissioni comprese. Con entrambe le forme vale la prima raggiunta. Uno
-  `stop_loss_amount` pari o superiore al budget (nei gruppi: a quello di un mercato) non potrebbe mai scattare: `ENGINE_LIMITS`;
+  `stop_loss_amount` pari o superiore al budget (nei gruppi: a quello di un mercato) non potrebbe scattare: `ENGINE_LIMITS`, anche se la posizione già aperta è costata di più perché il budget è stato abbassato;
 - `break_even_from`: dopo che la posizione ha guadagnato almeno questa frazione del costo, anche una volta sola, vende tutto
   quando il ricavo non supera più il costo (`BREAK_EVEN`). Fra un book e l'altro il prezzo può saltare: **si può vendere sotto il costo**;
 - `trailing_profit` e `trailing_profit_from`, sempre insieme: un `trailing_stop` che comincia solo dopo il guadagno indicato
@@ -165,8 +165,10 @@ Che cosa fa:
   `ENGINE_PARTS`. Se i passi cambiano a posizione aperta, contano solo quelli sopra il guadagno più alto già venduto;
 - **ordine sullo stesso book**: stop loss, trailing stop, pareggio, trailing sul guadagno, take profit, durata massima, uscita parziale.
   Una sola per book. Per pareggio e trailing sul guadagno la posizione deve aver raggiunto davvero il guadagno indicato, sul costo
-  di quel momento, e il suo ricavo massimo deve superarlo anche sul costo medio attuale: un nuovo acquisto più basso non crea un
-  guadagno, uno più caro può rimandare l'uscita. Si contano i book letti con la posizione aperta e almeno una protezione o una
+  di quel momento. Un nuovo acquisto più basso non crea un guadagno. Uno più caro abbassa quello già raggiunto a quanto il ricavo
+  massimo per quota vale sul nuovo costo: pareggio e trailing possono spegnersi finché la posizione non guadagna di nuovo, quindi chi
+  compra più volte tenga anche uno stop loss. Su un conto aggiornato da una versione precedente il guadagno si conta
+  dall'aggiornamento. Si contano i book letti con la posizione aperta e almeno una protezione o una
   copertura attiva: un guadagno di quando non ce n'erano, a strategia ferma o su un book che non copriva la posizione, non vale;
 - `suspend`: niente regole né ingressi, ma tutte le uscite di protezione
   restano attive. `stop` spegne anche le protezioni. Nessuno dei due vende;

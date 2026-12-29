@@ -54,7 +54,7 @@ _ADDED = (
     # What each strategy saw last, and the best exit value per share since it was flat.
     "CREATE TABLE IF NOT EXISTS ps_last (strategy TEXT PRIMARY KEY, stamp INTEGER NOT NULL, bid TEXT, ask TEXT,"
     " change TEXT, peak TEXT, outcome TEXT NOT NULL)",
-    # The most an open position has really gained, each time on the cost it had then.
+    # The most an open position has really gained, lowered when a purchase at a higher price raises its cost.
     "CREATE TABLE IF NOT EXISTS ps_gains (strategy TEXT PRIMARY KEY, gain TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS ps_hedges (strategy TEXT PRIMARY KEY, parent TEXT UNIQUE NOT NULL, loss TEXT NOT NULL,"
     " ratio TEXT NOT NULL, active INTEGER NOT NULL, closing INTEGER NOT NULL)",
@@ -237,7 +237,7 @@ def _specification(recipe, budget, max_quantity, max_positions, **settings):
     if (back is None) != (gained is None) or back is not None and (1 + _decimal(gained)) * (1 - _decimal(back)) < 1:
         raise EngineError("ENGINE_LIMITS")
     if settings["stop_loss_amount"] is not None and _decimal(settings["stop_loss_amount"]) >= cash:
-        raise EngineError("ENGINE_LIMITS")  # a position never costs more than the budget: it could not be reached
+        raise EngineError("ENGINE_LIMITS")  # with this budget a position cannot cost more, so it could not be reached
     low, high = settings["min_price"], settings["max_price"]
     if None not in (low, high) and _decimal(low) > _decimal(high) or None not in (settings["stake"], settings["stake_share"]):
         raise EngineError("ENGINE_LIMITS")
@@ -1263,15 +1263,14 @@ class PaperStrategyEngine:
         con.execute("INSERT INTO ps_last VALUES (?,?,NULL,NULL,?,?,'[]') ON CONFLICT(strategy) DO UPDATE SET"
                     " change=excluded.change,peak=excluded.peak", (row["id"], snapshot.event_ms, str(change), str(peak)))
         old = con.execute("SELECT gain FROM ps_gains WHERE strategy=?", (row["id"],)).fetchone()
-        gained = max(change, Fraction(old[0])) if old else change
+        # A purchase at a lower price is not a gain; one at a higher price takes away what the best exit no longer covers.
+        gained = max(change, min(Fraction(old[0]), peak * qty / basis - 1)) if old else change
         con.execute("INSERT OR REPLACE INTO ps_gains VALUES (?,?)", (row["id"], str(gained)))
         con.execute("UPDATE ps_hedges SET active=? WHERE parent=? AND active=0 AND ?", (
             snapshot.event_ms, row["id"], any(change <= -_decimal(loss) for loss, in con.execute(
                 "SELECT loss FROM ps_hedges WHERE parent=?", (row["id"],)).fetchall())))
         def reached(gain):
-            """At any time since the position was opened, on the cost it had then and on the one it has now:
-            buying at a lower price is not a gain, and buying at a higher one asks for more."""
-            return gained >= _decimal(gain) and peak * qty >= basis * (1 + _decimal(gain))
+            return gained >= _decimal(gain)
 
         def loses(share_of_peak):
             return share <= peak * (1 - _decimal(share_of_peak))
