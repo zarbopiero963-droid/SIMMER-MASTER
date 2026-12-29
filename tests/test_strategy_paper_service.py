@@ -1349,16 +1349,17 @@ class LocalSafetyRegressionTests(ServiceCase):
                 engine, source, ask, codes = self.clocked(name.replace(" ", "-"))
                 state = TemporalEvaluator(compile_rule({"version": 1, "condition": rule}, RULE_FIELDS))
                 await ask(0, time="60'")
-                seen = []
+                seen, hidden = [], []
                 for turn, (minute, score) in enumerate(reads):
                     now = source.service.clock.return_value + 15000
                     await ask(15, time=minute, home_same_game_score=score)
                     if source.game and minute != "60'":  # the minute is known also when the score is not
                         self.assertEqual(source.game[1]["game_minute"], int(minute[:-1]))
                         self.assertIn(source.game[1].get("goals_home"), (None, score))  # never one that the page does not say
+                        hidden += [turn] * (score is not None and "goals_home" not in source.game[1])
                     if state.step(engine._game_fields(source.game), at=datetime.fromtimestamp(now / 1000, timezone.utc)).truth is Truth.TRUE:
                         seen.append(turn)
-                self.assertEqual(seen, expected)
+                self.assertEqual((seen, hidden), (expected, {"older page in between": [2, 4], "goal taken back": [2, 3]}.get(name, [])))
                 self.assertEqual(set(codes()), {"GAME_SCORE_UNCERTAIN"} if name in ("older page in between", "goal taken back") else set())
 
     async def test_kalshi_a_pause_of_the_reads_proves_nothing(self):

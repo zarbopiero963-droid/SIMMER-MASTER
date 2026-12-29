@@ -1241,7 +1241,7 @@ class PaperService:
         config, plan = self.copies, self.copies["copies"]
 
         def work():
-            if not due(plan["folder"], plan["every_hours"], now_ms=now):
+            if not due(config, plan["folder"], plan["every_hours"], now_ms=now):
                 return None
             need = 0
             for _, _, engine in accounts:

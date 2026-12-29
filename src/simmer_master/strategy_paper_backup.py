@@ -4,7 +4,8 @@ Local files only: no network, credential or order.
 """
 from __future__ import annotations
 
-from contextlib import closing, suppress
+from contextlib import closing
+from functools import lru_cache
 import hashlib
 import json
 import os
@@ -114,10 +115,35 @@ def copies(folder):
     return sorted(name for name in os.listdir(private_dir(folder)) if _COPY.fullmatch(name) and not (Path(folder) / name).is_symlink())
 
 
-def due(folder, every_hours, *, now_ms):
-    """Whether the last copy is old enough; one from a time to come was made with a wrong clock and counts for nothing."""
-    times = [int(name[5:]) for name in copies(folder)]
-    return not any(0 <= now_ms - stamp < every_hours * 3_600_000 for stamp in times)
+@lru_cache(maxsize=1024)
+def _same(files):
+    return all(_checksum(path) == checksum for path, _, _, _, checksum in files)
+
+
+def _whole(place):
+    """The manifest of an automatic copy that restore would take, or None. The ledgers are read again only if their files changed."""
+    try:
+        manifest, files = _read(private_dir(place) / _MANIFEST), []
+        for row in manifest["accounts"]:
+            ledger = private_dir(place / PaperLedger.folder(row["account"]))
+            verify_files(ledger, _DB)
+            info = (ledger / _DB).lstat()
+            files.append((str(ledger / _DB), info.st_ino, info.st_size, info.st_mtime_ns, row["sha256"]))
+        good = files and manifest["created_ms"] == int(place.name[5:]) and _same(tuple(files))
+    except (OSError, ValueError):
+        good = False
+    return manifest if good else None
+
+
+def due(config, folder, every_hours, *, now_ms):
+    """Whether these accounts have no whole copy young enough; one from a time to come was made with a wrong clock and counts for nothing."""
+    wanted = sorted([row[name] for name in _POLICY] for row in config["accounts"])
+    for name in copies(folder):
+        if 0 <= now_ms - int(name[5:]) < every_hours * 3_600_000:
+            manifest = _whole(Path(folder) / name)
+            if manifest and sorted([row[name] for name in _POLICY] for row in manifest["accounts"]) == wanted:
+                return False
+    return True
 
 
 def backup_and_prune(config, folder, keep, *, now_ms):
@@ -128,12 +154,8 @@ def backup_and_prune(config, folder, keep, *, now_ms):
         if not path.is_symlink() and path.is_dir() and (_LEFT.fullmatch(left) or _CUT.fullmatch(left) and now_ms - path.stat().st_mtime * 1000 > _CUT_AFTER_MS):
             shutil.rmtree(path)
     backup(config, folder / name, now_ms=now_ms)
-    whole = []
-    for other in copies(folder):
-        with suppress(BackupError):  # what is not a copy is not removed, whatever its name, and stops nothing
-            if other != name:
-                _read(folder / other / _MANIFEST)
-                whole.append(other)
+    # What is not a whole copy is not removed, whatever its name, stops nothing and does not count for one.
+    whole = [other for other in copies(folder) if other != name and _whole(folder / other)]
     whole.sort(key=lambda other: (int(other[5:]) <= now_ms, other))  # first those of a clock that was ahead: they would never be old
     for old in whole[:-(keep - 1) or None]:
         os.rename(folder / old, folder / f".old-{old}")  # at once: never half a copy under its name

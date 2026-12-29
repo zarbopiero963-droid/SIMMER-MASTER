@@ -234,7 +234,10 @@ Facoltative, spente se non si aggiunge alla configurazione:
 - Mentre lavora, il programma scrive `copy-<millisecondi UTC>` quando l'ultima è abbastanza vecchia. Feed e protezioni continuano, ma possono aspettare un
   attimo mentre la copia viene controllata: decimi di secondo con migliaia di ricevute, di più se il registro cresce. È la
   stessa copia controllata di `backup`; si rimette con `restore`.
-- Solo a copia nuova riuscita toglie le più vecchie oltre `keep`, e solo cartelle `copy-…` con un manifest leggibile: prima quelle con una data
+- Rinvia la prossima copia solo una copia recente **intera e di questa configurazione**: manifest, permessi e impronta dei ledger. Una cartella
+  vuota, un file con quel nome o una copia danneggiata non contano, né per l'attesa né per `keep`, e restano dove sono. Un conto aggiunto o
+  cambiato fa partire subito una copia nuova.
+- Solo a copia nuova riuscita toglie le più vecchie oltre `keep`, e solo copie intere: prima quelle con una data
   futura, fatte con un orologio sbagliato. Toglie anche ciò che ha lasciato un'interruzione: `.old-copy-…`, e `.paper-backup-…` dopo un giorno.
   Ogni altra cosa resta.
 - Avvisi: `BACKUP_DONE` (ordinario) con il nome della copia; `BACKUP_FAILED` (critico) con un codice fisso, una volta sola finché la causa è la

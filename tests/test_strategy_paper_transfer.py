@@ -328,13 +328,64 @@ class CopyTests(Base):
         backup_and_prune(self.config, self.folder, 1, now_ms=5 * hour)
         for hours, now, expected in ((1, 6 * hour - 1, False), (1, 6 * hour, True), (2, 6 * hour, False), (1, 5 * hour - 1, True)):
             with self.subTest(hours=hours, now=now):
-                self.assertEqual(due(self.folder, hours, now_ms=now), expected)
+                self.assertEqual(due(self.config, self.folder, hours, now_ms=now), expected)
 
     def test_a_folder_that_only_looks_like_a_copy_is_not_removed(self):
         (self.folder / "copy-0000000000001").mkdir()
         for turn in (5, 6, 7):  # nor does it stop the others from going
             backup_and_prune(self.config, self.folder, 1, now_ms=turn)
         self.assertEqual(copies(self.folder), ["copy-0000000000001", "copy-0000000000007"])
+
+    def spoiled(self, kind, name="copy-0000000000005"):
+        """Something with the name of a copy that is not one, or no longer."""
+        place = self.folder / name
+        if kind == "file":
+            return place.touch(0o600)
+        if kind == "empty folder":
+            return place.mkdir(0o700)
+        backup(self.config, place, now_ms=int(name[5:]))
+        ledger = place / open_accounts(self.config, "b")["b"][2]._ledger.path.name
+        if kind == "manifest":
+            (place / "manifest.json").write_text("{}")
+        elif kind == "ledger missing":
+            shutil.rmtree(ledger)
+        elif kind == "ledger damaged":
+            with open(ledger / "paper.sqlite3", "r+b") as stream:
+                stream.seek(100)
+                stream.write(b"xx")
+        elif kind == "ledger open to others":
+            (ledger / "paper.sqlite3").chmod(0o644)
+        elif kind == "open to others":
+            place.chmod(0o755)
+        elif kind == "another time":
+            place.rename(self.folder / "copy-0000000000006")
+
+    def test_only_a_whole_copy_of_these_accounts_puts_off_the_next(self):
+        """Codex 8195142689, on #299: any folder or file with the right name put it off, up to 31 days, and nobody was told."""
+        for kind in ("file", "empty folder", "manifest", "ledger missing", "ledger damaged", "open to others", "ledger open to others", "another time", "whole"):
+            with self.subTest(kind):
+                self.spoiled(kind)
+                self.assertEqual(due(self.config, self.folder, 744, now_ms=9), kind != "whole")
+                if kind != "whole":
+                    for turn in (10, 11):  # it is not one of the two, and it stays
+                        backup_and_prune(self.config, self.folder, 2, now_ms=turn)
+                    self.assertEqual(len(copies(self.folder)), 3)
+                    self.assertFalse(due(self.config, self.folder, 744, now_ms=12))
+                    for name in copies(self.folder):
+                        (os.unlink if (self.folder / name).is_file() else shutil.rmtree)(self.folder / name)
+        for accounts in (self.config["accounts"][:2], [self.config["accounts"][0] | {"fee_rate": "0.01"}, *self.config["accounts"][1:]]):
+            self.assertTrue(due(self.config | {"accounts": accounts}, self.folder, 744, now_ms=9))
+
+    def test_a_copy_is_read_again_only_when_its_files_change(self):
+        self.spoiled("whole")
+        with patch.object(copies_module, "_checksum", side_effect=copies_module._checksum) as read:
+            for now in (6, 7, 8):
+                self.assertFalse(due(self.config, self.folder, 1, now_ms=now))
+            self.assertEqual(read.call_count, 3)  # once for each account
+            ledger = next((self.folder / "copy-0000000000005").glob("*/paper.sqlite3"))
+            with open(ledger, "ab") as stream:
+                stream.write(b"x")
+            self.assertTrue(due(self.config, self.folder, 1, now_ms=9))
 
     def test_what_a_cut_leaves_is_removed(self):
         backup_and_prune(self.config, self.folder, 1, now_ms=5)
@@ -377,7 +428,7 @@ class CopyTests(Base):
 
 
 class CopyProgramTests(unittest.IsolatedAsyncioTestCase):
-    setUp, ask = CopyTests.setUp, Base.ask
+    setUp, ask, spoiled = CopyTests.setUp, Base.ask, CopyTests.spoiled
 
     def told(self, account="a"):
         rows = open_accounts(self.config, account)[account][2].notifications(kinds=["BACKUP_DONE", "BACKUP_FAILED"])["notifications"]
@@ -470,6 +521,14 @@ class CopyProgramTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(Path, "iterdir", lambda place: [*real(place), *([path / "paper.sqlite3-journal"] if place == path else [])]):
             await self.run_for(20, now=[3_600_000, 0])
         self.assertEqual(self.told(), [("BACKUP_DONE", "ORDINARY", "copy-0000003600000")])
+
+    async def test_what_only_looks_like_a_copy_does_not_keep_the_program_from_making_one(self):
+        self.spoiled("ledger damaged", "copy-0000003599999")
+        for _ in range(2):  # and again after a restart
+            await self.run_for(20, now=[3_600_000, 0], every_hours=744)
+        self.assertEqual(self.told(), [("BACKUP_DONE", "ORDINARY", "copy-0000003600000")])
+        restored = self.config | {"root": str(self.home / "new")}
+        self.assertEqual(restore(restored, self.folder / "copy-0000003600000", now_ms=9)["accounts"], ["a", "b", "p"])
 
     async def test_the_disk_of_the_copies_counts_too(self):
         real = Room.look
