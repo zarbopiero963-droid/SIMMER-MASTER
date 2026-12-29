@@ -44,7 +44,10 @@ class Case(unittest.TestCase):
     def test_deep_json(self):self.replace(b'['*5000+b']'*5000);self.invalid()
     def test_invalid_utf8(self):self.replace(b'\xff');self.invalid()
     def test_bad_pin(self):self.invalid(pin='PRIVATE_FIXTURE')
-    def test_wrong_pin(self):self.invalid(pin='0'*64)
+    def test_wrong_pin(self):self.invalid(pin='0'*64,reason=': Manifest SHA-256 mismatch')
+    def test_diagnostic_text_in_bad_manifest(self):
+        self.replace(b'Manifest SHA-256 mismatch PRIVATE_FIXTURE')
+        self.invalid()
     def test_missing_path(self):self.invalid(bundle=self.root/'missing')
     @unittest.skipIf(os.name=='nt', 'symlink loop requires OS-specific privileges')
     def test_self_loop_bundle(self):
