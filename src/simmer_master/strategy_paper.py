@@ -32,7 +32,8 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # 6: markets that a search must not add. 7: the most a purchase may pay in fees.
 # 8: the least a market must have traded for a search to add it.
 # 9: exits by amount, at cost, after a gain and in parts; gains in a row.
-_VERSION = 9
+# 10: losses of the week and of the month, drawdown, entries by the minute and by the day, limits of the whole account.
+_VERSION = 10
 _SCHEMA = (
     "CREATE TABLE ps_engine (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, halted INTEGER NOT NULL, halts INTEGER NOT NULL)",
     "CREATE TABLE ps_strategies (id TEXT PRIMARY KEY, token TEXT NOT NULL, spec TEXT NOT NULL, state TEXT NOT NULL,"
@@ -53,7 +54,7 @@ _ADDED = (
     # What each strategy saw last, and the best exit value per share since it was flat.
     "CREATE TABLE IF NOT EXISTS ps_last (strategy TEXT PRIMARY KEY, stamp INTEGER NOT NULL, bid TEXT, ask TEXT,"
     " change TEXT, peak TEXT, outcome TEXT NOT NULL)",
-    # The most an open position has really gained, each time on the cost it had then.
+    # The most an open position has really gained, lowered when a purchase at a higher price raises its cost.
     "CREATE TABLE IF NOT EXISTS ps_gains (strategy TEXT PRIMARY KEY, gain TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS ps_hedges (strategy TEXT PRIMARY KEY, parent TEXT UNIQUE NOT NULL, loss TEXT NOT NULL,"
     " ratio TEXT NOT NULL, active INTEGER NOT NULL, closing INTEGER NOT NULL)",
@@ -65,6 +66,8 @@ _ADDED = (
     "CREATE TABLE IF NOT EXISTS ps_groups (id TEXT PRIMARY KEY, spec TEXT NOT NULL, state TEXT NOT NULL)",
     # Which future markets a group takes by itself. The provider's filters are checked by its source.
     "CREATE TABLE IF NOT EXISTS ps_selections (id TEXT PRIMARY KEY, spec TEXT NOT NULL)",
+    # The limits of the whole account, over those of every strategy.
+    "CREATE TABLE IF NOT EXISTS ps_account (id INTEGER PRIMARY KEY CHECK(id=1), spec TEXT NOT NULL)",
     # Up to where each client has confirmed the summary of what happened while it was away.
     "CREATE TABLE IF NOT EXISTS ps_digests (client TEXT PRIMARY KEY, seq INTEGER NOT NULL)",
     "CREATE UNIQUE INDEX IF NOT EXISTS ps_incident_open ON ps_incidents(token) WHERE closed IS NULL",
@@ -92,9 +95,15 @@ _PROTECTIONS = ("stop_loss", "take_profit", "trailing_stop", "max_hold_minutes",
 # Optional settings. Exact decimals above zero, with the most each can be; then whole numbers from 1, likewise.
 _AMOUNTS = {"stop_loss": 1, "take_profit": None, "trailing_stop": 1, "min_price": 1, "max_price": 1,
             "stake": None, "stake_share": 1, "max_daily_loss": None, "daily_target": None, "max_slippage": None, "max_fee": 1,
-            "stop_loss_amount": None, "take_profit_amount": None, "break_even_from": None, "trailing_profit": 1, "trailing_profit_from": None}
-_COUNTS = {"max_losses": 1000, "max_wins": 1000, "max_hold_minutes": 525600, "cooldown_minutes": 525600}
+            "stop_loss_amount": None, "take_profit_amount": None, "break_even_from": None, "trailing_profit": 1, "trailing_profit_from": None,
+            "max_weekly_loss": None, "max_monthly_loss": None, "max_drawdown": None}
+_COUNTS = {"max_losses": 1000, "max_wins": 1000, "max_entries_minute": 1000, "max_entries_day": 100000, "max_hold_minutes": 525600, "cooldown_minutes": 525600}
 SETTINGS = (*_AMOUNTS, *_COUNTS, "entry_hours", "partial_exits")
+# Limits of the account: amounts, then counts.
+_ACCOUNT_AMOUNTS = ("max_open_cost", "min_cash", "max_daily_loss", "max_weekly_loss", "max_monthly_loss")
+_ACCOUNT_COUNTS = {"max_open_positions": 10000, "max_entries_minute": 1000, "max_entries_day": 100000}
+ACCOUNT = (*_ACCOUNT_AMOUNTS, *_ACCOUNT_COUNTS)
+_PERIODS = (("max_daily_loss", "DAILY_LOSS"), ("max_weekly_loss", "WEEKLY_LOSS"), ("max_monthly_loss", "MONTHLY_LOSS"))
 _CLOCK = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]|24:00")
 _DAY_MS = 86_400_000
 
@@ -183,6 +192,16 @@ def _closed(hours, now_ms):
     return None if inside and day in hours.get("days", range(1, 8)) else "OUTSIDE_HOURS"
 
 
+def _since(limit, now_ms):
+    """Midnight UTC of the day, of the Monday or of the first of the month in which now_ms is."""
+    day = now_ms - now_ms % _DAY_MS
+    if limit == "max_weekly_loss":
+        return day - (day // _DAY_MS + 3) % 7 * _DAY_MS  # the first of January 1970 was a Thursday
+    if limit == "max_monthly_loss":
+        return day - ((_EPOCH + timedelta(milliseconds=day)).day - 1) * _DAY_MS
+    return day
+
+
 def _parts(value, whole):
     """[{"gain": "0.1", "share": "0.5"}]: up to five, by rising gain, and all below the gain that sells everything."""
     if type(value) is not list or not 1 <= len(value) <= 5 or any(type(part) is not dict or set(part) != {"gain", "share"} for part in value):
@@ -218,7 +237,7 @@ def _specification(recipe, budget, max_quantity, max_positions, **settings):
     if (back is None) != (gained is None) or back is not None and (1 + _decimal(gained)) * (1 - _decimal(back)) < 1:
         raise EngineError("ENGINE_LIMITS")
     if settings["stop_loss_amount"] is not None and _decimal(settings["stop_loss_amount"]) >= cash:
-        raise EngineError("ENGINE_LIMITS")  # a position never costs more than the budget: it could not be reached
+        raise EngineError("ENGINE_LIMITS")  # with this budget a position cannot cost more, so it could not be reached
     low, high = settings["min_price"], settings["max_price"]
     if None not in (low, high) and _decimal(low) > _decimal(high) or None not in (settings["stake"], settings["stake_share"]):
         raise EngineError("ENGINE_LIMITS")
@@ -246,7 +265,7 @@ class PaperStrategyEngine:
         # must arm it again. Holds the number of halts seen when it was armed.
         self._armed = None
         self._prices = {}  # token -> best prices as they were seen, without a gap; in memory on purpose, like the arming
-        self._morning = None, {}  # midnight UTC and the results realized before it
+        self._before = {}  # the start of a day, a week or a month: the results realized before it
         with ledger._connect() as con:
             names = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             if "ps_engine" not in names:
@@ -287,6 +306,25 @@ class PaperStrategyEngine:
         with self._ledger._connect() as con:
             con.execute("UPDATE ps_engine SET halted=0")
             self._event(con, None, _ts(now_ms), "RELEASED")
+
+    def limit_account(self, *, now_ms, **limits):
+        """Replace the limits of the whole account, also while it runs; without any there is none. They sell nothing."""
+        if not limits.keys() <= set(ACCOUNT):
+            raise EngineError("ENGINE_LIMITS")
+        for name, value in limits.items():
+            if name in _ACCOUNT_COUNTS:
+                if type(value) is not int or not 1 <= value <= _ACCOUNT_COUNTS[name]:
+                    raise EngineError("ENGINE_LIMITS")
+            elif _decimal(value) <= 0:
+                raise EngineError("ENGINE_LIMITS")
+        with self._ledger._connect() as con:
+            con.execute("INSERT INTO ps_account VALUES (1,?) ON CONFLICT(id) DO UPDATE SET spec=excluded.spec", (_json(limits),))
+            self._event(con, None, _ts(now_ms), "ACCOUNT_LIMITS", detail=limits)
+
+    @staticmethod
+    def _limits(con):
+        row = con.execute("SELECT spec FROM ps_account").fetchone()
+        return json.loads(row[0]) if row else {}
 
     def register_market(self, market, *, token, provider, reference, now_ms):
         """Bind a local market name to one provider outcome. A binding never changes."""
@@ -693,7 +731,7 @@ class PaperStrategyEngine:
                    and not self._ledger._untradeable(con, row["token"]) for row in self._members(con, group))
 
     def _over_budget(self, con, strategy, spec):
-        """After a purchase, inside its savepoint: its own budget, then the two it shares."""
+        """After a purchase, inside its savepoint: its own budget, the two it shares, the capital of the account."""
         row = self._row(con, strategy)
         if Fraction(row["basis"]) > self._allowance(spec, row["realized"]):
             return "BUDGET"
@@ -705,6 +743,12 @@ class PaperStrategyEngine:
             basis, realized = next(row[:2] for row in self._market_accounts(con, spec["group"]).values() if strategy in row[2])
             if basis > self._allowance({"budget": shared["market_budget"]}, realized):
                 return "MARKET_BUDGET"
+        limits = self._limits(con)
+        most = limits.get("max_open_cost")
+        if most and sum((Fraction(basis) for basis, in con.execute("SELECT basis FROM ps_strategies")), _ZERO) > _decimal(most):
+            return "ACCOUNT_OPEN_COST"
+        if limits.get("min_cash") and self._ledger._wallet(con)[0] < _decimal(limits["min_cash"]):
+            return "ACCOUNT_MIN_CASH"
         return None
 
     def create_hedge(self, strategy, *, parent, token, loss, ratio, budget, now_ms, max_price=None):
@@ -1219,15 +1263,14 @@ class PaperStrategyEngine:
         con.execute("INSERT INTO ps_last VALUES (?,?,NULL,NULL,?,?,'[]') ON CONFLICT(strategy) DO UPDATE SET"
                     " change=excluded.change,peak=excluded.peak", (row["id"], snapshot.event_ms, str(change), str(peak)))
         old = con.execute("SELECT gain FROM ps_gains WHERE strategy=?", (row["id"],)).fetchone()
-        gained = max(change, Fraction(old[0])) if old else change
+        # A purchase at a lower price is not a gain; one at a higher price takes away what the best exit no longer covers.
+        gained = max(change, min(Fraction(old[0]), peak * qty / basis - 1)) if old else change
         con.execute("INSERT OR REPLACE INTO ps_gains VALUES (?,?)", (row["id"], str(gained)))
         con.execute("UPDATE ps_hedges SET active=? WHERE parent=? AND active=0 AND ?", (
             snapshot.event_ms, row["id"], any(change <= -_decimal(loss) for loss, in con.execute(
                 "SELECT loss FROM ps_hedges WHERE parent=?", (row["id"],)).fetchall())))
         def reached(gain):
-            """At any time since the position was opened, on the cost it had then and on the one it has now:
-            buying at a lower price is not a gain, and buying at a higher one asks for more."""
-            return gained >= _decimal(gain) and peak * qty >= basis * (1 + _decimal(gain))
+            return gained >= _decimal(gain)
 
         def loses(share_of_peak):
             return share <= peak * (1 - _decimal(share_of_peak))
@@ -1276,24 +1319,28 @@ class PaperStrategyEngine:
         closed = self._turns(con, row["id"])[1]
         return closed is not None and now_ms - closed < spec["cooldown_minutes"] * 60000
 
-    def _streak(self, con, row, spec, limit, sign):
-        """Positions closed at a loss (sign -1) or at a gain (1) one after the other since the last start of the strategy, or of its whole group.
+    def _own(self, con, row, spec, hedges=True):
+        """The strategies whose results count for the limits of this one: its group or itself, with their hedges or without."""
+        if spec.get("group"):
+            return {member["id"] for member in self._members(con, spec["group"]) if hedges or "hedge" not in json.loads(member["spec"])}
+        return {row["id"], *(name for name, in con.execute("SELECT id FROM ps_strategies WHERE json_extract(spec,'$.hedge.parent')=?", (row["id"],)) if hedges)}
 
-        Once the limit is reached the count stays there: a position that was already open cannot lower it by closing otherwise.
-        A hedge is not counted. From the receipts and the results of the markets, so it is the same after a restart."""
-        group, streak, accounts = spec.get("group"), 0, {}  # only the receipts of its own strategies are read
-        members = {row["id"]} if group is None else {member["id"] for member in self._members(con, group)
-                                                     if "hedge" not in json.loads(member["spec"])}
+    def _history(self, con, row, spec, members):
+        """(result, closed) of every sale and result of a market, in order, since the last start of the strategy or of its whole group.
+
+        closed: what the whole position gave, on what closed it. From the receipts and the results of the markets, so it is the same after a restart."""
+        group, found, accounts = spec.get("group"), [], {}  # only the receipts of its own strategies are read
         for strategy, kind, detail, payload in con.execute(
                 "SELECT e.strategy,e.kind,e.detail,r.payload FROM ps_events e LEFT JOIN receipts r ON r.seq=e.receipt"
                 " WHERE e.kind='GROUP_RUNNING' OR e.strategy IN (SELECT value FROM json_each(?))"
                 " AND (r.seq IS NOT NULL OR e.kind IN ('RUNNING','SETTLED')) ORDER BY e.seq", (json.dumps(sorted(members)),)):
             detail = json.loads(detail)
             if kind == "GROUP_RUNNING" and detail["group"] == group or kind == "RUNNING" and group is None and strategy == row["id"]:
-                streak = 0
+                found = []
             if strategy not in members:
                 continue
             account = accounts.setdefault(strategy, [_ZERO] * 4)
+            before = account[2]
             if kind == "SETTLED":
                 closed, account[2] = bool(account[0]), account[2] + Fraction(detail["net"])
             elif payload is None:
@@ -1302,10 +1349,46 @@ class PaperStrategyEngine:
                 receipt = json.loads(payload)
                 self._post(account, receipt["side"], *(Fraction(receipt[name]) for name in ("quantity", "gross", "fee")))
                 closed = receipt["side"] == "SELL" and not account[0]
+            found.append((account[2] - before, account[2] if closed else None))
             if closed:
-                streak = streak + 1 if account[2] * sign > 0 else streak if streak >= limit else 0
                 accounts[strategy] = [_ZERO] * 4
+        return found
+
+    def _streak(self, con, row, spec, limit, sign):
+        """Positions closed at a loss (sign -1) or at a gain (1) one after the other.
+
+        Once the limit is reached the count stays there: a position that was already open cannot lower it by closing otherwise.
+        A hedge is not counted."""
+        streak = 0
+        for _, closed in self._history(con, row, spec, self._own(con, row, spec, hedges=False)):
+            if closed is not None:
+                streak = streak + 1 if closed * sign > 0 else streak if streak >= limit else 0
         return streak
+
+    def _drawdown(self, con, row, spec):
+        """The most the realized result has fallen from its best; it cannot lower again before the next start. Hedges count."""
+        total = best = worst = _ZERO
+        for result, _ in self._history(con, row, spec, self._own(con, row, spec)):
+            total += result
+            best = max(best, total)
+            worst = max(worst, best - total)
+        return worst
+
+    def _entries(self, con, names, since_ms):
+        """Purchases of the rules of these strategies, or of all; those of a hedge are not entries."""
+        some = "" if names is None else " AND e.strategy IN (SELECT value FROM json_each(?))"
+        return con.execute("SELECT count(*) FROM ps_events e WHERE e.kind='RULE' AND json_extract(e.detail,'$.side')='BUY' AND e.stamp>=?" + some,
+                           (since_ms, *([] if names is None else [json.dumps(sorted(names))]))).fetchone()[0]
+
+    def _too_much(self, con, names, limits, now_ms):
+        """The first limit of time that these strategies, or the whole account, have reached."""
+        for name, reason in _PERIODS:
+            if limits.get(name) and -self._realized(con, names, _since(name, now_ms)) >= _decimal(limits[name]):
+                return reason
+        for name, reason, since in (("max_entries_minute", "ENTRIES_MINUTE", now_ms - 59_999), ("max_entries_day", "ENTRIES_DAY", _since(None, now_ms))):
+            if limits.get(name) and self._entries(con, names, since) >= limits[name]:
+                return reason
+        return None
 
     def _attempt(self, con, row, spec, pending, snapshot, asks, now_ms, key):
         side, wanted, held = pending["side"], Fraction(pending["quantity"]), Fraction(row["qty"])
@@ -1313,10 +1396,20 @@ class PaperStrategyEngine:
             if not held:
                 return "NOTHING_TO_SELL"
             return "SELL_" + self._trade(con, row, side, min(wanted, held), snapshot, now_ms, key)[0]
-        if spec.get("max_daily_loss") and -self._today(con, row, spec, now_ms) >= _decimal(spec["max_daily_loss"]):
-            return "DAILY_LOSS"
-        if spec.get("daily_target") and self._today(con, row, spec, now_ms) >= _decimal(spec["daily_target"]):
+        own, account = self._own(con, row, spec), self._limits(con)
+        reached = self._too_much(con, own, spec, now_ms)
+        if reached:
+            return reached
+        reached = self._too_much(con, None, account, now_ms)
+        if reached:
+            return "ACCOUNT_" + reached
+        if not held and account.get("max_open_positions") and con.execute(
+                "SELECT count(*) FROM ps_strategies WHERE qty!='0' AND json_extract(spec,'$.hedge') IS NULL").fetchone()[0] >= account["max_open_positions"]:
+            return "ACCOUNT_POSITIONS"
+        if spec.get("daily_target") and self._realized(con, own, _since(None, now_ms)) >= _decimal(spec["daily_target"]):
             return "DAILY_TARGET"
+        if spec.get("max_drawdown") and self._drawdown(con, row, spec) >= _decimal(spec["max_drawdown"]):
+            return "DRAWDOWN"
         for name, sign, reason in (("max_losses", -1, "LOSSES_IN_A_ROW"), ("max_wins", 1, "WINS_IN_A_ROW")):
             if spec.get(name) and self._streak(con, row, spec, spec[name], sign) >= spec[name]:
                 return reason
@@ -1379,19 +1472,18 @@ class PaperStrategyEngine:
                 wanted = middle - 1
         return low, got
 
-    def _today(self, con, row, spec, now_ms):
-        """Net result realized since midnight UTC, by the whole group or by the strategy with its hedge."""
-        midnight = now_ms - now_ms % _DAY_MS
-        if self._morning[0] != midnight:  # what happened before today does not change: one replay a day is enough
-            first = con.execute("SELECT min(seq) FROM ps_events WHERE stamp>=?", (midnight,)).fetchone()[0]
+    def _realized(self, con, names, since_ms):
+        """Net result realized since then by these strategies, or by all."""
+        if since_ms not in self._before:  # what happened before does not change: one replay for each start is enough
+            first = con.execute("SELECT min(seq) FROM ps_events WHERE stamp>=?", (since_ms,)).fetchone()[0]
             if first is None:
                 return _ZERO
-            self._morning = midnight, {name: account[2] for name, account in self._accounts(con, first - 1).items()}
-        before = self._morning[1]
-        return sum((Fraction(realized) - before.get(name, _ZERO) for name, realized in con.execute(
-            "SELECT id,realized FROM ps_strategies WHERE json_extract(spec,'$.group')=:name" if "group" in spec else
-            "SELECT id,realized FROM ps_strategies WHERE id=:name OR json_extract(spec,'$.hedge.parent')=:name",
-            {"name": spec.get("group", row["id"])})), _ZERO)
+            for old in sorted(self._before)[:-5]:
+                del self._before[old]
+            self._before[since_ms] = {name: account[2] for name, account in self._accounts(con, first - 1).items()}
+        before = self._before[since_ms]
+        return sum((Fraction(realized) - before.get(name, _ZERO) for name, realized in con.execute("SELECT id,realized FROM ps_strategies")
+                    if names is None or name in names), _ZERO)
 
     @staticmethod
     def _buy_limit(row, cap=None):
@@ -1434,7 +1526,7 @@ class PaperStrategyEngine:
             rows = [self._row(con, row[0]) for row in con.execute("SELECT id FROM ps_strategies ORDER BY id")]
             last = {name: values for name, *values in con.execute("SELECT * FROM ps_last")}
             unsafe = {token for token, in con.execute("SELECT token FROM ps_incidents WHERE closed IS NULL")}
-            return {"mode": "PAPER", "unit": "PAPER", "armed": armed, "halted": bool(halted), "cash": str(cash),
+            return {"mode": "PAPER", "unit": "PAPER", "armed": armed, "halted": bool(halted), "cash": str(cash), "limits": self._limits(con),
                     "strategies": [{
                         "strategy": row["id"], "market": json.loads(row["spec"])["recipe"]["market"], "token": row["token"], "state": row["state"],
                         "budget": json.loads(row["spec"])["budget"], "quantity": row["qty"], "basis": row["basis"],
