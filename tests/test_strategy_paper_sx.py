@@ -507,9 +507,9 @@ class SelectionTests(unittest.TestCase):
 
     def test_the_markets_of_a_league_in_order_of_start(self):
         found, left = self.choose([row(B, gameTime=3000)], more=[[row(A)]])
-        self.assertEqual(found, [(ONE, {"market": A}, 2000000), ("sx.one." + B, {"market": B}, 3000000)])
+        self.assertEqual(found, [(ONE, {"market": A}, 2000000, ("30",)), ("sx.one." + B, {"market": B}, 3000000, ("30",))])
         self.assertEqual((left, self.world.asked[-1][1]), (Counter(), {"leagueId": "30", "pageSize": "100", "paginationKey": "1"}))
-        self.assertEqual(self.choose([row()], side="no", outcomes=["Under 2.5"])[0], [(TWO, {"market": A}, 2000000)])
+        self.assertEqual(self.choose([row()], side="no", outcomes=["Under 2.5"])[0], [(TWO, {"market": A}, 2000000, ("30",))])
         self.assertEqual(self.choose([row()], source=SXTorontoSource)[0][0][0], "sx-toronto.one." + A)
 
     def test_what_is_left_out_and_why(self):

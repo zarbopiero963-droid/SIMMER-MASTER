@@ -14,7 +14,7 @@ from fractions import Fraction
 
 _ZERO = Fraction(0)
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
-GROUPINGS = {"strategy", "group", "market", "day", "month"}
+GROUPINGS = {"strategy", "group", "market", "league", "day", "month"}
 MOST_ROWS, MOST_DAYS = 500, 1000
 COLUMNS = ("strategy", "group", "market", "opened_ms", "closed_ms", "quantity", "cost", "returned", "fees", "net", "result", "closed_by")
 
@@ -120,7 +120,7 @@ def measure(moves, closed):
 
 
 def results(moves, closed, *, since=None, until=None, by=None, capital=None):
-    """The figures of a period; `by` repeats them for each strategy, group, market, day or month."""
+    """The figures of a period; `by` repeats them for each strategy, group, market, competition, day or month."""
     moves, closed = _within(moves, "at_ms", since, until), _within(closed, "closed_ms", since, until)
     whole = measure(moves, closed)
     net = sum((move["net"] for move in moves), _ZERO)

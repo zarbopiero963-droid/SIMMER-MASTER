@@ -39,7 +39,8 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # 13: several outcomes bought together, a hedge after a gain.
 # 12: expressions, presence and change in a rule; periods, phase, cycles and stakes that vary.
 # 14: how a decision becomes an order: delay, attempts, all or nothing, whole shares.
-_VERSION = 14
+# 15: the competitions of a market, and what a group can risk on each of them.
+_VERSION = 15
 _SCHEMA = (
     "CREATE TABLE ps_engine (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, halted INTEGER NOT NULL, halts INTEGER NOT NULL)",
     "CREATE TABLE ps_strategies (id TEXT PRIMARY KEY, token TEXT NOT NULL, spec TEXT NOT NULL, state TEXT NOT NULL,"
@@ -72,6 +73,8 @@ _ADDED = (
     "CREATE TABLE IF NOT EXISTS ps_groups (id TEXT PRIMARY KEY, spec TEXT NOT NULL, state TEXT NOT NULL)",
     # Which future markets a group takes by itself. The provider's filters are checked by its source.
     "CREATE TABLE IF NOT EXISTS ps_selections (id TEXT PRIMARY KEY, spec TEXT NOT NULL)",
+    # The competitions a market was found in, by the codes of its provider: from the search that added it, never guessed.
+    "CREATE TABLE IF NOT EXISTS ps_leagues (market TEXT NOT NULL, league TEXT NOT NULL, PRIMARY KEY(market,league))",
     # The limits of the whole account, over those of every strategy.
     "CREATE TABLE IF NOT EXISTS ps_account (id INTEGER PRIMARY KEY CHECK(id=1), spec TEXT NOT NULL)",
     # One budget for strategies and groups that an operator chose, over their own.
@@ -106,7 +109,7 @@ _CRITICAL = ("BACKUP_FAILED", "DUTCH_INCOMPLETE", "FEED_DENIED", "INCIDENT_OPENE
 _IS_CRITICAL = ("(kind IN (%s) OR kind='SERVICE_STARTED' AND json_extract(detail,'$.after_crash') OR kind='SERVICE_STOPPED' AND json_extract(detail,'$.code')"
                 " IS NOT NULL OR kind='NOT_EXECUTED' AND (json_extract(detail,'$.reason')='EXIT_DEPTH_INSUFFICIENT' OR json_extract(detail,'$.hedge')))" % ",".join(f"'{kind}'" for kind in _CRITICAL))
 # Told once for each position: a limit that stopped a purchase, or a book too thin to work out the protections.
-_TOLD = {"DUTCH_ENTRIES_MINUTE", "BUDGET", "GROUP_BUDGET", "MARKET_BUDGET", "SHARED_BUDGET", "MAX_FEE", "OPPOSITE_HELD", "OPPOSITE_UNKNOWN", "DAILY_TARGET", "DRAWDOWN", "CYCLES", "MIN_STAKE",
+_TOLD = {"DUTCH_ENTRIES_MINUTE", "BUDGET", "GROUP_BUDGET", "MARKET_BUDGET", "LEAGUE_BUDGET", "LEAGUE_UNKNOWN", "SHARED_BUDGET", "MAX_FEE", "OPPOSITE_HELD", "OPPOSITE_UNKNOWN", "DAILY_TARGET", "DRAWDOWN", "CYCLES", "MIN_STAKE",
          "LOSSES_IN_A_ROW", "WINS_IN_A_ROW", "ACCOUNT_OPEN_COST", "ACCOUNT_MIN_CASH", "ACCOUNT_POSITIONS", "EXIT_DEPTH_INSUFFICIENT",
          *(prefix + name for prefix in ("", "ACCOUNT_") for name in ("DAILY_LOSS", "WEEKLY_LOSS", "MONTHLY_LOSS", "ENTRIES_DAY"))}
 # Patience with a ledger another process holds: feeds and protections wait meanwhile, notices are tried again.
@@ -360,14 +363,15 @@ def _specification(recipe, budget, max_quantity, max_positions, **settings):
     return market, branches, _json({"recipe": recipe, "budget": budget, "max_quantity": max_quantity, "max_positions": max_positions, **settings})
 
 
-def _group_specification(recipe, budget, market_budget, max_markets, **settings):
+def _group_specification(recipe, budget, market_budget, max_markets, league_budget=None, **settings):
     """The recipe names no market: each market of the group fills it in."""
     if type(recipe) is not dict or "market" in recipe or type(max_markets) is not int or not 1 <= max_markets <= 100:
         raise EngineError("ENGINE_GROUP")
-    if _decimal(market_budget) > _decimal(budget):
+    if not _decimal(market_budget) <= _decimal(budget if league_budget is None else league_budget) <= _decimal(budget):
         raise EngineError("ENGINE_LIMITS")
     whole = json.loads(_specification(recipe | {"market": "m"}, market_budget, **settings)[2])
-    return whole | {"recipe": recipe, "budget": budget, "market_budget": market_budget, "max_markets": max_markets}
+    return whole | {"recipe": recipe, "budget": budget, "market_budget": market_budget, "max_markets": max_markets,
+                    **({} if league_budget is None else {"league_budget": league_budget})}
 
 
 class PaperStrategyEngine:
@@ -702,7 +706,7 @@ class PaperStrategyEngine:
 
     def create_group(self, group, *, recipe, budget, market_budget, max_markets, now_ms, **settings):
         """Register a stopped group without markets. `budget` caps cost still open plus losses of all its markets
-        together, `market_budget` those of one; the other limits apply to each market."""
+        together, `market_budget` those of one, `league_budget` those of one competition; the other limits apply to each market."""
         group = identifier(group)
         spec = _group_specification(recipe, budget, market_budget, max_markets, **settings)
         with self._ledger._connect() as con:
@@ -800,7 +804,7 @@ class PaperStrategyEngine:
         return _json({name: value for name, value in reference.items() if name != "protocol_version"})
 
     def add_selected(self, group, selection, found, *, provider, now_ms):
-        """(added, counts of those left out) of `found`, [(token, reference, start)], all in one transaction.
+        """(added, counts of those left out) of `found`, [(token, reference, start, competitions)], all in one transaction.
 
         None if meanwhile the filters changed, the group stopped or everything was halted: nothing is added.
         A market the group ever had, on either outcome, is not added again, also when an operator removed it.
@@ -817,7 +821,7 @@ class PaperStrategyEngine:
                 "SELECT m.provider,m.reference FROM ps_markets m JOIN ps_strategies s ON s.token=m.token"
                 " WHERE json_extract(s.spec,'$.group')=?", (group,))}
             places = spec["max_markets"] - self._trading(con, group)
-            for token, reference, start in found:
+            for token, reference, start, leagues in found:
                 key = provider, _json(reference)
                 row = con.execute("SELECT market,provider,reference FROM ps_markets WHERE token=?", (token,)).fetchone()
                 market = row[0] if row else "auto-" + _digest(["ps-selected-v1", provider, token])[:40]
@@ -836,11 +840,12 @@ class PaperStrategyEngine:
                 if row is None:
                     con.execute("INSERT INTO ps_markets VALUES (?,?,?,?)", (market, token, identifier(provider), key[1]))
                     self._event(con, None, _ts(now_ms), "MARKET_ADDED", detail={"market": market})
+                con.executemany("INSERT OR IGNORE INTO ps_leagues VALUES (?,?)", [(market, league) for league in leagues])
                 self._insert(con, strategy, token, market, member, now_ms)
                 if selection["start"]:
                     self._change(con, self._row(con, strategy), "start", now_ms)
                 self._event(con, strategy, _ts(now_ms), "MARKET_SELECTED", detail={
-                    "group": group, "reference": reference, "started": selection["start"]})
+                    "group": group, "reference": reference, "leagues": sorted(leagues), "started": selection["start"]})
                 had.add((provider, self._same(reference)))
                 added.append(strategy)
         return added, left
@@ -893,7 +898,7 @@ class PaperStrategyEngine:
     @staticmethod
     def _member(group, spec, market):
         """(name, settings) of the strategy of one market. The name depends only on the two: never two of them."""
-        settings = {name: value for name, value in spec.items() if name not in ("recipe", "budget", "market_budget", "max_markets", "dutch")}
+        settings = {name: value for name, value in spec.items() if name not in ("recipe", "budget", "market_budget", "league_budget", "max_markets", "dutch")}
         name = f"{group}.{market}"
         return (name if len(name) <= 64 and "." not in group else "g-" + _digest(["ps-group-v1", group, market])[:40]), _json(
             settings | {"recipe": spec["recipe"] | {"market": market}, "budget": spec["market_budget"], "group": group, **({"dutch": True} if "dutch" in spec else {})})
@@ -933,6 +938,23 @@ class PaperStrategyEngine:
             account[2].append(name)
         return accounts
 
+    def _leagues(self, con):
+        """{market of the provider: its competitions}, those with none left out. Both outcomes are the same market."""
+        found = {}
+        for provider, reference, league in con.execute("SELECT m.provider,m.reference,l.league FROM ps_leagues l JOIN ps_markets m ON m.market=l.market"):
+            found.setdefault((provider, self._same(json.loads(reference))), set()).add(league)
+        return found
+
+    def _league_accounts(self, con, group):
+        """{competition: [basis, realized]}. A market of two competitions counts in both; one of none is under None."""
+        leagues, accounts = self._leagues(con), {}
+        for (provider, reference), (basis, realized, names) in self._market_accounts(con, group).items():
+            for league in leagues.get((provider, self._same(json.loads(reference))), (None,)):
+                account = accounts.setdefault(league, [_ZERO, _ZERO, []])
+                account[0], account[1] = account[0] + basis, account[1] + realized
+                account[2].extend(names)
+        return accounts
+
     def _trading(self, con, group):
         """Markets that count against max_markets: not removed, not finished; a hedge is not another market."""
         return sum(row["state"] != "REMOVED" and "hedge" not in json.loads(row["spec"])
@@ -951,6 +973,14 @@ class PaperStrategyEngine:
             basis, realized = next(row[:2] for row in self._market_accounts(con, spec["group"]).values() if strategy in row[2])
             if basis > self._allowance(shared | {"budget": shared["market_budget"]}, realized):
                 return "MARKET_BUDGET"
+            if "league_budget" in shared:
+                for league, (basis, realized, names) in self._league_accounts(con, spec["group"]).items():
+                    if strategy not in names:
+                        continue
+                    if league is not None and basis > self._allowance(shared | {"budget": shared["league_budget"]}, realized):
+                        return "LEAGUE_BUDGET"
+                    if league is None and "hedge" not in spec:  # a hedge only covers what is held already
+                        return "LEAGUE_UNKNOWN"
         for _, shared, names, basis, realized in self._pools(con):
             if strategy in names and basis > self._allowance(shared, realized):
                 return "SHARED_BUDGET"
@@ -1917,7 +1947,10 @@ class PaperStrategyEngine:
                 "strategies": [row["id"] for row in self._members(con, group)], "unprotected": self._unprotected(con, group),
                 "markets": [{"strategies": names, "basis": str(spent), "realized_net": str(result), "budget_left": str(max(
                     _ZERO, self._allowance(spec | {"budget": spec["market_budget"]}, result) - spent))}
-                    for spent, result, names in self._market_accounts(con, group).values()]}
+                    for spent, result, names in self._market_accounts(con, group).values()],
+                "leagues": [{"league": league, "strategies": sorted(names), "basis": str(spent), "realized_net": str(result), "budget_left": str(max(
+                    _ZERO, self._allowance(spec | {"budget": spec["league_budget"]}, result) - spent)) if league is not None and "league_budget" in spec else None}
+                    for league, (spent, result, names) in sorted(self._league_accounts(con, group).items(), key=lambda row: (row[0] is None, row[0] or ""))]}
 
     def results(self, *, strategy=None, group=None, from_ms=None, to_ms=None, by=None):
         """What was realized in a period, by the whole account, a group or a strategy: see strategy_paper_results."""
@@ -1952,7 +1985,13 @@ class PaperStrategyEngine:
                 names, capital = {row["id"] for row in self._members(con, name)}, _decimal(spec["budget"])
             else:
                 names, capital = {name for name, in con.execute("SELECT id FROM ps_strategies")}, self._ledger.initial
-            return *outcomes.read(con, names), capital
+            leagues = self._leagues(con)
+            leagues = {market: "+".join(sorted(leagues.get((provider, self._same(json.loads(reference))), ()))) or None for market, provider, reference in
+                       con.execute("SELECT market,provider,reference FROM ps_markets")}
+            moves, closed = outcomes.read(con, names)
+            for row in (*moves, *closed):
+                row["league"] = leagues.get(row["market"])  # one row for a market of two competitions
+            return moves, closed, capital
 
     def digest(self, client, *, now_ms):
         """What happened since the summary this client last confirmed with digest_seen(). Reading confirms nothing."""

@@ -386,7 +386,7 @@ class PolymarketSource(_Source):
         """(markets in order of start, counts of those left out), as for Kalshi: nothing is guessed.
 
         The start is the one of the market, and its event must publish the same."""
-        games, left, begun = {}, Counter(), False
+        games, leagues, left, begun = {}, {}, Counter(), False
         for version, tag, kind in product(("v1", "v2"), selection["tags"], selection["types"]):
             cursor = None
             for _ in range(_PAGES):
@@ -395,6 +395,8 @@ class PolymarketSource(_Source):
                 begun = True
                 page = rest.read("games", version=version, tag=tag, type=kind, limit=100, **({} if cursor is None else {"cursor": cursor}))
                 games.update(((version, row.get("conditionId"), row["id"]), row) for row in page.data["games"])
+                for row in page.data["games"]:
+                    leagues.setdefault(row.get("conditionId"), set()).add(tag)
                 cursor = page.cursor
                 if cursor is None:
                     break
@@ -430,7 +432,7 @@ class PolymarketSource(_Source):
                 left["OUTCOME"] += 1
                 continue
             found.append((begins, condition, version, row["outcomeAssetIds"][first if selection["side"] == "yes" else 1 - first]))
-        return [(token, {"condition": condition, "protocol_version": version}, begins)
+        return [(token, {"condition": condition, "protocol_version": version}, begins, tuple(sorted(leagues[condition])))
                 for begins, condition, version, token in sorted(found)], left
 
     async def _result(self, assets):
@@ -686,9 +688,9 @@ class KalshiSource(_Polled):
                     elif "min_volume_24h" in selection and Decimal(volume) < selection["min_volume_24h"]:
                         left["VOLUME"] += 1
                     else:
-                        found.append((begins, market["ticker"]))
-        return [("kalshi." + selection["side"] + "." + ticker, {"ticker": ticker}, begins)
-                for begins, ticker in sorted(found)], left
+                        found.append((begins, market["ticker"], event["series_ticker"]))
+        return [("kalshi." + selection["side"] + "." + ticker, {"ticker": ticker}, begins, (league,))
+                for begins, ticker, league in sorted(found)], left
 
     async def _prices(self, game):
         service, ticker = self.service, self.reference["ticker"]
@@ -844,8 +846,8 @@ class SXBetSource(_Polled):
             elif "outcomes" in selection and name not in selection["outcomes"]:
                 left["OUTCOME"] += 1
             else:
-                found.append((start * 1000, market))
-        return [(cls.pair(market)[second], {"market": market}, start) for start, market in sorted(found)], left
+                found.append((start * 1000, market, str(row["leagueId"])))
+        return [(cls.pair(market)[second], {"market": market}, start, (league,)) for start, market, league in sorted(found)], left
 
     async def _prices(self, game):
         service, market = self.service, self.reference["market"]
@@ -1401,7 +1403,7 @@ _REQUESTS = {
     "create_hedge": ({"strategy", "parent", "token", "ratio", "budget"}, {"loss", "gain", "max_price"}),
     "create_dutch": ({"group", "shares", "stake", "max_total", "complete_within_s", "if_incomplete"}, set()),
     "rebalance_dutch": ({"group", "shares", "max_total"}, set()), "close_dutch": ({"group"}, set()), "scenarios": (set(), {"strategy", "group"}),
-    "create_group": (_GROUP, _OPTIONAL), "edit_group": (_GROUP, _OPTIONAL),
+    "create_group": (_GROUP, _OPTIONAL | {"league_budget"}), "edit_group": (_GROUP, _OPTIONAL | {"league_budget"}),
     "add_group_market": ({"group", "market"}, set()), "select_markets": ({"group", "selection"}, set()),
     **{verb + "_group": ({"group"}, set()) for verb in ("start", "suspend", "stop", "remove")},
     "start": ({"strategy"}, set()), "suspend": ({"strategy"}, set()), "stop": ({"strategy"}, set()), "remove": ({"strategy"}, set()),

@@ -85,6 +85,7 @@ _SETTINGS |= {
     "stake_formula": {"type": "object", "description": "The cost of an entry as an expression on the fields, as in a comparison of the recipe; 'stake' is its ceiling"}}
 _OPTIONAL = tuple(SETTINGS)
 _GROUP = {"group": _TEXT, **_SETTINGS, "market_budget": _NUMBER, "max_markets": _COUNT,
+          "league_budget": _NUMBER | {"description": "As market_budget, for all the markets of one competition of the search; a market whose competition is not known is not bought"},
           "recipe": {"type": "object", "description": "R1 rules without a market: every market of the group fills it in"}}
 _NAME = {"strategy": _TEXT}
 _CHOICE = {"strategy": _TEXT, "group": _TEXT | {"description": "With all its markets and hedges; not together with strategy"},
@@ -132,7 +133,7 @@ ACTIONS = {
     "results": ("read", "Realized results of the account, or of one strategy or one group: net, fees, return on capital, yield on what closed positions cost, win rate,"
                 " profit factor, largest fall, series, durations, slippage of the entries, and the curve by day (UTC). A null cannot be told; it is not a zero."
                 " Open positions are not in it: see report.",
-                {**_CHOICE, "by": {"type": "string", "enum": ["strategy", "group", "market", "day", "month"], "description": "Repeat the figures for each of these"}},
+                {**_CHOICE, "by": {"type": "string", "enum": ["strategy", "group", "market", "league", "day", "month"], "description": "Repeat the figures for each of these"}},
                 (*_CHOICE, "by")),
     "positions": ("read", "Closed positions one by one, oldest first, with cost, result and what closed them; csv=true gives the same page as CSV text. Ask again with after=next until it is null.",
                   {**_CHOICE, "after": {"type": "integer", "minimum": 0}, "limit": _COUNT, "csv": {"type": "boolean"}}, (*_CHOICE, "after", "limit", "csv")),
@@ -175,7 +176,7 @@ ACTIONS = {
                              "properties": {"gap_ms": {"type": "integer", "minimum": 0, "maximum": 86400000}, "depth_share": _TEXT, "worse_price": _TEXT,
                                             "empty_every": {"type": "integer", "minimum": 0, "maximum": 1000000}, "outages": {"type": "array", "items": {"type": "array", "items": {"type": "integer", "minimum": 1}, "minItems": 2, "maxItems": 2}}}},
                   "from_ms": {"type": "integer", "minimum": 1}, "to_ms": {"type": "integer", "minimum": 1},
-                  "by": {"type": "string", "enum": ["strategy", "group", "market", "day", "month"]}},
+                  "by": {"type": "string", "enum": ["strategy", "group", "market", "league", "day", "month"]}},
                  ("strategies", "groups", "markets", "group_markets", "stress", "from_ms", "to_ms", "by")),
     "choose_notices": ("run", "Which ordinary notices the program does not deliver, and how often it writes a SUMMARY; it replaces the choice before."
                        " Critical ones cannot be turned off, and everything stays in notifications.",
@@ -207,8 +208,8 @@ ACTIONS = {
                         " when the account could not buy all of it, a market with shares has ended, a leg is not running, or has a cashout waiting. If prices rise or an incident stays open it can still end incomplete.",
                         {"group": _TEXT, "shares": _SHARES, "max_total": _NUMBER}, ()),
     "close_dutch": ("run", "Sell every leg of a dutch, each on its next book. 'stopped' names those that cannot be sold because they are stopped.", {"group": _TEXT}, ()),
-    "create_group": ("strategies", "Create a stopped configuration for several markets that share one budget.", _GROUP, _OPTIONAL),
-    "edit_group": ("strategies", "Replace every setting of a stopped group and of its markets.", _GROUP, _OPTIONAL),
+    "create_group": ("strategies", "Create a stopped configuration for several markets that share one budget.", _GROUP, (*_OPTIONAL, "league_budget")),
+    "edit_group": ("strategies", "Replace every setting of a stopped group and of its markets.", _GROUP, (*_OPTIONAL, "league_budget")),
     "add_group_market": ("strategies", "Add a registered market to a group, stopped.", {"group": _TEXT, "market": _TEXT}, ()),
     "remove_group": ("strategies", "Remove a stopped group whose markets hold nothing.", {"group": _TEXT}, ()),
     "start_group": ("run", "Start every market of a group: simulated fills only.", {"group": _TEXT}, ()),

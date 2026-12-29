@@ -1,6 +1,7 @@
 """Offline PAPER selection of future markets: provider filters, places, restarts, refusals. No provider."""
 import asyncio
 from datetime import datetime, timedelta, timezone
+from fractions import Fraction
 import json
 import time
 import unittest
@@ -13,7 +14,7 @@ from simmer_master.strategy_paper import EngineError
 from simmer_master import strategy_paper_service as service
 from simmer_master.strategy_paper_mcp import ACTIONS
 from simmer_master.strategy_paper_service import AccountingStopped, KalshiSource, PaperService, PolymarketSource, ServiceError, operate
-from test_strategy_paper import branch, cond, recipe
+from test_strategy_paper import book, branch, cond, recipe
 from test_strategy_paper_groups import Base
 
 NOW = datetime(2026, 12, 28, 12, tzinfo=timezone.utc)
@@ -56,7 +57,7 @@ class Catalog:
 
 def select(catalog, **changes):
     found, left = KalshiSource.select(catalog, FILTER | changes, now=NOW_MS)
-    return [reference["ticker"] for _, reference, _ in found], dict(left)
+    return [reference["ticker"] for _, reference, *_ in found], dict(left)
 
 
 class FilterTests(unittest.TestCase):
@@ -90,7 +91,7 @@ class FilterTests(unittest.TestCase):
         self.assertEqual(select(catalog, types=["football_game"], outcomes=["Tie"]), (["LEAGUE-1-Tie"], {"TYPE": 1, "NOT_ACTIVE": 2, "OUTCOME": 1}))
         self.assertEqual(select(catalog, series=["CUP", "LEAGUE"])[0], ["CUP-3-HOME", "LEAGUE-1-HOME", "LEAGUE-1-Tie", "LEAGUE-2-HOME"])
         for side in ("yes", "no"):
-            token, reference, _ = KalshiSource.select(catalog, FILTER | {"series": ["CUP"], "side": side}, now=NOW_MS)[0][0]
+            token, reference, _, _ = KalshiSource.select(catalog, FILTER | {"series": ["CUP"], "side": side}, now=NOW_MS)[0][0]
             self.assertEqual(token, f"kalshi.{side}.CUP-3-HOME")
             self.assertEqual(KalshiSource.check(token, reference), reference)
 
@@ -171,7 +172,7 @@ class PolyCatalog:
 
 def pick(catalog, **changes):
     found, left = PolymarketSource.select(catalog, PolymarketSource.check_selection(POLY | changes), now=NOW_MS)
-    return [token for token, _, _ in found], dict(left)
+    return [token for token, *_ in found], dict(left)
 
 
 class PolymarketFilterTests(unittest.TestCase):
@@ -182,7 +183,7 @@ class PolymarketFilterTests(unittest.TestCase):
         method, url, query = catalog.asked[0]
         self.assertEqual((method, url, query), ("GET", "https://gamma-api.polymarket.com/markets/keyset", {
             "version": "v1", "closed": "false", "limit": "100", "tag_id": "306", "sports_market_types": "moneyline", "include_tag": "true"}))
-        for token, reference, begins in PolymarketSource.select(catalog, POLY, now=NOW_MS)[0]:
+        for token, reference, begins, _ in PolymarketSource.select(catalog, POLY, now=NOW_MS)[0]:
             self.assertEqual(PolymarketSource.check(token, reference), reference)
             self.assertGreater(begins, NOW_MS)
 
@@ -270,8 +271,111 @@ class SchemaTests(unittest.TestCase):
                     KalshiSource.check_selection(FILTER | {name: value})
 
 
-def found(*names, side="yes", start=1000):
-    return [(f"kalshi.{side}.{name}", {"ticker": name}, start) for name in names]
+def found(*names, side="yes", start=1000, leagues=("L",)):
+    return [(f"kalshi.{side}.{name}", {"ticker": name}, start, leagues) for name in names]
+
+
+class LeagueBudgetTests(Base):
+    """U11-05: what a group can risk on one competition."""
+
+    def test_the_search_tells_the_competition(self):
+        catalog = Catalog(game(1, 5), game(3, 5, series="CUP"))
+        self.assertEqual({(reference["ticker"][:3], leagues) for _, reference, _, leagues in KalshiSource.select(catalog, FILTER | {"series": ["LEAGUE", "CUP"]}, now=NOW_MS)[0]},
+                         {("LEA", ("LEAGUE",)), ("CUP", ("CUP",))})
+        poly = PolyCatalog(sport(1, 5))
+        for tags in (["306"], ["306", "307"]):  # a game of two leagues is in both
+            with self.subTest(tags), patch.object(poly, "read", lambda *args, poly=poly, read=poly.read, **kw: read(*args, **kw | {"tag": "306"})):
+                self.assertEqual([leagues for *_, leagues in PolymarketSource.select(poly, PolymarketSource.check_selection(POLY | {"tags": tags}), now=NOW_MS)[0]], [tuple(tags)])
+
+    def chosen(self, selected, **changes):
+        self.group(**{"max_markets": 9, "budget": "6", "market_budget": "1"} | changes)
+        self.engine.select_markets("g", selection=FILTER, now_ms=1)
+        added = []
+        for name, leagues in selected.items():
+            added += self.engine.add_selected("g", FILTER, found(name, leagues=leagues), provider="KALSHI", now_ms=1)[0]
+        return added
+
+    def report(self, group="g"):
+        return next(row for row in self.engine.report()["groups"] if row["group"] == group)
+
+    def buy(self, name, second):
+        for at in (second, second + 1):
+            row, = self.engine.step(book(at, token=f"kalshi.yes.{name}"), now_ms=at * 1000)["results"]
+        return row["outcome"][0]
+
+    def leagues(self):
+        return {row["league"]: (row["basis"], row["budget_left"]) for row in self.report()["leagues"]}
+
+    def test_markets_of_a_competition_share_its_ceiling_also_after_a_restart(self):
+        self.chosen({"A": ("ONE",), "B": ("ONE",), "C": ("TWO",)}, league_budget="1.5")
+        self.assertEqual(self.buy("A", 2), "BUY_FILLED")
+        self.assertEqual(tuple(map(Fraction, self.leagues()["ONE"])), (1, Fraction(1, 2)))
+        self.engine = self.reopen()
+        self.engine.arm()
+        self.engine.change_group("g", "start", now_ms=4000)
+        self.assertEqual((self.buy("B", 5), self.buy("C", 5)), ("LEAGUE_BUDGET", "BUY_FILLED"))
+        self.assertEqual({name: Fraction(row[0]) for name, row in self.leagues().items()}, {"ONE": 1, "TWO": 1})
+        self.assertEqual([row["reason"] for row in self.engine.events(notices=True) if row["kind"] == "NOT_EXECUTED"], ["LEAGUE_BUDGET"])
+
+    def test_without_the_limit_nothing_changes(self):
+        self.chosen({"A": ("ONE",), "B": ("ONE",), "C": ()})
+        self.assertEqual([self.buy(name, 2) for name in "ABC"], ["BUY_FILLED"] * 3)
+        self.assertEqual([(name, left) for name, (_, left) in self.leagues().items()], [("ONE", None), (None, None)])
+
+    def test_a_market_of_two_competitions_counts_in_both(self):
+        self.chosen({"A": ("ONE", "TWO"), "B": ("ONE",), "C": ("TWO",)}, league_budget="1.5")
+        self.assertEqual([self.buy(name, 2) for name in "ABC"], ["BUY_FILLED", "LEAGUE_BUDGET", "LEAGUE_BUDGET"])
+
+    def test_a_market_of_an_unknown_competition_is_not_bought(self):
+        added = self.chosen({"A": (), "B": ("ONE",)}, league_budget="1.5")
+        self.assertEqual((self.buy("A", 2), self.buy("B", 2)), ("LEAGUE_UNKNOWN", "BUY_FILLED"))
+        self.assertEqual(len(added), 2)
+        self.assertEqual([(row["league"], row["budget_left"]) for row in self.report()["leagues"]], [("ONE", "1/2"), (None, None)])
+        self.assertNotIn("league_budget", self.engine.settings_history(strategy=added[0])["settings"])  # it is of the group
+        # Another search of the same market tells it: for the group that already has it too.
+        self.engine.create_group("h", now_ms=1, **self.settings)
+        self.engine.change_group("h", "start", now_ms=1)
+        self.engine.select_markets("h", selection=FILTER, now_ms=1)
+        self.engine.add_selected("h", FILTER, found("A", leagues=("TWO",)), provider="KALSHI", now_ms=1)
+        self.assertEqual(self.report()["leagues"][1]["league"], "TWO")
+
+    def test_losses_use_it_up(self):
+        first, second = self.chosen({"A": ("ONE",), "B": ("ONE",)}, league_budget="1.5")
+        self.assertEqual(self.buy("A", 2), "BUY_FILLED")
+        self.engine.settle("kalshi.yes.A", outcome="RESOLVED", payout="0", evidence_id="kalshi-result-no-xx", now_ms=4000)
+        self.assertEqual(self.buy("B", 5), "LEAGUE_BUDGET")
+        self.assertEqual(self.of(second)["quantity"], "0")
+
+    def test_the_hedge_and_the_other_outcome_are_of_the_same_competition(self):
+        first, _ = self.chosen({"A": ("ONE",), "B": ("ONE",)}, league_budget="1.5")
+        self.engine.register_market("other", token="kalshi.no.A", provider="KALSHI", reference={"ticker": "A"}, now_ms=1)
+        self.engine.add_group_market("g", market="other", now_ms=1)
+        self.assertEqual([len(row["strategies"]) for row in self.report()["leagues"]], [3])
+        for token, version, leagues in (("t8", "v1", ("POLY",)), ("t9", "v2", ())):  # the same condition on the two protocols
+            self.engine.register_market(token, token=token, provider="POLYMARKET", reference={"condition": "0xa", "protocol_version": version}, now_ms=1)
+            self.engine.create_group(token, now_ms=1, **self.settings)
+            self.engine.change_group(token, "start", now_ms=1)
+            self.engine.select_markets(token, selection=FILTER, now_ms=1)
+            added, _ = self.engine.add_selected(token, FILTER, [(token, {"condition": "0xa", "protocol_version": version}, 1000, leagues)], provider="POLYMARKET", now_ms=1)
+            self.assertEqual([row["league"] for row in self.report(token)["leagues"]], ["POLY"])
+
+    def test_the_limits_are_in_order_and_refused_otherwise(self):
+        for wrong in ("1.9", "6.1", "0", "x", 2):
+            with self.subTest(wrong), self.assertRaises(ValueError):
+                self.engine.create_group("w", now_ms=1, **self.settings | {"budget": "6", "market_budget": "2", "league_budget": wrong})
+        self.group(start=False, budget="6", market_budget="2", league_budget="2")
+        self.engine.duplicate_group("h", source="g", now_ms=1)
+        self.assertEqual(self.report("h")["settings"]["league_budget"], "2")
+        self.engine.edit_group("g", now_ms=1, **self.settings | {"budget": "6"})
+        self.assertNotIn("league_budget", self.report()["settings"])
+
+    def test_the_results_of_each_competition(self):
+        self.chosen({"A": ("ONE",), "B": ("TWO", "ONE"), "C": ()})
+        for name in "ABC":
+            self.buy(name, 2)
+            self.engine.settle(f"kalshi.yes.{name}", outcome="RESOLVED", payout="1", evidence_id="kalshi-result-yes-" + name, now_ms=4000)
+        rows = self.engine.results(by="league")["rows"]
+        self.assertEqual([(row["league"], row["won"]) for row in rows], [("ONE", 1), ("ONE+TWO", 1), (None, 1)])
 
 
 class PlaceTests(Base):
@@ -303,12 +407,12 @@ class PlaceTests(Base):
     def test_one_condition_in_both_protocols_is_one_market(self):
         """#270 R1-2"""
         self.chosen(max_markets=5)
-        rows = [(f"t{n}", {"condition": condition, "protocol_version": version}, 1000) for n, (condition, version) in enumerate(
+        rows = [(f"t{n}", {"condition": condition, "protocol_version": version}, 1000, ()) for n, (condition, version) in enumerate(
             (("0xa", "v1"), ("0xa", "v2"), ("0xb", "v2")))]
         added, left = self.engine.add_selected("g", FILTER, rows, provider="POLYMARKET", now_ms=2)
         self.assertEqual((len(added), left), (2, {"ALREADY_HAD": 1}))
         self.engine = self.reopen()
-        again = [("t9", {"condition": "0xb", "protocol_version": "v1"}, 1000)]
+        again = [("t9", {"condition": "0xb", "protocol_version": "v1"}, 1000, ())]
         self.assertEqual(self.engine.add_selected("g", FILTER, again, provider="POLYMARKET", now_ms=3), ([], {"ALREADY_HAD": 1}))
 
     def test_a_removed_market_stays_out_and_a_finished_one_leaves_its_place(self):

@@ -197,7 +197,7 @@ Che cosa fa:
   MCP `all` è falso anche se il programma ha altri conti che il client non può fermare. Ogni conto si rilascia da solo con `release`;
 - **risultati realizzati** (`results`, sola lettura), del conto oppure di una `strategy` o di un `group`. Il gruppo comprende le sue
   coperture; la singola strategia **no**, mentre `max_daily_loss` della stessa strategia le conta: i due numeri possono differire. Anche in
-  un periodo (`from_ms` compreso, `to_ms` escluso) e ripetuti `by` strategia, gruppo, mercato, giorno o mese UTC. Una posizione va dal
+  un periodo (`from_ms` compreso, `to_ms` escluso) e ripetuti `by` strategia, gruppo, mercato, campionato, giorno o mese UTC. Una posizione va dal
   primo acquisto a quando non resta nulla, e conta quando si chiude; il denaro di una vendita parziale conta nel suo giorno in
   `realized_net` e nella curva. Definizioni:
   - `roi`: netto realizzato diviso il capitale, cioè il contante iniziale del conto oppure il budget **attuale** della strategia o del gruppo;
@@ -228,7 +228,13 @@ Che cosa fa:
   pubblica come mercati separati contano separati. `max_markets`: quanti mercati non
   ancora conclusi può avere; qui i due esiti dello stesso mercato contano due. `max_quantity`, `max_positions` e protezioni valgono
   per mercato. Oltre il tetto l'acquisto è annullato: `GROUP_BUDGET` o
-  `MARKET_BUDGET`. Una copertura ha impostazioni proprie: non eredita `max_price`, e
+  `MARKET_BUDGET`. `league_budget`, facoltativo, è lo stesso tetto per tutti i mercati di un campionato (`LEAGUE_BUDGET`): sta fra
+  `market_budget` e `budget`. Il campionato è quello con cui la ricerca automatica ha trovato il mercato, con il codice del provider, e
+  resta scritto nel conto; un mercato trovato in due campionati conta in entrambi. **Un mercato senza campionato noto**, per esempio
+  aggiunto a mano, con questo limite non si compra (`LEAGUE_UNKNOWN`). Le coperture contano nel tetto. Su Kalshi un codice è una serie,
+  che spesso è un campionato *e* un tipo di mercato: più serie dello stesso campionato non si riuniscono da sole. Per queste, e per un
+  tetto per sport, si usa un budget comune a più gruppi (`share_budget`). `results` con `by: league` ripete i numeri per campionato.
+  Una copertura ha impostazioni proprie: non eredita `max_price`, e
   `edit_group` non la cambia;
 - `start_group`, `suspend_group`, `stop_group`, `remove_group` e `edit_group` valgono
   per tutti i mercati o per nessuno, e non vendono mai. Un mercato aggiunto resta fermo
