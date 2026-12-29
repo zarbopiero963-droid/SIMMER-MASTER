@@ -21,6 +21,8 @@ simmer-master-catalog mcp    --folder CARTELLA            # server STDIO, solo l
 - `--providers KALSHI SX_BET SX_BET_TORONTO` (senza: i primi due), `--every-minutes` 5–1440, `--keep-days` 30, `--max-mib` 1024,
   `--min-disk-mib` 1024 e `--min-memory-mib` (spento; 0 spegne entrambi). Un valore che non si riesce a leggere non basta mai: su Windows la memoria oggi non si
   legge, quindi `--min-memory-mib` ferma ogni lettura con `MEMORY_UNKNOWN`.
+  Le soglie si controllano **prima di ogni richiesta** e di nuovo prima di scrivere: sotto soglia non si chiede nulla al provider, non si dimentica
+  nulla e l'ultimo catalogo resta consultabile. Riprova dopo un quarto d'ora.
 - Un solo programma per cartella (`ALREADY_RUNNING`, codice 4). `mcp`, `status`, `readings` e `search` leggono insieme a lui e non scrivono nulla.
 - **Avvio con il sistema:** su Linux c'è un'unità di esempio, `ops/catalog/simmer-catalog.service`, da installare a mano. L'unità usa un utente proprio,
   da creare prima (`useradd --system --shell /usr/sbin/nologin simmer-catalog`). La cartella `/var/lib/simmer-catalog` è solo sua: anche `status`, `search` e il

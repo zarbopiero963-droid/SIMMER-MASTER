@@ -438,7 +438,7 @@ class DutchTests(EngineTests):
         with self.assertRaisesRegex(EngineError, "^ENGINE_TRANSFER$"):
             back(over)
 
-    def test_the_purchases_count_and_the_account_can_say_no_until_the_first(self):
+    def test_the_purchases_count_and_the_account_can_say_no_at_each_of_them(self):
         for name, reason in (("max_entries_day", "ACCOUNT_ENTRIES_DAY"), ("max_entries_minute", "ACCOUNT_ENTRIES_MINUTE")):
             with self.subTest(name):
                 self.setUp()
@@ -465,7 +465,34 @@ class DutchTests(EngineTests):
         self.offer(1, a="0.4", b="0.5"), self.step(1)
         self.assertEqual(self.offer(2, a="0.4"), {"a": ["DUTCH_FILLED"]})
         self.engine.limit_account(now_ms=2500, max_open_positions=2), self.step(3)
-        self.assertEqual(self.offer(3, b="0.5"), {"b": ["DUTCH_FILLED"]})  # begun: it is completed
+        self.engine = self.reopen()
+        self.engine.arm()
+        self.assertEqual(self.offer(3, b="0.5"), {"b": ["ACCOUNT_POSITIONS"]})  # also half way, and after a restart
+        self.assertEqual(self.offer(101, a="0.4"), {"a": ["DUTCH_INCOMPLETE"]})
+
+    def test_a_leg_bought_in_parts_is_one_entry(self):
+        self.dutch(names="ab", stake="9", max_total="0.9")
+        self.engine.limit_account(now_ms=1, max_entries_day=2)
+        self.offer(1, a="0.4", b="0.5")
+        for second, depth, outcome in ((2, "4", "DUTCH_PARTIAL"), (3, "8", "DUTCH_PARTIAL"), (4, "100", "DUTCH_FILLED")):
+            self.assertEqual(self.offer(second, a=("0.01", "0.4", depth)), {"a": [outcome]})
+        self.engine.limit_account(now_ms=1, max_entries_day=1)
+        self.assertEqual(self.offer(5, b="0.5"), {"b": ["ACCOUNT_ENTRIES_DAY"]})
+        self.engine.limit_account(now_ms=1, max_entries_day=2)
+        self.assertEqual(self.offer(6, b="0.5"), {"b": ["DUTCH_FILLED"]})
+        with self.assertRaisesRegex(EngineError, "^ENGINE_LIMITS$"):  # new shares are new entries, also of a leg that is held
+            self.engine.rebalance_dutch("d", shares={"a": 1, "b": 2}, max_total="0.9", now_ms=7000)
+
+    def test_two_that_begin_together_never_pass_a_limit(self):
+        for limits, reason in (({"max_entries_day": 3}, "ACCOUNT_ENTRIES_DAY"), ({"max_open_positions": 3}, "ACCOUNT_POSITIONS")):
+            with self.subTest(limits):
+                self.setUp()
+                self.dutch(names="ab", stake="10", max_total="1")
+                self.bind("abxy")
+                self.engine.create_dutch("e", now_ms=1, shares={"x": 1, "y": 1}, stake="10", max_total="1", complete_within_s=100, if_incomplete="KEEP")
+                self.engine.limit_account(now_ms=1, **limits), self.engine.change_group("e", "start", now_ms=1)
+                self.offer(1, a="0.4", b="0.5"), self.offer(1, x="0.4", y="0.5")
+                self.assertEqual(self.offer(2, a="0.4", x="0.4", b="0.5", y="0.5"), {"a": ["DUTCH_FILLED"], "x": ["DUTCH_FILLED"], "b": ["DUTCH_FILLED"], "y": [reason]})
 
     def test_a_loss_or_the_other_outcome_between_the_decision_and_the_purchase(self):
         self.engine.register_market("other", token="tz", provider="kalshi", reference={"m": 0}, now_ms=1)  # of the market of a

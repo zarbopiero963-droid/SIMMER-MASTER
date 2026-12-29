@@ -203,9 +203,11 @@ class ReadingTests(Base):
         rest = FakeKalshi([event("E1")])
         self.read(rest, pause=lambda: True)
         self.assertNotIn("GetMarkets", [name for name, _ in rest.asked])  # E2 waits for a whole reading
-        left = [None] * 2 + ["DISK_BELOW_FLOOR"]
-        self.assertIsNone(self.read(rest, room=lambda: left.pop(0)))
-        self.assertNotIn("GetMarkets", [name for name, _ in rest.asked])
+        for looks, enough in ((0, 5), (1, 6)):  # before and after each of two pages, once more at the end; then before a look, and before it is written
+            left = [None] * enough + ["DISK_BELOW_FLOOR"]
+            with patch.object(Catalog, "explain") as wrote:
+                self.assertIsNone(self.read(rest, room=lambda: left.pop(0)))
+            self.assertEqual(([name for name, _ in rest.asked].count("GetMarkets"), left, wrote.call_count), (looks, [], 0))
         self.read(FakeKalshi([event("E1")], [event("E2")]))
         with patch.object(module, "_PAGES", 2):
             self.assertEqual(self.read(FakeKalshi([event("E1")], [event("E3")])), "PAGE_BUDGET")
@@ -814,6 +816,30 @@ class KeeperTests(Base):
         told = []
         self.keeper({"KALSHI": rest, "SX_BET": FakeSX([])}, stop=stop).run(told.append)
         self.assertEqual(([(row["provider"], row["code"]) for row in told], len(rest.asked)), ([("KALSHI", "STOPPED")], 1))
+
+    def test_without_room_nothing_is_asked_forgotten_or_written(self):
+        floors = {"memory_mib": 1536, "disk_mib": 1536, "most_mib": 1024, "keep_days": 30}
+        self.read(FakeKalshi([event("E1")]))
+        for short in ("MEMORY_BELOW_FLOOR", "MEMORY_UNKNOWN", "DISK_BELOW_FLOOR"):
+            for enough, asked, pages in ((0, 0, 0), (1, 1, 0), (2, 1, 1), (3, 2, 1), (4, 2, 2)):  # a request, its page, the next request
+                with self.subTest(short, enough=enough):
+                    looked, rest = [], FakeKalshi([event("E1")], [event("E2")])
+
+                    def memory():
+                        looked.append(1)
+                        good = len(looked) <= enough or short[:4] == "DISK"
+                        return None, 4 << 30 if good else None if short == "MEMORY_UNKNOWN" else 1 << 30
+                    usage = lambda _: type("U", (), {"free": 4 << 30 if len(looked) <= enough or short[:4] != "DISK" else 1 << 30})
+                    keeper = self.keeper({"KALSHI": rest}, room=lambda: service.room(self.folder, self.catalog, **floors))
+                    keeper.at.clear()
+                    with patch.object(service, "host_memory_counters", memory), patch.object(service.shutil, "disk_usage", usage), patch.object(
+                            Catalog, "make_room", return_value=True) as forgot:
+                        self.assertEqual(keeper.turn(), {"KALSHI": short})
+                        self.assertEqual(keeper.turn(), {})  # it waits before it looks again
+                    self.assertEqual((len(rest.asked), self.last()["pages"], self.last()["code"], forgot.call_count), (asked, pages, short, enough))
+                    self.assertEqual(self.ids("MARKET")[0], "E1-1")
+        self.now += HOUR
+        self.assertEqual((self.read(FakeKalshi([event("E1")], [event("E2")])), self.ids("MARKET")), (None, ["E1-1", "E2-1"]))
 
     def test_room(self):
         floors = {"memory_mib": 0, "disk_mib": 0, "most_mib": 1024, "keep_days": 30}

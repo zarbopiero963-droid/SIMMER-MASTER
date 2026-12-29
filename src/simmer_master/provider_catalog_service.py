@@ -35,8 +35,6 @@ def direct_readers(providers):
 
 def room(folder, catalog, *, memory_mib, disk_mib, most_mib, keep_days):
     """Why there is no room for more, or None. A figure that cannot be read is never enough for a floor that was asked for."""
-    if not catalog.make_room(most_mib << 20, now_ms=now_ms(), keep_days=keep_days):
-        return "CATALOG_FULL"
     if memory_mib:
         left = host_memory_counters()[1]
         if left is None or left >> 20 < memory_mib:
@@ -48,7 +46,8 @@ def room(folder, catalog, *, memory_mib, disk_mib, most_mib, keep_days):
             return "DISK_UNKNOWN"
         if left >> 20 < disk_mib:
             return "DISK_BELOW_FLOOR"
-    return None
+    # Last: forgetting is work too, and when the machine has no room it would lose things for nothing.
+    return None if catalog.make_room(most_mib << 20, now_ms=now_ms(), keep_days=keep_days) else "CATALOG_FULL"
 
 
 class Keeper:

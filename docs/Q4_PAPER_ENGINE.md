@@ -161,11 +161,12 @@ Che cosa fa:
   `close_dutch` vende tutto; `rebalance_dutch` cambia le quote a insiemi fermi, vendendo il di più e comprando ciò che manca.
   È rifiutata subito se i soldi o i limiti del conto non bastano a comprare tutto il resto (`ENGINE_LIMITS`), se un mercato con quote è finito
   (`ENGINE_MARKET_SETTLED`) o se una gamba ha un cashout in attesa (`ENGINE_DUTCH`). Una quota 0 non richiede prezzi.
-  **Limiti del conto:** ogni acquisto di una gamba conta in `max_entries_minute` e `max_entries_day`, e un insieme parte solo se c'è posto per
-  tutte le sue gambe. Numero di acquisti e di posizioni, perdite massime ed esito opposto sono ricontrollati fino al primo acquisto; poi
-  l'insieme si completa anche se nel frattempo sono stati raggiunti, perché a metà rischierebbe di più: un acquisto diviso in più parti può
-  quindi superare il numero massimo. Budget, `max_open_cost` e `min_cash` valgono sempre. Un dutching conta come già spesi i soldi promessi agli
-  altri che stanno comprando; le regole ordinarie no, e possono lasciarlo incompleto. Il book può vendere frazioni di quota: con `KEEP`
+  **Limiti del conto:** ogni gamba conta come un acquisto in `max_entries_minute` e `max_entries_day`, anche se compra in più parti; un nuovo
+  `rebalance_dutch` che compra conta di nuovo. Un insieme parte solo se c'è posto per tutte le sue gambe. Tutti i limiti del conto valgono a
+  ogni acquisto, **anche a insieme già cominciato**: se intanto un limite è stato raggiunto, il resto non si compra e alla scadenza decide
+  `if_incomplete`. Le vendite non sono mai fermate. Un dutching conta come già spesi i soldi promessi agli
+  altri che stanno comprando; le regole ordinarie no, e possono lasciarlo incompleto; lo stesso vale per i
+  posti fra acquisti e posizioni. Il book può vendere frazioni di quota: con `KEEP`
   ne può restare una. **Il programma
   non sa se i mercati coprono ogni risultato possibile**: se non vince nessuno, tutto il costo è perso. Dopo la chiusura serve un nuovo avvio;
 - **copertura dopo un guadagno** (`create_hedge` con `gain` al posto di `loss`): con `ratio` 1 compra tante quote dell'esito opposto quante

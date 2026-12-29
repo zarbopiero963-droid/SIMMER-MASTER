@@ -1656,9 +1656,10 @@ class PaperStrategyEngine:
         return worst
 
     def _entries(self, con, names, since_ms):
-        """Purchases of the rules and of the dutches of these strategies, or of all; those of a hedge are not entries."""
+        """Purchases of the rules of these strategies, or of all, and the first one of each leg of a dutch; those of a hedge are not entries."""
         some = "" if names is None else " AND e.strategy IN (SELECT value FROM json_each(?))"
-        return con.execute("SELECT count(*) FROM ps_events e WHERE e.kind IN ('RULE','DUTCH') AND json_extract(e.detail,'$.side')='BUY' AND e.stamp>=?" + some,
+        return con.execute("SELECT count(*) FROM ps_events e WHERE (e.kind='RULE' AND json_extract(e.detail,'$.side')='BUY'"
+                           " OR e.kind='DUTCH' AND json_extract(e.detail,'$.entry') IS NOT NULL) AND e.stamp>=?" + some,
                            (since_ms, *([] if names is None else [json.dumps(sorted(names))]))).fetchone()[0]
 
     def _too_much(self, con, names, limits, now_ms, more=1):

@@ -182,10 +182,19 @@ def _room(engine, con, name, spec, legs, now_ms):
     return min(room)
 
 
-def _refused(engine, con, rows, now_ms):
-    """Why the account does not allow a purchase of each of these: all of them, because one alone is not what was asked."""
+def _entered(con, row, deadline):
+    """Whether this leg has already bought something in the purchase that ends at ``deadline``."""
+    return con.execute("SELECT 1 FROM ps_events WHERE strategy=? AND kind='DUTCH' AND json_extract(detail,'$.entry')=?",
+                       (row["id"], deadline)).fetchone() is not None
+
+
+def _refused(engine, con, rows, now_ms, deadline=None):
+    """Why the account does not allow a purchase of each of these: all of them, because one alone is not what was asked.
+
+    ``deadline``: that of the purchase under way; a leg that already began in it is not one more entry."""
+    new = sum(deadline is None or not _entered(con, row, deadline) for row in rows)
     limits = engine._limits(con)
-    if reached := engine._too_much(con, None, limits, now_ms, len(rows)):
+    if reached := engine._too_much(con, None, limits, now_ms, new):
         return "ACCOUNT_" + reached
     if limits.get("max_open_positions") and sum(not Fraction(row["qty"]) for row in rows) + con.execute(
             "SELECT count(*) FROM ps_strategies WHERE qty!='0' AND json_extract(spec,'$.hedge') IS NULL").fetchone()[0] > limits["max_open_positions"]:
@@ -253,8 +262,8 @@ def step(engine, con, row, spec, snapshot, asks, now_ms, blocked):
         return ["NO_ACTION"]
     if broken:
         return ["ENTRY_BLOCKED"]
-    # Until something is bought the account can still say no; after that half a set is worse than a whole one.
-    if not any(Fraction(leg["qty"]) for leg, _ in legs) and (refused := _refused(engine, con, [leg for leg, _ in wanted], now_ms)):
+    # Its limits hold at every purchase, also when the set has begun: what is incomplete at the end is kept or sold, as was chosen.
+    if refused := _refused(engine, con, [leg for leg, _ in legs if missing[leg["id"]] > 0], now_ms, deadline):
         return [refused]
     cost = _asks(engine, con, legs, now_ms, row["id"], asks)
     if any(missing[leg["id"]] > 0 and leg["id"] not in cost for leg, _ in legs):
@@ -266,7 +275,8 @@ def step(engine, con, row, spec, snapshot, asks, now_ms, blocked):
     if cap is None:
         return ["DUTCH_TOO_DEAR"]
     con.execute("SAVEPOINT ps_dutch")
-    bought = engine._fill(con, row, "BUY", mine, snapshot, now_ms, _digest(["ps-dutch-v1", row["id"], snapshot.event_ms]), "DUTCH", cap)
+    bought = engine._fill(con, row, "BUY", mine, snapshot, now_ms, _digest(["ps-dutch-v1", row["id"], snapshot.event_ms]), "DUTCH", cap,
+                         {} if _entered(con, row, deadline) else {"entry": deadline})
     over = engine._over_budget(con, row["id"], spec)
     if over or bought["status"] == "UNFILLED":
         con.execute("ROLLBACK TO ps_dutch")

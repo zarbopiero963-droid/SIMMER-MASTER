@@ -568,14 +568,16 @@ UNSUPPORTED = {"POLYMARKET": "LIST_NOT_SUPPORTED"}
 
 
 def read_all(catalog, provider, adapter, *, clock, pause=lambda: False, room=lambda: None, keep_days=30):
-    """One reading of everything. ``pause`` waits between two requests, and ends it when true; ``room`` says why there is no more of it.
+    """One reading of everything. ``pause`` waits between two requests, and ends it when true; ``room`` says why there is no more of it:
+    then nothing is asked, and nothing written.
 
     Returns its code, None when complete; an error of the provider is noted and raised again for whoever decides when to try again."""
     reading, moved, code = catalog.begin(provider, adapter.scope, now_ms=clock()), 0, None
     try:
-        for count, items in enumerate(adapter.pages(), 1):
-            if (code := room()) is not None:
-                break
+        pages, count = iter(adapter.pages()), 0
+        # Before a request, because an answer takes room as well, and again before it is written.
+        while (code := room()) is None and (items := next(pages, None)) is not None and (code := room()) is None:
+            count += 1
             moved += catalog.page(reading, items, now_ms=clock(), once=adapter.once)
             if count >= _PAGES:
                 code = "PAGE_BUDGET"
@@ -596,6 +598,8 @@ def read_all(catalog, provider, adapter, *, clock, pause=lambda: False, room=lam
             if room() is not None:
                 break
             told = adapter.look(asked, catalog.places(provider, asked))
+            if room() is not None:
+                break
             clear = [item for item in told if all(other == item for other in told if other.id == item.id)]  # told in two ways, a market stays as it was
             catalog.explain(provider, asked, clear, now_ms=clock())
             if pause():
