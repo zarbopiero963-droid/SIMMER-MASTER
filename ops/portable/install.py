@@ -955,7 +955,24 @@ def main() -> None:
     if opt.new_release is None:
         if opt.record_inventory:
             p.error("--record-inventory requires a new release path")
-        app, wheels = read_bundle(opt.bundle.resolve(strict=True), opt.manifest_sha256)
+        try:
+            try:
+                bundle = opt.bundle.resolve(strict=True)
+            except RuntimeError:
+                # Older pathlib versions raise RuntimeError for a symlink loop.
+                raise ValueError("Invalid bundle path") from None
+            app, wheels = read_bundle(bundle, opt.manifest_sha256)
+        except (ValueError, OSError, RecursionError) as exc:
+            # Preserve both fixed diagnostics required by the legacy verifier tests.
+            # No exception text or user-controlled values are printed.
+            reason = ""
+            if type(exc) is ValueError:
+                if exc.args == ("Invalid wheelhouse directory",):
+                    reason = ": Invalid wheelhouse directory"
+                elif exc.args == ("Manifest SHA-256 mismatch",):
+                    reason = ": Manifest SHA-256 mismatch"
+            print("WHEELHOUSE_VERIFICATION_FAILED" + reason, file=sys.stderr)
+            raise SystemExit(2) from None
         print(json.dumps({"application_wheel": app, "verified_wheels": len(wheels), "installed": False}))
     else:
         try:
