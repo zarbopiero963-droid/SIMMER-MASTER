@@ -30,8 +30,8 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # 3: daily target, losses in a row, longest holding and hours of entry. 4: the start of the game and the change of a price in a rule.
 # 5: slippage, pause after a position, depth in a rule, rules switched off.
 # 6: markets that a search must not add. 7: the most a purchase may pay in fees.
-# 8: one budget for all the markets of a match.
-_VERSION = 8
+# 8: the least a market must have traded for a search to add it. 9: one budget for all the markets of a match.
+_VERSION = 9
 _SCHEMA = (
     "CREATE TABLE ps_engine (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, halted INTEGER NOT NULL, halts INTEGER NOT NULL)",
     "CREATE TABLE ps_strategies (id TEXT PRIMARY KEY, token TEXT NOT NULL, spec TEXT NOT NULL, state TEXT NOT NULL,"
@@ -456,12 +456,19 @@ class PaperStrategyEngine:
         with self._ledger._connect() as con:
             self._insert_group(con, group, spec, now_ms)
 
-    def duplicate_group(self, group, *, source, now_ms):
-        """A new stopped group with the settings of another one. Its markets and their search are not copied."""
+    def duplicate_group(self, group, *, source, now_ms, selection=None):
+        """A new stopped group with the settings of another one. Its markets and their search are not copied.
+
+        `selection`: the filters of the new group, which searches only once an operator starts it.
+        The answer is the settings copied: the source is the group of that name in this account, whatever another one has."""
         group = identifier(group)
         with self._ledger._connect() as con:
             name, spec, _ = self._group(con, source)
             self._insert_group(con, group, spec, now_ms, {"source": name})
+            if selection is not None:
+                con.execute("INSERT INTO ps_selections VALUES (?,?)", (group, _json(selection)))
+                self._event(con, None, _ts(now_ms), "SELECTION_CHANGED", detail={"group": group, "selection": selection})
+        return spec if selection is not None else None
 
     def _insert_group(self, con, group, spec, now_ms, detail=None):
         if con.execute("SELECT 1 FROM ps_groups WHERE id=?", (group,)).fetchone():

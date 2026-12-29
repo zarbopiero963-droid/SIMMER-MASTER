@@ -22,7 +22,7 @@ simmer-master-paper-service recover --config C [--confirm]    # dopo un arresto 
 
 Un conto PAPER appartiene a un solo provider e ha contante, commissione e
 freschezza propri. Le richieste (`R.json`, campo `action`) valgono anche mentre
-il programma gira: `add_market`, `create`, `edit`, `duplicate`, `duplicate_group`, `create_hedge`, `create_group`,
+il programma gira: `add_market`, `create`, `edit`, `duplicate`, `duplicate_group`, `leagues`, `apply_group`, `create_hedge`, `create_group`,
 `edit_group`, `add_group_market`, `select_markets`, `start_group`, `suspend_group`, `stop_group`, `remove_group`, `start`, `switch_rule`, `switch_group_rule`, `order_rules`, `order_group_rules`,
 `suspend`, `stop`, `remove`, `cashout`, `halt`, `release`, `report`, `events`,
 `incidents`, `markets`, `digest`, `digest_seen`. Da ChatGPT o Claude: [gestione MCP](Q4_PAPER_MANAGEMENT.md). `status` e `request` vanno eseguiti con
@@ -114,7 +114,8 @@ simmer-master-paper-service run --config C --min-memory-mib 1536 --min-disk-mib 
 
 - Le due soglie sono facoltative: senza, il programma non si ferma. Il file systemd di esempio le usa.
 - La memoria è quella disponibile di tutta la macchina (`MemAvailable`), il disco quello della cartella dei ledger. Un
-  valore che non si riesce a leggere conta come insufficiente (`MEMORY_UNKNOWN`, `DISK_UNKNOWN`).
+  valore che non si riesce a leggere, o in contraddizione con gli altri della macchina, conta come insufficiente
+  (`MEMORY_UNKNOWN`, `DISK_UNKNOWN`).
 - Sotto soglia si ferma **solo questo programma**, in modo regolare: l'evento `SERVICE_STOPPED` e l'avviso portano il motivo, `status` lo
   mostra in `stopped_for`. Non serve `recover`, salvo che un altro processo tenga occupato un ledger per tutti e cinque i tentativi di scrivere
   l'arresto (circa 25 secondi in tutto): esce con `LEDGER_BUSY` e il riavvio risponde `UNCLEAN_SERVICE_STATE`, come in ogni arresto.
@@ -388,6 +389,33 @@ non è in questa tabella viene rifiutato.
   non c'è una prova, quindi non si usa.
 - Il backtest su nastri di prezzi rifiuta questi campi, perché i nastri non li contengono.
 
+## Campionati per nome
+
+Chi usa il programma crea la strategia, chiede quali campionati ci sono e sceglie. Il programma non sceglie e non avvia niente.
+
+```json
+{"action": "leagues"}
+{"action": "leagues", "sport": "Soccer"}
+{"action": "apply_group", "group": "calcio-tre", "source": "calcio", "sport": "Soccer",
+ "leagues": ["NOME", "CODICE"], "selection": {"side": "yes", "from_h": 0, "within_h": 48, "start": true}}
+```
+
+- `leagues`: per ogni provider gli sport o, per uno sport, i campionati con nome e codice. Sport e nomi sono quelli pubblicati, nella lingua del
+  provider; un nome assente è `null`.
+- **Oggi solo Kalshi ha un elenco.** Una sua serie è un campionato **e** un tipo di mercato, quindi lo stesso campionato può comparire
+  in più voci. Polymarket risponde `LIST_NOT_SUPPORTED`: i codici si danno ancora a mano in `select_markets`. SX Bet risponde
+  `NO_PAPER_FEED`: PAPER non riceve i suoi prezzi.
+- L'elenco lo legge il programma mentre gira, una volta al giorno (`at_ms`); dopo un errore riprova ogni 15 minuti e tiene l'ultimo valido, con
+  l'errore in `code`. Dopo un rifiuto del provider riprova solo al prossimo avvio. Lo strumento MCP legge il file e non accede alla rete.
+- `apply_group` copia le impostazioni di un gruppo in un gruppo nuovo e **fermo**, con la ricerca sui campionati indicati; parte solo con `start_group`.
+  Il gruppo di origine non cambia. Un errore o un'interruzione non lasciano un gruppo a metà; ripetere la richiesta dà `ENGINE_GROUP_EXISTS`.
+- **Vale per un solo conto, quindi per un provider.** `source` è il gruppo con quel nome in quel conto: in un altro conto lo stesso nome può avere
+  regole diverse, o non esistere (`ENGINE_GROUP_UNKNOWN`). La risposta mostra conto, provider e impostazioni copiate. Per usare la stessa strategia su un
+  altro provider va prima creata in quel conto, con i limiti decisi da chi la usa. **Il budget non è in comune:** 100 in due conti sono 200.
+- Un nome vale se è uguale a quello pubblicato, senza contare maiuscole e spazi; un codice dev'essere identico. Se anche uno solo è sconosciuto
+  (`LEAGUE_UNKNOWN`) o comune a più voci (`LEAGUE_AMBIGUOUS`), **non viene creato nulla** e la risposta elenca fino a 20 alternative.
+- Un doppione conta una volta. Al massimo 20 codici per gruppo, come nella selezione.
+
 ## Selezione automatica dei mercati
 
 Kalshi e Polymarket. Un gruppo appartiene a un solo provider, quello del suo conto; SX Bet non
@@ -410,12 +438,6 @@ in uno dei due manca il nome; il conteggio è di righe, quindi può valere due.
 
 Un'esclusione vale per le aggiunte future: i mercati già nel gruppo restano.
 
-Volume, facoltativo, per entrambi: `min_volume_24h` è un numero intero e prende solo i mercati con almeno quel volume nelle ultime
-24 ore, come lo pubblica il provider. **L'unità non è la stessa:** contratti su Kalshi (`volume_24h_fp`); su Polymarket è il campo
-`volume24hr`, di cui lo schema ufficiale non dichiara l'unità. Lo stato conta in `VOLUME` i mercati sotto la soglia e in `VOLUME_UNKNOWN`
-quelli senza un volume leggibile, che restano fuori. Il controllo avviene quando il mercato è trovato: a ogni ricerca successiva un
-mercato cresciuto può entrare, mentre uno già nel gruppo resta anche se il volume cala. Non è una condizione delle regole.
-
 ### Kalshi
 
 ```json
@@ -429,6 +451,11 @@ mercato cresciuto può entrare, mentre uno già nel gruppo resta anche se il vol
 - `outcomes` (facoltativo): testo esatto dell'esito YES. Senza, si prendono i
   mercati di tutti gli esiti, finché ci sono posti: un evento può entrare a metà;
 - `from_h`, `within_h`: inizio tra quante ore, al massimo 60 giorni.
+- `min_volume_24h` (facoltativo): numero intero di contratti scambiati nelle ultime 24 ore, come pubblicati da Kalshi
+  (`volume_24h_fp`). Lo stato conta in `VOLUME` i mercati sotto la soglia e in `VOLUME_UNKNOWN` quelli senza il dato: restano
+  fuori entrambi. Il controllo avviene quando il mercato è trovato: a una ricerca successiva un mercato cresciuto può
+  entrare, mentre uno già nel gruppo resta anche se il volume cala. **Polymarket rifiuta questo filtro**, perché il suo
+  schema ufficiale non dichiara l'unità del volume.
 
 L'inizio è `start_date` della milestone di cui l'evento è primario. Se manca, se ce ne sono
 due diversi o se una milestone dello stesso evento è senza data o tipo, l'evento è escluso:

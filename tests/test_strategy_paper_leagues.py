@@ -1,0 +1,241 @@
+"""Competitions chosen by name, over the real reader, ledgers and program loop; the answers of the provider are made here."""
+import asyncio
+import json
+import os
+import unittest
+from datetime import datetime, timezone
+from unittest.mock import patch
+
+from simmer_master import strategy_paper_leagues as leagues
+from simmer_master import strategy_paper_service as service
+from simmer_master.multiprovider.kalshi_public import PRODUCTION_PUBLIC, KalshiPublicRead, ReadError
+from simmer_master.execution.paper import PaperLedger
+from simmer_master.strategy_paper import EngineError, PaperStrategyEngine
+from simmer_master.strategy_paper_mcp import ACTIONS
+from simmer_master.strategy_paper_service import PaperService, ServiceError, operate
+from test_strategy_paper import branch, cond, recipe
+from test_strategy_paper_groups import Base
+
+WHEN = {"side": "yes", "from_h": 0, "within_h": 48, "start": True}
+RULES = {name: value for name, value in recipe(branch(cond("LTE", 500000), quantity=2, name="in")).items() if name != "market"}
+
+
+def series(ticker, title, *tags, **changes):
+    return {"ticker": ticker, "title": title, "category": "Sports", "categories": ["Sports"], "tags": list(tags), "frequency": "custom"} | changes
+
+
+ROWS = [series("SERIEA", "Serie A Game", "Soccer"), series("SERIEATOTAL", "Serie A Total Goals", "Soccer"), series("BUNDES", "Bundesliga Game", "Soccer"),
+        series("LIGUE1", "Ligue 1  Game", "Soccer"), series("CUP-IT", "Super Cup", "Soccer"), series("CUP-ES", "super  cup", "Soccer"),
+        series("SILENT", "", "Soccer"), series("NBA", "NBA Game", "Basketball"), series("CUP-BK", "Super Cup", "Basketball"),
+        series("ODD", "Odd one", tags=None), series("RAIN", "Rain", "Soccer", categories=["Climate"])]
+
+
+class Lists:
+    """The real reader over answers made here."""
+    def __init__(self, rows=ROWS):
+        self.rows, self.asked, self.failure = rows, [], None
+        self.reader = KalshiPublicRead(PRODUCTION_PUBLIC, self.answer, lambda: datetime.now(timezone.utc))
+
+    def answer(self, method, url, query):
+        self.asked.append((method, url.rpartition("/")[2], dict(query)))
+        if self.failure:
+            raise self.failure
+        return 200, json.dumps({"series": self.rows}).encode()
+
+    def read(self, *args, **kw):
+        return self.reader.read(*args, **kw)
+
+
+class LeagueTests(Base):
+    def setUp(self):
+        super().setUp()
+        self.engine.create_group("mine", recipe=RULES, budget="20", market_budget="10", max_markets=3, max_quantity="100", max_positions=5,
+                                 stop_loss="0.2", now_ms=1)
+
+    def listed(self, rows=ROWS, now_ms=5):
+        leagues.save(self.root, "KALSHI", now_ms=now_ms, rows=leagues.kalshi(Lists(rows)))
+
+    def ask(self, action, provider="KALSHI", **values):
+        return operate(self.engine, provider, {"action": action, **values}, now=1000)
+
+    def apply(self, *names, sport="Soccer", group="new", **changes):
+        return self.ask("apply_group", group=group, source="mine", sport=sport, leagues=list(names), selection=WHEN | changes)
+
+    def groups(self):
+        return {row["group"]: row for row in self.engine.report()["groups"]}
+
+    def test_the_sports_and_the_competitions_of_one(self):
+        self.listed()
+        kalshi, polymarket, sx = self.ask("leagues")
+        self.assertEqual((kalshi["sports"], kalshi["without_sport"]), ([{"sport": "Basketball", "leagues": 2}, {"sport": "Soccer", "leagues": 7}], 1))
+        self.assertEqual((kalshi["available"], kalshi["code"], kalshi["at_ms"]), (True, None, 5))
+        self.assertEqual((polymarket, sx), ({"provider": "POLYMARKET", "available": False, "code": "LIST_NOT_SUPPORTED"},
+                                            {"provider": "SX_BET", "available": False, "code": "NO_PAPER_FEED"}))
+        found = self.ask("leagues", sport=" soccer ")[0]["leagues"]
+        self.assertEqual([row["code"] for row in found], ["BUNDES", "CUP-ES", "CUP-IT", "LIGUE1", "SERIEA", "SERIEATOTAL", "SILENT"])
+        self.assertIn({"code": "SILENT", "name": None}, found)  # said, not invented
+        self.assertEqual(self.ask("leagues", sport="Chess")[0]["leagues"], [])
+        for wrong in ("", "  ", 5):
+            with self.assertRaisesRegex(ServiceError, "^INVALID_REQUEST$"):
+                self.ask("leagues", sport=wrong)
+
+    def test_the_users_strategy_goes_to_the_chosen_ones_only_and_stays_stopped(self):
+        self.listed()
+        answer = self.apply("Serie A Game", "bundesliga game", "LIGUE1", "ligue 1 game", "Serie A Game", outcomes=["Tie"])
+        self.assertEqual((answer["applied"], answer["state"], answer["selection"]),
+                         (True, "STOPPED", WHEN | {"outcomes": ["Tie"], "series": ["SERIEA", "BUNDES", "LIGUE1"]}))
+        for engine in (self.engine, self.reopen()):  # also after a restart
+            self.assertEqual(engine.selections(), {"new": (answer["selection"], False)})  # not searched until it is started
+            rows = {row["group"]: row for row in engine.report()["groups"]}
+            self.assertEqual((rows["new"]["state"], rows["new"]["settings"]), ("STOPPED", rows["mine"]["settings"]))
+        self.ask("start_group", group="new")
+        self.assertEqual(self.engine.selections()["new"], (answer["selection"], True))
+        self.assertEqual(self.groups()["mine"]["state"], "STOPPED")
+
+    def test_a_name_means_the_group_of_this_account(self):
+        """Codex 8177634681: the same name elsewhere can be another strategy, or none."""
+        self.listed()
+        other, bare = (PaperStrategyEngine(PaperLedger(self.root, name, mode="PAPER", opening_cash="100", fee_rate="0", freshness_ms=5000)) for name in ("other", "bare"))
+        other.create_group("mine", recipe=RULES, budget="7", market_budget="3", max_markets=1, max_quantity="9", max_positions=2, now_ms=1)
+        ask = {"action": "apply_group", "group": "new", "source": "mine", "sport": "Soccer", "leagues": ["BUNDES"], "selection": WHEN}
+        first, second = operate(self.engine, "KALSHI", ask, now=1000), operate(other, "KALSHI", ask, now=1000)
+        self.assertEqual([(row["account"], row["provider"], row["source"], row["settings"]["budget"], row["settings"]["stop_loss"]) for row in (first, second)],
+                         [("fixture", "KALSHI", "mine", "20", "0.2"), ("other", "KALSHI", "mine", "7", None)])
+        with self.assertRaisesRegex(EngineError, "^ENGINE_GROUP_UNKNOWN$"):
+            operate(bare, "KALSHI", ask, now=1000)
+        self.assertEqual((bare.report()["groups"], bare.selections()), ([], {}))
+        for engine in (self.engine, other):
+            self.assertEqual({row["group"]: row["state"] for row in engine.report()["groups"]}, {"mine": "STOPPED", "new": "STOPPED"})
+
+    def test_an_interrupted_request_leaves_nothing_and_a_repeated_one_adds_nothing(self):
+        self.listed()
+        event = self.engine._event
+
+        def dies(con, strategy, now_ms, kind, **kw):
+            if kind == "SELECTION_CHANGED":  # the group is written, its filters are not finished
+                raise KeyboardInterrupt
+            return event(con, strategy, now_ms, kind, **kw)
+        with patch.object(self.engine, "_event", dies), self.assertRaises(KeyboardInterrupt):
+            self.apply("BUNDES")
+        self.engine = self.reopen()
+        self.assertEqual((set(self.groups()), self.engine.selections()), ({"mine"}, {}))
+        chosen = self.apply("BUNDES")["selection"]
+        with self.assertRaisesRegex(EngineError, "^ENGINE_GROUP_EXISTS$"):
+            self.apply("LIGUE1")
+        self.assertEqual((set(self.groups()), self.engine.selections()), ({"mine", "new"}, {"new": (chosen, False)}))
+
+    def test_nothing_is_created_if_one_name_is_not_clear(self):
+        self.listed()
+        for name, code, codes in (("Super Cup", "LEAGUE_AMBIGUOUS", ["CUP-ES", "CUP-IT"]), ("Serie A", "LEAGUE_UNKNOWN", ["SERIEA", "SERIEATOTAL"]),
+                                  ("NBA Game", "LEAGUE_UNKNOWN", []), ("NBA", "LEAGUE_UNKNOWN", []), ("RAIN", "LEAGUE_UNKNOWN", []), ("seriea", "LEAGUE_UNKNOWN", [])):
+            with self.subTest(name):
+                answer = self.apply("BUNDES", name)
+                self.assertEqual((answer["applied"], [(row["asked"], row["code"], [x["code"] for x in row["candidates"]]) for row in answer["problems"]]),
+                                 (False, [(name, code, codes)]))
+        self.assertEqual((set(self.groups()), self.engine.selections()), ({"mine"}, {}))
+        self.assertEqual(self.apply("Super Cup", sport="Basketball")["selection"]["series"], ["CUP-BK"])  # the same name in another sport
+        many = [series(f"N{n}", f"Cup number {n}", "Soccer") for n in range(30)]
+        self.listed(many)
+        problem, = self.apply("cup", group="other")["problems"]
+        self.assertEqual((problem["found"], len(problem["candidates"])), (30, 20))
+
+    def test_what_cannot_be_applied_is_refused(self):
+        def refused(code, call, kind=ServiceError):
+            with self.assertRaisesRegex(kind, f"^{code}$"):
+                call()
+        refused("LEAGUES_UNAVAILABLE", lambda: self.apply("BUNDES"))
+        leagues.save(self.root, "KALSHI", now_ms=5, code="TRANSPORT_FAILED")
+        refused("LEAGUES_UNAVAILABLE", lambda: self.apply("BUNDES"))
+        self.listed()
+        refused("SPORT_UNKNOWN", lambda: self.apply("BUNDES", sport="Chess"))
+        for names in ([], ["BUNDES"] * 101, [""], [5]):
+            refused("INVALID_REQUEST", lambda: self.apply(*names))
+        refused("INVALID_SELECTION", lambda: self.apply("BUNDES", series=["NBA"]))  # only what was chosen
+        refused("INVALID_SELECTION", lambda: self.apply("BUNDES", side="both"))
+        refused("ENGINE_GROUP_EXISTS", lambda: self.apply("BUNDES", group="mine"), EngineError)
+        refused("LEAGUES_UNAVAILABLE", lambda: self.ask("apply_group", "POLYMARKET", group="new", source="mine", sport="Soccer", leagues=["BUNDES"], selection=WHEN))
+        self.listed([series(f"N{n}", f"Cup {n}", "Soccer") for n in range(21)])
+        refused("INVALID_SELECTION", lambda: self.apply(*(f"N{n}" for n in range(21))))  # as many as a search can read
+        self.assertEqual((set(self.groups()), self.engine.selections()), ({"mine"}, {}))
+
+    def test_a_file_that_cannot_be_used_is_no_list(self):
+        self.listed()
+        path = self.root / leagues._FILE
+        self.assertEqual(os.stat(path).st_mode & 0o777, 0o600)
+        good = json.loads(path.read_text())
+        for text in ("", "[]", "{", '{"KALSHI": 1}', json.dumps({"KALSHI": good["KALSHI"] | {"rows": [{"code": 1, "name": None, "sports": []}]}}),
+                     json.dumps({"KALSHI": good["KALSHI"] | {"at_ms": "5"}})):
+            with self.subTest(text[:20]):
+                path.write_text(text)
+                self.assertEqual((self.ask("leagues")[0]["code"], self.ask("leagues")[0]["available"]), ("NOT_READ_YET", False))
+
+    def test_a_client_sees_the_lists_and_cannot_send_codes_beside_them(self):
+        self.assertEqual((ACTIONS["leagues"][0], ACTIONS["apply_group"][0]), ("read", "strategies"))
+        filters = ACTIONS["select_markets"][2]["selection"]["properties"]
+        self.assertEqual(set(filters) - set(ACTIONS["apply_group"][2]["selection"]["properties"]), {"series", "tags"})
+
+
+class ReadingTests(unittest.IsolatedAsyncioTestCase, Base):
+    def setUp(self):
+        Base.setUp(self)
+        self.now, self.lists = 10**12, Lists()
+
+    def program(self, provider="KALSHI"):
+        return PaperService({"a": (provider, 10**15, self.engine)}, poll_ms=1000, readers={provider: self.lists}, clock=lambda: self.now, root=self.root)
+
+    async def seen(self, program, later_s=0):
+        self.now += later_s * 1000
+        await program._list()
+        entry = leagues.load(self.root).get("KALSHI", {})
+        return len(self.lists.asked), entry.get("code"), entry.get("at_ms"), len(entry.get("rows", ()))
+
+    async def test_a_list_is_read_once_a_day_also_across_restarts(self):
+        first = self.program()
+        self.assertEqual(await self.seen(first), (1, None, 10**12, 10))
+        self.assertEqual(self.lists.asked, [("GET", "series", {"category": "Sports"})])
+        self.assertEqual((await self.seen(first, 86399))[0], 1)
+        self.assertEqual((await self.seen(self.program()))[0], 1)
+        self.assertEqual(await self.seen(self.program(), 1), (2, None, 10**12 + 86400000, 10))
+        self.assertEqual((await self.seen(first, -90000))[0], 3)  # a clock put back does not keep an old list
+
+    async def test_a_failure_keeps_the_last_good_list_and_is_tried_again_later(self):
+        program = self.program()
+        await self.seen(program)
+        self.lists.failure = ReadError("TRANSPORT_FAILED")
+        self.assertEqual(await self.seen(program, 86400), (2, "TRANSPORT_FAILED", 10**12, 10))
+        self.assertEqual((await self.seen(program, 899))[0], 2)
+        self.lists.failure = None
+        self.assertEqual(await self.seen(program, 1), (3, None, 10**12 + 87300000, 10))
+        self.lists.rows = []
+        self.assertEqual(await self.seen(program, 86400), (4, "LIST_EMPTY", 10**12 + 87300000, 10))
+
+    async def test_a_refusal_is_not_asked_again_until_the_next_start(self):
+        program = self.program()
+        with patch.object(self.lists, "read", side_effect=service.FeedDenied("ACCESS_DENIED")) as read:
+            self.assertEqual((await self.seen(program))[1], "ACCESS_DENIED")
+            await self.seen(program, 10**6)
+            self.assertEqual(read.call_count, 1)
+            await self.seen(self.program(), 0)
+            self.assertEqual(read.call_count, 2)
+
+    async def test_without_a_place_or_a_list_nothing_is_read(self):
+        await self.program("POLYMARKET")._list()
+        program = self.program()
+        program.root = None
+        await program._list()
+        self.assertEqual(self.lists.asked, [])
+        program.root = str(self.root) + "/gone"
+        await program._list()  # a file that cannot be written does not stop the program
+
+    async def test_the_loop_of_the_program_reads_it(self):
+        task = asyncio.create_task(self.program()._select())
+        for _ in range(200):
+            await asyncio.sleep(0.01)
+            if leagues.load(self.root):
+                break
+        task.cancel()
+        self.assertEqual(len(leagues.load(self.root)["KALSHI"]["rows"]), 10)
+
+
+if __name__ == "__main__":
+    unittest.main()
