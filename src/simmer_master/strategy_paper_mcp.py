@@ -54,6 +54,7 @@ _GROUP = {"group": _TEXT, **_SETTINGS, "market_budget": _NUMBER, "max_markets": 
 _MATCH = {"match_budget": _NUMBER | {"description": "Optional, from market_budget to budget: open cost plus net losses of all the markets of one match together,"
                                      " as the provider links them. Every market must then belong to a known match"}}
 _NAME = {"strategy": _TEXT}
+_ORDER = {"type": "array", "minItems": 1, "items": _TEXT, "description": "Every rule id once, in the new order"}
 # action: (permission, description, fields, optional fields)
 ACTIONS = {
     "status": ("read", "Whether the PAPER program is alive, and the state of every feed.", {}, ()),
@@ -115,6 +116,9 @@ ACTIONS = {
                     {**_NAME, "rule": _TEXT, "on": {"type": "boolean"}}, ()),
     "switch_group_rule": ("run", "The same for every market of a group, and for those added later.",
                           {"group": _TEXT, "rule": _TEXT, "on": {"type": "boolean"}}, ()),
+    "order_rules": ("strategies", "Change the order of the rules of a strategy, also while it runs: the first one that can act wins. Their memory and what was"
+                    " already decided stay.", {**_NAME, "rules": _ORDER}, ()),
+    "order_group_rules": ("strategies", "The same for every market of a group, and for those added later.", {"group": _TEXT, "rules": _ORDER}, ()),
     "cashout": ("run", "Simulated exit on the next good book, for part or all of what is held.",
                 {**_NAME, "request": _TEXT, "expires_after_s": {"type": "integer", "minimum": 1, "maximum": 86400}, "quantity": _NUMBER},
                 ("quantity",)),

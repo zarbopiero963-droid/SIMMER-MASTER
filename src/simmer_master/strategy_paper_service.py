@@ -1081,6 +1081,7 @@ _REQUESTS = {
     **{verb + "_group": ({"group"}, set()) for verb in ("start", "suspend", "stop", "remove")},
     "start": ({"strategy"}, set()), "suspend": ({"strategy"}, set()), "stop": ({"strategy"}, set()), "remove": ({"strategy"}, set()),
     "switch_rule": ({"strategy", "rule", "on"}, set()), "switch_group_rule": ({"group", "rule", "on"}, set()),
+    "order_rules": ({"strategy", "rules"}, set()), "order_group_rules": ({"group", "rules"}, set()),
     "cashout": ({"strategy", "request", "expires_after_s"}, {"quantity"}),
     "halt": (set(), set()), "release": (set(), set()),
     "report": (set(), set()), "events": (set(), {"after", "limit", "notices"}), "incidents": (set(), {"limit"}),
@@ -1100,11 +1101,11 @@ def operate(engine, provider, request, *, now, client=""):
     if action == "add_market":
         values["reference"] = SOURCES[provider].check(values["token"], values["reference"])
         return engine.register_market(**values, provider=provider, now_ms=now)
-    if action in ("create", "edit", "duplicate", "create_hedge", "switch_rule"):
+    if action in ("create", "edit", "duplicate", "create_hedge", "switch_rule", "order_rules"):
         return getattr(engine, action)(values.pop("strategy"), **values, now_ms=now)
     if action == "select_markets" and values["selection"] is not None:
         SOURCES[provider].check_selection(values["selection"])
-    if action in ("create_group", "edit_group", "duplicate_group", "add_group_market", "select_markets", "switch_group_rule"):
+    if action in ("create_group", "edit_group", "duplicate_group", "add_group_market", "select_markets", "switch_group_rule", "order_group_rules"):
         return getattr(engine, action)(values.pop("group"), **values, now_ms=now)
     if action.endswith("_group"):
         return engine.change_group(values["group"], action.removesuffix("_group"), now_ms=now)

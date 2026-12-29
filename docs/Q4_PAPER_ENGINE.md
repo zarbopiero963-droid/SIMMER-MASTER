@@ -141,6 +141,10 @@ Che cosa fa:
   e un `CROSS` avvenuto nel frattempo è perso. I dati della partita, se li usano solo regole spente, non sono più
   chiesti al provider. Le regole spente sono in `report`, `settings.off`. **Spegnere una regola di
   vendita lascia la posizione senza quell'uscita.** Copertura: `ENGINE_HEDGE`; regola inesistente: `ENGINE_RULE`;
+- `order_rules` cambia l'ordine delle regole, anche a strategia attiva; `order_group_rules` fa lo stesso per tutti i mercati di
+  un gruppo e per quelli aggiunti dopo. `rules` elenca **tutti** gli `id`, spente comprese, una volta sola, altrimenti `ENGINE_RULE`.
+  L'ordine è la priorità: su ogni book agisce la prima regola che può. Ognuna tiene la propria memoria (`ONCE`, `FOR`,
+  `CROSS`) e una decisione già presa resta. Il nuovo ordine vale dal primo book successivo;
 - `create_hedge`: una strategia separata, con budget e conti propri, che compra
   l'esito opposto dello stesso mercato quando la principale ha perso `loss`, fino a
   `ratio` volte le sue quote. Vende tutto quando la principale è a zero;

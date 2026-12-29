@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 
 from simmer_master import strategy_paper as module
 from simmer_master.strategy_paper import EngineError, _closed
+from simmer_master.strategy_paper_service import operate
 from test_strategy_paper import CHEAP, TOKEN, EngineTests, book, branch, cond, recipe
 
 ALWAYS = recipe(branch(cond("GT", 0), quantity=10))
@@ -564,6 +565,56 @@ class LimitTests(EngineTests):
                 call()
         self.engine.switch_group_rule("g", rule=name, on=True, now_ms=1000)
         self.assertEqual([row["settings"]["off"] for row in self.engine.report()["strategies"]], [[], []])
+
+    def test_the_order_of_the_rules_changes_while_running(self):
+        """RB17, RB22"""
+        rules = recipe(branch({"op": "ONCE", "condition": cond("LTE", 500000)}, quantity=7, name="once"),
+                       branch({"op": "FOR", "duration_s": 10, "max_gap_s": 60, "condition": cond("LTE", 500000)}, quantity=5, name="held"),
+                       branch(cond("LTE", 500000), quantity=3, name="last"))
+        self.add("s", rules, budget="90", cap="1000")
+        self.assertEqual(self.step(1)["s"], ["DECIDED"])
+        operate(self.engine, "KALSHI", {"action": "order_rules", "strategy": "s", "rules": ["held", "last", "once"]}, now=1000)
+        self.assertTrue(self.of("s")["waiting"])  # what was decided stays
+        self.assertEqual([rule["id"] for rule in self.of("s")["settings"]["recipe"]["branches"]], ["held", "last", "once"])
+        self.engine = self.reopen()
+        self.engine.arm()
+        self.assertEqual(self.step(2)["s"], ["BUY_FILLED", "DECIDED"])
+        self.assertEqual(self.of("s")["quantity"], "7")
+        self.step(9)
+        self.assertEqual(self.of("s")["quantity"], "10")  # the last rule, now before the one that is spent
+        self.step(11), self.step(12)
+        self.assertEqual(self.of("s")["quantity"], "18")  # three decided at 9, then five: the wait began at 1, not at the change
+        self.engine.order_rules("s", rules=["once", "held", "last"], now_ms=12000)
+        self.step(13), self.step(14)
+        self.assertEqual(self.of("s")["quantity"], "28")  # the first is still spent
+        for wrong in (["once", "held"], ["once", "held", "held"], ["once", "held", "last", "last"], ["once", "held", "none"], "once", None, [1, 2, 3], [["once"], "held", "last"]):
+            with self.subTest(wrong), self.assertRaisesRegex(EngineError, "^ENGINE_RULE$"):
+                self.engine.order_rules("s", rules=wrong, now_ms=14000)
+        self.assertEqual([(row["before"][0], row["after"][0]) for row in self.engine.events(limit=100) if row["kind"] == "RULES_ORDERED"],
+                         [("once", "held"), ("held", "once")])
+        self.engine.change("s", "stop", now_ms=14000)
+        self.engine.order_rules("s", rules=["last", "once", "held"], now_ms=14000)
+
+    def test_the_order_of_a_group_is_the_one_of_all_its_markets(self):
+        for market, token in (("one", "11"), ("two", "22")):
+            self.engine.register_market(market, token=token, provider="KALSHI", reference={"m": market}, now_ms=1000)
+        rules = {name: value for name, value in recipe(branch(cond("LTE", 500000), quantity=2, name="a"), branch(cond("GTE", 1), quantity=3, name="b")).items() if name != "market"}
+        self.engine.create_group("g", recipe=rules, budget="20", market_budget="10", max_markets=3, max_quantity="100", max_positions=5, now_ms=1000)
+        self.engine.add_group_market("g", market="one", now_ms=1000)
+        self.engine.switch_group_rule("g", rule="a", on=False, now_ms=1000)
+        operate(self.engine, "KALSHI", {"action": "order_group_rules", "group": "g", "rules": ["b", "a"]}, now=1000)
+        self.engine.add_group_market("g", market="two", now_ms=1000)
+        report = self.engine.report()
+        for row in (*report["strategies"], *report["groups"]):
+            self.assertEqual(([rule["id"] for rule in row["settings"]["recipe"]["branches"]], row["settings"]["off"]), (["b", "a"], ["a"]))
+        self.assertEqual({row["settings"]["recipe"]["market"] for row in report["strategies"]}, {"one", "two"})
+        for call, code in ((lambda: self.engine.order_rules("g.one", rules=["a", "b"], now_ms=1000), "ENGINE_GROUP"),
+                           (lambda: self.engine.order_group_rules("g", rules=["a"], now_ms=1000), "ENGINE_RULE")):
+            with self.assertRaisesRegex(EngineError, f"^{code}$"):
+                call()
+        self.engine.change_group("g", "remove", now_ms=1000)
+        with self.assertRaisesRegex(EngineError, "^ENGINE_TRANSITION$"):
+            self.engine.order_group_rules("g", rules=["a", "b"], now_ms=1000)
 
     def test_wrong_settings_are_refused(self):
         good = {"from": "18:00", "to": "20:00", "zone": "Europe/Rome"}
