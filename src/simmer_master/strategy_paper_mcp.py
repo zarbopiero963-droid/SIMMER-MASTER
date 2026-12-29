@@ -116,9 +116,9 @@ ACTIONS = {
                     {**_NAME, "rule": _TEXT, "on": {"type": "boolean"}}, ()),
     "switch_group_rule": ("run", "The same for every market of a group, and for those added later.",
                           {"group": _TEXT, "rule": _TEXT, "on": {"type": "boolean"}}, ()),
-    "order_rules": ("strategies", "Change the order of the rules of a strategy, also while it runs: the first one that can act wins. Their memory and what was"
+    "order_rules": ("run", "Change the order of the rules of a strategy, also while it runs: the first one that can act wins. Their memory and what was"
                     " already decided stay.", {**_NAME, "rules": _ORDER}, ()),
-    "order_group_rules": ("strategies", "The same for every market of a group, and for those added later.", {"group": _TEXT, "rules": _ORDER}, ()),
+    "order_group_rules": ("run", "The same for every market of a group, and for those added later.", {"group": _TEXT, "rules": _ORDER}, ()),
     "cashout": ("run", "Simulated exit on the next good book, for part or all of what is held.",
                 {**_NAME, "request": _TEXT, "expires_after_s": {"type": "integer", "minimum": 1, "maximum": 86400}, "quantity": _NUMBER},
                 ("quantity",)),

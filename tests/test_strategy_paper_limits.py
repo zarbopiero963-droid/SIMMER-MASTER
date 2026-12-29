@@ -8,6 +8,7 @@ from unittest.mock import Mock, patch
 
 from simmer_master import strategy_paper as module
 from simmer_master.strategy_paper import EngineError, _closed
+from simmer_master.strategy_paper_mcp import ACTIONS
 from simmer_master.strategy_paper_service import operate
 from test_strategy_paper import CHEAP, TOKEN, EngineTests, book, branch, cond, recipe
 
@@ -419,15 +420,16 @@ class LimitTests(EngineTests):
             self.engine.change(name, "stop", now_ms=(at + 72) * 1000)
 
     def test_a_sale_waits_for_shares(self):
-        """#282 R2 N2: on any book, whoever sold them, and without stopping the branches below."""
+        """#282 R2 N2: on any book, whoever sold them. #284 R1 N1: it still comes before the branches below."""
         sale = {"op": "ONCE", "condition": cond("LTE", 350000, "bid_micros")}
         rules = recipe(branch(sale, "sell", 20, "exit"), branch(cond("BETWEEN", [490000, 500000]), name="in"))
         self.add("s", rules, budget="30", cap="1000", stop_loss="0.4")
-        self.assertEqual(self.step(1, bid="0.3")["s"], ["DECIDED"])  # the purchase, although the sale comes first and is true
-        self.step(2, ask="0.55")
-        self.assertEqual(self.step(3, ask="0.6", bid="0.3")["s"], ["STOP_LOSS"])
-        self.assertEqual([self.step(at, ask="0.6", bid="0.3")["s"] for at in (4, 5)], [["NO_ACTION"]] * 2)
-        self.engine.change("s", "stop", now_ms=5000)
+        self.assertEqual(self.step(1, bid="0.3")["s"], ["NO_ACTION"])  # the sale is true: no purchase, and it is kept
+        self.assertEqual(self.step(2)["s"], ["DECIDED"])
+        self.step(3, ask="0.55")
+        self.assertEqual(self.step(4, ask="0.6", bid="0.3")["s"], ["STOP_LOSS"])
+        self.assertEqual([self.step(at, ask="0.6", bid="0.3")["s"] for at in (5, 6)], [["NO_ACTION"]] * 2)
+        self.engine.change("s", "stop", now_ms=6000)
         two = recipe(branch(cond("BETWEEN", [490000, 500000]), name="in"),
                      *(branch({"op": "ONCE", "condition": cond("GTE", least, "bid_micros")}, "sell", 20, name) for name, least in (("a", 700000), ("b", 600000))))
         self.add("t", two, budget="30", cap="1000")
@@ -437,6 +439,17 @@ class LimitTests(EngineTests):
         for at, ask, bid in ((14, "0.5", "0.4"), (15, "0.8", "0.6"), (16, "0.8", "0.6")):
             got = self.step(at, ask=ask, bid=bid)["t"]
         self.assertEqual((got[0], self.of("t")["quantity"]), ("SELL_FILLED", "0"))
+
+    def test_a_sale_and_a_purchase_true_together_do_not_trade_over_and_over(self):
+        """#284 R1 N1, N2: nothing is bought, as in a backtest of the same recipe."""
+        for name, sale in (("s", cond("LTE", 350000, "bid_micros")), ("t", {"op": "ONCE", "condition": cond("LTE", 350000, "bid_micros")})):
+            self.add(name, recipe(branch(sale, "sell", 10, "exit"), branch(cond("LTE", 500000), quantity=10, name="in")), budget="40", cap="1000")
+        for second in range(1, 11):
+            self.assertEqual(self.step(second, ask="0.34", bid="0.32"), {"s": ["NO_ACTION"], "t": ["NO_ACTION"]})
+        self.step(11, ask="0.5", bid="0.4"), self.step(12, ask="0.6", bid="0.4")
+        self.assertEqual(self.of("t")["quantity"], "10")
+        self.step(13, ask="0.6", bid="0.3"), self.step(14, ask="0.6", bid="0.3")
+        self.assertEqual([self.of(name)["quantity"] for name in "st"], ["0", "0"])  # the ONCE was still there
 
     def test_a_rule_still_sells_a_part_when_a_protection_finds_no_depth(self):
         """#282 R1 N5: only a protection that sold ends what the book decides."""
@@ -594,6 +607,11 @@ class LimitTests(EngineTests):
                          [("once", "held"), ("held", "once")])
         self.engine.change("s", "stop", now_ms=14000)
         self.engine.order_rules("s", rules=["last", "once", "held"], now_ms=14000)
+        self.add("r", start=False)
+        self.engine.change("r", "remove", now_ms=14000)
+        with self.assertRaisesRegex(EngineError, "^ENGINE_TRANSITION$"):
+            self.engine.order_rules("r", rules=["b"], now_ms=14000)
+        self.assertEqual([ACTIONS[name][0] for name in ("order_rules", "order_group_rules")], ["run", "run"])  # as for switch_rule
 
     def test_the_order_of_a_group_is_the_one_of_all_its_markets(self):
         for market, token in (("one", "11"), ("two", "22")):
@@ -601,10 +619,16 @@ class LimitTests(EngineTests):
         rules = {name: value for name, value in recipe(branch(cond("LTE", 500000), quantity=2, name="a"), branch(cond("GTE", 1), quantity=3, name="b")).items() if name != "market"}
         self.engine.create_group("g", recipe=rules, budget="20", market_budget="10", max_markets=3, max_quantity="100", max_positions=5, now_ms=1000)
         self.engine.add_group_market("g", market="one", now_ms=1000)
+        self.engine.register_market("not-one", token="12", provider="KALSHI", reference={"m": "one"}, now_ms=1000)
+        self.engine.create_hedge("h", parent="g.one", token="12", loss="0.5", ratio="0.5", budget="1", now_ms=1000)  # it has no rules
+        with self.assertRaisesRegex(EngineError, "^ENGINE_HEDGE$"):
+            self.engine.order_rules("h", rules=["b", "a"], now_ms=1000)
         self.engine.switch_group_rule("g", rule="a", on=False, now_ms=1000)
         operate(self.engine, "KALSHI", {"action": "order_group_rules", "group": "g", "rules": ["b", "a"]}, now=1000)
         self.engine.add_group_market("g", market="two", now_ms=1000)
         report = self.engine.report()
+        report["strategies"] = [row for row in report["strategies"] if row["strategy"] != "h"]
+        self.assertEqual([(row["before"], row["after"]) for row in self.engine.events(limit=100) if row["kind"] == "GROUP_RULES_ORDERED"], [(["a", "b"], ["b", "a"])])
         for row in (*report["strategies"], *report["groups"]):
             self.assertEqual(([rule["id"] for rule in row["settings"]["recipe"]["branches"]], row["settings"]["off"]), (["b", "a"], ["a"]))
         self.assertEqual({row["settings"]["recipe"]["market"] for row in report["strategies"]}, {"one", "two"})
