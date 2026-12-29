@@ -13,6 +13,24 @@ def _digest(report):
     return hashlib.sha256(raw).hexdigest()
 
 
+def execute(signal, q, *, slippage_bps, fee_bps, used, cash, held):
+    """What one instruction gets from one row: (state, price, reference, notion, fee)."""
+    buy = signal.action == "buy"
+    price = reference = q.ask if buy else q.bid
+    adverse = (price * slippage_bps + 9999) // 10_000
+    price = min(1_000_000, price + adverse) if buy else max(0, price - adverse)
+    notion = signal.quantity * price
+    fee = (notion * fee_bps + 9999) // 10_000
+    state = "virtual_fill"
+    if used + signal.quantity > (q.ask_qty if buy else q.bid_qty) or reference == 0 or price == 0:
+        state = "no_liquidity"
+    elif buy and cash < notion + fee:
+        state = "insufficient_cash"
+    elif not buy and held < signal.quantity:
+        state = "insufficient_position"
+    return state, price, reference, notion, fee
+
+
 def _simulate(datasets, *, slippage_bps, end_epoch_s):
     # All datasets share the exact same historical quote rows. Cash, positions,
     # receipts and fees remain local to each partition. Book depth is shared.
@@ -43,21 +61,10 @@ def _simulate(datasets, *, slippage_bps, end_epoch_s):
     # ordinal. No fresh feeds, transport, or executable instructions.
     for ts, owner, i, s, q in sorted(plan):
         buy = s.action == "buy"
-        price = q.ask if buy else q.bid
-        reference = price
-        adverse = (price * slippage_bps + 9999) // 10_000
-        price = min(1_000_000, price + adverse) if buy else max(0, price - adverse)
-        max_qty = q.ask_qty if buy else q.bid_qty
         key = (ts, s.market, s.action)
-        notion = s.quantity * price
-        fee = (notion * datasets[owner].fee_bps + 9999) // 10_000
-        state = "virtual_fill"
-        if depth[key] + s.quantity > max_qty or reference == 0 or price == 0:
-            state = "no_liquidity"
-        elif buy and cash[owner] < notion + fee:
-            state = "insufficient_cash"
-        elif not buy and holdings[owner][s.market] < s.quantity:
-            state = "insufficient_position"
+        state, price, reference, notion, fee = execute(
+            s, q, slippage_bps=slippage_bps, fee_bps=datasets[owner].fee_bps, used=depth[key],
+            cash=cash[owner], held=holdings[owner][s.market])
         if state == "virtual_fill":
             depth[key] += s.quantity
             holdings[owner][s.market] += s.quantity if buy else -s.quantity

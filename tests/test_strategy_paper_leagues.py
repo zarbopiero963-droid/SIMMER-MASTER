@@ -210,7 +210,7 @@ class LeagueTests(Base):
 
     def test_half_a_character_never_reaches_a_client(self):
         """#286 R2 N1: the answer could not be encoded and the server ended."""
-        self.listed([series("A", "Cup \ud800", "Soccer", "So\udc00"), series("B", "Città ⚽", "Soccer")])
+        self.listed([series("A", "Cup \ud800", "Soccer", " ", "So\udc00"), series("B", "Città ⚽", "Soccer")])
         answer = self.ask("leagues", sport="Soccer")
         self.assertEqual(answer[0]["leagues"], [{"code": "A", "name": None}, {"code": "B", "name": "Città ⚽"}])
         self.assertEqual(self.ask("leagues")[0]["sports"], [{"sport": "Soccer", "leagues": 2}])

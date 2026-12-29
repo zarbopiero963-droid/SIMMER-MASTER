@@ -71,7 +71,7 @@ Stato: **NOT_RUN**. Si esegue sulla VPS, con ChatGPT, Claude e server MCP scolle
 disponibile (Polymarket e Kalshi); entrambi i feed `UP`; almeno un book accettato per
 esito; connessioni solo verso gli host pubblici dei due
 provider e, per l'elenco dei campionati, di SX Bet (`api.sx.bet`, sola lettura senza chiave)
-(`ss -tnp` a campione). Criterio aggiornato con la #287, prima di ogni esecuzione.
+(`ss -tnp` a campione). Criterio aggiornato con la #288 (le letture sono della #287), prima di ogni esecuzione.
 
 **Collaudo**: almeno 24 ore consecutive, almeno due strategie simultanee sullo stesso
 esito e una copertura. Le strategie le definisce e le attiva il proprietario.
