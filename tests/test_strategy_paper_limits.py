@@ -375,8 +375,10 @@ class LimitTests(EngineTests):
         self.assertEqual(self.engine.wants_game([TOKEN]), (False, True))
         self.engine.switch_rule("s", rule="start", on=False, now_ms=1000)
         self.assertEqual(self.engine.wants_game([TOKEN]), (False, False))
+        self.add("t", recipe(branch({"op": "GTE", "field": "minutes_to_start", "value": 1}, name="start")))
+        self.assertEqual(self.engine.wants_game([TOKEN]), (False, True))  # another strategy needs it
         self.engine.switch_rule("s", rule="goals", on=True, now_ms=1000)
-        self.assertEqual(self.engine.wants_game([TOKEN]), (True, False))
+        self.assertEqual(self.engine.wants_game([TOKEN]), (True, True))
 
     def test_a_decision_that_does_not_say_whose_it_is_is_withdrawn(self):
         """#280 R1 N5: a decision of version 4, and a strategy that is gone."""

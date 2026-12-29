@@ -1507,6 +1507,28 @@ class LocalSafetyRegressionTests(ServiceCase):
         self.assertEqual([row["code"] for row in engine.events() if row["kind"] == "GAME_UNAVAILABLE"],
                          ["GAME_TIME_AHEAD", "PROVIDER_HTTP_ERROR", "START_UNKNOWN"])
 
+    async def test_kalshi_a_rule_that_is_off_does_not_ask_for_the_game(self):
+        """#280 R1 N1: its route refuses, and prices, protections and a new start of the program go on."""
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI", start=False, stop_loss="0.3", rules=[
+            branch({"op": "GTE", "field": "goals_home", "value": 0}, name="goals"), branch({"op": "GTE", "field": "minutes_to_start", "value": 1}, name="start"),
+            branch(CHEAP, name="price")])
+        for rule in ("goals", "start"):
+            engine.switch_rule("s", rule=rule, on=False, now_ms=now())
+        engine.change("s", "start", now_ms=now())
+        self.world.game_http = 403
+        with self.fast():
+            async with self.running(self.service(kalshi=engine)):
+                await self.until(lambda: self.strategy(engine)["quantity"] == "2")
+            engine = self.open("KALSHI")
+            async with self.running(self.service(kalshi=engine)):
+                self.world.kalshi = {"yes_dollars": [["0.1000", "50.00"]], "no_dollars": [["0.8500", "50.00"]]}
+                await self.until(lambda: self.strategy(engine)["quantity"] == "0")
+                self.assertEqual((self.world.game_gets, self.program.status()["feeds"][0]["state"]), (0, "UP"))
+                engine.switch_rule("s", rule="start", on=True, now_ms=now())  # wanted again: a refusal is a refusal
+                await self.until(lambda: self.program.status()["feeds"][0]["state"] == "DENIED")
+                self.assertEqual(self.world.game_gets, 1)
+
     async def test_kalshi_a_rule_on_the_start_decides_a_trade(self):
         engine = self.open("KALSHI")
         self.add(engine, "KALSHI", rules=[branch({"op": "ONCE", "condition": {"op": "BETWEEN", "field": "minutes_to_start", "value": [0, 60]}})])
