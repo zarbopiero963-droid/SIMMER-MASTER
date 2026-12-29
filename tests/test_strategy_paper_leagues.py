@@ -192,7 +192,7 @@ class LeagueTests(Base):
         good = json.loads(path.read_text())
         for text in ("", "[]", "{", '{"KALSHI": 1}', json.dumps({"KALSHI": good["KALSHI"] | {"rows": [{"code": 1, "name": None, "sports": []}]}}),
                      json.dumps({"KALSHI": good["KALSHI"] | {"at_ms": "5"}}), json.dumps({"KALSHI": {"at_ms": 5, "tried_ms": 5, "rows": []}}),
-                     json.dumps({"KALSHI": good["KALSHI"] | {"code": 5}}), json.dumps({"KALSHI": good["KALSHI"] | {"rows": {}}}),
+                     *(json.dumps({"KALSHI": good["KALSHI"] | {"code": code}}) for code in (0, 5)), json.dumps({"KALSHI": good["KALSHI"] | {"rows": {}}}),
                      json.dumps({"KALSHI": good["KALSHI"] | {"rows": [{"code": "A", "name": None, "sports": "Soccer"}]}}), "[" * 200000):
             with self.subTest(text[:20]):
                 path.write_text(text)
