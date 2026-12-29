@@ -590,7 +590,7 @@ class LimitTests(EngineTests):
         for wrong in (["once", "held"], ["once", "held", "held"], ["once", "held", "last", "last"], ["once", "held", "none"], "once", None, [1, 2, 3], [["once"], "held", "last"]):
             with self.subTest(wrong), self.assertRaisesRegex(EngineError, "^ENGINE_RULE$"):
                 self.engine.order_rules("s", rules=wrong, now_ms=14000)
-        self.assertEqual([(row["detail"]["before"][0], row["detail"]["after"][0]) for row in self.engine.events(limit=100) if row["kind"] == "RULES_ORDERED"],
+        self.assertEqual([(row["before"][0], row["after"][0]) for row in self.engine.events(limit=100) if row["kind"] == "RULES_ORDERED"],
                          [("once", "held"), ("held", "once")])
         self.engine.change("s", "stop", now_ms=14000)
         self.engine.order_rules("s", rules=["last", "once", "held"], now_ms=14000)
