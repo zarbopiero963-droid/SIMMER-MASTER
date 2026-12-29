@@ -10,6 +10,8 @@ from simmer_master import strategy_paper_leagues as leagues
 from simmer_master import strategy_paper_service as service
 from simmer_master.multiprovider.kalshi_public import PRODUCTION_PUBLIC, KalshiPublicRead, ReadError
 from simmer_master.execution.paper import PaperLedger
+from simmer_master.multiprovider.production_public import SX_ORIGIN, SXMainnetPublicRead
+from simmer_master.multiprovider.production_public import ReadError as ProductionReadError
 from simmer_master.strategy_paper import EngineError, PaperStrategyEngine
 from simmer_master.strategy_paper_mcp import ACTIONS
 from simmer_master.strategy_paper_service import PaperService, ServiceError, operate
@@ -46,6 +48,20 @@ class Lists:
         return self.reader.read(*args, **kw)
 
 
+def sx_reader(failure=None, leagues_open=True):
+    """The real SX Bet reader over answers made here."""
+    data = {"/sports": [{"sportId": 5, "label": "Soccer"}, {"sportId": 1, "label": "Basketball"}, {"sportId": 8}],
+            "/leagues/active": [{"leagueId": 30, "sportId": 5}, {"leagueId": 9, "sportId": 5, "label": "Serie A"}, {"leagueId": 4, "sportId": 1, "label": "NBA"},
+                                {"leagueId": 6, "sportId": 8, "label": "No sport"}] if leagues_open else []}
+
+    def answer(method, url, query):
+        if failure:
+            raise failure
+        path = url.removeprefix(SX_ORIGIN)
+        return 200, json.dumps({"status": "success", "data": data.get(path, {"chainId": 4162, "domain": {"chainId": 4162}})}).encode()
+    return SXMainnetPublicRead(answer, lambda: datetime.now(timezone.utc))
+
+
 class LeagueTests(Base):
     def setUp(self):
         super().setUp()
@@ -66,11 +82,16 @@ class LeagueTests(Base):
 
     def test_the_sports_and_the_competitions_of_one(self):
         self.listed()
+        leagues.save(self.root, "SX_BET", now_ms=7, rows=leagues.sx_bet(sx_reader()))
         kalshi, polymarket, sx = self.ask("leagues")
         self.assertEqual((kalshi["sports"], kalshi["without_sport"]), ([{"sport": "Basketball", "leagues": 2}, {"sport": "Soccer", "leagues": 7}], 1))
         self.assertEqual((kalshi["available"], kalshi["code"], kalshi["at_ms"]), (True, None, 5))
-        self.assertEqual((polymarket, sx), ({"provider": "POLYMARKET", "available": False, "code": "LIST_NOT_SUPPORTED"},
-                                            {"provider": "SX_BET", "available": False, "code": "NO_PAPER_FEED"}))
+        self.assertEqual(polymarket, {"provider": "POLYMARKET", "available": False, "usable_in_paper": True, "code": "LIST_NOT_SUPPORTED"})
+        self.assertEqual((kalshi["usable_in_paper"], sx["usable_in_paper"], sx["available"], sx["at_ms"]), (True, False, True, 7))
+        self.assertEqual((sx["sports"], sx["without_sport"]), ([{"sport": "Basketball", "leagues": 1}, {"sport": "Soccer", "leagues": 2}], 1))
+        self.assertEqual(self.ask("leagues", sport="soccer")[2]["leagues"], [{"code": "9", "name": "Serie A"}, {"code": "30", "name": None}])
+        with self.assertRaisesRegex(leagues.LeagueError, "^LEAGUES_UNAVAILABLE$"):  # seen, not used
+            leagues.choose(self.root, "SX_BET", "Soccer", ["Serie A"])
         found = self.ask("leagues", sport=" soccer ")[0]["leagues"]
         self.assertEqual([row["code"] for row in found], ["BUNDES", "CUP-ES", "CUP-IT", "LIGUE1", "SERIEA", "SERIEATOTAL", "SILENT"])
         self.assertIn({"code": "SILENT", "name": None}, found)  # said, not invented
@@ -281,6 +302,21 @@ class ReadingTests(unittest.IsolatedAsyncioTestCase, Base):
             made.return_value.run = AsyncMock()
             await service._serve({"root": self.root, "poll_ms": 1000}, {}, None)
         self.assertEqual(made.call_args.kwargs["root"], self.root)
+
+    async def test_every_list_is_read_whatever_accounts_there_are_and_one_failure_is_of_one_provider(self):
+        program = PaperService({"a": ("POLYMARKET", 10**15, self.engine)}, poll_ms=1000, clock=lambda: self.now, root=self.root,
+                               readers={"KALSHI": self.lists, "SX_BET": sx_reader()})
+        await program._list()
+        self.assertEqual({name: len(entry["rows"]) for name, entry in leagues.load(self.root).items()}, {"KALSHI": 10, "SX_BET": 4})
+        self.now += 86400000
+        program.readers["SX_BET"] = sx_reader(ProductionReadError("PROVIDER_DENIED", 403))
+        await program._list()
+        found = leagues.load(self.root)
+        self.assertEqual([(found[name]["code"], found[name]["at_ms"]) for name in ("KALSHI", "SX_BET")], [(None, self.now), ("PROVIDER_DENIED", 10**12)])
+        self.assertEqual(program.denied, {"SX_BET"})
+        with self.assertRaisesRegex(leagues.LeagueError, "^LIST_EMPTY$"):
+            leagues.sx_bet(sx_reader(leagues_open=False))
+        self.assertLessEqual(set(leagues.READERS), set(service.direct_readers()))
 
     async def test_without_a_place_or_a_list_nothing_is_read(self):
         await self.program("POLYMARKET")._list()

@@ -31,7 +31,8 @@ from .multiprovider.kalshi_game import KalshiGameRead, production_get as kalshi_
 from .multiprovider.kalshi_public import ReadError as KalshiReadError
 from .multiprovider.polymarket_market_stream import (
     FeedDenied, FeedError, FeedRateLimited, MarketFeed, _checked, _refused, find_market, now_ms, open_market_socket, retire)
-from .multiprovider.production_public import KalshiProductionPublicRead
+from .multiprovider.production_public import KalshiProductionPublicRead, SXMainnetPublicRead
+from .multiprovider.production_public import ReadError as ProductionReadError
 from .multiprovider.public_read_limits import RateLimitedGET
 from .ops.host_memory import host_memory_counters
 from .storage.journal import private_dir
@@ -39,7 +40,7 @@ from .strategy_paper import DENIALS, GAME_MAX_AGE_S, SETTINGS, START_MAX_AGE_S, 
 from . import strategy_paper_leagues as leagues
 from .strategy_paper_backup import BackupError, backup, restore, unfinished
 
-_READ_ERRORS = (poly.ReadError, KalshiReadError)
+_READ_ERRORS = (poly.ReadError, KalshiReadError, ProductionReadError)
 _GAME_EVERY_S, _GAME_PAUSE_S = 15, 0.5  # for one market; between two markets
 _START_RETRY_S = 60  # Kalshi: after a read that failed; the channel is one for all the games
 _START_EVERY_S = 300  # Kalshi: a route of its own for something that rarely changes
@@ -714,7 +715,7 @@ def direct_readers():
     def polymarket(channel):
         return poly.PolymarketPublicRead(channel, lambda: datetime.now(timezone.utc))
     return {"POLYMARKET": polymarket(prices), "POLYMARKET_GAME": polymarket(RateLimitedGET(poly._production_get, beside=prices)),
-            "KALSHI": kalshi, "KALSHI_GAME": KalshiGameRead(RateLimitedGET(kalshi_game_get, beside=kalshi.transport))}
+            "SX_BET": SXMainnetPublicRead.direct(), "KALSHI": kalshi, "KALSHI_GAME": KalshiGameRead(RateLimitedGET(kalshi_game_get, beside=kalshi.transport))}
 
 
 # Program -----------------------------------------------------------------
@@ -769,10 +770,10 @@ class PaperService:
         self.notices = "WAITING" if accounts else "OK"
 
     async def _list(self):
-        """Read the competitions of each provider in use from time to time, for the operator to choose from.
+        """Read the competitions of every provider from time to time, also of one without an account: the operator chooses from them.
 
         A trouble here is only told next to the list; a refusal is not asked again until the next start."""
-        for provider in {row[0] for row in self.accounts.values()} & set(leagues.READERS) if self.root else ():
+        for provider in sorted(leagues.READERS.keys() & self.readers.keys()) if self.root else ():
             entry, now = leagues.load(self.root).get(provider), self.clock()
             asked = self.asked.get(provider, entry["tried_ms"] if entry else None)
             wait = _LIST_EVERY_S if entry and entry["code"] is None and entry["tried_ms"] == asked else _LIST_RETRY_S

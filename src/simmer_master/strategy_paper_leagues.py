@@ -11,7 +11,8 @@ from pathlib import Path
 
 _FILE, _MOST = "paper-leagues.json", 8 * 1024 * 1024
 _SHOWN = 20  # names offered in place of one that is not found
-WITHOUT_LIST = {"POLYMARKET": "LIST_NOT_SUPPORTED", "SX_BET": "NO_PAPER_FEED"}
+WITHOUT_LIST = {"POLYMARKET": "LIST_NOT_SUPPORTED"}
+ONLY_SHOWN = {"SX_BET"}  # PAPER has no feed of its prices: its competitions can be seen, not used
 
 
 class LeagueError(ValueError):
@@ -31,9 +32,23 @@ def _whole(text):
     return True
 
 
+def _name(text):
+    return text if text and _whole(text) else None
+
+
+def sx_bet(rest):
+    """The competitions with open events; the sport is the one whose number they carry."""
+    sports = {row["sportId"]: _name(row.get("label")) for row in rest.read("getSports").data}
+    rows = [{"code": str(row["leagueId"]), "name": _name(row.get("label")), "sports": [sports[row["sportId"]]] if sports.get(row.get("sportId")) else []}
+            for row in rest.read("getActiveLeagues").data]
+    if not rows:
+        raise LeagueError("LIST_EMPTY")
+    return sorted(rows, key=lambda row: int(row["code"]))
+
+
 def kalshi(rest):
     """A series is often one competition and one type of market; its tags are the sports. A text that cannot be read is left out."""
-    rows = [{"code": row["ticker"], "name": row.get("title") if row.get("title") and _whole(row["title"]) else None,
+    rows = [{"code": row["ticker"], "name": _name(row.get("title")),
              "sports": list(filter(_whole, row.get("tags") or []))}
             for row in rest.read("GetSeriesList", category="Sports").data["series"] if "Sports" in row.get("categories", ("Sports",))]
     if not rows:
@@ -41,7 +56,7 @@ def kalshi(rest):
     return sorted(rows, key=lambda row: row["code"])
 
 
-READERS = {"KALSHI": kalshi}
+READERS = {"KALSHI": kalshi, "SX_BET": sx_bet}
 
 
 def load(root):
@@ -93,10 +108,10 @@ def show(root, sport=None):
     lists, answer = load(root), []
     for provider in sorted({*READERS, *WITHOUT_LIST}):
         if provider in WITHOUT_LIST:
-            answer.append({"provider": provider, "available": False, "code": WITHOUT_LIST[provider]})
+            answer.append({"provider": provider, "available": False, "usable_in_paper": True, "code": WITHOUT_LIST[provider]})
             continue
         entry = lists.get(provider) or {"at_ms": None, "code": "NOT_READ_YET", "rows": []}
-        view = {"provider": provider, "available": entry["at_ms"] is not None, "code": entry["code"], "at_ms": entry["at_ms"]}
+        view = {"provider": provider, "available": entry["at_ms"] is not None, "usable_in_paper": provider not in ONLY_SHOWN, "code": entry["code"], "at_ms": entry["at_ms"]}
         if sport is None:
             names = {}
             for row in entry["rows"]:
@@ -118,7 +133,7 @@ def choose(root, provider, sport, wanted):
             or any(type(text) is not str or not plain(text) or not _whole(text) for text in wanted)):
         raise LeagueError("INVALID_REQUEST")
     entry = load(root).get(provider)
-    if provider not in READERS or entry is None or entry["at_ms"] is None:
+    if provider not in READERS or provider in ONLY_SHOWN or entry is None or entry["at_ms"] is None:
         raise LeagueError("LEAGUES_UNAVAILABLE")
     rows, chosen, problems = _of(entry["rows"], sport), {}, []
     if not rows:
