@@ -30,7 +30,8 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # 3: daily target, losses in a row, longest holding and hours of entry. 4: the start of the game and the change of a price in a rule.
 # 5: slippage, pause after a position, depth in a rule, rules switched off.
 # 6: markets that a search must not add. 7: the most a purchase may pay in fees.
-_VERSION = 7
+# 8: one budget for all the markets of a match.
+_VERSION = 8
 _SCHEMA = (
     "CREATE TABLE ps_engine (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, halted INTEGER NOT NULL, halts INTEGER NOT NULL)",
     "CREATE TABLE ps_strategies (id TEXT PRIMARY KEY, token TEXT NOT NULL, spec TEXT NOT NULL, state TEXT NOT NULL,"
@@ -61,6 +62,9 @@ _ADDED = (
     "CREATE TABLE IF NOT EXISTS ps_groups (id TEXT PRIMARY KEY, spec TEXT NOT NULL, state TEXT NOT NULL)",
     # Which future markets a group takes by itself. The provider's filters are checked by its source.
     "CREATE TABLE IF NOT EXISTS ps_selections (id TEXT PRIMARY KEY, spec TEXT NOT NULL)",
+    # The match a market belongs to, as its provider last published it; no row means not known.
+    "CREATE TABLE IF NOT EXISTS ps_matches (provider TEXT NOT NULL, reference TEXT NOT NULL, game TEXT NOT NULL,"
+    " PRIMARY KEY(provider,reference))",
     # Up to where each client has confirmed the summary of what happened while it was away.
     "CREATE TABLE IF NOT EXISTS ps_digests (client TEXT PRIMARY KEY, seq INTEGER NOT NULL)",
     "CREATE UNIQUE INDEX IF NOT EXISTS ps_incident_open ON ps_incidents(token) WHERE closed IS NULL",
@@ -199,14 +203,16 @@ def _specification(recipe, budget, max_quantity, max_positions, **settings):
     return market, branches, _json({"recipe": recipe, "budget": budget, "max_quantity": max_quantity, "max_positions": max_positions, **settings})
 
 
-def _group_specification(recipe, budget, market_budget, max_markets, **settings):
+def _group_specification(recipe, budget, market_budget, max_markets, match_budget=None, **settings):
     """The recipe names no market: each market of the group fills it in."""
     if type(recipe) is not dict or "market" in recipe or type(max_markets) is not int or not 1 <= max_markets <= 100:
         raise EngineError("ENGINE_GROUP")
     if _decimal(market_budget) > _decimal(budget):
         raise EngineError("ENGINE_LIMITS")
+    if match_budget is not None and not _decimal(market_budget) <= _decimal(match_budget) <= _decimal(budget):
+        raise EngineError("ENGINE_LIMITS")
     whole = json.loads(_specification(recipe | {"market": "m"}, market_budget, **settings)[2])
-    return whole | {"recipe": recipe, "budget": budget, "market_budget": market_budget, "max_markets": max_markets}
+    return whole | {"recipe": recipe, "budget": budget, "market_budget": market_budget, "max_markets": max_markets, "match_budget": match_budget}
 
 
 class PaperStrategyEngine:
@@ -399,11 +405,11 @@ class PaperStrategyEngine:
 
     # Groups: one configuration, several markets, one budget ---------------
 
-    def create_group(self, group, *, recipe, budget, market_budget, max_markets, now_ms, **settings):
+    def create_group(self, group, *, recipe, budget, market_budget, max_markets, now_ms, match_budget=None, **settings):
         """Register a stopped group without markets. `budget` caps cost still open plus losses of all its markets
-        together, `market_budget` those of one; the other limits apply to each market."""
+        together, `market_budget` those of one, `match_budget` (optional) those of one match. The other limits apply to each market."""
         group = identifier(group)
-        spec = _group_specification(recipe, budget, market_budget, max_markets, **settings)
+        spec = _group_specification(recipe, budget, market_budget, max_markets, match_budget, **settings)
         with self._ledger._connect() as con:
             self._insert_group(con, group, spec, now_ms)
 
@@ -422,9 +428,9 @@ class PaperStrategyEngine:
         self._funded(con)
         self._event(con, None, _ts(now_ms), "GROUP_CREATED", detail={"group": group, **(detail or {})})
 
-    def edit_group(self, group, *, recipe, budget, market_budget, max_markets, now_ms, **settings):
+    def edit_group(self, group, *, recipe, budget, market_budget, max_markets, now_ms, match_budget=None, **settings):
         """Replace the settings of a stopped group and of all its markets; holdings and accounts do not change."""
-        spec = _group_specification(recipe, budget, market_budget, max_markets, **settings)
+        spec = _group_specification(recipe, budget, market_budget, max_markets, match_budget, **settings)
         with self._ledger._connect() as con:
             group, before, state = self._group(con, group)
             rows = [row for row in self._members(con, group) if row["state"] != "REMOVED"]
@@ -437,6 +443,7 @@ class PaperStrategyEngine:
                 if "hedge" not in old:
                     con.execute("UPDATE ps_strategies SET spec=?,rules=NULL,pending=NULL WHERE id=?",
                                 (self._member(group, spec, old["recipe"]["market"])[1], row["id"]))
+            self._matched(con, group, spec)
             if self._trading(con, group) > max_markets:
                 raise EngineError("ENGINE_GROUP_FULL")
             self._funded(con)
@@ -455,6 +462,7 @@ class PaperStrategyEngine:
                 raise EngineError("ENGINE_MARKET_NAME")
             strategy, member = self._member(group, spec, market)
             self._insert(con, strategy, bound[0], market, member, now_ms)
+            self._matched(con, group, spec)
             if self._trading(con, group) > spec["max_markets"]:
                 raise EngineError("ENGINE_GROUP_FULL")
             return strategy
@@ -485,7 +493,7 @@ class PaperStrategyEngine:
         return _json({name: value for name, value in reference.items() if name != "protocol_version"})
 
     def add_selected(self, group, selection, found, *, provider, now_ms):
-        """(added, counts of those left out) of `found`, [(token, reference, start)], all in one transaction.
+        """(added, counts of those left out) of `found`, [(token, reference, start, match or None)], all in one transaction.
 
         None if meanwhile the filters changed, the group stopped or everything was halted: nothing is added.
         A market the group ever had, on either outcome, is not added again, also when an operator removed it.
@@ -502,18 +510,22 @@ class PaperStrategyEngine:
                 "SELECT m.provider,m.reference FROM ps_markets m JOIN ps_strategies s ON s.token=m.token"
                 " WHERE json_extract(s.spec,'$.group')=?", (group,))}
             places = spec["max_markets"] - self._trading(con, group)
-            for token, reference, start in found:
-                key = provider, _json(reference)
+            for token, reference, start, game in found:
+                key, same = (provider, _json(reference)), self._same(reference)
+                if game is not None:  # also for a market that is already there: all those of a match follow its present name
+                    con.execute("INSERT INTO ps_matches VALUES (?,?,?) ON CONFLICT(provider,reference) DO UPDATE SET game=excluded.game",
+                                (provider, same, game))
                 row = con.execute("SELECT market,provider,reference FROM ps_markets WHERE token=?", (token,)).fetchone()
                 market = row[0] if row else "auto-" + _digest(["ps-selected-v1", provider, token])[:40]
                 strategy, member = self._member(group, spec, market)
-                why = ("STARTED" if start <= now_ms else "ALREADY_HAD" if (provider, self._same(reference)) in had
+                why = ("STARTED" if start <= now_ms else "ALREADY_HAD" if (provider, same) in had
                        else "TOKEN_UNSUPPORTED" if not _TOKEN.fullmatch(token)
                        else "FINISHED" if self._ledger._untradeable(con, token)
                        else "MARKET_BOUND" if row and row[1:] != key
                        else "NAME_UNSUPPORTED" if not self._ruled(market)
                        else "NAME_TAKEN" if con.execute("SELECT 1 FROM ps_strategies WHERE id=?", (strategy,)).fetchone()
                        or row is None and con.execute("SELECT 1 FROM ps_markets WHERE market=?", (market,)).fetchone()
+                       else "MATCH_UNKNOWN" if spec.get("match_budget") and self._match_of(con, *key) is None
                        else "NO_PLACE" if len(added) >= places else None)
                 if why:
                     left[why] += 1
@@ -525,8 +537,8 @@ class PaperStrategyEngine:
                 if selection["start"]:
                     self._change(con, self._row(con, strategy), "start", now_ms)
                 self._event(con, strategy, _ts(now_ms), "MARKET_SELECTED", detail={
-                    "group": group, "reference": reference, "started": selection["start"]})
-                had.add((provider, self._same(reference)))
+                    "group": group, "reference": reference, "started": selection["start"], "match": self._match_of(con, *key)})
+                had.add((provider, same))
                 added.append(strategy)
         return added, left
 
@@ -576,7 +588,7 @@ class PaperStrategyEngine:
     @staticmethod
     def _member(group, spec, market):
         """(name, settings) of the strategy of one market. The name depends only on the two: never two of them."""
-        settings = {name: value for name, value in spec.items() if name not in ("recipe", "budget", "market_budget", "max_markets")}
+        settings = {name: value for name, value in spec.items() if name not in ("recipe", "budget", "market_budget", "max_markets", "match_budget")}
         name = f"{group}.{market}"
         return (name if len(name) <= 64 and "." not in group else "g-" + _digest(["ps-group-v1", group, market])[:40]), _json(
             settings | {"recipe": spec["recipe"] | {"market": market}, "budget": spec["market_budget"], "group": group})
@@ -609,13 +621,31 @@ class PaperStrategyEngine:
             account[2].append(name)
         return accounts
 
+    def _match_of(self, con, provider, reference):
+        found = con.execute("SELECT game FROM ps_matches WHERE provider=? AND reference=?", (provider, self._same(json.loads(reference)))).fetchone()
+        return found and found[0]
+
+    def _matched(self, con, group, spec):
+        """With a budget for each match, every market the group ever had must belong to a known one: its losses count."""
+        if spec.get("match_budget") and any(self._match_of(con, *market) is None for market in self._market_accounts(con, group)):
+            raise EngineError("ENGINE_MATCH_UNKNOWN")
+
+    def _match_accounts(self, con, group):
+        """{match or None: [basis, realized, strategies]}"""
+        accounts = {}
+        for market, (basis, realized, names) in self._market_accounts(con, group).items():
+            account = accounts.setdefault(self._match_of(con, *market), [_ZERO, _ZERO, []])
+            account[0], account[1] = account[0] + basis, account[1] + realized
+            account[2].extend(names)
+        return accounts
+
     def _trading(self, con, group):
         """Markets that count against max_markets: not removed, not finished; a hedge is not another market."""
         return sum(row["state"] != "REMOVED" and "hedge" not in json.loads(row["spec"])
                    and not self._ledger._untradeable(con, row["token"]) for row in self._members(con, group))
 
     def _over_budget(self, con, strategy, spec):
-        """After a purchase, inside its savepoint: its own budget, then the two it shares."""
+        """After a purchase, inside its savepoint: its own budget, then those it shares."""
         row = self._row(con, strategy)
         if Fraction(row["basis"]) > self._allowance(spec, row["realized"]):
             return "BUDGET"
@@ -627,6 +657,10 @@ class PaperStrategyEngine:
             basis, realized = next(row[:2] for row in self._market_accounts(con, spec["group"]).values() if strategy in row[2])
             if basis > self._allowance({"budget": shared["market_budget"]}, realized):
                 return "MARKET_BUDGET"
+            if shared.get("match_budget"):
+                basis, realized = next(row[:2] for row in self._match_accounts(con, spec["group"]).values() if strategy in row[2])
+                if basis > self._allowance({"budget": shared["match_budget"]}, realized):
+                    return "MATCH_BUDGET"
         return None
 
     def create_hedge(self, strategy, *, parent, token, loss, ratio, budget, now_ms, max_price=None):
@@ -1344,7 +1378,10 @@ class PaperStrategyEngine:
                 "strategies": [row["id"] for row in self._members(con, group)], "unprotected": self._unprotected(con, group),
                 "markets": [{"strategies": names, "basis": str(spent), "realized_net": str(result), "budget_left": str(max(
                     _ZERO, self._allowance({"budget": spec["market_budget"]}, result) - spent))}
-                    for spent, result, names in self._market_accounts(con, group).values()]}
+                    for spent, result, names in self._market_accounts(con, group).values()],
+                "matches": [{"match": game, "strategies": names, "basis": str(spent), "realized_net": str(result), "budget_left": None if game is None
+                             or not spec.get("match_budget") else str(max(_ZERO, self._allowance({"budget": spec["match_budget"]}, result) - spent))}
+                            for game, (spent, result, names) in self._match_accounts(con, group).items()]}
 
     def digest(self, client, *, now_ms):
         """What happened since the summary this client last confirmed with digest_seen(). Reading confirms nothing."""

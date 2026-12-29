@@ -230,7 +230,7 @@ def _game(row, context, profile):
             or context["tag"] not in {_object(tag)["id"] for tag in _array(row["tags"], 1000)}):
         raise ReadError("FILTER_MISMATCH")
     events = _array(row.get("events") or [], 1000)
-    return result | _fields(row, {"groupItemTitle": lambda x: _text(x, 512, allow_empty=True)}) | {
+    return result | _fields(row, {"groupItemTitle": lambda x: _text(x, 512, allow_empty=True), "gameId": lambda x: _text(x, 64, allow_empty=True)}) | {
         "starts_ms": _start(row.get("gameStartTime")), "event_starts_ms": tuple(_start(_object(x).get("startTime")) for x in events)}
 
 

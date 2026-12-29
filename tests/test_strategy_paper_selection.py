@@ -13,7 +13,7 @@ from simmer_master.strategy_paper import EngineError
 from simmer_master import strategy_paper_service as service
 from simmer_master.strategy_paper_mcp import ACTIONS
 from simmer_master.strategy_paper_service import AccountingStopped, KalshiSource, PaperService, PolymarketSource, ServiceError, operate
-from test_strategy_paper import branch, cond, recipe
+from test_strategy_paper import book, branch, cond, recipe
 from test_strategy_paper_groups import Base
 
 NOW = datetime(2026, 12, 28, 12, tzinfo=timezone.utc)
@@ -56,7 +56,7 @@ class Catalog:
 
 def select(catalog, **changes):
     found, left = KalshiSource.select(catalog, FILTER | changes, now=NOW_MS)
-    return [reference["ticker"] for _, reference, _ in found], dict(left)
+    return [reference["ticker"] for _, reference, *_ in found], dict(left)
 
 
 class FilterTests(unittest.TestCase):
@@ -90,7 +90,7 @@ class FilterTests(unittest.TestCase):
         self.assertEqual(select(catalog, types=["football_game"], outcomes=["Tie"]), (["LEAGUE-1-Tie"], {"TYPE": 1, "NOT_ACTIVE": 2, "OUTCOME": 1}))
         self.assertEqual(select(catalog, series=["CUP", "LEAGUE"])[0], ["CUP-3-HOME", "LEAGUE-1-HOME", "LEAGUE-1-Tie", "LEAGUE-2-HOME"])
         for side in ("yes", "no"):
-            token, reference, _ = KalshiSource.select(catalog, FILTER | {"series": ["CUP"], "side": side}, now=NOW_MS)[0][0]
+            token, reference, *_ = KalshiSource.select(catalog, FILTER | {"series": ["CUP"], "side": side}, now=NOW_MS)[0][0]
             self.assertEqual(token, f"kalshi.{side}.CUP-3-HOME")
             self.assertEqual(KalshiSource.check(token, reference), reference)
 
@@ -163,7 +163,7 @@ class PolyCatalog:
 
 def pick(catalog, **changes):
     found, left = PolymarketSource.select(catalog, PolymarketSource.check_selection(POLY | changes), now=NOW_MS)
-    return [token for token, _, _ in found], dict(left)
+    return [token for token, *_ in found], dict(left)
 
 
 class PolymarketFilterTests(unittest.TestCase):
@@ -174,7 +174,7 @@ class PolymarketFilterTests(unittest.TestCase):
         method, url, query = catalog.asked[0]
         self.assertEqual((method, url, query), ("GET", "https://gamma-api.polymarket.com/markets/keyset", {
             "version": "v1", "closed": "false", "limit": "100", "tag_id": "306", "sports_market_types": "moneyline", "include_tag": "true"}))
-        for token, reference, begins in PolymarketSource.select(catalog, POLY, now=NOW_MS)[0]:
+        for token, reference, begins, _ in PolymarketSource.select(catalog, POLY, now=NOW_MS)[0]:
             self.assertEqual(PolymarketSource.check(token, reference), reference)
             self.assertGreater(begins, NOW_MS)
 
@@ -254,8 +254,22 @@ class SchemaTests(unittest.TestCase):
                 KalshiSource.check_selection(FILTER | {name: [f"N{n}" for n in range(most + 1)]})
 
 
-def found(*names, side="yes", start=1000):
-    return [(f"kalshi.{side}.{name}", {"ticker": name}, start) for name in names]
+def found(*names, side="yes", start=1000, match="M"):
+    return [(f"kalshi.{side}.{name}", {"ticker": name}, start, match) for name in names]
+
+
+class MatchTests(unittest.TestCase):
+    def test_only_one_published_match_is_an_identity(self):
+        one, two = game(1, 5), game(2, 5, series="TOTAL")
+        two[1]["id"] = one[1]["id"]  # two events, one match
+        double = game(3, 5)
+        both = (*double, double[1] | {"id": "other"})
+        catalog = Catalog(one, two, double, ({"event_ticker": "Z", "series_ticker": "LEAGUE", "markets": []}, both[2]))
+        rows = KalshiSource.select(catalog, FILTER | {"series": ["LEAGUE", "TOTAL"]}, now=NOW_MS)[0]
+        self.assertEqual([(row[1]["ticker"], row[3]) for row in rows],
+                         [("LEAGUE-1-HOME", "mLEAGUE-1"), ("LEAGUE-3-HOME", None), ("TOTAL-2-HOME", "mLEAGUE-1")])
+        rows = PolymarketSource.select(PolyCatalog(sport(1, 5, gameId="77"), sport(2, 5, gameId=""), sport(3, 5, gameId=None), sport(4, 5)), POLY, now=NOW_MS)[0]
+        self.assertEqual([row[3] for row in rows], ["77", None, None, None])
 
 
 class PlaceTests(Base):
@@ -287,13 +301,63 @@ class PlaceTests(Base):
     def test_one_condition_in_both_protocols_is_one_market(self):
         """#270 R1-2"""
         self.chosen(max_markets=5)
-        rows = [(f"t{n}", {"condition": condition, "protocol_version": version}, 1000) for n, (condition, version) in enumerate(
+        rows = [(f"t{n}", {"condition": condition, "protocol_version": version}, 1000, None) for n, (condition, version) in enumerate(
             (("0xa", "v1"), ("0xa", "v2"), ("0xb", "v2")))]
         added, left = self.engine.add_selected("g", FILTER, rows, provider="POLYMARKET", now_ms=2)
         self.assertEqual((len(added), left), (2, {"ALREADY_HAD": 1}))
         self.engine = self.reopen()
-        again = [("t9", {"condition": "0xb", "protocol_version": "v1"}, 1000)]
+        again = [("t9", {"condition": "0xb", "protocol_version": "v1"}, 1000, None)]
         self.assertEqual(self.engine.add_selected("g", FILTER, again, provider="POLYMARKET", now_ms=3), ([], {"ALREADY_HAD": 1}))
+
+    def test_the_markets_of_a_match_share_its_budget(self):
+        """RB12"""
+        self.chosen(budget="3", market_budget="1", match_budget="1.5", max_markets=6)
+        rows = [("kalshi.yes." + name, {"ticker": name}, 1000, match) for name, match in (("W", "m1"), ("T", "m1"), ("X", "m2"), ("U", None))]
+        added, left = self.engine.add_selected("g", FILTER, rows, provider="KALSHI", now_ms=2)
+        self.assertEqual((len(added), left), (3, {"MATCH_UNKNOWN": 1}))
+        def buy(name, second):
+            for at in (second, second + 1):
+                got = self.engine.step(book(at, token="kalshi.yes." + name), now_ms=at * 1000)["results"][0]["outcome"]
+            return got[0]
+        self.assertEqual([buy(name, at) for name, at in (("W", 1), ("T", 3), ("X", 5))], ["BUY_FILLED", "MATCH_BUDGET", "BUY_FILLED"])
+        self.assertEqual([(row["match"], row["basis"], row["budget_left"], len(row["strategies"])) for row in self.total()["matches"]],
+                         [("m1", "1", "1/2", 2), ("m2", "1", "1/2", 1)])
+        # The provider now links the third market to the first match: from here on they count together.
+        self.assertEqual(self.engine.add_selected("g", FILTER, [("kalshi.yes.X", {"ticker": "X"}, 1000, "m1")], provider="KALSHI", now_ms=9)[1], {"ALREADY_HAD": 1})
+        self.engine = self.reopen()
+        self.assertEqual([(row["match"], row["basis"], row["budget_left"]) for row in self.total()["matches"]], [("m1", "2", "0")])
+
+    def test_what_a_match_lost_is_no_longer_available_to_it(self):
+        self.chosen(budget="3", market_budget="1", max_markets=6)
+        operate(self.engine, "KALSHI", {"action": "stop_group", "group": "g"}, now=2)
+        operate(self.engine, "KALSHI", {"action": "edit_group", "group": "g", **self.settings, "market_budget": "1", "match_budget": "1.5"}, now=2)
+        operate(self.engine, "KALSHI", {"action": "start_group", "group": "g"}, now=2)
+        for action in ("create_group", "edit_group"):
+            self.assertIn("match_budget", ACTIONS[action][2])
+            self.assertIn("match_budget", ACTIONS[action][3])
+        rows = [("kalshi.yes." + name, {"ticker": name}, 1000, "m1") for name in "WT"]
+        (first, _), _ = self.engine.add_selected("g", FILTER, rows, provider="KALSHI", now_ms=2)
+        for at in (1, 2):
+            self.engine.step(book(at, token="kalshi.yes.W"), now_ms=at * 1000)
+        self.engine.cashout(first, quantity="2", snapshot=book(3, bid="0.1", ask="0.9", token="kalshi.yes.W"), now_ms=3000, request="out")
+        self.assertEqual([(row["realized_net"], row["budget_left"]) for row in self.total()["matches"]], [("-4/5", "7/10")])
+        for at in (4, 5):
+            got = self.engine.step(book(at, token="kalshi.yes.T"), now_ms=at * 1000)["results"][0]["outcome"]
+        self.assertEqual(got[0], "MATCH_BUDGET")
+
+    def test_a_match_budget_needs_known_matches(self):
+        self.chosen("a", max_markets=5)
+        self.engine.change_group("g", "stop", now_ms=2)
+        with self.assertRaisesRegex(EngineError, "^ENGINE_MATCH_UNKNOWN$"):
+            self.engine.edit_group("g", now_ms=3, **self.settings | {"match_budget": "2"})
+        self.assertNotIn("match_budget", {k for k, v in self.total()["settings"].items() if v})
+        self.engine.create_group("h", now_ms=3, **self.settings | {"match_budget": "2"})
+        with self.assertRaisesRegex(EngineError, "^ENGINE_MATCH_UNKNOWN$"):
+            self.engine.add_group_market("h", market="b", now_ms=3)
+        self.assertEqual(self.engine.report()["groups"][1]["strategies"], [])
+        for wrong in ("0", "1.9", "3.1", 2):
+            with self.subTest(wrong), self.assertRaises(ValueError):
+                self.engine.create_group("i", now_ms=3, **self.settings | {"match_budget": wrong})
 
     def test_a_removed_market_stays_out_and_a_finished_one_leaves_its_place(self):
         self.chosen(max_markets=1)

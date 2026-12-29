@@ -51,6 +51,8 @@ _SETTINGS = {"recipe": {"type": "object", "description": "R1 rules; their market
 _OPTIONAL = tuple(SETTINGS)
 _GROUP = {"group": _TEXT, **_SETTINGS, "market_budget": _NUMBER, "max_markets": _COUNT,
           "recipe": {"type": "object", "description": "R1 rules without a market: every market of the group fills it in"}}
+_MATCH = {"match_budget": _NUMBER | {"description": "Optional, from market_budget to budget: open cost plus net losses of all the markets of one match together,"
+                                     " as the provider links them. Every market must then belong to a known match"}}
 _NAME = {"strategy": _TEXT}
 # action: (permission, description, fields, optional fields)
 ACTIONS = {
@@ -78,8 +80,8 @@ ACTIONS = {
     "create_hedge": ("strategies", "Create a stopped strategy that buys the opposite outcome after its parent's loss.",
                      {**_NAME, "parent": _TEXT, "token": _TEXT, "loss": _NUMBER, "ratio": _NUMBER, "budget": _NUMBER,
                       "max_price": _SETTINGS["max_price"]}, ("max_price",)),
-    "create_group": ("strategies", "Create a stopped configuration for several markets that share one budget.", _GROUP, _OPTIONAL),
-    "edit_group": ("strategies", "Replace every setting of a stopped group and of its markets.", _GROUP, _OPTIONAL),
+    "create_group": ("strategies", "Create a stopped configuration for several markets that share one budget.", _GROUP | _MATCH, (*_OPTIONAL, *_MATCH)),
+    "edit_group": ("strategies", "Replace every setting of a stopped group and of its markets.", _GROUP | _MATCH, (*_OPTIONAL, *_MATCH)),
     "add_group_market": ("strategies", "Add a registered market to a group, stopped.", {"group": _TEXT, "market": _TEXT}, ()),
     "remove_group": ("strategies", "Remove a stopped group whose markets hold nothing.", {"group": _TEXT}, ()),
     "start_group": ("run", "Start every market of a group: simulated fills only.", {"group": _TEXT}, ()),

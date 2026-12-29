@@ -418,9 +418,9 @@ class PolymarketSource(_Source):
             if first is None:
                 left["OUTCOME"] += 1
                 continue
-            found.append((begins, condition, version, row["outcomeAssetIds"][first if selection["side"] == "yes" else 1 - first]))
-        return [(token, {"condition": condition, "protocol_version": version}, begins)
-                for begins, condition, version, token in sorted(found)], left
+            found.append((begins, condition, version, row["outcomeAssetIds"][first if selection["side"] == "yes" else 1 - first], row.get("gameId") or None))
+        return [(token, {"condition": condition, "protocol_version": version}, begins, game)
+                for begins, condition, version, token, game in sorted(found, key=lambda row: row[:4])], left
 
     async def _result(self, assets):
         rest, condition = self.service.readers["POLYMARKET"], self.reference["condition"]
@@ -605,7 +605,7 @@ class KalshiSource(_Source):
         The start is the one of the milestone the event is primary for; two different ones are no start, and
         neither is one next to a milestone without date or type. `leave` waits before a further page, or ends it.
         """
-        starts, events, left, begun = {}, {}, Counter(), False
+        starts, matches, events, left, begun = {}, {}, {}, Counter(), False
         for series in selection["series"]:
             cursor = None
             for _ in range(_PAGES):
@@ -618,6 +618,7 @@ class KalshiSource(_Source):
                 for row in page.data.get("milestones", ()):
                     whole = row.get("start_date") is not None and row.get("type") is not None
                     for ticker in row.get("primary_event_tickers", ()):
+                        matches.setdefault(ticker, set()).add(row["id"])
                         starts.setdefault(ticker, set()).add(
                             (datetime.fromisoformat(row["start_date"]), row["type"]) if whole else None)
                 cursor = page.cursor
@@ -646,9 +647,9 @@ class KalshiSource(_Source):
                     elif "outcomes" in selection and market.get("yes_sub_title") not in selection["outcomes"]:
                         left["OUTCOME"] += 1
                     else:
-                        found.append((begins, market["ticker"]))
-        return [("kalshi." + selection["side"] + "." + ticker, {"ticker": ticker}, begins)
-                for begins, ticker in sorted(found)], left
+                        found.append((begins, market["ticker"], next(iter(matches[ticker])) if len(matches[ticker]) == 1 else None))
+        return [("kalshi." + selection["side"] + "." + ticker, {"ticker": ticker}, begins, game)
+                for begins, ticker, game in sorted(found, key=lambda row: row[:2])], left
 
     async def run(self):
         game = asyncio.create_task(self._follow_game())
@@ -1075,7 +1076,7 @@ _REQUESTS = {
     "edit": ({"strategy", "recipe", "budget", "max_quantity", "max_positions"}, _OPTIONAL),
     "duplicate": ({"strategy", "source"}, {"market"}), "duplicate_group": ({"group", "source"}, set()),
     "create_hedge": ({"strategy", "parent", "token", "loss", "ratio", "budget"}, {"max_price"}),
-    "create_group": (_GROUP, _OPTIONAL), "edit_group": (_GROUP, _OPTIONAL),
+    "create_group": (_GROUP, _OPTIONAL | {"match_budget"}), "edit_group": (_GROUP, _OPTIONAL | {"match_budget"}),
     "add_group_market": ({"group", "market"}, set()), "select_markets": ({"group", "selection"}, set()),
     **{verb + "_group": ({"group"}, set()) for verb in ("start", "suspend", "stop", "remove")},
     "start": ({"strategy"}, set()), "suspend": ({"strategy"}, set()), "stop": ({"strategy"}, set()), "remove": ({"strategy"}, set()),

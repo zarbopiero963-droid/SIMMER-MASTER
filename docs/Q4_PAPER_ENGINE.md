@@ -102,7 +102,12 @@ Che cosa fa:
   pubblica come mercati separati contano separati. `max_markets`: quanti mercati non
   ancora conclusi può avere; qui i due esiti dello stesso mercato contano due. `max_quantity`, `max_positions` e protezioni valgono
   per mercato. Oltre il tetto l'acquisto è annullato: `GROUP_BUDGET` o
-  `MARKET_BUDGET`. Una copertura ha impostazioni proprie: non eredita `max_price`, e
+  `MARKET_BUDGET`. `match_budget` (facoltativo, fra `market_budget` e `budget`) è lo stesso tetto per **tutti i mercati di una
+  partita** del gruppo, per esempio vincente e totale gol (`MATCH_BUDGET`). La partita è quella che pubblica il provider, letta
+  dalla selezione automatica: `id` dell'unica `milestone` su Kalshi, `gameId` su Polymarket. Se non è nota il mercato non entra nel
+  gruppo: `MATCH_UNKNOWN` nella ricerca, `ENGINE_MATCH_UNKNOWN` per `add_group_market` e per `edit_group`. Se il provider cambia
+  il collegamento vale l'ultimo letto. Il limite vale dentro un gruppo, non fra gruppi o strategie singole; `report` elenca le partite in
+  `matches`. Una copertura ha impostazioni proprie: non eredita `max_price`, e
   `edit_group` non la cambia;
 - `start_group`, `suspend_group`, `stop_group`, `remove_group` e `edit_group` valgono
   per tutti i mercati o per nessuno, e non vendono mai. Un mercato aggiunto resta fermo
