@@ -394,8 +394,9 @@ class LimitTests(EngineTests):
         rules = recipe(branch(cond("BETWEEN", [490000, 500000]), name="in"), branch({"op": "ONCE", "condition": cond("LTE", 350000, "bid_micros")}, "sell", 20, "exit"))
         self.add("s", rules, budget="40", cap="1000", stop_loss="0.25", cooldown_minutes=1)
         self.add("t", rules, budget="40", cap="1000", stop_loss="0.25")
+        self.add("u", ALWAYS, budget="20", cap="1000", stop_loss="0.25")  # its purchase is not decided, nor called refused
         self.step(1), self.step(2)
-        self.assertEqual(self.step(3, ask="0.6", bid="0.3"), dict.fromkeys("st", ["BUY_FILLED", "STOP_LOSS"]))
+        self.assertEqual(self.step(3, ask="0.6", bid="0.3"), dict.fromkeys("stu", ["BUY_FILLED", "STOP_LOSS"]))
         with self.engine._ledger._connect() as con:
             for (state,) in con.execute("SELECT rules FROM ps_strategies").fetchall():
                 self.assertNotIn('"once_used":true', state.replace(" ", ""))
