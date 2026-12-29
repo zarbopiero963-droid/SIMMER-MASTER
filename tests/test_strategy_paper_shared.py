@@ -144,6 +144,74 @@ class SharedTests(EngineTests):
                 self.share(**kw)
         self.assertEqual(self.shared(), [])
 
+    def test_a_new_amount_does_not_forget_who_was_removed(self):
+        self.both(budget="30")
+        self.add("u", ONCE, budget="30", cap="1000", start=False)
+        self.share("6", strategies=["s", "t", "u"])
+        self.engine.change("t", "stop", now_ms=1)
+        self.step(1), self.step(2)
+        self.engine.cashout("s", quantity="10", snapshot=book(3, bid="0.1", ask="0.95"), now_ms=3000, request="a")
+        self.engine.change("s", "stop", now_ms=3000), self.engine.change("s", "remove", now_ms=3000)
+        for names in (["t", "u"], ["s", "t", "u"], ["t"]):
+            self.share("7", strategies=names)
+            self.assertEqual((self.shared()[0]["strategies"], self.shared()[0]["realized_net"], self.shared()[0]["budget_left"]), (sorted({"s", *names}), "-4", "3"))
+        for names in ([], ["s"]):
+            with self.assertRaisesRegex(EngineError, "^ENGINE_POOL$"):
+                self.share("7", strategies=names)
+        with self.assertRaisesRegex(EngineError, "^ENGINE_POOL$"):
+            self.engine.share_budget("q", budget="7", strategies=["s", "t"], now_ms=1)  # never in that one
+        self.engine.unshare_budget("p", now_ms=1)
+        self.share("7", strategies=["t", "u"])
+        self.assertEqual(self.shared()[0]["realized_net"], "0")
+
+    def test_a_removed_group_stays_in_it_too(self):
+        self.both(budget="20")
+        for name in ("g", "k"):
+            self.engine.create_group(name, recipe={"version": 1, "branches": ONCE["branches"]}, budget="10", market_budget="5", max_markets=1, max_quantity="10", max_positions=1, now_ms=1)
+        self.share(groups=["g"])
+        for name in ("g", "k"):
+            self.engine.change_group(name, "remove", now_ms=1)
+        self.share(groups=[])
+        self.assertEqual(self.shared()[0]["groups"], ["g"])
+        with self.assertRaisesRegex(EngineError, "^ENGINE_POOL$"):
+            self.share(groups=["k"])
+        self.engine.unshare_budget("p", now_ms=1)
+        self.engine.create_group("m", recipe={"version": 1, "branches": ONCE["branches"]}, budget="10", market_budget="5", max_markets=1, max_quantity="10", max_positions=1, now_ms=1)
+        self.share(groups=["m"])
+        self.share(groups=[])
+        self.assertEqual(self.shared()[0]["groups"], [])  # that one is still there: it is only left out
+        for name in "st":
+            self.engine.change(name, "stop", now_ms=1), self.engine.change(name, "remove", now_ms=1)
+        with self.assertRaisesRegex(EngineError, "^ENGINE_POOL$"):
+            self.share(strategies=[])  # nobody left to limit
+
+    def test_not_more_than_a_hundred_and_nothing_left_is_zero(self):
+        for n in range(101):
+            self.add(f"s{n}", ONCE, budget="0.5", cap="1000", start=False)
+        with self.assertRaisesRegex(EngineError, "^ENGINE_POOL$"):
+            self.share(strategies=[f"s{n}" for n in range(101)])
+        self.share(strategies=[f"s{n}" for n in range(100)])
+        self.setUp()
+        self.both()
+        self.step(1), self.step(2)
+        self.share("1")
+        self.assertEqual((self.shared()[0]["basis"], self.shared()[0]["budget_left"]), ("10", "0"))
+
+    def test_the_hedge_of_a_market_of_a_group_counts(self):
+        self.market("a", "ta", 1), self.market("other", "to", 1)
+        self.engine.create_group("g", recipe={"version": 1, "branches": ONCE["branches"]}, budget="40", market_budget="20", max_markets=2, max_quantity="100", max_positions=1, now_ms=1)
+        member = self.engine.add_group_market("g", market="a", now_ms=1)
+        self.engine.create_hedge("h", parent=member, token="to", loss="0.1", ratio="1", budget="20", now_ms=1)
+        self.engine.change_group("g", "start", now_ms=1)
+        if next(row["state"] for row in self.engine.report()["strategies"] if row["strategy"] == "h") != "RUNNING":
+            self.engine.change("h", "start", now_ms=1)
+        self.add("s", ONCE, budget="20", cap="1000", start=False)
+        self.share("50", strategies=["s"], groups=["g"])
+        for n in (1, 2, 3):
+            self.engine.step(book(n, bid="0.49" if n < 3 else "0.4", token="ta"), now_ms=n * 1000)
+        self.assertEqual(self.engine.step(book(4, token="to"), now_ms=4000)["results"][0]["outcome"], ["HEDGE_FILLED"])
+        self.assertEqual(self.shared()[0]["basis"], "10")
+
     def test_a_removed_strategy_leaves_its_losses(self):
         self.both()
         self.share("5.5")
@@ -205,6 +273,25 @@ class SharedTests(EngineTests):
             got = self.engine.step(book(n, token="ty"), now_ms=n * 1000)["results"][0]["outcome"]
         self.assertEqual(got[0], "BUY_FILLED")  # nor does its hedge stop the parent
 
+    def test_one_condition_is_one_market_on_both_protocols(self):
+        for token, version, condition, want in (("tn", "v2", "c", "OPPOSITE_HELD"), ("tn", "v2", "d", "BUY_FILLED")):
+            with self.subTest(condition):
+                self.setUp()
+                self.pair(bound=False)
+                self.engine.register_market("a", token="ty", provider="POLYMARKET", reference={"condition": "c", "protocol_version": "v1"}, now_ms=1)
+                self.engine.register_market("b", token=token, provider="POLYMARKET", reference={"condition": condition, "protocol_version": version}, now_ms=1)
+                self.engine.limit_account(now_ms=1, refuse_opposite=True)
+                self.assertEqual(self.second(), want)
+
+    def test_one_market_that_is_bound_is_not_enough(self):
+        for token in ("ty", "tn"):
+            with self.subTest(token):
+                self.setUp()
+                self.pair(bound=False)
+                self.market("one", token, 1)
+                self.engine.limit_account(now_ms=1, refuse_opposite=True)
+                self.assertEqual(self.second(), "OPPOSITE_UNKNOWN")
+
     def test_a_market_that_is_not_bound_cannot_be_told(self):
         self.pair(bound=False)
         self.engine.limit_account(now_ms=1, refuse_opposite=True)
@@ -231,6 +318,17 @@ class HaltAllTests(unittest.TestCase):
         self.path.write_text(json.dumps({"version": 1, "mode": "PAPER", "root": str(self.root / "ledger"), "poll_ms": 1000, "accounts": [
             {"account": name, "provider": "KALSHI", "opening_cash": "100", "fee_rate": "0", "freshness_ms": 5000} for name in "abc"]}))
         self.config = load_config(self.path)
+        open_accounts(self.config)
+
+    def ledger(self, account):
+        return open_accounts(self.config, account)[account][2]._ledger.path
+
+    def test_a_ledger_that_is_not_there_is_told_and_not_created(self):
+        gone, empty = self.ledger("a"), self.ledger("b")
+        gone.rename(self.root / "aside")
+        (empty / "paper.sqlite3").write_bytes(b"")
+        self.assertEqual(halt_all(self.config, now=1), {"halted": ["c"], "failed": [{"account": "a", "code": "LEDGER_MISSING"}, {"account": "b", "code": "LEDGER_MISSING"}], "all": False})
+        self.assertEqual((gone.exists(), (empty / "paper.sqlite3").stat().st_size, self.command()), (False, 0, 1))
 
     def halted(self):
         return {name: row[2].report()["halted"] for name, row in open_accounts(self.config).items()}
@@ -248,7 +346,7 @@ class HaltAllTests(unittest.TestCase):
     def test_an_account_that_fails_does_not_stop_the_others_and_is_told(self):
         real, busy = service.open_accounts, sqlite3.OperationalError("busy")
         busy.sqlite_errorcode = sqlite3.SQLITE_BUSY
-        for error, code in ((busy, "LEDGER_BUSY"), (sqlite3.DatabaseError("x"), "LEDGER_UNAVAILABLE"), (OSError(), "LEDGER_UNAVAILABLE"),
+        for error, code in ((busy, "LEDGER_BUSY"), (sqlite3.DatabaseError("x"), "LEDGER_UNAVAILABLE"), (OSError(), "LEDGER_UNAVAILABLE"), (ZeroDivisionError(), "LEDGER_UNAVAILABLE"), (RecursionError(), "LEDGER_UNAVAILABLE"),
                             (EngineError("ENGINE_RECONCILIATION"), "ENGINE_RECONCILIATION")):
             def opened(config, only=None):
                 if only == "a":
@@ -277,6 +375,7 @@ class HaltAllMcpTests(McpTests):
             {"client": "me", "account": account, "permissions": held, "expires_s": 200} for account, held in accounts.items()]}))
 
     async def test_a_client_halts_only_what_it_may(self):
+        open_accounts(load_config(self.config))
         self.allow(k=["read", "halt"], z=["read"])
         self.assertEqual(await self.ask_all(), {"halted": ["k"], "failed": [], "all": False})
         self.assertEqual([(await self.ask("report", account=name))["halted"] for name in "kz"], [True, False])

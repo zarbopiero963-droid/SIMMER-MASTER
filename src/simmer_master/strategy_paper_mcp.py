@@ -182,7 +182,7 @@ ACTIONS = {
                       " They stop new purchases, never a sale: max_open_cost and min_cash also those of hedges, the others only the entries of the rules.",
                       _ACCOUNT, tuple(_ACCOUNT)),
     "share_budget": ("run", "One more budget, over their own, that these strategies and groups spend together, with their hedges; the same name replaces it, also while they run."
-                     " At least two in all. A purchase beyond it is refused; nothing is sold.",
+                     " At least two in all. A purchase beyond it is refused; nothing is sold. What removed ones lost stays in it, until unshare_budget.",
                      {"pool": _TEXT, "budget": _NUMBER, "strategies": _NAMES, "groups": _NAMES}, ("strategies", "groups")),
     "unshare_budget": ("run", "Remove a shared budget; their own ones stay.", {"pool": _TEXT}, ()),
     "halt_all": ("halt", "Kill switch of every account this client may halt, in one call. 'failed' could not be reached, and 'all' is false when any account"

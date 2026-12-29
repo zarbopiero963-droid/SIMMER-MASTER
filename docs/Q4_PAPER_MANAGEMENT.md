@@ -30,7 +30,8 @@ client, un conto e fino a `expires_s`. File assente, non privato o errato: tutto
 `--client` identifica il processo avviato dall'operatore, non prova chi parla: ogni
 client deve avere il proprio processo. Ogni richiesta che modifica qualcosa è
 registrata prima di essere eseguita (`CLIENT_REQUEST`), anche se poi è rifiutata. Fa
-eccezione `digest_seen`, che sposta soltanto il segno di quel client.
+eccezione `digest_seen`, che sposta soltanto il segno di quel client. `halt_all` è registrata dopo, perché nulla ritardi l'arresto: se la registrazione non riesce
+il conto è fermo lo stesso e la risposta non lo dice.
 Il server non chiede conferme: chi deve decidere da sé quando attivare una strategia
 non conceda `run`.
 

@@ -25,7 +25,7 @@ import sys
 from threading import Event, Thread
 import time
 
-from .execution.paper import PaperLedger, PollEvidence, Snapshot
+from .execution.paper import _DB, PaperLedger, PollEvidence, Snapshot
 from .multiprovider import polymarket_public as poly
 from .multiprovider.kalshi_game import KalshiGameRead, production_get as kalshi_game_get
 from .multiprovider.kalshi_public import ReadError as KalshiReadError
@@ -1194,6 +1194,9 @@ def halt_all(config, *, now, only=None, client=""):
         account = row["account"]
         if only is None or account in only:
             try:
+                ledger = Path(config["root"]) / PaperLedger.folder(account) / _DB
+                if not ledger.exists() or not ledger.stat().st_size:  # opening it would create an empty one, and hide the loss
+                    raise ServiceError("LEDGER_MISSING")
                 engine = open_accounts(config, account)[account][2]
                 engine.halt(now_ms=now)
                 halted.append(account)
@@ -1203,7 +1206,7 @@ def halt_all(config, *, now, only=None, client=""):
                 failed.append({"account": account, "code": str(exc)})
             except sqlite3.Error as exc:
                 failed.append({"account": account, "code": "LEDGER_BUSY" if _busy(exc) else "LEDGER_UNAVAILABLE"})
-            except (OSError, ValueError, KeyError, TypeError):
+            except Exception:  # whatever is wrong with one, the others are halted
                 failed.append({"account": account, "code": "LEDGER_UNAVAILABLE"})
     failed = [row for row in failed if row["account"] not in halted]
     return {"halted": halted, "failed": failed, "all": len(halted) == len(config["accounts"])}

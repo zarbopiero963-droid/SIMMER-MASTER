@@ -119,10 +119,10 @@ Che cosa fa:
   associato al provider non si può dire: `OPPOSITE_UNKNOWN`, e non compra;
 - **budget condiviso** (`share_budget`): un budget in più, sopra quelli propri, per almeno due fra strategie singole e gruppi, con le
   loro coperture, anche mentre lavorano. Un acquisto che lo supera è annullato (`SHARED_BUDGET`); nessuno vende. Le perdite già
-  realizzate, anche prima di condividerlo e anche di chi poi è stato rimosso, lo riducono; i guadagni non lo aumentano. Lo stesso
-  nome lo sostituisce, `unshare_budget` lo toglie, `report` li mostra in `shared_budgets`. Vale dentro un conto;
+  realizzate, anche prima di condividerlo e anche di chi poi è stato rimosso, lo riducono; i guadagni non lo aumentano. Conta il **netto** di tutti insieme: il guadagno di uno
+  compensa la perdita di un altro. Lo stesso nome lo sostituisce, e chi è stato rimosso ci resta con le sue perdite; `unshare_budget` lo toglie e le dimentica, `report` li mostra in `shared_budgets`. Vale dentro un conto;
 - **arresto di emergenza di tutti i conti**: il comando `halt-all --config …`, o `halt_all` da MCP per i conti che quel client può
-  fermare. Un conto che non risponde non impedisce di fermare gli altri: sta in `failed`, `all` è falso e il comando esce con 1. Da
+  fermare. Un conto che non risponde non impedisce di fermare gli altri: sta in `failed` (`LEDGER_MISSING` se il suo ledger non c'è o è vuoto; non viene creato), `all` è falso e il comando esce con 1. Da
   MCP `all` è falso anche se il programma ha altri conti che il client non può fermare. Ogni conto si rilascia da solo con `release`;
 - **risultati realizzati** (`results`, sola lettura), del conto oppure di una `strategy` o di un `group`. Il gruppo comprende le sue
   coperture; la singola strategia **no**, mentre `max_daily_loss` della stessa strategia le conta: i due numeri possono differire. Anche in

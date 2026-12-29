@@ -18,13 +18,14 @@ simmer-master-paper-service run     --config C
 simmer-master-paper-service status  --config C        # esce con 1 se il programma non è vivo
 simmer-master-paper-service request --config C --account A --file R.json
 simmer-master-paper-service recover --config C [--confirm]    # dopo un arresto anomalo
+simmer-master-paper-service halt-all --config C              # emergenza: ferma tutti i conti; esce con 1 se uno non è fermato
 ```
 
 Un conto PAPER appartiene a un solo provider e ha contante, commissione e
 freschezza propri. Le richieste (`R.json`, campo `action`) valgono anche mentre
 il programma gira: `add_market`, `create`, `edit`, `duplicate`, `duplicate_group`, `leagues`, `apply_group`, `create_hedge`, `create_group`,
 `edit_group`, `add_group_market`, `select_markets`, `start_group`, `suspend_group`, `stop_group`, `remove_group`, `start`, `switch_rule`, `switch_group_rule`, `order_rules`, `order_group_rules`,
-`suspend`, `stop`, `remove`, `cashout`, `halt`, `release`, `report`, `events`,
+`limit_account`, `share_budget`, `unshare_budget`, `suspend`, `stop`, `remove`, `cashout`, `halt`, `release`, `report`, `events`,
 `incidents`, `markets`, `digest`, `digest_seen`. Da ChatGPT o Claude: [gestione MCP](Q4_PAPER_MANAGEMENT.md). `status` e `request` vanno eseguiti con
 l'utente del servizio: il ledger di un altro utente è rifiutato.
 

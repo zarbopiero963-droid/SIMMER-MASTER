@@ -343,16 +343,24 @@ class PaperStrategyEngine:
     def share_budget(self, pool, *, budget, now_ms, strategies=(), groups=()):
         """One more budget, over their own, for these strategies and groups with their hedges; also while they run. The same name replaces it.
 
-        What they have already lost counts, as in their own budgets."""
+        What they have already lost counts, as in their own budgets, and what those removed meanwhile lost stays in it: only
+        unshare_budget forgets it."""
         pool, amount = identifier(pool), _decimal(budget)
         if amount <= 0:
             raise EngineError("ENGINE_LIMITS")
         for names in (strategies, groups):
             if type(names) not in (list, tuple) or any(type(name) is not str for name in names) or len(set(names)) != len(names):
                 raise EngineError("ENGINE_POOL")
-        if not 2 <= len(strategies) + len(groups) <= 100:
+        if len(strategies) + len(groups) > 100:
             raise EngineError("ENGINE_POOL")
         with self._ledger._connect() as con:
+            old = con.execute("SELECT spec FROM ps_pools WHERE id=?", (pool,)).fetchone()
+            old = json.loads(old[0]) if old else {"strategies": (), "groups": ()}
+            left = ({name for name in old["strategies"] if self._row(con, name)["state"] == "REMOVED"},
+                    {name for name in old["groups"] if self._group(con, name)[2] == "REMOVED"})
+            strategies, groups = set(strategies) - left[0], set(groups) - left[1]
+            if not strategies | groups or len(strategies) + len(groups) + sum(map(len, left)) < 2:
+                raise EngineError("ENGINE_POOL")
             for name in strategies:
                 row = self._row(con, name)
                 spec = json.loads(row["spec"])
@@ -361,7 +369,7 @@ class PaperStrategyEngine:
             for name in groups:
                 if self._group(con, name)[2] == "REMOVED":
                     raise EngineError("ENGINE_POOL")
-            spec = {"budget": budget, "strategies": sorted(strategies), "groups": sorted(groups)}
+            spec = {"budget": budget, "strategies": sorted(strategies | left[0]), "groups": sorted(groups | left[1])}
             con.execute("INSERT INTO ps_pools VALUES (?,?) ON CONFLICT(id) DO UPDATE SET spec=excluded.spec", (pool, _json(spec)))
             self._event(con, None, _ts(now_ms), "BUDGET_SHARED", detail={"pool": pool, **spec})
 
@@ -393,7 +401,7 @@ class PaperStrategyEngine:
             other = con.execute(market, (token,)).fetchone()
             if None in (mine, other):
                 return "OPPOSITE_UNKNOWN"
-            if mine == other:
+            if mine[0] == other[0] and self._same(json.loads(mine[1])) == self._same(json.loads(other[1])):
                 return "OPPOSITE_HELD"
         return None
 
