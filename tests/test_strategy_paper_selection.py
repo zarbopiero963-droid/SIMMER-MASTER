@@ -339,11 +339,19 @@ class PlaceTests(Base):
         (first, _), _ = self.engine.add_selected("g", FILTER, rows, provider="KALSHI", now_ms=2)
         for at in (1, 2):
             self.engine.step(book(at, token="kalshi.yes.W"), now_ms=at * 1000)
+        self.assertNotIn("match_budget", self.of(first)["settings"])
         self.engine.cashout(first, quantity="2", snapshot=book(3, bid="0.1", ask="0.9", token="kalshi.yes.W"), now_ms=3000, request="out")
         self.assertEqual([(row["realized_net"], row["budget_left"]) for row in self.total()["matches"]], [("-4/5", "7/10")])
         for at in (4, 5):
             got = self.engine.step(book(at, token="kalshi.yes.T"), now_ms=at * 1000)["results"][0]["outcome"]
         self.assertEqual(got[0], "MATCH_BUDGET")
+
+    def test_a_match_budget_can_be_used_to_the_last_cent(self):
+        self.chosen(budget="3", market_budget="1", match_budget="2")
+        self.engine.add_selected("g", FILTER, [("kalshi.yes." + name, {"ticker": name}, 1000, "m1") for name in "WT"], provider="KALSHI", now_ms=2)
+        got = [self.engine.step(book(at, token="kalshi.yes." + name), now_ms=at * 1000)["results"][0]["outcome"][0]
+               for at, name in enumerate("WWTT", 1)]
+        self.assertEqual((got[1], got[3], self.total()["matches"][0]["budget_left"]), ("BUY_FILLED", "BUY_FILLED", "0"))
 
     def test_a_match_budget_needs_known_matches(self):
         self.chosen("a", max_markets=5)
