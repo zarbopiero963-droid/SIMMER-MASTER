@@ -429,6 +429,37 @@ class CopyTests(Base):
         file.write_text(json.dumps(rows))
         self.assertTrue(due(self.config, self.folder, 1, now_ms=9))
 
+    def test_two_faults_together_do_not_repeat_the_copies(self):
+        """#300 R3 1: the copies are spoiled, and the record or the removal of the oldest fails."""
+        record, rename = copies_module._made(self.config, self.folder)[0], os.rename
+
+        def stuck(old, new):
+            if "copy-" in str(old) and ".old-" in str(new):
+                raise OSError("busy")
+            rename(old, new)
+        for name in ("record", "removal"):
+            made, tried = [], 0
+            backup_and_prune(self.config, self.folder, 1, now_ms=5)
+            if name == "record":
+                record.unlink()
+                record.mkdir()
+            for turn in range(48):
+                now = 10**12 + turn * 900_000
+                try:
+                    if due(self.config, self.folder, 24, now_ms=now, known=made):
+                        tried += 1
+                        with patch.object(copies_module.os, "rename", stuck if name == "removal" else rename):
+                            backup_and_prune(self.config, self.folder, 1, now_ms=now, made=made)
+                except (BackupError, OSError):
+                    pass
+                for copy in copies(self.folder):
+                    (self.folder / copy).chmod(0o755)
+            with self.subTest(name):
+                self.assertEqual((tried, len(made)), (2, 2))
+                self.assertEqual(len(copies_module._made(self.config, self.folder)[1]), 0 if name == "record" else 3)
+            shutil.rmtree(self.folder)
+            self.folder.mkdir(0o700)
+
     def test_a_record_that_cannot_be_written_does_not_stop_the_oldest_from_going(self):
         """#300 R2 5"""
         file = copies_module._made(self.config, self.folder)[0]

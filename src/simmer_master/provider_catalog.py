@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from decimal import Decimal
 from functools import partial
+import errno
 import hashlib
 import json
 import os
@@ -38,12 +39,13 @@ CREATE TABLE sightings (provider TEXT NOT NULL, scope TEXT NOT NULL, kind TEXT N
  PRIMARY KEY (provider,scope,kind,id)) WITHOUT ROWID;
 CREATE INDEX sightings_item ON sightings(provider,kind,id,present);
 CREATE TABLE readings (id INTEGER PRIMARY KEY, provider TEXT NOT NULL, scope TEXT NOT NULL, begun_ms INTEGER NOT NULL, ended_ms INTEGER,
- complete INTEGER NOT NULL, code TEXT, again_ms INTEGER, pages INTEGER NOT NULL, seen INTEGER NOT NULL, added INTEGER NOT NULL, absent INTEGER NOT NULL);
+ complete INTEGER NOT NULL, code TEXT, again_ms INTEGER, pages INTEGER NOT NULL, seen INTEGER NOT NULL, added INTEGER NOT NULL, absent INTEGER NOT NULL,
+ forgotten INTEGER NOT NULL DEFAULT 0);
 CREATE INDEX readings_scope ON readings(provider,scope,id);
 """
 
 
-_READING = "begun_ms", "ended_ms", "code", "again_ms", "pages", "seen", "added", "absent"
+_READING = "begun_ms", "ended_ms", "code", "again_ms", "pages", "seen", "added", "absent", "forgotten"
 _CUT_OFF = "UPDATE readings SET ended_ms=begun_ms, code='INTERRUPTED' WHERE ended_ms IS NULL"
 _SHOWN = "EXISTS (SELECT 1 FROM sightings s WHERE (s.provider,s.kind,s.id,s.present)=(i.provider,i.kind,i.id,1))"
 
@@ -149,7 +151,7 @@ def _told(exc, otherwise):
     code = getattr(exc, "sqlite_errorcode", 0)
     if code in (sqlite3.SQLITE_FULL, sqlite3.SQLITE_IOERR_WRITE, sqlite3.SQLITE_IOERR_SHMSIZE):
         return "DISK_FULL"
-    return "DISK_ERROR" if _primary(exc) == sqlite3.SQLITE_IOERR else otherwise
+    return {sqlite3.SQLITE_IOERR: "DISK_ERROR", sqlite3.SQLITE_BUSY: "FILE_BUSY", sqlite3.SQLITE_CANTOPEN: "FILE_NOT_OPENED"}.get(_primary(exc), otherwise)
 
 
 class Catalog:
@@ -158,9 +160,13 @@ class Catalog:
     def __init__(self, folder, *, write=False):
         self.path = _ours(folder, _FILE)
         self._write = write
+        self._under_way = None, None, None  # provider, list and number of the reading of this program
         if write:
             if not self.path.exists():
-                os.close(os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+                try:
+                    os.close(os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600))
+                except OSError as exc:
+                    raise CatalogError("DISK_FULL" if exc.errno == errno.ENOSPC else "FILE_NOT_OPENED") from None
             with self._open() as con:
                 con.execute("PRAGMA journal_mode=WAL")
                 if not (version := con.execute("PRAGMA user_version").fetchone()[0]) and not con.execute("SELECT 1 FROM sqlite_master").fetchone():
@@ -220,23 +226,23 @@ class Catalog:
             return False
         while (used := self.size()) >= most:
             with self._open() as con:
-                now = con.execute("SELECT provider,scope,id FROM readings WHERE ended_ms IS NULL ORDER BY id DESC LIMIT 1").fetchone() or (None, None, None)
-                each = max(used // max(con.execute("SELECT count(*) FROM items").fetchone()[0], 1), 1)
-                rows = con.execute("SELECT i.provider,i.kind,i.id FROM items i WHERE i.last_ms<? OR NOT EXISTS (SELECT 1 FROM sightings s"
+                known = con.execute("SELECT count(*) FROM items").fetchone()[0]
+                rows = con.execute(f"SELECT i.provider,i.kind,i.id,{_SHOWN} FROM items i WHERE i.last_ms<? OR NOT EXISTS (SELECT 1 FROM sightings s INDEXED BY sightings_item"
                                    " WHERE (s.provider,s.kind,s.id,s.present)=(i.provider,i.kind,i.id,1) AND NOT ((s.provider,s.scope) IS (?,?) AND s.reading!=?))"
-                                   f" ORDER BY {_SHOWN},i.last_ms LIMIT ?", (now_ms - keep_days * _DAY, *now, (used - most * 9 // 10) // each + 1)).fetchall()
+                                   f" ORDER BY {_SHOWN},i.last_ms,i.kind!='MARKET' LIMIT ?", (now_ms - keep_days * _DAY, *self._under_way, known * (used - most * 9 // 10) // used + 1)).fetchall()
             if not rows:
                 return False
             for start in range(0, len(rows), _GONE):
                 with self._changing() as con:
-                    self._forget(con, rows[start:start + _GONE])
+                    self._forget(con, part := rows[start:start + _GONE])
+                    con.execute("UPDATE readings SET forgotten=forgotten+? WHERE id=?", (sum(row[3] for row in part), self._under_way[2]))
         return True
 
     @staticmethod
     def _forget(con, rows):
         for row in rows:
             for table in ("items", "sightings"):
-                con.execute(f"DELETE FROM {table} WHERE (provider,kind,id)=(?,?,?)", tuple(row))
+                con.execute(f"DELETE FROM {table} WHERE (provider,kind,id)=(?,?,?)", tuple(row)[:3])
             if row[1] == "LEAGUE":
                 con.execute("DELETE FROM sports WHERE provider=? AND league=?", (row[0], row[2]))
 
@@ -245,8 +251,10 @@ class Catalog:
     def begin(self, provider, scope, *, now_ms):
         with self._changing() as con:
             con.execute(_CUT_OFF + " AND provider=? AND scope=?", (provider, scope))  # one whose end could not be written
-            return con.execute("INSERT INTO readings (provider,scope,begun_ms,complete,pages,seen,added,absent) VALUES (?,?,?,0,0,0,0,0)",
-                               (provider, scope, now_ms)).lastrowid
+            reading = con.execute("INSERT INTO readings (provider,scope,begun_ms,complete,pages,seen,added,absent) VALUES (?,?,?,0,0,0,0,0)",
+                                  (provider, scope, now_ms)).lastrowid
+        self._under_way = provider, scope, reading
+        return reading
 
     def page(self, reading, items, *, now_ms, once=("MARKET",)):
         """One page, whole or not at all. Returns how many of the kinds ``once`` were already in this reading, in this page too: a list that moved
@@ -290,6 +298,7 @@ class Catalog:
 
     def end(self, reading, *, now_ms, code=None, keep_days=30):
         """Only a complete reading can say that something is no longer in the list."""
+        self._under_way = None, None, None  # even if its end cannot be written
         with self._changing() as con:
             provider, scope = con.execute("SELECT provider,scope FROM readings WHERE id=? AND ended_ms IS NULL", (reading,)).fetchone()
             absent = 0
@@ -579,7 +588,9 @@ def read_all(catalog, provider, adapter, *, clock, pause=lambda: False, room=lam
             asked = names[start:start + adapter.batch]
             if room() is not None:
                 break
-            catalog.explain(provider, asked, adapter.look(asked, catalog.places(provider, asked)), now_ms=clock())
+            told = adapter.look(asked, catalog.places(provider, asked))
+            clear = [item for item in told if all(other == item for other in told if other.id == item.id)]  # told in two ways, a market stays as it was
+            catalog.explain(provider, asked, clear, now_ms=clock())
             if pause():
                 break
     return code

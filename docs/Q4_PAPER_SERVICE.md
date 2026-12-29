@@ -243,7 +243,7 @@ Facoltative, spente se non si aggiunge alla configurazione:
 - Solo a copia nuova riuscita toglie le più vecchie **di questi conti** oltre `keep`: prima quelle con una data
   futura, fatte con un orologio sbagliato. Delle proprie copie non più intere ne restano al massimo altre `keep`. Le copie fatte con conti diversi,
   anche dallo stesso programma prima di un cambio, restano: si tolgono a mano. Il file `.made-…` ricorda quando sono state fatte: chi svuota
-  la cartella lo lasci. Se sparisce anche quello, se ne ricorda solo il programma, fino al riavvio. Toglie anche ciò che ha lasciato un'interruzione: `.old-copy-…`, e `.paper-backup-…` dopo un giorno.
+  la cartella lo lasci. Se sparisce anche quello, o non si riesce a scriverlo, se ne ricorda solo il programma, fino al riavvio. Toglie anche ciò che ha lasciato un'interruzione: `.old-copy-…`, e `.paper-backup-…` dopo un giorno.
   Ogni altra cosa resta.
 - Avvisi: `BACKUP_DONE` (ordinario) con il nome della copia; `BACKUP_FAILED` (critico) con un codice fisso, una volta sola finché la causa è la
   stessa, e riprova dopo un quarto d'ora. `NO_ROOM_FOR_A_COPY`: il disco, tolta la dimensione dei ledger, sarebbe troppo vicino alla soglia di `--min-disk-mib`. Vale per il disco dei ledger e per

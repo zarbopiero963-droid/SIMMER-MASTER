@@ -182,14 +182,26 @@ def made_lately(config, folder, every_hours, *, now_ms, known=()):
     return [time for time in {*_made(config, folder)[1], *known} if 0 <= now_ms - time < every_hours * 3_600_000]
 
 
-def backup_and_prune(config, folder, keep, *, now_ms):
-    """One more automatic copy and, only once it is whole, no more than `keep` of these accounts. Those of other accounts stay."""
+def backup_and_prune(config, folder, keep, *, now_ms, made=None):
+    """One more automatic copy and, only once it is whole, no more than `keep` of these accounts. Those of other accounts stay.
+
+    Its time goes into ``made`` as soon as it is there, and into the record, whatever fails afterwards: it takes room all the same."""
     folder, name = private_dir(folder), f"copy-{now_ms:013d}"
     for left in os.listdir(folder):
         path = folder / left
         if not path.is_symlink() and path.is_dir() and (_LEFT.fullmatch(left) or _CUT.fullmatch(left) and now_ms - path.stat().st_mtime * 1000 > _CUT_AFTER_MS):
             shutil.rmtree(path)
     backup(config, folder / name, now_ms=now_ms)
+    if made is not None:
+        made.append(now_ms)
+    try:
+        _record(config, folder, now_ms)
+    finally:
+        _prune(config, folder, keep, name, now_ms)
+    return name
+
+
+def _prune(config, folder, keep, name, now_ms):
     # What does not say to be a copy of these accounts is not removed, whatever its name. One that is no longer whole does not count
     # among the good ones, but there are no more of those than of these.
     ours = [other for other in copies(folder) if other != name and _of(config, folder / other)]
@@ -198,11 +210,13 @@ def backup_and_prune(config, folder, keep, *, now_ms):
     for old in [*whole[:-(keep - 1) or None], *[other for other in ours if other not in whole][:-keep]]:
         os.rename(folder / old, folder / f".old-{old}")  # at once: never half a copy under its name
         shutil.rmtree(folder / f".old-{old}")
+
+
+def _record(config, folder, now_ms):
     file, times = _made(config, folder)
     with open(os.open(scratch := folder / f"{file.name}.new", os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600), "w") as stream:
         json.dump([*times[-_TWICE:], now_ms], stream)
     os.replace(scratch, file)
-    return name
 
 
 def unfinished(root):

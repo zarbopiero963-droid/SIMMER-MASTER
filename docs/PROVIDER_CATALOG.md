@@ -50,7 +50,8 @@ simmer-master-catalog mcp    --folder CARTELLA            # server STDIO, solo l
 - **Completa** vuol dire arrivata all'ultima pagina, non fotografia di un istante. Se un mercato compare in due pagine l'elenco si è mosso durante la lettura:
   `LIST_CHANGED_WHILE_READ`, non è considerata completa. Lo stesso se compare due volte nella stessa pagina.
 - Solo una lettura completa può dire che qualcosa non c'è più: diventa `NOT_OBSERVED`, che **non significa chiuso**. I mercati spariti vengono
-  allora chiesti per codice, fino a 300 per lettura; se il provider risponde, `state` riporta la sua parola e `over` è vero solo se c'è un esito finale.
+  allora chiesti per codice, fino a 300 per lettura; se il provider risponde, `state` riporta la sua parola e `over` è vero solo se c'è un esito finale. Se nella stessa risposta
+  ne parla in due modi diversi, il mercato resta com'era.
 - Ogni elenco (`scope`) vale per sé: ciò che manca in uno ma c'è in un altro resta osservato.
 - `new_since_ms` trova ciò che è comparso dopo la prima lettura completa del suo elenco. La prima volta tutto è nuovo, quindi niente lo è.
 - `OBSERVED` vuol dire «nell'ultima lettura completa»: di quando sia lo dice `complete_ms` in `status`. Se un provider non si legge più, per esempio
@@ -66,12 +67,16 @@ simmer-master-catalog mcp    --folder CARTELLA            # server STDIO, solo l
 - `PAGES_REPEATED`: il provider ha ridato una pagina già letta. L'elenco non è completo: di ciò che non si è visto non si conclude nulla.
 - **Dimensione massima.** Raggiunto `--max-mib` si dimenticano le voci più vecchie, prima dei `--keep-days`: prima quelle che non sono più in nessun elenco,
   poi quelle dello stesso provider che la lettura in corso non ha ancora incontrato. Se sono ancora in elenco la stessa lettura le riscrive, ma risultano
-  nuove; se si interrompe, mancano fino alla prossima. **Mancare non vuol dire chiuso.** Conta lo spazio usato: il file non si accorcia, ma lo spazio liberato si riusa.
-  `CATALOG_FULL` vuol dire che ciò che è in elenco non ci sta: resta solo la parte letta e serve un limite più alto. Tenere un margine di almeno un terzo
+  nuove; se si interrompe, mancano fino alla prossima. **Mancare non vuol dire chiuso.** Quante voci in elenco all'ultima lettura completa sono
+  state tolte così lo dice `forgotten`, nell'ultima lettura di `status` e in `readings`: se la lettura si è interrotta, il catalogo è incompleto. Può restare un
+  mercato senza la sua partita (`event_name` vuoto). Conta lo spazio usato: il file non si accorcia, ma lo spazio liberato si riusa.
+  `CATALOG_FULL` vuol dire che ciò che è in elenco non ci sta: resta solo la parte letta e serve un limite più alto. Contano
+  anche le voci di un provider che non si legge più: restano fino a `--keep-days`, e intanto l'altro può non starci. Tenere un margine di almeno un terzo
   sopra l'elenco: lo spazio non si riempie mai del tutto. Accanto al file, mentre dei client leggono, può crescere un file `-wal`: anche questo si ferma al limite.
 - `MEMORY_…`, `DISK_…`: la lettura si ferma e riprova dopo 15 minuti; ciò che c'è resta consultabile. `DISK_FULL`: il disco non ha più posto; `DISK_ERROR`: il
-  disco ha rifiutato una lettura o una scrittura. Il file **non va spostato**: si libera spazio e il programma riprende da solo. A disco pieno fino all'ultimo
-  byte anche la consultazione risponde `DISK_FULL`, finché non si libera qualcosa. Se `DISK_ERROR` resta, controllare il disco.
+  disco ha rifiutato una lettura o una scrittura; `FILE_BUSY`: un altro programma tiene il file occupato; `FILE_NOT_OPENED`: non si riesce ad aprirlo o a crearlo
+  (permessi, o troppi file sul disco). Il file **non va spostato**: si libera spazio e il programma riprende da solo. A disco pieno fino all'ultimo
+  byte anche la consultazione risponde `DISK_FULL`, finché non si libera qualcosa. Se uno di questi codici resta, controllare disco e permessi.
 - Una risposta di Kalshi troppo grande (oltre 16 MiB): al tentativo successivo si chiedono pagine più piccole, fino a un evento per volta. Vale finché
   il programma resta acceso: `once` ricomincia sempre da 100. Oltre 5.000 pagine la lettura si ferma con `PAGE_BUDGET` e non è completa.
 - `LOCK_UNREADABLE`: a programma spento si può togliere `provider-catalog.lock.db`. `FILE_NOT_REGULAR`: al posto di un file del catalogo c'è un collegamento.

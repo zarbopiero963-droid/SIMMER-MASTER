@@ -1,6 +1,7 @@
 """The catalogue of the providers: pages, new and missing things, prices, interruptions, clients. Offline and synthetic."""
 from contextlib import redirect_stderr, redirect_stdout
 from decimal import Decimal
+import errno
 import io
 import json
 import os
@@ -10,6 +11,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Event, Thread, Timer
+from time import perf_counter
 import unittest
 from unittest.mock import patch
 
@@ -349,6 +351,85 @@ class ReadingTests(Base):
         self.assertFalse(self.catalog.make_room(10, now_ms=self.now + 25 * HOUR, keep_days=1))
         self.assertEqual(held(), set())
 
+    def test_making_room_is_quick_and_seldom(self):
+        """#300 R3: every look compared each thing with all the others, and was repeated at every page."""
+        def names(letter):
+            return [module.hashlib.sha256(f"{letter}{n}".encode()).hexdigest() for n in range(6000)]  # in no order, as those of a provider
+
+        def reading(rows, room=lambda: None):
+            self.now += 1
+            number, taken = self.catalog.begin("SX_BET", "s", now_ms=self.now), 0
+            for start in range(0, len(rows), 100):
+                began = perf_counter()
+                self.assertIsNone(room())
+                taken += perf_counter() - began
+                self.catalog.page(number, [Item("MARKET", name, "x" * 200) for name in rows[start:start + 100]], now_ms=self.now)
+            self.catalog.end(number, now_ms=self.now)
+            return taken
+        old, new = names("a"), names("b")
+        reading(old)
+        limit, forgotten, real = int(self.catalog.size() * 1.1), [], Catalog._forget
+        with patch.object(Catalog, "_forget", staticmethod(lambda con, rows: (forgotten.append(len(rows)), real(con, rows)))):
+            taken = reading(new, lambda: None if self.catalog.make_room(limit, now_ms=self.now, keep_days=30) else "CATALOG_FULL")
+        self.assertLess(taken, 5)  # a tenth of it is usual; it was minutes
+        self.assertLess(len([count for count in forgotten if count]), 15)
+        self.assertLess(sum(forgotten), 6500)
+        self.assertLess(self.catalog.size(), limit * 1.15)
+        self.assertEqual(self.catalog.status()[0]["held"]["MARKET"]["observed"], 6000)
+
+    def test_what_was_still_listed_and_is_forgotten_is_counted(self):
+        """#300 R3 2, 4"""
+        self.read(FakeSX([sx_market("a"), sx_market("b", event="L2")]), "SX_BET")
+        self.read(FakeKalshi([event("E1", markets="1234567"), event("E2")]))
+        self.read(FakeKalshi([event("E2")], [event("E3")]))
+        self.assertEqual(self.last()["forgotten"], 0)
+        with patch.object(Catalog, "end", side_effect=CatalogError("DISK_FULL")), self.assertRaises(CatalogError):
+            self.read(FakeSX([sx_market("a")]), "SX_BET")  # one whose end is not written is not under way
+        held = self.ids("MARKET"), self.ids("EVENT"), self.ids("LEAGUE")
+        number = self.catalog.begin("KALSHI", Kalshi.scope, now_ms=self.now + 1)
+        while self.ids("MARKET", observed=False) + self.ids("EVENT", observed=False):  # those of no list go first, and are not counted
+            self.assertEqual(((self.ids("MARKET"), self.ids("EVENT"), self.ids("LEAGUE")), self.last()["forgotten"]), (held, 0))
+            with patch.object(Catalog, "size", side_effect=[100, 1]):
+                self.assertTrue(self.catalog.make_room(98, now_ms=self.now, keep_days=30))
+        self.catalog.end(number, now_ms=self.now + 2, code="STOPPED")
+        kept = self.catalog.search("MARKET", provider="KALSHI")["items"]
+        self.assertNotIn(None, [row["event_name"] for row in kept])  # no market without its event, when they are of the same page
+        gone = len(sum(held, [])) - len(self.ids("MARKET") + self.ids("EVENT") + self.ids("LEAGUE"))
+        self.assertEqual((gone > 0, self.last()["forgotten"], self.catalog.readings(provider="KALSHI")["readings"][0]["forgotten"]), (True, gone, gone))
+        self.assertEqual(len(self.ids("MARKET", provider="SX_BET")), 2)
+
+    def test_a_reading_that_could_not_end_does_not_expose_its_provider(self):
+        """#300 R3 4"""
+        self.read(FakeSX([sx_market("a"), sx_market("b")]), "SX_BET")
+        with patch.object(Catalog, "_changing", side_effect=CatalogError("DISK_FULL")), self.assertRaises(CatalogError):
+            self.catalog.end(self.catalog.begin("SX_BET", SXBet.scope, now_ms=self.now), now_ms=self.now)
+        number = self.catalog.begin("SX_BET", SXBet.scope, now_ms=self.now)
+        with patch.object(Catalog, "_changing", side_effect=CatalogError("DISK_FULL")), self.assertRaises(CatalogError):
+            self.catalog.end(number, now_ms=self.now)
+        self.assertFalse(self.catalog.make_room(10, now_ms=self.now, keep_days=30))
+        self.assertEqual(len(self.ids("MARKET")), 2)
+
+    def test_a_market_told_in_two_ways_stays_as_it_was(self):
+        """#300 R3 5"""
+        self.read(FakeSX([sx_market("a"), sx_market("b")]), "SX_BET")
+        over, name = sx_market("b", status="INACTIVE", outcome=1), "0x" + "b" * 64
+        for told, expected in (([over, sx_market("b")], False), ([sx_market("b"), over], False), ([over, over], True)):
+            rest = FakeSX([sx_market("a")])
+            real = rest.read
+            rest.read = lambda operation, **values: Page(told, None) if operation == "findMarkets" else real(operation, **values)
+            self.read(rest, "SX_BET")
+            row = next(row for row in self._all() if row["id"] == name)
+            self.assertEqual((row["over"], row["observed"]), (expected, "NOT_OBSERVED"))
+
+    def test_a_good_market_after_a_double_one_does_not_hide_it(self):
+        rows = [sx_market("a"), sx_market("a"), sx_market("b")]
+        self.assertEqual(self.read(FakeSX(rows), "SX_BET"), "LIST_CHANGED_WHILE_READ")
+
+    def test_a_page_with_nothing_of_sport_still_waits(self):
+        waits = []
+        self.assertIsNone(self.read(FakeKalshi([event("E1")], [event("P1", "KXPOLITICS")], [event("E2")]), pause=lambda: waits.append(1)))
+        self.assertEqual((len(waits), self.last()["pages"]), (4, 4))
+
     def _all(self):
         found, cursor = [], None
         while True:
@@ -446,13 +527,30 @@ class ReadingTests(Base):
     def test_what_the_disk_refuses_for_a_while(self):
         """#300 R2 1"""
         for name, told in (("SQLITE_FULL", "DISK_FULL"), ("SQLITE_IOERR_SHMSIZE", "DISK_FULL"), ("SQLITE_IOERR_WRITE", "DISK_FULL"), ("SQLITE_IOERR_READ", "DISK_ERROR"),
+                           ("SQLITE_BUSY", "FILE_BUSY"), ("SQLITE_CANTOPEN", "FILE_NOT_OPENED"),
                            ("SQLITE_NOTADB", None), ("SQLITE_CORRUPT", None)):
             error = sqlite3.DatabaseError("secret")
             error.sqlite_errorcode = getattr(sqlite3, name)
             for use, otherwise in ((self.catalog.status, "CATALOG_UNREADABLE"), (lambda: single_writer(self.folder).__enter__(), "LOCK_UNREADABLE")):
+                if name == "SQLITE_BUSY" and otherwise == "LOCK_UNREADABLE":
+                    continue  # another program is at work
                 with self.subTest(name, otherwise=otherwise), patch.object(module.sqlite3, "connect") as made, self.assertRaisesRegex(CatalogError, f"^{told or otherwise}$"):
                     made.return_value.execute.side_effect = error
                     use()
+
+    def test_a_file_that_cannot_be_made(self):
+        """#300 R3 3"""
+        self.catalog.path.unlink()
+        for number, told in ((errno.ENOSPC, "DISK_FULL"), (errno.EACCES, "FILE_NOT_OPENED")):
+            with patch.object(module.os, "open", side_effect=OSError(number, "secret")), self.assertRaisesRegex(CatalogError, f"^{told}$"):
+                Catalog(self.folder, write=True)
+
+    def test_a_wait_that_cannot_be_written(self):
+        for code in ("DISK_FULL", "DISK_ERROR", "FILE_BUSY", "FILE_NOT_OPENED"):
+            keeper = Keeper(self.catalog, {"KALSHI": FakeKalshi()}, every_ms=1, clock=lambda: self.now, spacing=0)
+            self.now += 100 * HOUR
+            with patch.object(Catalog, "again", side_effect=CatalogError(code)):
+                self.assertEqual(keeper.turn(), {"KALSHI": "LIST_EMPTY"})
 
     def test_a_full_disk_is_not_a_broken_file(self):
         real = sqlite3.connect
@@ -804,7 +902,7 @@ class CommandTests(Base):
         self.assertEqual(len(json.loads(self.run_main("readings", "--filter", "provider=KALSHI")[1])["readings"]), 1)
 
     def test_a_start_with_the_disk_full_can_be_tried_again(self):
-        for code, expected in (("DISK_FULL", 1), ("DISK_ERROR", 1), ("CATALOG_UNREADABLE", 2)):
+        for code, expected in (("DISK_FULL", 1), ("DISK_ERROR", 1), ("FILE_BUSY", 1), ("FILE_NOT_OPENED", 1), ("CATALOG_UNREADABLE", 2)):
             with patch.object(service, "Catalog", side_effect=CatalogError(code)):
                 self.assertEqual(self.run_main("run")[::2], (expected, code))
 

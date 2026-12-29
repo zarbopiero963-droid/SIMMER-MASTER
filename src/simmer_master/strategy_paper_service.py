@@ -1255,9 +1255,8 @@ class PaperService:
                     if room.lacks(left, _START_MARGIN_MIB + (need >> 20)).get("disk") == "DISK_BELOW_FLOOR":
                         raise BackupError("NO_ROOM_FOR_A_COPY")
             spoiled = bool(made_lately(config, plan["folder"], plan["every_hours"], now_ms=now, known=self.copied))
-            name = backup_and_prune(config, plan["folder"], plan["keep"], now_ms=now)
-            self.copied = [*self.copied[-1:], now]
-            return name, spoiled
+            del self.copied[:-2]
+            return backup_and_prune(config, plan["folder"], plan["keep"], now_ms=now, made=self.copied), spoiled
         now, accounts = self.clock(), list(self.accounts.values())
         self.copying = asyncio.create_task(asyncio.to_thread(work))
 
