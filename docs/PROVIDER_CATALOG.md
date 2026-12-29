@@ -22,7 +22,10 @@ simmer-master-catalog mcp    --folder CARTELLA            # server STDIO, solo l
   `--min-disk-mib` 1024 e `--min-memory-mib` (spento; 0 spegne entrambi). Un valore che non si riesce a leggere non basta mai: su Windows la memoria oggi non si
   legge, quindi `--min-memory-mib` ferma ogni lettura con `MEMORY_UNKNOWN`.
 - Un solo programma per cartella (`ALREADY_RUNNING`, codice 4). `mcp`, `status`, `readings` e `search` leggono insieme a lui e non scrivono nulla.
-- **Avvio con il sistema:** su Linux c'è un'unità di esempio, `ops/catalog/simmer-catalog.service`, da installare a mano. Su Windows non c'è ancora
+- **Avvio con il sistema:** su Linux c'è un'unità di esempio, `ops/catalog/simmer-catalog.service`, da installare a mano. L'unità usa un utente proprio,
+  da creare prima (`useradd --system --shell /usr/sbin/nologin simmer-catalog`). La cartella `/var/lib/simmer-catalog` è solo sua: anche `status`, `search` e il
+  server MCP vanno eseguiti con quell'utente, per esempio `sudo -u simmer-catalog …/simmer-master-catalog mcp --folder /var/lib/simmer-catalog`. Chiunque
+  altro, `root` compreso, riceve `FOLDER_NOT_PRIVATE`. Su Windows non c'è ancora
   nulla di pronto: lo prepara il pacchetto di installazione.
 
 ## Che cosa c'è
@@ -45,7 +48,7 @@ simmer-master-catalog mcp    --folder CARTELLA            # server STDIO, solo l
 - Ogni pagina è scritta per intero o per niente. Se la lettura si ferma, ciò che è stato letto vale e `status` dice perché (`code`), con l'ora
   dell'ultima lettura completa.
 - **Completa** vuol dire arrivata all'ultima pagina, non fotografia di un istante. Se un mercato compare in due pagine l'elenco si è mosso durante la lettura:
-  `LIST_CHANGED_WHILE_READ`, non è considerata completa.
+  `LIST_CHANGED_WHILE_READ`, non è considerata completa. Lo stesso se compare due volte nella stessa pagina.
 - Solo una lettura completa può dire che qualcosa non c'è più: diventa `NOT_OBSERVED`, che **non significa chiuso**. I mercati spariti vengono
   allora chiesti per codice, fino a 300 per lettura; se il provider risponde, `state` riporta la sua parola e `over` è vero solo se c'è un esito finale.
 - Ogni elenco (`scope`) vale per sé: ciò che manca in uno ma c'è in un altro resta osservato.
@@ -61,12 +64,16 @@ simmer-master-catalog mcp    --folder CARTELLA            # server STDIO, solo l
   Accesso rifiutato (401, 403, 451) o certificato non valido: non si richiede più fino al prossimo avvio.
 - Un riavvio non rilegge prima del tempo. Una lettura interrotta è segnata `INTERRUPTED`.
 - `PAGES_REPEATED`: il provider ha ridato una pagina già letta. L'elenco non è completo: di ciò che non si è visto non si conclude nulla.
-- **Dimensione massima.** Raggiunto `--max-mib` si dimenticano, prima dei `--keep-days`, le voci più vecchie che non sono più in nessun elenco, e quelle che
-  nessuna lettura incontra da `--keep-days`; poi si prosegue. Conta lo spazio usato: il file non si accorcia, ma lo spazio liberato si riusa.
-  `CATALOG_FULL` resta solo se ciò che è in elenco non ci sta: serve un limite più alto.
-- `MEMORY_…`, `DISK_…`: la lettura si ferma e riprova dopo 15 minuti; ciò che c'è resta consultabile. `DISK_FULL`: il disco non ha più posto. Il file è
-  buono, **non va spostato**.
-- Una risposta di Kalshi troppo grande (oltre 16 MiB): al tentativo successivo si chiedono pagine più piccole, fino a un evento per volta.
+- **Dimensione massima.** Raggiunto `--max-mib` si dimenticano le voci più vecchie, prima dei `--keep-days`: prima quelle che non sono più in nessun elenco,
+  poi quelle dello stesso provider che la lettura in corso non ha ancora incontrato. Se sono ancora in elenco la stessa lettura le riscrive, ma risultano
+  nuove; se si interrompe, mancano fino alla prossima. **Mancare non vuol dire chiuso.** Conta lo spazio usato: il file non si accorcia, ma lo spazio liberato si riusa.
+  `CATALOG_FULL` vuol dire che ciò che è in elenco non ci sta: resta solo la parte letta e serve un limite più alto. Tenere un margine di almeno un terzo
+  sopra l'elenco: lo spazio non si riempie mai del tutto. Accanto al file, mentre dei client leggono, può crescere un file `-wal`: anche questo si ferma al limite.
+- `MEMORY_…`, `DISK_…`: la lettura si ferma e riprova dopo 15 minuti; ciò che c'è resta consultabile. `DISK_FULL`: il disco non ha più posto; `DISK_ERROR`: il
+  disco ha rifiutato una lettura o una scrittura. Il file **non va spostato**: si libera spazio e il programma riprende da solo. A disco pieno fino all'ultimo
+  byte anche la consultazione risponde `DISK_FULL`, finché non si libera qualcosa. Se `DISK_ERROR` resta, controllare il disco.
+- Una risposta di Kalshi troppo grande (oltre 16 MiB): al tentativo successivo si chiedono pagine più piccole, fino a un evento per volta. Vale finché
+  il programma resta acceso: `once` ricomincia sempre da 100. Oltre 5.000 pagine la lettura si ferma con `PAGE_BUDGET` e non è completa.
 - `LOCK_UNREADABLE`: a programma spento si può togliere `provider-catalog.lock.db`. `FILE_NOT_REGULAR`: al posto di un file del catalogo c'è un collegamento.
 - Il file è derivato: se è illeggibile (`CATALOG_UNREADABLE`) si può spostare altrove e il programma lo ricrea, senza lo storico delle prime comparse.
 

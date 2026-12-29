@@ -166,19 +166,20 @@ def _whole(place):
     return manifest if good else None
 
 
-def due(config, folder, every_hours, *, now_ms):
+def due(config, folder, every_hours, *, now_ms, known=()):
     """Whether these accounts have no whole copy young enough; one from a time to come was made with a wrong clock and counts for nothing.
 
     What spoils or takes away one copy can do it to every other: after the second in one interval it is told and nothing more is written."""
     if any(0 <= now_ms - int(name[5:]) < every_hours * 3_600_000 and _of(config, Path(folder) / name) and _whole(Path(folder) / name) for name in copies(folder)):
         return False
-    if len(made_lately(config, folder, every_hours, now_ms=now_ms)) >= _TWICE:
+    if len(made_lately(config, folder, every_hours, now_ms=now_ms, known=known)) >= _TWICE:
         raise BackupError("COPY_NOT_WHOLE")
     return True
 
 
-def made_lately(config, folder, every_hours, *, now_ms):
-    return [time for time in _made(config, folder)[1] if 0 <= now_ms - time < every_hours * 3_600_000]
+def made_lately(config, folder, every_hours, *, now_ms, known=()):
+    """When copies were made in this interval, by the record in the folder and by what the program itself remembers: the record can go with the copies."""
+    return [time for time in {*_made(config, folder)[1], *known} if 0 <= now_ms - time < every_hours * 3_600_000]
 
 
 def backup_and_prune(config, folder, keep, *, now_ms):
@@ -189,10 +190,6 @@ def backup_and_prune(config, folder, keep, *, now_ms):
         if not path.is_symlink() and path.is_dir() and (_LEFT.fullmatch(left) or _CUT.fullmatch(left) and now_ms - path.stat().st_mtime * 1000 > _CUT_AFTER_MS):
             shutil.rmtree(path)
     backup(config, folder / name, now_ms=now_ms)
-    file, times = _made(config, folder)
-    with open(os.open(scratch := folder / f"{file.name}.new", os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600), "w") as stream:
-        json.dump([*times[-_TWICE:], now_ms], stream)
-    os.replace(scratch, file)
     # What does not say to be a copy of these accounts is not removed, whatever its name. One that is no longer whole does not count
     # among the good ones, but there are no more of those than of these.
     ours = [other for other in copies(folder) if other != name and _of(config, folder / other)]
@@ -201,6 +198,10 @@ def backup_and_prune(config, folder, keep, *, now_ms):
     for old in [*whole[:-(keep - 1) or None], *[other for other in ours if other not in whole][:-keep]]:
         os.rename(folder / old, folder / f".old-{old}")  # at once: never half a copy under its name
         shutil.rmtree(folder / f".old-{old}")
+    file, times = _made(config, folder)
+    with open(os.open(scratch := folder / f"{file.name}.new", os.O_CREAT | os.O_TRUNC | os.O_WRONLY, 0o600), "w") as stream:
+        json.dump([*times[-_TWICE:], now_ms], stream)
+    os.replace(scratch, file)
     return name
 
 

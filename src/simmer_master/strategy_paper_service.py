@@ -955,7 +955,7 @@ class PaperService:
                  open_socket=open_market_socket, room=None, root=None, copies=None):
         # Where the lists of competitions are kept; providers that refused theirs; when each was last asked, written or not.
         self.root, self.denied, self.asked = root, set(), {}
-        self.copies, self.copying, self.copy_at, self.copy_told, self.copy_news = copies, None, 0, None, []  # the configuration, if it asks for automatic copies
+        self.copies, self.copying, self.copy_at, self.copy_told, self.copy_news, self.copied = copies, None, 0, None, [], []  # the configuration, if it asks for automatic copies
         self.room, self.left, self.stopped_for = room, None, None
         self.accounts, self.poll, self.readers = accounts, poll_ms / 1000, readers
         self.game_turn = asyncio.Lock()
@@ -1242,7 +1242,7 @@ class PaperService:
         config, plan = self.copies, self.copies["copies"]
 
         def work():
-            if not due(config, plan["folder"], plan["every_hours"], now_ms=now):
+            if not due(config, plan["folder"], plan["every_hours"], now_ms=now, known=self.copied):
                 return None, False
             need = 0
             for _, _, engine in accounts:
@@ -1254,8 +1254,10 @@ class PaperService:
                 for room, left in ((self.room, self.left), (there, there.look())):
                     if room.lacks(left, _START_MARGIN_MIB + (need >> 20)).get("disk") == "DISK_BELOW_FLOOR":
                         raise BackupError("NO_ROOM_FOR_A_COPY")
-            spoiled = bool(made_lately(config, plan["folder"], plan["every_hours"], now_ms=now))
-            return backup_and_prune(config, plan["folder"], plan["keep"], now_ms=now), spoiled
+            spoiled = bool(made_lately(config, plan["folder"], plan["every_hours"], now_ms=now, known=self.copied))
+            name = backup_and_prune(config, plan["folder"], plan["keep"], now_ms=now)
+            self.copied = [*self.copied[-1:], now]
+            return name, spoiled
         now, accounts = self.clock(), list(self.accounts.values())
         self.copying = asyncio.create_task(asyncio.to_thread(work))
 

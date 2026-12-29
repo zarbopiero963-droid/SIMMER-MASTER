@@ -119,13 +119,11 @@ def single_writer(folder):
     with closing(sqlite3.connect(_ours(folder, _LOCK), timeout=1, isolation_level=None)) as con:  # a client can be looking at it: see running()
         try:
             con.execute("BEGIN EXCLUSIVE")
-        except sqlite3.OperationalError as exc:
+        except sqlite3.DatabaseError as exc:
             if _primary(exc) != sqlite3.SQLITE_BUSY:
-                raise CatalogError("LOCK_UNREADABLE") from None
+                raise CatalogError(_told(exc, "LOCK_UNREADABLE")) from None
             yield False
             return
-        except sqlite3.DatabaseError:
-            raise CatalogError("LOCK_UNREADABLE") from None
         yield True
 
 
@@ -144,6 +142,14 @@ def running(folder):
 
 def _primary(exc):
     return getattr(exc, "sqlite_errorcode", 0) & 0xFF
+
+
+def _told(exc, otherwise):
+    """The disk can refuse for a while, and then the file is as good as before: that is not a file that cannot be read."""
+    code = getattr(exc, "sqlite_errorcode", 0)
+    if code in (sqlite3.SQLITE_FULL, sqlite3.SQLITE_IOERR_WRITE, sqlite3.SQLITE_IOERR_SHMSIZE):
+        return "DISK_FULL"
+    return "DISK_ERROR" if _primary(exc) == sqlite3.SQLITE_IOERR else otherwise
 
 
 class Catalog:
@@ -177,8 +183,8 @@ class Catalog:
                 if con.execute("PRAGMA user_version").fetchone()[0] not in ((0, _VERSION) if self._write else (_VERSION,)):
                     raise CatalogError("CATALOG_OF_ANOTHER_VERSION")
                 yield con
-        except sqlite3.Error as exc:  # the first is no fault of the file: what is in it stays good
-            raise CatalogError("DISK_FULL" if _primary(exc) == sqlite3.SQLITE_FULL else "CATALOG_UNREADABLE") from None
+        except sqlite3.Error as exc:
+            raise CatalogError(_told(exc, "CATALOG_UNREADABLE")) from None
 
     @contextmanager
     def _changing(self):
@@ -196,28 +202,35 @@ class Catalog:
         """What is in use. The file never gets shorter: the room of what was forgotten is there to be used again."""
         with self._open() as con:
             pages, free, each = (con.execute("PRAGMA " + name).fetchone()[0] for name in ("page_count", "freelist_count", "page_size"))
-        try:
-            return (pages - free) * each + os.path.getsize(str(self.path) + "-wal")
-        except FileNotFoundError:
             return (pages - free) * each
 
-    def make_room(self, most, *, now_ms, keep_days):
-        """Whether less than ``most`` is in use, once the oldest things that no list shows are forgotten, before their time if need be.
+    def _pending(self):
+        """What is written beside the file until no client is reading: it goes away by itself, and nothing forgotten makes it smaller."""
+        try:
+            return os.path.getsize(str(self.path) + "-wal")
+        except FileNotFoundError:
+            return 0
 
-        So is what no reading has met for ``keep_days``: when none gets to the end, nothing else would ever say that it is gone."""
-        if self.size() < most:
-            return True
-        while (over := self.size() - most * 9 // 10) > 0:
+    def make_room(self, most, *, now_ms, keep_days):
+        """Whether less than ``most`` is in use, once the oldest things are forgotten, before their time if need be.
+
+        First those that no list shows. Then those that the reading under way has not met yet: if they are still listed it writes them again,
+        and if it kept them it could never get to its end, which alone can say what is gone. And what nobody has met for ``keep_days``."""
+        if self._pending() >= most:
+            return False
+        while (used := self.size()) >= most:
             with self._open() as con:
-                each = self.size() // max(con.execute("SELECT count(*) FROM items").fetchone()[0], 1) or 1
-                rows = con.execute(f"SELECT i.provider,i.kind,i.id FROM items i WHERE NOT {_SHOWN} OR i.last_ms<? ORDER BY i.last_ms LIMIT ?",
-                                   (now_ms - keep_days * _DAY, over // each + 1)).fetchall()
+                now = con.execute("SELECT provider,scope,id FROM readings WHERE ended_ms IS NULL ORDER BY id DESC LIMIT 1").fetchone() or (None, None, None)
+                each = max(used // max(con.execute("SELECT count(*) FROM items").fetchone()[0], 1), 1)
+                rows = con.execute("SELECT i.provider,i.kind,i.id FROM items i WHERE i.last_ms<? OR NOT EXISTS (SELECT 1 FROM sightings s"
+                                   " WHERE (s.provider,s.kind,s.id,s.present)=(i.provider,i.kind,i.id,1) AND NOT ((s.provider,s.scope) IS (?,?) AND s.reading!=?))"
+                                   f" ORDER BY {_SHOWN},i.last_ms LIMIT ?", (now_ms - keep_days * _DAY, *now, (used - most * 9 // 10) // each + 1)).fetchall()
             if not rows:
-                break
+                return False
             for start in range(0, len(rows), _GONE):
                 with self._changing() as con:
                     self._forget(con, rows[start:start + _GONE])
-        return self.size() < most
+        return True
 
     @staticmethod
     def _forget(con, rows):
@@ -235,8 +248,9 @@ class Catalog:
             return con.execute("INSERT INTO readings (provider,scope,begun_ms,complete,pages,seen,added,absent) VALUES (?,?,?,0,0,0,0,0)",
                                (provider, scope, now_ms)).lastrowid
 
-    def page(self, reading, items, *, now_ms):
-        """One page, whole or not at all. Returns how many of its markets were already in this reading: a list that moved while it was read."""
+    def page(self, reading, items, *, now_ms, once=("MARKET",)):
+        """One page, whole or not at all. Returns how many of the kinds ``once`` were already in this reading, in this page too: a list that moved
+        while it was read, or that is not a good one."""
         rows = list(items)
         if len(rows) > _MOST_ROWS:
             raise CatalogError("INVALID_PAGE")
@@ -248,7 +262,7 @@ class Catalog:
                 added += self._put(con, provider, item, now_ms, later)
                 old = con.execute("SELECT reading FROM sightings WHERE (provider,scope,kind,id)=(?,?,?,?)", (provider, scope, item.kind, item.id)).fetchone()
                 twice = old is not None and old[0] == reading
-                again += twice and item.kind == "MARKET"  # the event of several markets is in several pages
+                again += twice and item.kind in once
                 seen += not twice
                 con.execute("INSERT OR REPLACE INTO sightings VALUES (?,?,?,?,?,1)", (provider, scope, item.kind, item.id, reading))
             con.execute("UPDATE readings SET pages=pages+1,seen=seen+?,added=added+? WHERE id=?", (seen, added, reading))
@@ -430,6 +444,7 @@ class Kalshi:
     """The series of the category Sports, and their open events with the markets. A series is often one competition and one type of market."""
     scope = "category=Sports;status=open"
     batch = 50
+    once = "EVENT", "MARKET"
     _FIELDS = ("event_ticker", "market_type", "yes_sub_title", "no_sub_title", "yes_bid_dollars", "yes_ask_dollars", "no_bid_dollars", "no_ask_dollars", "last_price_dollars",
                "yes_bid_size_fp", "yes_ask_size_fp", "volume_fp", "volume_24h_fp", "open_interest_fp", "open_time", "close_time", "expected_expiration_time", "result")
 
@@ -487,6 +502,7 @@ class SXBet:
     """The competitions with open events, and the active markets. Prices need a read key and are not here."""
     scope = "markets=active"
     batch = 30
+    once = "MARKET",  # the event of several markets is in several pages
     _FIELDS = ("type", "line", "group1", "group2", "mainLine", "liveEnabled", "hasVolume", "isQuarterLineMarket", "outcomeVoidName", "outcome", "teamOneScore",
                "teamTwoScore", "reportedDate")
 
@@ -510,7 +526,7 @@ class SXBet:
             raise CatalogError("LIST_EMPTY")  # competitions with open events and no market at all
 
     def _rows(self, rows, leagues=frozenset()):
-        items = {}
+        items, markets = {}, []  # a market told twice stays twice: whoever writes the page must see it
         for row in rows:
             league, event, sport = str(row["leagueId"]) if "leagueId" in row else None, row.get("sportXeventId", row.get("sportXEventId")), row.get("sportLabel")
             if leagues and league is not None and league not in leagues:  # listed with a market only
@@ -520,12 +536,12 @@ class SXBet:
             teams = [row.get("teamOneName"), row.get("teamTwoName")]
             if event:
                 items["EVENT", event] = Item("EVENT", event, " - ".join(teams) if all(map(_name, teams)) else None, league, starts_ms=start, data={"teams": teams})
-            items["MARKET", row["marketHash"].lower()] = Item(
+            markets.append(Item(
                 "MARKET", row["marketHash"].lower(), " / ".join(name for name in (row.get("outcomeOneName"), row.get("outcomeTwoName")) if _name(name)), league, event,
                 row.get("status"), start, None, row.get("outcome") is not None,
                 data={"outcomes": [{"name": row.get(key), "bid": None, "ask": None} for key in ("outcomeOneName", "outcomeTwoName")], "prices": "NEED_A_READ_KEY",
-                      "native": {key: row[key] for key in self._FIELDS if key in row}})
-        return list(items.values())
+                      "native": {key: row[key] for key in self._FIELDS if key in row}}))
+        return [*items.values(), *markets]
 
     def look(self, names, known):
         return [item for item in self._rows(self.rest.read("findMarkets", marketHashes=names).data) if item.kind == "MARKET" and item.id in names]
@@ -544,7 +560,7 @@ def read_all(catalog, provider, adapter, *, clock, pause=lambda: False, room=lam
         for count, items in enumerate(adapter.pages(), 1):
             if (code := room()) is not None:
                 break
-            moved += catalog.page(reading, items, now_ms=clock())
+            moved += catalog.page(reading, items, now_ms=clock(), once=adapter.once)
             if count >= _PAGES:
                 code = "PAGE_BUDGET"
             elif pause():

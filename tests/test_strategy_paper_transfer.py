@@ -429,6 +429,15 @@ class CopyTests(Base):
         file.write_text(json.dumps(rows))
         self.assertTrue(due(self.config, self.folder, 1, now_ms=9))
 
+    def test_a_record_that_cannot_be_written_does_not_stop_the_oldest_from_going(self):
+        """#300 R2 5"""
+        file = copies_module._made(self.config, self.folder)[0]
+        file.mkdir()
+        for turn in (5, 6, 7):
+            with self.assertRaises(OSError):
+                backup_and_prune(self.config, self.folder, 1, now_ms=turn)
+        self.assertEqual(copies(self.folder), ["copy-0000000000007"])
+
     def test_a_record_of_the_copies_that_cannot_be_read_is_none(self):
         backup_and_prune(self.config, self.folder, 1, now_ms=5)
         file = next(self.folder.glob(".made-*"))
@@ -608,6 +617,19 @@ class CopyProgramTests(unittest.IsolatedAsyncioTestCase):
         await self.run_for(20, now=[7_300_000, 0])  # the next interval
         self.assertEqual(self.told()[4:], [("BACKUP_DONE", "ORDINARY", "copy-0000007300000")])
 
+    async def test_who_empties_the_folder_is_told_too(self):
+        """#300 R2 6: the record of the copies goes with them."""
+        real = service.due
+
+        def emptied(*args, **kw):
+            for name in os.listdir(self.folder):
+                (shutil.rmtree if (self.folder / name).is_dir() else os.unlink)(self.folder / name)
+            return real(*args, **kw)
+        with patch.object(service, "due", emptied):
+            await self.run_for(60, now=[3_600_000, 1])
+        self.assertEqual([row[::2] for row in self.told()], [("BACKUP_DONE", self.told()[0][2]), ("BACKUP_FAILED", "COPY_NOT_WHOLE"), ("BACKUP_DONE", self.told()[2][2]),
+                                                             ("BACKUP_FAILED", "COPY_NOT_WHOLE")])
+
     async def test_the_disk_of_the_copies_counts_too(self):
         real = Room.look
         with patch.object(Room, "look", lambda room: {"memory": None, "disk": 200} if room.root == str(self.folder) else real(room)):
@@ -629,7 +651,7 @@ class CopyProgramTests(unittest.IsolatedAsyncioTestCase):
                 PaperService, "_arrange", side_effect=lambda: rounds.append(1) or len(rounds) == 15 and gate.set()):
             await self.run_for(20, now=[3_600_000, 0])
         self.assertGreaterEqual(len(rounds), 20)
-        self.assertEqual(made.call_count, len(self.told()))
+        self.assertEqual(made.call_count, len([row for row in self.told() if row[0] == "BACKUP_DONE"]))
 
 
 class TransferMcpTests(McpTests):

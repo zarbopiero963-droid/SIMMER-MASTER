@@ -19,6 +19,7 @@ from .provider_catalog import ADAPTERS, KINDS, UNSUPPORTED, Catalog, CatalogErro
 EXIT_ERROR, EXIT_CONFIG, EXIT_NOT_DUE, EXIT_RUNNING = 1, 2, 3, 4
 _RETRY_S, _SPACING_S = 900, 1.0
 _REFUSED = 401, 403, 451
+_PASSING = "DISK_FULL", "DISK_ERROR"
 
 
 def now_ms():
@@ -61,7 +62,7 @@ class Keeper:
         for provider, adapter in self.adapters.items():  # a program that starts again and again does not ask again and again
             last = begun.get((provider, adapter.scope))
             if last is not None:
-                self.at[provider] = last["begun_ms"], last["begun_ms"] + every_ms if last["complete"] else last["again_ms"] or last["begun_ms"] + _RETRY_S * 1000
+                self.at[provider] = last["begun_ms"], last["again_ms"] or last["begun_ms"] + (every_ms if last["complete"] else _RETRY_S * 1000)
 
     def turn(self):
         """Whoever is due, once. Returns {provider: code}."""
@@ -89,7 +90,7 @@ class Keeper:
                 try:
                     self.catalog.again(provider, adapter.scope, self.at[provider][1])
                 except CatalogError as exc:
-                    if str(exc) != "DISK_FULL":
+                    if str(exc) not in _PASSING:
                         raise
             done[provider] = code
         return done
@@ -231,7 +232,7 @@ def main(argv=None):
             return 0
     except (CatalogError, ValueError, KeyError, TypeError, ArithmeticError, OSError) as exc:
         print(str(exc) if isinstance(exc, CatalogError) else "INVALID_REQUEST", file=sys.stderr)
-        return EXIT_ERROR if str(exc) == "DISK_FULL" else EXIT_CONFIG  # the first can pass: whoever starts it may try again
+        return EXIT_ERROR if str(exc) in _PASSING else EXIT_CONFIG  # the first can pass: whoever starts it may try again
 
 
 if __name__ == "__main__":

@@ -9,16 +9,17 @@ import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from threading import Event, Thread
+from threading import Event, Thread, Timer
 import unittest
 from unittest.mock import patch
 
 from simmer_master import provider_catalog as module
 from simmer_master import provider_catalog_service as service
 from simmer_master.multiprovider.production_public import ReadError
-from simmer_master.multiprovider.sx_paper_read import Page
+from simmer_master.multiprovider.sx_paper_read import Page, SXPaperRead
 from simmer_master.provider_catalog import Catalog, CatalogError, Item, Kalshi, SXBet, read_all, running, single_writer
 from simmer_master.provider_catalog_service import Keeper, answer, catalog_server, main
+from test_strategy_paper_sx import SXWorld, row as sx_row
 
 HOUR = 3_600_000
 START = "2027-01-10T18:00:00Z"
@@ -291,18 +292,118 @@ class ReadingTests(Base):
         self.assertEqual(self.ids("MARKET", event="E0", observed=None), [])  # forgotten before its thirty days: the oldest first
         self.assertEqual(self.last()["code"], None)
 
+    def full(self, mib, keep_days=30):
+        return lambda: None if self.catalog.make_room(int(mib * 2**20), now_ms=self.now, keep_days=keep_days) else "CATALOG_FULL"
+
+    def test_a_full_catalogue_goes_on_after_a_stop_or_a_crowded_day(self):
+        """#300 R2 B1-bis: what a reading had to write no longer fitted beside what only its end could take away."""
+        def listed(at, more=0):  # each stays for sixteen readings, two days
+            first = max(at - 15, 0) * 10
+            rows = [event(f"E{n}") for n in range(first, at * 10 + 10)] + [event(f"M{at}-{n}") for n in range(more)]
+            return FakeKalshi(*(rows[start:start + 50] for start in range(0, len(rows), 50)))
+        for stop, crowd in ((8, 0), (24, 0), (0, 100)):  # the list takes 0.23 MiB, a crowded one far more than the limit
+            with self.subTest(stop=stop, crowd=crowd):
+                codes, at = [], 0
+                for turn in range(120):
+                    at += 1 + (stop if turn == 40 else 0)
+                    self.now += 2 * HOUR + (stop * 3 * HOUR if turn == 40 else 0)
+                    codes.append(self.read(listed(at, crowd if 40 <= turn < 48 else 0), room=self.full(0.3), keep_days=30))
+                self.assertEqual([turn for turn, code in enumerate(codes) if code], list(range(40, 48)) if crowd else [])  # and at once again after it
+                self.assertLessEqual(set(codes), {None, "CATALOG_FULL"})
+                self.assertEqual(len(self.ids("MARKET", limit=200)), 160)
+
     def test_a_catalogue_too_small_for_what_is_listed_says_so_and_recovers(self):
-        def full(mib):
-            return lambda: None if self.catalog.make_room(int(mib * 2**20), now_ms=self.now, keep_days=30) else "CATALOG_FULL"
-        self.read(FakeKalshi([event(f"E{n}") for n in range(600)]))
-        self.assertEqual(self.read(FakeKalshi([event("F1")]), room=full(0.3)), "CATALOG_FULL")
-        self.assertEqual(self.catalog.status()[0]["held"]["MARKET"]["observed"], 600)  # what the last complete reading showed is not thrown away
-        self.now += 31 * 24 * HOUR  # nor kept for ever: nobody has seen it since
-        self.assertIsNone(self.read(FakeKalshi([event("F1")]), room=full(0.3)))
+        many = FakeKalshi(*([event(f"E{n}") for n in range(start, start + 100)] for start in range(0, 600, 100)))
+        for _ in range(3):
+            self.assertEqual(self.read(many, room=self.full(0.3)), "CATALOG_FULL")
+            self.assertLess(self.catalog.size(), 0.45 * 2**20)
+        self.assertIsNone(self.read(many, room=self.full(2)))
+        self.assertIsNone(self.read(FakeKalshi([event("F1")]), room=self.full(0.3)))
         self.assertEqual(self.ids("MARKET"), ["F1-1"])
+
+    def test_who_is_forgotten_first_and_how_many(self):
+        def reading(provider, *names, end=True):
+            self.now += 1
+            number = self.catalog.begin(provider, "s", now_ms=self.now)
+            self.catalog.page(number, [Item("MARKET", name, "x" * 400) for name in names], now_ms=self.now)
+            return end and self.catalog.end(number, now_ms=self.now)
+        gone, kept, other = ([f"{letter}{n:03d}" for n in range(200)] for letter in "zma")
+        reading("SX_BET", *other)
+        self.now += 25 * HOUR  # seen longer ago than anything else, but listed
+        for start in range(0, 200, 50):
+            reading("KALSHI", *gone[::-1][start:start + 50])  # the names of the oldest do not come first
+        reading("KALSHI", *kept)
+        used, held = self.catalog.size(), lambda: {row["id"] for row in self._all()}
         with patch.object(module, "_GONE", 7):
-            self.assertTrue(self.catalog.make_room(2**30, now_ms=self.now, keep_days=1))
-        self.assertEqual(self.ids("MARKET"), ["F1-1"])
+            self.assertTrue(self.catalog.make_room(used, now_ms=self.now, keep_days=1))  # a tenth of the limit, not all there is
+        left = held()
+        self.assertTrue({*kept, *other, *gone[:50]} <= left)
+        self.assertFalse(set(gone[150:]) & left)
+        self.assertTrue(400 < len(left) < 560, len(left))
+        self.assertFalse(self.catalog.make_room(10, now_ms=self.now, keep_days=1))  # nothing is being read: what is listed stays
+        self.assertEqual(held(), {*kept})
+        reading("SX_BET", *other)
+        reading("KALSHI", *kept[:20], end=False)
+        self.assertFalse(self.catalog.make_room(10, now_ms=self.now, keep_days=1))  # what this reading has not met goes, and nothing of another provider
+        self.assertEqual(held(), {*kept[:20], *other})
+        self.assertFalse(self.catalog.make_room(10, now_ms=self.now + 25 * HOUR, keep_days=1))
+        self.assertEqual(held(), set())
+
+    def _all(self):
+        found, cursor = [], None
+        while True:
+            page = self.catalog.search("MARKET", observed=None, limit=200, cursor=cursor)
+            found += page["items"]
+            if (cursor := page["next"]) is None:
+                return found
+
+    def test_a_client_that_reads_does_not_make_more_be_forgotten(self):
+        """#300 R2 2"""
+        self.read(FakeKalshi([event(f"E{n}") for n in range(300)]))
+        self.read(FakeKalshi([event("F1")]))
+        con = sqlite3.connect(self.catalog.path, isolation_level=None)
+        self.addCleanup(con.close)
+        con.execute("BEGIN")
+        con.execute("SELECT count(*) FROM items").fetchone()  # held open while things are forgotten
+        used = self.catalog.size()
+        self.assertTrue(self.catalog.make_room(used, now_ms=self.now, keep_days=30))
+        self.assertGreater(len(self._all()), 200)
+        self.assertGreater(self.catalog._pending(), 0)
+        with patch.object(Catalog, "_pending", return_value=used):  # but the disk it takes has a limit too
+            self.assertFalse(self.catalog.make_room(used, now_ms=self.now, keep_days=30))
+
+    def test_a_market_twice_in_one_page_is_no_complete_list(self):
+        """Codex 8196766324: the second hid the first, and what was missing was told as gone."""
+        for provider in ("SX_BET", "SX_BET_TORONTO"):
+            self.now += HOUR
+
+            def listed(*pages, provider=provider):  # the real reader, with an invented provider behind it
+                world = SXWorld(provider)
+
+                def get(method, url, pairs):
+                    if url.endswith("/sports"):
+                        data = [{"sportId": 5, "label": "Soccer"}]
+                    elif url.endswith("/leagues/active"):
+                        data = [{"leagueId": 30, "label": "Serie A", "sportId": 5}]
+                    else:
+                        return world(method, url, pairs)
+                    return 200, json.dumps({"status": "success", "data": data}).encode()
+                world.pages = {str(n or ""): {"markets": rows} | ({"nextKey": str(n + 1)} if n + 1 < len(pages) else {}) for n, rows in enumerate(pages)}
+                return SXPaperRead(provider, get, get, False)
+            one, two = (sx_row("0x" + name * 64, sportXeventId="L" + name) for name in "ab")
+            loud = one | {"marketHash": "0x" + "A" * 64}
+            for pages, code in (([[one, two]], None), ([[one], [one]], "LIST_CHANGED_WHILE_READ"), ([[one, one]], "LIST_CHANGED_WHILE_READ"),
+                                ([[one, one | {"line": 3.5}]], "LIST_CHANGED_WHILE_READ"), ([[one, loud]], "LIST_CHANGED_WHILE_READ"),
+                                ([[loud], [one]], "LIST_CHANGED_WHILE_READ"), ([[one, two | {"sportXeventId": "La"}]], None)):
+                with self.subTest(provider=provider, pages=len(pages), code=code):
+                    self.assertEqual(self.read(listed(*pages), provider), code)
+                    self.assertEqual(self.ids("MARKET", provider=provider), ["0x" + name * 64 for name in "ab"])
+                    if code:
+                        self.assertEqual((self.ids("EVENT", provider=provider), self.last(provider)["absent"]), (["La", "Lb"], 0))
+        self.read(FakeKalshi([event("E1"), event("E2")]))
+        self.assertEqual(self.read(FakeKalshi([event("E1"), event("E1")])), "LIST_CHANGED_WHILE_READ")
+        self.assertEqual(self.read(FakeKalshi([event("E1", markets=())], [event("E1", markets=())])), "LIST_CHANGED_WHILE_READ")
+        self.assertEqual(self.ids("EVENT", provider="KALSHI"), ["E1", "E2"])
 
     def test_a_large_page_is_written_in_parts_and_one_too_large_is_asked_smaller(self):
         with patch.object(module, "_MOST_ROWS", 3):
@@ -341,6 +442,17 @@ class ReadingTests(Base):
         self.assertEqual([(row["state"], row["over"]) for row in self.catalog.search("MARKET")["items"]], [("closed", False), ("finalized", True)])  # closed is not over
         self.read(FakeSX([sx_market("a", gameTime=0)]), "SX_BET")
         self.assertIsNone(self.catalog.search("MARKET", provider="SX_BET")["items"][0]["starts_ms"])
+
+    def test_what_the_disk_refuses_for_a_while(self):
+        """#300 R2 1"""
+        for name, told in (("SQLITE_FULL", "DISK_FULL"), ("SQLITE_IOERR_SHMSIZE", "DISK_FULL"), ("SQLITE_IOERR_WRITE", "DISK_FULL"), ("SQLITE_IOERR_READ", "DISK_ERROR"),
+                           ("SQLITE_NOTADB", None), ("SQLITE_CORRUPT", None)):
+            error = sqlite3.DatabaseError("secret")
+            error.sqlite_errorcode = getattr(sqlite3, name)
+            for use, otherwise in ((self.catalog.status, "CATALOG_UNREADABLE"), (lambda: single_writer(self.folder).__enter__(), "LOCK_UNREADABLE")):
+                with self.subTest(name, otherwise=otherwise), patch.object(module.sqlite3, "connect") as made, self.assertRaisesRegex(CatalogError, f"^{told or otherwise}$"):
+                    made.return_value.execute.side_effect = error
+                    use()
 
     def test_a_full_disk_is_not_a_broken_file(self):
         real = sqlite3.connect
@@ -543,6 +655,19 @@ class KeeperTests(Base):
                 with self.subTest(again=again, after=after):
                     self.assertEqual((self.keeper({"KALSHI": rest}) if again else keeper).turn(), expected)
 
+    def test_the_wait_asked_for_after_a_complete_list_outlives_a_start_too(self):
+        """#300 R2 3"""
+        self.keeper({"KALSHI": FakeKalshi([event("E1"), event("E2")])}).turn()
+        rest = FakeKalshi([event("E1")])
+        rest.fail[3] = ReadError("PROVIDER_RATE_LIMIT", 429, 6 * 3600)  # the market that is missing, asked for by name
+        self.now += HOUR
+        self.assertEqual(self.keeper({"KALSHI": rest}).turn(), {"KALSHI": "PROVIDER_RATE_LIMIT"})
+        self.assertTrue(self.last()["complete"])
+        self.now += 6 * HOUR - 1
+        self.assertEqual(self.keeper({"KALSHI": rest}).turn(), {})
+        self.now += 1
+        self.assertEqual(self.keeper({"KALSHI": rest}).turn(), {"KALSHI": None})
+
     def test_a_clock_put_back_while_it_runs(self):
         keeper = self.keeper({"KALSHI": FakeKalshi([event("E1")])})
         keeper.turn()
@@ -679,9 +804,28 @@ class CommandTests(Base):
         self.assertEqual(len(json.loads(self.run_main("readings", "--filter", "provider=KALSHI")[1])["readings"]), 1)
 
     def test_a_start_with_the_disk_full_can_be_tried_again(self):
-        for code, expected in (("DISK_FULL", 1), ("CATALOG_UNREADABLE", 2)):
+        for code, expected in (("DISK_FULL", 1), ("DISK_ERROR", 1), ("CATALOG_UNREADABLE", 2)):
             with patch.object(service, "Catalog", side_effect=CatalogError(code)):
                 self.assertEqual(self.run_main("run")[::2], (expected, code))
+
+    def test_a_disk_floor_is_there_without_asking(self):
+        seen = []
+        with patch.object(service, "room", lambda *_, **kw: seen.append(kw) or "DISK_BELOW_FLOOR"), patch.object(
+                service, "direct_readers", lambda names: {"KALSHI": FakeKalshi([event("E1")])}), patch.object(service.signal, "signal"):
+            self.assertEqual(self.run_main("once")[0], 1)
+        self.assertEqual(seen, [{"memory_mib": 0, "disk_mib": 1024, "most_mib": 1024, "keep_days": 30}])
+
+    def test_a_start_waits_a_moment_for_who_is_looking(self):
+        with sqlite3.connect(self.folder / module._LOCK, isolation_level=None, check_same_thread=False) as con:
+            con.execute("CREATE TABLE x (y)")
+            con.execute("BEGIN")
+            con.execute("SELECT * FROM x").fetchall()  # a client in the middle of its look
+            leave = Timer(0.3, con.execute, ("ROLLBACK",))
+            leave.start()
+            with single_writer(self.folder) as mine:
+                self.assertTrue(mine)
+            leave.join()
+        con.close()
 
     def test_nothing_of_paper_is_loaded_and_nothing_that_only_linux_has(self):
         code = ("import sys; sys.modules['fcntl'] = None\n"
