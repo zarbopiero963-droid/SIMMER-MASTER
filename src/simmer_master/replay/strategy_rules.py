@@ -107,9 +107,9 @@ class OfflineRuleStream:
         """``refuse``: "buy", "sell" or both, not allowed on this row. Their branches decline, and do not consume ONCE.
 
         ``hold``: actions that cannot be carried out now. Their branch wins as usual, so those below stay silent, but
-        nothing is returned and ONCE is not consumed.
+        nothing is returned, ONCE is not consumed and ``held`` is true.
         ``off``: names of branches passed over whatever they say. They go on observing."""
-        self.refused = set()
+        self.refused, self.held = set(), False
         # Even deferred branches update observation histories. Only the branch
         # that won arbitration may consume ONCE.
         decisions = tuple(engine.step(snapshot, at=at) for engine in self._evaluators)
@@ -128,6 +128,7 @@ class OfflineRuleStream:
                 self.refused.add(action.action)
                 continue
             if action.action in hold:
+                self.held = True
                 return None, None, trace[:i + 1], trace[i + 1:]
             if branch.condition.root.op == "ONCE":
                 engine.consume()
