@@ -123,6 +123,18 @@ Che cosa fa:
   quando il book, un limite di prezzo o le quote intere lasciano troppo poco. Non può superare `stake` o il budget, né la puntata più piccola
   a cui può scendere una progressione (`ENGINE_LIMITS`). Una strategia salvata prima di questo controllo resta com'è: può fermarsi lì, e
   va corretta con `edit`;
+- `delay_ms` (facoltativo): tempo minimo fra la decisione di una regola e il suo ordine, come con un provider lento. Fino ad allora l'esito
+  è `DELAYED`; poi vale il primo book utile. Deve essere più corto di `expires_after_s` di ogni regola. Non ritarda protezioni e coperture;
+- `attempts` (facoltativo, 1–100): su quanti book si prova lo stesso ordine se il **book** non lo consente (`BUY_UNFILLED`,
+  `SELL_UNFILLED`, `SLIPPAGE`, `INCOMPLETE`), entro la scadenza. Un rifiuto per budget o limiti non si riprova, e di un acquisto riuscito in
+  parte non si insegue il resto. `retry_ms`: tempo minimo fra due tentativi. Assente, un tentativo solo;
+- `fill_all` (facoltativo, `true`): l'acquisto si fa per intero o non si fa (`INCOMPLETE`). Assente, si prende ciò che il book offre;
+- `whole_shares` (facoltativo, `true`): le regole comprano e vendono solo quote intere, anche se il book offre parti di quota.
+  I prezzi sono sempre quelli del book, quindi già sul passo del provider;
+
+  Con `delay_ms` o `attempts` una strategia ha **un solo ordine in attesa**: finché aspetta non decide altri acquisti, e la regola non è
+  consumata. Una vendita decisa intanto prende il posto di un acquisto in attesa. Una protezione che vende lo annulla. Budget e limiti si
+  controllano quando l'ordine viene eseguito, in un'unica transazione: due ordini in attesa non possono superarli insieme;
 - `reinvest` (facoltativo, 0–1): parte dell'utile netto realizzato che si aggiunge al budget. Con budget 10, utile 2 e 0.5 si possono
   impegnare 11. Vale per la strategia, per il gruppo e per ogni suo mercato, ciascuno sul proprio utile; le perdite si tolgono sempre per
   intero. Alza anche `stake_share`. I budget condivisi (`share_budget`) e i limiti del conto non crescono;

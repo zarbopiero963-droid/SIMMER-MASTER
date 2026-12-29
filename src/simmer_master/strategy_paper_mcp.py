@@ -69,6 +69,12 @@ _SETTINGS |= {
     "phase": {"type": "string", "enum": ["PRE_MATCH", "LIVE"], "description": "Buy only before, or only from, the published start; no purchase while it is unknown."
               " LIVE is not a proof that the game is being played"},
     "max_cycles": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "Most positions opened and sold again on one market since the last start"},
+    "delay_ms": {"type": "integer", "minimum": 1, "maximum": 600000, "description": "Least time between a decision of a rule and its order, as with a slow provider."
+                 " It must be shorter than expires_after_s. Protections are not delayed"},
+    "attempts": {"type": "integer", "minimum": 1, "maximum": 100, "description": "On how many books an order is tried while the book gives nothing, before it expires; without it, one"},
+    "retry_ms": {"type": "integer", "minimum": 1, "maximum": 600000, "description": "Least time between two attempts; only with attempts"},
+    "fill_all": {"type": "boolean", "enum": [True], "description": "Buy the whole quantity or nothing; without it, what the book gives"},
+    "whole_shares": {"type": "boolean", "enum": [True], "description": "The rules buy and sell whole shares only, also where the book offers a part of one"},
     "min_stake": _NUMBER | {"description": "A purchase that would cost less than this, fees included, is not made"},
     "reinvest": _NUMBER | {"description": "Share 0-1 of the net profit realized by the strategy, or by the group, that is added to its budget; without it profits stay aside"},
     "stake_progression": {"type": "object", "additionalProperties": False, "required": ["after", "factor", "max_steps"], "description":

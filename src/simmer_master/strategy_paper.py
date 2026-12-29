@@ -38,7 +38,8 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # 11: budgets shared by chosen strategies, no purchase against what another strategy holds.
 # 13: several outcomes bought together, a hedge after a gain.
 # 12: expressions, presence and change in a rule; periods, phase, cycles and stakes that vary.
-_VERSION = 13
+# 14: how a decision becomes an order: delay, attempts, all or nothing, whole shares.
+_VERSION = 14
 _SCHEMA = (
     "CREATE TABLE ps_engine (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, halted INTEGER NOT NULL, halts INTEGER NOT NULL)",
     "CREATE TABLE ps_strategies (id TEXT PRIMARY KEY, token TEXT NOT NULL, spec TEXT NOT NULL, state TEXT NOT NULL,"
@@ -121,8 +122,11 @@ _AMOUNTS = {"stop_loss": 1, "take_profit": None, "trailing_stop": 1, "min_price"
             "stop_loss_amount": None, "take_profit_amount": None, "break_even_from": None, "trailing_profit": 1, "trailing_profit_from": None,
             "max_weekly_loss": None, "max_monthly_loss": None, "max_drawdown": None,
             "min_stake": None, "reinvest": 1}
-_COUNTS = {"max_cycles": 1000, "max_losses": 1000, "max_wins": 1000, "max_entries_minute": 1000, "max_entries_day": 100000, "max_hold_minutes": 525600, "cooldown_minutes": 525600}
-SETTINGS = (*_AMOUNTS, *_COUNTS, "entry_hours", "partial_exits", "entry_dates", "phase", "stake_formula", "stake_progression")
+_COUNTS = {"max_cycles": 1000, "max_losses": 1000, "max_wins": 1000, "max_entries_minute": 1000, "max_entries_day": 100000, "max_hold_minutes": 525600, "cooldown_minutes": 525600,
+           "delay_ms": 600_000, "attempts": 100, "retry_ms": 600_000}
+_FLAGS = ("fill_all", "whole_shares")
+_AGAIN = {"BUY_UNFILLED", "SELL_UNFILLED", "SLIPPAGE", "INCOMPLETE"}  # the book, not a limit, kept the order from being carried out
+SETTINGS = (*_AMOUNTS, *_COUNTS, *_FLAGS, "entry_hours", "partial_exits", "entry_dates", "phase", "stake_formula", "stake_progression")
 _PHASES = ("PRE_MATCH", "LIVE")
 # Limits of the account: amounts, then counts.
 _ACCOUNT_AMOUNTS = ("max_open_cost", "min_cash", "max_daily_loss", "max_weekly_loss", "max_monthly_loss")
@@ -312,6 +316,13 @@ def _specification(recipe, budget, max_quantity, max_positions, **settings):
     for name, most in _COUNTS.items():
         if settings[name] is not None and (type(settings[name]) is not int or not 1 <= settings[name] <= most):
             raise EngineError("ENGINE_LIMITS")
+    if any(settings[name] not in (None, True) or settings[name] == 1 and settings[name] is not True for name in _FLAGS):
+        raise EngineError("ENGINE_LIMITS")
+    # An order that is always too late, or a pause between attempts that are not made, would be a mistake nobody sees.
+    if (settings["delay_ms"] or 0) >= 1000 * min(action.expires_after_s for branch in branches for action in (branch.then, branch.otherwise) if action):
+        raise EngineError("ENGINE_LIMITS")
+    if settings["retry_ms"] is not None and (settings["attempts"] or 1) < 2:
+        raise EngineError("ENGINE_LIMITS")
     if settings["entry_hours"] is not None:
         _hours(settings["entry_hours"])
     if settings["partial_exits"] is not None:
@@ -1477,14 +1488,21 @@ class PaperStrategyEngine:
         fields = self._fields(bids, asks, _EPOCH + timedelta(milliseconds=stamp)) | game
         if row["state"] != "RUNNING":
             pending = None
+        waits = None  # an order that is not late yet, or that is tried again
         if pending:
             if max(stamp, now_ms) >= pending["expires_ms"]:
                 outcome.append("EXPIRED")
             elif refused and pending["side"] == "BUY":
                 outcome.append(refused)
+            elif stamp < pending.get("from_ms", 0):
+                outcome.append("DELAYED")
+                waits = pending
             else:
                 key = _digest(["ps-rule-v1", row["id"], pending["decided_ms"]])
                 outcome.append(self._attempt(con, row, spec, pending, snapshot, asks, now_ms, key, fields))
+                tries = pending.get("tries", 1)
+                if outcome[-1] in _AGAIN and tries < (spec.get("attempts") or 1):
+                    waits = pending | {"tries": tries + 1, "from_ms": stamp + (spec.get("retry_ms") or 0)}
             row = self._row(con, row["id"])
         covered = con.execute("SELECT 1 FROM ps_hedges WHERE parent=?", (row["id"],)).fetchone()
         if Fraction(row["qty"]) and (covered or any(spec.get(name) for name in _PROTECTIONS)):
@@ -1507,11 +1525,14 @@ class PaperStrategyEngine:
         # A sale is never decided without shares: it would be spent for nothing, and be missing from the next position.
         flat = not Fraction(self._row(con, row["id"])["qty"])
         # A purchase is not decided on the book on which a protection sold.
-        refuse = ("buy",) if refused or _EXITS & set(outcome) else ()
+        if _EXITS & set(outcome):
+            waits = None  # it was meant for a position that is gone, or no longer the same
+        # One order at a time: only a sale takes the place of a purchase that waits.
+        refuse = ("buy", "sell") if waits and waits["side"] == "SELL" else ("buy",) if waits or refused or _EXITS & set(outcome) else ()
         # The rule of a sale still comes before those below it: letting them buy would buy and sell over and over.
         action, _, examined, _ = stream.advance(fields, at=at, refuse=refuse, off=spec.get("off", ()),
                                                hold=("sell",) if flat else ())
-        decided = None
+        decided = _json(waits) if waits else None
         if refused and "buy" in stream.refused:
             outcome.append(refused)
         if stream.held and not outcome:
@@ -1519,6 +1540,7 @@ class PaperStrategyEngine:
         if action is not None:
             decided = _json({"side": action.action.upper(), "quantity": str(action.quantity), "decided_ms": stamp, "rule": examined[-1]["rule_id"],
                              "ask": str(asks[0][0]) if asks else None,
+                             **({"from_ms": stamp + spec["delay_ms"]} if spec.get("delay_ms") else {}),
                              "expires_ms": stamp + action.expires_after_s * 1000})
             outcome.append("DECIDED")
         con.execute("UPDATE ps_strategies SET rules=?,seen=?,pending=? WHERE id=?",
@@ -1759,14 +1781,25 @@ class PaperStrategyEngine:
     def _trade(self, con, row, side, quantity, snapshot, now_ms, key, budget=None, cap=None, ask=None):
         """What a rule decided. Nothing exchanged leaves no receipt: a rule always true would add one per book."""
         con.execute("SAVEPOINT ps_rule")
-        receipt = self._fill(con, row, side, quantity, snapshot, now_ms, key, "RULE", cap, {"decided_ask": ask} if ask else {})
+        extra = {"decided_ask": ask} if ask else {}
+        receipt = self._fill(con, row, side, quantity, snapshot, now_ms, key, "RULE", cap, extra)
         status, over = receipt["status"], None
-        if budget:
+        filled = Fraction(receipt["quantity"])
+        # What an older program bought in parts of a share can still be sold.
+        if filled.denominator != 1 and json.loads(row["spec"]).get("whole_shares") and (side == "BUY" or Fraction(row["qty"]).denominator == 1):
+            con.execute("ROLLBACK TO ps_rule")
+            whole = Fraction(int(filled))
+            status = "PARTIAL" if whole else "UNFILLED"
+            if whole:
+                receipt = self._fill(con, row, side, whole, snapshot, now_ms, key, "RULE", cap, extra)
+        if budget and budget.get("fill_all") and status == "PARTIAL":
+            over = "INCOMPLETE"
+        if budget and not over and status != "UNFILLED":
             over = self._over_budget(con, row["id"], budget)
             most = budget.get("max_fee")
             if not over and most and Fraction(receipt["fee"]) > _decimal(most) * Fraction(receipt["gross"]):
                 over = "MAX_FEE"
-            if not over and budget.get("min_stake") and status != "UNFILLED" and (
+            if not over and budget.get("min_stake") and (
                     Fraction(receipt["gross"]) + Fraction(receipt["fee"]) < _decimal(budget["min_stake"])):
                 over = "MIN_STAKE"  # the book, a limit of price or whole shares left too little of it
         if over or status == "UNFILLED":
