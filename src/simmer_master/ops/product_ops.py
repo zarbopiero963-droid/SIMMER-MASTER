@@ -726,6 +726,46 @@ def _new_private_file(directory, name, raw, *, limit=_LIMIT):
         os.close(parent)
 
 
+def _health_paths(source, destination):
+    paths = []
+    for value in (source, destination):
+        if not isinstance(value, (str, Path)):
+            raise setup.SetupError("HEALTH_INBOX_PATH")
+        path = Path(value)
+        if (not path.is_absolute() or path.root != "/" or ".." in path.parts
+                or "\x00" in str(path) or len(path.parts) < 3):
+            raise setup.SetupError("HEALTH_INBOX_PATH")
+        paths.append(path)
+    src, dst = paths
+    if src == dst or src in dst.parents or dst in src.parents:
+        raise setup.SetupError("HEALTH_INBOX_PATH_OVERLAP")
+    return src, dst
+
+
+def backup_health_inbox(source, destination):
+    """Create a new private backup of the exact schema1 service-health bytes."""
+    _guard()
+    src, dst = _health_paths(source, destination)
+    raw = health_inbox._snapshot_bytes(src)
+    _new_private_file(dst, health_inbox._BACKUP, raw, limit=health_inbox._MAX_BYTES)
+    return _status(mode="PRIVATE_HEALTH_INBOX_BACKUP", sha256=hashlib.sha256(raw).hexdigest())
+
+
+def restore_health_inbox(backup_directory, expected_sha256, destination):
+    """Restore a pinned schema1 backup to a fresh private destination only."""
+    _guard()
+    if type(expected_sha256) is not str or not setup._SHA.fullmatch(expected_sha256):
+        raise setup.SetupError("HEALTH_INBOX_BACKUP_PIN")
+    src, dst = _health_paths(backup_directory, destination)
+    raw = health_inbox._snapshot_bytes(src, backup=True)
+    actual = hashlib.sha256(raw).hexdigest()
+    if not compare_digest(actual, expected_sha256):
+        raise setup.SetupError("HEALTH_INBOX_BACKUP_PIN")
+    _new_private_file(dst, health_inbox._STATE, raw, limit=health_inbox._MAX_BYTES)
+    return _status(mode="PRIVATE_HEALTH_INBOX_RESTORED", sha256=actual,
+                   history_consultation="FULL_SNAPSHOT_ONLY")
+
+
 def _publication_mode(mode):
     if type(mode) is not str or mode not in _PUBLICATIONS:
         raise setup.SetupError("PUBLICATION_MODE_INVALID")
@@ -950,6 +990,13 @@ def main(argv=None):
         health.add_argument("--health-inbox-dir", required=True)
         if action in ("health-inbox-ack", "health-inbox-resolve"):
             health.add_argument("--incident-id", type=int, required=True)
+    hb = subs.add_parser("health-inbox-backup")
+    hb.add_argument("--health-inbox-dir", required=True)
+    hb.add_argument("--destination", required=True)
+    hr = subs.add_parser("health-inbox-restore")
+    hr.add_argument("--backup-dir", required=True)
+    hr.add_argument("--expected-sha256", required=True)
+    hr.add_argument("--destination", required=True)
     subs.add_parser("observe-cgroup")
     footprint = subs.add_parser("inspect-log-footprint")
     footprint.add_argument("--log-dir", required=True)
@@ -1014,6 +1061,10 @@ def main(argv=None):
                              "health-inbox-ack", "health-inbox-resolve"):
             report = _health_inbox_action(args.action, args.health_inbox_dir,
                                           getattr(args, "incident_id", None))
+        elif args.action == "health-inbox-backup":
+            report = backup_health_inbox(args.health_inbox_dir, args.destination)
+        elif args.action == "health-inbox-restore":
+            report = restore_health_inbox(args.backup_dir, args.expected_sha256, args.destination)
         elif args.action == "assess-readonly-recovery":
             from .readonly_recovery import assess_pinned_evidence
             report = _status(mode="PRIVATE_READONLY_RECOVERY_ASSESSMENT",

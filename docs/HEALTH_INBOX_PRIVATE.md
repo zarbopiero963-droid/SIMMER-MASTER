@@ -81,3 +81,32 @@ Questa integrazione non osserva la disponibilità effettiva di un servizio,
 non avvia né arresta servizi, non legge configurazioni o credenziali,
 non consegna notifiche esterne e non certifica H24. Non automatizza il
 recupero o la risoluzione. Il report è consultabile localmente dall'operatore.
+
+## Backup e ripristino locale dello schema1
+
+Il backup dello storico neutrale è distinto dal backup della configurazione
+del programma e non contiene account, credenziali o dati finanziari. Su
+Linux, utilizzare una directory sorgente privata e una nuova destinazione
+assoluta disgiunta, sotto un genitore esistente privato 0700, con controllo
+esclusivo durante la pubblicazione. Conservare separatamente il digest
+SHA256 restituito dal backup riuscito.
+
+```text
+simmer-master-product-ops health-inbox-backup --health-inbox-dir /PRIVATE/inbox --destination /PRIVATE/backup
+simmer-master-product-ops health-inbox-restore --backup-dir /PRIVATE/backup --expected-sha256 DIGEST_ATTESO --destination /PRIVATE/restored
+```
+
+Il backup conserva i byte esatti dello schema1 sotto il nome distinto
+`health-inbox-backup.json`, senza modificare il contenuto sorgente. Il
+ripristino richiede un digest atteso, convalida i record, pubblica il file
+`health-inbox.json` in una directory nuova e non sovrascrive alcuna
+destinazione. Non sostituisce il registro attivo e non avvia servizi.
+Un errore dopo la pubblicazione può lasciare evidenza privata: non eliminare
+automaticamente o sovrascrivere la destinazione incerta. Riconciliare la
+copia con il digest indipendente prima di usarla. La pubblicazione atomica
+richiede il supporto Linux RENAME_NOREPLACE; documentazione e test non
+certificano filesystem remoti, processo ostile con stesso UID, Windows o MCP.
+Il registro ripristinato va consultato come snapshot completo: gli ID
+possono ripetersi rispetto a una storia precedente. Non introduce date
+retroattive, migrazioni schema2, cursori incrementali o canali di notifica
+esterni.
