@@ -564,7 +564,8 @@ class SelectionTests(unittest.TestCase):
 
     def test_with_an_exclusion_the_event_must_be_known(self):
         without = {name: value for name, value in row().items() if name != "sportXeventId"}
-        for changed in (without, row(sportXEventId="L2"), row(sportXeventId=""), row(sportXeventId=" "), row(sportXEventId="")):
+        for changed in (without, row(sportXEventId="L2"), row(sportXeventId=""), row(sportXeventId=" "), row(sportXEventId=""),
+                        row(sportXeventId=":L9"), row(sportXeventId="L9:")):
             with self.subTest(changed=changed):
                 self.assertEqual(self.choose([changed], exclude=["L9"]), ([], Counter({"EVENT_UNKNOWN": 1})))
                 self.assertEqual(len(self.choose([changed])[0]), 1)

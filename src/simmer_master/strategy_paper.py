@@ -14,13 +14,12 @@ import re
 from zoneinfo import ZoneInfo
 
 from .execution.paper import PaperLedger, Snapshot, _TOKEN, _decimal, _digest, _json, _ts
-from .strategy_rules import Field
+from .strategy_rules import Field, Observation, calculate, compile_term, node_fields, term_fields
 from .replay.strategy_rules import OfflineRuleStream, compile_replay_strategy
 from .replay.tapes import TapeError, ident
 from .storage.journal import KEY, match
 from .strategy_config import identifier
 from . import strategy_paper_results as outcomes
-from .strategy_rules import Observation
 
 _ZERO = Fraction(0)
 # No price condition of its own: the visible book is the limit.
@@ -35,7 +34,7 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # 9: exits by amount, at cost, after a gain and in parts; gains in a row.
 # 10: losses of the week and of the month, drawdown, entries by the minute and by the day, limits of the whole account.
 # 11: budgets shared by chosen strategies, no purchase against what another strategy holds.
-_VERSION = 11
+_VERSION = 12
 _SCHEMA = (
     "CREATE TABLE ps_engine (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, halted INTEGER NOT NULL, halts INTEGER NOT NULL)",
     "CREATE TABLE ps_strategies (id TEXT PRIMARY KEY, token TEXT NOT NULL, spec TEXT NOT NULL, state TEXT NOT NULL,"
@@ -100,7 +99,7 @@ _CRITICAL = ("FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "RESULT_UNUSA
 _IS_CRITICAL = ("(kind IN (%s) OR kind='SERVICE_STARTED' AND json_extract(detail,'$.after_crash') OR kind='SERVICE_STOPPED' AND json_extract(detail,'$.code')"
                 " IS NOT NULL OR kind='NOT_EXECUTED' AND (json_extract(detail,'$.reason')='EXIT_DEPTH_INSUFFICIENT' OR json_extract(detail,'$.hedge')))" % ",".join(f"'{kind}'" for kind in _CRITICAL))
 # Told once for each position: a limit that stopped a purchase, or a book too thin to work out the protections.
-_TOLD = {"BUDGET", "GROUP_BUDGET", "MARKET_BUDGET", "SHARED_BUDGET", "MAX_FEE", "OPPOSITE_HELD", "OPPOSITE_UNKNOWN", "DAILY_TARGET", "DRAWDOWN",
+_TOLD = {"BUDGET", "GROUP_BUDGET", "MARKET_BUDGET", "SHARED_BUDGET", "MAX_FEE", "OPPOSITE_HELD", "OPPOSITE_UNKNOWN", "DAILY_TARGET", "DRAWDOWN", "CYCLES", "MIN_STAKE",
          "LOSSES_IN_A_ROW", "WINS_IN_A_ROW", "ACCOUNT_OPEN_COST", "ACCOUNT_MIN_CASH", "ACCOUNT_POSITIONS", "EXIT_DEPTH_INSUFFICIENT",
          *(prefix + name for prefix in ("", "ACCOUNT_") for name in ("DAILY_LOSS", "WEEKLY_LOSS", "MONTHLY_LOSS", "ENTRIES_DAY"))}
 # Patience with a ledger another process holds: feeds and protections wait meanwhile, notices are tried again.
@@ -114,9 +113,11 @@ _PROTECTIONS = ("stop_loss", "take_profit", "trailing_stop", "max_hold_minutes",
 _AMOUNTS = {"stop_loss": 1, "take_profit": None, "trailing_stop": 1, "min_price": 1, "max_price": 1,
             "stake": None, "stake_share": 1, "max_daily_loss": None, "daily_target": None, "max_slippage": None, "max_fee": 1,
             "stop_loss_amount": None, "take_profit_amount": None, "break_even_from": None, "trailing_profit": 1, "trailing_profit_from": None,
-            "max_weekly_loss": None, "max_monthly_loss": None, "max_drawdown": None}
-_COUNTS = {"max_losses": 1000, "max_wins": 1000, "max_entries_minute": 1000, "max_entries_day": 100000, "max_hold_minutes": 525600, "cooldown_minutes": 525600}
-SETTINGS = (*_AMOUNTS, *_COUNTS, "entry_hours", "partial_exits")
+            "max_weekly_loss": None, "max_monthly_loss": None, "max_drawdown": None,
+            "min_stake": None, "reinvest": 1}
+_COUNTS = {"max_cycles": 1000, "max_losses": 1000, "max_wins": 1000, "max_entries_minute": 1000, "max_entries_day": 100000, "max_hold_minutes": 525600, "cooldown_minutes": 525600}
+SETTINGS = (*_AMOUNTS, *_COUNTS, "entry_hours", "partial_exits", "entry_dates", "phase", "stake_formula", "stake_progression")
+_PHASES = ("PRE_MATCH", "LIVE")
 # Limits of the account: amounts, then counts.
 _ACCOUNT_AMOUNTS = ("max_open_cost", "min_cash", "max_daily_loss", "max_weekly_loss", "max_monthly_loss")
 _ACCOUNT_COUNTS = {"max_open_positions": 10000, "max_entries_minute": 1000, "max_entries_day": 100000}
@@ -148,15 +149,34 @@ def _book_clock(snapshot, now_ms):
 # What a provider tells of the game itself. Older than this, or absent, a rule on it is UNKNOWN and nothing happens.
 GAME_MAX_AGE_S = 180
 START_MAX_AGE_S = 600  # how long the published start of a game is believed without reading it again
-_LIVE_FIELDS = ("game_minute", "goals_home", "goals_away", "goals_total", "goals_difference")
-GAME_FIELDS = {name: Field("decimal", timedelta(seconds=GAME_MAX_AGE_S)) for name in (*_LIVE_FIELDS, "minutes_to_start")}
+# What a rule can read: name -> (unit, meaning, where it comes from). A new datum is a line here and a source that gives it.
+_BOOK, _PRICES, _GAME, _START = "book", "prices seen before", "football game", "published start"
+_WINDOWS = {f"{minutes}m": minutes * 60_000 for minutes in range(1, 61)}
+DATA = {
+    **{f"{side}_micros": ("millionths of a unit", f"best {name} price", _BOOK) for side, name in (("bid", "sale"), ("ask", "purchase"))},
+    "spread_micros": ("millionths of a unit", "ask_micros less bid_micros", _BOOK),
+    **{f"{side}_probability": ("0-1", f"probability implied by the best {name} price: the price itself, not the estimate of a model", _BOOK)
+       for side, name in (("bid", "sale"), ("ask", "purchase"))},
+    **{f"{side}_qty": ("shares", f"quantity at the best {name} price", _BOOK) for side, name in (("bid", "sale"), ("ask", "purchase"))},
+    **{f"{side}_depth": ("shares", f"quantity at every {name} price received", _BOOK) for side, name in (("bid", "sale"), ("ask", "purchase"))},
+    **{f"{side}_change_{window}": ("per cent", f"change of the best {name} price in {window[:-1]} minutes, of what it was then", _PRICES)
+       for side, name in (("bid", "sale"), ("ask", "purchase")) for window in _WINDOWS},
+    "game_minute": ("minutes", "minute of play, as published", _GAME),
+    "goals_home": ("goals", "of the home side", _GAME),
+    "goals_away": ("goals", "of the away side", _GAME),
+    "goals_total": ("goals", "goals_home plus goals_away", _GAME),
+    "goals_difference": ("goals", "goals_home less goals_away", _GAME),
+    "minutes_to_start": ("minutes", "whole minutes to the published start, below zero after it", _START),
+}
+_LIVE_FIELDS = tuple(name for name, (_, _, source) in DATA.items() if source == _GAME)
+GAME_FIELDS = {name: Field("decimal", timedelta(seconds=GAME_MAX_AGE_S)) for name, (_, _, source) in DATA.items() if source in (_GAME, _START)}
+RULE_FIELDS = GAME_FIELDS | {name: Field("decimal", timedelta(seconds=GAME_MAX_AGE_S if source == _PRICES else 0))
+                             for name, (_, _, source) in DATA.items() if name not in GAME_FIELDS}
 
 
-# How much the best price has moved, in per cent of what it was that long ago. Only while the feed never stopped.
-_WINDOWS = {"5m": 300_000, "15m": 900_000, "60m": 3_600_000}
-RULE_FIELDS = GAME_FIELDS | {f"{side}_change_{window}": Field("decimal", timedelta(seconds=GAME_MAX_AGE_S))
-                             for side in ("bid", "ask") for window in _WINDOWS} | {
-    name: Field("decimal", timedelta()) for name in ("bid_depth", "ask_depth")}
+def fields_known():
+    return [{"name": name, "unit": unit, "meaning": meaning, "source": source, "max_age_s": int(RULE_FIELDS[name].max_age.total_seconds())}
+            for name, (unit, meaning, source) in DATA.items()]
 
 
 def uses_game(recipe, fields=GAME_FIELDS, off=()):
@@ -165,7 +185,7 @@ def uses_game(recipe, fields=GAME_FIELDS, off=()):
 
 
 def _reads(node, ops=None, fields=GAME_FIELDS):
-    return node.field in fields and (ops is None or node.op in ops) or any(_reads(child, ops, fields) for child in node.children)
+    return not node_fields(node).isdisjoint(fields) and (ops is None or node.op in ops) or any(_reads(child, ops, fields) for child in node.children)
 
 
 def _minutes(text):
@@ -208,6 +228,46 @@ def _closed(hours, now_ms):
         now, day = now + 1440, (day - 2) % 7 + 1
     inside = first <= now < last + 1440 * (last < first)
     return None if inside and day in hours.get("days", range(1, 8)) else "OUTSIDE_HOURS"
+
+
+def _instant(value):
+    """Milliseconds of a time written with its own offset, such as 2027-01-15T18:00:00+01:00."""
+    try:
+        if type(value) is not str or len(value) > 32 or "T" not in value:
+            raise ValueError
+        moment = datetime.fromisoformat(value)
+        if moment.utcoffset() is None:
+            raise ValueError
+        return _ts((moment - _EPOCH) // timedelta(milliseconds=1))
+    except (ValueError, OverflowError):
+        raise EngineError("ENGINE_DATES") from None
+
+
+def _dates(value):
+    """[{"from": ..., "until": ...}]: up to twenty periods in order; the last one may have no end."""
+    if type(value) is not list or not 1 <= len(value) <= 20 or any(
+            type(row) is not dict or not {"from"} <= set(row) <= {"from", "until"} for row in value) or any("until" not in row for row in value[:-1]):
+        raise EngineError("ENGINE_DATES")
+    ends = [_instant(row[name]) for row in value for name in ("from", "until") if name in row]
+    # A period can begin the moment the one before ends, but none is empty.
+    if any(low > high or low == high and not number % 2 for number, (low, high) in enumerate(zip(ends, ends[1:]))):
+        raise EngineError("ENGINE_DATES")
+
+
+def _outside(dates, now_ms):
+    return dates is not None and not any(
+        _instant(row["from"]) <= now_ms and ("until" not in row or now_ms < _instant(row["until"])) for row in dates)
+
+
+def _progression(value, stake):
+    """{"after": "LOSS", "factor": "2", "max_steps": 3, "max_stake": "20"}: a stake that grows always has a ceiling."""
+    if (type(value) is not dict or not {"after", "factor", "max_steps"} <= set(value) <= {"after", "factor", "max_steps", "max_stake"}
+            or value["after"] not in ("LOSS", "WIN") or type(value["max_steps"]) is not int or not 1 <= value["max_steps"] <= 20):
+        raise EngineError("ENGINE_PROGRESSION")
+    factor = _decimal(value["factor"])
+    if stake is None or not 0 < factor <= 10 or factor == 1 or (factor > 1) != ("max_stake" in value) or (
+            factor > 1 and _decimal(value["max_stake"]) < _decimal(stake)):
+        raise EngineError("ENGINE_PROGRESSION")
 
 
 def _since(limit, now_ms):
@@ -254,8 +314,25 @@ def _specification(recipe, budget, max_quantity, max_positions, **settings):
     # Without a first gain it is a trailing stop, and with one too small it would sell at a loss by design.
     if (back is None) != (gained is None) or back is not None and (1 + _decimal(gained)) * (1 - _decimal(back)) < 1:
         raise EngineError("ENGINE_LIMITS")
-    if settings["stop_loss_amount"] is not None and _decimal(settings["stop_loss_amount"]) >= cash:
+    if settings["stop_loss_amount"] is not None and _decimal(settings["stop_loss_amount"]) >= cash and settings["reinvest"] is None:
         raise EngineError("ENGINE_LIMITS")  # with this budget a position cannot cost more, so it could not be reached
+    if settings["entry_dates"] is not None:
+        _dates(settings["entry_dates"])
+    if settings["phase"] not in (None, *_PHASES):
+        raise EngineError("ENGINE_LIMITS")
+    if settings["stake_progression"] is not None:
+        _progression(settings["stake_progression"], settings["stake"])
+    if settings["stake_formula"] is not None:
+        # The stake is its ceiling, and two ways to change it would be too many.
+        if settings["stake"] is None or settings["stake_progression"] is not None:
+            raise EngineError("ENGINE_FORMULA")
+        try:
+            compile_term(settings["stake_formula"], RULE_FIELDS)
+        except ValueError:
+            raise EngineError("ENGINE_FORMULA") from None
+    if settings["min_stake"] is not None and any(
+            _decimal(settings["min_stake"]) > _decimal(most) for most in (budget, settings["stake"]) if most is not None):
+        raise EngineError("ENGINE_LIMITS")
     low, high = settings["min_price"], settings["max_price"]
     if None not in (low, high) and _decimal(low) > _decimal(high) or None not in (settings["stake"], settings["stake_share"]):
         raise EngineError("ENGINE_LIMITS")
@@ -828,7 +905,7 @@ class PaperStrategyEngine:
             if basis > self._allowance(shared, realized):
                 return "GROUP_BUDGET"
             basis, realized = next(row[:2] for row in self._market_accounts(con, spec["group"]).values() if strategy in row[2])
-            if basis > self._allowance({"budget": shared["market_budget"]}, realized):
+            if basis > self._allowance(shared | {"budget": shared["market_budget"]}, realized):
                 return "MARKET_BUDGET"
         for _, shared, names, basis, realized in self._pools(con):
             if strategy in names and basis > self._allowance(shared, realized):
@@ -1288,7 +1365,9 @@ class PaperStrategyEngine:
     def _decide(self, con, row, spec, snapshot, bids, asks, now_ms, blocked, game):
         stamp, outcome, pending = snapshot.event_ms, [], json.loads(row["pending"] or "null")
         # Outside its hours a strategy buys nothing, as during an incident: the rule is not spent, and the sales below it go on.
-        refused = "ENTRY_BLOCKED" if blocked else _closed(spec.get("entry_hours"), now_ms)
+        refused = ("ENTRY_BLOCKED" if blocked else "OUTSIDE_DATES" if _outside(spec.get("entry_dates"), now_ms)
+                   else _closed(spec.get("entry_hours"), now_ms) or self._other_phase(spec.get("phase"), game))
+        fields = self._fields(bids, asks, _EPOCH + timedelta(milliseconds=stamp)) | game
         if row["state"] != "RUNNING":
             pending = None
         if pending:
@@ -1298,7 +1377,7 @@ class PaperStrategyEngine:
                 outcome.append(refused)
             else:
                 key = _digest(["ps-rule-v1", row["id"], pending["decided_ms"]])
-                outcome.append(self._attempt(con, row, spec, pending, snapshot, asks, now_ms, key))
+                outcome.append(self._attempt(con, row, spec, pending, snapshot, asks, now_ms, key, fields))
             row = self._row(con, row["id"])
         covered = con.execute("SELECT 1 FROM ps_hedges WHERE parent=?", (row["id"],)).fetchone()
         if Fraction(row["qty"]) and (covered or any(spec.get(name) for name in _PROTECTIONS)):
@@ -1323,7 +1402,7 @@ class PaperStrategyEngine:
         # A purchase is not decided on the book on which a protection sold.
         refuse = ("buy",) if refused or _EXITS & set(outcome) else ()
         # The rule of a sale still comes before those below it: letting them buy would buy and sell over and over.
-        action, _, examined, _ = stream.advance(self._fields(bids, asks, at) | game, at=at, refuse=refuse, off=spec.get("off", ()),
+        action, _, examined, _ = stream.advance(fields, at=at, refuse=refuse, off=spec.get("off", ()),
                                                hold=("sell",) if flat else ())
         decided = None
         if refused and "buy" in stream.refused:
@@ -1487,7 +1566,34 @@ class PaperStrategyEngine:
                 return reason
         return None
 
-    def _attempt(self, con, row, spec, pending, snapshot, asks, now_ms, key):
+    @staticmethod
+    def _other_phase(phase, game):
+        """Why no entry is allowed: the published start is the only thing that divides the two phases."""
+        if phase is None:
+            return None
+        if "minutes_to_start" not in game:
+            return "PHASE_UNKNOWN"
+        return None if (game["minutes_to_start"].value >= 0) == (phase == "PRE_MATCH") else "OTHER_PHASE"
+
+    def _stake(self, con, row, spec, fields, stamp):
+        """(most this entry may cost, or None without a limit; why there is none)."""
+        if spec.get("stake_share"):
+            return _decimal(spec["stake_share"]) * self._allowance(spec, row["realized"]), None
+        stake = _decimal(spec["stake"]) if spec.get("stake") else None
+        if formula := spec.get("stake_formula"):
+            wanted = calculate(compile_term(formula, RULE_FIELDS), fields, at=_EPOCH + timedelta(milliseconds=stamp))
+            return (None, "STAKE_UNKNOWN") if wanted is None else (min(stake, wanted), None)
+        if rule := spec.get("stake_progression"):
+            steps, sign = 0, -1 if rule["after"] == "LOSS" else 1
+            for _, closed in self._history(con, row, spec, self._own(con, row, spec, hedges=False)):
+                if closed:  # neither a gain nor a loss: the step stays
+                    steps = min(steps + 1, rule["max_steps"]) if closed * sign > 0 else 0
+            stake *= _decimal(rule["factor"]) ** steps
+            if "max_stake" in rule:
+                stake = min(stake, _decimal(rule["max_stake"]))
+        return stake, None
+
+    def _attempt(self, con, row, spec, pending, snapshot, asks, now_ms, key, fields):
         side, wanted, held = pending["side"], Fraction(pending["quantity"]), Fraction(row["qty"])
         if side == "SELL":
             if not held:
@@ -1513,6 +1619,9 @@ class PaperStrategyEngine:
         for name, sign, reason in (("max_losses", -1, "LOSSES_IN_A_ROW"), ("max_wins", 1, "WINS_IN_A_ROW")):
             if spec.get(name) and self._streak(con, row, spec, spec[name], sign) >= spec[name]:
                 return reason
+        if spec.get("max_cycles") and sum(
+                closed is not None for _, closed in self._history(con, row, spec, {row["id"]})) >= spec["max_cycles"]:
+            return "CYCLES"
         if self._cooling(con, row, spec, now_ms):  # closed after the decision
             return "COOLDOWN"
         cap = None
@@ -1524,8 +1633,9 @@ class PaperStrategyEngine:
                 return "SLIPPAGE"
         if spec.get("min_price") and asks and asks[0][0] < _decimal(spec["min_price"]):
             return "MIN_PRICE"
-        stake = (_decimal(spec["stake"]) if spec.get("stake") else
-                 _decimal(spec["stake_share"]) * self._allowance(spec, row["realized"]) if spec.get("stake_share") else None)
+        stake, unknown = self._stake(con, row, spec, fields, snapshot.event_ms)
+        if unknown:
+            return unknown
         got = wanted
         if stake is not None:
             wanted, got = self._affordable(con, row, int(wanted), stake, snapshot, now_ms, cap)
@@ -1548,6 +1658,9 @@ class PaperStrategyEngine:
             most = budget.get("max_fee")
             if not over and most and Fraction(receipt["fee"]) > _decimal(most) * Fraction(receipt["gross"]):
                 over = "MAX_FEE"
+            if not over and budget.get("min_stake") and status != "UNFILLED" and (
+                    Fraction(receipt["gross"]) + Fraction(receipt["fee"]) < _decimal(budget["min_stake"])):
+                over = "MIN_STAKE"  # the book, a limit of price or whole shares left too little of it
         if over or status == "UNFILLED":
             con.execute("ROLLBACK TO ps_rule")
         con.execute("RELEASE ps_rule")
@@ -1662,7 +1775,7 @@ class PaperStrategyEngine:
                 "markets_open": self._trading(con, group), "settings": spec,
                 "strategies": [row["id"] for row in self._members(con, group)], "unprotected": self._unprotected(con, group),
                 "markets": [{"strategies": names, "basis": str(spent), "realized_net": str(result), "budget_left": str(max(
-                    _ZERO, self._allowance({"budget": spec["market_budget"]}, result) - spent))}
+                    _ZERO, self._allowance(spec | {"budget": spec["market_budget"]}, result) - spent))}
                     for spent, result, names in self._market_accounts(con, group).values()]}
 
     def results(self, *, strategy=None, group=None, from_ms=None, to_ms=None, by=None):
@@ -1896,8 +2009,9 @@ class PaperStrategyEngine:
 
     @staticmethod
     def _allowance(spec, realized):
-        """Losses use the budget up; profits stay in the account as free cash."""
-        return _decimal(spec["budget"]) + min(_ZERO, Fraction(realized))
+        """Losses use the budget up; profits stay in the account as free cash, but for the share to reinvest."""
+        realized = Fraction(realized)
+        return _decimal(spec["budget"]) + (realized if realized < 0 else realized * _decimal(spec.get("reinvest") or "0"))
 
     @staticmethod
     def _intent(token, side, quantity, limit=_LOWEST):
@@ -1977,10 +2091,10 @@ class PaperStrategyEngine:
         """A missing side stays missing, so its rules are UNKNOWN; never a zero."""
         values = {}
         if bids:
-            values |= {"bid_micros": bids[0][0] * 10**6, "bid_qty": bids[0][1],
+            values |= {"bid_micros": bids[0][0] * 10**6, "bid_probability": bids[0][0], "bid_qty": bids[0][1],
                        "bid_depth": sum(quantity for _, quantity in bids)}
         if asks:
-            values |= {"ask_micros": asks[0][0] * 10**6, "ask_qty": asks[0][1],
+            values |= {"ask_micros": asks[0][0] * 10**6, "ask_probability": asks[0][0], "ask_qty": asks[0][1],
                        "ask_depth": sum(quantity for _, quantity in asks)}
         if bids and asks:
             values["spread_micros"] = values["ask_micros"] - values["bid_micros"]
@@ -2015,8 +2129,13 @@ class PaperStrategyEngine:
         while len(seen) > 1 and seen[1][0] <= now_ms - max(_WINDOWS.values()):
             seen.popleft()
         values, at = {}, _EPOCH + timedelta(milliseconds=snapshot.event_ms)
-        for window, length in _WINDOWS.items():
-            then = next((prices for stamp, prices in reversed(seen) if stamp <= now_ms - length), {})
+        past = reversed(seen)
+        stamp, then = next(past)
+        for window, length in _WINDOWS.items():  # from the shortest, so that the past is walked once
+            while then and stamp > now_ms - length:
+                stamp, then = next(past, (0, {}))
+            if not then:
+                break
             for side, price in now.items():
                 if price and then.get(side):
                     millionths = round((price / then[side] - 1) * 10**8)
@@ -2037,7 +2156,10 @@ class PaperStrategyEngine:
         with self._ledger._connect() as con:
             specs = [json.loads(spec) for token in tokens for spec, in con.execute(
                 "SELECT spec FROM ps_strategies WHERE token=? AND state='RUNNING'", (token,))]
-        return tuple(any("hedge" not in spec and uses_game(spec["recipe"], fields, spec.get("off", ())) for spec in specs)  # a hedge has no rules
+        return tuple(any("hedge" not in spec and (uses_game(spec["recipe"], fields, spec.get("off", ()))  # a hedge has no rules
+                                                  or spec.get("phase") and "minutes_to_start" in fields
+                                                  or spec.get("stake_formula") and not term_fields(compile_term(spec["stake_formula"], RULE_FIELDS)).isdisjoint(fields))
+                         for spec in specs)
                      for fields in (_LIVE_FIELDS, ("minutes_to_start",)))
 
     @staticmethod

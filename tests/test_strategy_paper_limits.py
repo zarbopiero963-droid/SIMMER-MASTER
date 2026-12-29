@@ -275,7 +275,7 @@ class LimitTests(EngineTests):
         seen = {}
         with patch.object(self.engine, "_evaluate", side_effect=lambda *args: seen.update(args[-1]) or ["NO_ACTION"]):
             self.step(second, **{"bid": bid, "ask": ask} | kw)
-        return {name: str(row.value) for name, row in seen.items() if "change" in name}
+        return {name: str(row.value) for name, row in seen.items() if "change" in name and name.endswith(("_5m", "_15m", "_60m"))}
 
     def test_the_change_of_a_price_over_a_window(self):
         self.add("s")
