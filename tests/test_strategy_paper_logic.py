@@ -2,6 +2,8 @@
 from datetime import datetime, timedelta, timezone
 from fractions import Fraction as F
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 from simmer_master import strategy_paper as module
@@ -243,6 +245,23 @@ class LogicTests(EngineTests):
             with self.assertRaisesRegex(EngineError, "^ENGINE_LIMITS$"):
                 self.add("x", **wrong)
         self.add("x", min_stake="10", stake="10", start=False)
+
+    def test_the_least_an_entry_may_cost_counts_the_fee(self):
+        for least, answer in (("2.02", "BUY_FILLED"), ("2.03", "MIN_STAKE")):
+            with self.subTest(least), TemporaryDirectory() as folder:
+                self.root = Path(folder).resolve()
+                self.engine = self.reopen(fee="0.02")
+                self.engine.arm()
+                self.add("s", recipe(branch(cond("GT", 0), quantity=4)), min_stake=least)
+                self.step(1)
+                self.assertEqual(self.step(2)["s"][0], answer)  # 4 at 0.5, and a fee of 0.02 × 0.5 × 0.5 on each
+
+    def test_a_stake_that_shrinks_cannot_go_below_the_least(self):
+        """#298 R1 1: only a result brings the stake back, and without entries there would be none."""
+        less = {"after": "LOSS", "factor": "0.5", "max_steps": 2}
+        with self.assertRaisesRegex(EngineError, "^ENGINE_LIMITS$"):
+            self.add("x", stake="4", min_stake="1.01", stake_progression=less)
+        self.add("x", stake="4", min_stake="1", stake_progression=less, start=False)
 
     def test_profits_go_back_to_work_only_as_far_as_asked(self):
         for share, extra in ((None, 0), ("0.5", 1), ("1", 2)):

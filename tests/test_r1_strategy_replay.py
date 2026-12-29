@@ -31,6 +31,34 @@ class TestRuleReplay(unittest.TestCase):
         return replay_rules(json.dumps(self.tape).encode(), self.strategy, end_epoch_s=cutoff,
                             slippage_bps=100)
 
+    def test_the_terms_of_an_expression_count_for_the_limit(self):
+        """#298 R1 3: 1500 quotes and 101 elements pass 150000, and one comparison alone does not."""
+        self.tape["quotes"] = [[second, "m", 31, 32, 4, 4] for second in range(1, 1501)]
+        wide = {"op": "ADD", "terms": [{"op": "ADD", "terms": [{"field": "ask_micros"}] * 32}] * 3}
+        for left, refused in ((wide, True), (wide["terms"][0], False)):
+            self.strategy["branches"][0]["condition"] = {"version": 1, "condition": {"op": "LT", "left": left, "right": {"value": 1}}}
+            self.strategy["branches"] = self.strategy["branches"][:1]
+            if refused:
+                with self.assertRaisesRegex(TapeError, "offline limit"):
+                    self.evaluate(1500)
+            else:
+                self.assertEqual(self.evaluate(1500)["replay"]["outcomes"], [])
+
+    def test_the_catalogue_of_the_offline_management_tells_every_form(self):
+        from simmer_master.strategy_management_stdio import _catalog
+        known, name = _catalog(()), {"field": "ask_micros"}
+        for op, fields in known["presence"].items():
+            compile_replay_strategy(self.with_(({"op": op} | name | ({"max_gap_s": fields["max_gap_s"][1]} if "max_gap_s" in fields else {}))))
+        for op, size in known["expressions"]["operations"].items():
+            for count in size.values():
+                compile_replay_strategy(self.with_({"op": "GT", "left": {"op": op, "terms": [name] * count}, "right": {"value": 1}}))
+        for op in known["expressions"]["comparators"]:
+            compile_replay_strategy(self.with_({"op": op, "left": name, "right": {"value": 1}}))
+
+    def with_(self, condition):
+        self.strategy["branches"][0]["condition"] = {"version": 1, "condition": condition}
+        return self.strategy
+
     def test_golden_same_rule_reads_current_quote_fills_on_next(self):
         report = self.evaluate()
         self.assertEqual(self.evaluate(), report)

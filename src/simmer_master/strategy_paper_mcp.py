@@ -26,7 +26,7 @@ _NUMBER = {"type": "string", "pattern": r"^[0-9]{1,18}(\.[0-9]{1,18})?$", "descr
 _CLOCK = {"type": "string", "pattern": r"^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$"}
 _COUNT = {"type": "integer", "minimum": 1, "maximum": 100}
 _SETTINGS = {"recipe": {"type": "object", "description": "R1 rules; their market is the local market name. Fields: bid_micros, ask_micros,"
-                        " and the others that sm_paper_fields lists with their unit. A comparison takes a field and a value, or two expressions, as in"
+                        " and the others that sm_paper_fields lists with their unit. Units are not checked: ask_micros is a million times ask_probability. A comparison takes a field and a value, or two expressions, as in"
                         " {\"op\": \"GT\", \"left\": {\"op\": \"SUB\", \"terms\": [{\"field\": \"ask_micros\"}, {\"field\": \"bid_micros\"}]}, \"right\": {\"value\": \"20000\"}}"},
              "budget": _NUMBER, "max_quantity": _NUMBER, "max_positions": {"type": "integer", "minimum": 1, "maximum": 10000},
              "stop_loss": _NUMBER, "take_profit": _NUMBER, "trailing_stop": _NUMBER,

@@ -335,6 +335,10 @@ def _specification(recipe, budget, max_quantity, max_positions, **settings):
     if settings["min_stake"] is not None and any(
             _decimal(settings["min_stake"]) > _decimal(most) for most in (budget, settings["stake"]) if most is not None):
         raise EngineError("ENGINE_LIMITS")
+    if settings["min_stake"] is not None and settings["stake_progression"] is not None:
+        rule = settings["stake_progression"]
+        if _decimal(settings["stake"]) * _decimal(rule["factor"]) ** rule["max_steps"] < _decimal(settings["min_stake"]):
+            raise EngineError("ENGINE_LIMITS")  # below the least it would not buy, and only a result can bring the stake back
     low, high = settings["min_price"], settings["max_price"]
     if None not in (low, high) and _decimal(low) > _decimal(high) or None not in (settings["stake"], settings["stake_share"]):
         raise EngineError("ENGINE_LIMITS")
@@ -516,7 +520,7 @@ class PaperStrategyEngine:
     def create(self, strategy, *, token, recipe, budget, max_quantity, max_positions, now_ms, **settings):
         """Register a stopped strategy. Its budget is taken from the account's free cash.
 
-        budget caps the cost still open plus losses (profits do not raise it), max_quantity the shares held,
+        budget caps the cost still open plus losses (profits raise it only with reinvest), max_quantity the shares held,
         max_positions the entries opened since the strategy was last flat. max_price is the most a share may cost:
         a rule decides on one book and buys on a later one, whose price only this limit and min_price control.
         The other settings are those of SETTINGS; what each does is in docs/Q4_PAPER_ENGINE.md.
@@ -2192,7 +2196,7 @@ class PaperStrategyEngine:
 
     @staticmethod
     def _start_field(start, book_ms, now_ms):
-        """Whole minutes, rounded down, so below zero from the published start on. A schedule has no age of its own
+        """Whole minutes, rounded down, so below zero once the published start has passed. A schedule has no age of its own
         next to a book: only the read of it can be too old."""
         if start is None or not 0 <= now_ms - start[0] <= START_MAX_AGE_S * 1000:
             return {}

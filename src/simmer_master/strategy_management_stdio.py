@@ -14,7 +14,7 @@ from mcp.server.stdio import stdio_server
 from .replay.strategy_rules import REPLAY_FIELD_NAMES, replay_rules
 from .replay.tapes import parse
 from .strategy_drafts import DraftError, DraftStore, validate_r1_wizard, _encode
-from .strategy_rules import _COMPARATORS, _CROSS
+from .strategy_rules import _ARITY, _BETWEEN_TERMS, _COMPARATORS, _CROSS
 from .mcp.registry import Registry
 from .strategy_scheduler import OfflineScheduler, ScheduleError
 from .draft_access import DraftAccessGuard, DraftAccessClock
@@ -122,8 +122,15 @@ def _catalog(names):
             'comparators':sorted(_COMPARATORS),'cross':sorted(_CROSS),
             'groups':{'AND':{'min':1,'max':32},'OR':{'min':1,'max':32},'NOT':{'exact':1}},
             'temporal':{'FOR':{'duration_s':[1,3600],'max_gap_s':[1,3600]},'ONCE':{'root_only':True,'else_allowed':False}},
-            'comparison_contract':{'value':'exact decimal string or bounded integer','BETWEEN':'2 ordered values',
+            'comparison_contract':{'value':'exact decimal string or bounded integer','BETWEEN':'2 ordered values, both inside',
+                                   'NOT_BETWEEN':'2 ordered values, true only outside them',
                                    'IN_NOT_IN':'1..32 values','CROSS':'max_gap_s required 1..3600'},
+            'presence':{'EXISTS':{'fields':['op','field'],'unknown':'never'},
+                        'CHANGED':{'fields':['op','field','max_gap_s'],'max_gap_s':[1,3600],'first_observation':'UNKNOWN'}},
+            'expressions':{'comparators':sorted(_BETWEEN_TERMS),'sides':['left','right'],
+                           'side':"{'field': name}, {'value': number} or {'op': operation, 'terms': [sides]}",
+                           'operations':{op:{'min':least,'max':most} for op,(least,most) in sorted(_ARITY.items())},
+                           'units':'not checked: every field keeps its own','missing_or_division_by_zero':'UNKNOWN'},
             'recipe':{'version':1,'market':'one tape market identifier','branches':[1,8],
                       'branch_required':['id','condition','action','quantity','expires_after_s'],
                       'simulated_actions':['buy','sell'],'quantity':[1,1000000],'expires_after_s':[1,3600],

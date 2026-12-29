@@ -49,6 +49,7 @@ class Base(unittest.TestCase):
         self.ask(account, "create_hedge", strategy="h", parent="s", token="kalshi.no.T", loss="0.2", ratio="0.5", budget="5", max_price="0.6")
         self.ask(account, "create_group", group="g", recipe=RULES, budget="20", market_budget="10", max_markets=3, max_quantity="5", max_positions=2)
         self.ask(account, "add_group_market", group="g", market="yes"), self.ask(account, "add_group_market", group="g", market="other")
+        self.ask(account, "switch_group_rule", group="g", rule="out", on=False)
         self.ask(account, "create_hedge", strategy="gh", parent="g.yes", token="kalshi.no.T", loss="0.1", ratio="1", budget="3")
         self.ask(account, "select_markets", group="g", selection=WHEN)
 
@@ -91,6 +92,13 @@ class TransferTests(Base):
         open_accounts(self.config, "a")["a"][2].settle("kalshi.yes.O", outcome="RESOLVED", payout="1", evidence_id="result-0001-abcdef", now_ms=2)
         document = self.ask("a", "export_settings")
         self.assertEqual((document["strategies"], document["groups"][0]["markets"], set(document["markets"])), ([], ["yes"], {"yes", "no"}))
+        self.ask("a", "remove", strategy="gh")
+        document = self.ask("a", "export_settings")
+        self.assertEqual((document["hedges"], set(document["markets"])), ([], {"yes"}))
+        self.ask("a", "remove", strategy="g.yes")
+        self.assertEqual(self.ask("a", "export_settings")["groups"][0]["markets"], [])
+        self.ask("a", "remove_group", group="g")
+        self.assertEqual(self.ask("a", "export_settings")["groups"], [])
 
     def test_other_names_in_the_same_account(self):
         self.fill()
@@ -164,7 +172,7 @@ class TransferTests(Base):
             return document
         for document, code in (
                 ([], "ENGINE_TRANSFER"), (good | {"more": 1}, "ENGINE_TRANSFER"), (good | {"version": 2}, "ENGINE_TRANSFER"), (good | {"version": True}, "ENGINE_TRANSFER"),
-                (good | {"mode": "LIVE"}, "ENGINE_TRANSFER"), (good | {"format": "x"}, "ENGINE_TRANSFER"), (good | {"strategies": {}}, "ENGINE_TRANSFER"),
+                (good | {"mode": "LIVE"}, "ENGINE_TRANSFER"), (good | {"groups": [good["groups"][0] | {"name": f"g{n}"} for n in range(1001)]}, "ENGINE_TRANSFER"), (good | {"format": "x"}, "ENGINE_TRANSFER"), (good | {"strategies": {}}, "ENGINE_TRANSFER"),
                 (good | {"strategies": good["strategies"] * 2}, "ENGINE_TRANSFER"), (changed("strategies", 0, "state", value="RUNNING"), "ENGINE_TRANSFER"),
                 (changed("strategies", 0, "settings", "group", value="g"), "ENGINE_TRANSFER"), (changed("strategies", 0, "settings", "hedge", value={}), "ENGINE_TRANSFER"),
                 (changed("strategies", 0, "settings", "budget", value=None), "ENGINE_TRANSFER"), (changed("groups", 0, "settings", "budget", value=None), "ENGINE_TRANSFER"),
@@ -190,7 +198,7 @@ class TransferTests(Base):
         self.assertEqual((before["budget"], before.pop("off")), ("10", ["out"]))
         self.ask("a", "edit", strategy="s", **before)
         self.assertEqual(self.ask("a", "settings_history", strategy="s", limit=1)["settings"], settings)
-        self.assertEqual([row["kind"] for row in self.ask("a", "settings_history", group="g")["changes"]], ["SELECTION_CHANGED", "GROUP_CREATED"])
+        self.assertEqual([row["kind"] for row in self.ask("a", "settings_history", group="g")["changes"]], ["SELECTION_CHANGED", "GROUP_RULE_OFF", "GROUP_CREATED"])
         for wrong in ({}, {"strategy": "s", "group": "g"}, {"strategy": "s", "limit": 0}, {"strategy": "s", "limit": 101}):
             with self.subTest(wrong), self.assertRaisesRegex(EngineError, "^ENGINE_PAGE$"):
                 self.ask("a", "settings_history", **wrong)
@@ -234,6 +242,12 @@ class CopyTests(Base):
         for config, name in ((self.config, "z"), (self.config | {"accounts": [self.config["accounts"][0] | {"opening_cash": "7"}]}, "a")):
             with self.assertRaisesRegex(BackupError, "^BACKUP_OF_ANOTHER_CONFIGURATION$"):
                 restore(config, self.folder / "one", now_ms=9, account=name)
+        alone = fewer | {"root": str(self.home / "new")}
+        open_accounts(alone)
+        backup(alone, self.folder / "small", now_ms=6)
+        shutil.move(open_accounts(self.config, "b")["b"][2]._ledger.path, self.home / "aside-b")
+        with self.assertRaisesRegex(BackupError, "^BACKUP_OF_ANOTHER_CONFIGURATION$"):  # that copy has no such account
+            restore(self.config, self.folder / "small", now_ms=9, account="b")
         self.assertFalse(ledger.exists())
         restore(fewer, self.folder / "one", now_ms=9, account="a")
         self.assertTrue(ledger.exists())
@@ -265,6 +279,8 @@ class CopyTests(Base):
         self.assertEqual(sorted(set(os.listdir(self.folder)) - set(copies(self.folder))), ["copy-0000000000001", "copy-00000000000010", "copy-1", "mine"])
         backup_and_prune(self.config, self.folder, 1, now_ms=5 * hour)
         self.assertEqual(copies(self.folder), [f"copy-{5 * hour:013d}"])
+        self.assertEqual((backup_and_prune(self.config, self.folder, 1, now_ms=4 * hour), copies(self.folder)), (f"copy-{4 * hour:013d}", [f"copy-{4 * hour:013d}"]))  # a clock put back
+        backup_and_prune(self.config, self.folder, 1, now_ms=5 * hour)
         for hours, now, expected in ((1, 6 * hour - 1, False), (1, 6 * hour, True), (2, 6 * hour, False), (1, 5 * hour - 1, True)):
             with self.subTest(hours=hours, now=now):
                 self.assertEqual(due(self.folder, hours, now_ms=now), expected)
@@ -286,6 +302,9 @@ class CopyTests(Base):
         good = {"folder": str(self.folder), "every_hours": 24, "keep": 7}
         path.write_text(json.dumps(self.config | {"copies": good}))
         self.assertEqual(load_config(path)["copies"], good)
+        path.write_text(json.dumps(self.config | {"copies": good, "copy": good}))
+        with self.assertRaisesRegex(ServiceError, "^INVALID_CONFIGURATION$"):
+            load_config(path)
         for wrong in ({}, [], good | {"x": 1}, good | {"folder": "copies"}, good | {"folder": 1}, good | {"folder": self.config["root"] + "/x"}, good | {"every_hours": 0},
                       good | {"every_hours": 745}, good | {"every_hours": 1.5}, good | {"keep": 0}, good | {"keep": 101}, good | {"keep": True}):
             path.write_text(json.dumps(self.config | {"copies": wrong}))
@@ -300,7 +319,7 @@ class CopyProgramTests(unittest.IsolatedAsyncioTestCase):
         rows = open_accounts(self.config, account)[account][2].notifications(kinds=["BACKUP_DONE", "BACKUP_FAILED"])["notifications"]
         return [(row["kind"], row["level"], row.get("copy") or row.get("code")) for row in rows]
 
-    async def run_for(self, rounds, *, now, disk=None, **plan):
+    async def run_for(self, rounds, *, now, disk=None, again=0, **plan):
         config = self.config | {"copies": {"folder": str(self.folder), "every_hours": 1, "keep": 2} | plan}
         room, stop, left = Room(config["root"], disk=100), asyncio.Event(), [rounds]
         room.look = lambda: {"memory": None, "disk": 1000 if disk is None else disk}
@@ -314,7 +333,7 @@ class CopyProgramTests(unittest.IsolatedAsyncioTestCase):
             if left[0] <= 0:
                 stop.set()
         program._copy = copy
-        with patch.object(service, "_CHECK_EVERY_S", 0), patch.object(service, "_COPY_AGAIN_S", 0):
+        with patch.object(service, "_CHECK_EVERY_S", 0), patch.object(service, "_COPY_AGAIN_S", again):
             await asyncio.wait_for(program.run(stop), 30)
         return program
 
@@ -343,6 +362,11 @@ class CopyProgramTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(service, "backup_and_prune", side_effect=sqlite3.OperationalError("secret")):
             await self.run_for(20, now=[7_200_000, 0])
         self.assertEqual(self.told()[-1][2], "BACKUP_NOT_WRITTEN")
+
+    async def test_after_a_failure_it_waits_before_trying_again(self):
+        with patch.object(service, "backup_and_prune", side_effect=OSError) as made:
+            await self.run_for(30, again=900, now=[3_600_000, 0])
+        self.assertEqual(made.call_count, 1)
 
     async def test_the_protections_do_not_wait_for_a_copy(self):
         gate, rounds = Event(), []

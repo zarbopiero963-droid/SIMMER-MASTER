@@ -4,7 +4,7 @@ from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
 
 from simmer_master.strategy_rules import (
-    Field, Observation, Rule, TemporalEvaluator, Truth, compile_rule, content_sha256,
+    Field, Observation, Rule, TemporalEvaluator, Term, Truth, compile_rule, content_sha256,
 )
 
 from .backtest import execute, replay
@@ -37,7 +37,11 @@ def _action(spec):
 
 
 def _node_count(node):
-    return 1 + sum(_node_count(c) for c in node.children)
+    return 1 + sum(_node_count(c) for c in node.children) + sum(_term_count(side) for side in node.values if isinstance(side, Term))
+
+
+def _term_count(term):
+    return 1 + sum(map(_term_count, term.terms))
 
 
 def compile_replay_strategy(strategy: dict, extra=None) -> tuple[str, tuple[Branch, ...]]:
