@@ -116,8 +116,9 @@ ACTIONS = {
     "digest_seen": ("read", "Confirm a digest already shown to the user: the next one starts after its 'through'. Give back its 'history' too: ENGINE_HISTORY means that"
                     " the ledger was put back from a copy meanwhile, so ask for the digest again.",
                     {"through": {"type": "integer", "minimum": 0}, "history": _TEXT}, ()),
-    "events": ("read", "Recorded facts in order. notices=true keeps only what an operator should know.",
-               {"after": {"type": "integer", "minimum": 0}, "limit": _COUNT, "notices": {"type": "boolean"}}, ("after", "limit", "notices")),
+    "events": ("read", "Recorded facts in order. notices=true keeps only what an operator should know. To go on from a number, give also the history of"
+               " digest or notifications: ENGINE_HISTORY means that the ledger was put back from a copy and the numbers start again.",
+               {"after": {"type": "integer", "minimum": 0}, "limit": _COUNT, "notices": {"type": "boolean"}, "history": _TEXT}, ("after", "limit", "notices", "history")),
     "notifications": ("read", "The history of the notices, oldest first, each with its level: CRITICAL asks for somebody now. Ask again with after=cursor and"
                       " the history of the last answer: nothing is lost or repeated, also after a restart. reset=true: the ledger was put back from a copy and these start again from"
                       " its beginning. A notice is identified by account, history and seq together.",

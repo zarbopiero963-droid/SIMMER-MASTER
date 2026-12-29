@@ -1622,6 +1622,8 @@ class PaperStrategyEngine:
         con.execute("UPDATE ps_last SET peak=NULL,change=NULL WHERE strategy=?", (strategy,))
         con.execute("DELETE FROM ps_gains WHERE strategy=?", (strategy,))
         con.execute("UPDATE ps_hedges SET active=0,closing=1 WHERE parent=?", (strategy,))
+        # A hedge that a limit keeps from trading is told again for each position it does not cover.
+        con.execute("DELETE FROM ps_refused WHERE strategy IN (SELECT strategy FROM ps_hedges WHERE parent=?)", (strategy,))
 
     # Reports ------------------------------------------------------------
 
@@ -1775,16 +1777,20 @@ class PaperStrategyEngine:
         """Notices not yet confirmed with delivered(); a crash in between repeats them, never loses them."""
         with self._ledger._connect(wait_s=max(wait_s, _NOTICE_READ_S)) as con:
             last = con.execute("SELECT seq FROM ps_delivered").fetchone() or (0,)
-            return self._events(con, last[0], 100, True, *self._chosen(con))
+            history = self._history_id(con)
+            return [row | {"history": history} for row in self._events(con, last[0], 100, True, *self._chosen(con))]
 
     def delivered(self, seq, *, wait_s=_NOTICE_CONFIRM_S):
         with self._ledger._connect(wait_s=max(wait_s, _NOTICE_CONFIRM_S)) as con:
             con.execute("INSERT INTO ps_delivered VALUES (1,?) ON CONFLICT(id) DO UPDATE SET seq=max(seq,excluded.seq)", (seq,))
 
-    def events(self, *, after=0, limit=100, notices=False):
+    def events(self, *, after=0, limit=100, notices=False, history=None):
+        """Recorded facts after a number. With the history it was read in, a ledger put back meanwhile is refused, not skipped over."""
         if type(after) is not int or after < 0 or type(limit) is not int or not 1 <= limit <= 100 or type(notices) is not bool:
             raise EngineError("ENGINE_PAGE")
         with self._ledger._connect() as con:
+            if history not in (None, self._history_id(con)):
+                raise EngineError("ENGINE_HISTORY")
             return self._events(con, after, limit, notices)
 
     # Notices ------------------------------------------------------------

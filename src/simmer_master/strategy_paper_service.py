@@ -1122,9 +1122,11 @@ class PaperService:
         for account, (_, _, engine) in self.accounts.items():
             for name, code in near.items():
                 if (account, name) not in self.warned:
-                    with suppress(FeedError):
+                    try:
                         self.guard(engine.note, "ROOM_LOW", now_ms=self.clock(), wait_s=_NOTICE_CONFIRM_S, code=code, left_mib=self.left)
-                        self.warned.add((account, name))
+                    except FeedError:
+                        break  # one wait for each account
+                    self.warned.add((account, name))
 
     def _notice_state(self, account, state):
         self._notice_states[account] = state
@@ -1309,7 +1311,7 @@ _REQUESTS = {
     "halt": (set(), set()), "release": (set(), set()),
     "results": (set(), {"strategy", "group", "from_ms", "to_ms", "by"}),
     "positions": (set(), {"strategy", "group", "from_ms", "to_ms", "after", "limit", "csv"}),
-    "report": (set(), set()), "events": (set(), {"after", "limit", "notices"}), "incidents": (set(), {"limit"}),
+    "report": (set(), set()), "events": (set(), {"after", "limit", "notices", "history"}), "incidents": (set(), {"limit"}),
     "notifications": (set(), {"after", "history", "limit", "level", "kinds", "strategy", "from_ms", "to_ms", "chosen"}), "choose_notices": (set(), {"mute", "summary"}),
     "markets": (set(), set()), "digest": (set(), set()), "digest_seen": ({"through", "history"}, set()),
 }

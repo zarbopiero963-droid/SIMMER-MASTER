@@ -280,7 +280,7 @@ avviso successivo fallisce. In caso di errore o conferma incerta non si
 avanza il cursore oltre il prefisso confermato. Il canale resta
 at-least-once: un crash tra consegna e conferma, una conferma non persistita
 o un callback che consegna ma poi solleva un errore può ripetere l'avviso
-con la stessa coppia conto/`seq`. Non è una garanzia exactly-once verso stderr
+con gli stessi conto, `history` e `seq`, scritti nella riga: soltanto tutti e tre insieme riconoscono una ripetizione. Non è una garanzia exactly-once verso stderr
 o un destinatario esterno. Uno stato iniziale non ancora ispezionato è
 `WAITING`; il risultato diagnostico per conto resta separato, e nel
 campo aggregato `notices` (schema invariato) `FAILED` prevale su `WAITING`,
@@ -300,10 +300,11 @@ coda. Un canale bloccato o chiuso non ferma il programma. Invii esterni
 - **Ripresa.** Il lettore conserva `cursor` e `history` dell'ultima risposta e richiede con `after` e `history`: non perde e non ripete nulla,
   anche dopo una disconnessione o un riavvio. `after` senza `history` è rifiutato (`ENGINE_HISTORY`). Un ripristino da una copia comincia
   un'altra storia, con un'identità estratta a caso e conservata nel registro, che non dipende dall'orologio: la risposta ha `reset: true` e riparte dall'inizio, anche se il registro ha già superato il vecchio cursore.
-  L'identità di un avviso è conto, `history` e `seq` insieme. Non si riconosce una copia rimessa a mano, senza `restore`.
+  L'identità di un avviso è conto, `history` e `seq` insieme. Non si riconosce una copia rimessa a mano, senza `restore`, o
+  ripristinata con una versione del programma che non conserva ancora questa identità.
 - **Filtri.** `level`, `kinds`, `strategy`, `from_ms` compreso, `to_ms` escluso; `chosen: true` toglie ciò che l'operatore ha spento.
 - **Non eseguito** (`NOT_EXECUTED`, con `reason`): un budget, un limite, la commissione massima o un esito opposto hanno fermato un acquisto. È
-  detto una volta per strategia e motivo, fino al prossimo scambio o a un nuovo `start`. Una strategia già piena, in pausa o al limite
+  detto una volta per strategia e motivo, fino al prossimo scambio o a un nuovo `start`; per una copertura, una volta per ogni posizione che non copre. Una strategia già piena, in pausa o al limite
   al minuto non è un avviso: resta nell'ultimo esito di `report`.
 - **Poco spazio.** `ROOM_LOW` arriva quando mancano meno di 128 MiB alla soglia di memoria o disco, prima dell'arresto; torna solo dopo essere
   risaliti di 256 MiB sopra la soglia. Senza soglie non c'è. Memoria e disco
