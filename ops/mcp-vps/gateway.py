@@ -46,7 +46,7 @@ def build(config_path, credentials_dir):
         directory_info = credentials_dir.lstat() if stat.S_IMODE(info.st_mode) == 0o440 else None
         if not _private_credential(info, directory_info):
             raise StartupError("CREDENTIAL_NOT_PRIVATE")
-        secret = stream.read(4097).removesuffix("\n")
+        secret = stream.read(4098).removesuffix("\n")
     if len(secret) > 4096 or not secret or any(not 33 <= ord(c) <= 126 for c in secret):
         raise StartupError("CREDENTIAL_FORMAT")
     try:

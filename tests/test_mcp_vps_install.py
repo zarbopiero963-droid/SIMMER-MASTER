@@ -57,6 +57,37 @@ class VpsInstall(unittest.TestCase):
         with self.assertRaises(ValueError):
             gateway.build(self.path, self.root)
 
+    def test_secret_framing_rejects_truncated_suffix(self):
+        # A maximum-length secret may have one final newline, but no
+        # additional content. Never accept a prefix of a longer file.
+        cases = (
+            (b"A" * 4096, True),
+            (b"A" * 4096 + b"\n", True),
+            (b"A" * 4096 + b"\nX", False),
+            (b"A" * 4096 + b"\n\n", False),
+            (b"A" * 4097, False),
+        )
+        with patch.object(gateway, "HTTPSIntrospection") as verifier, \
+                patch.object(gateway, "OAuthGrant"), \
+                patch.object(gateway, "application") as application:
+            for index, (payload, valid) in enumerate(cases):
+                with self.subTest(case=index):
+                    self.secret.write_bytes(payload)
+                    verifier.reset_mock()
+                    application.reset_mock()
+                    if valid:
+                        gateway.build(self.path, self.root)
+                        verifier.assert_called_once_with(
+                            self.config["introspection_url"],
+                            self.config["client_id"], "A" * 4096,
+                        )
+                        application.assert_called_once()
+                    else:
+                        with self.assertRaisesRegex(gateway.StartupError, "^CREDENTIAL_FORMAT$"):
+                            gateway.build(self.path, self.root)
+                        verifier.assert_not_called()
+                        application.assert_not_called()
+
     def test_real_gateway_protected_metadata_and_health_scope(self):
         cfg = self.config
         async def introspect(_self, token):
