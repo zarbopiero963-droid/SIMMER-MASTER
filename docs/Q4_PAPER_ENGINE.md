@@ -140,8 +140,8 @@ Che cosa fa:
   `max_daily_loss`, `max_weekly_loss`, `max_monthly_loss`, `max_entries_minute`, `max_entries_day` (come sopra, per tutte le strategie
   insieme, con `ACCOUNT_` davanti all'esito). Ogni comando sostituisce **tutti** i limiti: quello non indicato è tolto. `report` li
   mostra in `limits`. I primi due valgono anche per le coperture, che quindi possono non partire; gli altri solo per gli ingressi
-  delle regole. Nessuno vende o ferma una vendita. Valgono per un conto: due conti hanno limiti separati;
-- **`refuse_opposite`**, sempre in `limit_account` (solo `true`; per toglierlo lo si omette): una regola non compra mentre un'altra
+  delle regole e per gli acquisti di un dutching. Nessuno vende o ferma una vendita. Valgono per un conto: due conti hanno limiti separati;
+- **`refuse_opposite`**, sempre in `limit_account` (solo `true`; per toglierlo lo si omette): una regola o un dutching non compra mentre un'altra
   strategia ha quote dell'esito opposto dello **stesso** mercato del provider (`OPPOSITE_HELD`). Due mercati diversi della stessa
   partita non sono riconosciuti come opposti. Le coperture non contano, né come acquisto né come posizione. Se un mercato non è
   associato al provider non si può dire: `OPPOSITE_UNKNOWN`, e non compra;
@@ -156,13 +156,17 @@ Che cosa fa:
   mercati, ciascuno con un book ancora valido; ogni mercato compra sul **proprio book successivo**, mai a un prezzo che porterebbe l'insieme
   sopra `max_total`. **Non è un acquisto unico:** un insieme può restare incompleto. Dopo `complete_within_s` parte l'avviso critico
   `DUTCH_INCOMPLETE` e, come scelto in `if_incomplete`, ciò che c'è si tiene (`KEEP`) o si vende (`SELL`). La scadenza si controlla al primo
-  book di una sua gamba attiva: senza book, o con il gruppo sospeso, l'avviso arriva dopo. Se un mercato finisce prima, arriva subito. Con un mercato fermo, finito o
+  book di una sua gamba attiva: senza book, o con il gruppo sospeso, l'avviso arriva dopo. Se un mercato finisce prima, arriva subito.
+  Se finisce quando nulla è ancora deciso, il gruppo si ferma (`STOPPED`), perché non potrebbe più partire. Con un mercato fermo, finito o
   con un incidente non si compra nessuno degli altri. `start_group`, `suspend_group`, `stop_group` e `remove_group` valgono come per ogni gruppo;
   `close_dutch` vende tutto; `rebalance_dutch` cambia le quote a insiemi fermi, vendendo il di più e comprando ciò che manca.
-  È rifiutata subito se i soldi o i limiti del conto non bastano a comprare tutto il resto (`ENGINE_LIMITS`), se un mercato con quote è finito
+  È rifiutata subito se i soldi o i limiti del conto non bastano a comprare tutto il resto, o ciò che resta è già costato quanto `max_total` permette
+  (`ENGINE_LIMITS`), se una gamba che serve o da vendere non è attiva (`ENGINE_TRANSITION`), se un mercato con quote è finito
   (`ENGINE_MARKET_SETTLED`) o se una gamba ha un cashout in attesa (`ENGINE_DUTCH`). Una quota 0 non richiede prezzi.
+  Prezzi troppo alti, o un incidente che non si chiude in tempo, possono invece lasciarla incompleta: con `SELL` si vende allora tutto.
   **Limiti del conto:** ogni gamba conta come un acquisto in `max_entries_minute` e `max_entries_day`, anche se compra in più parti; un nuovo
-  `rebalance_dutch` che compra conta di nuovo. Un insieme parte solo se c'è posto per tutte le sue gambe. Tutti i limiti del conto valgono a
+  `rebalance_dutch` che compra conta di nuovo. Un insieme parte solo se c'è posto per tutte le sue gambe: con
+  `max_entries_minute` più basso del loro numero non partirà mai (`DUTCH_ENTRIES_MINUTE`, con un avviso). Tutti i limiti del conto valgono a
   ogni acquisto, **anche a insieme già cominciato**: se intanto un limite è stato raggiunto, il resto non si compra e alla scadenza decide
   `if_incomplete`. Le vendite non sono mai fermate. Un dutching conta come già spesi i soldi promessi agli
   altri che stanno comprando; le regole ordinarie no, e possono lasciarlo incompleto; lo stesso vale per i

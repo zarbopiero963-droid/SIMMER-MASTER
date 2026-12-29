@@ -315,8 +315,9 @@ class Catalog:
             con.execute("UPDATE readings SET ended_ms=?,complete=?,code=?,absent=? WHERE id=?", (now_ms, code is None, code, absent, reading))
             con.execute("DELETE FROM readings WHERE provider=? AND id<=? AND id NOT IN (SELECT max(id) FROM readings WHERE complete=1 GROUP BY provider,scope)"
                         " AND id NOT IN (SELECT id FROM readings WHERE provider=? ORDER BY id DESC LIMIT ?)", (provider, reading, provider, _KEPT_READINGS))
-            self._forget(con, con.execute(f"SELECT i.provider,i.kind,i.id FROM items i WHERE i.provider=? AND i.last_ms<? AND NOT {_SHOWN}",
-                                          (provider, now_ms - keep_days * _DAY)).fetchall())
+            if not (code or "").startswith(("MEMORY_", "DISK_")):  # without room for work, that of forgetting waits as well
+                self._forget(con, con.execute(f"SELECT i.provider,i.kind,i.id FROM items i WHERE i.provider=? AND i.last_ms<? AND NOT {_SHOWN}",
+                                              (provider, now_ms - keep_days * _DAY)).fetchall())
             return absent
 
     def again(self, provider, scope, at_ms):

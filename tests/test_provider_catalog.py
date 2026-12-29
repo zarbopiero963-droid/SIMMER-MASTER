@@ -840,6 +840,11 @@ class KeeperTests(Base):
                     self.assertEqual(self.ids("MARKET")[0], "E1-1")
         self.now += HOUR
         self.assertEqual((self.read(FakeKalshi([event("E1")], [event("E2")])), self.ids("MARKET")), (None, ["E1-1", "E2-1"]))
+        self.read(FakeKalshi([event("E1")]))
+        known = lambda: len(self.catalog.search("MARKET", observed=None)["items"])
+        self.now += 40 * 24 * HOUR
+        for code, left in (("MEMORY_BELOW_FLOOR", 2), ("MEMORY_UNKNOWN", 2), ("DISK_BELOW_FLOOR", 2), ("DISK_UNKNOWN", 2), ("CATALOG_FULL", 1)):
+            self.assertEqual((self.read(FakeKalshi([event("E1")]), room=lambda: code), known()), (code, left))
 
     def test_room(self):
         floors = {"memory_mib": 0, "disk_mib": 0, "most_mib": 1024, "keep_days": 30}
@@ -848,6 +853,8 @@ class KeeperTests(Base):
             with self.subTest(change=change, memory=memory, disk=disk), patch.object(service, "host_memory_counters", lambda: (None, memory)), patch.object(
                     service.shutil, "disk_usage", lambda _: type("U", (), {"free": disk})):
                 self.assertEqual(service.room(self.folder, self.catalog, **floors | change), code)
+        with patch.object(service.shutil, "disk_usage", side_effect=OSError):
+            self.assertEqual(service.room(self.folder, self.catalog, **floors | {"disk_mib": 1}), "DISK_UNKNOWN")
         with patch.object(Catalog, "size", lambda _: 1 << 20):
             self.assertEqual(service.room(self.folder, self.catalog, **floors | {"most_mib": 1}), "CATALOG_FULL")
         self.assertGreater(self.catalog.size(), 0)

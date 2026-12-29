@@ -187,8 +187,10 @@ def create(engine, con, plan, provider, now_ms):
             terms = settings["dutch"]
             if type(terms) is not dict or type(terms.get("shares")) is not dict or off or row["selection"] is not None:
                 raise _error("ENGINE_TRANSFER")
-            if over := sorted(old for old in terms["shares"] if type(old) is str and old not in row["markets"] and old not in plan["markets"]):
-                left.append({"group": new, "finished": over})  # when it was written they had their result: it could never be whole
+            over = {old for old in terms["shares"] if old not in row["markets"] and old not in plan["markets"]}
+            terms = terms | {"shares": {old: number for old, number in terms["shares"].items() if number or old not in over}}  # with no shares it is not needed
+            if len(terms["shares"]) < 2 or not over.isdisjoint(terms["shares"]):
+                left.append({"group": new, "finished": sorted(over)})  # when it was written they had their result: it could never be whole
                 continue
             here = {old: market(old) for old in terms["shares"]}
             if None in here.values():

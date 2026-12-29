@@ -65,7 +65,7 @@ class NoticeTests(EngineTests):
     def test_the_reasons_that_are_told(self):
         limits = {"DAILY_LOSS", "WEEKLY_LOSS", "MONTHLY_LOSS", "ENTRIES_DAY"}
         self.assertEqual(module._TOLD, limits | {"ACCOUNT_" + name for name in limits} | {
-            "BUDGET", "GROUP_BUDGET", "MARKET_BUDGET", "SHARED_BUDGET", "MAX_FEE", "OPPOSITE_HELD", "OPPOSITE_UNKNOWN", "DAILY_TARGET", "DRAWDOWN", "CYCLES", "MIN_STAKE",
+            "DUTCH_ENTRIES_MINUTE", "BUDGET", "GROUP_BUDGET", "MARKET_BUDGET", "SHARED_BUDGET", "MAX_FEE", "OPPOSITE_HELD", "OPPOSITE_UNKNOWN", "DAILY_TARGET", "DRAWDOWN", "CYCLES", "MIN_STAKE",
             "LOSSES_IN_A_ROW", "WINS_IN_A_ROW", "ACCOUNT_OPEN_COST", "ACCOUNT_MIN_CASH", "ACCOUNT_POSITIONS", "EXIT_DEPTH_INSUFFICIENT"})
 
     def test_a_note_can_have_less_patience_with_a_busy_ledger(self):

@@ -105,7 +105,7 @@ _CRITICAL = ("BACKUP_FAILED", "DUTCH_INCOMPLETE", "FEED_DENIED", "INCIDENT_OPENE
 _IS_CRITICAL = ("(kind IN (%s) OR kind='SERVICE_STARTED' AND json_extract(detail,'$.after_crash') OR kind='SERVICE_STOPPED' AND json_extract(detail,'$.code')"
                 " IS NOT NULL OR kind='NOT_EXECUTED' AND (json_extract(detail,'$.reason')='EXIT_DEPTH_INSUFFICIENT' OR json_extract(detail,'$.hedge')))" % ",".join(f"'{kind}'" for kind in _CRITICAL))
 # Told once for each position: a limit that stopped a purchase, or a book too thin to work out the protections.
-_TOLD = {"BUDGET", "GROUP_BUDGET", "MARKET_BUDGET", "SHARED_BUDGET", "MAX_FEE", "OPPOSITE_HELD", "OPPOSITE_UNKNOWN", "DAILY_TARGET", "DRAWDOWN", "CYCLES", "MIN_STAKE",
+_TOLD = {"DUTCH_ENTRIES_MINUTE", "BUDGET", "GROUP_BUDGET", "MARKET_BUDGET", "SHARED_BUDGET", "MAX_FEE", "OPPOSITE_HELD", "OPPOSITE_UNKNOWN", "DAILY_TARGET", "DRAWDOWN", "CYCLES", "MIN_STAKE",
          "LOSSES_IN_A_ROW", "WINS_IN_A_ROW", "ACCOUNT_OPEN_COST", "ACCOUNT_MIN_CASH", "ACCOUNT_POSITIONS", "EXIT_DEPTH_INSUFFICIENT",
          *(prefix + name for prefix in ("", "ACCOUNT_") for name in ("DAILY_LOSS", "WEEKLY_LOSS", "MONTHLY_LOSS", "ENTRIES_DAY"))}
 # Patience with a ledger another process holds: feeds and protections wait meanwhile, notices are tried again.
@@ -483,12 +483,14 @@ class PaperStrategyEngine:
             answer.append((pool, spec, {row[0] for row in mine}, sum((row[1] for row in mine), _ZERO), sum((row[2] for row in mine), _ZERO)))
         return answer
 
-    def _opposite(self, con, row):
-        """Why a rule cannot buy here: another strategy holds the other outcome of this market. A hedge holds it on purpose."""
+    def _opposite(self, con, row, together=None):
+        """Why a rule cannot buy here: another strategy holds the other outcome of this market. A hedge holds it on purpose.
+
+        ``together``: the dutch of this leg, whose others are held on purpose as well."""
         market = "SELECT provider,reference FROM ps_markets WHERE token=?"
         mine = con.execute(market, (row["token"],)).fetchone()
-        for token, in con.execute("SELECT DISTINCT token FROM ps_strategies WHERE qty!='0' AND token!=? AND json_extract(spec,'$.hedge') IS NULL",
-                                  (row["token"],)).fetchall():
+        for token, in con.execute("SELECT DISTINCT token FROM ps_strategies WHERE qty!='0' AND token!=? AND json_extract(spec,'$.hedge') IS NULL"
+                                  " AND coalesce(json_extract(spec,'$.group')!=?,1)", (row["token"], together)).fetchall():
             other = con.execute(market, (token,)).fetchone()
             if None in (mine, other):
                 return "OPPOSITE_UNKNOWN"

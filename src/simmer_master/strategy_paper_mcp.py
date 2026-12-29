@@ -186,7 +186,7 @@ ACTIONS = {
                      {"group": _TEXT, "shares": _SHARES, "stake": _NUMBER, "max_total": _NUMBER,
                       "complete_within_s": {"type": "integer", "minimum": 10, "maximum": 86400}, "if_incomplete": {"type": "string", "enum": ["KEEP", "SELL"]}}, ()),
     "rebalance_dutch": ("run", "New shares for the sets already bought: what is too much is sold, what is missing is bought, within the same time and at most at 'max_total' a set. 0 sells that leg. Refused at once"
-                        " when the account could not buy all of it, a market with shares has ended, or a leg has a cashout waiting.",
+                        " when the account could not buy all of it, a market with shares has ended, a leg is not running, or has a cashout waiting. If prices rise or an incident stays open it can still end incomplete.",
                         {"group": _TEXT, "shares": _SHARES, "max_total": _NUMBER}, ()),
     "close_dutch": ("run", "Sell every leg of a dutch, each on its next book. 'stopped' names those that cannot be sold because they are stopped.", {"group": _TEXT}, ()),
     "create_group": ("strategies", "Create a stopped configuration for several markets that share one budget.", _GROUP, _OPTIONAL),

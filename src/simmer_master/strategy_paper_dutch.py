@@ -91,11 +91,20 @@ def halted(con):
 
 
 def settled(engine, con, token, now_ms):
-    """A market is about to be closed: a set still without some of its shares can no longer have them."""
-    for name, in con.execute("SELECT id FROM ps_dutches WHERE stage='OPENING' AND id IN (SELECT json_extract(spec,'$.group') FROM ps_strategies"
+    """A market is about to be closed: a set still without some of its shares can no longer have them, and one not begun never will."""
+    for name, in con.execute("SELECT id FROM ps_dutches WHERE stage IN ('WAITING','OPENING') AND id IN (SELECT json_extract(spec,'$.group') FROM ps_strategies"
                              " WHERE token=? AND state!='REMOVED') ORDER BY id", (token,)).fetchall():
-        _, spec, _, sets, _, legs = _read(engine, con, name)
-        if any(share and row["token"] == token for row, share in legs):
+        _, spec, stage, sets, _, legs = _read(engine, con, name)
+        if not any(share and row["token"] == token for row, share in legs):
+            continue
+        if stage == "WAITING":
+            if engine._group(con, name)[2] != "STOPPED":
+                for row, _ in legs:
+                    if row["state"] != "STOPPED":
+                        engine._change(con, row, "stop", now_ms)
+                con.execute("UPDATE ps_groups SET state='STOPPED' WHERE id=?", (name,))
+                engine._event(con, None, now_ms, "GROUP_STOPPED", detail={"group": name, "why": "MARKET_SETTLED"})
+        else:
             _over(engine, con, name, spec["dutch"], sets, _missing(sets, legs), now_ms)
 
 
@@ -124,10 +133,14 @@ def rebalance(engine, con, group, shares, max_total, now_ms):
     if con.execute("SELECT 1 FROM ps_cashouts WHERE status='WAITING' AND strategy IN (SELECT value FROM json_each(?))",
                    (json.dumps([row["id"] for row, _ in legs]),)).fetchone():
         raise _error("ENGINE_DUTCH")  # what it is about to sell would be bought again
+    if any(row["state"] != "RUNNING" and (shares[_market(row)] or Fraction(row["qty"])) for row, _ in legs):
+        raise _error("ENGINE_TRANSITION")  # it would neither buy nor sell
     if more := [row for row, _ in legs if sets * shares[_market(row)] > Fraction(row["qty"])]:
         # Refused now, whole: begun and left without money, it could end by selling what was complete.
         cost = _decimal(max_total) * sets - sum((Fraction(row["basis"]) for row, _ in legs), _ZERO)
-        if cost > _room(engine, con, name, new, legs, now_ms) or _refused(engine, con, more, now_ms):
+        # What stays after the sales was already paid: with that alone over the most, nothing more could ever be bought.
+        kept = sum((Fraction(row["basis"]) * min(1, sets * shares[_market(row)] / Fraction(row["qty"])) for row, _ in legs if Fraction(row["qty"])), _ZERO)
+        if kept >= _decimal(max_total) * sets or cost > _room(engine, con, name, new, legs, now_ms) or _refused(engine, con, name, more, now_ms):
             raise _error("ENGINE_LIMITS")
     con.execute("UPDATE ps_groups SET spec=? WHERE id=?", (_json(new), name))
     con.execute("UPDATE ps_dutches SET stage='OPENING',deadline=? WHERE id=?", (now_ms + old["complete_within_s"] * 1000, name))
@@ -188,19 +201,21 @@ def _entered(con, row, deadline):
                        (row["id"], deadline)).fetchone() is not None
 
 
-def _refused(engine, con, rows, now_ms, deadline=None):
+def _refused(engine, con, name, rows, now_ms, deadline=None):
     """Why the account does not allow a purchase of each of these: all of them, because one alone is not what was asked.
 
     ``deadline``: that of the purchase under way; a leg that already began in it is not one more entry."""
     new = sum(deadline is None or not _entered(con, row, deadline) for row in rows)
     limits = engine._limits(con)
+    if new > limits.get("max_entries_minute", new):
+        return "DUTCH_ENTRIES_MINUTE"  # a minute from now it will be the same: somebody has to know
     if reached := engine._too_much(con, None, limits, now_ms, new):
         return "ACCOUNT_" + reached
     if limits.get("max_open_positions") and sum(not Fraction(row["qty"]) for row in rows) + con.execute(
             "SELECT count(*) FROM ps_strategies WHERE qty!='0' AND json_extract(spec,'$.hedge') IS NULL").fetchone()[0] > limits["max_open_positions"]:
         return "ACCOUNT_POSITIONS"
     if limits.get("refuse_opposite"):
-        return next(filter(None, (engine._opposite(con, row) for row in rows)), None)
+        return next(filter(None, (engine._opposite(con, row, name) for row in rows)), None)
     return None
 
 
@@ -239,7 +254,7 @@ def step(engine, con, row, spec, snapshot, asks, now_ms, blocked):
         unit = sum((cost[leg["id"]] * share for leg, share in wanted), _ZERO)
         if unit > _decimal(terms["max_total"]):
             return ["DUTCH_TOO_DEAR"]
-        if refused := _refused(engine, con, [leg for leg, _ in wanted], now_ms):
+        if refused := _refused(engine, con, name, [leg for leg, _ in wanted], now_ms):
             return [refused]
         # By the most a set may cost, not by what it costs now: the legs not bought yet can still become that dear.
         sets = max(0, int(min(_decimal(terms["stake"]), _room(engine, con, name, whole, legs, now_ms)) / _decimal(terms["max_total"])))
@@ -263,7 +278,7 @@ def step(engine, con, row, spec, snapshot, asks, now_ms, blocked):
     if broken:
         return ["ENTRY_BLOCKED"]
     # Its limits hold at every purchase, also when the set has begun: what is incomplete at the end is kept or sold, as was chosen.
-    if refused := _refused(engine, con, [leg for leg, _ in legs if missing[leg["id"]] > 0], now_ms, deadline):
+    if refused := _refused(engine, con, name, [leg for leg, _ in legs if missing[leg["id"]] > 0], now_ms, deadline):
         return [refused]
     cost = _asks(engine, con, legs, now_ms, row["id"], asks)
     if any(missing[leg["id"]] > 0 and leg["id"] not in cost for leg, _ in legs):
