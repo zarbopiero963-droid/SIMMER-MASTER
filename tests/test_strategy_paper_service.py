@@ -1431,7 +1431,7 @@ class LocalSafetyRegressionTests(ServiceCase):
         source.event = "KXTEST-26"
         self.assertEqual((await ask(0), codes()), ((None, 1), ["START_UNKNOWN"]))
         self.world.milestones[0] |= {"type": "tennis_match", "start_date": "2026-12-28T21:00:00Z"}
-        self.assertEqual([await ask(after) for after in (15, 299, 1)], [(3600000, 2), (3600000, 2), (3600000, 3)])
+        self.assertEqual([await ask(after) for after in (60, 299, 1)], [(3600000, 2), (3600000, 2), (3600000, 3)])
         self.world.milestones[0]["start_date"] = "2026-12-28T22:00:00Z"
         self.assertEqual(await ask(300), (7200000, 4))  # moved by an hour
         self.world.game_http = 500
@@ -1439,7 +1439,7 @@ class LocalSafetyRegressionTests(ServiceCase):
         self.world.game_http, self.world.milestones, good = 200, [], self.world.milestones
         self.assertEqual(await ask(300), (None, 6))
         self.world.milestones = good
-        self.assertEqual([await ask(15), await ask(-20)], [(7200000, 7), (7200000, 8)])  # a clock put back: read again
+        self.assertEqual([await ask(60), await ask(-20)], [(7200000, 7), (7200000, 8)])  # a clock put back: read again
         with patch.object(service_module, "_GAME_NOTE_EVERY_S", 0):
             for self.world.milestones in ([], [], good, []):
                 await ask(300)
@@ -1503,8 +1503,31 @@ class LocalSafetyRegressionTests(ServiceCase):
         self.assertEqual([await ask(after, *new, http=500) for after in (15, 44, 1)], [(1440, 0), (1440, 0), (1440, 1)])
         self.assertEqual(await ask(-3600, *new), (1440, 1))  # a clock put back does not wait
         self.assertEqual(await ask(300, old[0], None), (None, 1))
+        self.assertEqual([await ask(after, old[0], None) for after in (59, 1)], [(None, 0), (None, 1)])  # nor when it is not published
         self.assertEqual([row["code"] for row in engine.events() if row["kind"] == "GAME_UNAVAILABLE"],
                          ["GAME_TIME_AHEAD", "PROVIDER_HTTP_ERROR", "START_UNKNOWN"])
+
+    async def test_kalshi_a_rule_that_is_off_does_not_ask_for_the_game(self):
+        """#280 R1 N1: its route refuses, and prices, protections and a new start of the program go on."""
+        engine = self.open("KALSHI")
+        self.add(engine, "KALSHI", start=False, stop_loss="0.3", rules=[
+            branch({"op": "GTE", "field": "goals_home", "value": 0}, name="goals"), branch({"op": "GTE", "field": "minutes_to_start", "value": 1}, name="start"),
+            branch(CHEAP, name="price")])
+        for rule in ("goals", "start"):
+            engine.switch_rule("s", rule=rule, on=False, now_ms=now())
+        engine.change("s", "start", now_ms=now())
+        self.world.game_http = 403
+        with self.fast():
+            async with self.running(self.service(kalshi=engine)):
+                await self.until(lambda: self.strategy(engine)["quantity"] == "2")
+            engine = self.open("KALSHI")
+            async with self.running(self.service(kalshi=engine)):
+                self.world.kalshi = {"yes_dollars": [["0.1000", "50.00"]], "no_dollars": [["0.8500", "50.00"]]}
+                await self.until(lambda: self.strategy(engine)["quantity"] == "0")
+                self.assertEqual((self.world.game_gets, self.program.status()["feeds"][0]["state"]), (0, "UP"))
+                engine.switch_rule("s", rule="start", on=True, now_ms=now())  # wanted again: a refusal is a refusal
+                await self.until(lambda: self.program.status()["feeds"][0]["state"] == "DENIED")
+                self.assertEqual(self.world.game_gets, 1)
 
     async def test_kalshi_a_rule_on_the_start_decides_a_trade(self):
         engine = self.open("KALSHI")

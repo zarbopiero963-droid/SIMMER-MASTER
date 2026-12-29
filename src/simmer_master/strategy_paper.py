@@ -29,7 +29,8 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # it then refuses the account instead of trading without that limit. 2: the settings added after the first release.
 # 3: daily target, losses in a row, longest holding and hours of entry. 4: the start of the game and the change of a price in a rule.
 # 5: slippage, pause after a position, depth in a rule, rules switched off.
-_VERSION = 5
+# 6: markets that a search must not add.
+_VERSION = 6
 _SCHEMA = (
     "CREATE TABLE ps_engine (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, halted INTEGER NOT NULL, halts INTEGER NOT NULL)",
     "CREATE TABLE ps_strategies (id TEXT PRIMARY KEY, token TEXT NOT NULL, spec TEXT NOT NULL, state TEXT NOT NULL,"
@@ -122,9 +123,9 @@ RULE_FIELDS = GAME_FIELDS | {f"{side}_change_{window}": Field("decimal", timedel
     name: Field("decimal", timedelta()) for name in ("bid_depth", "ask_depth")}
 
 
-def uses_game(recipe, fields=GAME_FIELDS):
-    """Whether any condition of a valid recipe reads the game."""
-    return any(_reads(branch.condition.root, fields=fields) for branch in compile_replay_strategy({"market": "m"} | recipe, RULE_FIELDS)[1])
+def uses_game(recipe, fields=GAME_FIELDS, off=()):
+    """Whether any condition of a valid recipe reads the game, except in the rules switched off."""
+    return any(branch.name not in off and _reads(branch.condition.root, fields=fields) for branch in compile_replay_strategy({"market": "m"} | recipe, RULE_FIELDS)[1])
 
 
 def _reads(node, ops=None, fields=GAME_FIELDS):
@@ -1094,10 +1095,14 @@ class PaperStrategyEngine:
         stream = (OfflineRuleStream.from_checkpoint(branches, json.loads(row["rules"])) if row["rules"]
                   else OfflineRuleStream(branches))
         at = _EPOCH + timedelta(milliseconds=stamp)
-        action, _, examined, _ = stream.advance(self._fields(bids, asks, at) | game, at=at, refuse="buy" if refused else None,
+        if not refused and self._cooling(con, row, spec, now_ms):  # as outside the hours: the rule is not spent
+            refused = "COOLDOWN"
+        # Nor is a sale, which without shares would be spent for nothing and be missing from the next position.
+        refuse = () if not refused else ("buy",) if Fraction(self._row(con, row["id"])["qty"]) else ("buy", "sell")
+        action, _, examined, _ = stream.advance(self._fields(bids, asks, at) | game, at=at, refuse=refuse,
                                                off=spec.get("off", ()))
         decided = None
-        if stream.refused:
+        if "buy" in stream.refused:
             outcome.append(refused)
         if action is not None and not _EXITS & set(outcome):
             decided = _json({"side": action.action.upper(), "quantity": str(action.quantity), "decided_ms": stamp, "rule": examined[-1]["rule_id"],
@@ -1148,9 +1153,15 @@ class PaperStrategyEngine:
             if not held:
                 opened = stamp
             held += Fraction(filled) if side == "BUY" else -Fraction(filled)
-            if not held:
+            if not held and side == "SELL":  # accounts of old programs have purchases of nothing
                 closed = stamp
         return opened, closed
+
+    def _cooling(self, con, row, spec, now_ms):
+        if not spec.get("cooldown_minutes"):
+            return False
+        closed = self._turns(con, row["id"])[1]
+        return closed is not None and now_ms - closed < spec["cooldown_minutes"] * 60000
 
     def _losses(self, con, row, spec):
         """Positions closed at a loss one after the other since the last start of the strategy, or of its whole group.
@@ -1195,10 +1206,8 @@ class PaperStrategyEngine:
             return "DAILY_TARGET"
         if spec.get("max_losses") and self._losses(con, row, spec) >= spec["max_losses"]:
             return "LOSSES_IN_A_ROW"
-        if spec.get("cooldown_minutes"):
-            closed = self._turns(con, row["id"])[1]
-            if closed is not None and now_ms - closed < spec["cooldown_minutes"] * 60000:
-                return "COOLDOWN"
+        if self._cooling(con, row, spec, now_ms):  # closed after the decision
+            return "COOLDOWN"
         cap = None
         if spec.get("max_slippage"):
             if not pending["ask"]:
@@ -1573,7 +1582,7 @@ class PaperStrategyEngine:
         with self._ledger._connect() as con:
             specs = [json.loads(spec) for token in tokens for spec, in con.execute(
                 "SELECT spec FROM ps_strategies WHERE token=? AND state='RUNNING'", (token,))]
-        return tuple(any("hedge" not in spec and uses_game(spec["recipe"], fields) for spec in specs)  # a hedge has no rules
+        return tuple(any("hedge" not in spec and uses_game(spec["recipe"], fields, spec.get("off", ())) for spec in specs)  # a hedge has no rules
                      for fields in (_LIVE_FIELDS, ("minutes_to_start",)))
 
     @staticmethod

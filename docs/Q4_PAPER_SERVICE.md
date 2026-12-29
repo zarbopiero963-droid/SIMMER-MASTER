@@ -374,7 +374,7 @@ non è in questa tabella viene rifiutato.
 - **`minutes_to_start`** è l'orario in calendario, non il fischio d'inizio: con un ritardo diventa negativo a partita non
   cominciata, e se il provider sposta la partita segue il nuovo orario. Esempio: solo nell'ultima ora prima dell'inizio, `BETWEEN` 0 e 59 (a 60 minuti e mezzo il valore è ancora 60). Fonte Polymarket:
   orario del mercato, solo se il suo unico evento pubblica lo stesso; letto ogni 15 secondi circa; una risposta con `updatedAt` più vecchio di una già vista è ignorata. Fonte Kalshi: `start_date`
-  dell'unica `milestone` dell'evento; letto ogni 5 minuti circa, o dopo un minuto se la lettura fallisce; anche qui una pagina con `last_updated_ts` più vecchio è ignorata.
+  dell'unica `milestone` dell'evento; letto ogni 5 minuti circa, o dopo un minuto se la lettura fallisce o l'orario non è pubblicato; anche qui una pagina con `last_updated_ts` più vecchio è ignorata.
   Quest'ordine resta se il feed si riapre, non dopo un riavvio del programma. Se manca la condizione è sconosciuta (`GAME_UNAVAILABLE`,
   codice `START_UNKNOWN`); se la lettura fallisce l'ultimo orario vale ancora 10 minuti.
 - **Ordine dei rami:** si valutano dall'alto e un ramo sconosciuto ferma quelli sotto. Mettere le regole sulla partita
@@ -392,6 +392,21 @@ non è in questa tabella viene rifiutato.
 
 Kalshi e Polymarket. Un gruppo appartiene a un solo provider, quello del suo conto; SX Bet non
 ha ancora un feed. `side`, `from_h`, `within_h` e `start` valgono per entrambi.
+
+Esclusioni, facoltative, per entrambi; vincono sempre sugli altri filtri e lo stato le conta in `EXCLUDED`:
+
+- `exclude`: fino a 200 codici da non aggiungere. Kalshi: ticker dell'evento, cioè tutti i suoi mercati,
+  o del singolo mercato. Polymarket: `condition`, in minuscolo;
+- `exclude_outcomes`: fino a 50 testi. Kalshi: il testo dell'esito YES. Polymarket: `groupItemTitle` o,
+  nei mercati fra due nomi, anche uno dei due. Se il testo da confrontare non è pubblicato, il mercato è
+  escluso. Vale per il singolo mercato: per escludere una partita intera su Kalshi serve, in `exclude`, il ticker
+  dell'evento di ognuna delle serie indicate.
+
+Maiuscole e spazi non contano; per il resto il testo deve essere quello pubblicato. **Un errore di scrittura non è
+segnalato: se `EXCLUDED` resta a zero, l'esclusione non ha trovato nulla.** Su Polymarket, un mercato escluso in un
+protocollo lo è anche nell'altro; il conteggio è di righe, quindi può valere due.
+
+Un'esclusione vale per le aggiunte future: i mercati già nel gruppo restano.
 
 ### Kalshi
 

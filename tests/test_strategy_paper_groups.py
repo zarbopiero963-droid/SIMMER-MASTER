@@ -206,6 +206,14 @@ class GroupTests(Base):
         self.step("b", 4), self.step("b", 5)
         self.assertEqual(F(self.of("g.b")["basis"]), 1)  # the other market is not touched
 
+    def test_a_rule_of_the_group_is_not_one_of_its_hedges(self):
+        """#280 R1 N5."""
+        self.group("a", start=False)
+        self.engine.create_hedge("h", parent="g.a", token="na", loss="0.2", ratio="1", budget="5", now_ms=1)
+        rule = self.total()["settings"]["recipe"]["branches"][0]["id"]
+        self.engine.switch_group_rule("g", rule=rule, on=False, now_ms=1)
+        self.assertEqual((self.of("g.a")["settings"]["off"], bool(self.of("h")["settings"]["off"])), ([rule], False))
+
     def test_what_a_hedge_lost_is_no_longer_there_for_its_market(self):
         self.group("a", budget="9", market_budget="1.5", start=False)
         self.engine.create_hedge("h", parent="g.a", token="na", loss="0.2", ratio="1", budget="5", now_ms=1)
