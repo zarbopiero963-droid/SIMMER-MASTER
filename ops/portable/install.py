@@ -963,10 +963,14 @@ def main() -> None:
                 raise ValueError("Invalid bundle path") from None
             app, wheels = read_bundle(bundle, opt.manifest_sha256)
         except (ValueError, OSError, RecursionError) as exc:
-            # Preserve the fixed legacy directory-denial diagnostic, never raw exception text.
-            reason = (": Invalid wheelhouse directory"
-                      if type(exc) is ValueError and exc.args == ("Invalid wheelhouse directory",)
-                      else "")
+            # Preserve both fixed diagnostics required by the legacy verifier tests.
+            # No exception text or user-controlled values are printed.
+            reason = ""
+            if type(exc) is ValueError:
+                if exc.args == ("Invalid wheelhouse directory",):
+                    reason = ": Invalid wheelhouse directory"
+                elif exc.args == ("Manifest SHA-256 mismatch",):
+                    reason = ": Manifest SHA-256 mismatch"
             print("WHEELHOUSE_VERIFICATION_FAILED" + reason, file=sys.stderr)
             raise SystemExit(2) from None
         print(json.dumps({"application_wheel": app, "verified_wheels": len(wheels), "installed": False}))
