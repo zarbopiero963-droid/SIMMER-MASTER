@@ -179,7 +179,13 @@ simmer-master-paper-service restore --config C --source CARTELLA_DEL_BACKUP
   `NOT_THE_OWNER_OF_THE_LEDGERS`, `request` e `backup` `INVALID_CONFIGURATION_OR_REQUEST`. Serve spazio per
   due copie dei ledger, più una per ogni tentativo interrotto: ciò che c'era viene tolto solo dopo aver controllato
   la copia nuova.
-- Ripristina tutti i conti o nessuno. Appena comincia scrive `paper-restore.unfinished` nella
+- Con `--account NOME` rimette **un solo conto**: il suo ledger deve mancare e i suoi valori devono essere quelli della copia; gli
+  altri conti restano come sono, anche se la copia ne contiene di più o di meno. Tutto il resto vale come per il ripristino intero.
+  Se manca anche il ledger di altri conti configurati, il conto torna a posto ma il programma resta chiuso (`RESTORE_INCOMPLETE`), e la
+  risposta li elenca in `still_missing`: si rimettono uno alla volta, anche da copie diverse. Se la copia non contiene uno di quelli che
+  mancano, il comando è rifiutato (`OTHER_LEDGERS_MISSING`): cominciare da quello, con una copia che lo contiene, o toglierlo dalla
+  configurazione se non è mai stato aperto.
+- Senza `--account` ripristina tutti i conti o nessuno. Appena comincia scrive `paper-restore.unfinished` nella
   cartella dei ledger e lo toglie solo a ripristino riuscito. Se si interrompe o fallisce, anche
   per una copia danneggiata, tutti i comandi, `status` compreso, e il server MCP di gestione
   rispondono `RESTORE_INCOMPLETE`: nessun conto può nascere vuoto. Il server di sola ispezione non
@@ -208,6 +214,44 @@ simmer-master-paper-service restore --config C --source CARTELLA_DEL_BACKUP
 - Il backup contiene solo i ledger. Configurazione e permessi dei client MCP sono file del
   proprietario, da conservare a parte. Le copie non sono cifrate: contengono strategie e
   conti simulati, nessuna credenziale.
+
+### Copie automatiche
+
+Facoltative, spente se non si aggiunge alla configurazione:
+
+```json
+"copies": {"folder": "/percorso/privato/copie", "every_hours": 24, "keep": 7}
+```
+
+- La cartella deve esistere, essere privata (`0700`) e stare **fuori** da `root`. `every_hours` da 1 a 744, `keep` da 1 a 100.
+  Con l'unità systemd fornita deve essere scrivibile dal servizio: per esempio una seconda voce di `StateDirectory`.
+- Mentre lavora, il programma scrive `copy-<millisecondi UTC>` quando l'ultima è abbastanza vecchia. Feed e protezioni continuano, ma possono aspettare un
+  attimo mentre la copia viene controllata: decimi di secondo con migliaia di ricevute, di più se il registro cresce. È la
+  stessa copia controllata di `backup`; si rimette con `restore`.
+- Solo a copia nuova riuscita toglie le più vecchie oltre `keep`, e solo cartelle `copy-…` con un manifest leggibile: prima quelle con una data
+  futura, fatte con un orologio sbagliato. Toglie anche ciò che ha lasciato un'interruzione: `.old-copy-…`, e `.paper-backup-…` dopo un giorno.
+  Ogni altra cosa resta.
+- Avvisi: `BACKUP_DONE` (ordinario) con il nome della copia; `BACKUP_FAILED` (critico) con un codice fisso, una volta sola finché la causa è la
+  stessa, e riprova dopo un quarto d'ora. `NO_ROOM_FOR_A_COPY`: il disco, tolta la dimensione dei ledger, sarebbe troppo vicino alla soglia di `--min-disk-mib`.
+- Una copia sullo stesso disco non protegge dalla perdita del disco: conservarne una altrove resta compito del proprietario.
+
+## Impostazioni in un file
+
+Le azioni `export_settings` e `import_settings` (con `request` o dal client MCP) portano strategie, gruppi, coperture, mercati e ricerche
+da un conto a un altro, o in un'altra installazione.
+
+- Il documento contiene **solo scelte**: niente posizioni, risultati, stato acceso o spento, limiti del conto, budget condivisi o credenziali.
+- L'importazione crea tutto **fermo**, o nulla: passa gli stessi controlli di ciò che si scrive a mano, budget compreso. Con `only_check` dice
+  che cosa accadrebbe senza creare nulla. Il budget è del conto che riceve: due conti con la stessa strategia da 100 impegnano 200.
+- `names` cambia i nomi, per esempio per duplicare nello stesso conto.
+- **Verso un altro provider** gli esiti non sono gli stessi: vanno prima registrati nel conto che riceve e poi indicati in `markets`
+  (`{"nome nel documento": "nome qui"}`). Senza, la risposta è `imported: false` con `markets_needed`. Di un gruppo restano fuori, elencati in
+  `left_out`, i mercati non indicati e la ricerca automatica, perché i filtri di un provider non significano nulla per un altro. Una soglia di
+  prezzo resta quella scritta: va riletta, il nuovo mercato può avere commissioni e liquidità diverse.
+- `settings_history` mostra le impostazioni attuali e ogni modifica, dalla più recente. Per tornare indietro si danno a `edit` quelle di `before`:
+  `edit` accende tutte le regole, quindi vanno spente di nuovo quelle elencate in `rules_off_before`.
+- `overview` (anche comando: `simmer-master-paper-service overview --config C`) mette i conti uno accanto all'altro e segnala in `same_name` i nomi
+  presenti in più conti, con la somma dei budget.
 
 **Disinstallare e reinstallare senza perdere dati:** fermare il servizio, eseguire `backup`,
 conservare i due file del proprietario, rimuovere il programma. I ledger restano in
@@ -422,10 +466,11 @@ non è in questa tabella viene rifiutato.
   15 secondi circa e solo se una strategia attiva usa questi campi. Una partita alla volta, su un canale separato: una
   risposta lenta non ritarda prezzi e protezioni.
 - **Kalshi non pubblica l'ora del dato.** Il programma usa il dato solo dopo aver visto avanzare il minuto tra due
-  letture, e lo considera vecchio quanto l'ultimo avanzamento. All'avvio serve quindi circa un minuto. Una
+  letture, e lo considera vecchio quanto l'ultimo avanzamento, o quanto l'ultimo punteggio nuovo visto nello stesso minuto: un gol non aspetta il minuto dopo. All'avvio serve quindi circa un minuto. Una
   risposta inutilizzabile, una pausa oltre 180 secondi o l'orologio locale portato indietro non provano un avanzamento. Dopo
   180 secondi di minuto fermo la condizione è sconosciuta: succede sempre nell'intervallo, dopo i primi tre minuti. Un
-  ritardo costante della fonte non si può riconoscere.
+  ritardo costante della fonte non si può riconoscere. Se nello stesso minuto torna un punteggio già superato, può essere una pagina vecchia o
+  un gol annullato: il dato è sconosciuto (`GAME_SCORE_UNCERTAIN`) finché non torna l'ultimo punteggio o il minuto non avanza.
   Prove su ordine casa-trasferta e formati: `evidence/kalshi-soccer-20261228/README.md`.
 - Periodi accettati: `1H`, `HT`, `2H` su Polymarket; `1st`, `Halftime`, `2nd` su Kalshi. **Supplementari e rigori restano sconosciuti**, perché non è noto come li scriva
   il provider. Nell'intervallo il punteggio c'è, il minuto no.
@@ -433,7 +478,7 @@ non è in questa tabella viene rifiutato.
   180 secondi rende la condizione **sconosciuta**: la regola non decide. Lo stesso vale prima dell'inizio e a
   partita finita. Il perché è nell'evento `GAME_UNAVAILABLE`, che si legge con `events`: `SPORT_UNSUPPORTED`,
   `GAME_NOT_LIVE`, `GAME_PERIOD_UNSUPPORTED`, `GAME_TIME_UNKNOWN`, `GAME_TOO_OLD`,
-  `GAME_TIME_AHEAD` (orario del provider nel futuro), solo Kalshi `GAME_UNKNOWN` (nessuna partita, o più di una, per
+  `GAME_TIME_AHEAD` (orario del provider nel futuro), solo Kalshi `GAME_SCORE_UNCERTAIN` (vedi sopra), `GAME_UNKNOWN` (nessuna partita, o più di una, per
   quell'evento) e `GAME_SIDES_UNCLEAR` (la fonte segnala squadre invertite), o il codice dell'errore di lettura. Lo stesso motivo si registra
   al massimo una volta ogni 10 minuti per mercato.
   Se manca solo il minuto o solo il punteggio non c'è un evento.

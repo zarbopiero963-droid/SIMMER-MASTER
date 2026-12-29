@@ -2,6 +2,8 @@
 from datetime import datetime, timedelta, timezone
 from fractions import Fraction as F
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 from simmer_master import strategy_paper as module
@@ -121,6 +123,20 @@ class ExpressionTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "TemporalEvaluator"):
             evaluate(compiled, seen(goals=1), at=NOW)
 
+    def test_one_observation_that_says_two_things_is_not_a_change(self):
+        """Codex 8193467389, on #298: 0, 1, 0, 1 with one timestamp gave a change every time."""
+        compiled = rule({"op": "CHANGED", "field": "goals", "max_gap_s": 100})
+        for restart in (False, True):
+            engine, got = TemporalEvaluator(compiled), []
+            for second, at, value in ((1, 0, 0), (2, 0, 1), (3, 0, 0), (4, 0, 1), (5, 5, 1), (6, 5, 0), (7, 5, 1), (8, 4, 0), (9, 9, 1), (10, 10, 0), (11, 10, 0)):
+                made = engine.step(seen(NOW + timedelta(seconds=at), goals=value), at=NOW + timedelta(seconds=second))
+                got.append(made.reason if made.truth is Truth.UNKNOWN else made.truth.value)
+                if restart:
+                    engine = TemporalEvaluator.from_checkpoint(compiled, engine.checkpoint())
+            two = "CONTRADICTORY_OBSERVATION"
+            with self.subTest(restart=restart):
+                self.assertEqual(got, ["NO_CONTIGUOUS_PREDECESSOR", two, "FALSE", two, "TRUE", two, "FALSE", "NONADVANCING_OBSERVATION", "FALSE", "TRUE", "FALSE"])
+
     def test_the_rules_of_before_keep_their_digest(self):
         """The memory of a strategy that runs is bound to it: another one would refuse every evaluation after an update."""
         node = {"op": "AND", "children": [cond("CROSS_ABOVE", "1", "a") | {"max_gap_s": 5}, cond("BETWEEN", ["1", "2"], "b")]}
@@ -157,6 +173,18 @@ class LogicTests(EngineTests):
         for second, at, goals in ((1, 1, 0), (2, 1, 0), (3, 3, 1), (4, 3, 1)):
             got.append(self.engine.step(book(second), now_ms=second * 1000, game=(at * 1000, {"goals_total": goals}))["results"][0]["outcome"])
         self.assertEqual(got, [["NO_ACTION"], ["DECIDED"], ["BUY_FILLED", "DECIDED"], ["BUY_FILLED", "DECIDED"]])
+    def test_a_score_that_contradicts_itself_decides_nothing(self):
+        self.add("s", recipe(branch({"op": "CHANGED", "field": "goals_total", "max_gap_s": 300})))
+        got = []
+        for second, at, goals in ((1, 1, 0), (2, 1, 1), (3, 1, 0), (4, 1, 1), (5, 5, 1), (6, 5, 0), (7, 5, 1)):
+            if second in (3, 7):
+                self.engine = self.reopen()
+                self.engine.arm()
+            got.append(self.engine.step(book(second), now_ms=second * 1000, game=(at * 1000, {"goals_total": goals}))["results"][0]["outcome"])
+        self.assertEqual(got, [["NO_ACTION"]] * 4 + [["DECIDED"], ["BUY_FILLED"], ["NO_ACTION"]])
+        self.assertEqual(self.ledger.state()["receipt_count"], 1)
+
+    def test_a_crossing_of_the_game_is_refused(self):
         for op in ("CROSS_ABOVE", "CROSS_BELOW"):
             with self.assertRaisesRegex(EngineError, "^ENGINE_GAME_CROSS$"):
                 self.add("x", recipe(branch(cond(op, 1, "goals_total") | {"max_gap_s": 5})))
@@ -243,6 +271,23 @@ class LogicTests(EngineTests):
             with self.assertRaisesRegex(EngineError, "^ENGINE_LIMITS$"):
                 self.add("x", **wrong)
         self.add("x", min_stake="10", stake="10", start=False)
+
+    def test_the_least_an_entry_may_cost_counts_the_fee(self):
+        for least, answer in (("2.02", "BUY_FILLED"), ("2.03", "MIN_STAKE")):
+            with self.subTest(least), TemporaryDirectory() as folder:
+                self.root = Path(folder).resolve()
+                self.engine = self.reopen(fee="0.02")
+                self.engine.arm()
+                self.add("s", recipe(branch(cond("GT", 0), quantity=4)), min_stake=least)
+                self.step(1)
+                self.assertEqual(self.step(2)["s"][0], answer)  # 4 at 0.5, and a fee of 0.02 × 0.5 × 0.5 on each
+
+    def test_a_stake_that_shrinks_cannot_go_below_the_least(self):
+        """#298 R1 1: only a result brings the stake back, and without entries there would be none."""
+        less = {"after": "LOSS", "factor": "0.5", "max_steps": 2}
+        with self.assertRaisesRegex(EngineError, "^ENGINE_LIMITS$"):
+            self.add("x", stake="4", min_stake="1.01", stake_progression=less)
+        self.add("x", stake="4", min_stake="1", stake_progression=less, start=False)
 
     def test_profits_go_back_to_work_only_as_far_as_asked(self):
         for share, extra in ((None, 0), ("0.5", 1), ("1", 2)):

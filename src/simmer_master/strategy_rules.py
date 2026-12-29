@@ -463,6 +463,9 @@ def _decide(root, snapshot, now, starts, previous, watermarks, used):
             old = previous.get(path)
             if old is not None and instant < old[1]:
                 return Decision(op, Truth.UNKNOWN, "NONADVANCING_OBSERVATION", node.field)
+            if old is not None and instant == old[1] and value != old[0]:
+                # One observation cannot say two things: the first accepted stays, until a newer one.
+                return Decision(op, Truth.UNKNOWN, "CONTRADICTORY_OBSERVATION", node.field)
             watermarks[path], previous[path] = instant, (value, instant)
             if old is None or instant - old[1] > timedelta(seconds=node.max_gap_s):
                 return Decision(op, Truth.UNKNOWN, "NO_CONTIGUOUS_PREDECESSOR", node.field)

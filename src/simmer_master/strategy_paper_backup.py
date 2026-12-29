@@ -4,7 +4,7 @@ Local files only: no network, credential or order.
 """
 from __future__ import annotations
 
-from contextlib import closing
+from contextlib import closing, suppress
 import hashlib
 import json
 import os
@@ -103,6 +103,44 @@ def backup(config, destination, *, now_ms):
     return {"created_ms": now_ms, "accounts": accounts}
 
 
+_COPY = re.compile(r"copy-([0-9]{13})")  # by the program itself, with the time of each
+_LEFT = re.compile(r"\.old-copy-[0-9]{13}")  # one being removed when the program was cut off
+_CUT = re.compile(r"\.paper-backup-[a-z0-9_]{8}")  # one being made, as by mkdtemp
+_CUT_AFTER_MS = 86_400_000  # nobody is still making it
+
+
+def copies(folder):
+    """The names of the automatic copies in a folder, the oldest first. Anything else there is not ours."""
+    return sorted(name for name in os.listdir(private_dir(folder)) if _COPY.fullmatch(name) and not (Path(folder) / name).is_symlink())
+
+
+def due(folder, every_hours, *, now_ms):
+    """Whether the last copy is old enough; one from a time to come was made with a wrong clock and counts for nothing."""
+    times = [int(name[5:]) for name in copies(folder)]
+    return not any(0 <= now_ms - stamp < every_hours * 3_600_000 for stamp in times)
+
+
+def backup_and_prune(config, folder, keep, *, now_ms):
+    """One more automatic copy and, only once it is whole, no more than `keep` of them."""
+    folder, name = private_dir(folder), f"copy-{now_ms:013d}"
+    for left in os.listdir(folder):
+        path = folder / left
+        if not path.is_symlink() and (_LEFT.fullmatch(left) or _CUT.fullmatch(left) and now_ms - path.stat().st_mtime * 1000 > _CUT_AFTER_MS):
+            shutil.rmtree(path)
+    backup(config, folder / name, now_ms=now_ms)
+    whole = []
+    for other in copies(folder):
+        with suppress(BackupError):  # what is not a copy is not removed, whatever its name, and stops nothing
+            if other != name:
+                _read(folder / other / _MANIFEST)
+                whole.append(other)
+    whole.sort(key=lambda other: (int(other[5:]) <= now_ms, other))  # first those of a clock that was ahead: they would never be old
+    for old in whole[:-(keep - 1) or None]:
+        os.rename(folder / old, folder / f".old-{old}")  # at once: never half a copy under its name
+        shutil.rmtree(folder / f".old-{old}")
+    return name
+
+
 def unfinished(root):
     """Whether a restore began here and did not end: no ledger may be opened, or a missing account would be born empty."""
     return os.path.lexists(Path(root) / _UNFINISHED)
@@ -176,9 +214,10 @@ def _withdraw(root, scratch, placed):
     _sync(root)
 
 
-def restore(config, source, *, now_ms):
+def restore(config, source, *, now_ms, account=None):
     """Put a copy in the place of ledgers that do not exist. The program then asks for recover, as after a crash.
 
+    ``account``: only that one, while the others stay as they are. If others are missing too, the mark stays until each is back.
     The caller must hold the lock of the program. From the first write to the end a mark keeps everybody else out:
     whatever stops a restore, the accounts stay closed, and the next restore takes back what this one had placed.
     """
@@ -186,10 +225,15 @@ def restore(config, source, *, now_ms):
     manifest = _read(source / _MANIFEST)
     known = {row["account"]: row for row in manifest["accounts"]}
     rows = config["accounts"]
-    if set(known) != {row["account"] for row in rows} or any(
+    if account is not None:
+        rows = [row for row in rows if row["account"] == account]
+    if not rows or not (set(known) == {row["account"] for row in rows} if account is None else account in known) or any(
             known[row["account"]][name] != row[name] for row in rows for name in _POLICY):
         raise BackupError("BACKUP_OF_ANOTHER_CONFIGURATION")
     names = {row["account"]: PaperLedger.folder(row["account"]) for row in rows}
+    others = {row["account"]: PaperLedger.folder(row["account"]) for row in config["accounts"] if row["account"] not in names}
+    if any(name not in known and not os.path.lexists(root / folder) for name, folder in others.items()):
+        raise BackupError("OTHER_LEDGERS_MISSING")  # this copy cannot give it back, and the program would open it empty
     if not unfinished(root):
         if any(os.path.lexists(root / name) for name in names.values()):
             raise BackupError("LEDGER_EXISTS")
@@ -235,7 +279,13 @@ def restore(config, source, *, now_ms):
         if not whole:  # otherwise it can hold the last good copy: the next restore removes it, once it has its own
             shutil.rmtree(scratch, ignore_errors=True)
         raise
+    done = {"backup_ms": manifest["created_ms"], "accounts": [row["account"] for row in rows]}
+    missing = [name for name, folder in others.items() if not os.path.lexists(root / folder)]
+    if missing:  # what is in place stays, and everything stays closed until they are back too
+        _mark(root, scratch, [scratch.name], {})
+        shutil.rmtree(scratch, ignore_errors=True)
+        return done | {"still_missing": missing}
     shutil.rmtree(scratch, ignore_errors=True)
     os.unlink(root / _UNFINISHED)
     _sync(root)
-    return {"backup_ms": manifest["created_ms"], "accounts": [row["account"] for row in rows]}
+    return done

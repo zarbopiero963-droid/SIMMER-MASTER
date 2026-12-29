@@ -20,6 +20,7 @@ from .replay.tapes import TapeError, ident
 from .storage.journal import KEY, match
 from .strategy_config import identifier
 from . import strategy_paper_results as outcomes
+from . import strategy_paper_transfer as transfer
 
 _ZERO = Fraction(0)
 # No price condition of its own: the visible book is the limit.
@@ -34,6 +35,7 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # 9: exits by amount, at cost, after a gain and in parts; gains in a row.
 # 10: losses of the week and of the month, drawdown, entries by the minute and by the day, limits of the whole account.
 # 11: budgets shared by chosen strategies, no purchase against what another strategy holds.
+# 12: expressions, presence and change in a rule; periods, phase, cycles and stakes that vary.
 _VERSION = 12
 _SCHEMA = (
     "CREATE TABLE ps_engine (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, halted INTEGER NOT NULL, halts INTEGER NOT NULL)",
@@ -81,7 +83,7 @@ _ADDED = (
     "CREATE UNIQUE INDEX IF NOT EXISTS ps_incident_open ON ps_incidents(token) WHERE closed IS NULL",
 )
 _NOTES = {"SERVICE_STARTED", "SERVICE_STOPPED", "SERVICE_RESTORED", "FEED_UP", "FEED_DOWN", "FEED_DENIED", "RESULT_UNUSABLE", "CLIENT_REQUEST",
-          "SELECTION_REFUSED", "GAME_UNAVAILABLE", "ROOM_LOW"}
+          "SELECTION_REFUSED", "GAME_UNAVAILABLE", "ROOM_LOW", "BACKUP_DONE", "BACKUP_FAILED"}
 # SUSPENDED: no new entry and no rule, but stop loss, take profit, trailing stop and hedge keep working.
 _STATES = {"start": ({"STOPPED", "SUSPENDED"}, "RUNNING"), "suspend": ({"RUNNING"}, "SUSPENDED"),
            "stop": ({"RUNNING", "SUSPENDED"}, "STOPPED"), "remove": ({"STOPPED"}, "REMOVED")}
@@ -90,12 +92,12 @@ _WORKING = "state IN ('RUNNING','SUSPENDED')"
 _ORDERED = ("STOP_LOSS", "TRAILING_STOP", "BREAK_EVEN", "TRAILING_PROFIT", "TAKE_PROFIT", "MAX_HOLD", "PARTIAL_PROFIT")
 _EXITS = set(_ORDERED)
 # What an operator wants to know without asking.
-_NOTICES = ("SERVICE_STARTED", "SERVICE_STOPPED", "SERVICE_RECOVERED", "SERVICE_RESTORED", "FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "INCIDENT_CLOSED",
+_NOTICES = ("SERVICE_STARTED", "SERVICE_STOPPED", "SERVICE_RECOVERED", "SERVICE_RESTORED", "BACKUP_DONE", "BACKUP_FAILED", "FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "INCIDENT_CLOSED",
             *_ORDERED, "HEDGE", "HEDGE_CLOSED", "CASHOUT", "RULE", "SETTLED",
             "RESULT_UNUSABLE", "MARKET_SELECTED", "SELECTION_REFUSED", "HALTED", "RELEASED", "EVALUATION_DENIED",
             "NOT_EXECUTED", "ROOM_LOW", "SUMMARY", "RUNNING", "SUSPENDED", "STOPPED", "REMOVED")
 # Those that ask for somebody now: they cannot be turned off. Some kinds are critical only with a certain detail.
-_CRITICAL = ("FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "RESULT_UNUSABLE", "HALTED", "EVALUATION_DENIED", "ROOM_LOW")
+_CRITICAL = ("BACKUP_FAILED", "FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "RESULT_UNUSABLE", "HALTED", "EVALUATION_DENIED", "ROOM_LOW")
 _IS_CRITICAL = ("(kind IN (%s) OR kind='SERVICE_STARTED' AND json_extract(detail,'$.after_crash') OR kind='SERVICE_STOPPED' AND json_extract(detail,'$.code')"
                 " IS NOT NULL OR kind='NOT_EXECUTED' AND (json_extract(detail,'$.reason')='EXIT_DEPTH_INSUFFICIENT' OR json_extract(detail,'$.hedge')))" % ",".join(f"'{kind}'" for kind in _CRITICAL))
 # Told once for each position: a limit that stopped a purchase, or a book too thin to work out the protections.
@@ -333,6 +335,10 @@ def _specification(recipe, budget, max_quantity, max_positions, **settings):
     if settings["min_stake"] is not None and any(
             _decimal(settings["min_stake"]) > _decimal(most) for most in (budget, settings["stake"]) if most is not None):
         raise EngineError("ENGINE_LIMITS")
+    if settings["min_stake"] is not None and settings["stake_progression"] is not None:
+        rule = settings["stake_progression"]
+        if _decimal(settings["stake"]) * _decimal(rule["factor"]) ** rule["max_steps"] < _decimal(settings["min_stake"]):
+            raise EngineError("ENGINE_LIMITS")  # below the least it would not buy, and only a result can bring the stake back
     low, high = settings["min_price"], settings["max_price"]
     if None not in (low, high) and _decimal(low) > _decimal(high) or None not in (settings["stake"], settings["stake_share"]):
         raise EngineError("ENGINE_LIMITS")
@@ -492,16 +498,19 @@ class PaperStrategyEngine:
 
     def register_market(self, market, *, token, provider, reference, now_ms):
         """Bind a local market name to one provider outcome. A binding never changes."""
+        with self._ledger._connect() as con:
+            self._bind(con, market, token, provider, reference, now_ms)
+
+    def _bind(self, con, market, token, provider, reference, now_ms):
         market, token = identifier(market), match(_TOKEN, token)
         row = (market, token, identifier(provider), _json(reference))
-        with self._ledger._connect() as con:
-            old = con.execute("SELECT * FROM ps_markets WHERE market=? OR token=?", (market, token)).fetchall()
-            if old == [row]:
-                return
-            if old:
-                raise EngineError("ENGINE_MARKET_BOUND")
-            con.execute("INSERT INTO ps_markets VALUES (?,?,?,?)", row)
-            self._event(con, None, _ts(now_ms), "MARKET_ADDED", detail={"market": market})
+        old = con.execute("SELECT * FROM ps_markets WHERE market=? OR token=?", (market, token)).fetchall()
+        if old == [row]:
+            return
+        if old:
+            raise EngineError("ENGINE_MARKET_BOUND")
+        con.execute("INSERT INTO ps_markets VALUES (?,?,?,?)", row)
+        self._event(con, None, _ts(now_ms), "MARKET_ADDED", detail={"market": market})
 
     def markets(self):
         with self._ledger._connect() as con:
@@ -511,7 +520,7 @@ class PaperStrategyEngine:
     def create(self, strategy, *, token, recipe, budget, max_quantity, max_positions, now_ms, **settings):
         """Register a stopped strategy. Its budget is taken from the account's free cash.
 
-        budget caps the cost still open plus losses (profits do not raise it), max_quantity the shares held,
+        budget caps the cost still open plus losses (profits raise it only with reinvest), max_quantity the shares held,
         max_positions the entries opened since the strategy was last flat. max_price is the most a share may cost:
         a rule decides on one book and buys on a later one, whose price only this limit and min_price control.
         The other settings are those of SETTINGS; what each does is in docs/Q4_PAPER_ENGINE.md.
@@ -543,6 +552,7 @@ class PaperStrategyEngine:
             self._insert(con, strategy, token, spec["recipe"]["market"], _json(spec), now_ms, {"source": row["id"]})
 
     def _insert(self, con, strategy, token, market, spec, now_ms, detail=None):
+        strategy = identifier(strategy)  # whoever writes it: one that cannot be named again could never be stopped or removed
         bound = con.execute("SELECT token FROM ps_markets WHERE market=?", (market,)).fetchone()
         if token != (bound[0] if bound else market):
             raise EngineError("ENGINE_MARKET")
@@ -695,6 +705,7 @@ class PaperStrategyEngine:
         return spec if selection is not None else None
 
     def _insert_group(self, con, group, spec, now_ms, detail=None):
+        group = identifier(group)
         if con.execute("SELECT 1 FROM ps_groups WHERE id=?", (group,)).fetchone():
             raise EngineError("ENGINE_GROUP_EXISTS")
         self._replay(con)
@@ -725,19 +736,22 @@ class PaperStrategyEngine:
     def add_group_market(self, group, *, market, now_ms):
         """Give the group one more registered market. It is stopped until an explicit start."""
         with self._ledger._connect() as con:
-            group, spec, state = self._group(con, group)
-            if state == "REMOVED":
-                raise EngineError("ENGINE_TRANSITION")
-            bound = con.execute("SELECT token FROM ps_markets WHERE market=?", (identifier(market),)).fetchone()
-            if bound is None:
-                raise EngineError("ENGINE_MARKET")
-            if not self._ruled(market):
-                raise EngineError("ENGINE_MARKET_NAME")
-            strategy, member = self._member(group, spec, market)
-            self._insert(con, strategy, bound[0], market, member, now_ms)
-            if self._trading(con, group) > spec["max_markets"]:
-                raise EngineError("ENGINE_GROUP_FULL")
-            return strategy
+            return self._add_market(con, group, market, now_ms)
+
+    def _add_market(self, con, group, market, now_ms):
+        group, spec, state = self._group(con, group)
+        if state == "REMOVED":
+            raise EngineError("ENGINE_TRANSITION")
+        bound = con.execute("SELECT token FROM ps_markets WHERE market=?", (identifier(market),)).fetchone()
+        if bound is None:
+            raise EngineError("ENGINE_MARKET")
+        if not self._ruled(market):
+            raise EngineError("ENGINE_MARKET_NAME")
+        strategy, member = self._member(group, spec, market)
+        self._insert(con, strategy, bound[0], market, member, now_ms)
+        if self._trading(con, group) > spec["max_markets"]:
+            raise EngineError("ENGINE_GROUP_FULL")
+        return strategy
 
     def select_markets(self, group, *, selection, now_ms):
         """Filters for the markets a running group adds by itself; None ends the search. Those already added stay."""
@@ -926,27 +940,72 @@ class PaperStrategyEngine:
         market too, and takes no setting from the group.
         With max_price a dearer hedge is not bought: the parent then stays uncovered.
         """
+        with self._ledger._connect() as con:
+            self._insert_hedge(con, strategy, parent, token, loss, ratio, budget, max_price, now_ms)
+
+    def _insert_hedge(self, con, strategy, parent, token, loss, ratio, budget, max_price, now_ms):
         strategy, token = identifier(strategy), match(_TOKEN, token)
         if (not 0 < _decimal(loss) <= 1 or not 0 < _decimal(ratio) <= 1 or _decimal(budget) <= 0
                 or max_price is not None and not 0 < _decimal(max_price) <= 1):
             raise EngineError("ENGINE_LIMITS")
+        owner = self._row(con, parent)
+        if owner["state"] == "REMOVED" or "hedge" in json.loads(owner["spec"]):
+            raise EngineError("ENGINE_HEDGE")
+        bound = {name: row for name, *row in con.execute(
+            "SELECT token,market,provider,reference FROM ps_markets WHERE token IN (?,?)", (token, owner["token"]))}
+        # Same provider market, other outcome: the only two outcomes a source accepts.
+        if token == owner["token"] or len(bound) != 2 or bound[token][1:] != bound[owner["token"]][1:]:
+            raise EngineError("ENGINE_HEDGE")
+        if con.execute("SELECT 1 FROM ps_hedges WHERE parent=?", (owner["id"],)).fetchone():
+            raise EngineError("ENGINE_HEDGE")
+        market, group = bound[token][0], json.loads(owner["spec"]).get("group")
+        self._insert(con, strategy, token, market, _json({
+            "recipe": {"market": market}, "budget": budget, "stop_loss": None, "take_profit": None,
+            "trailing_stop": None, "max_price": max_price, "hedge": {"parent": owner["id"], "loss": loss, "ratio": ratio},
+            **({"group": group} if group else {})}), now_ms)
+        con.execute("INSERT INTO ps_hedges VALUES (?,?,?,?,0,0)", (strategy, owner["id"], loss, ratio))
+
+    # Settings in a file ---------------------------------------------------
+
+    def export_settings(self, *, provider, now_ms, strategies=None, groups=None):
+        """The settings of these strategies and groups, or of all not removed, with their hedges: see strategy_paper_transfer."""
         with self._ledger._connect() as con:
-            owner = self._row(con, parent)
-            if owner["state"] == "REMOVED" or "hedge" in json.loads(owner["spec"]):
-                raise EngineError("ENGINE_HEDGE")
-            bound = {name: row for name, *row in con.execute(
-                "SELECT token,market,provider,reference FROM ps_markets WHERE token IN (?,?)", (token, owner["token"]))}
-            # Same provider market, other outcome: the only two outcomes a source accepts.
-            if token == owner["token"] or len(bound) != 2 or bound[token][1:] != bound[owner["token"]][1:]:
-                raise EngineError("ENGINE_HEDGE")
-            if con.execute("SELECT 1 FROM ps_hedges WHERE parent=?", (owner["id"],)).fetchone():
-                raise EngineError("ENGINE_HEDGE")
-            market, group = bound[token][0], json.loads(owner["spec"]).get("group")
-            self._insert(con, strategy, token, market, _json({
-                "recipe": {"market": market}, "budget": budget, "stop_loss": None, "take_profit": None,
-                "trailing_stop": None, "max_price": max_price, "hedge": {"parent": owner["id"], "loss": loss, "ratio": ratio},
-                **({"group": group} if group else {})}), now_ms)
-            con.execute("INSERT INTO ps_hedges VALUES (?,?,?,?,0,0)", (strategy, owner["id"], loss, ratio))
+            return transfer.write(self, con, provider, strategies, groups, _ts(now_ms))
+
+    def import_settings(self, document, *, provider, now_ms, check, names=None, markets=None, only_check=False, check_selection=None):
+        """Create what such a file describes, everything stopped, or nothing at all."""
+        if type(only_check) is not bool:
+            raise EngineError("ENGINE_TRANSFER")
+        plan = transfer.read(document, provider, names, markets, check, check_selection)
+        with self._ledger._connect() as con:
+            con.execute("SAVEPOINT ps_import")
+            answer = transfer.create(self, con, plan, provider, _ts(now_ms))
+            if only_check or not answer["imported"]:
+                con.execute("ROLLBACK TO ps_import")
+            con.execute("RELEASE ps_import")
+        return answer | ({"imported": False, "could_be": answer["imported"]} if only_check else {})
+
+    def settings_history(self, *, strategy=None, group=None, limit=100):
+        """The settings now and every change made to them, the last first. Those of before can be given to edit again.
+
+        The rules that were off are told apart: edit does not take them, and turns every rule on."""
+        if (strategy is None) == (group is None) or type(limit) is not int or not 1 <= limit <= 100:
+            raise EngineError("ENGINE_PAGE")
+        with self._ledger._connect() as con:
+            if group is None:
+                name, spec = (row := self._row(con, strategy))["id"], json.loads(row["spec"])
+                where, kinds = "strategy=?", ("CREATED", "EDITED", "RULE_ON", "RULE_OFF", "RULES_ORDERED")
+            else:
+                name, spec, _ = self._group(con, group)
+                where = "strategy IS NULL AND json_extract(detail,'$.group')=?"
+                kinds = ("GROUP_CREATED", "GROUP_EDITED", "GROUP_RULE_ON", "GROUP_RULE_OFF", "GROUP_RULES_ORDERED", "SELECTION_CHANGED")
+            rows = con.execute(f"SELECT seq,stamp,kind,detail FROM ps_events WHERE {where} AND kind IN (SELECT value FROM json_each(?))"
+                               " ORDER BY seq DESC LIMIT ?", (name, _json(kinds), limit)).fetchall()
+            changes = [{"seq": seq, "at_ms": stamp, "kind": kind, **json.loads(detail)} for seq, stamp, kind, detail in rows]
+            for change in changes:
+                if type(change.get("before")) is dict:
+                    change["rules_off_before"] = change["before"].pop("off", [])
+            return {"settings": spec, "changes": changes}
 
     def change(self, strategy, verb, *, now_ms):
         """start, suspend, stop or remove. Nothing here sells; a strategy with holdings cannot be removed."""
@@ -2145,7 +2204,7 @@ class PaperStrategyEngine:
 
     @staticmethod
     def _start_field(start, book_ms, now_ms):
-        """Whole minutes, rounded down, so below zero from the published start on. A schedule has no age of its own
+        """Whole minutes, rounded down, so below zero once the published start has passed. A schedule has no age of its own
         next to a book: only the read of it can be too old."""
         if start is None or not 0 <= now_ms - start[0] <= START_MAX_AGE_S * 1000:
             return {}

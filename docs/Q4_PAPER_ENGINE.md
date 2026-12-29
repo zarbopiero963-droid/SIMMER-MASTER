@@ -112,14 +112,17 @@ Che cosa fa:
   `OUTSIDE_DATES`, con le stesse regole di `entry_hours`. `from` è compreso, `until` no. Ogni data porta il proprio scarto da UTC;
   una forma diversa è `ENGINE_DATES`. Alla fine dell'ultimo periodo la strategia **non si ferma e non vende**: protezioni, vendite e
   coperture continuano;
-- `phase` (facoltativo): `PRE_MATCH` compra solo prima dell'inizio pubblicato, `LIVE` solo da quel momento; assente, sempre. Si usa
+- `phase` (facoltativo): `PRE_MATCH` compra solo prima dell'inizio pubblicato, `LIVE` solo dopo; all'istante esatto dell'inizio non compra
+  nessuna delle due. Assente, sempre. Si usa
   `minutes_to_start`, quindi vale per ogni sport con un orario pubblicato. Fase sbagliata: `OTHER_PHASE`; orario sconosciuto:
   `PHASE_UNKNOWN`, nessun ingresso. **`LIVE` non prova che si giochi**: con un ritardo la partita non è cominciata, e dopo la fine resta
   `LIVE` finché il mercato accetta ordini. Per il gioco effettivo serve una condizione su `game_minute`, solo calcio;
 - `max_cycles` (facoltativo): quante posizioni si possono aprire e richiudere su uno stesso mercato dall'ultimo avvio della strategia,
   o del gruppo (`CYCLES`). Altri acquisti nella stessa posizione non contano: per quelli c'è `max_positions`;
 - `min_stake` (facoltativo): un acquisto che costerebbe meno, commissioni comprese, non si fa (`MIN_STAKE`) e la decisione è persa. Serve
-  quando il book, un limite di prezzo o le quote intere lasciano troppo poco. Non può superare `stake` o il budget;
+  quando il book, un limite di prezzo o le quote intere lasciano troppo poco. Non può superare `stake` o il budget, né la puntata più piccola
+  a cui può scendere una progressione (`ENGINE_LIMITS`). Una strategia salvata prima di questo controllo resta com'è: può fermarsi lì, e
+  va corretta con `edit`;
 - `reinvest` (facoltativo, 0–1): parte dell'utile netto realizzato che si aggiunge al budget. Con budget 10, utile 2 e 0.5 si possono
   impegnare 11. Vale per la strategia, per il gruppo e per ogni suo mercato, ciascuno sul proprio utile; le perdite si tolgono sempre per
   intero. Alza anche `stake_share`. I budget condivisi (`share_budget`) e i limiti del conto non crescono;
@@ -176,8 +179,8 @@ Che cosa fa:
   indica il mercato; `add_group_market` ne aggiunge uno già registrato, con una
   strategia propria (quote, costo, P&L, protezioni e book separati). `budget` è il
   tetto unico di costo aperto più perdita netta di tutti i mercati, comprese coperture e
-  strategie rimosse: gli utili di un mercato compensano le perdite di un altro, ma non
-  alzano il tetto. `market_budget` è lo stesso tetto per ciascun mercato del provider,
+  strategie rimosse: gli utili di un mercato compensano le perdite di un altro, ma
+  alzano il tetto solo con `reinvest`. `market_budget` è lo stesso tetto per ciascun mercato del provider,
   coperture ed esito opposto compresi; due esiti di una partita che il provider
   pubblica come mercati separati contano separati. `max_markets`: quanti mercati non
   ancora conclusi può avere; qui i due esiti dello stesso mercato contano due. `max_quantity`, `max_positions` e protezioni valgono
@@ -207,7 +210,8 @@ Che cosa fa:
   indicata sotto il massimo raggiunto da quando la posizione è aperta;
 - `stop_loss_amount` e `take_profit_amount`: le stesse uscite di `stop_loss` e `take_profit` (e gli stessi esiti), ma in
   importo invece che in frazione del costo, commissioni comprese. Con entrambe le forme vale la prima raggiunta. Uno
-  `stop_loss_amount` pari o superiore al budget (nei gruppi: a quello di un mercato) non potrebbe scattare: `ENGINE_LIMITS`, anche se la posizione già aperta è costata di più perché il budget è stato abbassato;
+  `stop_loss_amount` pari o superiore al budget (nei gruppi: a quello di un mercato) non potrebbe scattare: `ENGINE_LIMITS`, anche se la posizione già aperta è costata di più perché il budget è stato abbassato.
+  Con `reinvest` è accettato, perché gli utili possono alzare il budget;
 - `break_even_from`: dopo che la posizione ha guadagnato almeno questa frazione del costo, anche una volta sola, vende tutto
   quando il ricavo non supera più il costo (`BREAK_EVEN`). Fra un book e l'altro il prezzo può saltare: **si può vendere sotto il costo**;
 - `trailing_profit` e `trailing_profit_from`, sempre insieme: un `trailing_stop` che comincia solo dopo il guadagno indicato
@@ -286,13 +290,17 @@ Un lato del book mancante rende la regola UNKNOWN: non diventa mai zero.
       {"op": "GT", "left": {"field": "spread_micros"},
        "right": {"op": "DIV", "terms": [{"field": "ask_micros"}, {"value": 10}]}}
 
-  Il calcolo è esatto, senza arrotondamenti. Se manca un dato, o si divide per zero, la condizione è sconosciuta. Serve almeno un campo.
+  **Le unità non sono controllate**: sommare o confrontare dati diversi è accettato e dà un numero senza senso. `ask_micros`, per
+  esempio, è un milione di volte `ask_probability`. Il calcolo è esatto, senza arrotondamenti. Se manca un dato, o si divide per zero, la condizione è sconosciuta. Serve almeno un campo.
   Il limite di 128 elementi e 12 livelli per regola conta anche i termini. `CROSS` e `BETWEEN` accettano solo un campo.
 - **`EXISTS`**: `{"op": "EXISTS", "field": "goals_total"}` è vero se il dato c'è ed è ancora valido, altrimenti falso, mai sconosciuto. Serve a
   scrivere un'alternativa per quando il dato manca.
 - **`CHANGED`**: `{"op": "CHANGED", "field": "goals_total", "max_gap_s": 300}` è vero sul primo book che vede un valore diverso dal
   precedente, falso sui successivi. Accetta anche i campi della partita. È sconosciuto alla prima osservazione e se dall'ultima sono
   passati più di `max_gap_s` secondi (massimo 3600). Il cambiamento si vede una volta: se quel book non porta a un acquisto, è perso.
+  Due valori diversi con lo stesso istante di osservazione si contraddicono: la condizione è sconosciuta e vale ancora il primo, finché non
+  arriva un'osservazione più recente. Una più vecchia è ignorata. I secondi si contano fra gli istanti dei dati: su Kalshi, che avanzano
+  col minuto di gioco o col punteggio, usare almeno 240.
 - L'elenco dei campi, con unità, significato, provenienza ed età massima, è in `sm_paper_fields`. **`bid_probability` e `ask_probability`
   sono il prezzo stesso, 0–1: la probabilità implicita del mercato, non la stima di un modello.**
 - Un dato nuovo si aggiunge con una riga in `DATA` (`strategy_paper.py`) e una lettura che lo fornisce, senza toccare il motore. Le

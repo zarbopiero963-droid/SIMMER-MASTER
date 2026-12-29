@@ -27,7 +27,8 @@ from simmer_master.multiprovider.kalshi_game import KalshiGameRead
 from simmer_master.multiprovider.kalshi_public import PRODUCTION_PUBLIC, KalshiPublicRead, ReadError as KalshiReadError
 from simmer_master.multiprovider.polymarket_market_stream import FeedDenied, FeedError, FeedRateLimited
 from simmer_master.multiprovider.polymarket_public import ROUTES, PolymarketPublicRead
-from simmer_master.strategy_paper import EngineError, PaperStrategyEngine
+from simmer_master.strategy_paper import RULE_FIELDS, EngineError, PaperStrategyEngine
+from simmer_master.strategy_rules import TemporalEvaluator, Truth, compile_rule
 from simmer_master.strategy_paper_service import (
     AccountingStopped, PaperService, ServiceError, main, operate, read_status, single_instance)
 from test_polymarket_public import CONDITION, market_row, resolution
@@ -1322,14 +1323,37 @@ class LocalSafetyRegressionTests(ServiceCase):
         self.assertIsNone(await ask(0, time="60'"))
         self.assertIsNone(await ask(15, time="60'"))
         self.assertEqual(await ask(20, time="61'"), (20, values(61, 1)))  # it moved some time after the read before
-        self.assertEqual(await ask(15, time="61'", home_same_game_score=2), (35, values(61, 2)))
-        self.assertEqual(await ask(10, time="60'", home_same_game_score=1), (45, values(61, 2)))  # an older page
+        self.assertEqual(await ask(15, time="61'", home_same_game_score=2), (15, values(61, 2)))  # a goal does not wait for the minute
+        self.assertEqual(await ask(10, time="60'", home_same_game_score=1), (25, values(61, 2)))  # an older page
         self.assertEqual(await ask(15, time="62'", home_same_game_score=1), (15, values(62, 1)))  # a goal taken back
         self.assertEqual(await ask(180 - 15, time="62'"), (180, values(62, 1)))
         self.assertEqual(codes(), [])
         self.assertIsNone(await ask(1, time="62'"))
         self.assertEqual(codes(), ["GAME_TOO_OLD"])
         self.assertEqual((await ask(15, time="63'"))[0], 15)
+
+    async def test_kalshi_a_goal_is_a_change_once_whatever_its_minute_does(self):
+        """#299 R1 B1: within a minute the clock does not move, and the goal looked like a contradiction."""
+        self.enterContext(self.fast())
+        rule = {"op": "CHANGED", "field": "goals_total", "max_gap_s": 300}
+        for name, reads, expected in (
+                ("goal in the middle of a minute", [("61'", 1), ("61'", 1), ("61'", 2), ("61'", 2), ("62'", 2)], [2]),
+                ("minute that stands still", [("90'", 1), *[("90'", 1)] * 9, ("90'", 2), ("90'", 2)], [10]),
+                ("older page in between", [("61'", 1), ("61'", 2), ("61'", 1), ("61'", 2), ("61'", 1), ("61'", 2), ("62'", 2)], [1]),
+                ("goal taken back", [("61'", 1), ("61'", 2), ("61'", 1), ("61'", 1), ("62'", 1)], [1, 4]),
+                ("two goals", [("61'", 1), ("61'", 2), ("61'", 3)], [1, 2])):
+            with self.subTest(name):
+                engine, source, ask, codes = self.clocked(name.replace(" ", "-"))
+                state = TemporalEvaluator(compile_rule({"version": 1, "condition": rule}, RULE_FIELDS))
+                await ask(0, time="60'")
+                seen = []
+                for turn, (minute, score) in enumerate(reads):
+                    now = source.service.clock.return_value + 15000
+                    await ask(15, time=minute, home_same_game_score=score)
+                    if state.step(engine._game_fields(source.game), at=datetime.fromtimestamp(now / 1000, timezone.utc)).truth is Truth.TRUE:
+                        seen.append(turn)
+                self.assertEqual(seen, expected)
+                self.assertEqual(set(codes()), {"GAME_SCORE_UNCERTAIN"} if name in ("older page in between", "goal taken back") else set())
 
     async def test_kalshi_a_pause_of_the_reads_proves_nothing(self):
         _, _, ask, codes = self.clocked()
