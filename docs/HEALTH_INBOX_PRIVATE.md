@@ -4,6 +4,9 @@ Tranche locale, senza connessione a servizi o invio di notifiche.
 Le funzioni Python di `simmer_master.ops.health_inbox` operano esclusivamente
 su una directory POSIX dedicata esistente, assoluta, di proprietà dell'utente
 e con permessi 0700, senza symlink nei componenti del percorso.
+Su Windows il registro rifiuta l’accesso prima di aprire la directory
+(`HEALTH_INBOX_UNSUPPORTED_PLATFORM`): non significa storico vuoto.
+Non esiste ancora un backend Windows equivalente per ACL, lock e durabilità.
 
 - `initialize(directory)` crea esplicitamente lo stato vuoto; non ripara
   corruzioni e non sovrascrive stati esistenti.
@@ -11,6 +14,17 @@ e con permessi 0700, senza symlink nei componenti del percorso.
   `RESOURCE_BELOW_THRESHOLD`, `OBSERVATION_GAP`, `DIAGNOSTIC_UNAVAILABLE`,
   `SERVICE_UNAVAILABLE`. Non accetta descrizioni o dati liberi.
 - `report(directory)` restituisce tutti i record conservati.
+- `summary(directory)` aggrega una singola snapshot validata in conteggi per tipo,
+  stato e capacità senza modificare lo storico. Aperto/risolto e
+  confermato/non confermato sono due partizioni separate; `open_unacknowledged`
+  indica l’intersezione. I tipi assenti hanno conteggio zero. La capacità
+  indica gli slot residui, non spazio disco. Schema1 non contiene timestamp;
+  non è un report automatico al rientro, recapito o prova di monitoraggio.
+- `query(directory, *, incident_id=None, kind=None, resolved=None, acknowledged=None)`
+  filtra una singola snapshot validata; i filtri esatti si combinano in AND,
+  restituiscono gli episodi nell'ordine originario e il numero corrispondente.
+  Non cambia il report completo, non cerca testo libero o date (assenti nello
+  schema1), non modifica lo storico. Un ID valido ma assente dà zero risultati.
 - `acknowledge(directory, incident_id)` e `resolve(directory, incident_id)`
   marcano esplicitamente l'episodio e sono idempotenti. Nessuna azione sul
   servizio. Gli episodi nuovi dello stesso tipo dopo la risoluzione hanno
@@ -48,6 +62,9 @@ L'inizializzazione esplicita non modifica servizi o configurazioni.
 ```text
 simmer-master-product-ops health-inbox-init --health-inbox-dir PRIVATE_INBOX
 simmer-master-product-ops health-inbox-report --health-inbox-dir PRIVATE_INBOX
+simmer-master-product-ops health-inbox-summary --health-inbox-dir PRIVATE_INBOX
+simmer-master-product-ops health-inbox-query --health-inbox-dir PRIVATE_INBOX --kind SERVICE_UNAVAILABLE --state open --ack unacknowledged
+simmer-master-product-ops health-inbox-query --health-inbox-dir PRIVATE_INBOX --incident-id 1
 simmer-master-product-ops health-inbox-ack --health-inbox-dir PRIVATE_INBOX --incident-id 1
 simmer-master-product-ops health-inbox-resolve --health-inbox-dir PRIVATE_INBOX --incident-id 1
 ```

@@ -399,12 +399,18 @@ def _observe_with_health_inbox(directory, inbox_directory, *, emit, **policy):
         if incident is not None else {"registration": "NO_INCIDENT_REQUIRED"})}
 
 
-def _health_inbox_action(action, directory, incident_id=None):
+def _health_inbox_action(action, directory, incident_id=None, *, kind=None,
+                         resolved=None, acknowledged=None):
     if action == "health-inbox-init":
         health_inbox.initialize(directory)
         result = health_inbox.report(directory)
     elif action == "health-inbox-report":
         result = health_inbox.report(directory)
+    elif action == "health-inbox-summary":
+        result = health_inbox.summary(directory)
+    elif action == "health-inbox-query":
+        result = health_inbox.query(directory, incident_id=incident_id, kind=kind,
+                                    resolved=resolved, acknowledged=acknowledged)
     elif action == "health-inbox-ack":
         result = health_inbox.acknowledge(directory, incident_id)
     elif action == "health-inbox-resolve":
@@ -985,11 +991,17 @@ def main(argv=None):
                  "min-ram-mib", "min-disk-mib"):
         observe.add_argument("--" + name, type=int, required=True)
     for action in ("health-inbox-init", "health-inbox-report",
-                   "health-inbox-ack", "health-inbox-resolve"):
+                   "health-inbox-summary", "health-inbox-ack", "health-inbox-resolve"):
         health = subs.add_parser(action)
         health.add_argument("--health-inbox-dir", required=True)
         if action in ("health-inbox-ack", "health-inbox-resolve"):
             health.add_argument("--incident-id", type=int, required=True)
+    query = subs.add_parser("health-inbox-query")
+    query.add_argument("--health-inbox-dir", required=True)
+    query.add_argument("--incident-id", type=int)
+    query.add_argument("--kind")
+    query.add_argument("--state", choices=("open", "resolved"))
+    query.add_argument("--ack", choices=("acknowledged", "unacknowledged"))
     hb = subs.add_parser("health-inbox-backup")
     hb.add_argument("--health-inbox-dir", required=True)
     hb.add_argument("--destination", required=True)
@@ -1058,9 +1070,14 @@ def main(argv=None):
                 report = _observe_with_health_inbox(args.filesystem_dir, args.health_inbox_dir,
                                                    **policy)
         elif args.action in ("health-inbox-init", "health-inbox-report",
-                             "health-inbox-ack", "health-inbox-resolve"):
+                             "health-inbox-summary", "health-inbox-ack", "health-inbox-resolve"):
             report = _health_inbox_action(args.action, args.health_inbox_dir,
                                           getattr(args, "incident_id", None))
+        elif args.action == "health-inbox-query":
+            report = _health_inbox_action(
+                args.action, args.health_inbox_dir, args.incident_id, kind=args.kind,
+                resolved=None if args.state is None else args.state == "resolved",
+                acknowledged=None if args.ack is None else args.ack == "acknowledged")
         elif args.action == "health-inbox-backup":
             report = backup_health_inbox(args.health_inbox_dir, args.destination)
         elif args.action == "health-inbox-restore":

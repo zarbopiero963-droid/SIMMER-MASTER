@@ -329,3 +329,47 @@ def _snapshot_bytes(directory, *, backup=False):
             _fail("HEALTH_INBOX_BACKUP_LAYOUT")
         _check_directory(directory, fd)
         return raw
+
+
+def summary(directory):
+    """Summarize one validated local snapshot without modifying its records."""
+    state = report(directory)
+    def counters():
+        return {"retained": 0, "open": 0, "resolved": 0,
+                "acknowledged": 0, "unacknowledged": 0,
+                "open_unacknowledged": 0}
+    totals = counters()
+    by_kind = {kind: counters() for kind in sorted(_KINDS)}
+    for row in state["records"]:
+        for counts in (totals, by_kind[row["kind"]]):
+            counts["retained"] += 1
+            counts["resolved" if row["resolved"] else "open"] += 1
+            counts["acknowledged" if row["acknowledged"] else "unacknowledged"] += 1
+            if not row["resolved"] and not row["acknowledged"]:
+                counts["open_unacknowledged"] += 1
+    return {"schema": state["schema"], "timestamps_present": False,
+            "totals": totals, "by_kind": by_kind,
+            "capacity": {"max_records": _MAX_INCIDENTS,
+                         "remaining": _MAX_INCIDENTS - totals["retained"],
+                         "full": totals["retained"] == _MAX_INCIDENTS}}
+
+
+def query(directory, *, incident_id=None, kind=None, resolved=None, acknowledged=None):
+    """Filter one validated local snapshot; never mutate it or invent missing records."""
+    if incident_id is not None and (type(incident_id) is not int
+                                    or not 1 <= incident_id <= _MAX_INCIDENTS):
+        _fail("HEALTH_INBOX_ID")
+    if kind is not None and (type(kind) is not str or kind not in _KINDS):
+        _fail("HEALTH_INBOX_KIND")
+    if ((resolved is not None and type(resolved) is not bool)
+            or (acknowledged is not None and type(acknowledged) is not bool)):
+        _fail("HEALTH_INBOX_FILTER")
+    state = report(directory)
+    records = [
+        row.copy() for row in state["records"]
+        if (incident_id is None or row["incident_id"] == incident_id)
+        and (kind is None or row["kind"] == kind)
+        and (resolved is None or row["resolved"] is resolved)
+        and (acknowledged is None or row["acknowledged"] is acknowledged)
+    ]
+    return {"schema": state["schema"], "records": records, "matched": len(records)}
