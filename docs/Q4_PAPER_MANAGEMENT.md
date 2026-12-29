@@ -21,22 +21,24 @@ client, un conto e fino a `expires_s`. File assente, non privato o errato: tutto
 
 | Permesso | Strumenti `sm_paper_…` |
 | --- | --- |
-| `read` | `digest`, `digest_seen`, `status`, `leagues`, `report`, `results`, `positions`, `events`, `incidents`, `markets` |
+| `read` | `digest`, `digest_seen`, `status`, `leagues`, `report`, `results`, `positions`, `events`, `notifications`, `accounts`, `incidents`, `markets` |
 | `strategies` | `add_market`, `create`, `edit`, `duplicate`, `duplicate_group`, `apply_group`, `create_hedge`, `create_group`, `edit_group`, `add_group_market`, `remove`, `remove_group` |
-| `run` | `start`, `suspend`, `stop`, `select_markets`, `start_group`, `suspend_group`, `stop_group`, `switch_rule`, `switch_group_rule`, `order_rules`, `order_group_rules`, `limit_account`, `share_budget`, `unshare_budget`, `cashout` |
+| `run` | `start`, `suspend`, `stop`, `select_markets`, `start_group`, `suspend_group`, `stop_group`, `switch_rule`, `switch_group_rule`, `order_rules`, `order_group_rules`, `limit_account`, `share_budget`, `unshare_budget`, `choose_notices`, `cashout` |
 | `halt` | `halt`, `halt_all` |
 | `release` | `release` |
 
 `--client` identifica il processo avviato dall'operatore, non prova chi parla: ogni
 client deve avere il proprio processo. Ogni richiesta che modifica qualcosa è
 registrata prima di essere eseguita (`CLIENT_REQUEST`), anche se poi è rifiutata. Fa
-eccezione `digest_seen`, che sposta soltanto il segno di quel client.
+eccezione `digest_seen`, che sposta soltanto il segno di quel client. `halt_all` è registrata dopo, perché nulla ritardi l'arresto: se la registrazione non riesce
+il conto è fermo lo stesso e la risposta non lo dice.
 Il server non chiede conferme: chi deve decidere da sé quando attivare una strategia
 non conceda `run`.
 
 `report` mostra per ogni strategia impostazioni, quote, costo, P&L, ultimo book visto
 ed esito dell'ultima valutazione: è il controllo delle condizioni sui mercati reali.
-`events` con `notices: true` dà gli avvisi per l'operatore.
+`accounts` elenca i conti che il client può leggere. `notifications` dà lo storico degli avvisi con livello, filtri e cursore:
+vedi [avvisi](Q4_PAPER_SERVICE.md#storico-livelli-e-scelta-degli-avvisi). `events` dà tutti i fatti; con `notices: true` solo gli avvisi.
 
 ## Report al rientro
 
@@ -53,8 +55,10 @@ strategia attiva a cui non è stata data alcuna protezione non è un guasto e no
 
 - Il server chiede al client di chiamarlo all'inizio della conversazione, nelle istruzioni
   inviate alla connessione. **È una richiesta al modello, non una garanzia**: il server non può
-  scrivere in una chat da solo. Un avviso che arriva senza client richiede un canale esterno.
-- `digest_seen` conferma il riepilogo con il suo `through`: il successivo parte da lì, e ciò che
+  scrivere in una chat da solo. Senza client gli avvisi restano nello storico locale.
+- `digest_seen` conferma il riepilogo con il suo `through` e la sua `history`. Una conferma arrivata dopo un ripristino da copia è
+  rifiutata (`ENGINE_HISTORY`): gli stessi numeri sono ormai di fatti che nessuno ha visto, quindi si chiede di nuovo `digest`.
+  Il successivo parte da `through`, e ciò che
   è già stato detto non torna. Senza conferma si ripete. Il server non verifica
   che il client abbia letto o mostrato ciò che conferma; i fatti restano comunque in `events`. Un fatto
   avvenuto fra lettura e conferma finisce nel successivo.

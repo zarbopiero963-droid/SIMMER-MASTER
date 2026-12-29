@@ -333,7 +333,7 @@ class DigestTests(ManagedTests):
         self.assertEqual([(row["strategy"], row["quantity_before"], row["quantity"]) for row in first["strategies"]],
                          [("idle", "0", "0"), ("s", "0", "2")])
         self.assertEqual(self.digest(), first)  # not confirmed: the same again
-        self.assertEqual(self.engine.digest_seen("me", first["through"]), {"after": first["through"]})
+        self.assertEqual(self.engine.digest_seen("me", first["through"], first["history"]), {"after": first["through"]})
         quiet = self.digest()
         self.assertEqual((quiet["first"], quiet["events"], quiet["strategies"]), (False, {}, []))
         self.assertIsNotNone(quiet["from_ms"])
@@ -347,20 +347,21 @@ class DigestTests(ManagedTests):
             "fees_change": str(F(after["fees"]) - F(before["fees"]))}])
         self.assertLess(F(second["realized_net_change"]), 0)
         self.assertEqual(second["realized_net_change"], second["strategies"][0]["realized_net_change"])
-        self.engine.digest_seen("me", second["through"])
+        self.engine.digest_seen("me", second["through"], second["history"])
         self.assertEqual((self.digest()["realized_net_change"], self.digest()["strategies"]), ("0", []))  # an old loss is not news
         self.assertEqual(self.digest("other")["after"], 0)  # each client has its own
 
     def test_it_says_first_of_all_what_is_wrong_now(self):
         self.held()
-        self.engine.digest_seen("me", self.digest()["through"])
+        first = self.digest()
+        self.engine.digest_seen("me", first["through"], first["history"])
         self.engine.incident([TOKEN], "REVOKED", code="REST_DENIED", now_ms=5000)
         self.engine.halt(now_ms=8000)
         got = self.digest()
         self.assertTrue(got["halted"])
         self.assertEqual(got["open_incidents"], [{"token": TOKEN, "class": "REVOKED", "code": "REST_DENIED", "opened_ms": 5000}])
         self.assertEqual([row["strategy"] for row in got["unprotected"]], ["s"])
-        self.engine.digest_seen("me", got["through"])
+        self.engine.digest_seen("me", got["through"], got["history"])
         again = self.digest()  # still wrong: said again, although nothing new happened
         self.assertEqual((again["events"], again["halted"], len(again["open_incidents"]), len(again["unprotected"])), ({}, True, 1, 1))
 
@@ -376,7 +377,7 @@ class DigestTests(ManagedTests):
                 else:
                     self.engine.note("SERVICE_" + step, now_ms=next(clock))
             got = self.digest()
-            self.engine.digest_seen("me", got["through"])
+            self.engine.digest_seen("me", got["through"], got["history"])
             return got["unclean_stops"]
         self.assertEqual(stops("STARTED", "STOPPED", "STARTED"), 0)
         self.assertEqual(stops("recover", "STARTED"), 1)  # at once, by hand or automatic
@@ -404,24 +405,27 @@ class DigestTests(ManagedTests):
         self.engine.change("s", "stop", now_ms=3000)
         got = self.digest()
         self.assertEqual((got["unprotected"], got["open_incidents"]), ([{"why": "STOPPED", **row}], []))
-        self.engine.digest_seen("me", got["through"])
+        self.engine.digest_seen("me", got["through"], got["history"])
         self.assertEqual(self.digest()["unprotected"], got["unprotected"])  # said again until it is solved
 
     def test_a_confirmation_never_goes_back_or_beyond_what_exists(self):
         self.held()
-        top = self.digest()["through"]
-        self.engine.digest_seen("me", top)
-        self.assertEqual(self.engine.digest_seen("me", 1), {"after": top})
+        top, history = (self.digest()[name] for name in ("through", "history"))
+        self.engine.digest_seen("me", top, history)
+        self.assertEqual(self.engine.digest_seen("me", 1, history), {"after": top})
+        for other in ("0" * 32, None, 7):
+            with self.subTest(other=other), self.assertRaisesRegex(EngineError, "^ENGINE_HISTORY$"):
+                self.engine.digest_seen("me", top, other)
         for wrong in (top + 1, -1, True, "1", None):
             with self.subTest(wrong=wrong), self.assertRaisesRegex(EngineError, "ENGINE_PAGE"):
-                self.engine.digest_seen("me", wrong)
+                self.engine.digest_seen("me", wrong, history)
         self.assertEqual(type(self.engine)(self.engine._ledger).digest("me", now_ms=1)["after"], top)  # also after a restart
 
     def test_an_event_during_the_reading_is_in_the_next_one(self):
         self.held()
         read = self.digest()
         self.engine.halt(now_ms=9000)
-        self.engine.digest_seen("me", read["through"])
+        self.engine.digest_seen("me", read["through"], read["history"])
         got = self.digest()
         self.assertEqual((got["events"], got["strategies"]), ({"HALTED": 1}, []))  # the fill at the mark is not told twice
 
@@ -483,7 +487,7 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
         self.grant("read")
         got = await self.ask("digest")
         self.assertEqual((got["first"], got["program"]["alive"], got["program"]["code"]), (True, False, "NEVER_STARTED"))
-        self.assertEqual(await self.ask("digest_seen", through=got["through"]), {"after": got["through"]})
+        self.assertEqual(await self.ask("digest_seen", through=got["through"], history=got["history"]), {"after": got["through"]})
         self.assertFalse((await self.ask("digest"))["first"])
         self.grants.write_text(self.grants.read_text().replace('"me"', '"you"'))
         async with Client(management_server(self.config, self.grants, "you", clock=lambda: self.now), mode="legacy") as client:
@@ -577,7 +581,7 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
             main(["--config", str(self.config), "--grants", str(self.grants), "--client", "me"])
 
     def test_every_operator_action_has_one_tool_with_the_same_fields(self):
-        self.assertEqual(set(ACTIONS) - {"status", "halt_all"}, set(_REQUESTS))
+        self.assertEqual(set(ACTIONS) - {"status", "halt_all", "accounts"}, set(_REQUESTS))
         for action, (needed, optional) in _REQUESTS.items():
             _, _, fields, may = ACTIONS[action]
             self.assertEqual((set(fields) - set(may), set(may)), (needed, optional), action)

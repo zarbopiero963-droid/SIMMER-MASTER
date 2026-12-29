@@ -18,13 +18,14 @@ simmer-master-paper-service run     --config C
 simmer-master-paper-service status  --config C        # esce con 1 se il programma non è vivo
 simmer-master-paper-service request --config C --account A --file R.json
 simmer-master-paper-service recover --config C [--confirm]    # dopo un arresto anomalo
+simmer-master-paper-service halt-all --config C              # emergenza: ferma tutti i conti; esce con 1 se uno non è fermato
 ```
 
 Un conto PAPER appartiene a un solo provider e ha contante, commissione e
 freschezza propri. Le richieste (`R.json`, campo `action`) valgono anche mentre
 il programma gira: `add_market`, `create`, `edit`, `duplicate`, `duplicate_group`, `leagues`, `apply_group`, `create_hedge`, `create_group`,
 `edit_group`, `add_group_market`, `select_markets`, `start_group`, `suspend_group`, `stop_group`, `remove_group`, `start`, `switch_rule`, `switch_group_rule`, `order_rules`, `order_group_rules`,
-`suspend`, `stop`, `remove`, `cashout`, `halt`, `release`, `report`, `events`,
+`limit_account`, `share_budget`, `unshare_budget`, `suspend`, `stop`, `remove`, `cashout`, `halt`, `release`, `report`, `results`, `positions`, `events`, `notifications`, `choose_notices`,
 `incidents`, `markets`, `digest`, `digest_seen`. Da ChatGPT o Claude: [gestione MCP](Q4_PAPER_MANAGEMENT.md). `status` e `request` vanno eseguiti con
 l'utente del servizio: il ledger di un altro utente è rifiutato.
 
@@ -284,8 +285,31 @@ che prevale su `OK`. Un errore non viene cancellato dal successo di un
 altro conto né durante un tentativo non ancora confermato. `OK` indica
 l'ultimo controllo/conferma del canale, non la completezza di tutta la
 coda. Un canale bloccato o chiuso non ferma il programma. Invii esterni
-(posta, Telegram) non ci sono: richiederebbero una credenziale e
-un protocollo idempotente verificato.
+(posta, Telegram, webhook) non ci sono, per scelta del proprietario.
+
+### Storico, livelli e scelta degli avvisi
+
+`notifications` legge lo storico persistente di un conto, anche a programma fermo e da più lettori insieme.
+
+- **Livello.** `CRITICAL` chiede qualcuno adesso: rifiuto di un provider (`FEED_DENIED`), incidente aperto o cambiato, risultato
+  inutilizzabile, blocco generale, valutazione rifiutata, poco spazio (`ROOM_LOW`), arresto con un motivo, avvio dopo un arresto
+  anomalo, book troppo sottile per calcolare le protezioni, copertura fermata da un limite. Tutto il resto è `ORDINARY`, stop loss compreso: è il motore che fa il suo lavoro.
+- **Ripresa.** Il lettore conserva `cursor` e `history` dell'ultima risposta e richiede con `after` e `history`: non perde e non ripete nulla,
+  anche dopo una disconnessione o un riavvio. `after` senza `history` è rifiutato (`ENGINE_HISTORY`). Un ripristino da una copia comincia
+  un'altra storia, con un'identità estratta a caso e conservata nel registro, che non dipende dall'orologio: la risposta ha `reset: true` e riparte dall'inizio, anche se il registro ha già superato il vecchio cursore.
+  L'identità di un avviso è conto, `history` e `seq` insieme. Non si riconosce una copia rimessa a mano, senza `restore`.
+- **Filtri.** `level`, `kinds`, `strategy`, `from_ms` compreso, `to_ms` escluso; `chosen: true` toglie ciò che l'operatore ha spento.
+- **Non eseguito** (`NOT_EXECUTED`, con `reason`): un budget, un limite, la commissione massima o un esito opposto hanno fermato un acquisto. È
+  detto una volta per strategia e motivo, fino al prossimo scambio o a un nuovo `start`. Una strategia già piena, in pausa o al limite
+  al minuto non è un avviso: resta nell'ultimo esito di `report`.
+- **Poco spazio.** `ROOM_LOW` arriva quando mancano meno di 128 MiB alla soglia di memoria o disco, prima dell'arresto; torna solo dopo essere
+  risaliti di 256 MiB sopra la soglia. Senza soglie non c'è. Memoria e disco
+  sono avvisi separati; un conto occupato riceve il suo al controllo seguente, senza ripeterlo agli altri.
+- **Scelta** (`choose_notices`, permesso `run`): `mute` elenca i tipi ordinari da non consegnare; quelli critici non si possono spegnere. Lo
+  storico resta completo. Ciò che è stato scritto mentre un tipo era spento, o che al momento dello spegnimento attendeva ancora la consegna, non viene consegnato quando si riaccende.
+- **Riepilogo** (`summary`: `DAILY` o `WEEKLY`, altrimenti nessuno): un avviso `SUMMARY` alla fine di ogni giorno, o settimana dal lunedì, in UTC, con
+  netto realizzato, commissioni, posizioni chiuse, acquisti non eseguiti e incidenti. Il primo parte dalla scelta; dopo un'assenza ce n'è uno
+  solo per tutto il periodo.
 
 Se un altro processo tiene occupato il registro, la lettura degli avvisi attende
 al massimo 0,05 s e la conferma 0,5 s per conto, invece di 5 s: feed e protezioni

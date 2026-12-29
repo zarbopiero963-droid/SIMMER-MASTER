@@ -36,7 +36,7 @@ from .multiprovider.production_public import ReadError as ProductionReadError
 from .multiprovider.public_read_limits import RateLimitedGET
 from .ops.host_memory import host_memory_counters
 from .storage.journal import private_dir
-from .strategy_paper import ACCOUNT, DENIALS, GAME_MAX_AGE_S, SETTINGS, START_MAX_AGE_S, EngineError, PaperStrategyEngine
+from .strategy_paper import _NOTICE_CONFIRM_S, ACCOUNT, DENIALS, GAME_MAX_AGE_S, SETTINGS, START_MAX_AGE_S, EngineError, PaperStrategyEngine
 from . import strategy_paper_leagues as leagues
 from .strategy_paper_backup import BackupError, backup, restore, unfinished
 
@@ -720,6 +720,7 @@ def direct_readers():
 
 # Program -----------------------------------------------------------------
 
+_SUMMARY_EVERY_S = 60  # how often it is looked at whether a day or a week has ended
 _CHECK_EVERY_S, _SHORT_READS = 10, 3  # one low reading is not a shortage
 _STOP_TRIES = 5  # for all the accounts together, 5 s each: a stop has little time
 _START_MARGIN_MIB = 128  # more than the floor is asked to start, or it would go up and down
@@ -740,11 +741,12 @@ class Room:
                 found["disk"] = disk.f_bavail * disk.f_frsize >> 20
         return found
 
+    def lacks(self, found, margin=0):
+        return {name: name.upper() + ("_UNKNOWN" if found[name] is None else "_BELOW_FLOOR")
+                for name, floor in self.floors.items() if floor and (found[name] is None or found[name] < floor + margin)}
+
     def short(self, found, margin=0):
-        for name, floor in self.floors.items():
-            if floor and (found[name] is None or found[name] < floor + margin):
-                return name.upper() + ("_UNKNOWN" if found[name] is None else "_BELOW_FLOOR")
-        return None
+        return next(iter(self.lacks(found, margin).values()), None)
 
 
 class PaperService:
@@ -768,6 +770,7 @@ class PaperService:
         # queues. Keep per-account diagnostic health, not a financial state.
         self._notice_states = dict.fromkeys(accounts, "WAITING")
         self.notices = "WAITING" if accounts else "OK"
+        self.warned = set()  # (account, memory or disk) already told that little is left
 
     async def _list(self):
         """Read the competitions of every provider from time to time, also of one without an account: the operator chooses from them.
@@ -944,6 +947,19 @@ class PaperService:
             task.result()  # an accounting error stops the program; a busy ledger is tried again
         self.telling = asyncio.create_task(self._send())
 
+    def _warn(self):
+        """Memory and disk each once, until well above again, in every account, because each has its own readers.
+
+        A busy one is told at the next look, and the others are not told again."""
+        low, near = self.room.lacks(self.left, 2 * _START_MARGIN_MIB), self.room.lacks(self.left, _START_MARGIN_MIB)
+        self.warned = {(account, name) for account, name in self.warned if name in low}
+        for account, (_, _, engine) in self.accounts.items():
+            for name, code in near.items():
+                if (account, name) not in self.warned:
+                    with suppress(FeedError):
+                        self.guard(engine.note, "ROOM_LOW", now_ms=self.clock(), wait_s=_NOTICE_CONFIRM_S, code=code, left_mib=self.left)
+                        self.warned.add((account, name))
+
     def _notice_state(self, account, state):
         self._notice_states[account] = state
         values = self._notice_states.values()
@@ -1050,18 +1066,23 @@ class PaperService:
             # the operator, or a consent given beforehand, must recover first.
             raise AccountingStopped("UNCLEAN_SERVICE_STATE")
         self.searching = asyncio.create_task(self._select())
-        checked, low = float("-inf"), 0
+        checked, low, summed = float("-inf"), 0, float("-inf")
         try:
             while not stop.is_set():
                 if self.room is not None and time.monotonic() - checked >= _CHECK_EVERY_S:
                     checked, self.left = time.monotonic(), self.room.look()
                     code = self.room.short(self.left)
                     low = low + 1 if code else 0
+                    self._warn()  # before the stop, while an operator can still do something
                     if low >= _SHORT_READS:
                         self.stopped_for = code  # in order, while there is still room to write how it ended
                         break
                 with suppress(FeedError):  # ledger busy: try again next round
                     self._arrange()
+                    if time.monotonic() - summed >= _SUMMARY_EVERY_S:
+                        for _, _, engine in self.accounts.values():
+                            self.guard(engine.summarize, now_ms=self.clock())
+                        summed = time.monotonic()
                     self._tell()
                 self.guard(self.publish, self.status())
                 with suppress(TimeoutError):
@@ -1123,7 +1144,8 @@ _REQUESTS = {
     "results": (set(), {"strategy", "group", "from_ms", "to_ms", "by"}),
     "positions": (set(), {"strategy", "group", "from_ms", "to_ms", "after", "limit", "csv"}),
     "report": (set(), set()), "events": (set(), {"after", "limit", "notices"}), "incidents": (set(), {"limit"}),
-    "markets": (set(), set()), "digest": (set(), set()), "digest_seen": ({"through"}, set()),
+    "notifications": (set(), {"after", "history", "limit", "level", "kinds", "strategy", "from_ms", "to_ms", "chosen"}), "choose_notices": (set(), {"mute", "summary"}),
+    "markets": (set(), set()), "digest": (set(), set()), "digest_seen": ({"through", "history"}, set()),
 }
 
 
@@ -1153,14 +1175,14 @@ def operate(engine, provider, request, *, now, client=""):
         return engine.change(values["strategy"], action, now_ms=now)
     if action == "cashout":
         return engine.ask_cashout(values.pop("strategy"), **values, now_ms=now)
-    if action in ("halt", "release", "limit_account", "share_budget", "unshare_budget"):
+    if action in ("halt", "release", "limit_account", "share_budget", "unshare_budget", "choose_notices"):
         return getattr(engine, action)(**values, now_ms=now)
     if action == "digest":
         state = read_status(engine._ledger.root, now=now)  # an old summary can look fine while nothing is running
         return engine.digest(client, now_ms=now) | {
             "program": {"alive": state["alive"], "code": state["code"], "heartbeat_ms": state.get("heartbeat_ms")}}
     if action == "digest_seen":
-        return engine.digest_seen(client, values["through"])
+        return engine.digest_seen(client, **values)
     return getattr(engine, action)(**values)
 
 
@@ -1173,6 +1195,9 @@ def halt_all(config, *, now, only=None, client=""):
         account = row["account"]
         if only is None or account in only:
             try:
+                if not unfinished(config["root"]) and not PaperLedger.exists(config["root"], account):
+                    # Opening it would create an empty one, and hide the loss.
+                    raise ServiceError("LEDGER_MISSING")
                 engine = open_accounts(config, account)[account][2]
                 engine.halt(now_ms=now)
                 halted.append(account)
@@ -1182,7 +1207,7 @@ def halt_all(config, *, now, only=None, client=""):
                 failed.append({"account": account, "code": str(exc)})
             except sqlite3.Error as exc:
                 failed.append({"account": account, "code": "LEDGER_BUSY" if _busy(exc) else "LEDGER_UNAVAILABLE"})
-            except (OSError, ValueError, KeyError, TypeError):
+            except Exception:  # whatever is wrong with one, the others are halted
                 failed.append({"account": account, "code": "LEDGER_UNAVAILABLE"})
     failed = [row for row in failed if row["account"] not in halted]
     return {"halted": halted, "failed": failed, "all": len(halted) == len(config["accounts"])}
