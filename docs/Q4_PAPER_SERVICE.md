@@ -410,6 +410,12 @@ in uno dei due manca il nome; il conteggio è di righe, quindi può valere due.
 
 Un'esclusione vale per le aggiunte future: i mercati già nel gruppo restano.
 
+Volume, facoltativo, per entrambi: `min_volume_24h` è un numero intero e prende solo i mercati con almeno quel volume nelle ultime
+24 ore, come lo pubblica il provider. **L'unità non è la stessa:** contratti su Kalshi (`volume_24h_fp`); su Polymarket è il campo
+`volume24hr`, di cui lo schema ufficiale non dichiara l'unità. Lo stato conta in `VOLUME` i mercati sotto la soglia e in `VOLUME_UNKNOWN`
+quelli senza un volume leggibile, che restano fuori. Il controllo avviene quando il mercato è trovato: a ogni ricerca successiva un
+mercato cresciuto può entrare, mentre uno già nel gruppo resta anche se il volume cala. Non è una condizione delle regole.
+
 ### Kalshi
 
 ```json
