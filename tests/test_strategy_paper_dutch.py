@@ -389,9 +389,195 @@ class DutchTests(EngineTests):
                          ("e", "STOPPED", "WAITING", {"x": 2, "b": 1}, ["e.b", "e.x"]))
         self.assertEqual({name: group["settings"]["dutch"][name] for name in ("stake", "max_total")}, {"stake": "20", "max_total": "1.4"})
         document["groups"][0]["settings"]["dutch"]["shares"]["x"] = 1
+        document["groups"][0]["markets"].append("x")
         document["markets"]["x"] = document["markets"]["b"] | {"token": "tx", "reference": {"m": 9}}
         with self.assertRaisesRegex(EngineError, "^ENGINE_DUTCH$"):  # two of them would silently become one
             self.engine.import_settings(document, markets={"a": "x"}, names={"d": "f"}, **check)
+
+    def test_a_file_of_before_the_hedge_after_a_gain(self):
+        for name in "ab":
+            self.engine.register_market(name, token="t" + name, provider="kalshi", reference={"m": 1}, now_ms=1)
+        self.engine.create("s", token="ta", recipe=ONCE | {"market": "a"}, budget="20", max_quantity="100", max_positions=1, now_ms=1)
+        self.engine.create_hedge("h", parent="s", token="tb", loss="0.1", ratio="1", budget="20", now_ms=1)
+        document = self.engine.export_settings(provider="kalshi", now_ms=5)
+        self.assertIsNone(document["hedges"][0].pop("gain"))
+        self.setUp()
+        answer = self.engine.import_settings(document, check=lambda token, reference: reference, provider="kalshi", now_ms=5)
+        self.assertEqual((answer["strategies"], answer["hedges"]), (["s"], ["h"]))
+        self.assertEqual(self.engine.report()["strategies"][0]["settings"]["hedge"], {"parent": "s", "loss": "0.1", "ratio": "1"})
+        document["hedges"] = ["h"]
+        with self.assertRaisesRegex(EngineError, "^ENGINE_TRANSFER$"):
+            self.engine.import_settings(document, check=lambda token, reference: reference, provider="kalshi", now_ms=5)
+
+    def test_a_dutch_that_ended_or_with_a_share_of_nothing_does_not_stop_the_others_in_the_file(self):
+        def back(document, **kw):
+            self.setUp()
+            return self.engine.import_settings(document, check=lambda token, reference: reference, provider="kalshi", now_ms=5, **kw)
+        self.opened()
+        self.add("solo", ONCE, budget="10", cap="1000", start=False)
+        self.engine.rebalance_dutch("d", shares={"a": 0, "b": 1, "c": 1}, max_total="0.95", now_ms=3000)
+        zero = self.engine.export_settings(provider="kalshi", now_ms=5)
+        for name in "ab":
+            self.engine.settle("t" + name, outcome="RESOLVED", payout="0", evidence_id="evidence-0000-000" + name, now_ms=4000)
+        over = self.engine.export_settings(provider="kalshi", now_ms=5)
+        answer = back(zero)
+        self.assertEqual((answer["groups"], answer["left_out"]), (["d"], []))
+        self.assertEqual(self.engine.report()["groups"][0]["settings"]["dutch"]["shares"], {"a": 0, "b": 1, "c": 1})
+        self.engine.change_group("d", "start", now_ms=1)
+        self.assertEqual(self.offer(1, b="0.3", c="0.3"), {"b": ["DUTCH_PRICES_MISSING"], "c": ["DECIDED"]})  # what is not bought needs no price
+        self.assertEqual(self.offer(2, a="0.3", b="0.3", c="0.3"), {"a": ["NO_ACTION"], "b": ["DUTCH_FILLED"], "c": ["DUTCH_FILLED"]})
+        answer = back(over)
+        self.assertEqual((answer["strategies"], answer["groups"], answer["left_out"]), (["solo"], [], [{"group": "d", "finished": ["a", "b"]}]))
+        over["markets"] |= {name: {"token": "t" + name, "reference": {"m": name}} for name in "xy"}
+        self.setUp()
+        self.bind("xy")
+        answer = self.engine.import_settings(over, check=lambda token, reference: reference, provider="kalshi", now_ms=5, markets={"a": "x", "b": "y"})
+        self.assertEqual((answer["groups"], answer["left_out"]), (["d"], []))
+        self.assertEqual(self.engine.report()["groups"][0]["settings"]["dutch"]["shares"], {"x": 0, "y": 1, "c": 1})
+        over["groups"][0]["selection"] = {}
+        with self.assertRaisesRegex(EngineError, "^ENGINE_TRANSFER$"):
+            back(over)
+
+    def test_the_purchases_count_and_the_account_can_say_no_until_the_first(self):
+        for name, reason in (("max_entries_day", "ACCOUNT_ENTRIES_DAY"), ("max_entries_minute", "ACCOUNT_ENTRIES_MINUTE")):
+            with self.subTest(name):
+                self.setUp()
+                self.dutch(names="ab")
+                self.engine.limit_account(now_ms=1, **{name: 1})
+                self.assertEqual(self.offer(1, a="0.4", b="0.5")["b"], [reason])  # half of it is not what was asked
+                self.engine.limit_account(now_ms=1, **{name: 2})
+                self.assertEqual(self.offer(2, a="0.4"), {"a": ["DECIDED"]})
+                self.assertEqual(self.offer(3, a="0.4", b="0.5"), dict.fromkeys("ab", ["DUTCH_FILLED"]))
+                self.add("s", ONCE, budget="10", cap="1000")
+                self.step(4), self.step(5)
+                self.assertEqual(self.engine.report()["strategies"][-1]["quantity"], "0")
+        for limits, reason in (({"max_open_positions": 2}, "ACCOUNT_POSITIONS"), ({"max_entries_day": 2}, "ACCOUNT_ENTRIES_DAY")):
+            with self.subTest(reason):
+                self.setUp()
+                self.dutch(names="ab")
+                self.engine.limit_account(now_ms=1, **limits)
+                self.add("s", ONCE, budget="10", cap="1000")
+                self.step(1), self.offer(1, a="0.4", b="0.5"), self.step(2)
+                self.assertEqual(self.offer(2, a="0.4"), {"a": [reason]})
+        self.setUp()
+        self.dutch(names="ab")
+        self.add("s", ONCE, budget="10", cap="1000")
+        self.offer(1, a="0.4", b="0.5"), self.step(1)
+        self.assertEqual(self.offer(2, a="0.4"), {"a": ["DUTCH_FILLED"]})
+        self.engine.limit_account(now_ms=2500, max_open_positions=2), self.step(3)
+        self.assertEqual(self.offer(3, b="0.5"), {"b": ["DUTCH_FILLED"]})  # begun: it is completed
+
+    def test_a_loss_or_the_other_outcome_between_the_decision_and_the_purchase(self):
+        self.engine.register_market("other", token="tz", provider="kalshi", reference={"m": 0}, now_ms=1)  # of the market of a
+        self.engine.create("s", token="tz", recipe=ONCE | {"market": "other"}, budget="20", max_quantity="100", max_positions=1, now_ms=1)
+        self.engine.change("s", "start", now_ms=1)
+        self.dutch(names="ab")
+        self.engine.step(book(1, token="tz"), now_ms=1000), self.offer(1, a="0.4", b="0.5"), self.engine.step(book(2, token="tz"), now_ms=2000)
+        self.engine.limit_account(now_ms=1, refuse_opposite=True)
+        self.assertEqual(self.offer(2, a="0.4"), {"a": ["OPPOSITE_HELD"]})
+        self.engine.limit_account(now_ms=1, max_daily_loss="1")
+        self.engine.settle("tz", outcome="RESOLVED", payout="0", evidence_id="evidence-0000-0001", now_ms=3000)
+        self.assertEqual(self.offer(4, a="0.4"), {"a": ["ACCOUNT_DAILY_LOSS"]})
+
+    def test_new_shares_that_could_not_be_bought_are_refused_at_once(self):
+        self.opened(if_incomplete="SELL")
+        ask = lambda total="0.95", **shares: self.engine.rebalance_dutch("d", shares={"a": 1, "b": 1, "c": 1} | shares, max_total=total, now_ms=3000)
+        for kw, limits in (({"a": 3, "total": "0.96"}, {}), ({"a": 2}, {"max_open_cost": "19"}), ({"a": 2}, {"min_cash": "81"}), ({"a": 2}, {"max_entries_day": 3}),
+                           ({"total": "2.8", "a": 3, "b": 3, "c": 3}, {})):
+            with self.subTest(kw, limits=limits):
+                self.engine.limit_account(now_ms=1, **limits)
+                with self.assertRaisesRegex(EngineError, "^ENGINE_LIMITS$"):
+                    ask(**kw)
+                self.assertEqual((self.state()["stage"], self.held()), ("OPEN", dict.fromkeys("abc", "21")))
+        self.engine.limit_account(now_ms=1, max_entries_day=3, max_open_cost="1")
+        ask(a=0)  # selling is always allowed
+        self.offer(4, a=("0.4", "0.5")), self.offer(5, a=("0.4", "0.5"))
+        self.assertEqual((self.state()["stage"], self.held()["a"]), ("OPEN", "0"))
+        self.engine.limit_account(now_ms=1)
+        self.engine.settle("ta", outcome="RESOLVED", payout="0", evidence_id="evidence-0000-0001", now_ms=5500)
+        with self.assertRaisesRegex(EngineError, "^ENGINE_MARKET_SETTLED$"):
+            ask()
+        ask(a=0, b=2)
+        self.assertEqual(self.offer(6, b="0.3"), {"b": ["DUTCH_FILLED"]})  # the one that ended is not needed
+        self.assertEqual(self.state()["stage"], "OPEN")
+        self.engine.change_group("d", "stop", now_ms=7000), self.engine.change_group("d", "start", now_ms=7000)
+
+    def test_a_sale_asked_before_the_new_shares_is_not_bought_again(self):
+        self.opened()
+        self.engine.ask_cashout("d.a", quantity="5", request="q", now_ms=2500, expires_after_s=60)
+        with self.assertRaisesRegex(EngineError, "^ENGINE_DUTCH$"):
+            self.engine.rebalance_dutch("d", shares=dict.fromkeys("abc", 1), max_total="0.95", now_ms=2600)
+        self.engine.serve_cashouts(book(3, token="ta"), now_ms=3000)
+        self.engine.rebalance_dutch("d", shares=dict.fromkeys("abc", 1), max_total="0.95", now_ms=3500)
+        self.assertEqual(self.offer(4, a="0.4"), {"a": ["DUTCH_FILLED"]})
+
+    def test_the_kill_switch_forgets_what_was_only_decided(self):
+        for bought, stage in ((False, "WAITING"), (True, "OPENING")):
+            with self.subTest(bought):
+                self.setUp()
+                self.dutch()
+                self.offer(1, a="0.4", b="0.3", c="0.2")
+                if bought:
+                    self.offer(2, a="0.4")
+                self.engine.halt(now_ms=2500)
+                self.assertEqual((self.state()["stage"], self.state()["sets"]), (stage, 21 if bought else 0))
+
+    def test_a_market_that_ends_before_it_is_whole_says_so_at_once(self):
+        for then, stage in (("KEEP", "OPEN"), ("SELL", "CLOSING")):
+            with self.subTest(then):
+                self.setUp()
+                self.dutch(if_incomplete=then)
+                self.offer(1, a="0.4", b="0.3", c="0.2"), self.offer(2, a="0.4", b="0.3")
+                self.engine.settle("ta", outcome="RESOLVED", payout="0", evidence_id="evidence-0000-0001", now_ms=3000)
+                self.assertEqual(self.state()["stage"], stage)
+                [told] = [row for row in self.engine.notifications(level="CRITICAL")["notifications"] if row["kind"] == "DUTCH_INCOMPLETE"]
+                self.assertEqual(told["missing"], {"d.c": "21"})
+        self.setUp()
+        self.opened()
+        self.engine.settle("ta", outcome="RESOLVED", payout="0", evidence_id="evidence-0000-0001", now_ms=3000)
+        self.assertNotIn("DUTCH_INCOMPLETE", self.kinds())
+
+    def test_two_of_them_do_not_count_on_the_same_money(self):
+        self.dutch(names="ab", stake="10", max_total="1")
+        self.engine.register_market("x", token="tx", provider="kalshi", reference={"m": 8}, now_ms=1)
+        self.engine.register_market("y", token="ty", provider="kalshi", reference={"m": 9}, now_ms=1)
+        self.engine.create_dutch("e", now_ms=1, shares={"x": 1, "y": 1}, stake="10", max_total="1", complete_within_s=100, if_incomplete="KEEP")
+        self.engine.share_budget("p", budget="13", groups=["d", "e"], now_ms=1)
+        self.engine.change_group("e", "start", now_ms=1)
+        self.offer(1, a="0.4", b="0.5"), self.offer(1, x="0.4", y="0.5")
+        self.assertEqual([row["dutch"]["sets"] for row in self.engine.report()["groups"]], [10, 3])
+        self.assertEqual(self.offer(2, a="0.4", b="0.5", x="0.4", y="0.5"), dict.fromkeys("abxy", ["DUTCH_FILLED"]))
+        for limits, sets in (({"max_open_cost": "13"}, 3), ({"min_cash": "88"}, 2)):
+            with self.subTest(limits):
+                self.setUp()
+                self.dutch(names="ab", stake="10", max_total="1")
+                self.bind("abxy")
+                self.engine.create_dutch("e", now_ms=1, shares={"x": 1, "y": 1}, stake="10", max_total="1", complete_within_s=100, if_incomplete="KEEP")
+                self.engine.limit_account(now_ms=1, **limits), self.engine.change_group("e", "start", now_ms=1)
+                self.offer(1, a="0.4", b="0.5"), self.offer(1, x="0.4", y="0.5")
+                self.assertEqual(self.engine.report()["groups"][1]["dutch"]["sets"], sets)
+
+    def test_with_nothing_left_there_is_no_receipt_and_what_closes_is_not_reopened(self):
+        self.dutch(names="ab", stake="10", max_total="1")
+        with self.assertRaisesRegex(EngineError, "^ENGINE_TRANSITION$"):
+            self.engine.rebalance_dutch("d", shares={"a": 1, "b": 1}, max_total="1", now_ms=1)
+        self.engine.create("a", token="ta", recipe=ONCE | {"market": "a"}, budget="10", max_quantity="100", max_positions=1, now_ms=1)
+        self.engine.change("a", "start", now_ms=1)
+        self.offer(1, a="0.4", b="0.5")
+        rows = self.engine.step(book(3, bid="0.01", ask="0.4", token="ta", depth="10"), now_ms=3000)["results"]
+        self.assertEqual({row["strategy"]: row["outcome"] for row in rows}["d.a"], ["DUTCH_UNFILLED"])  # the other bought it all
+        self.assertEqual(self.kinds(), ["DUTCH_DECIDED"])
+        self.setUp()
+        self.opened()
+        self.engine.close_dutch("d", now_ms=2500)
+        with self.assertRaisesRegex(EngineError, "^ENGINE_TRANSITION$"):
+            self.engine.rebalance_dutch("d", shares=dict.fromkeys("abc", 1), max_total="0.95", now_ms=2600)
+
+    def test_every_price_that_is_still_allowed_is_used(self):
+        self.dutch(names="ab", stake="9", max_total="0.9")
+        self.offer(1, a="0.3", b="0.5")
+        self.engine.step(book(2, bid="0.01", token="ta", asks=(("0.3", "4"), ("0.4", "100"))), now_ms=2000)
+        self.assertEqual(self.held()["a"], "10")
 
     def test_the_requests_of_an_operator(self):
         self.bind()
@@ -401,7 +587,7 @@ class DutchTests(EngineTests):
         ask("start_group", group="d")
         self.offer(1, a="0.4", b="0.3", c="0.2"), self.offer(2, a="0.4", b="0.3", c="0.2")
         self.assertEqual(ask("scenarios", group="d")[0]["best"], "21/10")
-        ask("rebalance_dutch", group="d", shares={"a": 1, "b": 1, "c": 2}, max_total="1.2")
+        ask("rebalance_dutch", group="d", shares={"a": 1, "b": 1, "c": 0}, max_total="0.95")
         self.assertEqual(ask("close_dutch", group="d"), {"stopped": []})
         for name in ("create_dutch", "rebalance_dutch", "close_dutch", "scenarios", "create_hedge"):
             needed, optional = _REQUESTS[name]

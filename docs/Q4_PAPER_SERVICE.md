@@ -260,6 +260,9 @@ da un conto a un altro, o in un'altra installazione.
   che cosa accadrebbe senza creare nulla. Il budget è del conto che riceve: due conti con la stessa strategia da 100 impegnano 200.
 - Se una sola strategia ha impostazioni oggi non ammesse, tutto il documento è rifiutato (`ENGINE_LIMITS`). Succede con quelle vecchie in cui una
   progressione in calo scende sotto `min_stake`: correggerle con `edit`, o esportare le altre per nome.
+- Un dutching con mercati già finiti non si può ricreare uguale: resta fuori, in `left_out` con `finished`, e il resto entra. Per riusarne le
+  impostazioni, registrare altri mercati e indicarli in `markets` al posto di quelli finiti.
+- I file salvati prima della copertura dopo un guadagno restano validi.
 - `names` cambia i nomi, per esempio per duplicare nello stesso conto.
 - **Verso un altro provider** gli esiti non sono gli stessi: vanno prima registrati nel conto che riceve e poi indicati in `markets`
   (`{"nome nel documento": "nome qui"}`). Senza, la risposta è `imported: false` con `markets_needed`. Di un gruppo restano fuori, elencati in

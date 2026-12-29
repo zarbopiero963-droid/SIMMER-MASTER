@@ -47,6 +47,8 @@ def write(engine, con, provider, strategies, groups, now_ms):
         markets = []
         for row in engine._members(con, name):
             own = json.loads(row["spec"])
+            if "dutch" in spec:
+                used.add(row["token"])  # also those finished, so that others can be named in their place
             if "hedge" not in own and row["state"] != "REMOVED" and not engine._ledger._untradeable(con, row["token"]):
                 markets.append(own["recipe"]["market"])
                 parents[row["id"]] = {"group": name, "market": own["recipe"]["market"]}
@@ -95,7 +97,10 @@ def read(document, provider, names, markets, check, check_selection=None):
         raise _error("ENGINE_TRANSFER")
     strategies = _rows(document["strategies"], {"name", "token", "settings"})
     groups = _rows(document["groups"], {"name", "settings", "markets", "selection"})
-    hedges = _rows(document["hedges"], {"name", "parent", "market", "loss", "gain", "ratio", "budget", "max_price"})
+    hedges = document["hedges"]
+    if type(hedges) is list:  # a file of before ``gain`` has only losses
+        hedges = [{"gain": None, **row} if type(row) is dict else row for row in hedges]
+    hedges = _rows(hedges, {"name", "parent", "market", "loss", "gain", "ratio", "budget", "max_price"})
     if (any(type(row["settings"]) is not dict or "group" in row["settings"] or "hedge" in row["settings"] for row in (*strategies, *groups))
             or any(type(row["markets"]) is not list or any(type(name) is not str for name in row["markets"]) for row in groups)
             or any(type(row["parent"]) is not dict or set(row["parent"]) not in ({"strategy"}, {"group", "market"})
@@ -182,13 +187,16 @@ def create(engine, con, plan, provider, now_ms):
             terms = settings["dutch"]
             if type(terms) is not dict or type(terms.get("shares")) is not dict or off or row["selection"] is not None:
                 raise _error("ENGINE_TRANSFER")
+            if over := sorted(old for old in terms["shares"] if type(old) is str and old not in row["markets"] and old not in plan["markets"]):
+                left.append({"group": new, "finished": over})  # when it was written they had their result: it could never be whole
+                continue
             here = {old: market(old) for old in terms["shares"]}
             if None in here.values():
                 needed.update(old for old, found in here.items() if found is None)
                 continue
             if len(set(here.values())) != len(here):
                 raise _error("ENGINE_DUTCH")
-            dutch.create(engine, con, identifier(new), terms | {"shares": {here[old]: number for old, number in terms["shares"].items()}}, now_ms, source)
+            dutch.create(engine, con, identifier(new), terms | {"shares": {here[old]: number for old, number in terms["shares"].items()}}, now_ms, source, least=0)
             made["groups"].append(new)
             continue
         try:

@@ -406,6 +406,7 @@ class PaperStrategyEngine:
             con.execute("UPDATE ps_engine SET halted=1,halts=halts+1")
             con.execute("UPDATE ps_strategies SET pending=NULL")
             con.execute("UPDATE ps_cashouts SET status='CANCELLED' WHERE status='WAITING'")
+            dutch.halted(con)
             self._event(con, None, _ts(now_ms), "HALTED")
 
     def release(self, *, now_ms):
@@ -1181,6 +1182,7 @@ class PaperStrategyEngine:
                 "SELECT id,qty,basis,realized,fees FROM ps_strategies WHERE token=?", (token,))}
             self._post_result(results.values(), receipt)
             self._event(con, None, now_ms, "MARKET_SETTLED", receipt["sequence"], {"status": outcome, "payout": receipt["payout"]})
+            dutch.settled(self, con, token, now_ms)
             for (strategy,) in con.execute("SELECT id FROM ps_strategies WHERE token=? AND state!='REMOVED' ORDER BY id",
                                            (token,)).fetchall():
                 row = self._row(con, strategy)
@@ -1654,18 +1656,18 @@ class PaperStrategyEngine:
         return worst
 
     def _entries(self, con, names, since_ms):
-        """Purchases of the rules of these strategies, or of all; those of a hedge are not entries."""
+        """Purchases of the rules and of the dutches of these strategies, or of all; those of a hedge are not entries."""
         some = "" if names is None else " AND e.strategy IN (SELECT value FROM json_each(?))"
-        return con.execute("SELECT count(*) FROM ps_events e WHERE e.kind='RULE' AND json_extract(e.detail,'$.side')='BUY' AND e.stamp>=?" + some,
+        return con.execute("SELECT count(*) FROM ps_events e WHERE e.kind IN ('RULE','DUTCH') AND json_extract(e.detail,'$.side')='BUY' AND e.stamp>=?" + some,
                            (since_ms, *([] if names is None else [json.dumps(sorted(names))]))).fetchone()[0]
 
-    def _too_much(self, con, names, limits, now_ms):
-        """The first limit of time that these strategies, or the whole account, have reached."""
+    def _too_much(self, con, names, limits, now_ms, more=1):
+        """The first limit of time that these strategies, or the whole account, have reached, or would pass with ``more`` purchases."""
         for name, reason in _PERIODS:
             if limits.get(name) and -self._realized(con, names, _since(name, now_ms)) >= _decimal(limits[name]):
                 return reason
         for name, reason, since in (("max_entries_minute", "ENTRIES_MINUTE", now_ms - 59_999), ("max_entries_day", "ENTRIES_DAY", _since(None, now_ms))):
-            if limits.get(name) and self._entries(con, names, since) >= limits[name]:
+            if limits.get(name) and self._entries(con, names, since) + more > limits[name]:
                 return reason
         return None
 
