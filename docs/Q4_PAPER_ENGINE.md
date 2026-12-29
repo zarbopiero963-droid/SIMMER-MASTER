@@ -78,8 +78,11 @@ Che cosa fa:
   lui: anche se è `ONCE`, con un `else` che vende quando la condizione è falsa, o se manca il dato che gli serve. Finché dura, un
   acquisto elencato sotto non scatta e l'esito è `NOTHING_TO_SELL` (`NO_ACTION` se manca il dato). La vendita resta disponibile per
   la posizione successiva, e dopo di essa un acquisto sotto può scattare ancora. Dal 29/12/2026 il backtest fa lo stesso e segna
-  la riga con `nothing_to_sell`. Resta una differenza: se la vendita chiede più quote di quelle possedute, PAPER vende quelle che ha,
-  il backtest non vende e scrive `insufficient_position`;
+  la riga con `nothing_to_sell`. **Il backtest resta diverso da PAPER**, fra l'altro, in questi casi:
+  se la vendita chiede più quote di quelle possedute, PAPER vende quelle che ha e il backtest non vende (`insufficient_position`);
+  se il book non basta per tutto l'acquisto, PAPER compra la parte disponibile e il backtest niente (`no_liquidity`);
+  sul book che arriva all'istante esatto della scadenza PAPER non esegue e il backtest sì. Inoltre il backtest non applica
+  protezioni, limiti di spesa, fasce orarie e coperture;
 - `entry_hours` (facoltativo): la regola compra solo nella fascia indicata, per esempio
   `{"from": "18:00", "to": "23:30", "zone": "Europe/Rome", "days": [6, 7]}`. Fuori fascia:
   `OUTSIDE_HOURS`, come durante un incidente: l'acquisto non si consuma, una vendita senza quote nemmeno, e i rami di vendita sotto
