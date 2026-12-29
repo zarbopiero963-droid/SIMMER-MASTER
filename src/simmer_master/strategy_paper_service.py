@@ -523,8 +523,8 @@ class KalshiSource(_Source):
                 self._tell_start(begun, *found)
             elif found and newer is None:
                 codes.add("GAME_TIME_AHEAD")
-            if not newer or self.start is None:  # the last one read, if any, is still believed for a while
-                self.start_wait = begun + _START_RETRY_S * 1000
+            # The last one read, if any, is still believed for a while.
+            self.start_wait = 0 if newer and self.start else begun + _START_RETRY_S * 1000
         if start and self._no_start():
             codes.add("START_UNKNOWN")
         seen = await self._asked(self._read_game(), codes) if live else None
