@@ -206,6 +206,10 @@ class PolymarketFilterTests(unittest.TestCase):
                               (["Match"], ["11", "21", "32"]), (["Yes"], ["11", "21", "32", "41"])):
             with self.subTest(names):  # the fifth has no name to compare
                 self.assertEqual(pick(catalog, **named, exclude_outcomes=names), (tokens, {"EXCLUDED": 5 - len(tokens)}))
+        for title in (None, "", "   "):  # not published: between two names the first one counts
+            two = PolyCatalog(sport(1, 5, labels=("Alpha", "Beta"), title=title))
+            self.assertEqual(pick(two, outcomes=["Alpha"], exclude_outcomes=["Gamma"]), (["11"], {}))
+            self.assertEqual(pick(PolyCatalog(sport(1, 5, title=title)), exclude_outcomes=["Gamma"]), ([], {"EXCLUDED": 1}))
         twice = PolyCatalog(sport(1, 5, version="v1"), sport(1, 5, title="Home Team"), sport(2, 5, positionIds=None, title=None), sport(2, 5, version="v1", title="B"))
         self.assertEqual(pick(twice, exclude_outcomes=["home"]), (["21"], {"EXCLUDED": 2, "NOT_ACTIVE": 1}))
 

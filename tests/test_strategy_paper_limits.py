@@ -401,6 +401,33 @@ class LimitTests(EngineTests):
             for (state,) in con.execute("SELECT rules FROM ps_strategies").fetchall():
                 self.assertNotIn('"once_used":true', state.replace(" ", ""))
 
+    def test_every_protection_that_closes_leaves_the_rule_unspent(self):
+        """#282 R1 N1, N5: the purchase not yet used can be decided on the next book, unless there is a pause."""
+        rules = recipe(branch({"op": "ONCE", "condition": cond("BETWEEN", [490000, 500000])}, name="in"),
+                       branch({"op": "ONCE", "condition": cond("GTE", 600000)}, name="again"))
+        for start, (reason, bid, later, limits) in enumerate((
+                ("STOP_LOSS", "0.3", "DECIDED", {"stop_loss": "0.25"}), ("TAKE_PROFIT", "0.59", "DECIDED", {"take_profit": "0.1"}),
+                ("TRAILING_STOP", "0.45", "DECIDED", {"trailing_stop": "0.05"}), ("MAX_HOLD", "0.5", "DECIDED", {"max_hold_minutes": 1}),
+                ("TAKE_PROFIT", "0.59", "COOLDOWN", {"take_profit": "0.1", "cooldown_minutes": 5}))):
+            name, at = f"s{start}", 1 + 100 * start
+            self.add(name, rules, budget="10", cap="1000", **limits)
+            self.step(at), self.step(at + 1, bid="0.49"), self.step(at + 2, bid="0.49")
+            with self.subTest(reason, later=later):
+                self.assertEqual(self.step(at + 70, ask="0.6", bid=bid)[name][0], reason)
+                self.assertEqual(self.step(at + 71, ask="0.6", bid=bid)[name], [later])
+            self.engine.change(name, "stop", now_ms=(at + 72) * 1000)
+
+    def test_a_rule_still_sells_a_part_when_a_protection_finds_no_depth(self):
+        """#282 R1 N5: only a protection that sold ends what the book decides."""
+        rules = recipe(branch(cond("BETWEEN", [490000, 500000]), quantity=10, name="in"), branch(cond("LTE", 300000, "bid_micros"), "sell", 3, "part"))
+        self.add("s", rules, budget="10", cap="1000", stop_loss="0.25")
+        self.step(1), self.step(2, bid="0.4")
+        self.step(3, ask="0.6")
+        shallow = dict(ask="0.6", bids=(("0.2", "3"),))
+        self.assertEqual(self.step(4, **shallow)["s"], ["EXIT_DEPTH_INSUFFICIENT", "DECIDED"])
+        self.assertEqual(self.step(5, **shallow)["s"][0], "SELL_FILLED")
+        self.assertEqual(self.of("s")["quantity"], "7")
+
     def test_the_fees_of_a_purchase(self):
         """RB08: the fee of the account is rate x price x (1 - price), so 5% of what is paid at 0.5."""
         folder = TemporaryDirectory()

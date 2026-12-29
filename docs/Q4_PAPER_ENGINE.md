@@ -71,6 +71,10 @@ Che cosa fa:
   gruppo separatamente, anche dopo un riavvio; un nuovo `start` non lo azzera. Durante la pausa la regola non si
   consuma, come fuori fascia oraria, e non si consuma una vendita finché non ci sono quote; un acquisto già deciso prima della chiusura invece è perso.
   Lo stesso vale per una vendita già decisa se un cashout vende tutto prima del book successivo: la sua `ONCE` è consumata;
+- sul book in cui una **protezione** (stop loss, take profit, trailing stop, durata massima) chiude la posizione la regola non
+  decide e non si consuma. **Senza `cooldown_minutes`, quindi, un acquisto `ONCE` non ancora usato può ricomprare già dai book
+  successivi, se la sua condizione è ancora vera**, come farebbe una regola senza `ONCE`: per evitarlo serve una pausa. Se invece a
+  chiudere è una vendita della regola, un secondo ramo di vendita `ONCE` vero su quel book si consuma senza quote;
 - `entry_hours` (facoltativo): la regola compra solo nella fascia indicata, per esempio
   `{"from": "18:00", "to": "23:30", "zone": "Europe/Rome", "days": [6, 7]}`. Fuori fascia:
   `OUTSIDE_HOURS`, come durante un incidente: l'acquisto non si consuma, una vendita senza quote nemmeno, e i rami di vendita sotto

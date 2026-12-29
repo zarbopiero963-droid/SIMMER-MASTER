@@ -392,7 +392,7 @@ class PolymarketSource(_Source):
         found, named, unwanted = [], selection.get("outcomes"), set()
         for (_, condition, _), row in games.items():
             if "market" in row:
-                labels, title = row["outcomeLabels"], row.get("groupItemTitle")
+                labels, title = row["outcomeLabels"], (row.get("groupItemTitle") or "").strip()
                 # Between Yes and No the only name is the title; between two names, each of them.
                 if _excluded(selection, {condition}, {title} if set(labels) == {"Yes", "No"} else {*labels, title or labels[0]}):
                     unwanted.add(condition)  # on both protocols, whatever name the other one publishes
