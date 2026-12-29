@@ -655,19 +655,19 @@ class EngineTests(unittest.TestCase):
 
     def test_an_update_keeps_the_account_and_marks_it(self):
         """From then on an older program, which accepts only its own numbers, refuses it."""
-        self.assertEqual(self.version(), 11)
+        self.assertEqual(self.version(), 12)
         self.add("s", max_price="0.6")
         self.step(1), self.step(2)
         before = self.engine.report()["strategies"]
         self.assertEqual(before[0]["quantity"], "2")
         self.version(7)
         self.engine = self.reopen()
-        self.assertEqual((self.version(), self.engine.report()["strategies"]), (11, before))
+        self.assertEqual((self.version(), self.engine.report()["strategies"]), (12, before))
         self.engine.halt(now_ms=3000)
         self.version(1)
         self.engine = self.reopen()
         self.engine.arm()
-        self.assertEqual((self.version(), self.engine.report()["halted"]), (11, True))  # the kill switch stays
+        self.assertEqual((self.version(), self.engine.report()["halted"]), (12, True))  # the kill switch stays
 
     def test_an_account_that_does_not_add_up_is_not_marked(self):
         self.add("s")
@@ -680,7 +680,7 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(self.version(), 1)
 
     def test_only_an_unused_writable_account_of_a_known_version_opens(self):
-        for wrong in (0, 12):
+        for wrong in (0, 13):
             self.version(wrong)
             with self.assertRaisesRegex(EngineError, "^ENGINE_VERSION$"):
                 self.reopen()

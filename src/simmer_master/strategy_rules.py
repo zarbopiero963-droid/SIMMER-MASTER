@@ -7,8 +7,10 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from enum import StrEnum
+from fractions import Fraction
 import hashlib
 import json
+from math import prod
 import re
 from typing import Mapping
 
@@ -44,6 +46,16 @@ class Node:
 
 
 @dataclass(frozen=True)
+class Term:
+    """One side of a comparison between expressions: a field, a constant, or an operation on other terms."""
+    op: str
+    terms: tuple["Term", ...] = ()
+    field: str | None = None
+    max_age: timedelta | None = None
+    value: Decimal | None = None
+
+
+@dataclass(frozen=True)
 class Rule:
     version: int
     root: Node
@@ -60,11 +72,14 @@ class Decision:
 
 _DECIMAL = re.compile(r"-?(?:0|[1-9][0-9]{0,17})(?:\.[0-9]{1,12})?")
 _FIELD = re.compile(r"[a-z][a-z0-9_.]{0,63}")
-_COMPARATORS = frozenset({"EQ", "NEQ", "LT", "LTE", "GT", "GTE", "BETWEEN", "IN", "NOT_IN"})
+_COMPARATORS = frozenset({"EQ", "NEQ", "LT", "LTE", "GT", "GTE", "BETWEEN", "NOT_BETWEEN", "IN", "NOT_IN"})
 
 
 _CROSS = frozenset({"CROSS_ABOVE", "CROSS_BELOW"})
-_TEMPORAL = _CROSS | {"FOR", "ONCE"}
+_SEEN = _CROSS | {"CHANGED"}  # those that remember the observation before
+_TEMPORAL = _SEEN | {"FOR", "ONCE"}
+_BETWEEN_TERMS = frozenset({"EQ", "NEQ", "LT", "LTE", "GT", "GTE"})
+_ARITY = {"ADD": (2, 32), "SUB": (2, 2), "MUL": (2, 32), "DIV": (2, 2), "MIN": (2, 32), "MAX": (2, 32), "ABS": (1, 1)}
 
 
 def _utc(value):
@@ -101,11 +116,39 @@ def compile_rule(document: dict, fields: Mapping[str, Field]) -> Rule:
         raise ValueError("Unsupported rule version")
     count = 0
 
-    def build(spec, depth):
+    def bounded(depth):
         nonlocal count
         count += 1
         if depth > 12 or count > 128:
             raise ValueError("Rule complexity limit exceeded")
+
+    def known(name):
+        if type(name) is not str or not _FIELD.fullmatch(name) or name not in fields:
+            raise ValueError("Unknown field")
+        field = fields[name]
+        if (type(field) is not Field or field.kind not in {"decimal", "text", "bool"}
+                or type(field.max_age) is not timedelta or field.max_age < timedelta()):
+            raise ValueError("Invalid field definition")
+        return field
+
+    def term(spec, depth):
+        bounded(depth)
+        if type(spec) is dict and set(spec) == {"field"}:
+            field = known(spec["field"])
+            if field.kind != "decimal":
+                raise ValueError("Calculations require decimal fields")
+            return Term("FIELD", field=spec["field"], max_age=field.max_age)
+        if type(spec) is dict and set(spec) == {"value"}:
+            return Term("VALUE", value=_value(spec["value"], "decimal"))
+        if type(spec) is not dict or set(spec) != {"op", "terms"} or type(spec["op"]) is not str or spec["op"] not in _ARITY:
+            raise ValueError("Expected a field, a value or an operation")
+        least, most = _ARITY[spec["op"]]
+        if type(spec["terms"]) is not list or not least <= len(spec["terms"]) <= most:
+            raise ValueError("Invalid operation arity")
+        return Term(spec["op"], tuple(term(part, depth + 1) for part in spec["terms"]))
+
+    def build(spec, depth):
+        bounded(depth)
         if type(spec) is not dict or type(spec.get("op")) is not str:
             raise ValueError("Expected condition object and operator")
         op = spec["op"]
@@ -125,27 +168,35 @@ def compile_rule(document: dict, fields: Mapping[str, Field]) -> Rule:
             if not (1 <= len(group) <= (1 if op == "NOT" else 32)):
                 raise ValueError("Invalid group arity")
             return Node(op, children=tuple(build(child, depth + 1) for child in group))
+        if op in _BETWEEN_TERMS and set(spec) == {"op", "left", "right"}:
+            sides = term(spec["left"], depth + 1), term(spec["right"], depth + 1)
+            if not any(term_fields(side) for side in sides):
+                raise ValueError("Comparison without a field")
+            return Node(op, values=sides)
+        if op == "EXISTS" and set(spec) == {"op", "field"}:
+            field = known(spec["field"])
+            return Node(op, field=spec["field"], kind=field.kind, max_age=field.max_age)
+        if op == "CHANGED" and set(spec) == {"op", "field", "max_gap_s"}:
+            field = known(spec["field"])
+            if field.kind != "decimal":
+                raise ValueError("Changes require decimal fields")
+            return Node(op, field=spec["field"], kind=field.kind, max_age=field.max_age, max_gap_s=_seconds(spec["max_gap_s"]))
         keys = {"op", "field", "value"}
         if op in _CROSS:
             keys.add("max_gap_s")
         if op not in (_COMPARATORS | _CROSS) or set(spec) != keys:
             raise ValueError("Invalid comparison")
         name, raw = spec["field"], spec["value"]
-        if type(name) is not str or not _FIELD.fullmatch(name) or name not in fields:
-            raise ValueError("Unknown field")
-        field = fields[name]
-        if (type(field) is not Field or field.kind not in {"decimal", "text", "bool"}
-                or type(field.max_age) is not timedelta or field.max_age < timedelta()):
-            raise ValueError("Invalid field definition")
-        if op in ({"LT", "LTE", "GT", "GTE", "BETWEEN"} | _CROSS) and field.kind != "decimal":
+        field = known(name)
+        if op in ({"LT", "LTE", "GT", "GTE", "BETWEEN", "NOT_BETWEEN"} | _CROSS) and field.kind != "decimal":
             raise ValueError("Ordered comparisons require decimal fields")
-        if op in {"IN", "NOT_IN", "BETWEEN"}:
+        if op in {"IN", "NOT_IN", "BETWEEN", "NOT_BETWEEN"}:
             if type(raw) is not list or not (
-                len(raw) == 2 if op == "BETWEEN" else 1 <= len(raw) <= 32
+                len(raw) == 2 if op in {"BETWEEN", "NOT_BETWEEN"} else 1 <= len(raw) <= 32
             ):
                 raise ValueError("Invalid comparison arity")
             values = tuple(_value(v, field.kind) for v in raw)
-            if op == "BETWEEN" and values[0] > values[1]:
+            if op in {"BETWEEN", "NOT_BETWEEN"} and values[0] > values[1]:
                 raise ValueError("Inverted comparison interval")
         else:
             values = (_value(raw, field.kind),)
@@ -153,6 +204,15 @@ def compile_rule(document: dict, fields: Mapping[str, Field]) -> Rule:
                     max_gap_s=_seconds(spec["max_gap_s"]) if op in _CROSS else 0)
 
     return Rule(1, build(document["condition"], 1))
+
+
+def term_fields(term):
+    return ({term.field} if term.field else set()).union(*map(term_fields, term.terms))
+
+
+def node_fields(node) -> set:
+    """Every field that this node itself reads, without its children."""
+    return ({node.field} if node.field else set()).union(*(term_fields(value) for value in node.values if type(value) is Term))
 
 
 def content_sha256(document) -> str:
@@ -249,7 +309,7 @@ class TemporalEvaluator:
         paths = {}
 
         def visit(node, path=()):
-            if node.op == "FOR" or node.op in _CROSS:
+            if node.op == "FOR" or node.op in _SEEN:
                 paths[path] = node.op
             for i, child in enumerate(node.children):
                 visit(child, path + (i,))
@@ -266,7 +326,7 @@ class TemporalEvaluator:
                 if len(row[0]) > 12 or any(type(i) is not int for i in row[0]):
                     raise ValueError("Invalid checkpoint path")
                 path = tuple(row[0])
-                valid_ops = {"FOR"} if group == "starts" else _CROSS
+                valid_ops = {"FOR"} if group == "starts" else _SEEN
                 if path in seen or paths.get(path) not in valid_ops:
                     raise ValueError("Invalid checkpoint path")
                 seen.add(path)
@@ -303,6 +363,56 @@ def _checkpoint_time(raw):
     return value
 
 
+def _observed(name, kind, max_age, snapshot, now):
+    """(value, instant, None), or why the observation cannot be used."""
+    if name not in snapshot:
+        return None, None, "MISSING"
+    observation = snapshot[name]
+    try:
+        if type(observation) is not Observation:
+            raise ValueError("Invalid observation")
+        instant = _utc(observation.at)
+        value = _value(observation.value, kind)
+    except (ValueError, OverflowError):
+        return None, None, "INVALID"
+    age = now - instant
+    return value, instant, "FUTURE" if age < timedelta() else "STALE" if age > max_age else None
+
+
+def _calculate(term, snapshot, now):
+    """(exact result, None, None), or why there is none and the field to blame."""
+    if term.op == "VALUE":
+        return Fraction(term.value), None, None
+    if term.op == "FIELD":
+        value, _, wrong = _observed(term.field, "decimal", term.max_age, snapshot, now)
+        return (None, wrong, term.field) if wrong else (Fraction(value), None, None)
+    values = []
+    for part in term.terms:
+        value, wrong, field = _calculate(part, snapshot, now)
+        if wrong:
+            return None, wrong, field
+        values.append(value)
+    if term.op == "ADD":
+        return sum(values), None, None
+    if term.op == "MUL":
+        return prod(values), None, None
+    if term.op == "SUB":
+        return values[0] - values[1], None, None
+    if term.op == "DIV":
+        return (values[0] / values[1], None, None) if values[1] else (None, "DIVISION_BY_ZERO", None)
+    return abs(values[0]) if term.op == "ABS" else min(values) if term.op == "MIN" else max(values), None, None
+
+
+def compile_term(spec, fields) -> Term:
+    """An amount calculated from at least one field, in the form of one side of a comparison."""
+    return compile_rule({"version": 1, "condition": {"op": "GT", "left": spec, "right": {"value": 0}}}, fields).root.values[0]
+
+
+def calculate(term: Term, snapshot: Mapping[str, Observation], *, at: datetime) -> Fraction | None:
+    """The exact result, or None when an observation cannot be used."""
+    return _calculate(term, snapshot, _utc(at))[0]
+
+
 def _decide(root, snapshot, now, starts, previous, watermarks, used):
     def decide(node, path=()):
         op = node.op
@@ -332,24 +442,32 @@ def _decide(root, snapshot, now, starts, previous, watermarks, used):
                 result = {Truth.TRUE: Truth.FALSE, Truth.FALSE: Truth.TRUE,
                           Truth.UNKNOWN: Truth.UNKNOWN}[truths[0]]
             return Decision(op, result, "COMBINED", children=children)
-        old = previous.pop(path, None) if op in _CROSS else None
-        if node.field not in snapshot:
-            return Decision(op, Truth.UNKNOWN, "MISSING", node.field)
-        observation = snapshot[node.field]
-        try:
-            if type(observation) is not Observation:
-                raise ValueError("Invalid observation")
-            instant = _utc(observation.at)
-            value = _value(observation.value, node.kind)
-        except (ValueError, OverflowError):
-            return Decision(op, Truth.UNKNOWN, "INVALID", node.field)
-        age = now - instant
-        if age < timedelta():
-            return Decision(op, Truth.UNKNOWN, "FUTURE", node.field)
-        if age > node.max_age:
-            return Decision(op, Truth.UNKNOWN, "STALE", node.field)
-        threshold = node.values[0]
-        if op in _CROSS:
+        if node.field is None:
+            values = []
+            for side in node.values:
+                value, wrong, field = _calculate(side, snapshot, now)
+                if wrong:
+                    return Decision(op, Truth.UNKNOWN, wrong, field)
+                values.append(value)
+            value, threshold = values
+        else:
+            old = previous.pop(path, None) if op in _CROSS else None
+            value, instant, wrong = _observed(node.field, node.kind, node.max_age, snapshot, now)
+            if op == "EXISTS":
+                return Decision(op, Truth.FALSE if wrong else Truth.TRUE, wrong or "PRESENT", node.field)
+            if wrong:
+                return Decision(op, Truth.UNKNOWN, wrong, node.field)
+            threshold = node.values[0] if node.values else None
+        if op == "CHANGED":
+            # Several rows can see one observation: the first that sees a new one tells the change, the others none.
+            old = previous.get(path)
+            if old is not None and instant < old[1]:
+                return Decision(op, Truth.UNKNOWN, "NONADVANCING_OBSERVATION", node.field)
+            watermarks[path], previous[path] = instant, (value, instant)
+            if old is None or instant - old[1] > timedelta(seconds=node.max_gap_s):
+                return Decision(op, Truth.UNKNOWN, "NO_CONTIGUOUS_PREDECESSOR", node.field)
+            match = value != old[0]
+        elif op in _CROSS:
             # Breaking continuity never licenses a replay of earlier observations.
             if path in watermarks and instant <= watermarks[path]:
                 return Decision(op, Truth.UNKNOWN, "NONADVANCING_OBSERVATION", node.field)
@@ -372,6 +490,8 @@ def _decide(root, snapshot, now, starts, previous, watermarks, used):
             match = value >= threshold
         elif op == "BETWEEN":
             match = threshold <= value <= node.values[1]
+        elif op == "NOT_BETWEEN":
+            match = not threshold <= value <= node.values[1]
         elif op == "IN":
             match = value in node.values
         else:

@@ -18,7 +18,7 @@ from mcp.server.stdio import stdio_server
 from .mcp import sdk_compat
 from .multiprovider.polymarket_market_stream import now_ms
 from .strategy_config import identifier
-from .strategy_paper import _CRITICAL, _NOTICES, SETTINGS, EngineError
+from .strategy_paper import _CRITICAL, _NOTICES, SETTINGS, EngineError, fields_known
 from .strategy_paper_service import ServiceError, _busy, _parse, halt_all, load_config, open_accounts, operate, read_status
 
 _TEXT = {"type": "string", "minLength": 1, "maxLength": 128}
@@ -26,9 +26,8 @@ _NUMBER = {"type": "string", "pattern": r"^[0-9]{1,18}(\.[0-9]{1,18})?$", "descr
 _CLOCK = {"type": "string", "pattern": r"^(([01][0-9]|2[0-3]):[0-5][0-9]|24:00)$"}
 _COUNT = {"type": "integer", "minimum": 1, "maximum": 100}
 _SETTINGS = {"recipe": {"type": "object", "description": "R1 rules; their market is the local market name. Fields: bid_micros, ask_micros,"
-                        " spread_micros, bid_qty, ask_qty at the best price, bid_depth, ask_depth on the whole book; for football also game_minute, goals_home, goals_away, goals_total,"
-                        " goals_difference (home minus away); for any sport minutes_to_start, below zero after the published start;"
-                        " bid_change_5m, _15m, _60m and ask_change_5m, _15m, _60m, in per cent"},
+                        " and the others that sm_paper_fields lists with their unit. A comparison takes a field and a value, or two expressions, as in"
+                        " {\"op\": \"GT\", \"left\": {\"op\": \"SUB\", \"terms\": [{\"field\": \"ask_micros\"}, {\"field\": \"bid_micros\"}]}, \"right\": {\"value\": \"20000\"}}"},
              "budget": _NUMBER, "max_quantity": _NUMBER, "max_positions": {"type": "integer", "minimum": 1, "maximum": 10000},
              "stop_loss": _NUMBER, "take_profit": _NUMBER, "trailing_stop": _NUMBER,
              "stop_loss_amount": _NUMBER | {"description": "Sell everything once it would return this much less than it cost, fees included. With stop_loss, the first reached"},
@@ -62,6 +61,22 @@ _SETTINGS = {"recipe": {"type": "object", "description": "R1 rules; their market
                              "properties": {"from": _CLOCK | {"description": "Not 24:00, and not the same as to"}, "to": _CLOCK, "zone": _TEXT | {"description": "IANA name, such as Europe/Rome"},
                                             "days": {"type": "array", "minItems": 1, "maxItems": 7, "uniqueItems": True,
                                                      "items": {"type": "integer", "minimum": 1, "maximum": 7}}}}}
+_SETTINGS |= {
+    "entry_dates": {"type": "array", "minItems": 1, "maxItems": 20, "description": "Buy only in these periods, in order and apart; the last one may have no end."
+                    " A gap is a planned pause. Sales and protections go on",
+                    "items": {"type": "object", "additionalProperties": False, "required": ["from"], "properties": {
+                        "from": _TEXT | {"description": "Included, with its offset: 2027-01-15T18:00:00+01:00"}, "until": _TEXT | {"description": "Not included"}}}},
+    "phase": {"type": "string", "enum": ["PRE_MATCH", "LIVE"], "description": "Buy only before, or only from, the published start; no purchase while it is unknown."
+              " LIVE is not a proof that the game is being played"},
+    "max_cycles": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "Most positions opened and sold again on one market since the last start"},
+    "min_stake": _NUMBER | {"description": "A purchase that would cost less than this, fees included, is not made"},
+    "reinvest": _NUMBER | {"description": "Share 0-1 of the net profit realized by the strategy, or by the group, that is added to its budget; without it profits stay aside"},
+    "stake_progression": {"type": "object", "additionalProperties": False, "required": ["after", "factor", "max_steps"], "description":
+                          "Multiply 'stake' by the factor for every position closed in a row at a loss, or at a gain, up to max_steps times; the opposite result goes back to 'stake'."
+                          " A factor above 1 needs max_stake: tell the user that raising after losses can use up the budget quickly",
+                          "properties": {"after": {"type": "string", "enum": ["LOSS", "WIN"]}, "factor": _NUMBER,
+                                         "max_steps": {"type": "integer", "minimum": 1, "maximum": 20}, "max_stake": _NUMBER}},
+    "stake_formula": {"type": "object", "description": "The cost of an entry as an expression on the fields, as in a comparison of the recipe; 'stake' is its ceiling"}}
 _OPTIONAL = tuple(SETTINGS)
 _GROUP = {"group": _TEXT, **_SETTINGS, "market_budget": _NUMBER, "max_markets": _COUNT,
           "recipe": {"type": "object", "description": "R1 rules without a market: every market of the group fills it in"}}
@@ -127,6 +142,7 @@ ACTIONS = {
                        "chosen": {"type": "boolean", "description": "Leave out the kinds that the operator turned off"}},
                       ("after", "history", "limit", "level", "kinds", "strategy", "from_ms", "to_ms", "chosen")),
     "accounts": ("read", "The accounts this client may read, with provider and its permissions on each.", {}, ()),
+    "fields": ("read", "What a rule can read, each with unit, meaning, source and how old it may be. Only what is listed exists: nothing else can be promised.", {}, ()),
     "choose_notices": ("run", "Which ordinary notices the program does not deliver, and how often it writes a SUMMARY; it replaces the choice before."
                        " Critical ones cannot be turned off, and everything stays in notifications.",
                        {"mute": _KINDS | {"minItems": 0, "items": {"type": "string", "enum": [kind for kind in _NOTICES if kind not in _CRITICAL]}}, "summary": {"type": "string", "enum": ["DAILY", "WEEKLY"], "description": "By UTC days, or weeks from Monday"}},
@@ -219,7 +235,7 @@ def permissions(path, client, *, now_s):
     return granted
 
 
-_EVERY = ("halt_all", "accounts")  # of every account that the client may use, so they name none
+_EVERY = ("halt_all", "accounts", "fields")  # of every account that the client may use, so they name none
 
 
 def tool(action):
@@ -245,10 +261,12 @@ def management_server(config, grants, client, *, clock=time.time):
 
     def perform(name, args):
         action = name.removeprefix(_PREFIX)
-        if action == "accounts":
+        if action in ("accounts", "fields"):
             held = {account: names for account, names in allowed().items() if "read" in names}
             if args or not held:
                 raise ServiceError("PAPER_DENIED")
+            if action == "fields":
+                return fields_known()
             return [{"account": row["account"], "provider": row["provider"], "permissions": sorted(held[row["account"]])}
                     for row in load_config(config)["accounts"] if row["account"] in held]
         if action == "halt_all":

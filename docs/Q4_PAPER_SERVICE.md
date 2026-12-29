@@ -408,9 +408,10 @@ non è in questa tabella viene rifiutato.
 | Campo | Significato | Polymarket, calcio | Kalshi, calcio | Altri sport | SX Bet |
 | --- | --- | --- | --- | --- | --- |
 | `bid_micros`, `ask_micros`, `spread_micros` | prezzo, milionesimi | sì | sì | sì | sì |
+| `bid_probability`, `ask_probability` | lo stesso prezzo, 0–1: probabilità implicita | sì | sì | sì | sì |
 | `bid_qty`, `ask_qty` | quantità al miglior prezzo | sì | sì | sì | sì |
 | `bid_depth`, `ask_depth` | quantità su tutti i livelli del book ricevuto | sì | sì | sì | sì |
-| `bid_change_5m`, `_15m`, `_60m`; `ask_change_5m`, `_15m`, `_60m` | variazione percentuale del miglior prezzo rispetto a 5, 15, 60 minuti prima | sì | sì | sì | sì |
+| `bid_change_Nm`, `ask_change_Nm`, con N da 1 a 60 | variazione percentuale del miglior prezzo rispetto a N minuti prima | sì | sì | sì | sì |
 | `game_minute` | minuto pubblicato | sì | sì | mai vero né falso | mai vero né falso |
 | `goals_home`, `goals_away` | gol casa, gol trasferta | sì | sì | mai vero né falso | mai vero né falso |
 | `goals_total`, `goals_difference` | somma; casa meno trasferta | sì | sì | mai vero né falso | mai vero né falso |
@@ -444,7 +445,7 @@ non è in questa tabella viene rifiutato.
   (da 0,40 a 0,44; in quote decimali è una **discesa**, da 2,50 a 2,27). È relativa al prezzo di allora, non in punti, ed è arrotondata a sei decimali.
   Serve l'intera finestra di osservazione continua: dopo un avvio, un incidente, un `halt`, una riapertura del feed, un salto dell'orologio locale di oltre 5 secondi o più di un minuto senza
   un prezzo valido (con `poll_ms` alto, tre giri) la condizione è sconosciuta
-  finché non sono passati di nuovo 5, 15 o 60 minuti. Conta l'ora in cui il programma ha visto il prezzo. Rifiuti più brevi di
+  finché non sono passati di nuovo gli N minuti. Conta l'ora in cui il programma ha visto il prezzo. Rifiuti più brevi di
   così non azzerano la finestra. Su prezzi molto bassi un solo centesimo è già una variazione grande.
 - **`minutes_to_start`** è l'orario in calendario, non il fischio d'inizio: con un ritardo diventa negativo a partita non
   cominciata, e se il provider sposta la partita segue il nuovo orario. Esempio: solo nell'ultima ora prima dell'inizio, `BETWEEN` 0 e 59 (a 60 minuti e mezzo il valore è ancora 60). Fonte Polymarket:
@@ -454,7 +455,7 @@ non è in questa tabella viene rifiutato.
   codice `START_UNKNOWN`); se la lettura fallisce l'ultimo orario vale ancora 10 minuti.
 - **Ordine dei rami:** si valutano dall'alto e un ramo sconosciuto ferma quelli sotto. Mettere le regole sulla partita
   dopo quelle sul solo prezzo, altrimenti queste non scattano finché la partita non è in corso.
-- `CROSS_ABOVE` e `CROSS_BELOW` sui campi della partita e su `minutes_to_start` sono rifiutati (`ENGINE_GAME_CROSS`): usare `GTE` o `LTE` dentro `ONCE`.
+- `CROSS_ABOVE` e `CROSS_BELOW` sui campi della partita e su `minutes_to_start` sono rifiutati (`ENGINE_GAME_CROSS`): usare `CHANGED`, oppure `GTE` o `LTE` dentro `ONCE`.
 - Una regola si valuta quando arriva un nuovo book, non al momento del gol. Il punteggio arriva in ritardo rispetto
   al campo e i prezzi si muovono prima: **non è un modo per anticipare il mercato**.
 - `updatedAt` riguarda l'intero evento: il provider non dichiara a parte l'ora del punteggio.

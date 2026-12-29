@@ -21,7 +21,7 @@ client, un conto e fino a `expires_s`. File assente, non privato o errato: tutto
 
 | Permesso | Strumenti `sm_paper_…` |
 | --- | --- |
-| `read` | `digest`, `digest_seen`, `status`, `leagues`, `report`, `results`, `positions`, `events`, `notifications`, `accounts`, `incidents`, `markets` |
+| `read` | `digest`, `digest_seen`, `status`, `leagues`, `report`, `results`, `positions`, `events`, `notifications`, `accounts`, `fields`, `incidents`, `markets` |
 | `strategies` | `add_market`, `create`, `edit`, `duplicate`, `duplicate_group`, `apply_group`, `create_hedge`, `create_group`, `edit_group`, `add_group_market`, `remove`, `remove_group` |
 | `run` | `start`, `suspend`, `stop`, `select_markets`, `start_group`, `suspend_group`, `stop_group`, `switch_rule`, `switch_group_rule`, `order_rules`, `order_group_rules`, `limit_account`, `share_budget`, `unshare_budget`, `choose_notices`, `cashout` |
 | `halt` | `halt`, `halt_all` |

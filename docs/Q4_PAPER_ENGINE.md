@@ -6,7 +6,7 @@ Non ha rete, credenziali, listener, tool MCP o invio di ordini.
 
 Che cosa fa:
 
-- le condizioni R1 (AND, OR, NOT, CROSS, FOR, ONCE) decidono ingresso e uscita;
+- le condizioni R1 (AND, OR, NOT, CROSS, CHANGED, EXISTS, FOR, ONCE, confronti e formule: vedi sotto) decidono ingresso e uscita;
 - una decisione si esegue solo su un book **successivo** a quello osservato, al
   prezzo di quel book, e scade dopo `expires_after_s`;
 - più strategie possono usare lo stesso esito: quantità, costo, P&L e
@@ -91,7 +91,7 @@ Che cosa fa:
   se la vendita chiede più quote di quelle possedute, PAPER vende quelle che ha e il backtest non vende (`insufficient_position`);
   se il book non basta per tutto l'acquisto, PAPER compra la parte disponibile e il backtest niente (`no_liquidity`);
   sul book che arriva all'istante esatto della scadenza PAPER non esegue e il backtest sì. Inoltre il backtest non applica
-  protezioni, limiti di spesa, fasce orarie e coperture;
+  protezioni, limiti di spesa, fasce orarie, periodi, fasi e coperture;
 - `entry_hours` (facoltativo): la regola compra solo nella fascia indicata, per esempio
   `{"from": "18:00", "to": "23:30", "zone": "Europe/Rome", "days": [6, 7]}`. Fuori fascia:
   `OUTSIDE_HOURS`, come durante un incidente: l'acquisto non si consuma, una vendita senza quote nemmeno, e i rami di vendita sotto
@@ -106,6 +106,31 @@ Che cosa fa:
   l'ora dell'orologio della macchina, non il minuto di gioco. Se il fuso non è più noto alla
   macchina nessun ingresso (`ENTRY_HOURS_UNKNOWN`). Serve il database dei fusi del sistema (su
   Debian e Ubuntu il pacchetto `tzdata`): senza, ogni fascia è rifiutata con `ENGINE_HOURS`, anche in `UTC`. Vendite, protezioni e coperture continuano;
+- `entry_dates` (facoltativo): la regola compra solo in questi periodi, fino a venti, in ordine e senza sovrapporsi, per esempio
+  `[{"from": "2027-01-15T18:00:00+01:00", "until": "2027-02-01T00:00:00+01:00"}, {"from": "2027-03-01T00:00:00+01:00"}]`. L'ultimo può
+  non avere fine. Lo spazio fra due periodi è una pausa programmata: gli ingressi riprendono da soli, senza un nuovo `start`. Fuori:
+  `OUTSIDE_DATES`, con le stesse regole di `entry_hours`. `from` è compreso, `until` no. Ogni data porta il proprio scarto da UTC;
+  una forma diversa è `ENGINE_DATES`. Alla fine dell'ultimo periodo la strategia **non si ferma e non vende**: protezioni, vendite e
+  coperture continuano;
+- `phase` (facoltativo): `PRE_MATCH` compra solo prima dell'inizio pubblicato, `LIVE` solo da quel momento; assente, sempre. Si usa
+  `minutes_to_start`, quindi vale per ogni sport con un orario pubblicato. Fase sbagliata: `OTHER_PHASE`; orario sconosciuto:
+  `PHASE_UNKNOWN`, nessun ingresso. **`LIVE` non prova che si giochi**: con un ritardo la partita non è cominciata, e dopo la fine resta
+  `LIVE` finché il mercato accetta ordini. Per il gioco effettivo serve una condizione su `game_minute`, solo calcio;
+- `max_cycles` (facoltativo): quante posizioni si possono aprire e richiudere su uno stesso mercato dall'ultimo avvio della strategia,
+  o del gruppo (`CYCLES`). Altri acquisti nella stessa posizione non contano: per quelli c'è `max_positions`;
+- `min_stake` (facoltativo): un acquisto che costerebbe meno, commissioni comprese, non si fa (`MIN_STAKE`) e la decisione è persa. Serve
+  quando il book, un limite di prezzo o le quote intere lasciano troppo poco. Non può superare `stake` o il budget;
+- `reinvest` (facoltativo, 0–1): parte dell'utile netto realizzato che si aggiunge al budget. Con budget 10, utile 2 e 0.5 si possono
+  impegnare 11. Vale per la strategia, per il gruppo e per ogni suo mercato, ciascuno sul proprio utile; le perdite si tolgono sempre per
+  intero. Alza anche `stake_share`. I budget condivisi (`share_budget`) e i limiti del conto non crescono;
+- `stake_progression` (facoltativo, con `stake`): moltiplica `stake` per `factor` a ogni posizione chiusa in perdita (`after` `LOSS`) o in
+  utile (`WIN`) una di seguito all'altra, al massimo `max_steps` volte (1–20). Il risultato opposto riporta a `stake`, un pareggio non
+  cambia nulla, un nuovo avvio ricomincia da capo. Con `factor` sopra 1 il tetto `max_stake` è **obbligatorio**; sotto 1 riduce la spesa, e
+  il tetto non si indica. In un gruppo la serie è una sola. Per esempio `{"after": "LOSS", "factor": "0.5", "max_steps": 2}` dimezza dopo
+  ogni perdita. **Aumentare dopo le perdite non migliora le probabilità e consuma il budget in fretta**: budget e limiti restano validi;
+- `stake_formula` (facoltativo, con `stake`): la spesa si calcola dai dati, con la stessa forma delle espressioni delle regole, sul book
+  dell'acquisto; `stake` è il tetto. Dato mancante: `STAKE_UNKNOWN`; risultato troppo basso o negativo: `STAKE_TOO_SMALL`. Non insieme a
+  `stake_progression`;
 - **limiti dell'intero conto** (`limit_account`), sopra quelli di ogni strategia, anche mentre il programma lavora:
   `max_open_cost` (costo massimo di tutte le posizioni aperte, `ACCOUNT_OPEN_COST`), `min_cash` (contante che nessun acquisto tocca,
   `ACCOUNT_MIN_CASH`), `max_open_positions` (strategie con quote nello stesso momento, coperture escluse, `ACCOUNT_POSITIONS`),
@@ -249,6 +274,30 @@ Comportamenti da conoscere:
 - una decisione scade sia secondo l'orario del book sia secondo l'orologio.
 
 Un lato del book mancante rende la regola UNKNOWN: non diventa mai zero.
+
+## Confronti, formule, presenza e cambiamento
+
+- **Confronto fra un campo e un valore**: `{"op": "GTE", "field": "ask_micros", "value": "400000"}`. Oltre a quelli già noti c'è
+  `NOT_BETWEEN`, vero fuori dall'intervallo; gli estremi sono dentro.
+- **Confronto fra due espressioni** con `EQ`, `NEQ`, `LT`, `LTE`, `GT`, `GTE`: `left` e `right` sono un campo `{"field": "…"}`, un numero
+  `{"value": "…"}` o un'operazione `{"op": "SUB", "terms": […]}`. Operazioni: `ADD`, `MUL`, `MIN`, `MAX` (da 2 a 32 termini), `SUB` e `DIV`
+  (2), `ABS` (1). Per esempio «lo scarto supera un decimo del prezzo»:
+
+      {"op": "GT", "left": {"field": "spread_micros"},
+       "right": {"op": "DIV", "terms": [{"field": "ask_micros"}, {"value": 10}]}}
+
+  Il calcolo è esatto, senza arrotondamenti. Se manca un dato, o si divide per zero, la condizione è sconosciuta. Serve almeno un campo.
+  Il limite di 128 elementi e 12 livelli per regola conta anche i termini. `CROSS` e `BETWEEN` accettano solo un campo.
+- **`EXISTS`**: `{"op": "EXISTS", "field": "goals_total"}` è vero se il dato c'è ed è ancora valido, altrimenti falso, mai sconosciuto. Serve a
+  scrivere un'alternativa per quando il dato manca.
+- **`CHANGED`**: `{"op": "CHANGED", "field": "goals_total", "max_gap_s": 300}` è vero sul primo book che vede un valore diverso dal
+  precedente, falso sui successivi. Accetta anche i campi della partita. È sconosciuto alla prima osservazione e se dall'ultima sono
+  passati più di `max_gap_s` secondi (massimo 3600). Il cambiamento si vede una volta: se quel book non porta a un acquisto, è perso.
+- L'elenco dei campi, con unità, significato, provenienza ed età massima, è in `sm_paper_fields`. **`bid_probability` e `ask_probability`
+  sono il prezzo stesso, 0–1: la probabilità implicita del mercato, non la stima di un modello.**
+- Un dato nuovo si aggiunge con una riga in `DATA` (`strategy_paper.py`) e una lettura che lo fornisce, senza toccare il motore. Le
+  statistiche delle partite non ci sono: servono una fonte e una decisione.
+- Le espressioni valgono anche nel backtest, sui soli campi registrati (`bid_micros`, `ask_micros`, `spread_micros`, `bid_qty`, `ask_qty`).
 Un book con timestamp non rappresentabile dall’orologio locale è rifiutato
 da `step` con `NO_QUALIFIED_BOOK`. I percorsi di uscita locale rifiutano
 anch’essi tali input prima di qualsiasi modifica dipendente dal book. Le
