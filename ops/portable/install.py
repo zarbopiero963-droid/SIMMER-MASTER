@@ -962,9 +962,12 @@ def main() -> None:
                 # Older pathlib versions raise RuntimeError for a symlink loop.
                 raise ValueError("Invalid bundle path") from None
             app, wheels = read_bundle(bundle, opt.manifest_sha256)
-        except (ValueError, OSError, RecursionError):
-            # Do not expose local paths, supplied values or malformed manifest content.
-            print("WHEELHOUSE_VERIFICATION_FAILED", file=sys.stderr)
+        except (ValueError, OSError, RecursionError) as exc:
+            # Preserve the fixed legacy directory-denial diagnostic, never raw exception text.
+            reason = (": Invalid wheelhouse directory"
+                      if type(exc) is ValueError and exc.args == ("Invalid wheelhouse directory",)
+                      else "")
+            print("WHEELHOUSE_VERIFICATION_FAILED" + reason, file=sys.stderr)
             raise SystemExit(2) from None
         print(json.dumps({"application_wheel": app, "verified_wheels": len(wheels), "installed": False}))
     else:
