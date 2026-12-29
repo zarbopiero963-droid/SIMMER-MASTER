@@ -1,8 +1,9 @@
 """H24 PAPER program: public feeds in, simulated fills in local ledgers out.
 
-It holds no credential and has no order, signature, transfer or listener. Every
-provider call is a public GET, or the public Polymarket market socket. It needs
-no AI client: an operator edits strategies with the same command line.
+It has no order, signature, transfer or listener. Every provider call is a
+public GET, or the public Polymarket market socket; only with --sx-read-env the
+order book of SX Bet is asked for with that read key, the one credential it can
+hold. It needs no AI client: an operator edits strategies with the same command line.
 """
 from __future__ import annotations
 
@@ -31,9 +32,10 @@ from .multiprovider.kalshi_game import KalshiGameRead, production_get as kalshi_
 from .multiprovider.kalshi_public import ReadError as KalshiReadError
 from .multiprovider.polymarket_market_stream import (
     FeedDenied, FeedError, FeedRateLimited, MarketFeed, _checked, _refused, find_market, now_ms, open_market_socket, retire)
-from .multiprovider.production_public import KalshiProductionPublicRead, SXMainnetPublicRead
+from .multiprovider.production_public import KalshiProductionPublicRead
 from .multiprovider.production_public import ReadError as ProductionReadError
 from .multiprovider.public_read_limits import RateLimitedGET
+from .multiprovider.sx_paper_read import SXPaperRead, load_key
 from .ops.host_memory import host_memory_counters
 from .storage.journal import private_dir
 from .strategy_paper import _NOTICE_CONFIRM_S, ACCOUNT, DENIALS, GAME_MAX_AGE_S, SETTINGS, START_MAX_AGE_S, EngineError, PaperStrategyEngine
@@ -55,9 +57,11 @@ _LIST_EVERY_S, _LIST_RETRY_S = 24 * 3600, 900  # the competitions of a provider:
 _PAGE_PAUSE_S = 1  # between two pages: the feeds of the same provider use one channel
 _ADD_AT_ONCE = 5  # markets added in one go: feeds and protections wait meanwhile
 _PAGES = 10  # of 200 events for one series: beyond this the choice would be made on a part of them
+_SX_PAGES = 50  # of 100 markets: one competition has every line of every game
 _TAG, _TYPE = re.compile(r"[1-9][0-9]{0,18}"), re.compile(r"[a-z0-9_]{1,64}")
 _SERIES, _LABEL = re.compile(r"[A-Za-z0-9_.-]{1,64}"), re.compile(r"[^\x00-\x1f\x7f]{1,200}")
 _EVENT, _CONDITION = re.compile(r"[A-Za-z0-9_.-]{1,128}"), re.compile(r"0x[0-9a-f]{64}")
+_HASH, _NUMBER = re.compile(r"0x[0-9a-f]{64}"), re.compile(r"0|[1-9][0-9]{0,8}")
 _DOWN_AFTER = 10  # refused books in a row
 _NOTICE_WAIT_S = 2
 _CONFIG = {"version", "mode", "root", "poll_ms", "accounts"}
@@ -188,11 +192,11 @@ class _Source:
             self.view["code"] = reason
 
     def _settle(self, payouts, evidence):
-        """payouts: token -> exact decimal text, only from an explicit final result."""
+        """payouts: token -> exact decimal text, or None when the stake is given back; only from an explicit final result."""
         # An outcome nobody follows any more goes first: once the others are settled this market is not asked again.
         left = [token for token in payouts if token not in self.tokens and self.service.guard(self.engine.has_incident, token)]
         for token in (*left, *self.tokens):
-            self.service.guard(self.engine.settle, token, outcome="RESOLVED", payout=payouts[token],
+            self.service.guard(self.engine.settle, token, outcome="VOID" if payouts[token] is None else "RESOLVED", payout=payouts[token],
                                evidence_id=evidence, now_ms=self.service.clock())
         self._state("SETTLED")
 
@@ -503,7 +507,21 @@ class PolymarketSource(_Source):
                 self._finish(stream, game, denial=feed.retired_denial)
 
 
-class KalshiSource(_Source):
+class _Polled(_Source):
+    """Prices read again and again, and the game on its own."""
+
+    async def run(self):
+        game = asyncio.create_task(self._follow_game())
+        try:
+            await self._prices(game)
+        finally:
+            try:
+                await retire(game)
+            finally:
+                self._finish(game)
+
+
+class KalshiSource(_Polled):
     """One public channel without a book time: what two reads around a status read both offer."""
 
     event = milestone = None  # of this market; of its game
@@ -658,16 +676,6 @@ class KalshiSource(_Source):
         return [("kalshi." + selection["side"] + "." + ticker, {"ticker": ticker}, begins)
                 for begins, ticker in sorted(found)], left
 
-    async def run(self):
-        game = asyncio.create_task(self._follow_game())
-        try:
-            await self._prices(game)
-        finally:
-            try:
-                await retire(game)
-            finally:
-                self._finish(game)
-
     async def _prices(self, game):
         service, ticker = self.service, self.reference["ticker"]
         rest = service.readers["KALSHI"]
@@ -706,16 +714,193 @@ class KalshiSource(_Source):
             await asyncio.sleep(pause)
 
 
-SOURCES = {"POLYMARKET": PolymarketSource, "KALSHI": KalshiSource}
+class SXBetSource(_Polled):
+    """Two reads of a book without a time around a read of the market, as for Kalshi. The book needs a read key."""
+
+    provider, prefix = "SX_BET", "sx"
+    row = None  # the market as last read, and when
+
+    def name(self):
+        return self.reference["market"]
+
+    @property
+    def version(self):
+        """The newest book this account saw, also through a feed opened before. Another account reads by itself: neither is late for the other."""
+        return self.service.versions.get((self.engine._ledger.account, self.name()), "")
+
+    async def _game_or_start(self, live, start, codes):
+        """The start is on the row that the prices need anyway. What the provider tells of a live game is not verified: not used."""
+        if self.row is None:
+            return None  # not read yet
+        begun, row = self.row
+        if start:
+            when = row.get("gameTime")
+            self.start = (begun, when * 1000) if type(when) is int and when > 0 else None
+            if self._no_start():
+                codes.add("START_UNKNOWN")
+        return "GAME_NOT_SUPPORTED" if live else None
+
+    @classmethod
+    def check(cls, token, reference):
+        if (type(reference) is not dict or set(reference) != {"market"} or type(reference["market"]) is not str
+                or _HASH.fullmatch(reference["market"]) is None or token not in cls.pair(reference["market"])):
+            raise ServiceError("INVALID_MARKET")
+        return reference
+
+    @classmethod
+    def pair(cls, market):
+        return f"{cls.prefix}.one.{market}", f"{cls.prefix}.two.{market}"
+
+    @staticmethod
+    def _whole(row):
+        """Whether each outcome pays all, nothing or the stake: not a half (quarter lines), not a multiple bet."""
+        line = row.get("line")
+        return not row.get("legs") and row.get("isQuarterLineMarket") is not True and (line is None or line * 2 % 1 == 0)
+
+    @staticmethod
+    def _reported(row):
+        return row.get("outcome") is not None or row.get("reportedDate") is not None
+
+    def _result(self, row):
+        """False when there is none that can be applied."""
+        outcome, reported = row.get("outcome"), row.get("reportedDate")
+        if not self._reported(row):
+            self._state("CLOSED", "MARKET_NOT_ACTIVE")
+            return False
+        if outcome not in (0, 1, 2) or reported is None or reported <= 0:
+            self._unusable()
+            return False
+        one, two = self.pair(self.reference["market"])
+        self._settle(dict.fromkeys((one, two)) if outcome == 0 else {one: str(2 - outcome), two: str(outcome - 1)},
+                     self.provider.lower().replace("_", "-") + "-result-" + ("void", "one", "two")[outcome])
+        return True
+
+    @staticmethod
+    def check_selection(value):
+        """Only what the provider publishes: league, type of market, start and the name of the outcome to buy."""
+        return _Source._filters(value, {"series"}, {"types", "outcomes", "exclude", "exclude_outcomes"}, {
+            "series": (20, _NUMBER), "types": (50, _NUMBER), "outcomes": (50, _LABEL),
+            "exclude": (200, _EVENT), "exclude_outcomes": (50, _LABEL)})
+
+    @classmethod
+    def select(cls, rest, selection, *, now, leave=lambda: False):
+        """(markets in order of start, counts of those left out). What is not published is left out, never guessed."""
+        if rest is None or not rest.priced:
+            raise ServiceError("SX_KEY_MISSING")  # markets without prices would only be refused
+        rows, left, begun = {}, Counter(), False  # the whole list or an error: a part of it would look like all there is
+        kinds = {"type": [int(kind) for kind in selection["types"]]} if "types" in selection else {}
+        for league in selection["series"]:
+            cursor, asked = None, set()
+            for _ in range(_SX_PAGES):
+                if begun and leave():
+                    raise ServiceError("SELECTION_STOPPED")
+                begun = True
+                page = rest.read("getActiveMarkets", leagueId=int(league), pageSize=100, **kinds,
+                                 **({} if cursor is None else {"paginationKey": cursor}))
+                if page.cursor in asked:
+                    raise ServiceError("SELECTION_PAGES_REPEATED")  # the end is told by its absence, not by a page that comes back
+                for row in page.data["markets"]:
+                    if row.get("leagueId") != int(league) or kinds and row.get("type") not in kinds["type"]:
+                        raise ServiceError("SELECTION_FILTER_IGNORED")
+                    if row["marketHash"].lower() in rows:
+                        raise FeedError("SELECTION_PAGES_MOVED")  # the list changed between two pages: something may be missing. Another search can be right
+                    rows[row["marketHash"].lower()] = row
+                if page.cursor is None:
+                    break
+                cursor = page.cursor
+                asked.add(cursor)
+            else:
+                raise ServiceError("SELECTION_TOO_WIDE")
+        found, second = [], selection["side"] == "no"
+        for market, row in rows.items():
+            start, name = row.get("gameTime"), row.get("outcomeTwoName" if second else "outcomeOneName")
+            event = {row[field] if type(row[field]) is str and _EVENT.fullmatch(row[field]) else None for field in ("sportXeventId", "sportXEventId") if field in row}
+            if type(start) is not int or start <= 0:
+                left["NO_SINGLE_START"] += 1
+            elif not now + selection["from_h"] * 3600000 < start * 1000 <= now + selection["within_h"] * 3600000:
+                left["TIME"] += 1
+            elif row.get("status") != "ACTIVE" or cls._reported(row):
+                left["NOT_ACTIVE"] += 1
+            elif not cls._whole(row):
+                left["TYPE"] += 1
+            elif "exclude" in selection and (len(event) != 1 or None in event):
+                left["EVENT_UNKNOWN"] += 1  # it could be one of those excluded
+            elif _excluded(selection, {market, *event}, {name}):
+                left["EXCLUDED"] += 1
+            elif "outcomes" in selection and name not in selection["outcomes"]:
+                left["OUTCOME"] += 1
+            else:
+                found.append((start * 1000, market))
+        return [(cls.pair(market)[second], {"market": market}, start) for start, market in sorted(found)], left
+
+    async def _prices(self, game):
+        service, market = self.service, self.reference["market"]
+        rest = service.readers.get(self.provider)
+        if rest is None or not rest.priced:
+            raise FeedDenied("SX_KEY_MISSING")
+        while True:
+            pause = service.poll
+            if game.done():
+                game.result()
+            try:
+                begun, first = service.clock(), None
+                try:
+                    first = await asyncio.to_thread(rest.book, market)
+                except ProductionReadError as exc:
+                    if exc.http_status != 404:  # a market that is over may have no book, but it has a result
+                        raise
+                row = await asyncio.to_thread(rest.market, market)
+                if row is None:
+                    raise FeedError("MARKET_NOT_RETURNED")
+                self.row = begun, row
+                if not self._whole(row):
+                    raise FeedDenied("MARKET_TYPE_UNSUPPORTED")
+                if row.get("status") not in ("ACTIVE", "INACTIVE") or row["status"] == "ACTIVE" and self._reported(row):
+                    raise FeedError("MARKET_STATUS_UNKNOWN")  # neither open nor over: nothing is traded and nothing is settled
+                if row["status"] == "INACTIVE":
+                    if self._result(row):
+                        return
+                    pause = max(pause, _RESULT_EVERY_S)
+                elif first is None:
+                    self._refuse("BOOK_NOT_RETURNED")
+                else:
+                    self._offer_both(begun, first, await asyncio.to_thread(rest.book, market))
+            except ProductionReadError as exc:
+                _refused(exc)
+                raise FeedError(exc.code) from None
+            await asyncio.sleep(pause)
+
+    def _offer_both(self, begun, first, second):
+        ended, market = self.service.clock(), self.reference["market"]
+        (older, *early), (newer, *late) = first, second
+        if not self.version <= older <= newer:
+            return self._refuse("BOOK_VERSION_BACK")  # an older copy: what it shows may be gone
+        self.service.versions[self.engine._ledger.account, market] = newer
+        if not any(here and there for here, there in zip(early[0], late[0], strict=True)):
+            return self._refuse("BOOK_EMPTY" if early == late else "BOOK_CHANGED_BETWEEN_READS")
+        proof = PollEvidence(self.provider + "_REST", market, early != late)
+        for token, before, after in zip(self.pair(market), early, late, strict=True):
+            if token in self.tokens:
+                self._offer(Snapshot(token, begun, None, None, ended, *before, *after, "OPEN", None, proof))
 
 
-def direct_readers():
-    """One shared public reader per provider, so a rate limit pauses all its markets."""
+class SXTorontoSource(SXBetSource):
+    """The test network, with its own markets, key and accounts. Its prices are not those of the real market."""
+
+    provider, prefix = "SX_BET_TORONTO", "sx-toronto"
+
+
+SOURCES = {"POLYMARKET": PolymarketSource, "KALSHI": KalshiSource, "SX_BET": SXBetSource, "SX_BET_TORONTO": SXTorontoSource}
+
+
+def direct_readers(sx_keys=()):
+    """One shared public reader per provider, so a rate limit pauses all its markets. ``sx_keys``: {provider: read key}."""
     prices, kalshi = RateLimitedGET(poly._production_get), KalshiProductionPublicRead.direct()
     def polymarket(channel):
         return poly.PolymarketPublicRead(channel, lambda: datetime.now(timezone.utc))
     return {"POLYMARKET": polymarket(prices), "POLYMARKET_GAME": polymarket(RateLimitedGET(poly._production_get, beside=prices)),
-            "SX_BET": SXMainnetPublicRead.direct(), "KALSHI": kalshi, "KALSHI_GAME": KalshiGameRead(RateLimitedGET(kalshi_game_get, beside=kalshi.transport))}
+            "SX_BET": SXPaperRead.direct("SX_BET"), "KALSHI": kalshi, "KALSHI_GAME": KalshiGameRead(RateLimitedGET(kalshi_game_get, beside=kalshi.transport)),
+            **{provider: SXPaperRead.direct(provider, key) for provider, key in dict(sx_keys).items()}}
 
 
 # Program -----------------------------------------------------------------
@@ -760,6 +945,7 @@ class PaperService:
         self.accounts, self.poll, self.readers = accounts, poll_ms / 1000, readers
         self.game_turn = asyncio.Lock()
         self.game_seen = {}  # (source, market) -> newest time its provider told of the game
+        self.versions = {}  # (account, market) -> newest book, where the provider numbers them
         self.publish, self.notify, self.clock, self.open_socket = publish, notify, clock, open_socket
         self.started, self.sources, self.unbound, self.leaving = clock(), {}, {}, []
         self.searches, self.searching = {}, None  # (account, group) -> how the last search for markets went
@@ -820,7 +1006,7 @@ class PaperService:
                     view = {"state": "OK", "code": None, "at_ms": self.clock(), "selection": selection,
                             "began": time.monotonic(), "told": False}
                     try:
-                        found, left = await asyncio.to_thread(SOURCES[provider].select, self.readers[provider], selection,
+                        found, left = await asyncio.to_thread(SOURCES[provider].select, self.readers.get(provider), selection,
                                                               now=self.clock(), leave=lambda: self.ending.wait(_PAGE_PAUSE_S))
                         view.update(found=len(found), added=0, left_out=left)
                         for first in range(0, len(found), _ADD_AT_ONCE):
@@ -933,7 +1119,8 @@ class PaperService:
                 self._drop(key)  # new outcomes, or a start given after the provider's refusal: do not wait
             source = kind(self, engine, reference, freshness)
             source.tokens, source.asked = tokens, asked
-            denied = max((row for row in self.guard(engine.denied, sorted(tokens)) if row[0] > asked), default=None)
+            denied = max((row for row in self.guard(engine.denied, sorted(tokens)) if row[0] > asked
+                          and not (row[2] == "SX_KEY_MISSING" and getattr(self.readers.get(kind.provider), "priced", False))), default=None)
             if denied:  # also after a restart, or when another outcome of the market is no longer needed
                 source.view.update(state="DENIED", incident=denied[1], code=denied[2])
             self.sources[key] = (source, asyncio.create_task(asyncio.sleep(0) if denied else self._keep(source)))
@@ -956,9 +1143,11 @@ class PaperService:
         for account, (_, _, engine) in self.accounts.items():
             for name, code in near.items():
                 if (account, name) not in self.warned:
-                    with suppress(FeedError):
+                    try:
                         self.guard(engine.note, "ROOM_LOW", now_ms=self.clock(), wait_s=_NOTICE_CONFIRM_S, code=code, left_mib=self.left)
-                        self.warned.add((account, name))
+                    except FeedError:
+                        break  # one wait for each account
+                    self.warned.add((account, name))
 
     def _notice_state(self, account, state):
         self._notice_states[account] = state
@@ -1143,7 +1332,7 @@ _REQUESTS = {
     "halt": (set(), set()), "release": (set(), set()),
     "results": (set(), {"strategy", "group", "from_ms", "to_ms", "by"}),
     "positions": (set(), {"strategy", "group", "from_ms", "to_ms", "after", "limit", "csv"}),
-    "report": (set(), set()), "events": (set(), {"after", "limit", "notices"}), "incidents": (set(), {"limit"}),
+    "report": (set(), set()), "events": (set(), {"after", "limit", "notices", "history"}), "incidents": (set(), {"limit"}),
     "notifications": (set(), {"after", "history", "limit", "level", "kinds", "strategy", "from_ms", "to_ms", "chosen"}), "choose_notices": (set(), {"mute", "summary"}),
     "markets": (set(), set()), "digest": (set(), set()), "digest_seen": ({"through", "history"}, set()),
 }
@@ -1324,13 +1513,13 @@ def print_notice(notice):
         line = line[os.write(2, line):]
 
 
-async def _serve(config, accounts, room):
+async def _serve(config, accounts, room, sx_keys=()):
     stop, loop = asyncio.Event(), asyncio.get_running_loop()
     for number in (signal.SIGTERM, signal.SIGINT):
         loop.add_signal_handler(number, stop.set)
     # Reads of one provider are serial: slow ones must not take every thread from another.
     loop.set_default_executor(ThreadPoolExecutor(64, thread_name_prefix="public-read"))
-    program = PaperService(accounts, poll_ms=config["poll_ms"], readers=direct_readers(), room=room, root=config["root"],
+    program = PaperService(accounts, poll_ms=config["poll_ms"], readers=direct_readers(sx_keys), room=room, root=config["root"],
                            publish=lambda value: write_status(config["root"], value), notify=print_notice)
     await program.run(stop)
     return program.stopped_for
@@ -1348,6 +1537,8 @@ def main(argv=None):
     for name in ("memory", "disk"):
         cli.add_argument(f"--min-{name}-mib", type=int, default=0,
                          help=f"for run: with less free {name} than this the program stops in order, or does not start")
+    cli.add_argument("--sx-read-env", action="append", default=[], metavar="FILE",
+                     help="for run: private file of an SX Bet read key, mainnet-read.env or read.env (Toronto); without it SX Bet has no prices")
     cli.add_argument("--destination", help="for backup: a new folder inside a private one")
     cli.add_argument("--source", help="for restore: a folder made by backup")
     args = cli.parse_args(argv)
@@ -1359,8 +1550,13 @@ def main(argv=None):
         cli.error("--confirm is for recover, --recover-after-crash for run")
     if min(args.min_memory_mib, args.min_disk_mib) < 0 or args.command != "run" and (args.min_memory_mib or args.min_disk_mib):
         cli.error("--min-memory-mib and --min-disk-mib are for run, from 0")
+    if args.sx_read_env and args.command != "run":
+        cli.error("--sx-read-env is for run")
     try:
         config = load_config(args.config)
+        sx_keys = dict(map(load_key, args.sx_read_env))
+        if len(sx_keys) != len(args.sx_read_env):
+            raise ServiceError("INVALID_CONFIGURATION")  # two keys for one network
         if args.command == "status":
             value = read_status(config["root"], now=now_ms())
             print(json.dumps(value, indent=2))
@@ -1399,7 +1595,7 @@ def main(argv=None):
             if args.command == "recover":
                 print(json.dumps(found, indent=2))
                 return 1 if any(row["needed"] and not row["confirmed"] for row in found.values()) else 0
-            if code := asyncio.run(_serve(config, accounts, room)):
+            if code := asyncio.run(_serve(config, accounts, room, sx_keys)):
                 print(code, file=sys.stderr)
                 return EXIT_TEMPORARY
         return 0

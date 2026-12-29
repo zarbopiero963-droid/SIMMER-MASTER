@@ -2592,7 +2592,7 @@ class CommandTests(ServiceCase):
         def run(*rows, args=("--min-memory-mib", "1536", "--min-disk-mib", "256")):
             figures[:] = [{"memory": memory, "disk": disk} for memory, disk in rows]
             with patch.object(service_module.Room, "look", look), patch.object(service_module, "_CHECK_EVERY_S", 0), \
-                    patch.object(service_module, "direct_readers", self.world.readers), patch.object(service_module, "print_notice"), \
+                    patch.object(service_module, "direct_readers", lambda _: self.world.readers()), patch.object(service_module, "print_notice"), \
                     patch.object(service_module.PaperService, "_arrange", lambda _: time.sleep(0.001)), \
                     patch.object(service_module.asyncio, "wait_for", side_effect=self.no_wait):
                 return self.call("run", "--config", path, *args)
@@ -2626,7 +2626,7 @@ class CommandTests(ServiceCase):
             seen.append(time.monotonic())
             return {"memory": 1700 if len(seen) < 3 else 1, "disk": 900}
         with patch.object(service_module.Room, "look", look), patch.object(service_module, "_CHECK_EVERY_S", 0.2), \
-                patch.object(service_module, "direct_readers", self.world.readers), patch.object(service_module, "print_notice"), \
+                patch.object(service_module, "direct_readers", lambda _: self.world.readers()), patch.object(service_module, "print_notice"), \
                 patch.object(service_module.asyncio, "wait_for", side_effect=self.no_wait):
             self.assertEqual(self.call("run", "--config", path, "--min-memory-mib", "1536")[0], 1)
         self.assertEqual(len(seen), 5)
@@ -2650,7 +2650,7 @@ class CommandTests(ServiceCase):
                     return note(engine, kind, **kw)
                 with patch.object(service_module.Room, "look", lambda _: looks.pop(0) if len(looks) > 1 else looks[0]), \
                         patch.object(service_module, "_CHECK_EVERY_S", 0), patch.object(service_module.PaperStrategyEngine, "note", held), \
-                        patch.object(service_module, "direct_readers", self.world.readers), patch.object(service_module, "print_notice"), \
+                        patch.object(service_module, "direct_readers", lambda _: self.world.readers()), patch.object(service_module, "print_notice"), \
                         patch.object(service_module.asyncio, "wait_for", side_effect=self.no_wait):
                     code, text = self.call("run", "--config", path, "--min-memory-mib", "1536")
                 self.assertEqual((code, text), (1, ("MEMORY_BELOW_FLOOR" if ends else "LEDGER_BUSY") + "\n"))
@@ -2678,7 +2678,7 @@ class CommandTests(ServiceCase):
                     return note(engine, kind, **kw)
                 with patch.object(service_module.Room, "look", lambda _: looks.pop(0) if len(looks) > 1 else looks[0]), \
                         patch.object(service_module, "_CHECK_EVERY_S", 0), patch.object(service_module.PaperStrategyEngine, "note", held), \
-                        patch.object(service_module, "direct_readers", self.world.readers), patch.object(service_module, "print_notice"), \
+                        patch.object(service_module, "direct_readers", lambda _: self.world.readers()), patch.object(service_module, "print_notice"), \
                         patch.object(service_module.asyncio, "wait_for", side_effect=self.no_wait):
                     self.assertEqual(self.call("run", "--config", path, "--min-memory-mib", "1536"), wanted)
                 self.assertEqual(len(asked), tries)
@@ -2715,7 +2715,7 @@ class CommandTests(ServiceCase):
                 def reading(name, *args, **kw):
                     return io.BytesIO(texts.pop(0)) if name == "/proc/meminfo" else real(name, *args, **kw)
                 with patch("builtins.open", reading), patch.object(service_module, "_CHECK_EVERY_S", 0), \
-                        patch.object(service_module, "direct_readers", self.world.readers), patch.object(service_module, "print_notice"), \
+                        patch.object(service_module, "direct_readers", lambda _: self.world.readers()), patch.object(service_module, "print_notice"), \
                         patch.object(service_module.asyncio, "wait_for", side_effect=self.no_wait):
                     self.assertEqual(self.call("run", "--config", path, "--min-memory-mib", "1536"), (1, "MEMORY_UNKNOWN\n"))
                 self.assertEqual(len(texts), left)
@@ -2739,7 +2739,7 @@ class CommandTests(ServiceCase):
         for figures, left in (([bad], 0), ([good, bad, bad, good, bad, bad, bad, good], 1)):
             with self.subTest(figures=len(figures)), patch.object(service_module.os, "statvfs", lambda _: figures.pop(0)), \
                     patch.object(service_module, "_CHECK_EVERY_S", 0), patch.object(service_module, "print_notice"), \
-                    patch.object(service_module, "direct_readers", self.world.readers), \
+                    patch.object(service_module, "direct_readers", lambda _: self.world.readers()), \
                     patch.object(service_module.asyncio, "wait_for", side_effect=self.no_wait):
                 self.assertEqual(self.call("run", "--config", path, "--min-disk-mib", "512"), (1, "DISK_UNKNOWN\n"))
             self.assertEqual(len(figures), left)  # refused at once; then only the third in a row, counted again after a good one

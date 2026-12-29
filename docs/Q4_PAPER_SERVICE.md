@@ -4,8 +4,9 @@
 dalle strategie, passa ogni book al [motore PAPER](Q4_PAPER_ENGINE.md) e registra
 acquisti, vendite, stop loss, take profit, cashout e regolamento **simulati**.
 
-Non usa chiavi, wallet, conti, firme o ordini e non ha listener. Le sole
-chiamate esterne sono GET pubbliche e il socket pubblico di Polymarket. Non
+Non usa wallet, conti, firme o ordini e non ha listener. Le sole
+chiamate esterne sono GET pubbliche e il socket pubblico di Polymarket; solo con `--sx-read-env` si aggiunge
+il book di [SX Bet](#sx-bet), l'unica lettura con una chiave. Non
 dipende da ChatGPT, Claude o altri client.
 
 ## Uso
@@ -54,6 +55,8 @@ li rifiuta (`ENGINE_MARKET_NAME`) e un legame non si modifica: usare solo quei c
 | --- | --- | --- |
 | `POLYMARKET` | asset ID dell'esito | `{"condition": "0x…", "protocol_version": "v1"/"v2"}` |
 | `KALSHI` | `kalshi.yes.TICKER` o `kalshi.no.TICKER` | `{"ticker": "TICKER"}` |
+| `SX_BET` | `sx.one.HASH` o `sx.two.HASH` | `{"market": "HASH"}`, `marketHash` in minuscolo |
+| `SX_BET_TORONTO` | `sx-toronto.one.HASH` o `sx-toronto.two.HASH` | `{"market": "HASH"}` |
 
 ## Come nasce un book valido
 
@@ -277,7 +280,7 @@ avviso successivo fallisce. In caso di errore o conferma incerta non si
 avanza il cursore oltre il prefisso confermato. Il canale resta
 at-least-once: un crash tra consegna e conferma, una conferma non persistita
 o un callback che consegna ma poi solleva un errore può ripetere l'avviso
-con la stessa coppia conto/`seq`. Non è una garanzia exactly-once verso stderr
+con gli stessi conto, `history` e `seq`, scritti nella riga: soltanto tutti e tre insieme riconoscono una ripetizione. Non è una garanzia exactly-once verso stderr
 o un destinatario esterno. Uno stato iniziale non ancora ispezionato è
 `WAITING`; il risultato diagnostico per conto resta separato, e nel
 campo aggregato `notices` (schema invariato) `FAILED` prevale su `WAITING`,
@@ -297,10 +300,11 @@ coda. Un canale bloccato o chiuso non ferma il programma. Invii esterni
 - **Ripresa.** Il lettore conserva `cursor` e `history` dell'ultima risposta e richiede con `after` e `history`: non perde e non ripete nulla,
   anche dopo una disconnessione o un riavvio. `after` senza `history` è rifiutato (`ENGINE_HISTORY`). Un ripristino da una copia comincia
   un'altra storia, con un'identità estratta a caso e conservata nel registro, che non dipende dall'orologio: la risposta ha `reset: true` e riparte dall'inizio, anche se il registro ha già superato il vecchio cursore.
-  L'identità di un avviso è conto, `history` e `seq` insieme. Non si riconosce una copia rimessa a mano, senza `restore`.
+  L'identità di un avviso è conto, `history` e `seq` insieme. Non si riconosce una copia rimessa a mano, senza `restore`, o
+  ripristinata con una versione del programma che non conserva ancora questa identità.
 - **Filtri.** `level`, `kinds`, `strategy`, `from_ms` compreso, `to_ms` escluso; `chosen: true` toglie ciò che l'operatore ha spento.
 - **Non eseguito** (`NOT_EXECUTED`, con `reason`): un budget, un limite, la commissione massima o un esito opposto hanno fermato un acquisto. È
-  detto una volta per strategia e motivo, fino al prossimo scambio o a un nuovo `start`. Una strategia già piena, in pausa o al limite
+  detto una volta per strategia e motivo, fino al prossimo scambio o a un nuovo `start`; per una copertura, una volta per ogni posizione che non copre. Una strategia già piena, in pausa o al limite
   al minuto non è un avviso: resta nell'ultimo esito di `report`.
 - **Poco spazio.** `ROOM_LOW` arriva quando mancano meno di 128 MiB alla soglia di memoria o disco, prima dell'arresto; torna solo dopo essere
   risaliti di 256 MiB sopra la soglia. Senza soglie non c'è. Memoria e disco
@@ -346,9 +350,55 @@ compare `RESULT_UNUSABLE`. Le strategie del mercato regolato si fermano.
 - La commissione è `tasso × prezzo × (1 − prezzo)` senza arrotondamento, uguale per
   tutti i mercati del conto. I tassi dell'esempio sono da verificare sui listini.
 - Mercati Kalshi scalari non ci sono.
-- **SX Bet e Simmer non hanno un feed.** Il book SX V3 richiede una chiave con lettura
-  dati di mercato; di Simmer è pubblico solo lo stato del servizio. Questo programma
-  non usa credenziali, e una chiave in un processo permanente non è autorizzata.
+- I limiti di SX Bet sono nella [sua sezione](#sx-bet).
+
+## SX Bet
+
+Stato: **codice e prove offline; nessuna lettura autentica fatta da questo programma**. Il book di SX Bet richiede una chiave con il
+permesso «Market data: read». Senza `--sx-read-env` il programma non ne legge nessuna e un conto SX Bet resta
+`DENIED`, codice `SX_KEY_MISSING`; riavviando il programma con la chiave riprende da sé, senza un nuovo `start`. **Usarla in un processo permanente richiede un'autorizzazione del proprietario.**
+
+```
+simmer-master-paper-service run --config C --sx-read-env /percorso/privato/mainnet-read.env
+```
+
+| File | Provider del conto | Rete |
+| --- | --- | --- |
+| `mainnet-read.env` | `SX_BET` | mercato reale, `api.sx.bet` |
+| `read.env` | `SX_BET_TORONTO` | rete di prova, `api.toronto.sx.bet`: prezzi e liquidità non sono quelli reali |
+
+Sono i file già usati dalle [letture del conto](P2_SX_MAINNET_OWNER_BALANCE_READ.md) e da
+[Toronto](SX_TORONTO_READ_RUNTIME.md): 0600, in una cartella 0700. L'opzione si può ripetere, una volta per rete. La rete dipende dal
+nome del file e della variabile: una chiave non arriva mai all'altra rete. Una lista fissa di sei indirizzi, solo GET; la chiave
+accompagna solo il book. Prima di ogni altra lettura si verificano rete e decimali dell'USDC.
+
+- **Prezzi.** Un ordine in attesa vuole l'esito del suo lato, quindi è un'offerta di acquisto di quell'esito e, per chi punta, un
+  prezzo di vendita dell'altro: uno meno il suo. L'importo diventa quote dividendo per il prezzo, arrotondate per difetto al
+  milionesimo. Fonte: [The order book](https://docs.sx.bet/developers/order-book.md), il cui esempio è una prova di regressione.
+- **Book valido.** Come Kalshi: book, stato del mercato, book, e conta solo ciò che c'era in entrambi. In più la versione pubblicata
+  non può tornare indietro (`BOOK_VERSION_BACK`), anche se il feed viene riaperto. Ogni conto confronta solo i book letti da sé. L'ultima versione è ricordata finché il programma è
+  acceso: **subito dopo un riavvio** una copia vecchia, se il provider la dà in entrambe le letture, non si riconosce. Il provider non dà l'ora del book: vale quella locale, e `freshness_ms` si sceglie come per Kalshi.
+- **Risultato.** Solo `outcome` con `reportedDate` su un mercato `INACTIVE`: 1, 2, oppure 0 (annullato), che restituisce il costo delle
+  quote ancora in mano. Ogni altro valore è `RESULT_UNUSABLE`: la posizione resta. Un mercato `ACTIVE` con un risultato, o con uno stato
+  diverso da questi due, non si scambia e non si regola (`MARKET_STATUS_UNKNOWN`).
+- **Linee a quarti** (`-0,75`, `2,25`) e multiple sono rifiutate (`MARKET_TYPE_UNSUPPORTED`): possono pagare a metà e il
+  risultato pubblicato non lo dice.
+- `minutes_to_start` usa `gameTime` della riga del mercato. Minuto e gol non sono usati (`GAME_NOT_SUPPORTED`): formato e verso
+  casa-trasferta non sono verificati.
+
+Differenze dal vero, da conoscere prima di leggere un risultato:
+
+- **La commissione SX Bet si paga alla fine e solo sulla vincita**, a un tasso del singolo conto (`takerPayoutFee`). Qui si usa la formula comune, `tasso × prezzo ×
+  (1 − prezzo)` all'acquisto: è la stessa cifra **in media**, se il prezzo è giusto, non sulla singola scommessa. Chi vince qui paga meno del vero, chi perde paga
+  qualcosa che nel vero non pagherebbe.
+- Su SX Bet non si vende: si punta sull'esito opposto. Una vendita simulata al prezzo di acquisto dà lo stesso risultato se il mercato si
+  conclude, **ma se è annullato** nel vero tornano entrambe le puntate, mentre qui il guadagno o la perdita della parte venduta resta.
+  Non riguarda solo le partite annullate: anche il pareggio esatto su una linea intera (`NO_GAME_OR_EVEN`) è un annullamento.
+- Non sono simulati il ritardo sulle puntate (`bettingDelay`), l'importo minimo e la commissione sui rimborsi.
+- Ogni giro legge un mercato con una richiesta al catalogo e due al book. SX Bet ammette 500 richieste al catalogo al minuto per indirizzo:
+  con `poll_ms` 5000 al massimo circa 36 mercati, ricerca compresa.
+- **Per tornare a un programma che non conosce SX Bet** bisogna prima togliere i suoi conti dalla configurazione: altrimenti rifiuta tutto,
+  anche i conti Kalshi e Polymarket (`INVALID_CONFIGURATION`). I registri restano e si possono rimettere dopo.
 
 ## Condizioni sulla partita
 
@@ -357,14 +407,14 @@ non è in questa tabella viene rifiutato.
 
 | Campo | Significato | Polymarket, calcio | Kalshi, calcio | Altri sport | SX Bet |
 | --- | --- | --- | --- | --- | --- |
-| `bid_micros`, `ask_micros`, `spread_micros` | prezzo, milionesimi | sì | sì | sì | nessun feed PAPER |
-| `bid_qty`, `ask_qty` | quantità al miglior prezzo | sì | sì | sì | nessun feed PAPER |
-| `bid_depth`, `ask_depth` | quantità su tutti i livelli del book ricevuto | sì | sì | sì | nessun feed PAPER |
-| `bid_change_5m`, `_15m`, `_60m`; `ask_change_5m`, `_15m`, `_60m` | variazione percentuale del miglior prezzo rispetto a 5, 15, 60 minuti prima | sì | sì | sì | nessun feed PAPER |
-| `game_minute` | minuto pubblicato | sì | sì | mai vero né falso | nessun feed PAPER |
-| `goals_home`, `goals_away` | gol casa, gol trasferta | sì | sì | mai vero né falso | nessun feed PAPER |
-| `goals_total`, `goals_difference` | somma; casa meno trasferta | sì | sì | mai vero né falso | nessun feed PAPER |
-| `minutes_to_start` | minuti interi all'inizio pubblicato, per difetto; negativi da quel momento in poi | sì | sì | sì | nessun feed PAPER |
+| `bid_micros`, `ask_micros`, `spread_micros` | prezzo, milionesimi | sì | sì | sì | sì |
+| `bid_qty`, `ask_qty` | quantità al miglior prezzo | sì | sì | sì | sì |
+| `bid_depth`, `ask_depth` | quantità su tutti i livelli del book ricevuto | sì | sì | sì | sì |
+| `bid_change_5m`, `_15m`, `_60m`; `ask_change_5m`, `_15m`, `_60m` | variazione percentuale del miglior prezzo rispetto a 5, 15, 60 minuti prima | sì | sì | sì | sì |
+| `game_minute` | minuto pubblicato | sì | sì | mai vero né falso | mai vero né falso |
+| `goals_home`, `goals_away` | gol casa, gol trasferta | sì | sì | mai vero né falso | mai vero né falso |
+| `goals_total`, `goals_difference` | somma; casa meno trasferta | sì | sì | mai vero né falso | mai vero né falso |
+| `minutes_to_start` | minuti interi all'inizio pubblicato, per difetto; negativi da quel momento in poi | sì | sì | sì | sì |
 
 - Fonte Polymarket: riga pubblica del mercato (`score`, `elapsed`, `period`, `live`, `ended`, `updatedAt` dell'evento).
   Fonte Kalshi: `milestones`, per trovare l'unica partita dell'evento, poi `live_data` di quella partita. Letture ogni
@@ -429,8 +479,8 @@ Chi usa il programma crea la strategia, chiede quali campionati ci sono e scegli
 - **Kalshi** ha un elenco, e sono le sue **serie**: di solito una serie è un campionato con un tipo di mercato, quindi lo stesso
   campionato può comparire in più voci, ma il provider non garantisce che ogni serie sia un campionato. L'elenco non è una copertura
   verificata: decide chi legge il nome. Polymarket risponde `LIST_NOT_SUPPORTED`: i codici si danno ancora a mano in `select_markets`.
-- **SX Bet** ha un elenco dei campionati con eventi aperti, ma con `usable_in_paper: false`: PAPER non riceve i suoi prezzi, quindi si
-  vedono e non si possono usare (`LEAGUES_UNAVAILABLE`). La lettura è pubblica, senza chiave.
+- **SX Bet** ha un elenco dei campionati con eventi aperti. L'elenco è pubblico; per usarne uno serve la [chiave di lettura](#sx-bet), altrimenti la ricerca
+  è rifiutata (`SX_KEY_MISSING`). `SX_BET_TORONTO` compare solo dove è o è stato in uso.
 - Gli elenchi li legge il programma mentre gira, anche di un provider senza conto, una volta al giorno (`at_ms`); dopo un errore (anche del disco) riprova ogni 15 minuti e tiene l'ultimo valido, con
   l'errore in `code`; un errore del disco non può essere scritto e si vede solo da `at_ms` che non avanza. Dopo un rifiuto del provider riprova solo al prossimo avvio. La lettura viene dopo la ricerca dei mercati, ma se è lenta
   ritarda la ricerca successiva; prezzi e protezioni non aspettano. All'arresto si attendono al massimo le due richieste di una lettura SX Bet. Lo strumento MCP legge il file e non accede alla rete.
@@ -447,14 +497,13 @@ Chi usa il programma crea la strategia, chiede quali campionati ci sono e scegli
 
 ## Selezione automatica dei mercati
 
-Kalshi e Polymarket. Un gruppo appartiene a un solo provider, quello del suo conto; SX Bet non
-ha ancora un feed. `side`, `from_h`, `within_h` e `start` valgono per entrambi.
+Un gruppo appartiene a un solo provider, quello del suo conto. `side`, `from_h`, `within_h` e `start` valgono per tutti.
 
-Esclusioni, facoltative, per entrambi; vincono sempre sugli altri filtri e lo stato le conta in `EXCLUDED`:
+Esclusioni, facoltative, per tutti; vincono sempre sugli altri filtri e lo stato le conta in `EXCLUDED`:
 
 - `exclude`: fino a 200 codici da non aggiungere. Kalshi: ticker dell'evento, cioè tutti i suoi mercati,
-  o del singolo mercato. Polymarket: `condition`, in minuscolo;
-- `exclude_outcomes`: fino a 50 testi. Kalshi: il testo dell'esito YES. Polymarket: `groupItemTitle` o,
+  o del singolo mercato. Polymarket: `condition`, in minuscolo. SX Bet: `sportXeventId` della partita, o `marketHash`;
+- `exclude_outcomes`: fino a 50 testi. Kalshi: il testo dell'esito YES. SX Bet: il nome dell'esito da comprare. Polymarket: `groupItemTitle` o,
   nei mercati fra due nomi, anche uno dei due. Se il testo da confrontare non è pubblicato, il mercato è
   escluso. Vale per il singolo mercato: per escludere una partita intera su Kalshi serve, in `exclude`, il ticker
   dell'evento di ognuna delle serie indicate.
@@ -492,6 +541,27 @@ non si usa la chiusura del mercato al suo posto. L'inizio si ricontrolla al mome
 dell'aggiunta. Un mercato che non si può aggiungere (nome già usato o non ammesso dalle
 regole, identificativo troppo lungo, già concluso, legato ad altro) è escluso e contato;
 gli altri proseguono.
+
+### SX Bet
+
+```json
+{"action": "select_markets", "group": "calcio", "selection": {
+  "series": ["30"], "types": ["2"], "outcomes": ["Over 2.5"],
+  "side": "yes", "from_h": 0, "within_h": 48, "start": true}}
+```
+
+- `series`: da 1 a 20 `leagueId`, i codici dell'elenco dei campionati;
+- `types` (facoltativo): [tipi di mercato](https://docs.sx.bet/api-reference/market-types.md), per esempio 1 (1X2), 2 (over/under), 3 (handicap). **Conviene indicarli**:
+  ogni linea di ogni partita è un mercato, e oltre 5.000 per campionato la ricerca è rifiutata (`SELECTION_TOO_WIDE`);
+- `side`: `yes` compra il primo esito, `no` il secondo;
+- `outcomes` (facoltativo): nome esatto dell'esito **da comprare**, linea compresa. Con `side` `no`, per esempio `Under 2.5`;
+- `min_volume_24h` è rifiutato: SX Bet pubblica solo se un mercato è mai stato scambiato.
+
+Linee a quarti e multiple sono contate in `TYPE`. Con `exclude`, un mercato di cui non si sa con certezza la partita è lasciato fuori
+(`EVENT_UNKNOWN`). L'elenco finisce solo quando il provider non indica un'altra pagina, e una ricerca incompleta **non aggiunge nulla**:
+se la risposta contiene un altro campionato o tipo (`SELECTION_FILTER_IGNORED`) o una pagina già vista ritorna
+(`SELECTION_PAGES_REPEATED`) è `REFUSED`, fino a filtri nuovi o a un riavvio; se un mercato compare due volte (`SELECTION_PAGES_MOVED`)
+l'elenco è cambiato durante la lettura, e si ripete alla ricerca successiva.
 
 ### Polymarket
 

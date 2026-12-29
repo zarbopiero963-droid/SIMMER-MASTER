@@ -13,7 +13,6 @@ _FILE, _MOST = "paper-leagues.json", 8 * 1024 * 1024  # for the lists; what beca
 _NOTES = 64 * 1024
 _SHOWN = 20  # names offered in place of one that is not found
 WITHOUT_LIST = {"POLYMARKET": "LIST_NOT_SUPPORTED"}
-ONLY_SHOWN = {"SX_BET"}  # PAPER has no feed of its prices: its competitions can be seen, not used
 
 
 class LeagueError(ValueError):
@@ -59,7 +58,8 @@ def kalshi(rest, leave=None):
     return sorted(rows, key=lambda row: row["code"])
 
 
-READERS = {"KALSHI": kalshi, "SX_BET": sx_bet}
+READERS = {"KALSHI": kalshi, "SX_BET": sx_bet, "SX_BET_TORONTO": sx_bet}
+TRIALS = {"SX_BET_TORONTO"}  # a test network: shown only where it is in use
 
 
 def load(root):
@@ -126,12 +126,12 @@ def _of(rows, sport):
 def show(root, sport=None):
     """For every provider its sports, or the competitions of one sport, and whether PAPER can use them."""
     lists, answer = load(root), []
-    for provider in sorted({*READERS, *WITHOUT_LIST}):
+    for provider in sorted({*READERS, *WITHOUT_LIST} - (TRIALS - lists.keys())):
         if provider in WITHOUT_LIST:
             answer.append({"provider": provider, "available": False, "usable_in_paper": True, "code": WITHOUT_LIST[provider]})
             continue
         entry = lists.get(provider) or {"at_ms": None, "code": "NOT_READ_YET", "rows": []}
-        view = {"provider": provider, "available": entry["at_ms"] is not None, "usable_in_paper": provider not in ONLY_SHOWN, "code": entry["code"], "at_ms": entry["at_ms"]}
+        view = {"provider": provider, "available": entry["at_ms"] is not None, "usable_in_paper": True, "code": entry["code"], "at_ms": entry["at_ms"]}
         if sport is None:
             names = {}
             for row in entry["rows"]:
@@ -153,7 +153,7 @@ def choose(root, provider, sport, wanted):
             or any(type(text) is not str or not plain(text) or not _whole(text) for text in wanted)):
         raise LeagueError("INVALID_REQUEST")
     entry = load(root).get(provider)
-    if provider not in READERS or provider in ONLY_SHOWN or entry is None or entry["at_ms"] is None:
+    if provider not in READERS or entry is None or entry["at_ms"] is None:
         raise LeagueError("LEAGUES_UNAVAILABLE")
     rows, chosen, problems = _of(entry["rows"], sport), {}, []
     if not rows:

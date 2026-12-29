@@ -499,6 +499,8 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
         async with Client(management_server(self.config, self.grants, "me", clock=lambda: self.now), mode="legacy") as client:
             self.assertIn("sm_paper_digest_seen", client.session.initialize_result.instructions
                           if hasattr(client.session, "initialize_result") else client.instructions)
+            self.assertIn("'history'", client.session.initialize_result.instructions
+                          if hasattr(client.session, "initialize_result") else client.instructions)
             hints = {row.name: row.annotations for row in (await client.session.list_tools()).tools}
         self.assertEqual([hints["sm_paper_" + name].read_only_hint for name in ("digest", "digest_seen")], [True, False])
 

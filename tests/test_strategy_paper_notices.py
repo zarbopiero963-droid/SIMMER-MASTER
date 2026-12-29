@@ -245,6 +245,41 @@ class NoticeTests(EngineTests):
         self.step(3, bid="0.1", ask="0.95", depth="9"), self.step(4, bid="0.1", ask="0.95", depth="9")
         self.assertEqual([row["reason"] for row in self.engine.notifications(level="CRITICAL")["notifications"]], ["EXIT_DEPTH_INSUFFICIENT"])
 
+    def test_a_hedge_that_never_trades_is_told_for_each_position(self):
+        """#296 R2-1."""
+        for market, token in (("y", "tok"), ("n", "na")):
+            self.engine.register_market(market, token=token, provider="KALSHI", reference={"ticker": "T"}, now_ms=1)
+        self.add("s", recipe(branch(cond("GT", 0), quantity=10), market="y"), budget="50", cap="10", positions=1)
+        self.engine.create_hedge("h", parent="s", token="na", loss="0.2", ratio="1", budget="50", now_ms=1)
+        self.engine.change("h", "start", now_ms=1)
+        for turn in range(3):
+            n = turn * 10
+            self.engine.limit_account(now_ms=n * 1000 + 1)
+            self.step(n + 1), self.step(n + 2)
+            self.engine.limit_account(max_open_cost="6", now_ms=n * 1000 + 2000)
+            self.step(n + 3, bid="0.1", ask="0.2")
+            self.assertEqual([self.step(n + second, token="na")["h"] for second in (4, 5)], [["ACCOUNT_OPEN_COST"]] * 2)
+            self.assertEqual(self.engine.cashout("s", quantity="10", snapshot=book(n + 6), now_ms=(n + 6) * 1000, request=f"c{turn}")["status"], "FILLED")
+            self.step(n + 7, token="na")
+        self.assertEqual([row["strategy"] for row in self.engine.notifications(kinds=["NOT_EXECUTED"], level="CRITICAL")["notifications"]], ["h"] * 3)
+
+    def test_facts_and_deliveries_say_their_history(self):
+        """#296 R2-2 and R2-3."""
+        self.engine.note("ROOM_LOW", now_ms=1), self.engine.note("ROOM_LOW", now_ms=2)
+        history = self.engine.notifications()["history"]
+        self.assertEqual([(row["seq"], row["history"]) for row in self.engine.undelivered()], [(1, history), (2, history)])
+        self.assertEqual([row["seq"] for row in self.engine.events(after=1, history=history)], [2])
+        self.assertEqual(len(self.engine.events(after=1)), 1)
+        for other in ("0" * 32, "", 7):
+            with self.subTest(other), self.assertRaisesRegex(EngineError, "^ENGINE_HISTORY$"):
+                operate(self.engine, "KALSHI", {"action": "events", "after": 1, "history": other}, now=3)
+
+    def test_starting_the_program_again_is_the_same_history(self):
+        read = self.engine.notifications()
+        for kind in ("SERVICE_STARTED", "SERVICE_STOPPED", "SERVICE_STARTED"):
+            self.engine.note(kind, now_ms=1)
+        self.assertEqual(self.reopen().notifications()["history"], read["history"])
+
     def test_a_hedge_that_a_limit_stops_is_critical(self):
         """#296 R1-6."""
         for market, token in (("y", "tok"), ("n", "na")):
@@ -290,6 +325,8 @@ class NoticeTests(EngineTests):
     def test_a_summary_of_every_day_that_has_ended(self):
         self.assertFalse(self.engine.summarize(now_ms=5 * DAY * 1000))  # nobody asked
         self.engine.choose_notices(summary="DAILY", now_ms=(MONDAY + 10) * 1000)
+        for token in ("x", "z"):
+            self.engine.incident([token], "TEMPORARY", code="REST_FAILED", now_ms=(MONDAY + 11) * 1000)
         self.engine.note("FEED_DENIED", now_ms=(MONDAY + DAY) * 1000)  # of the next day, though already written
         self.add("s", ALWAYS, budget="5.5", cap="1000")
         self.step(MONDAY + 20), self.step(MONDAY + 21), self.step(MONDAY + 22)
@@ -303,7 +340,7 @@ class NoticeTests(EngineTests):
         first, second = self.engine.notifications(kinds=["SUMMARY"])["notifications"]
         self.assertEqual({name: first[name] for name in ("from_ms", "to_ms", "realized_net", "fees", "positions", "won", "lost", "not_executed", "incidents", "denied")},
                          {"from_ms": (MONDAY + 10) * 1000, "to_ms": (MONDAY + DAY) * 1000, "realized_net": "1", "fees": "0", "positions": 1, "won": 1, "lost": 0,
-                          "not_executed": 1, "incidents": 0, "denied": 0})
+                          "not_executed": 1, "incidents": 2, "denied": 0})
         self.assertEqual((second["from_ms"], second["to_ms"], second["positions"], second["realized_net"], second["denied"], second["not_executed"]),
                          ((MONDAY + DAY) * 1000, (MONDAY + 4 * DAY) * 1000, 0, "0", 1, 0))
 
@@ -383,6 +420,30 @@ class ProgramTests(unittest.IsolatedAsyncioTestCase):
         for _, _, engine in open_accounts(self.config).values():
             self.assertEqual([row["code"] for row in engine.notifications(kinds=["ROOM_LOW"])["notifications"]],
                              ["MEMORY_BELOW_FLOOR", "DISK_BELOW_FLOOR", "MEMORY_BELOW_FLOOR"])
+
+    async def test_both_at_once_and_a_figure_that_cannot_be_read(self):
+        """Told at the first look; a busy account is waited for once, not once for each."""
+        room, stop, asked, note = Room(self.config["root"], memory=1000, disk=1000), asyncio.Event(), [], PaperStrategyEngine.note
+        left = [(None, 1100)] * 2
+
+        def look():
+            if len(left) == 1:
+                stop.set()
+            return dict(zip(("memory", "disk"), left.pop(0) if left else (None, 1100)))
+
+        def held(engine, kind, **kw):
+            if kind == "ROOM_LOW":
+                asked.append((engine._ledger.account, kw["code"]))
+                if len(asked) == 1:
+                    busy = sqlite3.OperationalError("database is locked")
+                    busy.sqlite_errorcode = sqlite3.SQLITE_BUSY
+                    raise busy
+            return note(engine, kind, **kw)
+        room.look = look
+        with patch.object(service, "_CHECK_EVERY_S", 0), patch.object(PaperStrategyEngine, "note", held):
+            await PaperService(open_accounts(self.config), poll_ms=1, readers={}, room=room).run(stop)
+        memory, disk = "MEMORY_UNKNOWN", "DISK_BELOW_FLOOR"
+        self.assertEqual(asked, [("a", memory), ("b", memory), ("b", disk), ("a", memory), ("a", disk)])
 
     async def test_a_busy_account_is_told_later_and_the_others_once(self):
         """#296 R1-1."""

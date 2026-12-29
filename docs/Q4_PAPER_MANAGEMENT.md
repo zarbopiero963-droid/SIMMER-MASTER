@@ -38,7 +38,9 @@ non conceda `run`.
 `report` mostra per ogni strategia impostazioni, quote, costo, P&L, ultimo book visto
 ed esito dell'ultima valutazione: è il controllo delle condizioni sui mercati reali.
 `accounts` elenca i conti che il client può leggere. `notifications` dà lo storico degli avvisi con livello, filtri e cursore:
-vedi [avvisi](Q4_PAPER_SERVICE.md#storico-livelli-e-scelta-degli-avvisi). `events` dà tutti i fatti; con `notices: true` solo gli avvisi.
+vedi [avvisi](Q4_PAPER_SERVICE.md#storico-livelli-e-scelta-degli-avvisi). `events` dà tutti i fatti; con `notices: true` solo gli avvisi. Per riprendere da un
+numero (`after`) si indica anche `history`, data da `digest` e `notifications`: dopo un ripristino la richiesta è rifiutata (`ENGINE_HISTORY`) e si riparte dall'inizio. In `events` con il solo `after` non c'è questa protezione. In `positions` `after` è
+solo la pagina di una stessa lettura, da non conservare.
 
 ## Report al rientro
 
@@ -65,7 +67,7 @@ strategia attiva a cui non è stata data alcuna protezione non è un guasto e no
 - Ogni client ha il proprio segno, salvato nel ledger, che resta dopo un riavvio. L'operatore
   locale usa le stesse azioni con `request` e ha un segno separato.
 - Il primo riepilogo parte dall'inizio del conto (`first`). I singoli fatti si leggono con
-  `events` e `after`.
+  `events`, `after` e la `history` del riepilogo.
 
 ## Collaudo autentico: criteri fissati prima
 

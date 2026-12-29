@@ -488,7 +488,8 @@ class EngineTests(unittest.TestCase):
             self.assertEqual(set(event), {"seq", "strategy", "at_ms", "kind", "receipt", "book_ms"})
         self.assertNotIn("PRIVATE_FIXTURE_SENTINEL", repr(events))
         self.assertEqual(self.engine.events(after=last, notices=True), events)
-        self.assertEqual(self.engine.undelivered(), events)
+        history = self.engine.notifications()["history"]
+        self.assertEqual(self.engine.undelivered(), [event | {"history": history} for event in events])
         self.assertEqual(self.engine.report(), before_report)
         self.assertEqual(self.ledger.state(), before_ledger)
 

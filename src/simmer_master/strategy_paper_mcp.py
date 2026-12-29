@@ -83,20 +83,20 @@ _ORDER = {"type": "array", "minItems": 1, "items": _TEXT, "description": "Every 
 _WHEN = ["side", "from_h", "within_h", "start"]
 _FILTERS = {
     "series": {"type": "array", "minItems": 1, "maxItems": 20, "items": _TEXT,
-               "description": "Kalshi, required: series, often a league and a market type"},
+               "description": "Kalshi, required: series, often a league and a market type. SX Bet, required: league numbers of sm_paper_leagues"},
     "tags": {"type": "array", "minItems": 1, "maxItems": 20, "items": _TEXT,
              "description": "Polymarket, required: tag IDs of leagues, primaryTagId of its public /sports list"},
     "types": {"type": "array", "minItems": 1, "maxItems": 50, "items": _TEXT,
-              "description": "Kalshi: published milestone types, such as football_game. Polymarket, required: sports market types, such as moneyline"},
+              "description": "Kalshi: published milestone types, such as football_game. Polymarket, required: sports market types, such as moneyline. SX Bet: numbers, such as 1 (1X2), 2 (over/under), 3 (handicap)"},
     "outcomes": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"type": "string", "minLength": 1, "maxLength": 200},
-                 "description": "Exact published text of the YES outcome; for a market between two names, the name to take"},
+                 "description": "Exact published text of the YES outcome; for a market between two names, the name to take. SX Bet: of the outcome to buy, with its line"},
     "exclude": {"type": "array", "minItems": 1, "maxItems": 200, "items": _TEXT,
-                "description": "Never add these. Kalshi: event or market tickers. Polymarket: conditions, lower case. What was already added stays"},
+                "description": "Never add these. Kalshi: event or market tickers. Polymarket: conditions, lower case. SX Bet: event ids or market hashes. What was already added stays"},
     "exclude_outcomes": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"type": "string", "minLength": 1, "maxLength": 200},
-                         "description": "Never add a market whose published name, or either of its two names, is one of these texts; capitals and spaces do not count. Kalshi: only that market, not the others of its event"},
+                         "description": "Never add a market whose published name, or either of its two names, is one of these texts; capitals and spaces do not count. Kalshi: only that market, not the others of its event. SX Bet: the outcome to buy"},
     "min_volume_24h": {"type": "integer", "minimum": 1, "maximum": 10**12,
                        "description": "Kalshi only: markets with at least this many contracts traded in the last 24 hours, as published when they are found. One without the figure is left out"},
-    "side": {"enum": ["yes", "no"]},
+    "side": {"enum": ["yes", "no"], "description": "SX Bet: yes buys outcome one, no outcome two"},
     "from_h": {"type": "integer", "minimum": 0}, "within_h": {"type": "integer", "minimum": 1, "maximum": 1440},
     "start": {"type": "boolean", "description": "false: added stopped, an operator starts them"}}
 # action: (permission, description, fields, optional fields)
@@ -116,8 +116,9 @@ ACTIONS = {
     "digest_seen": ("read", "Confirm a digest already shown to the user: the next one starts after its 'through'. Give back its 'history' too: ENGINE_HISTORY means that"
                     " the ledger was put back from a copy meanwhile, so ask for the digest again.",
                     {"through": {"type": "integer", "minimum": 0}, "history": _TEXT}, ()),
-    "events": ("read", "Recorded facts in order. notices=true keeps only what an operator should know.",
-               {"after": {"type": "integer", "minimum": 0}, "limit": _COUNT, "notices": {"type": "boolean"}}, ("after", "limit", "notices")),
+    "events": ("read", "Recorded facts in order. notices=true keeps only what an operator should know. To go on from a number, give also the history of"
+               " digest or notifications: ENGINE_HISTORY means that the ledger was put back from a copy and the numbers start again.",
+               {"after": {"type": "integer", "minimum": 0}, "limit": _COUNT, "notices": {"type": "boolean"}, "history": _TEXT}, ("after", "limit", "notices", "history")),
     "notifications": ("read", "The history of the notices, oldest first, each with its level: CRITICAL asks for somebody now. Ask again with after=cursor and"
                       " the history of the last answer: nothing is lost or repeated, also after a restart. reset=true: the ledger was put back from a copy and these start again from"
                       " its beginning. A notice is identified by account, history and seq together.",
@@ -133,7 +134,7 @@ ACTIONS = {
     "incidents": ("read", "Feed failures, open ones first, with their class.", {"limit": _COUNT}, ("limit",)),
     "markets": ("read", "Local market names and the provider outcomes they are bound to.", {}, ()),
     "add_market": ("strategies", "Bind a local market name to one provider outcome, for ever.",
-                   {"market": _TEXT, "token": _TEXT, "reference": {"type": "object"}}, ()),
+                   {"market": _TEXT, "token": _TEXT, "reference": {"type": "object", "description": "Polymarket: condition and protocol_version. Kalshi: ticker. SX Bet: market, its hash"}}, ()),
     "create": ("strategies", "Create a stopped PAPER strategy.", {**_NAME, "token": _TEXT, **_SETTINGS},
                _OPTIONAL),
     "edit": ("strategies", "Replace every setting of a stopped strategy.", {**_NAME, **_SETTINGS},
@@ -152,7 +153,7 @@ ACTIONS = {
     "start_group": ("run", "Start every market of a group: simulated fills only.", {"group": _TEXT}, ()),
     "suspend_group": ("run", "No new entry in the group. Protections and hedges keep working, except on the markets the answer names as unprotected: stopped, or with a hedge that is not running. An open incident or a halt also stops them: see report and status.", {"group": _TEXT}, ()),
     "stop_group": ("run", "Stop every market of a group, protections included. Nothing is sold.", {"group": _TEXT}, ()),
-    "leagues": ("read", "The sports each provider publishes or, for one sport, its competitions with name and code; and whether PAPER can use them: 'usable_in_paper' false is only to be seen."
+    "leagues": ("read", "The sports each provider publishes or, for one sport, its competitions with name and code; SX Bet needs a read key for its prices, or a search answers SX_KEY_MISSING."
                 " Show them and let the user choose: never choose for the user.", {"sport": _TEXT}, ("sport",)),
     "apply_group": ("strategies", "Apply the user's own group to the competitions the user named, also for future matches: a new STOPPED group with the same settings."
                     " Names or codes from sm_paper_leagues. If one is unknown or shared, nothing is created and the answer lists the candidates: ask the user."
