@@ -69,16 +69,18 @@ def _instant(clock):
     return instant.astimezone(timezone.utc)
 
 
-def _bounded_get(url, pairs, max_bytes):
+def _bounded_get(url, pairs, max_bytes, *, key=None):
     # Private primitive; all call sites first enforce an operation-specific
-    # fixed HTTPS allowlist. No ambient proxies, cookies, headers or keys.
+    # fixed HTTPS allowlist. No ambient proxies, cookies, headers or keys: the
+    # only key is the one SX Bet read key of a caller that says so.
     if len(url) + len(urlencode(pairs)) + 1 > MAX_URL:
         raise ReadError("QUERY_TOO_LARGE")
     limit = Deadline(DEADLINE)
     try:
         with limit, httpx.Client(verify=True, trust_env=False, follow_redirects=False,
                           timeout=httpx.Timeout(5.0, connect=3.0),
-                          headers={"Accept": "application/json", "Accept-Encoding": "identity"}) as client:
+                          headers={"Accept": "application/json", "Accept-Encoding": "identity",
+                                   **({} if key is None else {"x-sx-api-key": key})}) as client:
             with client.stream("GET", url, params=pairs, extensions={"trace": limit.trace}) as response:
                 if limit.expired:
                     raise ReadError("TRANSPORT_TIMEOUT")

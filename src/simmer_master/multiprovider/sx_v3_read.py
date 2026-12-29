@@ -142,7 +142,8 @@ def _snapshot(data):
         for level in _data_rows(data, side):
             _field(level, "percentageOdds", "decimal")
             _field(level, "size", "decimal")
-            _field(level, "newestOrderCreatedAtMs", int)
+            if "newestOrderCreatedAtMs" in level:  # the provider documents it as optional
+                _field(level, "newestOrderCreatedAtMs", int)
 
 
 def _semantic_response(operation, data):

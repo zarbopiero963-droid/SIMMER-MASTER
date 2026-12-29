@@ -89,11 +89,10 @@ class LeagueTests(Base):
         self.assertEqual((kalshi["sports"], kalshi["without_sport"]), ([{"sport": "Basketball", "leagues": 2}, {"sport": "Soccer", "leagues": 7}], 1))
         self.assertEqual((kalshi["available"], kalshi["code"], kalshi["at_ms"]), (True, None, 5))
         self.assertEqual(polymarket, {"provider": "POLYMARKET", "available": False, "usable_in_paper": True, "code": "LIST_NOT_SUPPORTED"})
-        self.assertEqual((kalshi["usable_in_paper"], sx["usable_in_paper"], sx["available"], sx["at_ms"]), (True, False, True, 7))
+        self.assertEqual((kalshi["usable_in_paper"], sx["usable_in_paper"], sx["available"], sx["at_ms"]), (True, True, True, 7))
         self.assertEqual((sx["sports"], sx["without_sport"]), ([{"sport": "Basketball", "leagues": 1}, {"sport": "Soccer", "leagues": 2}], 1))
         self.assertEqual(self.ask("leagues", sport="soccer")[2]["leagues"], [{"code": "9", "name": "Serie A"}, {"code": "30", "name": None}])
-        with self.assertRaisesRegex(leagues.LeagueError, "^LEAGUES_UNAVAILABLE$"):  # seen, not used
-            leagues.choose(self.root, "SX_BET", "Soccer", ["Serie A"])
+        self.assertEqual(leagues.choose(self.root, "SX_BET", "Soccer", ["Serie A"])[0], [{"code": "9", "name": "Serie A"}])
         found = self.ask("leagues", sport=" soccer ")[0]["leagues"]
         self.assertEqual([row["code"] for row in found], ["BUNDES", "CUP-ES", "CUP-IT", "LIGUE1", "SERIEA", "SERIEATOTAL", "SILENT"])
         self.assertIn({"code": "SILENT", "name": None}, found)  # said, not invented
@@ -377,7 +376,7 @@ class ReadingTests(unittest.IsolatedAsyncioTestCase, Base):
         self.assertEqual(program.denied, {"SX_BET"})
         with self.assertRaisesRegex(leagues.LeagueError, "^LIST_EMPTY$"):
             leagues.sx_bet(sx_reader(leagues_open=False))
-        self.assertLessEqual(set(leagues.READERS), set(service.direct_readers()))
+        self.assertLessEqual(set(leagues.READERS) - leagues.TRIALS, set(service.direct_readers()))
 
     async def test_without_a_place_or_a_list_nothing_is_read(self):
         await self.program("POLYMARKET")._list()
