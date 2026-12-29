@@ -549,6 +549,14 @@ class DutchTests(EngineTests):
                 self.engine.halt(now_ms=2500)
                 self.assertEqual((self.state()["stage"], self.state()["sets"]), (stage, 21 if bought else 0))
 
+    def test_the_kill_switch_does_not_start_again_what_was_sold(self):
+        self.opened()
+        self.engine.close_dutch("d", now_ms=2500)
+        self.offer(3, a=("0.4", "0.5"), b=("0.3", "0.4"), c=("0.2", "0.3"))
+        self.engine.halt(now_ms=3500), self.engine.release(now_ms=3600), self.engine.arm()
+        self.offer(4, a="0.4", b="0.3", c="0.2"), self.offer(5, a="0.4", b="0.3", c="0.2")
+        self.assertEqual(self.held(), dict.fromkeys("abc", "0"))
+
     def test_a_market_that_ends_before_it_is_whole_says_so_at_once(self):
         for then, stage in (("KEEP", "OPEN"), ("SELL", "CLOSING")):
             with self.subTest(then):
@@ -563,6 +571,51 @@ class DutchTests(EngineTests):
         self.opened()
         self.engine.settle("ta", outcome="RESOLVED", payout="0", evidence_id="evidence-0000-0001", now_ms=3000)
         self.assertNotIn("DUTCH_INCOMPLETE", self.kinds())
+
+    def test_only_what_is_really_promised_is_set_aside(self):
+        def two(second, other=lambda: None, **pools):
+            self.setUp()
+            self.dutch(names="ab", stake="10", max_total="1")
+            self.bind("abxy")
+            self.engine.create_dutch("e", now_ms=1, shares={"x": 1, "y": 1}, stake="10", max_total="1", complete_within_s=100, if_incomplete="KEEP")
+            self.engine.limit_account(now_ms=1, max_open_cost="13"), self.engine.change_group("e", "start", now_ms=1)
+            self.offer(1, a="0.4", b="0.5")
+            other()
+            self.offer(second, x="0.4", y="0.5")
+            return self.engine.report()["groups"][1]["dutch"]["sets"]
+        self.assertEqual(two(2), 3)
+        self.assertEqual(two(101), 10)  # its time is over
+        self.assertEqual(two(2, lambda: self.engine.change_group("d", "suspend", now_ms=1500)), 10)
+
+        def pool():
+            self.add("s", ONCE, budget="10", cap="1000", start=False)
+            self.engine.limit_account(now_ms=1), self.engine.share_budget("p", budget="8", groups=["e"], strategies=["s"], now_ms=1)
+        self.assertEqual(two(2, pool), 8)  # not a budget of the other
+        self.setUp()
+        self.dutch(names="ab", stake="10", max_total="1")
+        self.offer(1, a="0.4", b="0.5")
+        self.engine.rebalance_dutch("d", shares={"a": 1, "b": 1}, max_total="1", now_ms=1500)  # its own promise is not another's
+        self.engine.limit_account(now_ms=1, max_open_cost="15")
+        self.engine.rebalance_dutch("d", shares={"a": 1, "b": 1}, max_total="1", now_ms=1500)
+
+    def test_new_shares_are_new_entries_but_not_new_positions(self):
+        self.dutch(names="ab", stake="20", max_total="0.95")
+        self.offer(1, a="0.3", b="0.3"), self.offer(2, a="0.3", b="0.3")
+        self.engine.limit_account(now_ms=1, max_open_positions=2, max_entries_day=3)
+        self.engine.rebalance_dutch("d", shares={"a": 1, "b": 2}, max_total="0.95", now_ms=3000)
+        self.assertEqual(self.offer(4, b="0.3"), {"b": ["DUTCH_FILLED"]})
+        self.engine.limit_account(now_ms=1, max_entries_day=3)
+        self.add("s", ONCE, budget="10", cap="1000"), self.step(5)
+        self.assertEqual(self.step(6), {"s": ["ACCOUNT_ENTRIES_DAY"]})
+        self.setUp()
+        self.opened()
+        self.engine.rebalance_dutch("d", shares={"a": 0, "b": 1, "c": 1}, max_total="0.95", now_ms=3000)
+        self.engine.close_dutch("d", now_ms=3500)
+        self.offer(4, a=("0.4", "0.5"), b=("0.3", "0.4"), c=("0.2", "0.3"))
+        self.engine.change_group("d", "stop", now_ms=5000), self.engine.change_group("d", "start", now_ms=5000)
+        self.engine.limit_account(now_ms=1, max_open_positions=2)
+        self.offer(6, a="0.4", b="0.3", c="0.2"), self.offer(7, a="0.4", b="0.3", c="0.2")
+        self.assertEqual((self.held()["a"], self.state()["stage"]), ("0", "OPEN"))
 
     def test_two_of_them_do_not_count_on_the_same_money(self):
         self.dutch(names="ab", stake="10", max_total="1")
