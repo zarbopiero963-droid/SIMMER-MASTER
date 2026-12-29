@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import json
 
+from .strategy_config import identifier
+
 FORMAT = "simmer-master-paper-settings"
 _TOP = {"format", "version", "mode", "account", "provider", "exported_ms", "markets", "strategies", "groups", "hedges"}
 _MOST = 1000  # of each kind
@@ -87,6 +89,7 @@ def read(document, provider, names, markets, check, check_selection=None):
     names, markets = _map(names), _map(markets)
     if (type(document) is not dict or set(document) != _TOP or document["format"] != FORMAT or type(document["version"]) is not int
             or document["version"] != 1 or document["mode"] != "PAPER" or type(document["provider"]) is not str or type(document["markets"]) is not dict
+            or type(document["account"]) is not str or type(document["exported_ms"]) is not int
             or len(document["markets"]) > _MOST or any(type(row) is not dict or set(row) != {"token", "reference"} for row in document["markets"].values())):
         raise _error("ENGINE_TRANSFER")
     strategies = _rows(document["strategies"], {"name", "token", "settings"})
@@ -94,11 +97,19 @@ def read(document, provider, names, markets, check, check_selection=None):
     hedges = _rows(document["hedges"], {"name", "parent", "market", "loss", "ratio", "budget", "max_price"})
     if (any(type(row["settings"]) is not dict or "group" in row["settings"] or "hedge" in row["settings"] for row in (*strategies, *groups))
             or any(type(row["markets"]) is not list or any(type(name) is not str for name in row["markets"]) for row in groups)
-            or any(type(row["parent"]) is not dict or set(row["parent"]) not in ({"strategy"}, {"group", "market"}) for row in hedges)):
+            or any(type(row["parent"]) is not dict or set(row["parent"]) not in ({"strategy"}, {"group", "market"})
+                   or type(row["market"]) is not str for row in hedges)):
         raise _error("ENGINE_TRANSFER")
     known = {row["name"] for row in (*strategies, *groups, *hedges)}
     if not set(names) <= known or not set(markets) <= set(document["markets"]) | {_market(row) for row in strategies}:
         raise _error("ENGINE_TRANSFER")  # a name that is not there would be a mistake not seen
+    try:
+        for name in (*(names.get(name, name) for name in known), *document["markets"], *markets.values()):
+            identifier(name)
+    except ValueError:
+        raise _error("ENGINE_TRANSFER") from None
+    if any(row["token"] != document["markets"].get(_market(row), row)["token"] for row in strategies):
+        raise _error("ENGINE_TRANSFER")  # one outcome by its name and another by its token
     same = document["provider"] == provider
     bound = {name: row | {"reference": check(row["token"], row["reference"])} for name, row in document["markets"].items()
              if same and name not in markets}

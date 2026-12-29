@@ -552,6 +552,7 @@ class PaperStrategyEngine:
             self._insert(con, strategy, token, spec["recipe"]["market"], _json(spec), now_ms, {"source": row["id"]})
 
     def _insert(self, con, strategy, token, market, spec, now_ms, detail=None):
+        strategy = identifier(strategy)  # whoever writes it: one that cannot be named again could never be stopped or removed
         bound = con.execute("SELECT token FROM ps_markets WHERE market=?", (market,)).fetchone()
         if token != (bound[0] if bound else market):
             raise EngineError("ENGINE_MARKET")
@@ -704,6 +705,7 @@ class PaperStrategyEngine:
         return spec if selection is not None else None
 
     def _insert_group(self, con, group, spec, now_ms, detail=None):
+        group = identifier(group)
         if con.execute("SELECT 1 FROM ps_groups WHERE id=?", (group,)).fetchone():
             raise EngineError("ENGINE_GROUP_EXISTS")
         self._replay(con)
@@ -984,7 +986,9 @@ class PaperStrategyEngine:
         return answer | ({"imported": False, "could_be": answer["imported"]} if only_check else {})
 
     def settings_history(self, *, strategy=None, group=None, limit=100):
-        """The settings now and every change made to them, the last first. Those of before can be given to edit again."""
+        """The settings now and every change made to them, the last first. Those of before can be given to edit again.
+
+        The rules that were off are told apart: edit does not take them, and turns every rule on."""
         if (strategy is None) == (group is None) or type(limit) is not int or not 1 <= limit <= 100:
             raise EngineError("ENGINE_PAGE")
         with self._ledger._connect() as con:
@@ -997,7 +1001,11 @@ class PaperStrategyEngine:
                 kinds = ("GROUP_CREATED", "GROUP_EDITED", "GROUP_RULE_ON", "GROUP_RULE_OFF", "GROUP_RULES_ORDERED", "SELECTION_CHANGED")
             rows = con.execute(f"SELECT seq,stamp,kind,detail FROM ps_events WHERE {where} AND kind IN (SELECT value FROM json_each(?))"
                                " ORDER BY seq DESC LIMIT ?", (name, _json(kinds), limit)).fetchall()
-            return {"settings": spec, "changes": [{"seq": seq, "at_ms": stamp, "kind": kind, **json.loads(detail)} for seq, stamp, kind, detail in rows]}
+            changes = [{"seq": seq, "at_ms": stamp, "kind": kind, **json.loads(detail)} for seq, stamp, kind, detail in rows]
+            for change in changes:
+                if type(change.get("before")) is dict:
+                    change["rules_off_before"] = change["before"].pop("off", [])
+            return {"settings": spec, "changes": changes}
 
     def change(self, strategy, verb, *, now_ms):
         """start, suspend, stop or remove. Nothing here sells; a strategy with holdings cannot be removed."""

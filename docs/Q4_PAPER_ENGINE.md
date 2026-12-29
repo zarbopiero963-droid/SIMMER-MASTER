@@ -120,7 +120,9 @@ Che cosa fa:
 - `max_cycles` (facoltativo): quante posizioni si possono aprire e richiudere su uno stesso mercato dall'ultimo avvio della strategia,
   o del gruppo (`CYCLES`). Altri acquisti nella stessa posizione non contano: per quelli c'è `max_positions`;
 - `min_stake` (facoltativo): un acquisto che costerebbe meno, commissioni comprese, non si fa (`MIN_STAKE`) e la decisione è persa. Serve
-  quando il book, un limite di prezzo o le quote intere lasciano troppo poco. Non può superare `stake` o il budget;
+  quando il book, un limite di prezzo o le quote intere lasciano troppo poco. Non può superare `stake` o il budget, né la puntata più piccola
+  a cui può scendere una progressione (`ENGINE_LIMITS`). Una strategia salvata prima di questo controllo resta com'è: può fermarsi lì, e
+  va corretta con `edit`;
 - `reinvest` (facoltativo, 0–1): parte dell'utile netto realizzato che si aggiunge al budget. Con budget 10, utile 2 e 0.5 si possono
   impegnare 11. Vale per la strategia, per il gruppo e per ogni suo mercato, ciascuno sul proprio utile; le perdite si tolgono sempre per
   intero. Alza anche `stake_share`. I budget condivisi (`share_budget`) e i limiti del conto non crescono;
@@ -297,7 +299,8 @@ Un lato del book mancante rende la regola UNKNOWN: non diventa mai zero.
   precedente, falso sui successivi. Accetta anche i campi della partita. È sconosciuto alla prima osservazione e se dall'ultima sono
   passati più di `max_gap_s` secondi (massimo 3600). Il cambiamento si vede una volta: se quel book non porta a un acquisto, è perso.
   Due valori diversi con lo stesso istante di osservazione si contraddicono: la condizione è sconosciuta e vale ancora il primo, finché non
-  arriva un'osservazione più recente. Una più vecchia è ignorata.
+  arriva un'osservazione più recente. Una più vecchia è ignorata. I secondi si contano fra gli istanti dei dati: su Kalshi, che avanzano
+  col minuto di gioco o col punteggio, usare almeno 240.
 - L'elenco dei campi, con unità, significato, provenienza ed età massima, è in `sm_paper_fields`. **`bid_probability` e `ask_probability`
   sono il prezzo stesso, 0–1: la probabilità implicita del mercato, non la stima di un modello.**
 - Un dato nuovo si aggiunge con una riga in `DATA` (`strategy_paper.py`) e una lettura che lo fornisce, senza toccare il motore. Le

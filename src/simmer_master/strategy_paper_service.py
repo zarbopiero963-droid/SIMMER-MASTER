@@ -530,6 +530,7 @@ class KalshiSource(_Polled):
     event = milestone = None  # of this market; of its game
     game_clock, first_ms, clock_ms = None, 0, 0  # the furthest clock seen: since when it is watched, when it moved (0: not yet)
     read_ms = 0  # the read before
+    told_ms, scores = 0, ()  # since when what is told is so; the scores seen at this clock, the last one is believed
     start_wait = 0  # when the start may be asked again, after a read that gave none to believe
 
     def name(self):
@@ -572,8 +573,12 @@ class KalshiSource(_Polled):
         clock = facts["clock"]
         if self.game_clock is None or not 0 <= begun - before <= GAME_MAX_AGE_S * 1000:  # in between anything can have happened
             self.game_clock, self.clock_ms, self.first_ms = clock, 0, begun
+            self.scores = (facts["score"],)
         elif clock > self.game_clock:
             self.game_clock, self.clock_ms = clock, before  # it moved after that read: never told as newer than it is
+            self.told_ms, self.scores = before, (facts["score"],)
+        elif clock == self.game_clock and facts["score"] is not None and facts["score"] not in self.scores:
+            self.told_ms, self.scores = before, (*self.scores, facts["score"])  # a goal does not wait for the minute
         still = begun - (self.clock_ms or self.first_ms) > GAME_MAX_AGE_S * 1000
         if clock < self.game_clock:
             if still:
@@ -581,7 +586,9 @@ class KalshiSource(_Polled):
             return "GAME_TOO_OLD" if still else self.game
         if still:
             return "GAME_TOO_OLD"
-        return (self.clock_ms, self._values(facts["minute"], facts["score"])) if self.clock_ms else None  # until it moves once
+        if facts["score"] is not None and facts["score"] != self.scores[-1]:
+            return "GAME_SCORE_UNCERTAIN"  # one left within the same minute: an older page, or a goal taken back
+        return (self.told_ms, self._values(facts["minute"], facts["score"])) if self.clock_ms else None  # until it moves once
 
     @staticmethod
     def check(token, reference):
@@ -944,7 +951,7 @@ class PaperService:
                  open_socket=open_market_socket, room=None, root=None, copies=None):
         # Where the lists of competitions are kept; providers that refused theirs; when each was last asked, written or not.
         self.root, self.denied, self.asked = root, set(), {}
-        self.copies, self.copying, self.copy_at, self.copy_told = copies, None, 0, None  # the configuration, if it asks for automatic copies
+        self.copies, self.copying, self.copy_at, self.copy_told, self.copy_news = copies, None, 0, None, []  # the configuration, if it asks for automatic copies
         self.room, self.left, self.stopped_for = room, None, None
         self.accounts, self.poll, self.readers = accounts, poll_ms / 1000, readers
         self.game_turn = asyncio.Lock()
@@ -1220,22 +1227,33 @@ class PaperService:
                                                  else "BACKUP_NOT_WRITTEN"}
                 self.copy_at = time.monotonic() + _COPY_AGAIN_S
             if kind == "BACKUP_DONE" or kind and self.copy_told != detail:
-                for _, _, engine in self.accounts.values():
-                    self.guard(engine.note, kind, now_ms=self.clock(), **detail)
+                self.copy_news += [(engine, kind, detail) for _, _, engine in self.accounts.values()]
             if kind:
                 self.copy_told = None if kind == "BACKUP_DONE" else detail
+        self._copy_told()
         if self.copies is None or time.monotonic() < self.copy_at:
             return
         self.copy_at = time.monotonic() + _CHECK_EVERY_S
         config, plan = self.copies, self.copies["copies"]
 
         def work():
-            if self.room is not None and self.room.short(self.left, _START_MARGIN_MIB) == "DISK_BELOW_FLOOR":
+            need = sum(file.stat().st_size for _, _, engine in accounts for file in engine._ledger.path.iterdir()) >> 20
+            if self.room is not None and self.room.lacks(self.left, _START_MARGIN_MIB + need).get("disk") == "DISK_BELOW_FLOOR":
                 raise BackupError("NO_ROOM_FOR_A_COPY")
             if due(plan["folder"], plan["every_hours"], now_ms=now):
                 return backup_and_prune(config, plan["folder"], plan["keep"], now_ms=now)
-        now = self.clock()
+        now, accounts = self.clock(), list(self.accounts.values())
         self.copying = asyncio.create_task(asyncio.to_thread(work))
+
+    def _copy_told(self):
+        """Each account is told once; one whose ledger is busy keeps nobody else waiting and is told later."""
+        busy = []
+        for engine, kind, detail in self.copy_news:
+            try:
+                self.guard(engine.note, kind, now_ms=self.clock(), wait_s=_NOTICE_CONFIRM_S, **detail)
+            except FeedError:
+                busy.append((engine, kind, detail))
+        self.copy_news = busy
 
     def _patience(self):
         """No later round follows the stop, so a busy ledger is waited for: one limit for all accounts."""

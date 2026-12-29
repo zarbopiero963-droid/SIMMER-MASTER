@@ -178,15 +178,24 @@ class TransferTests(Base):
                 (changed("strategies", 0, "settings", "budget", value=None), "ENGINE_TRANSFER"), (changed("groups", 0, "settings", "budget", value=None), "ENGINE_TRANSFER"),
                 (changed("strategies", 0, "settings", "secret", value="1"), "ENGINE_LIMITS"), (changed("strategies", 0, "settings", "budget", value="0"), "ENGINE_LIMITS"),
                 (changed("strategies", 0, "settings", "off", value=["none"]), "ENGINE_RULE"), (changed("strategies", 0, "settings", "off", value="out"), "ENGINE_RULE"),
+                (changed("strategies", 0, "token", value="kalshi.no.T"), "ENGINE_TRANSFER"), (changed("hedges", 0, "market", value=["no"]), "ENGINE_TRANSFER"),
+                (good | {"account": 1}, "ENGINE_TRANSFER"), (good | {"exported_ms": "1"}, "ENGINE_TRANSFER"),
+                *((changed(kind, 0, "name", value=name), "ENGINE_TRANSFER") for kind in ("strategies", "groups", "hedges") for name in ("", "with space", "a\nb", "x" * 300)),
                 (changed("groups", 0, "markets", value="yes"), "ENGINE_TRANSFER"), (changed("hedges", 0, "parent", value={"token": "s"}), "ENGINE_TRANSFER"),
                 (changed("hedges", 0, "loss", value="2"), "ENGINE_LIMITS"), (changed("markets", "yes", "x", value=1), "ENGINE_TRANSFER"),
                 (changed("groups", 0, "selection", value={"tags": ["1"]}), "INVALID_SELECTION"), (changed("markets", "yes", "reference", value={"ticker": "X"}), "INVALID_MARKET")):
             with self.subTest(code=code, document=str(document)[-90:]), self.assertRaisesRegex(ValueError, f"^{code}$"):
                 self.ask("b", "import_settings", document=document)
         self.assertEqual(self.ask("b", "markets"), {})
-        for extra in ({"names": []}, {"names": {"s": 1}}, {"markets": {"x": "yes"}}, {"only_check": 1}):
+        for extra in ({"names": []}, {"names": {"s": ""}}, {"names": {"g": "a b"}}, {"names": {"h": "x" * 300}}, {"markets": {"yes": ""}}, {"names": {"s": 1}}, {"markets": {"x": "yes"}}, {"only_check": 1}):
             with self.subTest(extra), self.assertRaisesRegex(EngineError, "^ENGINE_TRANSFER$"):
                 self.ask("b", "import_settings", document=good, **extra)
+
+    def test_no_way_in_for_a_name_that_could_not_be_used_again(self):
+        engine = open_accounts(self.config, "a")["a"][2]
+        for write, spec in ((engine._insert, "{}"), (engine._insert_group, {})):
+            with engine._ledger._connect() as con, self.assertRaisesRegex(ValueError, "^Invalid reference$"):
+                write(con, "", *(("t", "t", spec) if write == engine._insert else (spec,)), 1)
 
     def test_the_settings_of_before(self):
         self.fill()
@@ -195,7 +204,8 @@ class TransferTests(Base):
         got = self.ask("a", "settings_history", strategy="s")
         self.assertEqual((got["settings"]["budget"], [row["kind"] for row in got["changes"]]), ("12", ["EDITED", "RULE_OFF", "CREATED"]))
         before = got["changes"][0]["before"]
-        self.assertEqual((before["budget"], before.pop("off")), ("10", ["out"]))
+        self.assertEqual((before["budget"], got["changes"][0]["rules_off_before"]), ("10", ["out"]))
+        self.assertNotIn("off", before)
         self.ask("a", "edit", strategy="s", **before)
         self.assertEqual(self.ask("a", "settings_history", strategy="s", limit=1)["settings"], settings)
         self.assertEqual([row["kind"] for row in self.ask("a", "settings_history", group="g")["changes"]], ["SELECTION_CHANGED", "GROUP_RULE_OFF", "GROUP_CREATED"])
@@ -252,6 +262,41 @@ class CopyTests(Base):
         restore(fewer, self.folder / "one", now_ms=9, account="a")
         self.assertTrue(ledger.exists())
 
+    def test_one_at_a_time_nobody_is_born_empty(self):
+        """#299 R1 B3: the mark of a whole restore that failed was taken away by the restore of one account."""
+        self.fill()
+        self.ask("b", "halt")
+        backup(self.config, self.folder / "good", now_ms=5)
+        ledgers = {name: open_accounts(self.config, name)[name][2]._ledger.path for name in "abp"}
+        for failed_before in (True, False):
+            with self.subTest(failed_before=failed_before):
+                for name, path in ledgers.items():
+                    shutil.move(path, self.home / f"aside-{name}-{failed_before}")
+                if failed_before:
+                    shutil.copytree(self.folder / "good", self.folder / "bad")
+                    with open(self.folder / "bad" / ledgers["b"].name / "paper.sqlite3", "ab") as stream:
+                        stream.write(b"x")
+                    with self.assertRaisesRegex(BackupError, "^BACKUP_DAMAGED$"):
+                        restore(self.config, self.folder / "bad", now_ms=9)
+                for name, missing in (("a", ["b", "p"]), ("p", ["b"])):
+                    self.assertEqual(restore(self.config, self.folder / "good", now_ms=9, account=name)["still_missing"], missing)
+                    with self.assertRaisesRegex(ServiceError, "^RESTORE_INCOMPLETE$"):
+                        open_accounts(self.config)
+                    self.assertFalse(ledgers["b"].exists())
+                self.assertNotIn("still_missing", restore(self.config, self.folder / "good", now_ms=9, account="b"))
+                self.assertTrue(self.ask("b", "report")["halted"])
+                self.assertEqual(len(self.ask("a", "report")["strategies"]), 5)
+                self.assertEqual([name for name in os.listdir(self.home / "old") if name.startswith((".paper", "paper-restore"))], [])
+
+    def test_one_account_is_refused_when_the_copy_cannot_give_back_another(self):
+        alone = self.config | {"accounts": self.config["accounts"][:1]}
+        backup(alone, self.folder / "small", now_ms=5)
+        for name in "ab":
+            shutil.move(open_accounts(self.config, name)[name][2]._ledger.path, self.home / f"aside-{name}")
+        with self.assertRaisesRegex(BackupError, "^OTHER_LEDGERS_MISSING$"):
+            restore(self.config, self.folder / "small", now_ms=9, account="a")
+        self.assertFalse(copies_module.unfinished(self.config["root"]))
+
     def test_the_command_puts_one_back(self):
         backup(self.config, self.folder / "one", now_ms=5)
         path = self.home / "c.json"
@@ -287,9 +332,27 @@ class CopyTests(Base):
 
     def test_a_folder_that_only_looks_like_a_copy_is_not_removed(self):
         (self.folder / "copy-0000000000001").mkdir()
-        with self.assertRaisesRegex(BackupError, "^BACKUP_INVALID$"):
-            backup_and_prune(self.config, self.folder, 1, now_ms=5)
-        self.assertEqual(len(copies(self.folder)), 2)
+        for turn in (5, 6, 7):  # nor does it stop the others from going
+            backup_and_prune(self.config, self.folder, 1, now_ms=turn)
+        self.assertEqual(copies(self.folder), ["copy-0000000000001", "copy-0000000000007"])
+
+    def test_what_a_cut_leaves_is_removed(self):
+        backup_and_prune(self.config, self.folder, 1, now_ms=5)
+        with patch.object(copies_module.shutil, "rmtree", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
+            backup_and_prune(self.config, self.folder, 1, now_ms=6)
+        self.assertEqual(sorted(os.listdir(self.folder)), [".old-copy-0000000000005", "copy-0000000000006"])
+        now = 10**12
+        for name, age in ((".paper-backup-abcdefgh", 86_401), (".paper-backup-ijklmnop", 86_399), (".paper-backup-x", 86_401)):
+            (self.folder / name).mkdir()
+            os.utime(self.folder / name, (now / 1000 - age,) * 2)
+        os.symlink(self.home, self.folder / ".old-copy-0000000000001")
+        backup_and_prune(self.config, self.folder, 1, now_ms=now)
+        self.assertEqual(sorted(os.listdir(self.folder)), [".old-copy-0000000000001", ".paper-backup-ijklmnop", ".paper-backup-x", f"copy-{now:013d}"])
+
+    def test_copies_of_a_clock_that_was_ahead_go_first(self):
+        for now in (1000, 2000, 3000, 10, 20, 30):
+            backup_and_prune(self.config, self.folder, 3, now_ms=now)
+        self.assertEqual(copies(self.folder), [f"copy-{now:013d}" for now in (10, 20, 30)])
 
     def test_nothing_is_removed_when_the_new_copy_fails(self):
         backup_and_prune(self.config, self.folder, 1, now_ms=5)
@@ -319,10 +382,10 @@ class CopyProgramTests(unittest.IsolatedAsyncioTestCase):
         rows = open_accounts(self.config, account)[account][2].notifications(kinds=["BACKUP_DONE", "BACKUP_FAILED"])["notifications"]
         return [(row["kind"], row["level"], row.get("copy") or row.get("code")) for row in rows]
 
-    async def run_for(self, rounds, *, now, disk=None, again=0, **plan):
+    async def run_for(self, rounds, *, now, disk=None, again=0, memory=0, **plan):
         config = self.config | {"copies": {"folder": str(self.folder), "every_hours": 1, "keep": 2} | plan}
-        room, stop, left = Room(config["root"], disk=100), asyncio.Event(), [rounds]
-        room.look = lambda: {"memory": None, "disk": 1000 if disk is None else disk}
+        room, stop, left = Room(config["root"], disk=100, memory=memory), asyncio.Event(), [rounds]
+        room.look = lambda: {"memory": memory + 1 if memory else None, "disk": 1000 if disk is None else disk}
         program = PaperService(open_accounts(config), poll_ms=1, readers={}, room=room, clock=lambda: now[0], copies=config)
         real = program._copy
 
@@ -362,6 +425,30 @@ class CopyProgramTests(unittest.IsolatedAsyncioTestCase):
         with patch.object(service, "backup_and_prune", side_effect=sqlite3.OperationalError("secret")):
             await self.run_for(20, now=[7_200_000, 0])
         self.assertEqual(self.told()[-1][2], "BACKUP_NOT_WRITTEN")
+
+    async def test_the_disk_is_looked_at_also_when_memory_is_short_and_with_the_size_of_the_ledgers(self):
+        await self.run_for(20, now=[3_600_000, 0], disk=227, memory=100)
+        self.assertEqual(self.told()[-1][2], "NO_ROOM_FOR_A_COPY")
+        path = open_accounts(self.config, "a")["a"][2]._ledger.path / "large"
+        path.touch(0o600)
+        os.truncate(path, 50 << 20)
+        self.addCleanup(path.unlink)
+        await self.run_for(20, now=[3_600_000, 0], disk=270)
+        self.assertEqual(copies(self.folder), [])
+        await self.run_for(20, now=[3_600_000, 0], disk=290)
+        self.assertEqual(len(copies(self.folder)), 1)
+
+    async def test_an_account_that_is_busy_is_told_later_and_the_others_once(self):
+        real, refused = PaperService.guard, []
+
+        def guard(call, *args, **kw):
+            if args[:1] == ("BACKUP_DONE",) and call.__self__._ledger.account == "a" and len(refused) < 3:
+                refused.append(1)
+                raise service.FeedError("LEDGER_BUSY")
+            return real(call, *args, **kw)
+        with patch.object(PaperService, "guard", staticmethod(guard)):
+            await self.run_for(30, now=[3_600_000, 0])
+        self.assertEqual((len(refused), [len(self.told(name)) for name in "abp"]), (3, [1, 1, 1]))
 
     async def test_after_a_failure_it_waits_before_trying_again(self):
         with patch.object(service, "backup_and_prune", side_effect=OSError) as made:
