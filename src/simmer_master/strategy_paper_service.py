@@ -1116,7 +1116,7 @@ _REQUESTS = {
     **{verb + "_group": ({"group"}, set()) for verb in ("start", "suspend", "stop", "remove")},
     "start": ({"strategy"}, set()), "suspend": ({"strategy"}, set()), "stop": ({"strategy"}, set()), "remove": ({"strategy"}, set()),
     "switch_rule": ({"strategy", "rule", "on"}, set()), "switch_group_rule": ({"group", "rule", "on"}, set()),
-    "limit_account": (set(), set(ACCOUNT)),
+    "limit_account": (set(), set(ACCOUNT)), "share_budget": ({"pool", "budget"}, {"strategies", "groups"}), "unshare_budget": ({"pool"}, set()),
     "order_rules": ({"strategy", "rules"}, set()), "order_group_rules": ({"group", "rules"}, set()),
     "cashout": ({"strategy", "request", "expires_after_s"}, {"quantity"}),
     "halt": (set(), set()), "release": (set(), set()),
@@ -1153,7 +1153,7 @@ def operate(engine, provider, request, *, now, client=""):
         return engine.change(values["strategy"], action, now_ms=now)
     if action == "cashout":
         return engine.ask_cashout(values.pop("strategy"), **values, now_ms=now)
-    if action in ("halt", "release", "limit_account"):
+    if action in ("halt", "release", "limit_account", "share_budget", "unshare_budget"):
         return getattr(engine, action)(**values, now_ms=now)
     if action == "digest":
         state = read_status(engine._ledger.root, now=now)  # an old summary can look fine while nothing is running
@@ -1162,6 +1162,30 @@ def operate(engine, provider, request, *, now, client=""):
     if action == "digest_seen":
         return engine.digest_seen(client, values["through"])
     return getattr(engine, action)(**values)
+
+
+def halt_all(config, *, now, only=None, client=""):
+    """The kill switch of every account, or of those in `only`: one that fails never stops the others.
+
+    Each is then released alone, on purpose."""
+    halted, failed = [], []
+    for row in config["accounts"]:
+        account = row["account"]
+        if only is None or account in only:
+            try:
+                engine = open_accounts(config, account)[account][2]
+                engine.halt(now_ms=now)
+                halted.append(account)
+                if client:  # after it, so that nothing can keep the switch from working
+                    engine.note("CLIENT_REQUEST", now_ms=now, client=client, action="halt_all")
+            except (ServiceError, EngineError) as exc:
+                failed.append({"account": account, "code": str(exc)})
+            except sqlite3.Error as exc:
+                failed.append({"account": account, "code": "LEDGER_BUSY" if _busy(exc) else "LEDGER_UNAVAILABLE"})
+            except (OSError, ValueError, KeyError, TypeError):
+                failed.append({"account": account, "code": "LEDGER_UNAVAILABLE"})
+    failed = [row for row in failed if row["account"] not in halted]
+    return {"halted": halted, "failed": failed, "all": len(halted) == len(config["accounts"])}
 
 
 def _leagues(engine, provider, action, values, now):
@@ -1289,7 +1313,7 @@ async def _serve(config, accounts, room):
 
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
-    cli.add_argument("command", choices=("run", "status", "request", "recover", "backup", "restore"))
+    cli.add_argument("command", choices=("run", "status", "request", "halt-all", "recover", "backup", "restore"))
     cli.add_argument("--config", required=True)
     cli.add_argument("--account", help="for request")
     cli.add_argument("--file", help="for request: a JSON object with an action")
@@ -1323,6 +1347,10 @@ def main(argv=None):
             provider, _, engine = accounts[args.account]
             print(json.dumps({"result": operate(engine, provider, _load(args.file), now=now_ms())}, indent=2))
             return 0
+        if args.command == "halt-all":
+            value = halt_all(config, now=now_ms())
+            print(json.dumps(value, indent=2))
+            return 0 if value["all"] else 1
         if args.command == "backup":
             print(json.dumps(backup(config, args.destination, now_ms=now_ms()), indent=2))
             return 0

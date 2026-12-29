@@ -34,7 +34,8 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # 8: the least a market must have traded for a search to add it.
 # 9: exits by amount, at cost, after a gain and in parts; gains in a row.
 # 10: losses of the week and of the month, drawdown, entries by the minute and by the day, limits of the whole account.
-_VERSION = 10
+# 11: budgets shared by chosen strategies, no purchase against what another strategy holds.
+_VERSION = 11
 _SCHEMA = (
     "CREATE TABLE ps_engine (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, halted INTEGER NOT NULL, halts INTEGER NOT NULL)",
     "CREATE TABLE ps_strategies (id TEXT PRIMARY KEY, token TEXT NOT NULL, spec TEXT NOT NULL, state TEXT NOT NULL,"
@@ -69,6 +70,8 @@ _ADDED = (
     "CREATE TABLE IF NOT EXISTS ps_selections (id TEXT PRIMARY KEY, spec TEXT NOT NULL)",
     # The limits of the whole account, over those of every strategy.
     "CREATE TABLE IF NOT EXISTS ps_account (id INTEGER PRIMARY KEY CHECK(id=1), spec TEXT NOT NULL)",
+    # One budget for strategies and groups that an operator chose, over their own.
+    "CREATE TABLE IF NOT EXISTS ps_pools (id TEXT PRIMARY KEY, spec TEXT NOT NULL)",
     # Up to where each client has confirmed the summary of what happened while it was away.
     "CREATE TABLE IF NOT EXISTS ps_digests (client TEXT PRIMARY KEY, seq INTEGER NOT NULL)",
     "CREATE UNIQUE INDEX IF NOT EXISTS ps_incident_open ON ps_incidents(token) WHERE closed IS NULL",
@@ -103,7 +106,7 @@ SETTINGS = (*_AMOUNTS, *_COUNTS, "entry_hours", "partial_exits")
 # Limits of the account: amounts, then counts.
 _ACCOUNT_AMOUNTS = ("max_open_cost", "min_cash", "max_daily_loss", "max_weekly_loss", "max_monthly_loss")
 _ACCOUNT_COUNTS = {"max_open_positions": 10000, "max_entries_minute": 1000, "max_entries_day": 100000}
-ACCOUNT = (*_ACCOUNT_AMOUNTS, *_ACCOUNT_COUNTS)
+ACCOUNT = (*_ACCOUNT_AMOUNTS, *_ACCOUNT_COUNTS, "refuse_opposite")
 _PERIODS = (("max_daily_loss", "DAILY_LOSS"), ("max_weekly_loss", "WEEKLY_LOSS"), ("max_monthly_loss", "MONTHLY_LOSS"))
 _CLOCK = re.compile(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]|24:00")
 _DAY_MS = 86_400_000
@@ -313,7 +316,10 @@ class PaperStrategyEngine:
         if not limits.keys() <= set(ACCOUNT):
             raise EngineError("ENGINE_LIMITS")
         for name, value in limits.items():
-            if name in _ACCOUNT_COUNTS:
+            if name == "refuse_opposite":
+                if value is not True:
+                    raise EngineError("ENGINE_LIMITS")
+            elif name in _ACCOUNT_COUNTS:
                 if type(value) is not int or not 1 <= value <= _ACCOUNT_COUNTS[name]:
                     raise EngineError("ENGINE_LIMITS")
             elif _decimal(value) <= 0:
@@ -321,6 +327,63 @@ class PaperStrategyEngine:
         with self._ledger._connect() as con:
             con.execute("INSERT INTO ps_account VALUES (1,?) ON CONFLICT(id) DO UPDATE SET spec=excluded.spec", (_json(limits),))
             self._event(con, None, _ts(now_ms), "ACCOUNT_LIMITS", detail=limits)
+
+    def share_budget(self, pool, *, budget, now_ms, strategies=(), groups=()):
+        """One more budget, over their own, for these strategies and groups with their hedges; also while they run. The same name replaces it.
+
+        What they have already lost counts, as in their own budgets."""
+        pool, amount = identifier(pool), _decimal(budget)
+        if amount <= 0:
+            raise EngineError("ENGINE_LIMITS")
+        for names in (strategies, groups):
+            if type(names) not in (list, tuple) or any(type(name) is not str for name in names) or len(set(names)) != len(names):
+                raise EngineError("ENGINE_POOL")
+        if not 2 <= len(strategies) + len(groups) <= 100:
+            raise EngineError("ENGINE_POOL")
+        with self._ledger._connect() as con:
+            for name in strategies:
+                row = self._row(con, name)
+                spec = json.loads(row["spec"])
+                if row["state"] == "REMOVED" or "hedge" in spec or spec.get("group"):
+                    raise EngineError("ENGINE_POOL")  # a hedge follows its parent, a market its group
+            for name in groups:
+                if self._group(con, name)[2] == "REMOVED":
+                    raise EngineError("ENGINE_POOL")
+            spec = {"budget": budget, "strategies": sorted(strategies), "groups": sorted(groups)}
+            con.execute("INSERT INTO ps_pools VALUES (?,?) ON CONFLICT(id) DO UPDATE SET spec=excluded.spec", (pool, _json(spec)))
+            self._event(con, None, _ts(now_ms), "BUDGET_SHARED", detail={"pool": pool, **spec})
+
+    def unshare_budget(self, pool, *, now_ms):
+        with self._ledger._connect() as con:
+            if not con.execute("DELETE FROM ps_pools WHERE id=?", (identifier(pool),)).rowcount:
+                raise EngineError("ENGINE_POOL")
+            self._event(con, None, _ts(now_ms), "BUDGET_UNSHARED", detail={"pool": pool})
+
+    @staticmethod
+    def _pools(con):
+        """[(name, specification, its strategies with their hedges, what they cost now, what they realized)]"""
+        rows = [(name, json.loads(spec), Fraction(basis), Fraction(realized)) for name, spec, basis, realized in con.execute(
+            "SELECT id,spec,basis,realized FROM ps_strategies")]
+        answer = []
+        for pool, text in con.execute("SELECT id,spec FROM ps_pools ORDER BY id").fetchall():
+            spec = json.loads(text)
+            mine = [(name, basis, realized) for name, own, basis, realized in rows if own.get("group") in spec["groups"]
+                    or not own.get("group") and (own["hedge"]["parent"] if "hedge" in own else name) in spec["strategies"]]
+            answer.append((pool, spec, {row[0] for row in mine}, sum((row[1] for row in mine), _ZERO), sum((row[2] for row in mine), _ZERO)))
+        return answer
+
+    def _opposite(self, con, row):
+        """Why a rule cannot buy here: another strategy holds the other outcome of this market. A hedge holds it on purpose."""
+        market = "SELECT provider,reference FROM ps_markets WHERE token=?"
+        mine = con.execute(market, (row["token"],)).fetchone()
+        for token, in con.execute("SELECT DISTINCT token FROM ps_strategies WHERE qty!='0' AND token!=? AND json_extract(spec,'$.hedge') IS NULL",
+                                  (row["token"],)).fetchall():
+            other = con.execute(market, (token,)).fetchone()
+            if None in (mine, other):
+                return "OPPOSITE_UNKNOWN"
+            if mine == other:
+                return "OPPOSITE_HELD"
+        return None
 
     @staticmethod
     def _limits(con):
@@ -732,7 +795,7 @@ class PaperStrategyEngine:
                    and not self._ledger._untradeable(con, row["token"]) for row in self._members(con, group))
 
     def _over_budget(self, con, strategy, spec):
-        """After a purchase, inside its savepoint: its own budget, the two it shares, the capital of the account."""
+        """After a purchase, inside its savepoint: its own budget, those it shares, the capital of the account."""
         row = self._row(con, strategy)
         if Fraction(row["basis"]) > self._allowance(spec, row["realized"]):
             return "BUDGET"
@@ -744,6 +807,9 @@ class PaperStrategyEngine:
             basis, realized = next(row[:2] for row in self._market_accounts(con, spec["group"]).values() if strategy in row[2])
             if basis > self._allowance({"budget": shared["market_budget"]}, realized):
                 return "MARKET_BUDGET"
+        for _, shared, names, basis, realized in self._pools(con):
+            if strategy in names and basis > self._allowance(shared, realized):
+                return "SHARED_BUDGET"
         limits = self._limits(con)
         most = limits.get("max_open_cost")
         if most and sum((Fraction(basis) for basis, in con.execute("SELECT basis FROM ps_strategies")), _ZERO) > _decimal(most):
@@ -1406,6 +1472,9 @@ class PaperStrategyEngine:
         if not held and account.get("max_open_positions") and con.execute(
                 "SELECT count(*) FROM ps_strategies WHERE qty!='0' AND json_extract(spec,'$.hedge') IS NULL").fetchone()[0] >= account["max_open_positions"]:
             return "ACCOUNT_POSITIONS"
+        opposite = self._opposite(con, row) if account.get("refuse_opposite") else None
+        if opposite:
+            return opposite
         if spec.get("daily_target") and self._realized(con, own, _since(None, now_ms)) >= _decimal(spec["daily_target"]):
             return "DAILY_TARGET"
         if spec.get("max_drawdown") and self._drawdown(con, row, spec) >= _decimal(spec["max_drawdown"]):
@@ -1417,7 +1486,7 @@ class PaperStrategyEngine:
             return "COOLDOWN"
         cap = None
         if spec.get("max_slippage"):
-            if not pending["ask"]:
+            if not pending.get("ask"):
                 return "SLIPPAGE_UNKNOWN"
             cap = Fraction(pending["ask"]) * (1 + _decimal(spec["max_slippage"]))
             if asks and asks[0][0] > cap:
@@ -1435,7 +1504,7 @@ class PaperStrategyEngine:
             return "MAX_QUANTITY"
         if row["entries"] >= spec["max_positions"]:
             return "MAX_POSITIONS"
-        status, over = self._trade(con, row, side, wanted, snapshot, now_ms, key, spec, cap, pending["ask"])
+        status, over = self._trade(con, row, side, wanted, snapshot, now_ms, key, spec, cap, pending.get("ask"))  # a decision left by an old program has none
         return over or "BUY_" + status
 
     def _trade(self, con, row, side, quantity, snapshot, now_ms, key, budget=None, cap=None, ask=None):
@@ -1543,6 +1612,9 @@ class PaperStrategyEngine:
                         "settings": {name: json.loads(row["spec"]).get(name) for name in (
                             "recipe", "max_quantity", "max_positions", "hedge", "off", *SETTINGS)},
                         "group": json.loads(row["spec"]).get("group"), "incident": row["token"] in unsafe} for row in rows],
+                    "shared_budgets": [{"pool": pool, **spec, "basis": str(basis), "realized_net": str(realized),
+                                        "budget_left": str(max(_ZERO, self._allowance(spec, realized) - basis))}
+                                       for pool, spec, _, basis, realized in self._pools(con)],
                     "groups": [self._group_report(con, name) for name, in con.execute("SELECT id FROM ps_groups ORDER BY id").fetchall()]}
 
     def _group_report(self, con, name):

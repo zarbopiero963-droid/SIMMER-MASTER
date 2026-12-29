@@ -3,6 +3,7 @@ import csv
 import io
 from fractions import Fraction as F
 import unittest
+from unittest.mock import patch
 
 from simmer_master import strategy_paper_results as module
 from simmer_master.strategy_paper import EngineError
@@ -78,6 +79,68 @@ class ResultTests(EngineTests):
             "strategy": "s", "group": None, "market": ALWAYS["market"], "opened_ms": 2000, "closed_ms": (DAY + 3) * 1000, "quantity": "10", "cost": "5",
             "returned": "4.8", "fees": "0", "net": "-0.2", "result": "LOST", "closed_by": "CASHOUT"}])
 
+    def test_the_cost_that_leaves_is_a_share_of_what_is_left(self):
+        """#292 R1: ten at 0.5, five sold, ten more at 0.6; then all sold, or the result is known."""
+        for last in ("sold", "won"):
+            with self.subTest(last):
+                self.setUp()
+                self.add("s", recipe(branch(cond("EQ", 500000), quantity=10, name="a"), branch(cond("EQ", 600000), quantity=10, name="b")),
+                         budget="50", cap="15", positions=9)
+                self.step(1), self.step(2)
+                self.engine.cashout("s", quantity="5", snapshot=book(3, bid="0.5", ask="0.95"), now_ms=3000, request="a")
+                self.step(4, bid="0.55", ask="0.6"), self.step(5, bid="0.55", ask="0.6")
+                if last == "won":
+                    self.engine.settle("tok", outcome="RESOLVED", payout="1", evidence_id="result-0001-abcdef", now_ms=6000)
+                else:
+                    self.engine.cashout("s", quantity="15", snapshot=book(6, bid="0.7", ask="0.95"), now_ms=6000, request="b")
+                row, = self.engine.positions()["positions"]
+                self.assertEqual((row["quantity"], row["cost"], row["returned"], row["net"]), ("20", "11", *(("17.5", "6.5") if last == "won" else ("13", "2"))))
+                self.assertEqual([part["net"] for part in self.engine.results(by="strategy")["curve"]], [row["net"]])
+
+    def test_a_group_has_its_hedges_and_a_strategy_has_not(self):
+        for name, token in (("yes", "ty"), ("no", "tn")):
+            self.engine.register_market(name, token=token, provider="kalshi", reference={"m": 1}, now_ms=1)
+        self.engine.create_group("g", recipe={"version": 1, "branches": [branch({"op": "ONCE", "condition": cond("GT", 0)}, quantity=10)]}, budget="40",
+                                 market_budget="20", max_markets=2, max_quantity="100", max_positions=1, now_ms=1)
+        parent = self.engine.add_group_market("g", market="yes", now_ms=1)
+        self.engine.create_hedge("h", parent=parent, token="tn", loss="0.1", ratio="1", budget="20", now_ms=1)
+        self.engine.change("h", "start", now_ms=1), self.engine.change_group("g", "start", now_ms=1)
+        for n, bid in ((1, "0.49"), (2, "0.49"), (3, "0.4")):
+            self.engine.step(book(n, bid=bid, token="ty"), now_ms=n * 1000)
+        self.engine.step(book(4, token="tn"), now_ms=4000)
+        self.engine.cashout("h", quantity="10", snapshot=book(5, bid="0.6", ask="0.95", token="tn"), now_ms=5000, request="a")
+        self.assertEqual([self.some("realized_net", **kw)[0] for kw in ({"group": "g"}, {"strategy": parent}, {"strategy": "h"})], ["1", "0", "1"])
+
+    def test_the_longest_is_not_the_shortest_and_the_first_rows_stay(self):
+        self.add("s", ALWAYS, budget="50", cap="1000")
+        self.round(1, "0.6")
+        self.step(101), self.step(102)
+        self.engine.cashout("s", quantity="10", snapshot=book(222, bid="0.6", ask="0.95"), now_ms=222000, request="b")
+        self.assertEqual(self.some("average_minutes", "longest_minutes"), ("1.008333", "2"))
+        self.add("t", ALWAYS, budget="20", cap="1000")
+        self.round(301, "0.6", "t")
+        with patch.object(module, "MOST_ROWS", 1):
+            got = self.engine.results(by="strategy")
+        self.assertEqual(([row["strategy"] for row in got["rows"]], got["rows_found"]), (["s"], 2))
+
+    def test_a_decision_of_an_old_program_still_buys(self):
+        """#292 R1: before #280 the ASK was not kept with the decision."""
+        for kw, want in (({}, "BUY_FILLED"), ({"max_slippage": "0.1"}, "SLIPPAGE_UNKNOWN")):
+            with self.subTest(kw):
+                self.setUp()
+                self.add("s", ALWAYS, budget="50", cap="10", **kw)
+                self.step(1)
+                with self.ledger._connect() as con:
+                    con.execute("UPDATE ps_strategies SET pending=json_remove(pending,'$.ask')")
+                self.assertEqual(self.step(2)["s"][0], want)
+        self.setUp()
+        self.add("s", ALWAYS, budget="50", cap="10")
+        self.step(1)
+        with self.ledger._connect() as con:
+            con.execute("UPDATE ps_strategies SET pending=json_remove(pending,'$.ask')")
+        self.step(2)
+        self.assertEqual(self.some("entry_slippage", "entries_with_slippage"), (None, 0))
+
     def test_a_period_takes_its_start_and_not_its_end(self):
         self.rounds("0.6", "0.4", "0.3")  # closed at 3, 103 and 203 seconds
         self.assertEqual(self.some("realized_net", "positions", from_ms=103000, to_ms=203000), ("-1", 1))
@@ -111,6 +174,16 @@ class ResultTests(EngineTests):
         self.add("s", ALWAYS, budget="50", cap="10")
         self.step(1), self.step(2, ask="0.52")
         self.assertEqual(self.some("entry_slippage", "entries_with_slippage"), ("0.2", 1))
+
+    def test_the_slippage_has_no_fees(self):
+        self.root = self.root / "slip"
+        self.root.mkdir(0o700)
+        self.engine = self.reopen(fee="0.02")
+        self.engine.arm()
+        self.add("s", ALWAYS, budget="50", cap="10")
+        self.step(1), self.step(2, ask="0.52")
+        self.assertEqual(self.some("entry_slippage", "entries_with_slippage"), ("0.2", 1))
+        self.assertNotEqual(self.total()["fees"], "0")
 
     def test_by_strategy_group_market_and_month(self):
         for market in "ab":
