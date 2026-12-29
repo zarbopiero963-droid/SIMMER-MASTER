@@ -11,7 +11,7 @@ import sys
 def report():
     try:
         distro = platform.freedesktop_os_release().get("ID") if sys.platform == "linux" else None
-    except OSError:
+    except (OSError, UnicodeError):
         distro = None
     try:
         systemd_pid1 = Path("/proc/1/comm").read_text().strip() == "systemd"

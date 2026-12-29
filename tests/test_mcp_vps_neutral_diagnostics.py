@@ -2,6 +2,7 @@
 import ast
 import json
 import os
+import platform
 from pathlib import Path
 import stat
 import subprocess
@@ -23,7 +24,7 @@ def _preflight():
 
 
 class PreflightDiagnosticFailures(unittest.TestCase):
-    def _report(self, pid_error=None, distro_error=None, socket_error=None):
+    def _report(self, pid_error=None, distro_error=None, socket_error=None, distro_probe=None):
         mod = _preflight()
         path = MagicMock()
         path.exists.return_value = not isinstance(pid_error, FileNotFoundError)
@@ -38,6 +39,8 @@ class PreflightDiagnosticFailures(unittest.TestCase):
         distro = MagicMock(return_value={"ID": "debian"})
         if distro_error is not None:
             distro.side_effect = distro_error
+        if distro_probe is not None:
+            distro.side_effect = distro_probe
         with patch.object(mod.sys, "platform", "linux"), patch.object(mod, "Path", return_value=path), \
                 patch.object(mod.platform, "freedesktop_os_release", distro), \
                 patch.object(mod.socket, "socket", factory), \
@@ -60,6 +63,18 @@ class PreflightDiagnosticFailures(unittest.TestCase):
         result, _, _ = self._report(distro_error=OSError(2, "missing"))
         self.assertIsNone(result["os"])
         self.assertFalse(result["target_family"])
+
+    def test_invalid_os_release_utf8_does_not_abort_report(self):
+        real_probe = platform.freedesktop_os_release
+        with tempfile.TemporaryDirectory(prefix="neutral-os-release-") as dirname:
+            path = Path(dirname) / "os-release"
+            path.write_bytes(b"ID=debian\nNAME=\xff\n")
+            with patch.object(platform, "_os_release_cache", None), \
+                    patch.object(platform, "_os_release_candidates", [str(path)]):
+                result, factory, _ = self._report(distro_probe=real_probe)
+        self.assertIsNone(result["os"])
+        self.assertFalse(result["target_family"])
+        self.assertEqual(factory.call_count, 2)
 
     def test_first_socket_failure_does_not_skip_second_check(self):
         result, factory, sock = self._report(socket_error=PermissionError(13, "DUMMY_PRIVATE_TEXT"))

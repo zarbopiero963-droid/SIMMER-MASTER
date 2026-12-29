@@ -19,7 +19,7 @@ ops/mcp-vps/README.md,ops,documentation,3c0faa37bd7605ccfddf38d20a3671b70c87ad7c
 ops/mcp-vps/gateway.py,ops,python,8754b7d445481cb14c360abdb62e000743c8090957362d5cb6353d9fe429e807,build;main,,PORT,PENDING_SEMANTIC_REVIEW
 ops/mcp-vps/nginx-mcp.conf.example,ops,deployment_or_script,2fd77b7f10971d5289b61ba62f8a5b597e7e9d7612005001471abe2d1cc5ecf6,,,,PENDING_SEMANTIC_REVIEW
 ops/mcp-vps/oauth.example.json,ops,contract_or_config,3ddf0d26c85da91f63e2756ca0761a3c7b43db1cd4cb0e66fde4d750606c71af,,,,PENDING_SEMANTIC_REVIEW
-ops/mcp-vps/preflight.py,ops,python,047a90650b07eb71bf97bdd86bd44aa9f9902a0640598ce456d14246fad48b45,report,,,PENDING_SEMANTIC_REVIEW
+ops/mcp-vps/preflight.py,ops,python,e8dd9d66f41721ece4588ca6e6149b8049a6f6b5dd8dbcf3590487d9bf8031d5,report,,,PENDING_SEMANTIC_REVIEW
 ops/mcp-vps/prove-systemd.sh,ops,deployment_or_script,0599e282ec34f2273a3c2af3f82e36a39858cdf0b795e886f3a86e6d2edb2bcb,,,,PENDING_SEMANTIC_REVIEW
 ops/mcp-vps/simmer-mcp.service,ops,deployment_or_script,21119edf677dbc1096a51dfb66698f408af12c105470e8b50512cb774052b5a3,,,,PENDING_SEMANTIC_REVIEW
 ops/paper/config.example.json,ops,contract_or_config,d1b37254e77d49bfaeabb97e4178cbc15d24a90ea22d2dad4f53a02636de686f,,,,PENDING_SEMANTIC_REVIEW
