@@ -124,13 +124,15 @@ Che cosa fa:
 - **arresto di emergenza di tutti i conti**: il comando `halt-all --config …`, o `halt_all` da MCP per i conti che quel client può
   fermare. Un conto che non risponde non impedisce di fermare gli altri: sta in `failed`, `all` è falso e il comando esce con 1. Da
   MCP `all` è falso anche se il programma ha altri conti che il client non può fermare. Ogni conto si rilascia da solo con `release`;
-- **risultati realizzati** (`results`, sola lettura), del conto oppure di una `strategy` o di un `group` con le sue coperture, anche in
+- **risultati realizzati** (`results`, sola lettura), del conto oppure di una `strategy` o di un `group`. Il gruppo comprende le sue
+  coperture; la singola strategia **no**, mentre `max_daily_loss` della stessa strategia le conta: i due numeri possono differire. Anche in
   un periodo (`from_ms` compreso, `to_ms` escluso) e ripetuti `by` strategia, gruppo, mercato, giorno o mese UTC. Una posizione va dal
   primo acquisto a quando non resta nulla, e conta quando si chiude; il denaro di una vendita parziale conta nel suo giorno in
   `realized_net` e nella curva. Definizioni:
   - `roi`: netto realizzato diviso il capitale, cioè il contante iniziale del conto oppure il budget **attuale** della strategia o del gruppo;
   - `yield`: netto delle posizioni chiuse diviso il loro costo, commissioni comprese;
-  - `win_rate`: vinte su vinte più perse. In pari e mercati annullati (`void`) non contano; un annullato non interrompe una serie;
+  - `win_rate`: vinte su vinte più perse. In pari e mercati annullati (`void`) non contano; un annullato non interrompe una serie. Se prima dell'annullamento una parte era stata venduta, il suo netto è in
+    `closed_net` e `realized_net` ma non in `won_net` e `lost_net`;
   - `profit_factor`: somma dei guadagni diviso somma delle perdite; senza perdite è `null`;
   - `max_drawdown`: la discesa più grande del netto realizzato dal suo massimo, a partire da zero all'inizio del periodo. Le perdite di
     posizioni aperte non ci sono: stanno in `report`;

@@ -67,8 +67,8 @@ _GROUP = {"group": _TEXT, **_SETTINGS, "market_budget": _NUMBER, "max_markets": 
           "recipe": {"type": "object", "description": "R1 rules without a market: every market of the group fills it in"}}
 _NAME = {"strategy": _TEXT}
 _CHOICE = {"strategy": _TEXT, "group": _TEXT | {"description": "With all its markets and hedges; not together with strategy"},
-           "from_ms": {"type": "integer", "minimum": 0, "description": "UTC milliseconds, included"},
-           "to_ms": {"type": "integer", "minimum": 0, "description": "UTC milliseconds, not included"}}
+           "from_ms": {"type": "integer", "minimum": 1, "description": "UTC milliseconds, included"},
+           "to_ms": {"type": "integer", "minimum": 1, "description": "UTC milliseconds, not included"}}
 _ACCOUNT = {"max_open_cost": _NUMBER | {"description": "Most the open positions of all strategies may cost together, fees included"},
             "min_cash": _NUMBER | {"description": "Simulated cash that no purchase may touch"},
             **{name: _NUMBER | {"description": f"No new entry once all strategies together have realized this net loss since {since}, UTC"}

@@ -1486,7 +1486,7 @@ class PaperStrategyEngine:
             return "COOLDOWN"
         cap = None
         if spec.get("max_slippage"):
-            if not pending["ask"]:
+            if not pending.get("ask"):
                 return "SLIPPAGE_UNKNOWN"
             cap = Fraction(pending["ask"]) * (1 + _decimal(spec["max_slippage"]))
             if asks and asks[0][0] > cap:
@@ -1504,7 +1504,7 @@ class PaperStrategyEngine:
             return "MAX_QUANTITY"
         if row["entries"] >= spec["max_positions"]:
             return "MAX_POSITIONS"
-        status, over = self._trade(con, row, side, wanted, snapshot, now_ms, key, spec, cap, pending["ask"])
+        status, over = self._trade(con, row, side, wanted, snapshot, now_ms, key, spec, cap, pending.get("ask"))  # a decision left by an old program has none
         return over or "BUY_" + status
 
     def _trade(self, con, row, side, quantity, snapshot, now_ms, key, budget=None, cap=None, ask=None):
