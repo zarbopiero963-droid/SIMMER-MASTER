@@ -9,7 +9,7 @@ import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-from threading import Event
+from threading import Event, Thread
 import unittest
 from unittest.mock import patch
 
@@ -17,7 +17,7 @@ from simmer_master import provider_catalog as module
 from simmer_master import provider_catalog_service as service
 from simmer_master.multiprovider.production_public import ReadError
 from simmer_master.multiprovider.sx_paper_read import Page
-from simmer_master.provider_catalog import Catalog, CatalogError, Item, Kalshi, SXBet, read_all, single_writer
+from simmer_master.provider_catalog import Catalog, CatalogError, Item, Kalshi, SXBet, read_all, running, single_writer
 from simmer_master.provider_catalog_service import Keeper, answer, catalog_server, main
 
 HOUR = 3_600_000
@@ -118,10 +118,13 @@ class ReadingTests(Base):
                 if operation == "GetEvents":
                     page.data["milestones"] = [{"id": "a", "type": "soccer", "start_date": START, "primary_event_tickers": ["E1"]},
                                                {"id": "b", "type": "soccer", "start_date": "2027-01-11T18:00:00Z", "primary_event_tickers": ["E1"]},
-                                               {"id": "c", "start_date": START, "primary_event_tickers": ["E2"]}]
+                                               {"id": "c", "start_date": START, "primary_event_tickers": ["E2"]},
+                                               {"id": "d", "type": "soccer", "start_date": START, "primary_event_tickers": ["E4"]},
+                                               {"id": "e", "type": "game", "start_date": START, "primary_event_tickers": ["E4"]}]
                 return page
-        self.read(Two([event("E1"), event("E2"), event("E3")]))
-        self.assertEqual({row["starts_ms"] for row in self.catalog.search("EVENT")["items"]}, {None})
+        self.read(Two([event("E1"), event("E2"), event("E3"), event("E4")]))
+        self.assertEqual({row["id"]: (row["starts_ms"], row["type"]) for row in self.catalog.search("EVENT")["items"]},
+                         {"E1": (None, "soccer"), "E2": (None, None), "E3": (None, None), "E4": (START_MS, None)})
 
     def test_sx_bet_says_that_prices_need_a_key(self):
         self.assertIsNone(self.read(FakeSX([sx_market("a"), sx_market("b", 77, event="L2", leagueLabel="Coppa")], [sx_market("c")]), "SX_BET"))
@@ -168,7 +171,7 @@ class ReadingTests(Base):
         self.read(FakeKalshi([event("E1", markets=[str(n) for n in range(5)])]))
         with patch.object(module, "_LOOKED_AT", 2):
             self.assertEqual(self.catalog.unexplained("KALSHI", 2), [])
-            self.read(FakeKalshi([]))
+            self.read(FakeKalshi([event("E9")]))
         self.assertEqual(self.catalog.unexplained("KALSHI", 4), ["E1-2", "E1-3", "E1-4", "E1-0"])
         with self.assertRaisesRegex(CatalogError, "^INVALID_PAGE$"):
             self.catalog.explain("KALSHI", ["E1-0"], [Item("MARKET", "other")], now_ms=5)
@@ -258,12 +261,110 @@ class ReadingTests(Base):
         self.assertEqual({row["scope"] for row in self.catalog.status()[0]["lists"]}, {"one", "two", "three"})
 
     def test_an_older_copy_does_not_replace_a_newer_one(self):
+        self.now = START_MS
         self.read(FakeKalshi([event("E1", bid="0.60", updated_time="2027-01-02T00:00:00Z")]))
         self.read(FakeKalshi([event("E1", bid="0.10", updated_time="2027-01-01T00:00:00Z")]))
         row = self.catalog.search("MARKET")["items"][0]
         self.assertEqual((row["outcomes"][0]["bid"], row["last_ms"]), ("0.60", self.now))
         self.read(FakeKalshi([event("E1", bid="0.70", updated_time="2027-01-02T00:00:00Z")]))
         self.assertEqual(self.catalog.search("MARKET")["items"][0]["outcomes"][0]["bid"], "0.70")
+        self.read(FakeKalshi([event("E1", bid="0.75", updated_time="2099-01-01T00:00:00Z")]))  # a date that has not come yet is no newer copy
+        self.read(FakeKalshi([event("E1", bid="0.80", updated_time="2027-01-03T00:00:00Z")]))
+        self.assertEqual(self.catalog.search("MARKET")["items"][0]["outcomes"][0]["bid"], "0.80")
+
+    def test_a_full_catalogue_goes_on_when_older_things_are_gone(self):
+        """#300 R1 B1: it stopped for ever, with half of the file free."""
+        def day(number, count=400):  # half of the markets are new every day
+            return FakeKalshi(*([event(f"E{number * count // 2 + n}") for n in range(start, start + 100)] for start in range(0, count, 100)))
+
+        def most(mib):
+            return {"room": lambda: None if self.catalog.make_room(int(mib * 2**20), now_ms=self.now, keep_days=30) else "CATALOG_FULL"}
+        codes, sizes = [], []
+        for number in range(12):
+            self.now += 23 * HOUR
+            codes.append(self.read(day(number), **most(0.7)))
+            self.assertLess(self.catalog.size(), 0.8 * 2**20)
+            sizes.append(self.catalog.path.stat().st_size)
+        self.assertEqual(codes, [None] * 12)
+        self.assertGreater(sizes[-1], 0.7 * 2**20)  # the file itself stays above the limit
+        self.assertEqual(self.catalog.search("MARKET", event="E2599")["items"][0]["last_ms"], self.now)
+        self.assertEqual(self.ids("MARKET", event="E0", observed=None), [])  # forgotten before its thirty days: the oldest first
+        self.assertEqual(self.last()["code"], None)
+
+    def test_a_catalogue_too_small_for_what_is_listed_says_so_and_recovers(self):
+        def full(mib):
+            return lambda: None if self.catalog.make_room(int(mib * 2**20), now_ms=self.now, keep_days=30) else "CATALOG_FULL"
+        self.read(FakeKalshi([event(f"E{n}") for n in range(600)]))
+        self.assertEqual(self.read(FakeKalshi([event("F1")]), room=full(0.3)), "CATALOG_FULL")
+        self.assertEqual(self.catalog.status()[0]["held"]["MARKET"]["observed"], 600)  # what the last complete reading showed is not thrown away
+        self.now += 31 * 24 * HOUR  # nor kept for ever: nobody has seen it since
+        self.assertIsNone(self.read(FakeKalshi([event("F1")]), room=full(0.3)))
+        self.assertEqual(self.ids("MARKET"), ["F1-1"])
+        with patch.object(module, "_GONE", 7):
+            self.assertTrue(self.catalog.make_room(2**30, now_ms=self.now, keep_days=1))
+        self.assertEqual(self.ids("MARKET"), ["F1-1"])
+
+    def test_a_large_page_is_written_in_parts_and_one_too_large_is_asked_smaller(self):
+        with patch.object(module, "_MOST_ROWS", 3):
+            self.assertIsNone(self.read(FakeKalshi([event("E1", markets="1234567")], [event("E2")])))
+        self.assertEqual((len(self.ids("MARKET")), self.last()["pages"]), (8, 6))  # two of competitions, three of the first page, one
+
+        class Large(FakeKalshi):
+            def read(self, operation, **values):
+                if values.get("limit", 0) > 4:
+                    self.asked.append((operation, values))
+                    raise ReadError("INVALID_RESPONSE", detail="RESPONSE_TOO_LARGE")
+                return super().read(operation, **values)
+        rest = Large([event("E1")])
+        adapter = Kalshi(rest)
+        for _ in range(2):
+            with self.assertRaises(ReadError):
+                read_all(self.catalog, "KALSHI", adapter, clock=lambda: self.now)
+        self.assertIsNone(read_all(self.catalog, "KALSHI", adapter, clock=lambda: self.now))
+        self.assertEqual([values["limit"] for name, values in rest.asked if name == "GetEvents"], [100, 20, 4])
+        rest.read = lambda *a, **kw: Page({"series": rest.series}, None) if a[0] == "GetSeriesList" else (_ for _ in ()).throw(ReadError("INVALID_RESPONSE", detail="RESPONSE_TOO_LARGE"))
+        for _ in range(3):
+            with self.assertRaises(ReadError):
+                read_all(self.catalog, "KALSHI", adapter, clock=lambda: self.now)
+        self.assertEqual(adapter.limit, 1)
+
+    def test_no_event_at_all_is_no_list(self):
+        for provider, full, none in (("KALSHI", FakeKalshi([event("E1")]), FakeKalshi([event("P1", "KXPOLITICS")])), ("SX_BET", FakeSX([sx_market("a")]), FakeSX([], []))):
+            with self.subTest(provider):
+                self.read(full, provider)
+                with self.assertRaisesRegex(CatalogError, "^LIST_EMPTY$"):
+                    self.read(none, provider)
+                self.assertEqual((len(self.ids("MARKET", provider=provider)), self.last(provider)["complete"]), (1, False))
+
+    def test_the_words_of_the_provider_stay_as_they_are(self):
+        self.read(FakeKalshi([event("E1", state="closed"), event("E2", state="finalized")]))
+        self.assertEqual([(row["state"], row["over"]) for row in self.catalog.search("MARKET")["items"]], [("closed", False), ("finalized", True)])  # closed is not over
+        self.read(FakeSX([sx_market("a", gameTime=0)]), "SX_BET")
+        self.assertIsNone(self.catalog.search("MARKET", provider="SX_BET")["items"][0]["starts_ms"])
+
+    def test_a_full_disk_is_not_a_broken_file(self):
+        real = sqlite3.connect
+        self.read(FakeKalshi([event("E1")]))
+        full = [True]
+
+        def small(*args, **kw):
+            con = real(*args, **kw)
+            if full[0]:
+                con.execute("PRAGMA max_page_count=1")
+            return con
+        keeper = Keeper(self.catalog, {"KALSHI": FakeKalshi([event(f"E{n}") for n in range(500)])}, every_ms=1, clock=lambda: self.now, spacing=0)
+        with patch.object(module.sqlite3, "connect", small):
+            self.now += HOUR
+            self.assertEqual(keeper.turn(), {"KALSHI": "DISK_FULL"})
+        self.assertEqual(self.ids("MARKET"), ["E1-1"])
+        with patch.object(Catalog, "page", side_effect=CatalogError("DISK_FULL")), patch.object(Catalog, "end", side_effect=CatalogError("DISK_FULL")), patch.object(
+                Catalog, "again", side_effect=CatalogError("DISK_FULL")):  # not even how it ended can be written
+            self.now += HOUR
+            self.assertEqual(keeper.turn(), {"KALSHI": "DISK_FULL"})
+        full[0] = False
+        self.now += HOUR
+        self.assertEqual(keeper.turn(), {"KALSHI": None})
+        self.assertNotIn(None, [row["ended_ms"] for row in self.catalog.readings(provider="KALSHI")["readings"]])
 
     def test_an_interrupted_reading_is_told_at_the_next_start(self):
         self.read(FakeKalshi([event("E1")]))
@@ -362,10 +463,16 @@ class SearchTests(Base):
     @unittest.skipUnless(os.name == "posix", "permissions of this system")
     def test_the_folder_is_private(self):
         self.assertEqual((self.folder / module._FILE).stat().st_mode & 0o077, 0)
-        self.folder.chmod(0o755)
-        with self.assertRaisesRegex(CatalogError, "^FOLDER_NOT_PRIVATE$"):
-            Catalog(self.folder)
+        for mode in (0o755, 0o750, 0o710):
+            self.folder.chmod(mode)
+            with self.assertRaisesRegex(CatalogError, "^FOLDER_NOT_PRIVATE$"):
+                Catalog(self.folder)
         self.folder.chmod(0o700)
+        for name, use in ((module._FILE, lambda: Catalog(self.folder, write=True)), (module._LOCK, lambda: single_writer(self.folder).__enter__())):
+            os.replace(self.folder / name, self.folder.parent / name) if name == module._FILE else (self.folder.parent / name).touch()
+            os.symlink(self.folder.parent / name, self.folder / name)  # somebody else's database
+            with self.subTest(name), self.assertRaisesRegex(CatalogError, "^FILE_NOT_REGULAR$"):
+                use()
         os.symlink(self.folder, self.folder.parent / "link")
         with self.assertRaisesRegex(CatalogError, "^FOLDER_NOT_PRIVATE$"):
             Catalog(self.folder.parent / "link")
@@ -393,7 +500,7 @@ class KeeperTests(Base):
         self.assertEqual(keeper.turn(), {"KALSHI": None})  # a list that moved is read again in its time, not before
 
     def test_a_refusal_is_not_asked_again_and_a_limit_is_respected(self):
-        for status, retry, after, expected in ((403, 60, 86400, {}), (401, 60, 86400, {}), (429, 3600, 3599, {}), (429, 3600, 3600, {"KALSHI": None}),
+        for status, retry, after, expected in ((403, 60, 86400, {}), (451, 60, 86400, {}), (401, 60, 86400, {}), (429, 3600, 3599, {}), (429, 3600, 3600, {"KALSHI": None}),
                                                (429, float("inf"), 86400, {"KALSHI": None}), (429, 1, 899, {}), (429, 1, 900, {"KALSHI": None}),
                                                (503, 3600, 3599, {}), (500, 3600, 900, {"KALSHI": None}), (None, 60, 86400, {})):
             rest = FakeKalshi([event("E1")])
@@ -422,6 +529,20 @@ class KeeperTests(Base):
         self.now -= 10 * HOUR  # a clock put back does not stop it for ten hours
         self.assertEqual(self.keeper({"KALSHI": rest}).turn(), {"KALSHI": None})
 
+    def test_the_wait_a_provider_asks_for_outlives_a_start_and_a_short_interval(self):
+        """#300 R1 1"""
+        for again in (False, True):
+            rest = FakeKalshi([event("E1")])
+            rest.fail[1] = ReadError("PROVIDER_RATE_LIMIT", 429, 6 * 3600)
+            self.now += 100 * HOUR
+            keeper = self.keeper({"KALSHI": rest})
+            self.assertEqual(keeper.turn(), {"KALSHI": "PROVIDER_RATE_LIMIT"})
+            self.assertEqual(self.last()["again_ms"], self.now + 6 * HOUR)
+            for after, expected in ((5000, {}), (6 * HOUR - 5001, {}), (1, {"KALSHI": None})):
+                self.now += after
+                with self.subTest(again=again, after=after):
+                    self.assertEqual((self.keeper({"KALSHI": rest}) if again else keeper).turn(), expected)
+
     def test_a_clock_put_back_while_it_runs(self):
         keeper = self.keeper({"KALSHI": FakeKalshi([event("E1")])})
         keeper.turn()
@@ -446,7 +567,7 @@ class KeeperTests(Base):
         self.assertEqual(([(row["provider"], row["code"]) for row in told], len(rest.asked)), ([("KALSHI", "STOPPED")], 1))
 
     def test_room(self):
-        floors = {"memory_mib": 0, "disk_mib": 0, "most_mib": 1024}
+        floors = {"memory_mib": 0, "disk_mib": 0, "most_mib": 1024, "keep_days": 30}
         for change, memory, disk, code in (({}, None, None, None), ({"memory_mib": 100}, 100 << 20, None, None), ({"memory_mib": 100}, (100 << 20) - 1, None, "MEMORY_BELOW_FLOOR"),
                                            ({"memory_mib": 100}, None, None, "MEMORY_UNKNOWN"), ({"disk_mib": 100}, None, 100 << 20, None), ({"disk_mib": 100}, None, (100 << 20) - 1, "DISK_BELOW_FLOOR")):
             with self.subTest(change=change, memory=memory, disk=disk), patch.object(service, "host_memory_counters", lambda: (None, memory)), patch.object(
@@ -455,6 +576,9 @@ class KeeperTests(Base):
         with patch.object(Catalog, "size", lambda _: 1 << 20):
             self.assertEqual(service.room(self.folder, self.catalog, **floors | {"most_mib": 1}), "CATALOG_FULL")
         self.assertGreater(self.catalog.size(), 0)
+        with patch.object(Catalog, "make_room", return_value=True) as asked, patch.object(service, "now_ms", lambda: 9):
+            service.room(self.folder, self.catalog, **floors)
+        asked.assert_called_once_with(1 << 30, now_ms=9, keep_days=30)
 
 
 class ClientTests(Base, unittest.IsolatedAsyncioTestCase):
@@ -475,7 +599,10 @@ class ClientTests(Base, unittest.IsolatedAsyncioTestCase):
         with single_writer(self.folder) as mine:
             self.assertTrue(mine)
             self.assertTrue((await self.ask("status"))["program_running"])
-        for action, values in (("search", {}), ("search", {"kind": "LEAGUE", "x": 1}), ("status", {"x": 1}), ("remove", {"kind": "LEAGUE"}), ("search", {"kind": 5})):
+        got = await self.ask("readings", provider="KALSHI")
+        self.assertEqual([(row["complete"], row["added"]) for row in got["readings"]], [(True, 7)])
+        self.assertEqual(await self.ask("readings", provider="OTHER"), {"readings": []})
+        for action, values in (("readings", {}), ("readings", {"provider": 5}), ("readings", {"provider": "KALSHI", "limit": 0}), ("search", {}), ("search", {"kind": "LEAGUE", "x": 1}), ("status", {"x": 1}), ("remove", {"kind": "LEAGUE"}), ("search", {"kind": 5})):
             self.assertEqual(await self.ask(action, **values), "INVALID_REQUEST")
         self.assertEqual((self.folder / module._FILE).read_bytes(), before)
 
@@ -483,7 +610,48 @@ class ClientTests(Base, unittest.IsolatedAsyncioTestCase):
         from mcp import Client
         async with Client(catalog_server(self.folder), mode="legacy") as client:
             tools = (await client.session.list_tools()).tools
-        self.assertEqual({(tool.name, tool.annotations.read_only_hint) for tool in tools}, {("sm_catalog_status", True), ("sm_catalog_search", True)})
+        self.assertEqual({(tool.name, tool.annotations.read_only_hint) for tool in tools}, {("sm_catalog_status", True), ("sm_catalog_readings", True), ("sm_catalog_search", True)})
+
+    async def test_a_cursor_made_by_hand(self):
+        """#300 R1 6"""
+        self.read(FakeKalshi([event("E1")]))
+        real = json.loads(module.urlsafe_b64decode((await self.ask("search", kind="LEAGUE", limit=1))["next"]))
+        for at, value in ((1, 2**70), (1, -2**70), (1, 1.5), (2, "\ud800"), (3, "\ud800"), (3, 5)):
+            wrong = [*real[:at], value, *real[at + 1:]]
+            with self.subTest(at=at, value=value):
+                self.assertEqual(await self.ask("search", kind="LEAGUE", limit=1, cursor=module.urlsafe_b64encode(json.dumps(wrong).encode()).decode()), "INVALID_CURSOR")
+
+    def test_who_only_looks_does_not_keep_the_program_from_starting(self):
+        """#300 R1 3"""
+        self.assertIs(running(self.folder), False)
+        self.assertFalse((self.folder / module._LOCK).exists())  # and writes nothing
+        with single_writer(self.folder) as mine:
+            self.assertEqual((mine, running(self.folder)), (True, True))
+        stop, seen = Event(), []
+
+        def look():
+            while not stop.is_set():
+                seen.append(running(self.folder))
+        clients = [Thread(target=look) for _ in range(3)]
+        for client in clients:
+            client.start()
+        try:
+            self.assertEqual({entered for _ in range(30) for entered in [self.enter()]}, {True})
+        finally:
+            stop.set()
+            for client in clients:
+                client.join()
+        self.assertNotIn(None, seen)
+        for _ in range(50):  # nobody is running: no client takes another one for the program
+            self.assertIs(running(self.folder), False)
+        (self.folder / module._LOCK).write_bytes(b"x" * 5000)
+        self.assertIsNone(running(self.folder))
+        with self.assertRaisesRegex(CatalogError, "^LOCK_UNREADABLE$"), single_writer(self.folder):
+            pass
+
+    def enter(self):
+        with single_writer(self.folder) as mine:
+            return mine
 
 
 class CommandTests(Base):
@@ -499,7 +667,7 @@ class CommandTests(Base):
         with patch.object(service, "direct_readers", lambda names: {name: FakeKalshi([event("E1")]) if name == "KALSHI" else FakeSX([sx_market("a")]) for name in names}), patch.object(
                 service, "_SPACING_S", 0), patch.object(service.signal, "signal"):
             self.assertEqual(self.run_main("once", "--providers", "KALSHI")[0], 0)
-            self.assertEqual(self.run_main("once", "--providers", "KALSHI")[:2], (0, "{}\n"))  # not yet
+            self.assertEqual(self.run_main("once", "--providers", "KALSHI")[:2], (3, json.dumps({"KALSHI": {"code": "NOT_DUE", "next_ms": self.catalog.status()[0]["lists"][0]["last"]["begun_ms"] + 30 * 60000}}) + "\n"))
             with patch.object(service, "read_all", return_value="CATALOG_FULL"):
                 self.assertEqual(self.run_main("once", "--providers", "SX_BET")[0], 1)
             with single_writer(self.folder):
@@ -508,6 +676,12 @@ class CommandTests(Base):
         self.assertEqual([row["id"] for row in found["items"]], ["E1-1"])
         self.assertEqual({name.split("-")[0] for name in os.listdir(self.folder)}, {"provider"})
         self.assertEqual(self.run_main("search")[::2], (2, "INVALID_REQUEST"))
+        self.assertEqual(len(json.loads(self.run_main("readings", "--filter", "provider=KALSHI")[1])["readings"]), 1)
+
+    def test_a_start_with_the_disk_full_can_be_tried_again(self):
+        for code, expected in (("DISK_FULL", 1), ("CATALOG_UNREADABLE", 2)):
+            with patch.object(service, "Catalog", side_effect=CatalogError(code)):
+                self.assertEqual(self.run_main("run")[::2], (expected, code))
 
     def test_nothing_of_paper_is_loaded_and_nothing_that_only_linux_has(self):
         code = ("import sys; sys.modules['fcntl'] = None\n"

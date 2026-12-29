@@ -229,16 +229,20 @@ Facoltative, spente se non si aggiunge alla configurazione:
 "copies": {"folder": "/percorso/privato/copie", "every_hours": 24, "keep": 7}
 ```
 
-- La cartella deve esistere, essere privata (`0700`) e stare **fuori** da `root`. `every_hours` da 1 a 744, `keep` da 1 a 100.
+- La cartella deve esistere, essere privata (`0700`), servire a un solo programma e stare **fuori** da `root`. `every_hours` da 1 a 744, `keep` da 1 a 100.
   Con l'unità systemd fornita deve essere scrivibile dal servizio: per esempio una seconda voce di `StateDirectory`.
 - Mentre lavora, il programma scrive `copy-<millisecondi UTC>` quando l'ultima è abbastanza vecchia. Feed e protezioni continuano, ma possono aspettare un
   attimo mentre la copia viene controllata: decimi di secondo con migliaia di ricevute, di più se il registro cresce. È la
   stessa copia controllata di `backup`; si rimette con `restore`.
 - Rinvia la prossima copia solo una copia recente **intera e di questa configurazione**: manifest, permessi e impronta dei ledger. Una cartella
-  vuota, un file con quel nome o una copia danneggiata non contano, né per l'attesa né per `keep`, e restano dove sono. Un conto aggiunto o
+  vuota, un file con quel nome o una copia danneggiata non contano, né per l'attesa né per `keep`. Un conto aggiunto o
   cambiato fa partire subito una copia nuova.
-- Solo a copia nuova riuscita toglie le più vecchie oltre `keep`, e solo copie intere: prima quelle con una data
-  futura, fatte con un orologio sbagliato. Toglie anche ciò che ha lasciato un'interruzione: `.old-copy-…`, e `.paper-backup-…` dopo un giorno.
+- **Al massimo due copie per intervallo.** Se quella appena fatta non è più intera, o non c'è più, il programma lo segnala (`BACKUP_FAILED` con
+  `COPY_NOT_WHOLE`) e ne fa una sola altra; se succede di nuovo aspetta l'intervallo successivo. Cause tipiche: uno strumento che crea collegamenti fisici alle
+  copie (`cp -al`, `rsnapshot`), allarga i permessi o le sposta. Per portarle altrove usare una copia normale e lasciare l'originale.
+- Solo a copia nuova riuscita toglie le più vecchie **di questi conti** oltre `keep`: prima quelle con una data
+  futura, fatte con un orologio sbagliato. Delle proprie copie non più intere ne restano al massimo altre `keep`. Le copie fatte con conti diversi,
+  anche dallo stesso programma prima di un cambio, restano: si tolgono a mano. Il file `.made-…` ricorda quando sono state fatte. Toglie anche ciò che ha lasciato un'interruzione: `.old-copy-…`, e `.paper-backup-…` dopo un giorno.
   Ogni altra cosa resta.
 - Avvisi: `BACKUP_DONE` (ordinario) con il nome della copia; `BACKUP_FAILED` (critico) con un codice fisso, una volta sola finché la causa è la
   stessa, e riprova dopo un quarto d'ora. `NO_ROOM_FOR_A_COPY`: il disco, tolta la dimensione dei ledger, sarebbe troppo vicino alla soglia di `--min-disk-mib`. Vale per il disco dei ledger e per

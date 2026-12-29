@@ -41,7 +41,7 @@ from .ops.host_memory import host_memory_counters
 from .storage.journal import private_dir
 from .strategy_paper import _NOTICE_CONFIRM_S, ACCOUNT, DENIALS, GAME_MAX_AGE_S, SETTINGS, START_MAX_AGE_S, EngineError, PaperStrategyEngine
 from . import strategy_paper_leagues as leagues
-from .strategy_paper_backup import BackupError, backup, backup_and_prune, due, restore, unfinished
+from .strategy_paper_backup import BackupError, backup, backup_and_prune, due, made_lately, restore, unfinished
 
 _READ_ERRORS = (poly.ReadError, KalshiReadError, ProductionReadError)
 _GAME_EVERY_S, _GAME_PAUSE_S = 15, 0.5  # for one market; between two markets
@@ -1223,9 +1223,10 @@ class PaperService:
                 return
             task, self.copying = self.copying, None
             try:
-                kind, detail = "BACKUP_DONE", {"copy": task.result()}
-                if detail["copy"] is None:  # it was not time yet
-                    kind = None
+                name, spoiled = task.result()
+                kind, detail = "BACKUP_DONE" if name else None, {"copy": name}  # None: it was not time yet
+                if spoiled:  # it has been made again, but whoever did it can do it to this one too
+                    self.copy_news += [(engine, "BACKUP_FAILED", {"code": "COPY_NOT_WHOLE"}) for _, _, engine in self.accounts.values()]
             except Exception as exc:
                 kind, detail = "BACKUP_FAILED", {"code": str(exc) if isinstance(exc, BackupError) else "BACKUP_UNREADABLE" if isinstance(exc, ValueError)
                                                  else "BACKUP_NOT_WRITTEN"}
@@ -1242,7 +1243,7 @@ class PaperService:
 
         def work():
             if not due(config, plan["folder"], plan["every_hours"], now_ms=now):
-                return None
+                return None, False
             need = 0
             for _, _, engine in accounts:
                 for file in engine._ledger.path.iterdir():
@@ -1253,7 +1254,8 @@ class PaperService:
                 for room, left in ((self.room, self.left), (there, there.look())):
                     if room.lacks(left, _START_MARGIN_MIB + (need >> 20)).get("disk") == "DISK_BELOW_FLOOR":
                         raise BackupError("NO_ROOM_FOR_A_COPY")
-            return backup_and_prune(config, plan["folder"], plan["keep"], now_ms=now)
+            spoiled = bool(made_lately(config, plan["folder"], plan["every_hours"], now_ms=now))
+            return backup_and_prune(config, plan["folder"], plan["keep"], now_ms=now), spoiled
         now, accounts = self.clock(), list(self.accounts.values())
         self.copying = asyncio.create_task(asyncio.to_thread(work))
 

@@ -10,17 +10,20 @@ Stato: codice e prove offline con dati finti. **Nessuna prova con i provider ver
 
 ```
 simmer-master-catalog run    --folder CARTELLA            # resta acceso e aggiorna, ogni 30 minuti
-simmer-master-catalog once   --folder CARTELLA            # una lettura, poi termina
+simmer-master-catalog once   --folder CARTELLA            # una lettura, poi termina; se non è ancora ora, NOT_DUE e codice 3
 simmer-master-catalog status --folder CARTELLA
+simmer-master-catalog readings --folder CARTELLA --filter provider=KALSHI   # le ultime letture
 simmer-master-catalog search --folder CARTELLA --filter kind=LEAGUE --filter sport=Soccer
 simmer-master-catalog mcp    --folder CARTELLA            # server STDIO, solo lettura del file
 ```
 
 - La cartella deve esistere ed essere solo del catalogo; su Linux privata (`0700`). Su Windows il programma non controlla i permessi: usarne una nel profilo dell'utente.
 - `--providers KALSHI SX_BET SX_BET_TORONTO` (senza: i primi due), `--every-minutes` 5–1440, `--keep-days` 30, `--max-mib` 1024,
-  `--min-memory-mib` e `--min-disk-mib` (spenti a 0). Un valore che non si riesce a leggere non basta mai: su Windows la memoria oggi non si
+  `--min-disk-mib` 1024 e `--min-memory-mib` (spento; 0 spegne entrambi). Un valore che non si riesce a leggere non basta mai: su Windows la memoria oggi non si
   legge, quindi `--min-memory-mib` ferma ogni lettura con `MEMORY_UNKNOWN`.
-- Un solo programma per cartella (`ALREADY_RUNNING`, codice 4). `mcp`, `status` e `search` leggono insieme a lui.
+- Un solo programma per cartella (`ALREADY_RUNNING`, codice 4). `mcp`, `status`, `readings` e `search` leggono insieme a lui e non scrivono nulla.
+- **Avvio con il sistema:** su Linux c'è un'unità di esempio, `ops/catalog/simmer-catalog.service`, da installare a mano. Su Windows non c'è ancora
+  nulla di pronto: lo prepara il pacchetto di installazione.
 
 ## Che cosa c'è
 
@@ -32,8 +35,10 @@ simmer-master-catalog mcp    --folder CARTELLA            # server STDIO, solo l
 
 - Codici, nomi e stati sono quelli del provider. Lo stesso campionato ha codici diversi in provider diversi e nessuno li abbina. Una serie Kalshi è
   di solito un campionato **con un tipo di mercato**.
-- Un dato non pubblicato è `null`, mai zero. L'inizio di un evento Kalshi manca se il provider ne pubblica due diversi.
+- Un dato non pubblicato è `null`, mai zero. L'inizio di un evento Kalshi manca se il provider ne pubblica due diversi, il tipo
+  se ne pubblica due diversi.
 - **I prezzi sono vecchi per natura**: `last_ms` dice di quando. Servono a guardare; il motore PAPER decide solo sui propri book dal vivo.
+  Il catalogo non tiene uno storico dei prezzi e non contiene i book.
 
 ## Completa, parziale, sparita
 
@@ -45,20 +50,29 @@ simmer-master-catalog mcp    --folder CARTELLA            # server STDIO, solo l
   allora chiesti per codice, fino a 300 per lettura; se il provider risponde, `state` riporta la sua parola e `over` è vero solo se c'è un esito finale.
 - Ogni elenco (`scope`) vale per sé: ciò che manca in uno ma c'è in un altro resta osservato.
 - `new_since_ms` trova ciò che è comparso dopo la prima lettura completa del suo elenco. La prima volta tutto è nuovo, quindi niente lo è.
+- `OBSERVED` vuol dire «nell'ultima lettura completa»: di quando sia lo dice `complete_ms` in `status`. Se un provider non si legge più, per esempio
+  perché tolto da `--providers`, le sue voci restano così, con la loro data.
+- Un elenco di eventi o mercati del tutto vuoto, con i campionati presenti, è trattato come un guasto (`LIST_EMPTY`): non fa sparire nulla.
 - Ciò che non è più in nessun elenco si dimentica dopo `--keep-days`; se torna, risulta nuovo.
 
 ## Guasti
 
-- Rete o risposta non valida: nuovo tentativo dopo 15 minuti, gli altri provider proseguono. Limite di frequenza: si aspetta quanto chiede il provider, al massimo un giorno.
+- Rete o risposta non valida: nuovo tentativo dopo 15 minuti, gli altri provider proseguono. Limite di frequenza: si aspetta quanto chiede il provider, al massimo un giorno, anche dopo un riavvio (`again_ms` in `status`).
   Accesso rifiutato (401, 403, 451) o certificato non valido: non si richiede più fino al prossimo avvio.
 - Un riavvio non rilegge prima del tempo. Una lettura interrotta è segnata `INTERRUPTED`.
 - `PAGES_REPEATED`: il provider ha ridato una pagina già letta. L'elenco non è completo: di ciò che non si è visto non si conclude nulla.
-- `CATALOG_FULL`, `MEMORY_…`, `DISK_…`: la lettura si ferma; ciò che c'è resta consultabile.
+- **Dimensione massima.** Raggiunto `--max-mib` si dimenticano, prima dei `--keep-days`, le voci più vecchie che non sono più in nessun elenco, e quelle che
+  nessuna lettura incontra da `--keep-days`; poi si prosegue. Conta lo spazio usato: il file non si accorcia, ma lo spazio liberato si riusa.
+  `CATALOG_FULL` resta solo se ciò che è in elenco non ci sta: serve un limite più alto.
+- `MEMORY_…`, `DISK_…`: la lettura si ferma e riprova dopo 15 minuti; ciò che c'è resta consultabile. `DISK_FULL`: il disco non ha più posto. Il file è
+  buono, **non va spostato**.
+- Una risposta di Kalshi troppo grande (oltre 16 MiB): al tentativo successivo si chiedono pagine più piccole, fino a un evento per volta.
+- `LOCK_UNREADABLE`: a programma spento si può togliere `provider-catalog.lock.db`. `FILE_NOT_REGULAR`: al posto di un file del catalogo c'è un collegamento.
 - Il file è derivato: se è illeggibile (`CATALOG_UNREADABLE`) si può spostare altrove e il programma lo ricrea, senza lo storico delle prime comparse.
 
 ## Client
 
-`sm_catalog_status` e `sm_catalog_search`, entrambi in sola lettura. Filtri: `kind` (`SPORT`, `LEAGUE`, `EVENT`, `MARKET`), `provider`, `sport`, `league`,
+`sm_catalog_status`, `sm_catalog_readings` (le ultime 200 letture di un provider) e `sm_catalog_search`, in sola lettura. Filtri di `search`: `kind` (`SPORT`, `LEAGUE`, `EVENT`, `MARKET`), `provider`, `sport`, `league`,
 `event`, `text`, `state`, `from_ms`, `to_ms`, `new_since_ms`, `observed`; pagine fino a 200 voci con `next`.
 
 - «Tutti i campionati di calcio»: `kind` LEAGUE, `sport` con il nome usato dal provider.

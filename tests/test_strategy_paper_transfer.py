@@ -321,7 +321,7 @@ class CopyTests(Base):
         for turn in range(1, 5):
             self.assertEqual(backup_and_prune(self.config, self.folder, 2, now_ms=turn * hour), f"copy-{turn * hour:013d}")
         self.assertEqual(copies(self.folder), [f"copy-{turn * hour:013d}" for turn in (3, 4)])
-        self.assertEqual(sorted(set(os.listdir(self.folder)) - set(copies(self.folder))), ["copy-0000000000001", "copy-00000000000010", "copy-1", "mine"])
+        self.assertEqual(sorted(set(os.listdir(self.folder)) - set(copies(self.folder)))[1:], ["copy-0000000000001", "copy-00000000000010", "copy-1", "mine"])
         backup_and_prune(self.config, self.folder, 1, now_ms=5 * hour)
         self.assertEqual(copies(self.folder), [f"copy-{5 * hour:013d}"])
         self.assertEqual((backup_and_prune(self.config, self.folder, 1, now_ms=4 * hour), copies(self.folder)), (f"copy-{4 * hour:013d}", [f"copy-{4 * hour:013d}"]))  # a clock put back
@@ -376,6 +376,69 @@ class CopyTests(Base):
         for accounts in (self.config["accounts"][:2], [self.config["accounts"][0] | {"fee_rate": "0.01"}, *self.config["accounts"][1:]]):
             self.assertTrue(due(self.config | {"accounts": accounts}, self.folder, 744, now_ms=9))
 
+    def test_what_spoils_every_copy_does_not_fill_the_disk(self):
+        """#300 R1 B2: a snapshot by hard links, or a job that opens them to others, and there was a new one at every look."""
+        hour, linked = 3_600_000, self.home / "linked"
+        linked.mkdir()
+
+        def links():
+            for name in copies(self.folder):
+                for file in (self.folder / name).glob("*/paper.sqlite3"):
+                    if file.lstat().st_nlink == 1:
+                        os.link(file, linked / f"{name}-{file.parent.name}")
+
+        def opens():
+            for name in copies(self.folder):
+                (self.folder / name).chmod(0o755)
+
+        def takes():
+            for name in copies(self.folder):
+                shutil.rmtree(self.folder / name)
+        for number, (spoil, left) in enumerate(((links, 3), (opens, 3), (takes, 1)), 1):
+            made, told = [], 0
+            for turn in range(6 * 24 * 5):  # five days, every ten minutes, one copy a day
+                now = 10**12 * number + turn * hour // 6
+                try:
+                    if due(self.config, self.folder, 24, now_ms=now):
+                        made.append(backup_and_prune(self.config, self.folder, 2, now_ms=now))
+                        most = len(copies(self.folder))
+                        self.assertLessEqual(most, left)
+                except BackupError as exc:
+                    self.assertEqual(str(exc), "COPY_NOT_WHOLE")
+                    told += 1
+                spoil()
+            with self.subTest(spoil.__name__):
+                self.assertEqual((len(made), told, most), (10, 710, left))
+            takes()
+
+    def test_two_programs_in_one_folder_leave_each_other_alone(self):
+        """#300 R1 B2: each took away the copy of the other, which made it again at once."""
+        other, made = self.config | {"accounts": self.config["accounts"][:1]}, []
+        for turn in range(1, 100):
+            for config in (self.config, other):
+                if due(config, self.folder, 1, now_ms=turn * 60_000):
+                    made.append(backup_and_prune(config, self.folder, 1, now_ms=turn * 60_000 + (config is other)))
+        self.assertEqual((len(made), copies(self.folder)), (4, sorted(made[2:])))
+
+    def test_a_manifest_with_another_number_of_events_does_not_put_off_the_next(self):
+        self.spoiled("whole")
+        file = self.folder / "copy-0000000000005" / "manifest.json"
+        rows = json.loads(file.read_text())
+        self.assertFalse(due(self.config, self.folder, 1, now_ms=9))
+        rows["accounts"][1]["events"] += 1
+        file.write_text(json.dumps(rows))
+        self.assertTrue(due(self.config, self.folder, 1, now_ms=9))
+
+    def test_a_record_of_the_copies_that_cannot_be_read_is_none(self):
+        backup_and_prune(self.config, self.folder, 1, now_ms=5)
+        file = next(self.folder.glob(".made-*"))
+        self.assertEqual((json.loads(file.read_text()), copies_module.made_lately(self.config, self.folder, 1, now_ms=6)), ([5], [5]))
+        for text in ("", "5", "{", '["x", null]'):
+            file.write_text(text)
+            self.assertEqual(copies_module.made_lately(self.config, self.folder, 1, now_ms=6), [])
+        backup_and_prune(self.config, self.folder, 1, now_ms=7)
+        self.assertEqual(json.loads(file.read_text()), [7])
+
     def test_a_copy_is_read_again_only_when_its_files_change(self):
         self.spoiled("whole")
         with patch.object(copies_module, "_checksum", side_effect=copies_module._checksum) as read:
@@ -383,15 +446,18 @@ class CopyTests(Base):
                 self.assertFalse(due(self.config, self.folder, 1, now_ms=now))
             self.assertEqual(read.call_count, 3)  # once for each account
             ledger = next((self.folder / "copy-0000000000005").glob("*/paper.sqlite3"))
-            with open(ledger, "ab") as stream:
-                stream.write(b"x")
+            old = ledger.stat()
+            with open(ledger, "r+b") as stream:
+                stream.seek(100)
+                stream.write(b"xx")
+            os.utime(ledger, ns=(old.st_atime_ns, old.st_mtime_ns))  # as if nothing had happened
             self.assertTrue(due(self.config, self.folder, 1, now_ms=9))
 
     def test_what_a_cut_leaves_is_removed(self):
         backup_and_prune(self.config, self.folder, 1, now_ms=5)
         with patch.object(copies_module.shutil, "rmtree", side_effect=KeyboardInterrupt), self.assertRaises(KeyboardInterrupt):
             backup_and_prune(self.config, self.folder, 1, now_ms=6)
-        self.assertEqual(sorted(os.listdir(self.folder)), [".old-copy-0000000000005", "copy-0000000000006"])
+        self.assertEqual(sorted(os.listdir(self.folder))[1:], [".old-copy-0000000000005", "copy-0000000000006"])
         now = 10**12
         for name, age in ((".paper-backup-abcdefgh", 86_401), (".paper-backup-ijklmnop", 86_399), (".paper-backup-x", 86_401)):
             (self.folder / name).mkdir()
@@ -399,7 +465,7 @@ class CopyTests(Base):
         os.symlink(self.home, self.folder / ".old-copy-0000000000001")
         (self.folder / ".old-copy-0000000000002").touch()
         backup_and_prune(self.config, self.folder, 1, now_ms=now)
-        self.assertEqual(sorted(os.listdir(self.folder)), [".old-copy-0000000000001", ".old-copy-0000000000002", ".paper-backup-ijklmnop", ".paper-backup-x", f"copy-{now:013d}"])
+        self.assertEqual(sorted(os.listdir(self.folder))[1:], [".old-copy-0000000000001", ".old-copy-0000000000002", ".paper-backup-ijklmnop", ".paper-backup-x", f"copy-{now:013d}"])
 
     def test_copies_of_a_clock_that_was_ahead_go_first(self):
         for now in (1000, 2000, 3000, 10, 20, 30):
@@ -529,6 +595,18 @@ class CopyProgramTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.told(), [("BACKUP_DONE", "ORDINARY", "copy-0000003600000")])
         restored = self.config | {"root": str(self.home / "new")}
         self.assertEqual(restore(restored, self.folder / "copy-0000003600000", now_ms=9)["accounts"], ["a", "b", "p"])
+
+    async def test_a_copy_that_is_spoiled_is_told_and_made_again_once(self):
+        """#300 R1 B2"""
+        await self.run_for(20, now=[3_600_000, 0])
+        for turn in range(2):
+            for name in copies(self.folder):
+                (self.folder / name).chmod(0o755)
+            await self.run_for(30, now=[3_600_001 + turn, 0])
+        spoiled = "BACKUP_FAILED", "CRITICAL", "COPY_NOT_WHOLE"
+        self.assertEqual(self.told(), [("BACKUP_DONE", "ORDINARY", "copy-0000003600000"), spoiled, ("BACKUP_DONE", "ORDINARY", "copy-0000003600001"), spoiled])
+        await self.run_for(20, now=[7_300_000, 0])  # the next interval
+        self.assertEqual(self.told()[4:], [("BACKUP_DONE", "ORDINARY", "copy-0000007300000")])
 
     async def test_the_disk_of_the_copies_counts_too(self):
         real = Room.look
