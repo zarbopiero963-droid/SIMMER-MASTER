@@ -302,10 +302,14 @@ class _Source:
 
 
 def _excluded(selection, codes, names):
-    """Whether the market is one not wanted, by code or by name; also when a name to compare is not published."""
+    """Whether the market is one not wanted, by code or by name; also when a name to compare is not published.
+
+    Capitals and spaces do not count: a filter that fails here adds what was not wanted."""
+    def plain(texts):
+        return {" ".join(text.split()).casefold() for text in texts}
     unwanted = selection.get("exclude_outcomes")
-    return not codes.isdisjoint(selection.get("exclude", ())) or unwanted is not None and (
-        not all(names) or not names.isdisjoint(unwanted))
+    return not plain(codes).isdisjoint(plain(selection.get("exclude", ()))) or unwanted is not None and (
+        not all(names) or not plain(names).isdisjoint(plain(unwanted)))
 
 
 class PolymarketSource(_Source):
@@ -384,7 +388,13 @@ class PolymarketSource(_Source):
                     break
             else:
                 raise ServiceError("SELECTION_TOO_WIDE")
-        found, named = [], selection.get("outcomes")
+        found, named, unwanted = [], selection.get("outcomes"), set()
+        for (_, condition, _), row in games.items():
+            if "market" in row:
+                labels, title = row["outcomeLabels"], row.get("groupItemTitle")
+                # Between Yes and No the only name is the title; between two names, each of them.
+                if _excluded(selection, {condition}, {title} if set(labels) == {"Yes", "No"} else {*labels, title or labels[0]}):
+                    unwanted.add(condition)  # on both protocols, whatever name the other one publishes
         for (version, condition, _), row in games.items():
             begins, labels = row["starts_ms"], row.get("outcomeLabels", ())
             if begins is None or row["event_starts_ms"] != (begins,):
@@ -397,9 +407,7 @@ class PolymarketSource(_Source):
                     row.get("closed") is not False):
                 left["NOT_ACTIVE"] += 1
                 continue
-            # Between Yes and No the only name is the title; between two names, each of them.
-            names = {row.get("groupItemTitle")} if set(labels) == {"Yes", "No"} else {*labels, row.get("groupItemTitle") or labels[0]}
-            if _excluded(selection, {condition}, names):
+            if condition in unwanted:
                 left["EXCLUDED"] += 1
                 continue
             if set(labels) == {"Yes", "No"}:

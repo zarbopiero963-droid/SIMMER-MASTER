@@ -65,7 +65,7 @@ Che cosa fa:
 - `cooldown_minutes` (facoltativo): dopo che una vendita ha chiuso la posizione, nessun nuovo
   ingresso della regola per questi minuti (`COOLDOWN`). Vale per ogni strategia, quindi per ogni mercato di un
   gruppo separatamente, anche dopo un riavvio; un nuovo `start` non lo azzera. Durante la pausa la regola non si
-  consuma, come fuori fascia oraria; un acquisto già deciso prima della chiusura invece è perso;
+  consuma, come fuori fascia oraria, e non si consuma una vendita finché non ci sono quote; un acquisto già deciso prima della chiusura invece è perso;
 - `entry_hours` (facoltativo): la regola compra solo nella fascia indicata, per esempio
   `{"from": "18:00", "to": "23:30", "zone": "Europe/Rome", "days": [6, 7]}`. Fuori fascia:
   `OUTSIDE_HOURS`, come durante un incidente: l'acquisto non si consuma e i rami di vendita sotto

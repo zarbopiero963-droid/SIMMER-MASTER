@@ -397,9 +397,14 @@ Esclusioni, facoltative, per entrambi; vincono sempre sugli altri filtri e lo st
 
 - `exclude`: fino a 200 codici da non aggiungere. Kalshi: ticker dell'evento, cioè tutti i suoi mercati,
   o del singolo mercato. Polymarket: `condition`, in minuscolo;
-- `exclude_outcomes`: fino a 50 testi esatti. Kalshi: il testo dell'esito YES. Polymarket: `groupItemTitle` o,
+- `exclude_outcomes`: fino a 50 testi. Kalshi: il testo dell'esito YES. Polymarket: `groupItemTitle` o,
   nei mercati fra due nomi, anche uno dei due. Se il testo da confrontare non è pubblicato, il mercato è
-  escluso. Vale per il singolo mercato: per escludere una partita intera su Kalshi serve il ticker dell'evento.
+  escluso. Vale per il singolo mercato: per escludere una partita intera su Kalshi serve, in `exclude`, il ticker
+  dell'evento di ognuna delle serie indicate.
+
+Maiuscole e spazi non contano; per il resto il testo deve essere quello pubblicato. **Un errore di scrittura non è
+segnalato: se `EXCLUDED` resta a zero, l'esclusione non ha trovato nulla.** Su Polymarket, un mercato escluso in un
+protocollo lo è anche nell'altro; il conteggio è di righe, quindi può valere due.
 
 Un'esclusione vale per le aggiunte future: i mercati già nel gruppo restano.
 

@@ -359,6 +359,27 @@ class LimitTests(EngineTests):
         self.assertEqual([self.step(second, **cheap)["s"] for second in (4, 62, 63)], [["COOLDOWN"], ["COOLDOWN"], ["DECIDED"]])
         self.assertEqual(self.step(64, **cheap)["s"][0], "BUY_FILLED")
 
+    def test_a_sale_is_not_spent_without_shares_during_the_pause(self):
+        """#281 R1 N1: it would be missing from the next position."""
+        self.add("s", recipe(branch(cond("LTE", 500000), name="in"), branch({"op": "ONCE", "condition": cond("LTE", 350000, "bid_micros")}, "sell", 20, "exit")),
+                 budget="50", cap="1000", cooldown_minutes=1)
+        self.step(1), self.step(2)
+        self.engine.cashout("s", quantity=self.of("s")["quantity"], snapshot=book(3, bid="0.4"), now_ms=3000, request="all")
+        low = dict(ask="0.36", bid="0.35")
+        self.assertEqual([self.step(second, **low)["s"] for second in (4, 5)], [["COOLDOWN", "COOLDOWN"], ["COOLDOWN"]])
+        self.assertEqual([self.step(second, ask="0.5", bid="0.4")["s"][0] for second in (63, 64)], ["DECIDED", "BUY_FILLED"])
+        self.step(65, ask="0.6", bid="0.3")
+        self.assertEqual(self.step(66, ask="0.6", bid="0.3")["s"][0], "SELL_FILLED")
+        self.assertEqual(self.of("s")["quantity"], "0")
+
+    def test_a_sale_alone_during_the_pause_is_not_called_refused(self):
+        self.add("s", recipe(branch(cond("GTE", 500000), name="in"), branch(cond("LTE", 350000, "bid_micros"), "sell", 20, "exit")),
+                 budget="50", cap="1000", cooldown_minutes=1)
+        self.step(1), self.step(2)
+        self.engine.cashout("s", quantity=self.of("s")["quantity"], snapshot=book(3, bid="0.4"), now_ms=3000, request="all")
+        self.step(4, ask="0.36", bid="0.35")
+        self.assertEqual(self.step(5, ask="0.36", bid="0.35")["s"], ["NO_ACTION"])
+
     def test_an_old_purchase_of_nothing_is_not_a_closed_position(self):
         """#280 R1 N4."""
         self.add("s", ALWAYS, cooldown_minutes=10)

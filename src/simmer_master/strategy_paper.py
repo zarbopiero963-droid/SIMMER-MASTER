@@ -1097,10 +1097,12 @@ class PaperStrategyEngine:
         at = _EPOCH + timedelta(milliseconds=stamp)
         if not refused and self._cooling(con, row, spec, now_ms):  # as outside the hours: the rule is not spent
             refused = "COOLDOWN"
-        action, _, examined, _ = stream.advance(self._fields(bids, asks, at) | game, at=at, refuse="buy" if refused else None,
+        # Nor is a sale, which without shares would be spent for nothing and be missing from the next position.
+        refuse = () if not refused else ("buy",) if Fraction(self._row(con, row["id"])["qty"]) else ("buy", "sell")
+        action, _, examined, _ = stream.advance(self._fields(bids, asks, at) | game, at=at, refuse=refuse,
                                                off=spec.get("off", ()))
         decided = None
-        if stream.refused:
+        if "buy" in stream.refused:
             outcome.append(refused)
         if action is not None and not _EXITS & set(outcome):
             decided = _json({"side": action.action.upper(), "quantity": str(action.quantity), "decided_ms": stamp, "rule": examined[-1]["rule_id"],

@@ -100,7 +100,7 @@ ACTIONS = {
                                "exclude": {"type": "array", "minItems": 1, "maxItems": 200, "items": _TEXT,
                                            "description": "Never add these. Kalshi: event or market tickers. Polymarket: conditions, lower case. What was already added stays"},
                                "exclude_outcomes": {"type": "array", "minItems": 1, "maxItems": 50, "items": {"type": "string", "minLength": 1, "maxLength": 200},
-                                                    "description": "Never add a market whose published name, or either of its two names, is one of these exact texts. Kalshi: only that market, not the others of its event"},
+                                                    "description": "Never add a market whose published name, or either of its two names, is one of these texts; capitals and spaces do not count. Kalshi: only that market, not the others of its event"},
                                "side": {"enum": ["yes", "no"]},
                                "from_h": {"type": "integer", "minimum": 0}, "within_h": {"type": "integer", "minimum": 1, "maximum": 1440},
                                "start": {"type": "boolean", "description": "false: added stopped, an operator starts them"}}}}, ()),

@@ -11,6 +11,7 @@ from simmer_master.multiprovider.kalshi_public import PRODUCTION_PUBLIC, KalshiP
 from simmer_master.multiprovider.polymarket_public import PolymarketPublicRead
 from simmer_master.strategy_paper import EngineError
 from simmer_master import strategy_paper_service as service
+from simmer_master.strategy_paper_mcp import ACTIONS
 from simmer_master.strategy_paper_service import AccountingStopped, KalshiSource, PaperService, PolymarketSource, ServiceError, operate
 from test_strategy_paper import branch, cond, recipe
 from test_strategy_paper_groups import Base
@@ -99,6 +100,9 @@ class FilterTests(unittest.TestCase):
         self.assertEqual(select(catalog, exclude=["LEAGUE-1", "LEAGUE-2-Tie", "LEAGUE"]),
                          (["LEAGUE-2-HOME", "LEAGUE-3-AWAY", "LEAGUE-4-HOME"], {"EXCLUDED": 3}))
         self.assertEqual(select(catalog, exclude_outcomes=["HOME"]), (["LEAGUE-1-Tie", "LEAGUE-2-Tie", "LEAGUE-3-AWAY"], {"EXCLUDED": 3}))
+        self.assertEqual(select(catalog, exclude=["league-1"], exclude_outcomes=["  aWay"]), (["LEAGUE-2-HOME", "LEAGUE-2-Tie"], {"EXCLUDED": 4}))
+        spaced = Catalog(game(1, 5, yes_sub_title="Real  Madrid "))
+        self.assertEqual(select(spaced, exclude_outcomes=["real madrid"]), ([], {"EXCLUDED": 1}))
         self.assertEqual(select(catalog, outcomes=["HOME", "Tie"], exclude_outcomes=["Tie", "tie"]),
                          (["LEAGUE-1-HOME", "LEAGUE-2-HOME"], {"EXCLUDED": 3, "OUTCOME": 1}))  # it wins over the names wanted
 
@@ -201,6 +205,8 @@ class PolymarketFilterTests(unittest.TestCase):
                               (["Match"], ["11", "21", "32"]), (["Yes"], ["11", "21", "32", "41"])):
             with self.subTest(names):  # the fifth has no name to compare
                 self.assertEqual(pick(catalog, **named, exclude_outcomes=names), (tokens, {"EXCLUDED": 5 - len(tokens)}))
+        twice = PolyCatalog(sport(1, 5, version="v1"), sport(1, 5, title="Home Team"), sport(2, 5, positionIds=None, title=None), sport(2, 5, version="v1", title="B"))
+        self.assertEqual(pick(twice, exclude_outcomes=["home"]), (["21"], {"EXCLUDED": 2, "NOT_ACTIVE": 1}))
 
     def test_leagues_types_and_pages_are_all_read(self):
         catalog = PolyCatalog(*[sport(n, 5) for n in range(1, 6)], sport(7, 4, kind="totals"), sport(8, 3, tag="450"), size=2)
@@ -226,6 +232,15 @@ class PolymarketFilterTests(unittest.TestCase):
         for source, other in ((PolymarketSource, FILTER), (KalshiSource, POLY), (PolymarketSource, {k: v for k, v in POLY.items() if k != "types"})):
             with self.assertRaisesRegex(ServiceError, "INVALID_SELECTION"):
                 source.check_selection(other)
+
+
+class SchemaTests(unittest.TestCase):
+    def test_a_client_can_send_every_filter(self):
+        """#281 R1 N5: the schema refuses a name that it does not list."""
+        common = {"outcomes": ["A"], "exclude_outcomes": ["B"]}
+        kalshi = KalshiSource.check_selection(FILTER | common | {"types": ["T"], "exclude": ["E"]})
+        poly = PolymarketSource.check_selection(POLY | common | {"exclude": [f"0x{1:064x}"]})
+        self.assertEqual(set(ACTIONS["select_markets"][2]["selection"]["properties"]), {*kalshi, *poly})
 
 
 def found(*names, side="yes", start=1000):
