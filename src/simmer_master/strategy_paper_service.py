@@ -1398,7 +1398,9 @@ _REQUESTS = {
     "edit": ({"strategy", "recipe", "budget", "max_quantity", "max_positions"}, _OPTIONAL),
     "duplicate": ({"strategy", "source"}, {"market"}), "duplicate_group": ({"group", "source"}, set()),
     "apply_group": ({"group", "source", "sport", "leagues", "selection"}, set()), "leagues": (set(), {"sport"}),
-    "create_hedge": ({"strategy", "parent", "token", "loss", "ratio", "budget"}, {"max_price"}),
+    "create_hedge": ({"strategy", "parent", "token", "ratio", "budget"}, {"loss", "gain", "max_price"}),
+    "create_dutch": ({"group", "shares", "stake", "max_total", "complete_within_s", "if_incomplete"}, set()),
+    "rebalance_dutch": ({"group", "shares", "max_total"}, set()), "close_dutch": ({"group"}, set()), "scenarios": (set(), {"strategy", "group"}),
     "create_group": (_GROUP, _OPTIONAL), "edit_group": (_GROUP, _OPTIONAL),
     "add_group_market": ({"group", "market"}, set()), "select_markets": ({"group", "selection"}, set()),
     **{verb + "_group": ({"group"}, set()) for verb in ("start", "suspend", "stop", "remove")},
@@ -1442,7 +1444,8 @@ def operate(engine, provider, request, *, now, client=""):
         return _leagues(engine, provider, action, values, now)
     if action == "select_markets" and values["selection"] is not None:
         SOURCES[provider].check_selection(values["selection"])
-    if action in ("create_group", "edit_group", "duplicate_group", "add_group_market", "select_markets", "switch_group_rule", "order_group_rules"):
+    if action in ("create_group", "edit_group", "duplicate_group", "add_group_market", "select_markets", "switch_group_rule", "order_group_rules",
+                  "create_dutch", "rebalance_dutch", "close_dutch"):
         return getattr(engine, action)(values.pop("group"), **values, now_ms=now)
     if action.endswith("_group"):
         return engine.change_group(values["group"], action.removesuffix("_group"), now_ms=now)

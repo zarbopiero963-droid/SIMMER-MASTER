@@ -52,7 +52,7 @@ class NoticeTests(EngineTests):
 
     def test_the_level_of_every_kind(self):
         """#296 R1-7: a kind that asks for somebody must not become an ordinary one, that can be turned off."""
-        critical = {"FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "RESULT_UNUSABLE", "HALTED", "EVALUATION_DENIED", "ROOM_LOW", "BACKUP_FAILED"}
+        critical = {"FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "RESULT_UNUSABLE", "HALTED", "EVALUATION_DENIED", "ROOM_LOW", "BACKUP_FAILED", "DUTCH_INCOMPLETE"}
         with self.engine._ledger._connect() as con:
             for kind in module._NOTICES:
                 self.engine._event(con, None, 1, kind)
