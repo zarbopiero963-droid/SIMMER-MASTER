@@ -320,10 +320,11 @@ class Catalog:
                                               (provider, now_ms - keep_days * _DAY)).fetchall())
             return absent
 
-    def again(self, provider, scope, at_ms):
-        """When to ask next after the last reading, for a program that starts again meanwhile."""
+    def again(self, provider, scope, at_ms, code=None):
+        """When to ask next after the last reading, for a program that starts again meanwhile; and why so soon, if the list itself was complete."""
         with self._changing() as con:
-            con.execute("UPDATE readings SET again_ms=? WHERE id=(SELECT max(id) FROM readings WHERE provider=? AND scope=?)", (at_ms, provider, scope))
+            con.execute("UPDATE readings SET again_ms=?,code=coalesce(code,?) WHERE id=(SELECT max(id) FROM readings WHERE provider=? AND scope=?)",
+                        (at_ms, code, provider, scope))
 
     def unexplained(self, provider, limit):
         """Markets that no list shows and that nobody said are over: those never asked for by name first."""
@@ -572,7 +573,7 @@ def read_all(catalog, provider, adapter, *, clock, pause=lambda: False, room=lam
     """One reading of everything. ``pause`` waits between two requests, and ends it when true; ``room`` says why there is no more of it:
     then nothing is asked, and nothing written.
 
-    Returns its code, None when complete; an error of the provider is noted and raised again for whoever decides when to try again."""
+    Returns its code, None when complete and nothing else was left for later: the list can be whole and those it no longer shows not looked at. An error of the provider is noted and raised again for whoever decides when to try again."""
     reading, moved, code = catalog.begin(provider, adapter.scope, now_ms=clock()), 0, None
     try:
         pages, count = iter(adapter.pages()), 0
@@ -596,11 +597,11 @@ def read_all(catalog, provider, adapter, *, clock, pause=lambda: False, room=lam
         names = catalog.unexplained(provider, _LOOKED_AT)
         for start in range(0, len(names), adapter.batch):
             asked = names[start:start + adapter.batch]
-            if room() is not None:
-                break
+            if (short := room()) is not None:
+                return short
             told = adapter.look(asked, catalog.places(provider, asked))
-            if room() is not None:
-                break
+            if (short := room()) is not None:
+                return short
             clear = [item for item in told if all(other == item for other in told if other.id == item.id)]  # told in two ways, a market stays as it was
             catalog.explain(provider, asked, clear, now_ms=clock())
             if pause():

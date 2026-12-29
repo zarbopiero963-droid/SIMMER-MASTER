@@ -206,7 +206,8 @@ class ReadingTests(Base):
         for looks, enough in ((0, 5), (1, 6)):  # before and after each of two pages, once more at the end; then before a look, and before it is written
             left = [None] * enough + ["DISK_BELOW_FLOOR"]
             with patch.object(Catalog, "explain") as wrote:
-                self.assertIsNone(self.read(rest, room=lambda: left.pop(0)))
+                self.assertEqual(self.read(rest, room=lambda: left.pop(0)), "DISK_BELOW_FLOOR")
+            self.assertTrue(self.last()["complete"])  # the list is whole: what is missing is the look at E2
             self.assertEqual(([name for name, _ in rest.asked].count("GetMarkets"), left, wrote.call_count), (looks, [], 0))
         self.read(FakeKalshi([event("E1")], [event("E2")]))
         with patch.object(module, "_PAGES", 2):
@@ -845,6 +846,26 @@ class KeeperTests(Base):
         self.now += 40 * 24 * HOUR
         for code, left in (("MEMORY_BELOW_FLOOR", 2), ("MEMORY_UNKNOWN", 2), ("DISK_BELOW_FLOOR", 2), ("DISK_UNKNOWN", 2), ("CATALOG_FULL", 1)):
             self.assertEqual((self.read(FakeKalshi([event("E1")]), room=lambda: code), known()), (code, left))
+
+    def test_a_look_put_off_for_want_of_room_is_told_and_done_soon(self):
+        for enough, looks in ((5, 0), (6, 1)):  # before the look, and before it is written
+            with self.subTest(enough):
+                self.setUp()
+                self.read(FakeKalshi([event("E1")], [event("E2")]))
+                self.now += HOUR
+                left, rest = [None] * enough + ["MEMORY_BELOW_FLOOR"], FakeKalshi([event("E1")])
+                rest.named["E2-1"] = market("E2-1", "E2", "finalized", result="yes")
+                room = lambda: left.pop(0) if left else None
+                self.assertEqual(self.keeper({"KALSHI": rest}, room=room).turn(), {"KALSHI": "MEMORY_BELOW_FLOOR"})
+                count = lambda: [name for name, _ in rest.asked].count("GetMarkets")
+                self.assertEqual((count(), self.last()["complete"], self.last()["code"], self.last()["again_ms"]), (looks, True, "MEMORY_BELOW_FLOOR", self.now + 15 * 60000))
+                self.assertEqual(self.catalog.unexplained("KALSHI", 9), ["E2-1"])
+                self.now += 15 * 60000 - 1
+                keeper = self.keeper({"KALSHI": rest}, room=room)  # started again meanwhile
+                self.assertEqual(keeper.turn(), {})
+                self.now += 1
+                self.assertEqual((keeper.turn(), count(), self.catalog.unexplained("KALSHI", 9)), ({"KALSHI": None}, looks + 1, []))
+                self.assertEqual((self.last()["complete"], self.last()["code"]), (True, None))
 
     def test_room(self):
         floors = {"memory_mib": 0, "disk_mib": 0, "most_mib": 1024, "keep_days": 30}

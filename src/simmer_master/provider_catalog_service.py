@@ -87,7 +87,7 @@ class Keeper:
             self.at[provider] = begun, begun + int(wait * 1000)
             if code is not None:
                 try:
-                    self.catalog.again(provider, adapter.scope, self.at[provider][1])
+                    self.catalog.again(provider, adapter.scope, self.at[provider][1], code)
                 except CatalogError as exc:
                     if str(exc) not in _PASSING:
                         raise

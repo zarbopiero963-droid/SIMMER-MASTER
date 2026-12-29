@@ -23,6 +23,7 @@ simmer-master-catalog mcp    --folder CARTELLA            # server STDIO, solo l
   legge, quindi `--min-memory-mib` ferma ogni lettura con `MEMORY_UNKNOWN`.
   Le soglie si controllano **prima di ogni richiesta** e di nuovo prima di scrivere: sotto soglia non si chiede nulla al provider, non si dimentica
   nulla, si annota solo perché la lettura si è fermata, e l'ultimo catalogo resta consultabile. Riprova dopo un quarto d'ora.
+  Con `complete` vero **e** un `code`, l'elenco è intero ma il controllo dei mercati che non mostra più è rimandato: riprova allo stesso modo.
 - Un solo programma per cartella (`ALREADY_RUNNING`, codice 4). `mcp`, `status`, `readings` e `search` leggono insieme a lui e non scrivono nulla.
 - **Avvio con il sistema:** su Linux c'è un'unità di esempio, `ops/catalog/simmer-catalog.service`, da installare a mano. L'unità usa un utente proprio,
   da creare prima (`useradd --system --shell /usr/sbin/nologin simmer-catalog`). La cartella `/var/lib/simmer-catalog` è solo sua: anche `status`, `search` e il
