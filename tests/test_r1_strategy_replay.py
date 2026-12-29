@@ -5,7 +5,8 @@ from random import Random
 
 from simmer_master.replay.strategy_rules import OfflineRuleStream, compile_replay_strategy, replay_rules
 from simmer_master.strategy_rules import Observation
-from simmer_master.replay.tapes import TapeError
+from simmer_master.replay.backtest import replay
+from simmer_master.replay.tapes import TapeError, parse
 
 
 def branch(name, op, field, value, action):
@@ -137,6 +138,26 @@ class TestRuleReplay(unittest.TestCase):
                     self.assertEqual("nothing_to_sell" not in row, held)
                     seen.add(held)
         self.assertEqual(seen, {True, False})
+
+    def test_the_second_purchase_needs_what_the_first_round_left(self):
+        """63 for a purchase, 39 back from the sale, 65 for the next: 89 are enough, 88 are not."""
+        self.strategy["branches"] = [branch("entry", "GTE", "bid_micros", 30, "buy"), branch("exit", "LTE", "bid_micros", 25, "sell")]
+        self.tape["quotes"] = [[1, "m", 30, 31, 4, 4], [2, "m", 25, 31, 4, 4], [3, "m", 20, 40, 4, 4], [4, "m", 30, 32, 4, 4], [5, "m", 20, 32, 4, 4]]
+        for cash, bought in ((89, True), (88, False)):
+            self.tape["starting_cash_micros"] = cash
+            report = replay_rules(json.dumps(self.tape).encode(), self.strategy, end_epoch_s=6)
+            self.assertEqual([x[1] for x in report["replay"]["outcomes"]][:3], ["virtual_fill", "virtual_fill", "virtual_fill" if bought else "insufficient_cash"])
+            self.assertEqual("nothing_to_sell" not in report["trace"][4], bought)
+
+    def test_a_price_of_nothing_is_no_sale_and_slippage_is_checked_first(self):
+        rows = json.dumps(self.tape | {"signals": [[1, "m", "buy", 2, 2], [2, "m", "sell", 2, 4]]}).encode()
+        self.assertEqual([x[1] for x in replay(parse(rows), slippage_bps=10_000)["outcomes"]], ["virtual_fill", "no_liquidity"])
+        self.tape["quotes"][1:] = [[2, "m", 40, 42, 4, 4], [4, "m", 0, 52, 4, 4]]
+        rows = json.dumps(self.tape | {"signals": [[1, "m", "buy", 2, 2], [2, "m", "sell", 2, 4]]}).encode()
+        self.assertEqual([x[1] for x in replay(parse(rows))["outcomes"]], ["virtual_fill", "no_liquidity"])
+        for wrong in (-1, 10_001, True, "1"):
+            with self.assertRaisesRegex(ValueError, "slippage"):
+                replay_rules(json.dumps(self.tape).encode(), self.strategy, end_epoch_s=5, slippage_bps=wrong)
 
     def test_rejects_mixed_inputs_missing_market_and_duplicate_ids(self):
         branch2 = self.strategy["branches"][1]
