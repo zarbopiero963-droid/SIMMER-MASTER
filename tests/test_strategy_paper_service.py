@@ -18,6 +18,7 @@ from tempfile import TemporaryDirectory
 import threading
 import time
 import unittest
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, Mock, patch
 
 from simmer_master import strategy_paper_service as service_module
@@ -2718,6 +2719,30 @@ class CommandTests(ServiceCase):
                         patch.object(service_module.asyncio, "wait_for", side_effect=self.no_wait):
                     self.assertEqual(self.call("run", "--config", path, "--min-memory-mib", "1536"), (1, "MEMORY_UNKNOWN\n"))
                 self.assertEqual(len(texts), left)
+
+    def test_disk_figures_that_contradict_each_other_are_unknown(self):
+        """Codex 8176309938: blocks of 4096 bytes, so 256 of them are 1 MiB; as in the neutral watcher of product_ops."""
+        def disk(available, free, total, size=4096):
+            return SimpleNamespace(f_bavail=available * 256, f_bfree=free * 256, f_blocks=total * 256, f_frsize=size, f_bsize=4096)
+        room, none = service_module.Room(str(self.root), disk=512), service_module.Room(str(self.root))
+        for figures, left, start, running in (
+                ((2048, 2048, 2048), 2048, None, None), ((640, 700, 4096), 640, None, None), ((639, 700, 4096), 639, "DISK_BELOW_FLOOR", None),
+                ((256, 700, 4096), 256, "DISK_BELOW_FLOOR", "DISK_BELOW_FLOOR"), ((0, 0, 4096), 0, "DISK_BELOW_FLOOR", "DISK_BELOW_FLOOR"),
+                ((2048, 128, 4096), None, "DISK_UNKNOWN", "DISK_UNKNOWN"), ((2048, 2200, 128), None, "DISK_UNKNOWN", "DISK_UNKNOWN"),
+                ((-1, 128, 4096), None, "DISK_UNKNOWN", "DISK_UNKNOWN"), ((2048, 2048, 4096, 0), None, "DISK_UNKNOWN", "DISK_UNKNOWN"),
+                ((2048, 2048, 4096, -4096), None, "DISK_UNKNOWN", "DISK_UNKNOWN")):
+            with self.subTest(figures), patch.object(service_module.os, "statvfs", return_value=disk(*figures)):
+                seen = room.look()
+                self.assertEqual((seen["disk"], room.short(seen, 128), room.short(seen)), (left, start, running))
+                self.assertIsNone(none.short(none.look(), 128))  # no floor: never short
+        path, good, bad = self.config(), disk(2048, 2200, 4096), disk(2048, 128, 4096)
+        for figures, left in (([bad], 0), ([good, bad, bad, good, bad, bad, bad, good], 1)):
+            with self.subTest(figures=len(figures)), patch.object(service_module.os, "statvfs", lambda _: figures.pop(0)), \
+                    patch.object(service_module, "_CHECK_EVERY_S", 0), patch.object(service_module, "print_notice"), \
+                    patch.object(service_module, "direct_readers", self.world.readers), \
+                    patch.object(service_module.asyncio, "wait_for", side_effect=self.no_wait):
+                self.assertEqual(self.call("run", "--config", path, "--min-disk-mib", "512"), (1, "DISK_UNKNOWN\n"))
+            self.assertEqual(len(figures), left)  # refused at once; then only the third in a row, counted again after a good one
 
     def test_the_example_configuration_is_accepted(self):
         value = json.loads((Path(__file__).parents[1] / "ops/paper/config.example.json").read_text())

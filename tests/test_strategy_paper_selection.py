@@ -230,13 +230,6 @@ class PolymarketFilterTests(unittest.TestCase):
         with self.assertRaisesRegex(ServiceError, "SELECTION_STOPPED"):
             PolymarketSource.select(catalog, POLY, now=NOW_MS, leave=lambda: True)
 
-    def test_a_market_traded_too_little_is_left_out(self):
-        """RB07: what cannot be read is unknown, and does not refuse the page."""
-        catalog = PolyCatalog(sport(1, 5, volume24hr=99.99), sport(2, 6, volume24hr=100), sport(3, 7), sport(4, 8, volume24hr=None),
-                              sport(5, 9, volume24hr="500"), sport(6, 10, volume24hr=-1), sport(7, 11, volume24hr=1234.5678901234))
-        self.assertEqual(pick(catalog, min_volume_24h=100), (["21", "71"], {"VOLUME": 1, "VOLUME_UNKNOWN": 4}))
-        self.assertEqual(len(pick(catalog)[0]), 7)
-
     def test_a_provider_that_ignores_a_filter_is_not_trusted(self):
         for row in (sport(1, 5, kind="totals"), sport(1, 5, tag="450")):
             with self.assertRaisesRegex(ValueError, "FILTER_MISMATCH"):
@@ -246,7 +239,8 @@ class PolymarketFilterTests(unittest.TestCase):
         many = [str(n) for n in range(1, 22)]
         for wrong in ({"tags": []}, {"tags": [306]}, {"tags": ["0"]}, {"tags": ["306&x=1"]}, {"tags": many}, {"types": ["Money line"]}, {"types": []},
                       {"tags": many[:7], "types": ["a", "b", "c"]}, {"series": ["X"]}, {"side": "both"}, {"from_h": 48}, {"outcomes": []},
-                      {"exclude": ["0x" + "A" * 64]}, {"exclude": ["LEAGUE-1"]}, {"exclude_outcomes": []}):
+                      {"exclude": ["0x" + "A" * 64]}, {"exclude": ["LEAGUE-1"]}, {"exclude_outcomes": []},
+                      {"min_volume_24h": 100}):  # its unit is not declared
             with self.subTest(wrong), self.assertRaisesRegex(ServiceError, "INVALID_SELECTION"):
                 PolymarketSource.check_selection(POLY | wrong)
         for source, other in ((PolymarketSource, FILTER), (KalshiSource, POLY), (PolymarketSource, {k: v for k, v in POLY.items() if k != "types"})):
@@ -257,8 +251,8 @@ class PolymarketFilterTests(unittest.TestCase):
 class SchemaTests(unittest.TestCase):
     def test_a_client_can_send_every_filter(self):
         """#281 R1 N5: the schema refuses a name that it does not list."""
-        common = {"outcomes": ["A"], "exclude_outcomes": ["B"], "min_volume_24h": 100}
-        kalshi = KalshiSource.check_selection(FILTER | common | {"types": ["T"], "exclude": ["E"]})
+        common = {"outcomes": ["A"], "exclude_outcomes": ["B"]}
+        kalshi = KalshiSource.check_selection(FILTER | common | {"types": ["T"], "exclude": ["E"], "min_volume_24h": 100})
         poly = PolymarketSource.check_selection(POLY | common | {"exclude": [f"0x{1:064x}"]})
         schema = ACTIONS["select_markets"][2]["selection"]["properties"]
         self.assertEqual(set(schema), {*kalshi, *poly})

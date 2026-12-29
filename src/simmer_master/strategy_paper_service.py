@@ -288,7 +288,7 @@ class _Source:
         def texts(name, top, form):
             rows = value[name]
             return type(rows) is list and 1 <= len(rows) <= top and len(set(rows)) == len(rows) and all(map(form.fullmatch, rows))
-        needed, optional = needed | {"side", "from_h", "within_h", "start"}, optional | {"min_volume_24h"}
+        needed = needed | {"side", "from_h", "within_h", "start"}
         try:
             good = (needed <= set(value) <= needed | optional and all(texts(name, *lists[name]) for name in lists if name in value)
                     and value["side"] in ("yes", "no") and type(value["start"]) is bool
@@ -300,13 +300,6 @@ class _Source:
         if not good:
             raise ServiceError("INVALID_SELECTION")
         return value
-
-
-def _thin(selection, volume):
-    """The reason to leave out a market traded less than asked in the last 24 hours, in the provider's own unit, or None."""
-    if "min_volume_24h" not in selection:
-        return None
-    return "VOLUME_UNKNOWN" if volume is None else "VOLUME" if Decimal(volume) < selection["min_volume_24h"] else None
 
 
 def _excluded(selection, codes, names):
@@ -426,19 +419,9 @@ class PolymarketSource(_Source):
             if first is None:
                 left["OUTCOME"] += 1
                 continue
-<<<<<<< HEAD
             found.append((begins, condition, version, row["outcomeAssetIds"][first if selection["side"] == "yes" else 1 - first]))
         return [(token, {"condition": condition, "protocol_version": version}, begins)
                 for begins, condition, version, token in sorted(found)], left
-=======
-            thin = _thin(selection, row.get("volume24hr"))
-            if thin:
-                left[thin] += 1
-                continue
-            found.append((begins, condition, version, row["outcomeAssetIds"][first if selection["side"] == "yes" else 1 - first], row.get("gameId") or None))
-        return [(token, {"condition": condition, "protocol_version": version}, begins, game)
-                for begins, condition, version, token, game in sorted(found, key=lambda row: row[:4])], left
->>>>>>> 8c2d2f3 (Volume minimo delle ultime 24 ore nella selezione automatica (RB07))
 
     async def _result(self, assets):
         rest, condition = self.service.readers["POLYMARKET"], self.reference["condition"]
@@ -612,7 +595,7 @@ class KalshiSource(_Source):
     @staticmethod
     def check_selection(value):
         """Only what the provider publishes: series, milestone type and start, and the text of the YES outcome."""
-        return _Source._filters(value, {"series"}, {"types", "outcomes", "exclude", "exclude_outcomes"}, {
+        return _Source._filters(value, {"series"}, {"types", "outcomes", "exclude", "exclude_outcomes", "min_volume_24h"}, {
             "series": (20, _SERIES), "types": (50, _LABEL), "outcomes": (50, _LABEL),
             "exclude": (200, _EVENT), "exclude_outcomes": (50, _LABEL)})
 
@@ -663,8 +646,10 @@ class KalshiSource(_Source):
                         left["EXCLUDED"] += 1
                     elif "outcomes" in selection and market.get("yes_sub_title") not in selection["outcomes"]:
                         left["OUTCOME"] += 1
-                    elif thin := _thin(selection, market.get("volume_24h_fp")):
-                        left[thin] += 1
+                    elif "min_volume_24h" in selection and (volume := market.get("volume_24h_fp")) is None:
+                        left["VOLUME_UNKNOWN"] += 1
+                    elif "min_volume_24h" in selection and Decimal(volume) < selection["min_volume_24h"]:
+                        left["VOLUME"] += 1
                     else:
                         found.append((begins, market["ticker"]))
         return [("kalshi." + selection["side"] + "." + ticker, {"ticker": ticker}, begins)
@@ -748,7 +733,8 @@ class Room:
         found = {"memory": None if available is None else available >> 20, "disk": None}
         with suppress(OSError):
             disk = os.statvfs(self.root)
-            found["disk"] = disk.f_bavail * disk.f_frsize >> 20
+            if disk.f_frsize > 0 and 0 <= disk.f_bavail <= disk.f_bfree <= disk.f_blocks:  # otherwise the figures contradict each other
+                found["disk"] = disk.f_bavail * disk.f_frsize >> 20
         return found
 
     def short(self, found, margin=0):

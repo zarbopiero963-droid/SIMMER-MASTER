@@ -223,14 +223,6 @@ def _start(value):
         return None
 
 
-def _volume(value):
-    """A number that cannot be read is no volume: it does not refuse the page."""
-    try:
-        return _decimal(value)
-    except ValueError:
-        return None
-
-
 def _game(row, context, profile):
     """A market of one league and type. A page that does not show the filters asked for is refused, not trusted."""
     result = _catalog(row, "markets", context["version"], None, profile)
@@ -238,11 +230,7 @@ def _game(row, context, profile):
             or context["tag"] not in {_object(tag)["id"] for tag in _array(row["tags"], 1000)}):
         raise ReadError("FILTER_MISMATCH")
     events = _array(row.get("events") or [], 1000)
-<<<<<<< HEAD
     return result | _fields(row, {"groupItemTitle": lambda x: _text(x, 512, allow_empty=True)}) | {
-=======
-    return result | _fields(row, {"groupItemTitle": lambda x: _text(x, 512, allow_empty=True), "gameId": lambda x: _text(x, 64, allow_empty=True), "volume24hr": _volume}) | {
->>>>>>> 8c2d2f3 (Volume minimo delle ultime 24 ore nella selezione automatica (RB07))
         "starts_ms": _start(row.get("gameStartTime")), "event_starts_ms": tuple(_start(_object(x).get("startTime")) for x in events)}
 
 
