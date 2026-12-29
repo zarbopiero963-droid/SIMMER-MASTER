@@ -491,8 +491,8 @@ class LimitTests(EngineTests):
         """#280 R1 N4."""
         self.add("s", ALWAYS, cooldown_minutes=10)
         rows = lambda *found: Mock(execute=Mock(return_value=[*found]))
-        self.assertEqual(self.engine._turns(rows((1, "BUY", "0")), "s"), (1, None))
-        self.assertEqual(self.engine._turns(rows((1, "BUY", "0"), (2, "BUY", "3"), (3, "SELL", "3")), "s"), (2, 3))
+        self.assertEqual(self.engine._turns(rows((1, None, "BUY", "0")), "s"), (1, None, 0))
+        self.assertEqual(self.engine._turns(rows((1, None, "BUY", "0"), (2, None, "BUY", "3"), (3, None, "SELL", "3")), "s"), (2, 3, 0))
 
     def test_the_game_is_not_asked_for_rules_switched_off(self):
         """#280 R1 N1."""

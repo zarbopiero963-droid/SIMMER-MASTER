@@ -63,35 +63,50 @@ READERS = {"KALSHI": kalshi, "SX_BET": sx_bet}
 
 
 def load(root):
-    """{provider: {"at_ms", "tried_ms", "code", "rows"}}; a file that cannot be used is no list."""
+    """{provider: {"at_ms", "tried_ms", "code", "rows"}}; a file or an entry that cannot be used is no list."""
+    try:
+        return {provider: entry for provider, entry in _load(root).items() if _usable(entry)}
+    except OSError:
+        return {}
+
+
+def _usable(entry):
+    try:
+        return (type(entry["at_ms"]) in (int, type(None)) and type(entry["tried_ms"]) is int and type(entry["code"]) in (str, type(None))
+                and _whole(entry["code"] or "") and type(entry["rows"]) is list and all(
+                    type(row["code"]) is str and type(row["name"]) in (str, type(None)) and type(row["sports"]) is list
+                    and all(type(x) is str for x in row["sports"]) and all(map(_whole, (row["code"], row["name"] or "", *row["sports"])))
+                    for row in entry["rows"]))
+    except (KeyError, TypeError):
+        return False
+
+
+def _load(root):
+    """Every entry as it is, also one of another program that this one cannot use."""
     try:
         with open(Path(root) / _FILE, "rb") as stream:
             raw = stream.read(_MOST + _NOTES + 1)
+    except FileNotFoundError:
+        return {}
+    try:
         value = json.loads(raw) if len(raw) <= _MOST + _NOTES else None
-        for entry in value.values():
-            if not _whole(entry["code"] or ""):
-                return {}
-            if (type(entry["at_ms"]) not in (int, type(None)) or type(entry["tried_ms"]) is not int
-                    or type(entry["code"]) not in (str, type(None)) or type(entry["rows"]) is not list):
-                return {}
-            for row in entry["rows"]:
-                if type(row["code"]) is not str or type(row["name"]) not in (str, type(None)) or type(row["sports"]) is not list or any(type(x) is not str for x in row["sports"]):
-                    return {}
-                if not all(map(_whole, (row["code"], row["name"] or "", *row["sports"]))):
-                    return {}
-        return value
-    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+        return value if type(value) is dict else {}
+    except (ValueError, RecursionError):
         return {}
 
 
 def save(root, provider, *, now_ms, rows=None, code=None):
-    """After a failed read the last good list stays, with its own time."""
-    lists = load(root)
-    before = lists.get(provider, {"at_ms": None, "rows": []})
+    """After a failed read the last good list stays, with its own time. A file that cannot be read now is not replaced: it may hold good ones.
+
+    The entry of another provider stays as it is, also when this program cannot use it."""
+    lists = _load(root)
+    before = lists.get(provider)
+    if not _usable(before):
+        before = {"at_ms": None, "rows": []}
     lists[provider] = {"tried_ms": now_ms, "code": code, "at_ms": before["at_ms"] if rows is None else now_ms,
                        "rows": before["rows"] if rows is None else rows}
     text = json.dumps(lists)
-    if rows is not None and len(text) > _MOST:  # the good lists already there stay, of this provider and of the others
+    if rows is not None and sum(len(json.dumps(entry["rows"] if _usable(entry) else entry)) for entry in lists.values() if not _usable(entry) or entry["rows"]) > _MOST:  # the good lists already there stay, of this provider and of the others
         return save(root, provider, now_ms=now_ms, code="LIST_TOO_LARGE")
     scratch = Path(root) / (_FILE + ".tmp")
     fd = os.open(scratch, os.O_CREAT | os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
