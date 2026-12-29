@@ -9,7 +9,8 @@ import json
 import os
 from pathlib import Path
 
-_FILE, _MOST = "paper-leagues.json", 8 * 1024 * 1024
+_FILE, _MOST = "paper-leagues.json", 8 * 1024 * 1024  # for the lists; what became of the last reads has its own room
+_NOTES = 64 * 1024
 _SHOWN = 20  # names offered in place of one that is not found
 WITHOUT_LIST = {"POLYMARKET": "LIST_NOT_SUPPORTED"}
 ONLY_SHOWN = {"SX_BET"}  # PAPER has no feed of its prices: its competitions can be seen, not used
@@ -65,8 +66,8 @@ def load(root):
     """{provider: {"at_ms", "tried_ms", "code", "rows"}}; a file that cannot be used is no list."""
     try:
         with open(Path(root) / _FILE, "rb") as stream:
-            raw = stream.read(_MOST + 1)
-        value = json.loads(raw) if len(raw) <= _MOST else None
+            raw = stream.read(_MOST + _NOTES + 1)
+        value = json.loads(raw) if len(raw) <= _MOST + _NOTES else None
         for entry in value.values():
             if not _whole(entry["code"] or ""):
                 return {}
@@ -90,7 +91,7 @@ def save(root, provider, *, now_ms, rows=None, code=None):
     lists[provider] = {"tried_ms": now_ms, "code": code, "at_ms": before["at_ms"] if rows is None else now_ms,
                        "rows": before["rows"] if rows is None else rows}
     text = json.dumps(lists)
-    if rows is not None and len(text) > _MOST:  # it could not be read again
+    if rows is not None and len(text) > _MOST:  # the good lists already there stay, of this provider and of the others
         return save(root, provider, now_ms=now_ms, code="LIST_TOO_LARGE")
     scratch = Path(root) / (_FILE + ".tmp")
     fd = os.open(scratch, os.O_CREAT | os.O_WRONLY | os.O_TRUNC | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600)
