@@ -19,6 +19,7 @@ from .replay.strategy_rules import OfflineRuleStream, compile_replay_strategy
 from .replay.tapes import TapeError, ident
 from .storage.journal import KEY, match
 from .strategy_config import identifier
+from . import strategy_paper_results as outcomes
 from .strategy_rules import Observation
 
 _ZERO = Fraction(0)
@@ -1263,8 +1264,7 @@ class PaperStrategyEngine:
         con.execute("INSERT INTO ps_last VALUES (?,?,NULL,NULL,?,?,'[]') ON CONFLICT(strategy) DO UPDATE SET"
                     " change=excluded.change,peak=excluded.peak", (row["id"], snapshot.event_ms, str(change), str(peak)))
         old = con.execute("SELECT gain FROM ps_gains WHERE strategy=?", (row["id"],)).fetchone()
-        # A purchase at a lower price is not a gain; one at a higher price takes away what the best exit no longer covers.
-        gained = max(change, min(Fraction(old[0]), peak * qty / basis - 1)) if old else change
+        gained = max(change, Fraction(old[0])) if old else change  # a purchase can only lower it: see _fill
         con.execute("INSERT OR REPLACE INTO ps_gains VALUES (?,?)", (row["id"], str(gained)))
         con.execute("UPDATE ps_hedges SET active=? WHERE parent=? AND active=0 AND ?", (
             snapshot.event_ms, row["id"], any(change <= -_decimal(loss) for loss, in con.execute(
@@ -1435,13 +1435,13 @@ class PaperStrategyEngine:
             return "MAX_QUANTITY"
         if row["entries"] >= spec["max_positions"]:
             return "MAX_POSITIONS"
-        status, over = self._trade(con, row, side, wanted, snapshot, now_ms, key, spec, cap)
+        status, over = self._trade(con, row, side, wanted, snapshot, now_ms, key, spec, cap, pending["ask"])
         return over or "BUY_" + status
 
-    def _trade(self, con, row, side, quantity, snapshot, now_ms, key, budget=None, cap=None):
+    def _trade(self, con, row, side, quantity, snapshot, now_ms, key, budget=None, cap=None, ask=None):
         """What a rule decided. Nothing exchanged leaves no receipt: a rule always true would add one per book."""
         con.execute("SAVEPOINT ps_rule")
-        receipt = self._fill(con, row, side, quantity, snapshot, now_ms, key, "RULE", cap)
+        receipt = self._fill(con, row, side, quantity, snapshot, now_ms, key, "RULE", cap, {"decided_ask": ask} if ask else {})
         status, over = receipt["status"], None
         if budget:
             over = self._over_budget(con, row["id"], budget)
@@ -1478,10 +1478,10 @@ class PaperStrategyEngine:
             first = con.execute("SELECT min(seq) FROM ps_events WHERE stamp>=?", (since_ms,)).fetchone()[0]
             if first is None:
                 return _ZERO
-            for old in sorted(self._before)[:-5]:
+            for old in list(self._before)[:-5]:  # the least recently used: the start of the month is old and still needed
                 del self._before[old]
             self._before[since_ms] = {name: account[2] for name, account in self._accounts(con, first - 1).items()}
-        before = self._before[since_ms]
+        before = self._before[since_ms] = self._before.pop(since_ms)
         return sum((Fraction(realized) - before.get(name, _ZERO) for name, realized in con.execute("SELECT id,realized FROM ps_strategies")
                     if names is None or name in names), _ZERO)
 
@@ -1504,6 +1504,12 @@ class PaperStrategyEngine:
                     (*map(str, account), entries, row["id"]))
         if side == "SELL" and not account[0]:
             self._flat(con, row["id"])  # here, because the same book can open the next position
+        old = con.execute("SELECT gain,peak FROM ps_gains JOIN ps_last USING(strategy) WHERE strategy=?", (row["id"],)).fetchone()
+        if side == "BUY" and old:
+            # At a lower price it is not a gain; at a higher one it takes away what the best exit no longer covers.
+            # Now, because the next books may not show what a full exit returns.
+            con.execute("UPDATE ps_gains SET gain=? WHERE strategy=?", (
+                str(min(Fraction(old[0]), Fraction(old[1]) * account[0] / account[1] - 1)), row["id"]))
         self._event(con, row["id"], now_ms, reason, receipt["sequence"], {
             "side": side, "book_ms": snapshot.event_ms, **{name: receipt[name] for name in ("status", "quantity", "gross", "fee")}, **extra})
         return receipt
@@ -1551,6 +1557,41 @@ class PaperStrategyEngine:
                 "markets": [{"strategies": names, "basis": str(spent), "realized_net": str(result), "budget_left": str(max(
                     _ZERO, self._allowance({"budget": spec["market_budget"]}, result) - spent))}
                     for spent, result, names in self._market_accounts(con, group).values()]}
+
+    def results(self, *, strategy=None, group=None, from_ms=None, to_ms=None, by=None):
+        """What was realized in a period, by the whole account, a group or a strategy: see strategy_paper_results."""
+        if by is not None and (type(by) is not str or by not in outcomes.GROUPINGS):
+            raise EngineError("ENGINE_RESULTS")
+        moves, closed, capital = self._outcomes(strategy, group, from_ms, to_ms)
+        return outcomes.results(moves, closed, since=from_ms, until=to_ms, by=by, capital=capital)
+
+    def positions(self, *, strategy=None, group=None, from_ms=None, to_ms=None, after=0, limit=100, csv=False):
+        """The closed positions of the same choice, oldest first."""
+        if type(after) is not int or after < 0 or type(limit) is not int or not 1 <= limit <= 100 or type(csv) is not bool:
+            raise EngineError("ENGINE_PAGE")
+        _, closed, _ = self._outcomes(strategy, group, from_ms, to_ms)
+        return outcomes.positions(closed, since=from_ms, until=to_ms, after=after, limit=limit, as_csv=csv)
+
+    def _outcomes(self, strategy, group, since, until):
+        """(money, closed positions, capital) of one strategy, of a group with its hedges, or of the account."""
+        if None not in (strategy, group):
+            raise EngineError("ENGINE_RESULTS")
+        for stamp in (since, until):
+            if stamp is not None:
+                _ts(stamp)
+        if None not in (since, until) and since >= until:
+            raise EngineError("ENGINE_RESULTS")
+        with self._ledger._connect() as con:
+            self._replay(con)
+            if strategy is not None:
+                row = self._row(con, strategy)
+                names, capital = {row["id"]}, _decimal(json.loads(row["spec"])["budget"])
+            elif group is not None:
+                name, spec, _ = self._group(con, group)
+                names, capital = {row["id"] for row in self._members(con, name)}, _decimal(spec["budget"])
+            else:
+                names, capital = {name for name, in con.execute("SELECT id FROM ps_strategies")}, self._ledger.initial
+            return *outcomes.read(con, names), capital
 
     def digest(self, client, *, now_ms):
         """What happened since the summary this client last confirmed with digest_seen(). Reading confirms nothing."""

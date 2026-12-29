@@ -66,6 +66,9 @@ _OPTIONAL = tuple(SETTINGS)
 _GROUP = {"group": _TEXT, **_SETTINGS, "market_budget": _NUMBER, "max_markets": _COUNT,
           "recipe": {"type": "object", "description": "R1 rules without a market: every market of the group fills it in"}}
 _NAME = {"strategy": _TEXT}
+_CHOICE = {"strategy": _TEXT, "group": _TEXT | {"description": "With all its markets and hedges; not together with strategy"},
+           "from_ms": {"type": "integer", "minimum": 0, "description": "UTC milliseconds, included"},
+           "to_ms": {"type": "integer", "minimum": 0, "description": "UTC milliseconds, not included"}}
 _ACCOUNT = {"max_open_cost": _NUMBER | {"description": "Most the open positions of all strategies may cost together, fees included"},
             "min_cash": _NUMBER | {"description": "Simulated cash that no purchase may touch"},
             **{name: _NUMBER | {"description": f"No new entry once all strategies together have realized this net loss since {since}, UTC"}
@@ -97,6 +100,13 @@ _FILTERS = {
 ACTIONS = {
     "status": ("read", "Whether the PAPER program is alive, and the state of every feed.", {}, ()),
     "report": ("read", "Every strategy: settings, simulated holdings, profit and loss, last book seen and its outcome.", {}, ()),
+    "results": ("read", "Realized results of the account, or of one strategy or one group: net, fees, return on capital, yield on what closed positions cost, win rate,"
+                " profit factor, largest fall, series, durations, slippage of the entries, and the curve by day (UTC). A null cannot be told; it is not a zero."
+                " Open positions are not in it: see report.",
+                {**_CHOICE, "by": {"type": "string", "enum": ["strategy", "group", "market", "day", "month"], "description": "Repeat the figures for each of these"}},
+                (*_CHOICE, "by")),
+    "positions": ("read", "Closed positions one by one, oldest first, with cost, result and what closed them; csv=true gives the same page as CSV text. Ask again with after=next until it is null.",
+                  {**_CHOICE, "after": {"type": "integer", "minimum": 0}, "limit": _COUNT, "csv": {"type": "boolean"}}, (*_CHOICE, "after", "limit", "csv")),
     "digest": ("read", "What happened while this client was away: trades, profit and loss, feed failures, crashes; and now: a halt, open incidents,"
                " and in 'unprotected' the shares whose protections cannot act, with the reason."
                " Tell the user, then confirm with digest_seen.", {}, ()),

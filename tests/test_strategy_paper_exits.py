@@ -123,6 +123,33 @@ class ExitTests(EngineTests):
                 self.assertFalse(module._EXITS & set(self.at("0.29", "0.45", "0.4", first=8)))
                 self.assertTrue(module._EXITS & set(self.at("0.5", "0.4", first=11)))  # 12.6 for 31 shares: now it did gain
 
+    def test_a_higher_purchase_takes_the_gain_away_also_while_the_book_is_thin(self):
+        """#291 R1: the same purchases, but until the last book the BID covers 5 of the shares."""
+        def buy(price, quantity):
+            return branch({"op": "ONCE", "condition": cond("EQ", price)}, quantity=quantity, name=f"b{quantity}")
+        for kw in self.RISE:
+            with self.subTest(kw):
+                self.setUp()
+                self.add("s", recipe(buy(500000, 1), buy(610000, 10), buy(300000, 20)), budget="50", cap="1000", positions=9, **kw)
+                got = [self.step(n, ask=ask, bids=((bid, "100" if n in (1, 2, 3, 7) else "5"),))["s"] for n, (bid, ask) in enumerate((
+                    ("0.49", "0.5"), ("0.49", "0.5"), ("0.6", "0.61"), ("0.6", "0.61"), ("0.58", "0.95"), ("0.29", "0.3"), ("0.29", "0.3")), 1)]
+                self.assertEqual([row[0] for row in got[4:6]], ["EXIT_DEPTH_INSUFFICIENT"] * 2)
+                self.assertFalse(module._EXITS & set(got[6]))
+                self.assertEqual(self.left(), ("31", F(0)))
+
+    def test_a_higher_purchase_that_the_best_exit_still_covers_keeps_the_gain(self):
+        """One share at 0.5 and one at 0.81; the best exit, 0.8 a share, is still 22 per cent over their cost."""
+        def buy(price, name):
+            return branch({"op": "ONCE", "condition": cond("EQ", price)}, quantity=1, name=name)
+        for kw in self.RISE:
+            with self.subTest(kw):
+                self.setUp()
+                self.add("s", recipe(buy(500000, "a"), buy(810000, "b")), budget="50", cap="1000", positions=9, **kw)
+                for n, (bid, ask) in enumerate((("0.49", "0.5"), ("0.49", "0.5"), ("0.8", "0.81"), ("0.75", "0.81")), 1):
+                    self.step(n, bid=bid, ask=ask)
+                self.assertEqual(self.of("s")["quantity"], "2")
+                self.assertIn(self.at("0.6", first=5)[0], ("BREAK_EVEN", "TRAILING_PROFIT"))
+
     def test_a_position_that_closes_leaves_the_gain_of_another_strategy(self):
         self.held(break_even_from="0.2")
         self.add("t", ONCE, budget="50", cap="1000", start=False)

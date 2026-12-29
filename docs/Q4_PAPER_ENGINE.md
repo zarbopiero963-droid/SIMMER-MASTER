@@ -113,6 +113,23 @@ Che cosa fa:
   insieme, con `ACCOUNT_` davanti all'esito). Ogni comando sostituisce **tutti** i limiti: quello non indicato è tolto. `report` li
   mostra in `limits`. I primi due valgono anche per le coperture, che quindi possono non partire; gli altri solo per gli ingressi
   delle regole. Nessuno vende o ferma una vendita. Valgono per un conto: due conti hanno limiti separati;
+- **risultati realizzati** (`results`, sola lettura), del conto oppure di una `strategy` o di un `group` con le sue coperture, anche in
+  un periodo (`from_ms` compreso, `to_ms` escluso) e ripetuti `by` strategia, gruppo, mercato, giorno o mese UTC. Una posizione va dal
+  primo acquisto a quando non resta nulla, e conta quando si chiude; il denaro di una vendita parziale conta nel suo giorno in
+  `realized_net` e nella curva. Definizioni:
+  - `roi`: netto realizzato diviso il capitale, cioè il contante iniziale del conto oppure il budget **attuale** della strategia o del gruppo;
+  - `yield`: netto delle posizioni chiuse diviso il loro costo, commissioni comprese;
+  - `win_rate`: vinte su vinte più perse. In pari e mercati annullati (`void`) non contano; un annullato non interrompe una serie;
+  - `profit_factor`: somma dei guadagni diviso somma delle perdite; senza perdite è `null`;
+  - `max_drawdown`: la discesa più grande del netto realizzato dal suo massimo, a partire da zero all'inizio del periodo. Le perdite di
+    posizioni aperte non ci sono: stanno in `report`;
+  - `entry_slippage`: quanto gli acquisti della regola sono costati più (o meno, se negativo) del miglior prezzo al momento della
+    decisione, senza commissioni. Vale per gli acquisti dalla versione che lo registra: `entries_with_slippage` dice quanti sono.
+
+  Ciò che non si può dire è `null`, mai zero. Gli importi sono arrotondati a sei decimali solo qui. Oltre 500 righe o 1000 giorni
+  `rows_found` e `curve_days` dicono quanti sono in tutto; per giorno e mese restano i più recenti. Sport e campionato non sono
+  registrati con le operazioni, quindi non ci sono;
+- `positions` (sola lettura): le stesse posizioni chiuse una per una, a pagine, con `csv` anche come testo CSV (intestazione solo nella prima);
 - `duplicate` crea una strategia ferma con le impostazioni di un'altra, sullo stesso mercato o
   su un altro già registrato; `duplicate_group` copia le impostazioni di un gruppo. Quote,
   risultati, copertura, mercati e ricerca automatica non si copiano, e il budget va di nuovo
