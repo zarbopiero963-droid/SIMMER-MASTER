@@ -460,6 +460,13 @@ class CopyTests(Base):
             shutil.rmtree(self.folder)
             self.folder.mkdir(0o700)
 
+    def test_a_copy_that_failed_is_not_remembered_as_made(self):
+        """#300 R4 4: two of them would have kept the program from trying again."""
+        made = []
+        with patch.object(copies_module, "backup", side_effect=OSError("full")), self.assertRaises(OSError):
+            backup_and_prune(self.config, self.folder, 1, now_ms=5, made=made)
+        self.assertEqual((made, copies_module._made(self.config, self.folder)[1]), ([], []))
+
     def test_a_record_that_cannot_be_written_does_not_stop_the_oldest_from_going(self):
         """#300 R2 5"""
         file = copies_module._made(self.config, self.folder)[0]

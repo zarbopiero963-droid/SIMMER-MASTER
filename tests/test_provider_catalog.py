@@ -538,6 +538,32 @@ class ReadingTests(Base):
                     made.return_value.execute.side_effect = error
                     use()
 
+    def test_a_lock_that_cannot_be_opened(self):
+        """#300 R4 1"""
+        error = sqlite3.OperationalError("secret")
+        error.sqlite_errorcode = sqlite3.SQLITE_CANTOPEN
+        with patch.object(module.sqlite3, "connect", side_effect=error), self.assertRaisesRegex(CatalogError, "^FILE_NOT_OPENED$"), single_writer(self.folder):
+            pass
+
+    def test_what_is_forgotten_is_told_to_its_own_provider(self):
+        """#300 R4 3, 4: also with several goes, and when nothing is being read."""
+        self.read(FakeSX([sx_market("a"), sx_market("b", event="L2")]), "SX_BET")
+        held = sum(len(self.ids(kind)) for kind in ("SPORT", "LEAGUE", "EVENT", "MARKET"))
+        self.now += 40 * 24 * HOUR
+        self.read(FakeKalshi([event("E1")]))
+        with patch.object(module, "_GONE", 2):
+            for _ in range(20):
+                with patch.object(Catalog, "size", side_effect=[100, 1]):
+                    self.assertIn(self.catalog.make_room(95, now_ms=self.now, keep_days=30), (True, False))
+        self.assertEqual([len(self.ids(kind, provider="SX_BET")) for kind in ("LEAGUE", "EVENT", "MARKET")], [0, 0, 0])
+        self.assertEqual((self.last("SX_BET")["forgotten"], self.last()["forgotten"]), (held, 0))
+        self.assertEqual(self.ids("MARKET"), ["E1-1"])
+        self.read(FakeSX([sx_market("a")]), "SX_BET")
+        with patch.object(Catalog, "size", side_effect=[100, 0]):  # both at once
+            self.assertTrue(self.catalog.make_room(1, now_ms=self.now + 40 * 24 * HOUR, keep_days=30))
+        self.assertEqual(self._all(), [])
+        self.assertEqual((self.last("SX_BET")["forgotten"], self.last()["forgotten"]), (6, 7))
+
     def test_a_file_that_cannot_be_made(self):
         """#300 R3 3"""
         self.catalog.path.unlink()

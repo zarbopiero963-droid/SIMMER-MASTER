@@ -118,7 +118,12 @@ def _ours(folder, name):
 @contextmanager
 def single_writer(folder):
     """True for one program at a time. SQLite holds the lock, on every system, and the system drops it with the process."""
-    with closing(sqlite3.connect(_ours(folder, _LOCK), timeout=1, isolation_level=None)) as con:  # a client can be looking at it: see running()
+    path = _ours(folder, _LOCK)
+    try:
+        opened = sqlite3.connect(path, timeout=1, isolation_level=None)  # a client can be looking at it: see running()
+    except sqlite3.Error as exc:
+        raise CatalogError(_told(exc, "LOCK_UNREADABLE")) from None
+    with closing(opened) as con:
         try:
             con.execute("BEGIN EXCLUSIVE")
         except sqlite3.DatabaseError as exc:
@@ -235,7 +240,9 @@ class Catalog:
             for start in range(0, len(rows), _GONE):
                 with self._changing() as con:
                     self._forget(con, part := rows[start:start + _GONE])
-                    con.execute("UPDATE readings SET forgotten=forgotten+? WHERE id=?", (sum(row[3] for row in part), self._under_way[2]))
+                    for provider in {row[0] for row in part if row[3]}:  # told where its own readings are, whoever needed the room
+                        con.execute("UPDATE readings SET forgotten=forgotten+? WHERE id=(SELECT max(id) FROM readings WHERE provider=?)",
+                                    (sum(row[3] for row in part if row[0] == provider), provider))
         return True
 
     @staticmethod
