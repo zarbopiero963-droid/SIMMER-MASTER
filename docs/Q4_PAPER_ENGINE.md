@@ -73,8 +73,8 @@ Che cosa fa:
   Lo stesso vale per una vendita già decisa se un cashout vende tutto prima del book successivo: la sua `ONCE` è consumata;
 - sul book in cui una **protezione** (stop loss, take profit, trailing stop, durata massima) chiude la posizione la regola non
   decide e non si consuma. **Senza `cooldown_minutes`, quindi, un acquisto `ONCE` non ancora usato può ricomprare già dai book
-  successivi, se la sua condizione è ancora vera**, come farebbe una regola senza `ONCE`: per evitarlo serve una pausa. Se invece a
-  chiudere è una vendita della regola, un secondo ramo di vendita `ONCE` vero su quel book si consuma senza quote;
+  successivi, se la sua condizione è ancora vera**, come farebbe una regola senza `ONCE`. Una pausa lo rimanda soltanto: quando finisce, se la condizione è ancora vera, compra;
+- **senza quote un ramo di vendita non decide**: non si consuma e non ferma i rami sotto di esso;
 - `entry_hours` (facoltativo): la regola compra solo nella fascia indicata, per esempio
   `{"from": "18:00", "to": "23:30", "zone": "Europe/Rome", "days": [6, 7]}`. Fuori fascia:
   `OUTSIDE_HOURS`, come durante un incidente: l'acquisto non si consuma, una vendita senza quote nemmeno, e i rami di vendita sotto
@@ -136,6 +136,10 @@ Che cosa fa:
   e un `CROSS` avvenuto nel frattempo è perso. I dati della partita, se li usano solo regole spente, non sono più
   chiesti al provider. Le regole spente sono in `report`, `settings.off`. **Spegnere una regola di
   vendita lascia la posizione senza quell'uscita.** Copertura: `ENGINE_HEDGE`; regola inesistente: `ENGINE_RULE`;
+- `order_rules` cambia l'ordine delle regole, anche a strategia attiva; `order_group_rules` fa lo stesso per tutti i mercati di
+  un gruppo e per quelli aggiunti dopo. `rules` elenca **tutti** gli `id`, spente comprese, una volta sola, altrimenti `ENGINE_RULE`.
+  L'ordine è la priorità: su ogni book agisce la prima regola che può. Ognuna tiene la propria memoria (`ONCE`, `FOR`,
+  `CROSS`) e una decisione già presa resta. Il nuovo ordine vale dal primo book successivo;
 - `create_hedge`: una strategia separata, con budget e conti propri, che compra
   l'esito opposto dello stesso mercato quando la principale ha perso `loss`, fino a
   `ratio` volte le sue quote. Vende tutto quando la principale è a zero;

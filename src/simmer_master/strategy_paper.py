@@ -397,6 +397,49 @@ class PaperStrategyEngine:
                         (_json(json.loads(row["spec"]) | {"off": off}), row["pending"] if stays else None, row["id"]))
         return off
 
+    def order_rules(self, strategy, *, rules, now_ms):
+        """Give the rules another order, also while running: the first one that can act wins. Each keeps its memory,
+        and what was already decided stays decided."""
+        with self._ledger._connect() as con:
+            row = self._row(con, strategy)
+            spec = json.loads(row["spec"])
+            if "hedge" in spec:
+                raise EngineError("ENGINE_HEDGE")
+            if "group" in spec:
+                raise EngineError("ENGINE_GROUP")  # its settings are those of the group
+            if row["state"] == "REMOVED":
+                raise EngineError("ENGINE_TRANSITION")
+            before, _ = self._order(con, [row], spec, rules)
+            self._event(con, row["id"], _ts(now_ms), "RULES_ORDERED", detail={"before": before, "after": rules})
+
+    def order_group_rules(self, group, *, rules, now_ms):
+        """The same for every market of a group, and for those added later."""
+        with self._ledger._connect() as con:
+            group, spec, state = self._group(con, group)
+            if state == "REMOVED":
+                raise EngineError("ENGINE_TRANSITION")
+            before, recipe = self._order(con, [row for row in self._members(con, group) if row["state"] != "REMOVED"
+                                               and "hedge" not in json.loads(row["spec"])], spec, rules)
+            con.execute("UPDATE ps_groups SET spec=? WHERE id=?", (_json(spec | {"recipe": recipe}), group))
+            self._event(con, None, _ts(now_ms), "GROUP_RULES_ORDERED", detail={"group": group, "before": before, "after": rules})
+
+    @staticmethod
+    def _order(con, rows, spec, rules):
+        """(the order before, the recipe after)"""
+        before = [branch["id"] for branch in spec["recipe"]["branches"]]
+        if type(rules) is not list or any(type(rule) is not str for rule in rules) or sorted(rules) != sorted(before):
+            raise EngineError("ENGINE_RULE")
+        places = [before.index(rule) for rule in rules]
+
+        def moved(values):
+            return [values[place] for place in places]
+        for row in rows:
+            own = json.loads(row["spec"])
+            own["recipe"]["branches"] = moved(own["recipe"]["branches"])
+            con.execute("UPDATE ps_strategies SET spec=?,rules=? WHERE id=?", (
+                _json(own), row["rules"] and _json(moved(json.loads(row["rules"]))), row["id"]))
+        return before, spec["recipe"] | {"branches": moved(spec["recipe"]["branches"])}
+
     # Groups: one configuration, several markets, one budget ---------------
 
     def create_group(self, group, *, recipe, budget, market_budget, max_markets, now_ms, **settings):
@@ -1097,9 +1140,10 @@ class PaperStrategyEngine:
         at = _EPOCH + timedelta(milliseconds=stamp)
         if not refused and self._cooling(con, row, spec, now_ms):  # as outside the hours: the rule is not spent
             refused = "COOLDOWN"
-        # Nor is a sale, which without shares would be spent for nothing and be missing from the next position.
-        closed = _EXITS & set(outcome)  # on this very book: nothing is decided
-        refuse = (("buy", "sell") if closed or refused and not Fraction(self._row(con, row["id"])["qty"]) else ("buy",) if refused else ())
+        # A sale is never decided without shares: it would be spent for nothing, and stop the branches below it.
+        # On the book on which a protection sold everything nothing is decided at all.
+        held = Fraction(self._row(con, row["id"])["qty"])
+        refuse = (() if held else ("sell",)) + (("buy",) if refused or _EXITS & set(outcome) else ())
         action, _, examined, _ = stream.advance(self._fields(bids, asks, at) | game, at=at, refuse=refuse,
                                                off=spec.get("off", ()))
         decided = None
