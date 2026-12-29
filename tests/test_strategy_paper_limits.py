@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 from fractions import Fraction as F
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from simmer_master import strategy_paper as module
 from simmer_master.strategy_paper import EngineError, _closed
@@ -343,14 +343,53 @@ class LimitTests(EngineTests):
         self.step(5)
         self.assertEqual(self.step(6)["s"][0], "BUY_FILLED")
         self.engine.cashout("s", quantity=self.of("s")["quantity"], snapshot=book(7, bid="0.4"), now_ms=7000, request="all")
-        self.step(8)
-        self.assertEqual(self.step(9)["s"][0], "COOLDOWN")
+        self.assertEqual(self.step(8)["s"], ["COOLDOWN", "COOLDOWN"])  # the decision taken before the sale, and a new one
         self.restart()
         self.start(500)
-        self.step(605)
-        self.assertEqual(self.step(606)["s"][0], "COOLDOWN")
-        self.assertEqual(self.step(607)["s"][0], "BUY_FILLED")
+        self.assertEqual([self.step(second)["s"] for second in (606, 607)], [["COOLDOWN"], ["DECIDED"]])
         self.assertEqual(self.step(608)["s"][0], "BUY_FILLED")
+
+    def test_a_once_rule_buys_when_the_pause_ends(self):
+        """#280 R1 N2."""
+        self.add("s", recipe(branch({"op": "ONCE", "condition": cond("LTE", 400000)}, name="low"),
+                             branch({"op": "ONCE", "condition": cond("GTE", 500000)}, name="high")), budget="50", cap="1000", cooldown_minutes=1)
+        self.step(1), self.step(2)
+        self.engine.cashout("s", quantity=self.of("s")["quantity"], snapshot=book(3, bid="0.4"), now_ms=3000, request="all")
+        cheap = dict(ask="0.4", bid="0.3")
+        self.assertEqual([self.step(second, **cheap)["s"] for second in (4, 62, 63)], [["COOLDOWN"], ["COOLDOWN"], ["DECIDED"]])
+        self.assertEqual(self.step(64, **cheap)["s"][0], "BUY_FILLED")
+
+    def test_an_old_purchase_of_nothing_is_not_a_closed_position(self):
+        """#280 R1 N4."""
+        self.add("s", ALWAYS, cooldown_minutes=10)
+        rows = lambda *found: Mock(execute=Mock(return_value=[*found]))
+        self.assertEqual(self.engine._turns(rows((1, "BUY", "0")), "s"), (1, None))
+        self.assertEqual(self.engine._turns(rows((1, "BUY", "0"), (2, "BUY", "3"), (3, "SELL", "3")), "s"), (2, 3))
+
+    def test_the_game_is_not_asked_for_rules_switched_off(self):
+        """#280 R1 N1."""
+        self.add("s", recipe(branch({"op": "GTE", "field": "goals_home", "value": 1}, name="goals"),
+                             branch({"op": "GTE", "field": "minutes_to_start", "value": 1}, name="start"), branch(cond("GT", 0), name="price")))
+        self.assertEqual(self.engine.wants_game([TOKEN]), (True, True))
+        self.engine.switch_rule("s", rule="goals", on=False, now_ms=1000)
+        self.assertEqual(self.engine.wants_game([TOKEN]), (False, True))
+        self.engine.switch_rule("s", rule="start", on=False, now_ms=1000)
+        self.assertEqual(self.engine.wants_game([TOKEN]), (False, False))
+        self.engine.switch_rule("s", rule="goals", on=True, now_ms=1000)
+        self.assertEqual(self.engine.wants_game([TOKEN]), (True, False))
+
+    def test_a_decision_that_does_not_say_whose_it_is_is_withdrawn(self):
+        """#280 R1 N5: a decision of version 4, and a strategy that is gone."""
+        self.add("s", ALWAYS)
+        self.step(1)
+        with self.engine._ledger._connect() as con:
+            con.execute("UPDATE ps_strategies SET pending=json_remove(pending,'$.rule')")
+        self.engine.switch_rule("s", rule=ALWAYS["branches"][0]["id"], on=False, now_ms=1000)
+        self.assertFalse(self.of("s")["waiting"])
+        self.engine.change("s", "stop", now_ms=1000)
+        self.engine.change("s", "remove", now_ms=1000)
+        with self.assertRaisesRegex(EngineError, "^ENGINE_TRANSITION$"):
+            self.engine.switch_rule("s", rule=ALWAYS["branches"][0]["id"], on=True, now_ms=1000)
 
     def test_the_depth_of_the_whole_book_in_a_rule(self):
         self.add("s", recipe(branch({"op": "AND", "children": [{"op": "GTE", "field": "ask_depth", "value": 30}, {"op": "GTE", "field": "bid_depth", "value": 12}]})))

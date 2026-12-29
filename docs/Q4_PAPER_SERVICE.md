@@ -374,7 +374,7 @@ non è in questa tabella viene rifiutato.
 - **`minutes_to_start`** è l'orario in calendario, non il fischio d'inizio: con un ritardo diventa negativo a partita non
   cominciata, e se il provider sposta la partita segue il nuovo orario. Esempio: solo nell'ultima ora prima dell'inizio, `BETWEEN` 0 e 59 (a 60 minuti e mezzo il valore è ancora 60). Fonte Polymarket:
   orario del mercato, solo se il suo unico evento pubblica lo stesso; letto ogni 15 secondi circa; una risposta con `updatedAt` più vecchio di una già vista è ignorata. Fonte Kalshi: `start_date`
-  dell'unica `milestone` dell'evento; letto ogni 5 minuti circa, o dopo un minuto se la lettura fallisce; anche qui una pagina con `last_updated_ts` più vecchio è ignorata.
+  dell'unica `milestone` dell'evento; letto ogni 5 minuti circa, o dopo un minuto se la lettura fallisce o l'orario non è pubblicato; anche qui una pagina con `last_updated_ts` più vecchio è ignorata.
   Quest'ordine resta se il feed si riapre, non dopo un riavvio del programma. Se manca la condizione è sconosciuta (`GAME_UNAVAILABLE`,
   codice `START_UNKNOWN`); se la lettura fallisce l'ultimo orario vale ancora 10 minuti.
 - **Ordine dei rami:** si valutano dall'alto e un ramo sconosciuto ferma quelli sotto. Mettere le regole sulla partita

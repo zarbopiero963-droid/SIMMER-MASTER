@@ -64,7 +64,8 @@ Che cosa fa:
   book che assorba tutta la quantità e dopo la vendita la regola può comprare di nuovo;
 - `cooldown_minutes` (facoltativo): dopo che una vendita ha chiuso la posizione, nessun nuovo
   ingresso della regola per questi minuti (`COOLDOWN`). Vale per ogni strategia, quindi per ogni mercato di un
-  gruppo separatamente, anche dopo un riavvio; un nuovo `start` non lo azzera;
+  gruppo separatamente, anche dopo un riavvio; un nuovo `start` non lo azzera. Durante la pausa la regola non si
+  consuma, come fuori fascia oraria; un acquisto già deciso prima della chiusura invece è perso;
 - `entry_hours` (facoltativo): la regola compra solo nella fascia indicata, per esempio
   `{"from": "18:00", "to": "23:30", "zone": "Europe/Rome", "days": [6, 7]}`. Fuori fascia:
   `OUTSIDE_HOURS`, come durante un incidente: l'acquisto non si consuma e i rami di vendita sotto
@@ -122,8 +123,9 @@ Che cosa fa:
 - `switch_rule` spegne o riaccende una sola regola, indicata dal suo `id`, anche a strategia attiva;
   `switch_group_rule` fa lo stesso per tutti i mercati di un gruppo e per quelli aggiunti dopo. Una regola spenta è saltata
   anche quando il suo dato manca, quindi non blocca quelle sotto; ordine e memoria delle altre restano.
-  La sua decisione in attesa è annullata. Continua a osservare: riaccesa, un `FOR` può essere già maturo
-  e un `CROSS` avvenuto nel frattempo è perso. Le regole spente sono in `report`, `settings.off`. **Spegnere una regola di
+  La sua decisione in attesa è annullata. Continua a osservare i prezzi: riaccesa, un `FOR` può essere già maturo
+  e un `CROSS` avvenuto nel frattempo è perso. I dati della partita, se li usano solo regole spente, non sono più
+  chiesti al provider. Le regole spente sono in `report`, `settings.off`. **Spegnere una regola di
   vendita lascia la posizione senza quell'uscita.** Copertura: `ENGINE_HEDGE`; regola inesistente: `ENGINE_RULE`;
 - `create_hedge`: una strategia separata, con budget e conti propri, che compra
   l'esito opposto dello stesso mercato quando la principale ha perso `loss`, fino a
