@@ -284,8 +284,30 @@ che prevale su `OK`. Un errore non viene cancellato dal successo di un
 altro conto né durante un tentativo non ancora confermato. `OK` indica
 l'ultimo controllo/conferma del canale, non la completezza di tutta la
 coda. Un canale bloccato o chiuso non ferma il programma. Invii esterni
-(posta, Telegram) non ci sono: richiederebbero una credenziale e
-un protocollo idempotente verificato.
+(posta, Telegram, webhook) non ci sono, per scelta del proprietario.
+
+### Storico, livelli e scelta degli avvisi
+
+`notifications` legge lo storico persistente di un conto, anche a programma fermo e da più lettori insieme.
+
+- **Livello.** `CRITICAL` chiede qualcuno adesso: rifiuto di un provider (`FEED_DENIED`), incidente aperto o cambiato, risultato
+  inutilizzabile, blocco generale, valutazione rifiutata, poco spazio (`ROOM_LOW`), arresto con un motivo, avvio dopo un arresto
+  anomalo, book troppo sottile per calcolare le protezioni. Tutto il resto è `ORDINARY`, stop loss compreso: è il motore che fa il suo lavoro.
+- **Ripresa.** Il lettore conserva `cursor` e richiede con `after`: non perde e non ripete nulla, anche dopo una disconnessione o un
+  riavvio. L'identità di un avviso è la coppia conto/`seq`. Un cursore oltre la fine è `ENGINE_PAGE`: il registro è stato ripristinato da
+  una copia, si riparte da 0. Se dopo il ripristino il registro ha già superato il vecchio cursore il rifiuto non c'è: fa fede l'avviso
+  `SERVICE_RESTORED`.
+- **Filtri.** `level`, `kinds`, `strategy`, `from_ms` compreso, `to_ms` escluso; `chosen: true` toglie ciò che l'operatore ha spento.
+- **Non eseguito** (`NOT_EXECUTED`, con `reason`): un budget, un limite, la commissione massima o un esito opposto hanno fermato un acquisto. È
+  detto una volta per strategia e motivo, fino al prossimo scambio o a un nuovo `start`. Una strategia già piena, in pausa o al limite
+  al minuto non è un avviso: resta nell'ultimo esito di `report`.
+- **Poco spazio.** `ROOM_LOW` arriva quando mancano meno di 128 MiB alla soglia di memoria o disco, prima dell'arresto; torna solo dopo essere
+  risaliti di 256 MiB sopra la soglia. Senza soglie non c'è.
+- **Scelta** (`choose_notices`, permesso `run`): `mute` elenca i tipi ordinari da non consegnare; quelli critici non si possono spegnere. Lo
+  storico resta completo. Ciò che è stato scritto mentre un tipo era spento non viene consegnato quando si riaccende.
+- **Riepilogo** (`summary`: `DAILY` o `WEEKLY`, altrimenti nessuno): un avviso `SUMMARY` alla fine di ogni giorno, o settimana dal lunedì, in UTC, con
+  netto realizzato, commissioni, posizioni chiuse, acquisti non eseguiti e incidenti. Il primo parte dalla scelta; dopo un'assenza ce n'è uno
+  solo per tutto il periodo.
 
 Se un altro processo tiene occupato il registro, la lettura degli avvisi attende
 al massimo 0,05 s e la conferma 0,5 s per conto, invece di 5 s: feed e protezioni

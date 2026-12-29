@@ -577,7 +577,7 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
             main(["--config", str(self.config), "--grants", str(self.grants), "--client", "me"])
 
     def test_every_operator_action_has_one_tool_with_the_same_fields(self):
-        self.assertEqual(set(ACTIONS) - {"status", "halt_all"}, set(_REQUESTS))
+        self.assertEqual(set(ACTIONS) - {"status", "halt_all", "accounts"}, set(_REQUESTS))
         for action, (needed, optional) in _REQUESTS.items():
             _, _, fields, may = ACTIONS[action]
             self.assertEqual((set(fields) - set(may), set(may)), (needed, optional), action)

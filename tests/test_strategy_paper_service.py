@@ -1967,11 +1967,11 @@ class KalshiTests(ServiceCase):
                     await self.until(lambda: "STOP_LOSS" in self.kinds(engine))
                     await self.until(lambda: program.status()["notices"] == seen)
                 self.assertEqual(self.kinds(engine)[-1], "SERVICE_STOPPED")
-                self.assertEqual(engine.undelivered()[0]["kind"], "SERVICE_STARTED")  # nothing is lost
+                self.assertEqual(engine.undelivered()[0]["kind"], "RUNNING")  # nothing is lost: the start of the strategy came first
                 told, program = [], self.service(kalshi=engine)
                 program.notify = told.append
                 await program._last_notices()
-                self.assertEqual((told[0]["kind"], told[-1]["kind"], program.notices), ("SERVICE_STARTED", "SERVICE_STOPPED", "OK"))
+                self.assertEqual((told[0]["kind"], told[-1]["kind"], program.notices), ("RUNNING", "SERVICE_STOPPED", "OK"))
 
     async def test_a_changing_book_trades_only_on_what_both_reads_offered(self):
         """In a game being played two reads are hardly ever equal; protections must not wait for that."""

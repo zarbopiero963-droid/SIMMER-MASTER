@@ -720,6 +720,7 @@ def direct_readers():
 
 # Program -----------------------------------------------------------------
 
+_SUMMARY_EVERY_S = 60  # how often it is looked at whether a day or a week has ended
 _CHECK_EVERY_S, _SHORT_READS = 10, 3  # one low reading is not a shortage
 _STOP_TRIES = 5  # for all the accounts together, 5 s each: a stop has little time
 _START_MARGIN_MIB = 128  # more than the floor is asked to start, or it would go up and down
@@ -944,6 +945,16 @@ class PaperService:
             task.result()  # an accounting error stops the program; a busy ledger is tried again
         self.telling = asyncio.create_task(self._send())
 
+    def _warn(self, code):
+        """In every account, because each has its own readers; a busy one is not waited for."""
+        done = True
+        for _, _, engine in self.accounts.values():
+            try:
+                self.guard(engine.note, "ROOM_LOW", now_ms=self.clock(), code=code, left_mib=self.left)
+            except FeedError:
+                done = False
+        return done
+
     def _notice_state(self, account, state):
         self._notice_states[account] = state
         values = self._notice_states.values()
@@ -1050,18 +1061,27 @@ class PaperService:
             # the operator, or a consent given beforehand, must recover first.
             raise AccountingStopped("UNCLEAN_SERVICE_STATE")
         self.searching = asyncio.create_task(self._select())
-        checked, low = float("-inf"), 0
+        checked, low, told, summed = float("-inf"), 0, False, float("-inf")
         try:
             while not stop.is_set():
                 if self.room is not None and time.monotonic() - checked >= _CHECK_EVERY_S:
                     checked, self.left = time.monotonic(), self.room.look()
                     code = self.room.short(self.left)
                     low = low + 1 if code else 0
+                    if near := self.room.short(self.left, _START_MARGIN_MIB):
+                        if not told:  # before the stop, while an operator can still do something
+                            told = self._warn(near)
+                    elif not self.room.short(self.left, 2 * _START_MARGIN_MIB):
+                        told = False  # well above again: the next time is told too
                     if low >= _SHORT_READS:
                         self.stopped_for = code  # in order, while there is still room to write how it ended
                         break
                 with suppress(FeedError):  # ledger busy: try again next round
                     self._arrange()
+                    if time.monotonic() - summed >= _SUMMARY_EVERY_S:
+                        for _, _, engine in self.accounts.values():
+                            self.guard(engine.summarize, now_ms=self.clock())
+                        summed = time.monotonic()
                     self._tell()
                 self.guard(self.publish, self.status())
                 with suppress(TimeoutError):
@@ -1123,6 +1143,7 @@ _REQUESTS = {
     "results": (set(), {"strategy", "group", "from_ms", "to_ms", "by"}),
     "positions": (set(), {"strategy", "group", "from_ms", "to_ms", "after", "limit", "csv"}),
     "report": (set(), set()), "events": (set(), {"after", "limit", "notices"}), "incidents": (set(), {"limit"}),
+    "notifications": (set(), {"after", "limit", "level", "kinds", "strategy", "from_ms", "to_ms", "chosen"}), "choose_notices": (set(), {"mute", "summary"}),
     "markets": (set(), set()), "digest": (set(), set()), "digest_seen": ({"through"}, set()),
 }
 
@@ -1153,7 +1174,7 @@ def operate(engine, provider, request, *, now, client=""):
         return engine.change(values["strategy"], action, now_ms=now)
     if action == "cashout":
         return engine.ask_cashout(values.pop("strategy"), **values, now_ms=now)
-    if action in ("halt", "release", "limit_account", "share_budget", "unshare_budget"):
+    if action in ("halt", "release", "limit_account", "share_budget", "unshare_budget", "choose_notices"):
         return getattr(engine, action)(**values, now_ms=now)
     if action == "digest":
         state = read_status(engine._ledger.root, now=now)  # an old summary can look fine while nothing is running

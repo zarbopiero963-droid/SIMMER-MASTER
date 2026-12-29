@@ -72,12 +72,15 @@ _ADDED = (
     "CREATE TABLE IF NOT EXISTS ps_account (id INTEGER PRIMARY KEY CHECK(id=1), spec TEXT NOT NULL)",
     # One budget for strategies and groups that an operator chose, over their own.
     "CREATE TABLE IF NOT EXISTS ps_pools (id TEXT PRIMARY KEY, spec TEXT NOT NULL)",
+    # Which notices an operator does not want, and what a strategy was already told it could not do in this position.
+    "CREATE TABLE IF NOT EXISTS ps_choice (id INTEGER PRIMARY KEY CHECK(id=1), spec TEXT NOT NULL)",
+    "CREATE TABLE IF NOT EXISTS ps_refused (strategy TEXT NOT NULL, reason TEXT NOT NULL, PRIMARY KEY(strategy,reason))",
     # Up to where each client has confirmed the summary of what happened while it was away.
     "CREATE TABLE IF NOT EXISTS ps_digests (client TEXT PRIMARY KEY, seq INTEGER NOT NULL)",
     "CREATE UNIQUE INDEX IF NOT EXISTS ps_incident_open ON ps_incidents(token) WHERE closed IS NULL",
 )
 _NOTES = {"SERVICE_STARTED", "SERVICE_STOPPED", "SERVICE_RESTORED", "FEED_UP", "FEED_DOWN", "FEED_DENIED", "RESULT_UNUSABLE", "CLIENT_REQUEST",
-          "SELECTION_REFUSED", "GAME_UNAVAILABLE"}
+          "SELECTION_REFUSED", "GAME_UNAVAILABLE", "ROOM_LOW"}
 # SUSPENDED: no new entry and no rule, but stop loss, take profit, trailing stop and hedge keep working.
 _STATES = {"start": ({"STOPPED", "SUSPENDED"}, "RUNNING"), "suspend": ({"RUNNING"}, "SUSPENDED"),
            "stop": ({"RUNNING", "SUSPENDED"}, "STOPPED"), "remove": ({"STOPPED"}, "REMOVED")}
@@ -88,7 +91,16 @@ _EXITS = set(_ORDERED)
 # What an operator wants to know without asking.
 _NOTICES = ("SERVICE_STARTED", "SERVICE_STOPPED", "SERVICE_RECOVERED", "SERVICE_RESTORED", "FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "INCIDENT_CLOSED",
             *_ORDERED, "HEDGE", "HEDGE_CLOSED", "CASHOUT", "RULE", "SETTLED",
-            "RESULT_UNUSABLE", "MARKET_SELECTED", "SELECTION_REFUSED", "HALTED", "RELEASED", "EVALUATION_DENIED")
+            "RESULT_UNUSABLE", "MARKET_SELECTED", "SELECTION_REFUSED", "HALTED", "RELEASED", "EVALUATION_DENIED",
+            "NOT_EXECUTED", "ROOM_LOW", "SUMMARY", "RUNNING", "SUSPENDED", "STOPPED", "REMOVED")
+# Those that ask for somebody now: they cannot be turned off. Some kinds are critical only with a certain detail.
+_CRITICAL = ("FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "RESULT_UNUSABLE", "HALTED", "EVALUATION_DENIED", "ROOM_LOW")
+_IS_CRITICAL = ("(kind IN (%s) OR kind='SERVICE_STARTED' AND json_extract(detail,'$.after_crash') OR kind='SERVICE_STOPPED' AND json_extract(detail,'$.code')"
+                " IS NOT NULL OR kind='NOT_EXECUTED' AND json_extract(detail,'$.reason')='EXIT_DEPTH_INSUFFICIENT')" % ",".join(f"'{kind}'" for kind in _CRITICAL))
+# Told once for each position: a limit that stopped a purchase, or a book too thin to work out the protections.
+_TOLD = {"BUDGET", "GROUP_BUDGET", "MARKET_BUDGET", "SHARED_BUDGET", "MAX_FEE", "OPPOSITE_HELD", "OPPOSITE_UNKNOWN", "DAILY_TARGET", "DRAWDOWN",
+         "LOSSES_IN_A_ROW", "WINS_IN_A_ROW", "ACCOUNT_OPEN_COST", "ACCOUNT_MIN_CASH", "ACCOUNT_POSITIONS", "EXIT_DEPTH_INSUFFICIENT",
+         *(prefix + name for prefix in ("", "ACCOUNT_") for name in ("DAILY_LOSS", "WEEKLY_LOSS", "MONTHLY_LOSS", "ENTRIES_DAY"))}
 # Patience with a ledger another process holds: feeds and protections wait meanwhile, notices are tried again.
 _NOTICE_READ_S, _NOTICE_CONFIRM_S = 0.05, 0.5
 DENIALS = ("REFUSED", "REVOKED", "PERMANENT")  # only an operator's new start asks the provider again
@@ -867,6 +879,8 @@ class PaperStrategyEngine:
                 raise EngineError("ENGINE_HEDGE")  # remove its hedge first
             con.execute("DELETE FROM ps_hedges WHERE strategy=?", (row["id"],))
         con.execute("UPDATE ps_strategies SET state=?,pending=NULL WHERE id=?", (target, row["id"]))
+        if verb == "start":
+            con.execute("DELETE FROM ps_refused WHERE strategy=?", (row["id"],))
         self._event(con, row["id"], _ts(now_ms), target)
 
     def cashout(self, strategy, *, quantity, snapshot, now_ms, request):
@@ -1224,6 +1238,9 @@ class PaperStrategyEngine:
         con.execute("INSERT INTO ps_last VALUES (?,?,?,?,NULL,NULL,?) ON CONFLICT(strategy) DO UPDATE SET"
                     " stamp=excluded.stamp,bid=excluded.bid,ask=excluded.ask,outcome=excluded.outcome",
                     (row["id"], snapshot.event_ms, str(bids[0][0]) if bids else None, str(asks[0][0]) if asks else None, _json(outcome)))
+        for reason in outcome:
+            if reason in _TOLD and con.execute("INSERT OR IGNORE INTO ps_refused VALUES (?,?)", (row["id"], reason)).rowcount:
+                self._event(con, row["id"], now_ms, "NOT_EXECUTED", detail={"reason": reason, "book_ms": snapshot.event_ms})
         return outcome
 
     def _hedge(self, con, row, spec, snapshot, bids, asks, now_ms, blocked, _):
@@ -1571,6 +1588,8 @@ class PaperStrategyEngine:
         entries = 0 if not account[0] else row["entries"] + (side == "BUY" and filled > 0)
         con.execute("UPDATE ps_strategies SET qty=?,basis=?,realized=?,fees=?,entries=? WHERE id=?",
                     (*map(str, account), entries, row["id"]))
+        if filled:
+            con.execute("DELETE FROM ps_refused WHERE strategy=?", (row["id"],))
         if side == "SELL" and not account[0]:
             self._flat(con, row["id"])  # here, because the same book can open the next position
         old = con.execute("SELECT gain,peak FROM ps_gains JOIN ps_last USING(strategy) WHERE strategy=?", (row["id"],)).fetchone()
@@ -1738,7 +1757,7 @@ class PaperStrategyEngine:
         """Notices not yet confirmed with delivered(); a crash in between repeats them, never loses them."""
         with self._ledger._connect(wait_s=max(wait_s, _NOTICE_READ_S)) as con:
             last = con.execute("SELECT seq FROM ps_delivered").fetchone() or (0,)
-            return self._events(con, last[0], 100, True)
+            return self._events(con, last[0], 100, True, *self._chosen(con))
 
     def delivered(self, seq, *, wait_s=_NOTICE_CONFIRM_S):
         with self._ledger._connect(wait_s=max(wait_s, _NOTICE_CONFIRM_S)) as con:
@@ -1750,13 +1769,91 @@ class PaperStrategyEngine:
         with self._ledger._connect() as con:
             return self._events(con, after, limit, notices)
 
+    # Notices ------------------------------------------------------------
+
+    def choose_notices(self, *, now_ms, mute=(), summary=None):
+        """Which ordinary notices are not delivered, and how often a summary is written: DAILY, WEEKLY or never. It replaces the choice before.
+
+        Everything stays in the history. What was written while a kind was off is not delivered when it is on again."""
+        if (type(mute) not in (list, tuple) or any(type(kind) is not str for kind in mute) or len(set(mute)) != len(mute)
+                or not set(mute) <= set(_NOTICES) - set(_CRITICAL) or summary not in (None, "DAILY", "WEEKLY")):
+            raise EngineError("ENGINE_NOTICES")
+        now_ms = _ts(now_ms)
+        with self._ledger._connect() as con:
+            old, last = self._choice(con), con.execute("SELECT coalesce(max(seq),0) FROM ps_events").fetchone()[0]
+            spec = {"mute": sorted(mute), "from": old["from"] | dict.fromkeys(set(old["mute"]) - set(mute), last), "summary": summary,
+                    # The first summary starts from the choice, and a change of the rest does not move the next one.
+                    "since_ms": old["since_ms"] if summary == old["summary"] else now_ms}
+            con.execute("INSERT INTO ps_choice VALUES (1,?) ON CONFLICT(id) DO UPDATE SET spec=excluded.spec", (_json(spec),))
+            self._event(con, None, now_ms, "NOTICES_CHOSEN", detail={"mute": spec["mute"], "summary": summary})
+
     @staticmethod
-    def _events(con, after, limit, notices):
-        kinds = " AND kind IN (%s)" % ",".join("?" * len(_NOTICES)) if notices else ""
+    def _choice(con):
+        found = con.execute("SELECT spec FROM ps_choice").fetchone()
+        return json.loads(found[0]) if found else {"mute": [], "from": {}, "summary": None, "since_ms": None}
+
+    def _chosen(self, con):
+        choice = self._choice(con)
+        return (f" AND ({_IS_CRITICAL} OR kind NOT IN (SELECT value FROM json_each(?)) AND seq>coalesce((SELECT value FROM json_each(?) WHERE key=kind),0))",
+                (_json(choice["mute"]), _json(choice["from"])))
+
+    def notifications(self, *, after=0, limit=100, level=None, kinds=None, strategy=None, from_ms=None, to_ms=None, chosen=False):
+        """The history of the notices, oldest first. `seq` never changes and never comes back: a reader that asks again
+        with after=cursor loses and repeats nothing, also after it was away or the program was restarted."""
+        if (type(after) is not int or after < 0 or type(limit) is not int or not 1 <= limit <= 100 or type(chosen) is not bool
+                or level not in (None, "CRITICAL", "ORDINARY")):
+            raise EngineError("ENGINE_PAGE")
+        if kinds is not None and (type(kinds) not in (list, tuple) or not kinds or any(type(kind) is not str or kind not in _NOTICES for kind in kinds)):
+            raise EngineError("ENGINE_NOTICES")
+        where, values = "", []
+        if kinds is not None:
+            where, values = " AND kind IN (SELECT value FROM json_each(?))", [_json(list(kinds))]
+        if level is not None:
+            where += " AND " + ("" if level == "CRITICAL" else "NOT ") + f"coalesce({_IS_CRITICAL},0)"
+        for text, value in (("strategy=?", strategy), ("stamp>=?", from_ms), ("stamp<?", to_ms)):
+            if value is not None:
+                where, values = where + " AND " + text, [*values, identifier(value) if text == "strategy=?" else _ts(value)]
+        with self._ledger._connect() as con:
+            if chosen:
+                more, others = self._chosen(con)
+                where, values = where + more, [*values, *others]
+            last = con.execute("SELECT coalesce(max(seq),0) FROM ps_events").fetchone()[0]
+            if after > last:
+                raise EngineError("ENGINE_PAGE")  # of another ledger, or of one put back from a copy: start again from 0
+            rows = self._events(con, after, limit + 1, True, where, values)
+            critical = {seq for seq, in con.execute(f"SELECT seq FROM ps_events WHERE seq IN (SELECT value FROM json_each(?)) AND {_IS_CRITICAL}",
+                                                    (_json([row["seq"] for row in rows]),))}
+            page = [row | {"level": "CRITICAL" if row["seq"] in critical else "ORDINARY"} for row in rows[:limit]]
+            return {"notifications": page, "cursor": page[-1]["seq"] if len(rows) > limit else last, "more": len(rows) > limit,
+                    "choice": {name: value for name, value in self._choice(con).items() if name in ("mute", "summary")}}
+
+    def summarize(self, *, now_ms):
+        """Write the summary of the days (UTC) or weeks that have ended since the last one, if the operator asked for it; one also after a long absence."""
+        now_ms = _ts(now_ms)
+        with self._ledger._connect() as con:
+            choice = self._choice(con)
+            if choice["summary"] is None:
+                return False
+            until = _since(None if choice["summary"] == "DAILY" else "max_weekly_loss", now_ms)
+            last = con.execute("SELECT max(json_extract(detail,'$.to_ms')) FROM ps_events WHERE kind='SUMMARY'").fetchone()[0]
+            since = max(choice["since_ms"], last or 0)
+            if since >= until:
+                return False
+            counts = dict(con.execute("SELECT kind,count(*) FROM ps_events WHERE stamp>=? AND stamp<? GROUP BY kind ORDER BY kind", (since, until)))
+        total = self.results(from_ms=since, to_ms=until)["total"]
+        with self._ledger._connect() as con:
+            self._event(con, None, now_ms, "SUMMARY", detail={
+                "from_ms": since, "to_ms": until, **{name: total[name] for name in ("realized_net", "fees", "positions", "won", "lost", "even", "void")},
+                "not_executed": counts.get("NOT_EXECUTED", 0), "incidents": counts.get("INCIDENT_OPENED", 0), "denied": counts.get("FEED_DENIED", 0)})
+        return True
+
+    @staticmethod
+    def _events(con, after, limit, notices, where="", values=()):
+        kinds = (" AND kind IN (%s)" % ",".join("?" * len(_NOTICES)) if notices else "") + where
         return [{"seq": seq, "strategy": strategy, "at_ms": stamp, "kind": kind, "receipt": receipt,
                      **json.loads(detail)} for seq, strategy, stamp, kind, receipt, detail in con.execute(
                          f"SELECT * FROM ps_events WHERE seq>?{kinds} ORDER BY seq LIMIT ?",
-                         (after, *(_NOTICES if notices else ()), limit))]
+                         (after, *(_NOTICES if notices else ()), *values, limit))]
 
     # Internals ----------------------------------------------------------
 

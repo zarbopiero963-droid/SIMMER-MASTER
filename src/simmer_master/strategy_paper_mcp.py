@@ -77,6 +77,7 @@ _ACCOUNT = {"max_open_cost": _NUMBER | {"description": "Most the open positions 
             "max_entries_minute": {"type": "integer", "minimum": 1, "maximum": 1000, "description": "Most purchases of all rules in 60 seconds"},
             "max_entries_day": {"type": "integer", "minimum": 1, "maximum": 100000, "description": "The same since midnight UTC"},
             "refuse_opposite": {"type": "boolean", "enum": [True], "description": "No entry of a rule while another strategy holds the other outcome of the same market; hedges are not concerned"}}
+_KINDS = {"type": "array", "minItems": 1, "maxItems": 60, "items": _TEXT}
 _NAMES = {"type": "array", "maxItems": 100, "items": _TEXT}
 _ORDER = {"type": "array", "minItems": 1, "items": _TEXT, "description": "Every rule id once, in the new order"}
 _WHEN = ["side", "from_h", "within_h", "start"]
@@ -116,6 +117,17 @@ ACTIONS = {
                     {"through": {"type": "integer", "minimum": 0}}, ()),
     "events": ("read", "Recorded facts in order. notices=true keeps only what an operator should know.",
                {"after": {"type": "integer", "minimum": 0}, "limit": _COUNT, "notices": {"type": "boolean"}}, ("after", "limit", "notices")),
+    "notifications": ("read", "The history of the notices, oldest first, each with its level: CRITICAL asks for somebody now. Ask again with after=cursor:"
+                      " nothing is lost or repeated, also after a restart. ENGINE_PAGE for a cursor beyond the end: the ledger was put back from a copy, start from 0.",
+                      {"after": {"type": "integer", "minimum": 0}, "limit": _COUNT, "level": {"type": "string", "enum": ["CRITICAL", "ORDINARY"]},
+                       "kinds": _KINDS, "strategy": _TEXT, "from_ms": {"type": "integer", "minimum": 0}, "to_ms": {"type": "integer", "minimum": 0},
+                       "chosen": {"type": "boolean", "description": "Leave out the kinds that the operator turned off"}},
+                      ("after", "limit", "level", "kinds", "strategy", "from_ms", "to_ms", "chosen")),
+    "accounts": ("read", "The accounts this client may read, with provider and its permissions on each.", {}, ()),
+    "choose_notices": ("run", "Which ordinary notices the program does not deliver, and how often it writes a SUMMARY; it replaces the choice before."
+                       " Critical ones cannot be turned off, and everything stays in notifications.",
+                       {"mute": _KINDS | {"minItems": 0}, "summary": {"type": "string", "enum": ["DAILY", "WEEKLY"], "description": "By UTC days, or weeks from Monday"}},
+                       ("mute", "summary")),
     "incidents": ("read", "Feed failures, open ones first, with their class.", {"limit": _COUNT}, ("limit",)),
     "markets": ("read", "Local market names and the provider outcomes they are bound to.", {}, ()),
     "add_market": ("strategies", "Bind a local market name to one provider outcome, for ever.",
@@ -204,9 +216,12 @@ def permissions(path, client, *, now_s):
     return granted
 
 
+_EVERY = ("halt_all", "accounts")  # of every account that the client may use, so they name none
+
+
 def tool(action):
     permission, description, fields, optional = ACTIONS[action]
-    fields = fields if action == "halt_all" else {"account": _TEXT, **fields}
+    fields = fields if action in _EVERY else {"account": _TEXT, **fields}
     return types.Tool(name=_PREFIX + action, description="PAPER, simulated. " + description, inputSchema={
         "type": "object", "properties": fields, "required": [name for name in fields if name not in optional],
         "additionalProperties": False}, annotations=types.ToolAnnotations(
@@ -227,6 +242,12 @@ def management_server(config, grants, client, *, clock=time.time):
 
     def perform(name, args):
         action = name.removeprefix(_PREFIX)
+        if action == "accounts":
+            held = {account: names for account, names in allowed().items() if "read" in names}
+            if args or not held:
+                raise ServiceError("PAPER_DENIED")
+            return [{"account": row["account"], "provider": row["provider"], "permissions": sorted(held[row["account"]])}
+                    for row in load_config(config)["accounts"] if row["account"] in held]
         if action == "halt_all":
             mine = {account for account, held in allowed().items() if "halt" in held}
             if args or not mine:
