@@ -74,7 +74,9 @@ Che cosa fa:
 - sul book in cui una **protezione** (stop loss, take profit, trailing stop, durata massima) chiude la posizione la regola non
   decide e non si consuma. **Senza `cooldown_minutes`, quindi, un acquisto `ONCE` non ancora usato può ricomprare già dai book
   successivi, se la sua condizione è ancora vera**, come farebbe una regola senza `ONCE`. Una pausa lo rimanda soltanto: quando finisce, se la condizione è ancora vera, compra;
-- **senza quote un ramo di vendita non decide**: non si consuma e non ferma i rami sotto di esso;
+- **senza quote un ramo di vendita non decide e non si consuma**, ma se la sua condizione è vera ferma lo stesso i rami sotto di
+  esso: una vendita elencata prima di un acquisto lo impedisce finché resta vera, anche se è `ONCE`. **Il backtest invece consuma quella
+  `ONCE`**, e può quindi mostrare un acquisto successivo che PAPER non fa;
 - `entry_hours` (facoltativo): la regola compra solo nella fascia indicata, per esempio
   `{"from": "18:00", "to": "23:30", "zone": "Europe/Rome", "days": [6, 7]}`. Fuori fascia:
   `OUTSIDE_HOURS`, come durante un incidente: l'acquisto non si consuma, una vendita senza quote nemmeno, e i rami di vendita sotto
