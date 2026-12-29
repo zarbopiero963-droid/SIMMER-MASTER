@@ -241,6 +241,31 @@ class RiskTests(EngineTests):
             self.round(day * DAY + 1, "0.5"), self.round(day * DAY + 101, "0.5")
         self.assertEqual(len(self.engine._before), 6)
 
+    def test_the_periods_in_use_are_computed_once_a_day(self):
+        """#291 R1: at the weekend Monday and the first of the month are the oldest, and still needed."""
+        self.add("s", max_daily_loss="50", max_weekly_loss="50", max_monthly_loss="50")
+        real, replays = self.engine._accounts, []
+        self.engine._accounts = lambda *args: (len(args) > 1 and replays.append(args)) or real(*args)
+        for day in range(4, 18):  # from Monday 5 January 1970
+            self.round(day * DAY + 1, "0.5"), self.round(day * DAY + 101, "0.5")
+            replays.clear()
+            for second in (201, 301):
+                self.assertEqual(self.round(day * DAY + second, "0.5"), "BUY_FILLED")
+            self.assertEqual(replays, [], day)
+
+    def test_the_entries_of_another_strategy_and_the_result_at_the_first_instant(self):
+        self.add("t"), self.add("s", max_entries_minute=1, max_entries_day=1, start=False)
+        self.round(1, "0.5", "t")
+        self.engine.change("s", "start", now_ms=4000)
+        self.step(5)
+        self.assertEqual(self.step(6)["s"][0], "BUY_FILLED")
+        self.setUp()
+        self.add("s", max_daily_loss="1")
+        self.step(DAY - 2), self.step(DAY - 1)
+        self.engine.cashout("s", quantity="10", snapshot=book(DAY, bid="0.4", ask="0.95"), now_ms=DAY * 1000, request="a")
+        self.step(DAY + 1)
+        self.assertEqual(self.step(DAY + 2)["s"][0], "DAILY_LOSS")  # midnight is already the new day
+
     def test_no_limit_ever_stops_a_sale(self):
         self.add("s", stop_loss="0.5", max_daily_loss="0.1")
         self.step(1), self.step(2)

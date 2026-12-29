@@ -1264,8 +1264,7 @@ class PaperStrategyEngine:
         con.execute("INSERT INTO ps_last VALUES (?,?,NULL,NULL,?,?,'[]') ON CONFLICT(strategy) DO UPDATE SET"
                     " change=excluded.change,peak=excluded.peak", (row["id"], snapshot.event_ms, str(change), str(peak)))
         old = con.execute("SELECT gain FROM ps_gains WHERE strategy=?", (row["id"],)).fetchone()
-        # A purchase at a lower price is not a gain; one at a higher price takes away what the best exit no longer covers.
-        gained = max(change, min(Fraction(old[0]), peak * qty / basis - 1)) if old else change
+        gained = max(change, Fraction(old[0])) if old else change  # a purchase can only lower it: see _fill
         con.execute("INSERT OR REPLACE INTO ps_gains VALUES (?,?)", (row["id"], str(gained)))
         con.execute("UPDATE ps_hedges SET active=? WHERE parent=? AND active=0 AND ?", (
             snapshot.event_ms, row["id"], any(change <= -_decimal(loss) for loss, in con.execute(
@@ -1479,10 +1478,10 @@ class PaperStrategyEngine:
             first = con.execute("SELECT min(seq) FROM ps_events WHERE stamp>=?", (since_ms,)).fetchone()[0]
             if first is None:
                 return _ZERO
-            for old in sorted(self._before)[:-5]:
+            for old in list(self._before)[:-5]:  # the least recently used: the start of the month is old and still needed
                 del self._before[old]
             self._before[since_ms] = {name: account[2] for name, account in self._accounts(con, first - 1).items()}
-        before = self._before[since_ms]
+        before = self._before[since_ms] = self._before.pop(since_ms)
         return sum((Fraction(realized) - before.get(name, _ZERO) for name, realized in con.execute("SELECT id,realized FROM ps_strategies")
                     if names is None or name in names), _ZERO)
 
@@ -1505,6 +1504,12 @@ class PaperStrategyEngine:
                     (*map(str, account), entries, row["id"]))
         if side == "SELL" and not account[0]:
             self._flat(con, row["id"])  # here, because the same book can open the next position
+        old = con.execute("SELECT gain,peak FROM ps_gains JOIN ps_last USING(strategy) WHERE strategy=?", (row["id"],)).fetchone()
+        if side == "BUY" and old:
+            # At a lower price it is not a gain; at a higher one it takes away what the best exit no longer covers.
+            # Now, because the next books may not show what a full exit returns.
+            con.execute("UPDATE ps_gains SET gain=? WHERE strategy=?", (
+                str(min(Fraction(old[0]), Fraction(old[1]) * account[0] / account[1] - 1)), row["id"]))
         self._event(con, row["id"], now_ms, reason, receipt["sequence"], {
             "side": side, "book_ms": snapshot.event_ms, **{name: receipt[name] for name in ("status", "quantity", "gross", "fee")}, **extra})
         return receipt

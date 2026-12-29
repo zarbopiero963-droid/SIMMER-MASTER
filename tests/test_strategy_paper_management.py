@@ -520,6 +520,17 @@ class McpTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.ask(action, **extra), "PAPER_DENIED")
         self.assertEqual(self.files(), before)
 
+    async def test_the_guide_tells_every_permission(self):
+        """#291 R1: who grants reads this table."""
+        guide = (Path(__file__).parents[1] / "docs/Q4_PAPER_MANAGEMENT.md").read_text()
+        for permission in {row[0] for row in ACTIONS.values()}:
+            with self.subTest(permission):
+                line = next(line for line in guide.splitlines() if line.startswith(f"| `{permission}` | "))
+                self.assertEqual(set(line.split("|")[2].replace("`", "").replace(" ", "").split(",")),
+                                 {name for name, row in ACTIONS.items() if row[0] == permission})
+        self.grant("strategies")
+        self.assertEqual(await self.ask("limit_account"), "PAPER_DENIED")
+
     async def test_only_run_may_let_a_group_choose_markets(self):
         """#258 R1-10: the search can start markets."""
         for held in ("read", "strategies", "halt", "release"):
