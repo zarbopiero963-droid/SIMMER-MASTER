@@ -432,7 +432,7 @@ class LimitTests(EngineTests):
         self.add("t", two, budget="30", cap="1000")
         for at, ask, bid in ((11, "0.5", "0.4"), (12, "0.8", "0.7"), (13, "0.8", "0.7")):
             got = self.step(at, ask=ask, bid=bid)["t"]
-        self.assertEqual(got, ["SELL_FILLED", "NO_ACTION"])
+        self.assertEqual(got, ["SELL_FILLED"])  # the second sale is true here, and is kept
         for at, ask, bid in ((14, "0.5", "0.4"), (15, "0.8", "0.6"), (16, "0.8", "0.6")):
             got = self.step(at, ask=ask, bid=bid)["t"]
         self.assertEqual((got[0], self.of("t")["quantity"]), ("SELL_FILLED", "0"))
