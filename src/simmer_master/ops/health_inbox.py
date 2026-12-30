@@ -1,5 +1,7 @@
 """Private, local-only service-health incident inbox; no service or delivery actions."""
 
+import hashlib
+import hmac
 import json
 import os
 import stat
@@ -373,3 +375,23 @@ def query(directory, *, incident_id=None, kind=None, resolved=None, acknowledged
         and (acknowledged is None or row["acknowledged"] is acknowledged)
     ]
     return {"schema": state["schema"], "records": records, "matched": len(records)}
+
+
+def verify_backup(directory, expected_sha256):
+    """Check a pinned private schema1 backup without publishing or restoring anything."""
+    if (type(expected_sha256) is not str or len(expected_sha256) != 64
+            or any(c not in "0123456789abcdef" for c in expected_sha256)):
+        _fail("HEALTH_INBOX_BACKUP_PIN")
+    with _locked(directory) as fd:
+        if set(os.listdir(fd)) != {_BACKUP}:
+            _fail("HEALTH_INBOX_BACKUP_LAYOUT")
+        state, info, raw = _read_raw(fd, _BACKUP)
+        actual = hashlib.sha256(raw).hexdigest()
+        if not hmac.compare_digest(actual, expected_sha256):
+            _fail("HEALTH_INBOX_BACKUP_PIN")
+        _check_directory(directory, fd)
+        _named_file(fd, _BACKUP, info)
+        if set(os.listdir(fd)) != {_BACKUP}:
+            _fail("HEALTH_INBOX_BACKUP_LAYOUT")
+        return {"schema": state["schema"], "sha256": actual,
+                "retained": len(state["records"]), "verified": True}
