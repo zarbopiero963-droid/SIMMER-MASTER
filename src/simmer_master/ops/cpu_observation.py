@@ -16,8 +16,12 @@ def parse_cpu(raw: bytes) -> tuple[int, ...]:
     """Accept one aggregate record; per-CPU rows are not summed again."""
     if type(raw) is not bytes or not raw or len(raw) > _MAX_STAT:
         raise setup.SetupError("CPU_STAT_INVALID")
+    # Kernel stat records are ASCII and LF-delimited. Do not normalize other
+    # control characters (for example form-feed and vertical tab) into fields.
+    if any(c not in (9, 10) and not 32 <= c <= 126 for c in raw):
+        raise setup.SetupError("CPU_STAT_INVALID")
     rows = []
-    for line in raw.splitlines():
+    for line in raw.split(b"\n"):
         tokens = line.split()
         if tokens[:1] == [b"cpu"]:
             rows.append(tokens)
