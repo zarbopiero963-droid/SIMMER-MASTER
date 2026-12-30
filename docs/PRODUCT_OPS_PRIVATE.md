@@ -387,6 +387,10 @@ per delimitare l'intervallo intercorso. Richiede 1 <= intervallo < gap <= 90
 secondi; un intervallo troppo breve, gap eccessivo, dati incoerenti,
 contatori decrescenti (incluso iowait), cambio schema o nessun avanzamento
 bloccano la misura con errore. Non effettua correzioni o fallback.
+Il parser accetta ASCII stampabile, tab orizzontale e righe LF. I byte
+di controllo inattesi o non ASCII (anche fuori dalla riga aggregata)
+rendono la misura non verificabile: non si normalizzano delimitatori
+nascosti e non si restituiscono contatori ricostruiti.
 
 Lo schema separato `PRIVATE_CPU_INTERVAL_V1` non cambia i registri pregressi:
 usa la sola riga aggregata cpu, somma gli otto contatori di base in
