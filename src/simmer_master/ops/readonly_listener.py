@@ -67,7 +67,13 @@ def _owned_sockets(fd):
 
 
 def _matching_listener(raw, owned, port):
-    rows = raw.decode("ascii").splitlines()
+    # Kernel TCP metadata uses ASCII records delimited by LF. Do not normalize
+    # foreign control characters into a valid-looking listening socket.
+    if type(raw) is not bytes or any(c not in (9, 10) and not 32 <= c <= 126 for c in raw):
+        raise ValueError
+    rows = raw.decode("ascii").split("\n")
+    if rows[-1] == "":
+        rows.pop()
     if not rows or len(rows) - 1 > _MAX_ROWS or rows[0].split()[:4] != [
             "sl", "local_address", "rem_address", "st"]:
         raise ValueError
@@ -76,6 +82,10 @@ def _matching_listener(raw, owned, port):
     for row in rows[1:]:
         fields = row.split()
         if len(fields) < 10:
+            raise ValueError
+        # Match the canonical unsigned decimal representation used by the
+        # owned socket links; int() alone also accepts signs and underscores.
+        if not re.fullmatch(r"0|[1-9][0-9]{0,19}", fields[9]):
             raise ValueError
         inode = int(fields[9])
         if inode in owned and fields[3] == "0A" and fields[1] == expected and fields[2] == "00000000:0000":
