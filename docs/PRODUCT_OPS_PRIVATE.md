@@ -602,6 +602,11 @@ Una ricevuta di stop protettivo non include questa osservazione e le
 protezioni dello stop non dipendono da essa. Il comportamento predefinito
 rimane invariato.
 
+La tabella TCP deve contenere record ASCII, tab orizzontale e LF,
+con inode decimali canonici non firmati. Delimitatori nascosti,
+segni, zeri iniziali o separatori numerici ambigui rendono
+l'osservazione non verificabile anche se il valore numerico coincide.
+
 Il campo `local_listener_observation=OWN_CHILD_LOOPBACK_LISTENER_OBSERVED`
 è solo una misura puntuale, non atomica, basata sui metadati del kernel
 visibile e sul figlio proprio. Non prova esclusività del socket, altri
