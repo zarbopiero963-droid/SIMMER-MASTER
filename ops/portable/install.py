@@ -18,6 +18,8 @@ import venv
 SHA = re.compile(r"[a-f0-9]{64}")
 WHEEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*\.whl")
 APP = "simmer_master-"
+MAX_WHEELS = 512
+MAX_MANIFEST_BYTES = 1024 * 1024
 
 
 def digest(path: Path) -> str:
@@ -51,24 +53,12 @@ def unique(pairs):
     return obj
 
 
-def read_bundle(root: Path, expected: str) -> tuple[str, dict[str, str]]:
-    if not SHA.fullmatch(expected):
-        raise ValueError("A trusted external manifest SHA-256 is required")
-    manifest = root / "manifest.json"
-    if not regular(manifest):
-        raise ValueError("Missing or nonregular manifest")
-    with manifest.open("rb") as stream:
-        raw = stream.read(1024 * 1024 + 1)
-    if hashlib.sha256(raw).hexdigest() != expected:
-        raise ValueError("Manifest SHA-256 mismatch")
-    if len(raw) > 1024 * 1024:
-        raise ValueError("Manifest exceeds the size limit")
-    data = json.loads(raw, object_pairs_hook=unique)
-    if not isinstance(data, dict) or set(data) != {"schema", "wheels"} or type(data["schema"]) is not int or data["schema"] != 1:
-        raise ValueError("Unknown manifest schema")
-    wheels = data["wheels"]
-    if not isinstance(wheels, dict) or not wheels or len(wheels) > 512:
+def validate_wheel_declarations(wheels):
+    """Validate manifest entries before a manifest is published or accepted."""
+    if not isinstance(wheels, dict) or not wheels or len(wheels) > MAX_WHEELS:
         raise ValueError("Invalid wheel list")
+    if any(type(name) is not str for name in wheels):
+        raise ValueError("Invalid wheel entry")
     if len({x.lower() for x in wheels}) != len(wheels):
         raise ValueError("Case-insensitive duplicate wheel name")
     for name, sha in wheels.items():
@@ -77,6 +67,26 @@ def read_bundle(root: Path, expected: str) -> tuple[str, dict[str, str]]:
     apps = [name for name in wheels if name.startswith(APP)]
     if len(apps) != 1:
         raise ValueError("Exactly one SIMMER MASTER wheel is required")
+    return apps[0]
+
+
+def read_bundle(root: Path, expected: str) -> tuple[str, dict[str, str]]:
+    if not SHA.fullmatch(expected):
+        raise ValueError("A trusted external manifest SHA-256 is required")
+    manifest = root / "manifest.json"
+    if not regular(manifest):
+        raise ValueError("Missing or nonregular manifest")
+    with manifest.open("rb") as stream:
+        raw = stream.read(MAX_MANIFEST_BYTES + 1)
+    if hashlib.sha256(raw).hexdigest() != expected:
+        raise ValueError("Manifest SHA-256 mismatch")
+    if len(raw) > MAX_MANIFEST_BYTES:
+        raise ValueError("Manifest exceeds the size limit")
+    data = json.loads(raw, object_pairs_hook=unique)
+    if not isinstance(data, dict) or set(data) != {"schema", "wheels"} or type(data["schema"]) is not int or data["schema"] != 1:
+        raise ValueError("Unknown manifest schema")
+    wheels = data["wheels"]
+    app = validate_wheel_declarations(wheels)
     folder = root / "wheels"
     if not plain_directory(folder):
         raise ValueError("Invalid wheelhouse directory")
@@ -86,7 +96,7 @@ def read_bundle(root: Path, expected: str) -> tuple[str, dict[str, str]]:
         wheel = folder / name
         if not regular(wheel) or digest(wheel) != sha:
             raise ValueError("Wheel SHA-256 or file type mismatch")
-    return apps[0], wheels
+    return app, wheels
 
 
 def require_release_parent(target: Path) -> None:
