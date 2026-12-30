@@ -203,9 +203,12 @@ class ReadingTests(Base):
         rest = FakeKalshi([event("E1")])
         self.read(rest, pause=lambda: True)
         self.assertNotIn("GetMarkets", [name for name, _ in rest.asked])  # E2 waits for a whole reading
-        left = [None] * 2 + ["DISK_BELOW_FLOOR"]
-        self.assertIsNone(self.read(rest, room=lambda: left.pop(0)))
-        self.assertNotIn("GetMarkets", [name for name, _ in rest.asked])
+        for looks, enough in ((0, 5), (1, 6)):  # before and after each of two pages, once more at the end; then before a look, and before it is written
+            left = [None] * enough + ["DISK_BELOW_FLOOR"]
+            with patch.object(Catalog, "explain") as wrote:
+                self.assertEqual(self.read(rest, room=lambda: left.pop(0)), "DISK_BELOW_FLOOR")
+            self.assertTrue(self.last()["complete"])  # the list is whole: what is missing is the look at E2
+            self.assertEqual(([name for name, _ in rest.asked].count("GetMarkets"), left, wrote.call_count), (looks, [], 0))
         self.read(FakeKalshi([event("E1")], [event("E2")]))
         with patch.object(module, "_PAGES", 2):
             self.assertEqual(self.read(FakeKalshi([event("E1")], [event("E3")])), "PAGE_BUDGET")
@@ -538,6 +541,32 @@ class ReadingTests(Base):
                     made.return_value.execute.side_effect = error
                     use()
 
+    def test_a_lock_that_cannot_be_opened(self):
+        """#300 R4 1"""
+        error = sqlite3.OperationalError("secret")
+        error.sqlite_errorcode = sqlite3.SQLITE_CANTOPEN
+        with patch.object(module.sqlite3, "connect", side_effect=error), self.assertRaisesRegex(CatalogError, "^FILE_NOT_OPENED$"), single_writer(self.folder):
+            pass
+
+    def test_what_is_forgotten_is_told_to_its_own_provider(self):
+        """#300 R4 3, 4: also with several goes, and when nothing is being read."""
+        self.read(FakeSX([sx_market("a"), sx_market("b", event="L2")]), "SX_BET")
+        held = sum(len(self.ids(kind)) for kind in ("SPORT", "LEAGUE", "EVENT", "MARKET"))
+        self.now += 40 * 24 * HOUR
+        self.read(FakeKalshi([event("E1")]))
+        with patch.object(module, "_GONE", 2):
+            for _ in range(20):
+                with patch.object(Catalog, "size", side_effect=[100, 1]):
+                    self.assertIn(self.catalog.make_room(95, now_ms=self.now, keep_days=30), (True, False))
+        self.assertEqual([len(self.ids(kind, provider="SX_BET")) for kind in ("LEAGUE", "EVENT", "MARKET")], [0, 0, 0])
+        self.assertEqual((self.last("SX_BET")["forgotten"], self.last()["forgotten"]), (held, 0))
+        self.assertEqual(self.ids("MARKET"), ["E1-1"])
+        self.read(FakeSX([sx_market("a")]), "SX_BET")
+        with patch.object(Catalog, "size", side_effect=[100, 0]):  # both at once
+            self.assertTrue(self.catalog.make_room(1, now_ms=self.now + 40 * 24 * HOUR, keep_days=30))
+        self.assertEqual(self._all(), [])
+        self.assertEqual((self.last("SX_BET")["forgotten"], self.last()["forgotten"]), (6, 7))
+
     def test_a_file_that_cannot_be_made(self):
         """#300 R3 3"""
         self.catalog.path.unlink()
@@ -789,6 +818,55 @@ class KeeperTests(Base):
         self.keeper({"KALSHI": rest, "SX_BET": FakeSX([])}, stop=stop).run(told.append)
         self.assertEqual(([(row["provider"], row["code"]) for row in told], len(rest.asked)), ([("KALSHI", "STOPPED")], 1))
 
+    def test_without_room_nothing_is_asked_forgotten_or_written(self):
+        floors = {"memory_mib": 1536, "disk_mib": 1536, "most_mib": 1024, "keep_days": 30}
+        self.read(FakeKalshi([event("E1")]))
+        for short in ("MEMORY_BELOW_FLOOR", "MEMORY_UNKNOWN", "DISK_BELOW_FLOOR"):
+            for enough, asked, pages in ((0, 0, 0), (1, 1, 0), (2, 1, 1), (3, 2, 1), (4, 2, 2)):  # a request, its page, the next request
+                with self.subTest(short, enough=enough):
+                    looked, rest = [], FakeKalshi([event("E1")], [event("E2")])
+
+                    def memory():
+                        looked.append(1)
+                        good = len(looked) <= enough or short[:4] == "DISK"
+                        return None, 4 << 30 if good else None if short == "MEMORY_UNKNOWN" else 1 << 30
+                    usage = lambda _: type("U", (), {"free": 4 << 30 if len(looked) <= enough or short[:4] != "DISK" else 1 << 30})
+                    keeper = self.keeper({"KALSHI": rest}, room=lambda: service.room(self.folder, self.catalog, **floors))
+                    keeper.at.clear()
+                    with patch.object(service, "host_memory_counters", memory), patch.object(service.shutil, "disk_usage", usage), patch.object(
+                            Catalog, "make_room", return_value=True) as forgot:
+                        self.assertEqual(keeper.turn(), {"KALSHI": short})
+                        self.assertEqual(keeper.turn(), {})  # it waits before it looks again
+                    self.assertEqual((len(rest.asked), self.last()["pages"], self.last()["code"], forgot.call_count), (asked, pages, short, enough))
+                    self.assertEqual(self.ids("MARKET")[0], "E1-1")
+        self.now += HOUR
+        self.assertEqual((self.read(FakeKalshi([event("E1")], [event("E2")])), self.ids("MARKET")), (None, ["E1-1", "E2-1"]))
+        self.read(FakeKalshi([event("E1")]))
+        known = lambda: len(self.catalog.search("MARKET", observed=None)["items"])
+        self.now += 40 * 24 * HOUR
+        for code, left in (("MEMORY_BELOW_FLOOR", 2), ("MEMORY_UNKNOWN", 2), ("DISK_BELOW_FLOOR", 2), ("DISK_UNKNOWN", 2), ("CATALOG_FULL", 1)):
+            self.assertEqual((self.read(FakeKalshi([event("E1")]), room=lambda: code), known()), (code, left))
+
+    def test_a_look_put_off_for_want_of_room_is_told_and_done_soon(self):
+        for enough, looks in ((5, 0), (6, 1)):  # before the look, and before it is written
+            with self.subTest(enough):
+                self.setUp()
+                self.read(FakeKalshi([event("E1")], [event("E2")]))
+                self.now += HOUR
+                left, rest = [None] * enough + ["MEMORY_BELOW_FLOOR"], FakeKalshi([event("E1")])
+                rest.named["E2-1"] = market("E2-1", "E2", "finalized", result="yes")
+                room = lambda: left.pop(0) if left else None
+                self.assertEqual(self.keeper({"KALSHI": rest}, room=room).turn(), {"KALSHI": "MEMORY_BELOW_FLOOR"})
+                count = lambda: [name for name, _ in rest.asked].count("GetMarkets")
+                self.assertEqual((count(), self.last()["complete"], self.last()["code"], self.last()["again_ms"]), (looks, True, "MEMORY_BELOW_FLOOR", self.now + 15 * 60000))
+                self.assertEqual(self.catalog.unexplained("KALSHI", 9), ["E2-1"])
+                self.now += 15 * 60000 - 1
+                keeper = self.keeper({"KALSHI": rest}, room=room)  # started again meanwhile
+                self.assertEqual(keeper.turn(), {})
+                self.now += 1
+                self.assertEqual((keeper.turn(), count(), self.catalog.unexplained("KALSHI", 9)), ({"KALSHI": None}, looks + 1, []))
+                self.assertEqual((self.last()["complete"], self.last()["code"]), (True, None))
+
     def test_room(self):
         floors = {"memory_mib": 0, "disk_mib": 0, "most_mib": 1024, "keep_days": 30}
         for change, memory, disk, code in (({}, None, None, None), ({"memory_mib": 100}, 100 << 20, None, None), ({"memory_mib": 100}, (100 << 20) - 1, None, "MEMORY_BELOW_FLOOR"),
@@ -796,6 +874,8 @@ class KeeperTests(Base):
             with self.subTest(change=change, memory=memory, disk=disk), patch.object(service, "host_memory_counters", lambda: (None, memory)), patch.object(
                     service.shutil, "disk_usage", lambda _: type("U", (), {"free": disk})):
                 self.assertEqual(service.room(self.folder, self.catalog, **floors | change), code)
+        with patch.object(service.shutil, "disk_usage", side_effect=OSError):
+            self.assertEqual(service.room(self.folder, self.catalog, **floors | {"disk_mib": 1}), "DISK_UNKNOWN")
         with patch.object(Catalog, "size", lambda _: 1 << 20):
             self.assertEqual(service.room(self.folder, self.catalog, **floors | {"most_mib": 1}), "CATALOG_FULL")
         self.assertGreater(self.catalog.size(), 0)

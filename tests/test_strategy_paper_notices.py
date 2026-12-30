@@ -52,7 +52,7 @@ class NoticeTests(EngineTests):
 
     def test_the_level_of_every_kind(self):
         """#296 R1-7: a kind that asks for somebody must not become an ordinary one, that can be turned off."""
-        critical = {"FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "RESULT_UNUSABLE", "HALTED", "EVALUATION_DENIED", "ROOM_LOW", "BACKUP_FAILED"}
+        critical = {"FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "RESULT_UNUSABLE", "HALTED", "EVALUATION_DENIED", "ROOM_LOW", "BACKUP_FAILED", "DUTCH_INCOMPLETE"}
         with self.engine._ledger._connect() as con:
             for kind in module._NOTICES:
                 self.engine._event(con, None, 1, kind)
@@ -65,7 +65,7 @@ class NoticeTests(EngineTests):
     def test_the_reasons_that_are_told(self):
         limits = {"DAILY_LOSS", "WEEKLY_LOSS", "MONTHLY_LOSS", "ENTRIES_DAY"}
         self.assertEqual(module._TOLD, limits | {"ACCOUNT_" + name for name in limits} | {
-            "BUDGET", "GROUP_BUDGET", "MARKET_BUDGET", "SHARED_BUDGET", "MAX_FEE", "OPPOSITE_HELD", "OPPOSITE_UNKNOWN", "DAILY_TARGET", "DRAWDOWN", "CYCLES", "MIN_STAKE",
+            "DUTCH_ENTRIES_MINUTE", "BUDGET", "GROUP_BUDGET", "MARKET_BUDGET", "SHARED_BUDGET", "MAX_FEE", "OPPOSITE_HELD", "OPPOSITE_UNKNOWN", "DAILY_TARGET", "DRAWDOWN", "CYCLES", "MIN_STAKE",
             "LOSSES_IN_A_ROW", "WINS_IN_A_ROW", "ACCOUNT_OPEN_COST", "ACCOUNT_MIN_CASH", "ACCOUNT_POSITIONS", "EXIT_DEPTH_INSUFFICIENT"})
 
     def test_a_note_can_have_less_patience_with_a_busy_ledger(self):

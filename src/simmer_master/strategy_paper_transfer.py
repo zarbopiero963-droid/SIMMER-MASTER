@@ -47,6 +47,8 @@ def write(engine, con, provider, strategies, groups, now_ms):
         markets = []
         for row in engine._members(con, name):
             own = json.loads(row["spec"])
+            if "dutch" in spec:
+                used.add(row["token"])  # also those finished, so that others can be named in their place
             if "hedge" not in own and row["state"] != "REMOVED" and not engine._ledger._untradeable(con, row["token"]):
                 markets.append(own["recipe"]["market"])
                 parents[row["id"]] = {"group": name, "market": own["recipe"]["market"]}
@@ -58,7 +60,8 @@ def write(engine, con, provider, strategies, groups, now_ms):
         if parent in parents:
             spec = json.loads(spec)
             used.add(token)
-            found["hedges"].append({"name": name, "parent": parents[parent], "market": spec["recipe"]["market"], "loss": loss, "ratio": ratio,
+            gain = spec["hedge"].get("gain")
+            found["hedges"].append({"name": name, "parent": parents[parent], "market": spec["recipe"]["market"], "loss": None if gain else loss, "gain": gain, "ratio": ratio,
                                     "budget": spec["budget"], "max_price": spec["max_price"]})
     bound = {market: {"token": token, "reference": json.loads(reference)} for market, token, reference in con.execute(
         "SELECT market,token,reference FROM ps_markets ORDER BY market") if token in used}
@@ -94,7 +97,10 @@ def read(document, provider, names, markets, check, check_selection=None):
         raise _error("ENGINE_TRANSFER")
     strategies = _rows(document["strategies"], {"name", "token", "settings"})
     groups = _rows(document["groups"], {"name", "settings", "markets", "selection"})
-    hedges = _rows(document["hedges"], {"name", "parent", "market", "loss", "ratio", "budget", "max_price"})
+    hedges = document["hedges"]
+    if type(hedges) is list:  # a file of before ``gain`` has only losses
+        hedges = [{"gain": None, **row} if type(row) is dict else row for row in hedges]
+    hedges = _rows(hedges, {"name", "parent", "market", "loss", "gain", "ratio", "budget", "max_price"})
     if (any(type(row["settings"]) is not dict or "group" in row["settings"] or "hedge" in row["settings"] for row in (*strategies, *groups))
             or any(type(row["markets"]) is not list or any(type(name) is not str for name in row["markets"]) for row in groups)
             or any(type(row["parent"]) is not dict or set(row["parent"]) not in ({"strategy"}, {"group", "market"})
@@ -139,6 +145,8 @@ def _off(settings):
 
 def create(engine, con, plan, provider, now_ms):
     """Everything in the transaction of the caller; an error undoes it all."""
+    from . import strategy_paper_dutch as dutch
+    from .strategy_config import identifier
     from .strategy_paper import _group_specification, _json, _specification
     names, needed, left = plan["names"], set(), []
     source = {"from": plan["from"]}
@@ -175,6 +183,24 @@ def create(engine, con, plan, provider, now_ms):
     for row in plan["groups"]:
         settings, off = _off(row["settings"])
         new = names.get(row["name"], row["name"])
+        if "dutch" in settings:  # all its markets or nothing: without one it would be something else
+            terms = settings["dutch"]
+            if type(terms) is not dict or type(terms.get("shares")) is not dict or off or row["selection"] is not None:
+                raise _error("ENGINE_TRANSFER")
+            over = {old for old in terms["shares"] if old not in row["markets"] and old not in plan["markets"]}
+            terms = terms | {"shares": {old: number for old, number in terms["shares"].items() if number or old not in over}}  # with no shares it is not needed
+            if len(terms["shares"]) < 2 or not over.isdisjoint(terms["shares"]):
+                left.append({"group": new, "finished": sorted(over)})  # when it was written they had their result: it could never be whole
+                continue
+            here = {old: market(old) for old in terms["shares"]}
+            if None in here.values():
+                needed.update(old for old, found in here.items() if found is None)
+                continue
+            if len(set(here.values())) != len(here):
+                raise _error("ENGINE_DUTCH")
+            dutch.create(engine, con, identifier(new), terms | {"shares": {here[old]: number for old, number in terms["shares"].items()}}, now_ms, source, least=0)
+            made["groups"].append(new)
+            continue
         try:
             spec = _group_specification(**settings) | off
         except (KeyError, TypeError):
@@ -200,7 +226,7 @@ def create(engine, con, plan, provider, now_ms):
             continue
         token = con.execute("SELECT token FROM ps_markets WHERE market=?", (here,)).fetchone()[0]
         new = names.get(row["name"], row["name"])
-        engine._insert_hedge(con, new, parent, token, row["loss"], row["ratio"], row["budget"], row["max_price"], now_ms)
+        engine._insert_hedge(con, new, parent, token, row["loss"], row["ratio"], row["budget"], row["max_price"], now_ms, row["gain"])
         made["hedges"].append(new)
     if needed:
         return {"imported": False, "markets_needed": sorted(needed, key=str)}

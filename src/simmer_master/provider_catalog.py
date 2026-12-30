@@ -118,7 +118,12 @@ def _ours(folder, name):
 @contextmanager
 def single_writer(folder):
     """True for one program at a time. SQLite holds the lock, on every system, and the system drops it with the process."""
-    with closing(sqlite3.connect(_ours(folder, _LOCK), timeout=1, isolation_level=None)) as con:  # a client can be looking at it: see running()
+    path = _ours(folder, _LOCK)
+    try:
+        opened = sqlite3.connect(path, timeout=1, isolation_level=None)  # a client can be looking at it: see running()
+    except sqlite3.Error as exc:
+        raise CatalogError(_told(exc, "LOCK_UNREADABLE")) from None
+    with closing(opened) as con:
         try:
             con.execute("BEGIN EXCLUSIVE")
         except sqlite3.DatabaseError as exc:
@@ -235,7 +240,9 @@ class Catalog:
             for start in range(0, len(rows), _GONE):
                 with self._changing() as con:
                     self._forget(con, part := rows[start:start + _GONE])
-                    con.execute("UPDATE readings SET forgotten=forgotten+? WHERE id=?", (sum(row[3] for row in part), self._under_way[2]))
+                    for provider in {row[0] for row in part if row[3]}:  # told where its own readings are, whoever needed the room
+                        con.execute("UPDATE readings SET forgotten=forgotten+? WHERE id=(SELECT max(id) FROM readings WHERE provider=?)",
+                                    (sum(row[3] for row in part if row[0] == provider), provider))
         return True
 
     @staticmethod
@@ -308,14 +315,16 @@ class Catalog:
             con.execute("UPDATE readings SET ended_ms=?,complete=?,code=?,absent=? WHERE id=?", (now_ms, code is None, code, absent, reading))
             con.execute("DELETE FROM readings WHERE provider=? AND id<=? AND id NOT IN (SELECT max(id) FROM readings WHERE complete=1 GROUP BY provider,scope)"
                         " AND id NOT IN (SELECT id FROM readings WHERE provider=? ORDER BY id DESC LIMIT ?)", (provider, reading, provider, _KEPT_READINGS))
-            self._forget(con, con.execute(f"SELECT i.provider,i.kind,i.id FROM items i WHERE i.provider=? AND i.last_ms<? AND NOT {_SHOWN}",
-                                          (provider, now_ms - keep_days * _DAY)).fetchall())
+            if not (code or "").startswith(("MEMORY_", "DISK_")):  # without room for work, that of forgetting waits as well
+                self._forget(con, con.execute(f"SELECT i.provider,i.kind,i.id FROM items i WHERE i.provider=? AND i.last_ms<? AND NOT {_SHOWN}",
+                                              (provider, now_ms - keep_days * _DAY)).fetchall())
             return absent
 
-    def again(self, provider, scope, at_ms):
-        """When to ask next after the last reading, for a program that starts again meanwhile."""
+    def again(self, provider, scope, at_ms, code=None):
+        """When to ask next after the last reading, for a program that starts again meanwhile; and why so soon, if the list itself was complete."""
         with self._changing() as con:
-            con.execute("UPDATE readings SET again_ms=? WHERE id=(SELECT max(id) FROM readings WHERE provider=? AND scope=?)", (at_ms, provider, scope))
+            con.execute("UPDATE readings SET again_ms=?,code=coalesce(code,?) WHERE id=(SELECT max(id) FROM readings WHERE provider=? AND scope=?)",
+                        (at_ms, code, provider, scope))
 
     def unexplained(self, provider, limit):
         """Markets that no list shows and that nobody said are over: those never asked for by name first."""
@@ -561,14 +570,16 @@ UNSUPPORTED = {"POLYMARKET": "LIST_NOT_SUPPORTED"}
 
 
 def read_all(catalog, provider, adapter, *, clock, pause=lambda: False, room=lambda: None, keep_days=30):
-    """One reading of everything. ``pause`` waits between two requests, and ends it when true; ``room`` says why there is no more of it.
+    """One reading of everything. ``pause`` waits between two requests, and ends it when true; ``room`` says why there is no more of it:
+    then nothing is asked, and nothing written.
 
-    Returns its code, None when complete; an error of the provider is noted and raised again for whoever decides when to try again."""
+    Returns its code, None when complete and nothing else was left for later: the list can be whole and those it no longer shows not looked at. An error of the provider is noted and raised again for whoever decides when to try again."""
     reading, moved, code = catalog.begin(provider, adapter.scope, now_ms=clock()), 0, None
     try:
-        for count, items in enumerate(adapter.pages(), 1):
-            if (code := room()) is not None:
-                break
+        pages, count = iter(adapter.pages()), 0
+        # Before a request, because an answer takes room as well, and again before it is written.
+        while (code := room()) is None and (items := next(pages, None)) is not None and (code := room()) is None:
+            count += 1
             moved += catalog.page(reading, items, now_ms=clock(), once=adapter.once)
             if count >= _PAGES:
                 code = "PAGE_BUDGET"
@@ -586,9 +597,11 @@ def read_all(catalog, provider, adapter, *, clock, pause=lambda: False, room=lam
         names = catalog.unexplained(provider, _LOOKED_AT)
         for start in range(0, len(names), adapter.batch):
             asked = names[start:start + adapter.batch]
-            if room() is not None:
-                break
+            if (short := room()) is not None:
+                return short
             told = adapter.look(asked, catalog.places(provider, asked))
+            if (short := room()) is not None:
+                return short
             clear = [item for item in told if all(other == item for other in told if other.id == item.id)]  # told in two ways, a market stays as it was
             catalog.explain(provider, asked, clear, now_ms=clock())
             if pause():

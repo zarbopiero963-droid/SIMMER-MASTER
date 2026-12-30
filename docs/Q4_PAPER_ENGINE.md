@@ -140,8 +140,8 @@ Che cosa fa:
   `max_daily_loss`, `max_weekly_loss`, `max_monthly_loss`, `max_entries_minute`, `max_entries_day` (come sopra, per tutte le strategie
   insieme, con `ACCOUNT_` davanti all'esito). Ogni comando sostituisce **tutti** i limiti: quello non indicato è tolto. `report` li
   mostra in `limits`. I primi due valgono anche per le coperture, che quindi possono non partire; gli altri solo per gli ingressi
-  delle regole. Nessuno vende o ferma una vendita. Valgono per un conto: due conti hanno limiti separati;
-- **`refuse_opposite`**, sempre in `limit_account` (solo `true`; per toglierlo lo si omette): una regola non compra mentre un'altra
+  delle regole e per gli acquisti di un dutching. Nessuno vende o ferma una vendita. Valgono per un conto: due conti hanno limiti separati;
+- **`refuse_opposite`**, sempre in `limit_account` (solo `true`; per toglierlo lo si omette): una regola o un dutching non compra mentre un'altra
   strategia ha quote dell'esito opposto dello **stesso** mercato del provider (`OPPOSITE_HELD`). Due mercati diversi della stessa
   partita non sono riconosciuti come opposti. Le coperture non contano, né come acquisto né come posizione. Se un mercato non è
   associato al provider non si può dire: `OPPOSITE_UNKNOWN`, e non compra;
@@ -149,6 +149,37 @@ Che cosa fa:
   loro coperture, anche mentre lavorano. Un acquisto che lo supera è annullato (`SHARED_BUDGET`); nessuno vende. Le perdite già
   realizzate, anche prima di condividerlo e anche di chi poi è stato rimosso, lo riducono; i guadagni non lo aumentano. Conta il **netto** di tutti insieme: il guadagno di uno
   compensa la perdita di un altro. Lo stesso nome lo sostituisce, e chi è stato rimosso ci resta con le sue perdite; `unshare_budget` lo toglie e le dimentica, `report` li mostra in `shared_budgets`. Vale dentro un conto;
+- **più esiti insieme (dutching)**: `create_dutch` crea un gruppo fermo, senza regole, che compra una volta sola più mercati registrati.
+  `shares` dice quante quote di ciascuno formano un insieme (tutte 1: stesso risultato chiunque vinca; numeri diversi: importi diversi per
+  esito). Quando un insieme costa al massimo `max_total`, commissioni comprese, compra tanti insiemi interi quanti ne permette `stake`
+  se ciascuno costasse `max_total`: così ciò che manca si può sempre completare entro `stake`. Si decide sul miglior prezzo di tutti i
+  mercati, ciascuno con un book ancora valido; ogni mercato compra sul **proprio book successivo**, mai a un prezzo che porterebbe l'insieme
+  sopra `max_total`. **Non è un acquisto unico:** un insieme può restare incompleto. Dopo `complete_within_s` parte l'avviso critico
+  `DUTCH_INCOMPLETE` e, come scelto in `if_incomplete`, ciò che c'è si tiene (`KEEP`) o si vende (`SELL`). La scadenza si controlla al primo
+  book di una sua gamba attiva: senza book, o con il gruppo sospeso, l'avviso arriva dopo. Se un mercato finisce prima, arriva subito.
+  Se finisce quando nulla è ancora deciso, il gruppo si ferma (`STOPPED`), perché non potrebbe più partire. Con un mercato fermo, finito o
+  con un incidente non si compra nessuno degli altri. `start_group`, `suspend_group`, `stop_group` e `remove_group` valgono come per ogni gruppo;
+  `close_dutch` vende tutto; `rebalance_dutch` cambia le quote a insiemi fermi, vendendo il di più e comprando ciò che manca.
+  È rifiutata subito se i soldi o i limiti del conto non bastano a comprare tutto il resto, o ciò che resta è già costato quanto `max_total` permette
+  (`ENGINE_LIMITS`), se una gamba che serve o da vendere non è attiva (`ENGINE_TRANSITION`), se un mercato con quote è finito
+  (`ENGINE_MARKET_SETTLED`) o se una gamba ha un cashout in attesa (`ENGINE_DUTCH`). Una quota 0 non richiede prezzi.
+  Prezzi troppo alti, o un incidente che non si chiude in tempo, possono invece lasciarla incompleta: con `SELL` si vende allora tutto.
+  **Limiti del conto:** ogni gamba conta come un acquisto in `max_entries_minute` e `max_entries_day`, anche se compra in più parti; un nuovo
+  `rebalance_dutch` che compra conta di nuovo. Un insieme parte solo se c'è posto per tutte le sue gambe: con
+  `max_entries_minute` più basso del loro numero non partirà mai (`DUTCH_ENTRIES_MINUTE`, con un avviso). Tutti i limiti del conto valgono a
+  ogni acquisto, **anche a insieme già cominciato**: se intanto un limite è stato raggiunto, il resto non si compra e alla scadenza decide
+  `if_incomplete`. Le vendite non sono mai fermate. Un dutching conta come già spesi i soldi promessi agli
+  altri che stanno comprando; le regole ordinarie no, e possono lasciarlo incompleto; lo stesso vale per i
+  posti fra acquisti e posizioni. Il book può vendere frazioni di quota: con `KEEP`
+  ne può restare una. **Il programma
+  non sa se i mercati coprono ogni risultato possibile**: se non vince nessuno, tutto il costo è perso. Dopo la chiusura serve un nuovo avvio;
+- **copertura dopo un guadagno** (`create_hedge` con `gain` al posto di `loss`): con `ratio` 1 compra tante quote dell'esito opposto quante
+  ne ha la strategia, e il risultato non dipende più da chi vince (green-up; con `loss`, red-up), finché la strategia non vende
+  una parte: la copertura non si riduce con lei. Il guadagno è quello di un'uscita vera;
+- **risultato per scenario** (`scenarios`): costo di ciò che è aperto e netto se vince ciascun esito, o nessuno. Solo i mercati di uno stesso
+  dutching sono sommati fra loro; gli altri restano separati, perché nulla dice come sono legati. Non considera gli annullamenti,
+  né i risultati già realizzati: una gamba finita non compare più, e le altre restano come se potessero vincere. Con `strategy` uguale a una
+  sola gamba mostra solo il costo di quella;
 - **arresto di emergenza di tutti i conti**: il comando `halt-all --config …`, o `halt_all` da MCP per i conti che quel client può
   fermare. Un conto che non risponde non impedisce di fermare gli altri: sta in `failed` (`LEDGER_MISSING` se il suo ledger non c'è o è vuoto; non viene creato), `all` è falso e il comando esce con 1. Da
   MCP `all` è falso anche se il programma ha altri conti che il client non può fermare. Ogni conto si rilascia da solo con `release`;
@@ -250,7 +281,8 @@ Che cosa fa:
 - ogni book è valutato una sola volta per strategia, anche con due istanze o dopo
   un riavvio; decisione, fill, contabilità ed evento sono una sola transazione;
 - dopo un riavvio serve `arm()`, e anche dopo un `halt()` dato da un'altra istanza.
-  `halt()` è persistente, blocca anche il cashout e cancella le decisioni in attesa;
+  `halt()` è persistente, blocca anche il cashout e cancella le decisioni in attesa, anche di un dutching che non ha ancora comprato nulla: dopo
+  il rilascio decide di nuovo. Uno già cominciato riprende e si completa, se è ancora in tempo;
 - ogni valutazione controlla che i totali tornino con il ledger. Apertura, report,
   cashout e nuova strategia ricostruiscono i conti di ogni strategia dalle
   ricevute. Se non tornano, l'operazione è rifiutata.

@@ -94,6 +94,8 @@ _ACCOUNT = {"max_open_cost": _NUMBER | {"description": "Most the open positions 
             "refuse_opposite": {"type": "boolean", "enum": [True], "description": "No entry of a rule while another strategy holds the other outcome of the same market; hedges are not concerned"}}
 _KINDS = {"type": "array", "minItems": 1, "maxItems": 60, "items": {"type": "string", "enum": list(_NOTICES)}}
 _NAMES = {"type": "array", "maxItems": 100, "items": _TEXT}
+_SHARES = {"type": "object", "minProperties": 2, "maxProperties": 20, "additionalProperties": {"type": "integer", "minimum": 0, "maximum": 1000},
+           "description": "Shares of each registered market in one set"}
 _ORDER = {"type": "array", "minItems": 1, "items": _TEXT, "description": "Every rule id once, in the new order"}
 _WHEN = ["side", "from_h", "within_h", "start"]
 _FILTERS = {
@@ -118,6 +120,9 @@ _FILTERS = {
 ACTIONS = {
     "status": ("read", "Whether the PAPER program is alive, and the state of every feed.", {}, ()),
     "report": ("read", "Every strategy: settings, simulated holdings, profit and loss, last book seen and its outcome.", {}, ()),
+    "scenarios": ("read", "What is held now and the net result, over its cost, if each outcome wins: of the account, or of one strategy or group."
+                  " 'wins': null means none of those listed. Only the markets of a dutch are looked at together. Results already realized are not included.",
+                  {"strategy": _TEXT, "group": _TEXT}, ("strategy", "group")),
     "results": ("read", "Realized results of the account, or of one strategy or one group: net, fees, return on capital, yield on what closed positions cost, win rate,"
                 " profit factor, largest fall, series, durations, slippage of the entries, and the curve by day (UTC). A null cannot be told; it is not a zero."
                 " Open positions are not in it: see report.",
@@ -170,9 +175,20 @@ ACTIONS = {
                   {**_NAME, "source": _TEXT, "market": _TEXT}, ("market",)),
     "duplicate_group": ("strategies", "Create a stopped group with the settings of another one, without its markets.",
                         {"group": _TEXT, "source": _TEXT}, ()),
-    "create_hedge": ("strategies", "Create a stopped strategy that buys the opposite outcome after its parent's loss.",
-                     {**_NAME, "parent": _TEXT, "token": _TEXT, "loss": _NUMBER, "ratio": _NUMBER, "budget": _NUMBER,
-                      "max_price": _SETTINGS["max_price"]}, ("max_price",)),
+    "create_hedge": ("strategies", "Create a stopped strategy that buys the opposite outcome after its parent's loss, or after its gain: one of the two."
+                     " With ratio 1 the result no longer depends on the outcome.",
+                     {**_NAME, "parent": _TEXT, "token": _TEXT, "loss": _NUMBER, "gain": _NUMBER, "ratio": _NUMBER, "budget": _NUMBER,
+                      "max_price": _SETTINGS["max_price"]}, ("loss", "gain", "max_price")),
+    "create_dutch": ("strategies", "Create a stopped group that buys several registered markets together, once: as many whole sets of 'shares' as 'stake' allows,"
+                     " when one set costs at most 'max_total', fees included. Equal shares give the same result whichever of them wins. Legs fill one by one:"
+                     " a set not complete in 'complete_within_s' is kept or sold, as 'if_incomplete' says. The program does not know whether the markets"
+                     " cover every result: if none of them wins, the whole cost is lost. Then start_group.",
+                     {"group": _TEXT, "shares": _SHARES, "stake": _NUMBER, "max_total": _NUMBER,
+                      "complete_within_s": {"type": "integer", "minimum": 10, "maximum": 86400}, "if_incomplete": {"type": "string", "enum": ["KEEP", "SELL"]}}, ()),
+    "rebalance_dutch": ("run", "New shares for the sets already bought: what is too much is sold, what is missing is bought, within the same time and at most at 'max_total' a set. 0 sells that leg. Refused at once"
+                        " when the account could not buy all of it, a market with shares has ended, a leg is not running, or has a cashout waiting. If prices rise or an incident stays open it can still end incomplete.",
+                        {"group": _TEXT, "shares": _SHARES, "max_total": _NUMBER}, ()),
+    "close_dutch": ("run", "Sell every leg of a dutch, each on its next book. 'stopped' names those that cannot be sold because they are stopped.", {"group": _TEXT}, ()),
     "create_group": ("strategies", "Create a stopped configuration for several markets that share one budget.", _GROUP, _OPTIONAL),
     "edit_group": ("strategies", "Replace every setting of a stopped group and of its markets.", _GROUP, _OPTIONAL),
     "add_group_market": ("strategies", "Add a registered market to a group, stopped.", {"group": _TEXT, "market": _TEXT}, ()),

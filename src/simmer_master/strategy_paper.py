@@ -19,6 +19,7 @@ from .replay.strategy_rules import OfflineRuleStream, compile_replay_strategy
 from .replay.tapes import TapeError, ident
 from .storage.journal import KEY, match
 from .strategy_config import identifier
+from . import strategy_paper_dutch as dutch
 from . import strategy_paper_results as outcomes
 from . import strategy_paper_transfer as transfer
 
@@ -35,8 +36,9 @@ _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 # 9: exits by amount, at cost, after a gain and in parts; gains in a row.
 # 10: losses of the week and of the month, drawdown, entries by the minute and by the day, limits of the whole account.
 # 11: budgets shared by chosen strategies, no purchase against what another strategy holds.
+# 13: several outcomes bought together, a hedge after a gain.
 # 12: expressions, presence and change in a rule; periods, phase, cycles and stakes that vary.
-_VERSION = 12
+_VERSION = 13
 _SCHEMA = (
     "CREATE TABLE ps_engine (id INTEGER PRIMARY KEY CHECK(id=1), version INTEGER NOT NULL, halted INTEGER NOT NULL, halts INTEGER NOT NULL)",
     "CREATE TABLE ps_strategies (id TEXT PRIMARY KEY, token TEXT NOT NULL, spec TEXT NOT NULL, state TEXT NOT NULL,"
@@ -73,6 +75,8 @@ _ADDED = (
     "CREATE TABLE IF NOT EXISTS ps_account (id INTEGER PRIMARY KEY CHECK(id=1), spec TEXT NOT NULL)",
     # One budget for strategies and groups that an operator chose, over their own.
     "CREATE TABLE IF NOT EXISTS ps_pools (id TEXT PRIMARY KEY, spec TEXT NOT NULL)",
+    # Several outcomes bought together. WAITING for the price, OPENING until the deadline, OPEN, CLOSING.
+    "CREATE TABLE IF NOT EXISTS ps_dutches (id TEXT PRIMARY KEY, stage TEXT NOT NULL, sets INTEGER NOT NULL, deadline INTEGER NOT NULL)",
     # Which notices an operator does not want, and what a strategy was already told it could not do in this position.
     "CREATE TABLE IF NOT EXISTS ps_choice (id INTEGER PRIMARY KEY CHECK(id=1), spec TEXT NOT NULL)",
     "CREATE TABLE IF NOT EXISTS ps_refused (strategy TEXT NOT NULL, reason TEXT NOT NULL, PRIMARY KEY(strategy,reason))",
@@ -93,15 +97,15 @@ _ORDERED = ("STOP_LOSS", "TRAILING_STOP", "BREAK_EVEN", "TRAILING_PROFIT", "TAKE
 _EXITS = set(_ORDERED)
 # What an operator wants to know without asking.
 _NOTICES = ("SERVICE_STARTED", "SERVICE_STOPPED", "SERVICE_RECOVERED", "SERVICE_RESTORED", "BACKUP_DONE", "BACKUP_FAILED", "FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "INCIDENT_CLOSED",
-            *_ORDERED, "HEDGE", "HEDGE_CLOSED", "CASHOUT", "RULE", "SETTLED",
+            *_ORDERED, "HEDGE", "HEDGE_CLOSED", "DUTCH", "DUTCH_SOLD", "DUTCH_DECIDED", "DUTCH_COMPLETE", "DUTCH_INCOMPLETE", "DUTCH_CLOSING", "CASHOUT", "RULE", "SETTLED",
             "RESULT_UNUSABLE", "MARKET_SELECTED", "SELECTION_REFUSED", "HALTED", "RELEASED", "EVALUATION_DENIED",
             "NOT_EXECUTED", "ROOM_LOW", "SUMMARY", "RUNNING", "SUSPENDED", "STOPPED", "REMOVED")
 # Those that ask for somebody now: they cannot be turned off. Some kinds are critical only with a certain detail.
-_CRITICAL = ("BACKUP_FAILED", "FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "RESULT_UNUSABLE", "HALTED", "EVALUATION_DENIED", "ROOM_LOW")
+_CRITICAL = ("BACKUP_FAILED", "DUTCH_INCOMPLETE", "FEED_DENIED", "INCIDENT_OPENED", "INCIDENT_CHANGED", "RESULT_UNUSABLE", "HALTED", "EVALUATION_DENIED", "ROOM_LOW")
 _IS_CRITICAL = ("(kind IN (%s) OR kind='SERVICE_STARTED' AND json_extract(detail,'$.after_crash') OR kind='SERVICE_STOPPED' AND json_extract(detail,'$.code')"
                 " IS NOT NULL OR kind='NOT_EXECUTED' AND (json_extract(detail,'$.reason')='EXIT_DEPTH_INSUFFICIENT' OR json_extract(detail,'$.hedge')))" % ",".join(f"'{kind}'" for kind in _CRITICAL))
 # Told once for each position: a limit that stopped a purchase, or a book too thin to work out the protections.
-_TOLD = {"BUDGET", "GROUP_BUDGET", "MARKET_BUDGET", "SHARED_BUDGET", "MAX_FEE", "OPPOSITE_HELD", "OPPOSITE_UNKNOWN", "DAILY_TARGET", "DRAWDOWN", "CYCLES", "MIN_STAKE",
+_TOLD = {"DUTCH_ENTRIES_MINUTE", "BUDGET", "GROUP_BUDGET", "MARKET_BUDGET", "SHARED_BUDGET", "MAX_FEE", "OPPOSITE_HELD", "OPPOSITE_UNKNOWN", "DAILY_TARGET", "DRAWDOWN", "CYCLES", "MIN_STAKE",
          "LOSSES_IN_A_ROW", "WINS_IN_A_ROW", "ACCOUNT_OPEN_COST", "ACCOUNT_MIN_CASH", "ACCOUNT_POSITIONS", "EXIT_DEPTH_INSUFFICIENT",
          *(prefix + name for prefix in ("", "ACCOUNT_") for name in ("DAILY_LOSS", "WEEKLY_LOSS", "MONTHLY_LOSS", "ENTRIES_DAY"))}
 # Patience with a ledger another process holds: feeds and protections wait meanwhile, notices are tried again.
@@ -402,6 +406,7 @@ class PaperStrategyEngine:
             con.execute("UPDATE ps_engine SET halted=1,halts=halts+1")
             con.execute("UPDATE ps_strategies SET pending=NULL")
             con.execute("UPDATE ps_cashouts SET status='CANCELLED' WHERE status='WAITING'")
+            dutch.halted(con)
             self._event(con, None, _ts(now_ms), "HALTED")
 
     def release(self, *, now_ms):
@@ -478,12 +483,14 @@ class PaperStrategyEngine:
             answer.append((pool, spec, {row[0] for row in mine}, sum((row[1] for row in mine), _ZERO), sum((row[2] for row in mine), _ZERO)))
         return answer
 
-    def _opposite(self, con, row):
-        """Why a rule cannot buy here: another strategy holds the other outcome of this market. A hedge holds it on purpose."""
+    def _opposite(self, con, row, together=None):
+        """Why a rule cannot buy here: another strategy holds the other outcome of this market. A hedge holds it on purpose.
+
+        ``together``: the dutch of this leg, whose others are held on purpose as well."""
         market = "SELECT provider,reference FROM ps_markets WHERE token=?"
         mine = con.execute(market, (row["token"],)).fetchone()
-        for token, in con.execute("SELECT DISTINCT token FROM ps_strategies WHERE qty!='0' AND token!=? AND json_extract(spec,'$.hedge') IS NULL",
-                                  (row["token"],)).fetchall():
+        for token, in con.execute("SELECT DISTINCT token FROM ps_strategies WHERE qty!='0' AND token!=? AND json_extract(spec,'$.hedge') IS NULL"
+                                  " AND coalesce(json_extract(spec,'$.group')!=?,1)", (row["token"], together)).fetchall():
             other = con.execute(market, (token,)).fetchone()
             if None in (mine, other):
                 return "OPPOSITE_UNKNOWN"
@@ -540,6 +547,8 @@ class PaperStrategyEngine:
             spec, token = json.loads(row["spec"]), row["token"]
             if "hedge" in spec:
                 raise EngineError("ENGINE_HEDGE")
+            if spec.get("dutch"):
+                raise EngineError("ENGINE_DUTCH")
             spec.pop("group", None)
             if market is not None:
                 bound = con.execute("SELECT token FROM ps_markets WHERE market=?", (identifier(market),)).fetchone()
@@ -614,7 +623,7 @@ class PaperStrategyEngine:
     def switch_group_rule(self, group, *, rule, on, now_ms):
         """The same for every market of a group, and for those added later."""
         with self._ledger._connect() as con:
-            group, spec, state = self._group(con, group)
+            group, spec, state = self._ruled_group(con, group)
             if state == "REMOVED":
                 raise EngineError("ENGINE_TRANSITION")
             off = self._switch(con, [row for row in self._members(con, group) if row["state"] != "REMOVED"
@@ -653,7 +662,7 @@ class PaperStrategyEngine:
     def order_group_rules(self, group, *, rules, now_ms):
         """The same for every market of a group, and for those added later."""
         with self._ledger._connect() as con:
-            group, spec, state = self._group(con, group)
+            group, spec, state = self._ruled_group(con, group)
             if state == "REMOVED":
                 raise EngineError("ENGINE_TRANSITION")
             before, recipe = self._order(con, [row for row in self._members(con, group) if row["state"] != "REMOVED"
@@ -695,7 +704,7 @@ class PaperStrategyEngine:
         The answer is the settings copied: the source is the group of that name in this account, whatever another one has."""
         group = identifier(group)
         with self._ledger._connect() as con:
-            name, spec, state = self._group(con, source)
+            name, spec, state = self._ruled_group(con, source)
             if selection is not None and state == "REMOVED":
                 raise EngineError("ENGINE_TRANSITION")
             self._insert_group(con, group, spec, now_ms, {"source": name})
@@ -717,7 +726,7 @@ class PaperStrategyEngine:
         """Replace the settings of a stopped group and of all its markets; holdings and accounts do not change."""
         spec = _group_specification(recipe, budget, market_budget, max_markets, **settings)
         with self._ledger._connect() as con:
-            group, before, state = self._group(con, group)
+            group, before, state = self._ruled_group(con, group)
             rows = [row for row in self._members(con, group) if row["state"] != "REMOVED"]
             if state != "STOPPED" or any(row["state"] != "STOPPED" for row in rows):
                 raise EngineError("ENGINE_TRANSITION")
@@ -736,6 +745,7 @@ class PaperStrategyEngine:
     def add_group_market(self, group, *, market, now_ms):
         """Give the group one more registered market. It is stopped until an explicit start."""
         with self._ledger._connect() as con:
+            self._ruled_group(con, group)
             return self._add_market(con, group, market, now_ms)
 
     def _add_market(self, con, group, market, now_ms):
@@ -756,7 +766,7 @@ class PaperStrategyEngine:
     def select_markets(self, group, *, selection, now_ms):
         """Filters for the markets a running group adds by itself; None ends the search. Those already added stay."""
         with self._ledger._connect() as con:
-            group, _, state = self._group(con, group)
+            group, _, state = self._ruled_group(con, group)
             if state == "REMOVED":
                 raise EngineError("ENGINE_TRANSITION")
             con.execute("DELETE FROM ps_selections WHERE id=?", (group,))
@@ -787,7 +797,7 @@ class PaperStrategyEngine:
         """
         added, left = [], Counter()
         with self._ledger._connect() as con:
-            group, spec, state = self._group(con, group)
+            group, spec, state = self._ruled_group(con, group)
             now = con.execute("SELECT spec FROM ps_selections WHERE id=?", (group,)).fetchone()
             if (state != "RUNNING" or now != (_json(selection),)
                     or con.execute("SELECT halted FROM ps_engine").fetchone() != (0,)):
@@ -833,7 +843,7 @@ class PaperStrategyEngine:
             raise EngineError("ENGINE_TRANSITION")
         allowed, target = _STATES[verb]
         with self._ledger._connect() as con:
-            group, _, state = self._group(con, group)
+            group, spec, state = self._group(con, group)
             # Its markets can be started, suspended or stopped one by one: the group brings them together again.
             if state == "REMOVED" or verb == "remove" and state != "STOPPED" or verb == "suspend" and state == "STOPPED":
                 raise EngineError("ENGINE_TRANSITION")
@@ -847,6 +857,8 @@ class PaperStrategyEngine:
                     self._change(con, row, verb, now_ms)
                 elif verb == "remove":
                     raise EngineError("ENGINE_TRANSITION")
+            if verb == "start" and "dutch" in spec:
+                dutch.started(self, con, group)
             con.execute("UPDATE ps_groups SET state=? WHERE id=?", (target, group))
             if verb == "remove":
                 con.execute("DELETE FROM ps_selections WHERE id=?", (group,))
@@ -870,10 +882,10 @@ class PaperStrategyEngine:
     @staticmethod
     def _member(group, spec, market):
         """(name, settings) of the strategy of one market. The name depends only on the two: never two of them."""
-        settings = {name: value for name, value in spec.items() if name not in ("recipe", "budget", "market_budget", "max_markets")}
+        settings = {name: value for name, value in spec.items() if name not in ("recipe", "budget", "market_budget", "max_markets", "dutch")}
         name = f"{group}.{market}"
         return (name if len(name) <= 64 and "." not in group else "g-" + _digest(["ps-group-v1", group, market])[:40]), _json(
-            settings | {"recipe": spec["recipe"] | {"market": market}, "budget": spec["market_budget"], "group": group})
+            settings | {"recipe": spec["recipe"] | {"market": market}, "budget": spec["market_budget"], "group": group, **({"dutch": True} if "dutch" in spec else {})})
 
     @staticmethod
     def _group(con, group):
@@ -881,6 +893,13 @@ class PaperStrategyEngine:
         if found is None:
             raise EngineError("ENGINE_GROUP_UNKNOWN")
         return found[0], json.loads(found[1]), found[2]
+
+    def _ruled_group(self, con, group):
+        """A group with rules: a dutch has none, and its markets are fixed."""
+        found = self._group(con, group)
+        if "dutch" in found[1]:
+            raise EngineError("ENGINE_DUTCH")
+        return found
 
     def _members(self, con, group):
         """Every strategy of the group, hedges and removed ones too: what they lost stays lost."""
@@ -932,8 +951,28 @@ class PaperStrategyEngine:
             return "ACCOUNT_MIN_CASH"
         return None
 
-    def create_hedge(self, strategy, *, parent, token, loss, ratio, budget, now_ms, max_price=None):
-        """A stopped strategy that buys the opposite outcome when its parent has lost `loss`.
+    def create_dutch(self, group, *, now_ms, **terms):
+        """A stopped group that buys, once, the given shares of several outcomes together: see strategy_paper_dutch.
+
+        Returns the strategy of each market."""
+        with self._ledger._connect() as con:
+            return dutch.create(self, con, identifier(group), terms, _ts(now_ms))
+
+    def rebalance_dutch(self, group, *, shares, max_total, now_ms):
+        with self._ledger._connect() as con:
+            dutch.rebalance(self, con, group, shares, max_total, _ts(now_ms))
+
+    def close_dutch(self, group, *, now_ms):
+        with self._ledger._connect() as con:
+            return dutch.close(self, con, group, _ts(now_ms))
+
+    def scenarios(self, *, strategy=None, group=None):
+        with self._ledger._connect() as con:
+            self._replay(con)
+            return dutch.scenarios(self, con, strategy, group)
+
+    def create_hedge(self, strategy, *, parent, token, ratio, budget, now_ms, loss=None, gain=None, max_price=None):
+        """A stopped strategy that buys the opposite outcome when its parent has lost `loss`, or has gained `gain`.
 
         It has its own budget and accounts. It aims at `ratio` times the parent's shares,
         and sells everything when the parent is flat. The hedge of a market of a group spends the budgets of the group and of that
@@ -941,15 +980,15 @@ class PaperStrategyEngine:
         With max_price a dearer hedge is not bought: the parent then stays uncovered.
         """
         with self._ledger._connect() as con:
-            self._insert_hedge(con, strategy, parent, token, loss, ratio, budget, max_price, now_ms)
+            self._insert_hedge(con, strategy, parent, token, loss, ratio, budget, max_price, now_ms, gain)
 
-    def _insert_hedge(self, con, strategy, parent, token, loss, ratio, budget, max_price, now_ms):
+    def _insert_hedge(self, con, strategy, parent, token, loss, ratio, budget, max_price, now_ms, gain=None):
         strategy, token = identifier(strategy), match(_TOKEN, token)
-        if (not 0 < _decimal(loss) <= 1 or not 0 < _decimal(ratio) <= 1 or _decimal(budget) <= 0
+        if ((loss is None) == (gain is None) or loss is not None and not 0 < _decimal(loss) <= 1 or gain is not None and _decimal(gain) <= 0 or not 0 < _decimal(ratio) <= 1 or _decimal(budget) <= 0
                 or max_price is not None and not 0 < _decimal(max_price) <= 1):
             raise EngineError("ENGINE_LIMITS")
         owner = self._row(con, parent)
-        if owner["state"] == "REMOVED" or "hedge" in json.loads(owner["spec"]):
+        if owner["state"] == "REMOVED" or {"hedge", "dutch"} & json.loads(owner["spec"]).keys():
             raise EngineError("ENGINE_HEDGE")
         bound = {name: row for name, *row in con.execute(
             "SELECT token,market,provider,reference FROM ps_markets WHERE token IN (?,?)", (token, owner["token"]))}
@@ -961,9 +1000,9 @@ class PaperStrategyEngine:
         market, group = bound[token][0], json.loads(owner["spec"]).get("group")
         self._insert(con, strategy, token, market, _json({
             "recipe": {"market": market}, "budget": budget, "stop_loss": None, "take_profit": None,
-            "trailing_stop": None, "max_price": max_price, "hedge": {"parent": owner["id"], "loss": loss, "ratio": ratio},
+            "trailing_stop": None, "max_price": max_price, "hedge": {"parent": owner["id"], "loss": loss, "ratio": ratio, **({"gain": gain} if gain else {})},
             **({"group": group} if group else {})}), now_ms)
-        con.execute("INSERT INTO ps_hedges VALUES (?,?,?,?,0,0)", (strategy, owner["id"], loss, ratio))
+        con.execute("INSERT INTO ps_hedges VALUES (?,?,?,?,0,0)", (strategy, owner["id"], loss or "0", ratio))
 
     # Settings in a file ---------------------------------------------------
 
@@ -1012,7 +1051,10 @@ class PaperStrategyEngine:
         if verb not in _STATES:
             raise EngineError("ENGINE_TRANSITION")
         with self._ledger._connect() as con:
-            self._change(con, self._row(con, strategy), verb, now_ms)
+            row = self._row(con, strategy)
+            if verb == "remove" and json.loads(row["spec"]).get("dutch"):
+                raise EngineError("ENGINE_DUTCH")  # without one leg the others would be something else: remove the group
+            self._change(con, row, verb, now_ms)
 
     def _change(self, con, row, verb, now_ms):
         allowed, target = _STATES[verb]
@@ -1046,6 +1088,8 @@ class PaperStrategyEngine:
                 raise EngineError("ENGINE_HALTED")
             if not 0 < quantity <= Fraction(row["qty"]):
                 raise EngineError("ENGINE_QUANTITY")
+            if dutch.busy(self, con, row):
+                raise EngineError("ENGINE_DUTCH")
             self._replay(con)
             self._book(snapshot, row["token"], now_ms)
             return self._fill(con, row, "SELL", quantity, snapshot, now_ms, key, "CASHOUT")
@@ -1066,6 +1110,8 @@ class PaperStrategyEngine:
                 raise EngineError("ENGINE_HALTED")
             if not Fraction(row["qty"]) or quantity is not None and _decimal(quantity) > Fraction(row["qty"]):
                 raise EngineError("ENGINE_QUANTITY")
+            if dutch.busy(self, con, row):
+                raise EngineError("ENGINE_DUTCH")
             con.execute("INSERT INTO ps_cashouts VALUES (?,?,?,?,?,'WAITING')",
                         (request, row["id"], row["token"], quantity, now_ms + expires_after_s * 1000))
             self._event(con, row["id"], now_ms, "CASHOUT_ASKED", detail={"request": request})
@@ -1138,6 +1184,7 @@ class PaperStrategyEngine:
                 "SELECT id,qty,basis,realized,fees FROM ps_strategies WHERE token=?", (token,))}
             self._post_result(results.values(), receipt)
             self._event(con, None, now_ms, "MARKET_SETTLED", receipt["sequence"], {"status": outcome, "payout": receipt["payout"]})
+            dutch.settled(self, con, token, now_ms)
             for (strategy,) in con.execute("SELECT id FROM ps_strategies WHERE token=? AND state!='REMOVED' ORDER BY id",
                                            (token,)).fetchall():
                 row = self._row(con, strategy)
@@ -1383,7 +1430,8 @@ class PaperStrategyEngine:
         if row["seen"] is not None and snapshot.event_ms <= row["seen"]:
             return ["NOT_NEW"]
         spec = json.loads(row["spec"])
-        outcome = (self._hedge if "hedge" in spec else self._decide)(con, row, spec, snapshot, bids, asks, now_ms, blocked, game)
+        outcome = dutch.step(self, con, row, spec, snapshot, asks, now_ms, blocked) if spec.get("dutch") else (
+            self._hedge if "hedge" in spec else self._decide)(con, row, spec, snapshot, bids, asks, now_ms, blocked, game)
         con.execute("INSERT INTO ps_last VALUES (?,?,?,?,NULL,NULL,?) ON CONFLICT(strategy) DO UPDATE SET"
                     " stamp=excluded.stamp,bid=excluded.bid,ask=excluded.ask,outcome=excluded.outcome",
                     (row["id"], snapshot.event_ms, str(bids[0][0]) if bids else None, str(asks[0][0]) if asks else None, _json(outcome)))
@@ -1502,8 +1550,8 @@ class PaperStrategyEngine:
         gained = max(change, Fraction(old[0])) if old else change  # a purchase can only lower it: see _fill
         con.execute("INSERT OR REPLACE INTO ps_gains VALUES (?,?)", (row["id"], str(gained)))
         con.execute("UPDATE ps_hedges SET active=? WHERE parent=? AND active=0 AND ?", (
-            snapshot.event_ms, row["id"], any(change <= -_decimal(loss) for loss, in con.execute(
-                "SELECT loss FROM ps_hedges WHERE parent=?", (row["id"],)).fetchall())))
+            snapshot.event_ms, row["id"], any(change >= _decimal(gain) if gain else change <= -_decimal(loss) for loss, gain in con.execute(
+                "SELECT h.loss,json_extract(s.spec,'$.hedge.gain') FROM ps_hedges h JOIN ps_strategies s ON s.id=h.strategy WHERE h.parent=?", (row["id"],)).fetchall())))
         def reached(gain):
             return gained >= _decimal(gain)
 
@@ -1610,18 +1658,19 @@ class PaperStrategyEngine:
         return worst
 
     def _entries(self, con, names, since_ms):
-        """Purchases of the rules of these strategies, or of all; those of a hedge are not entries."""
+        """Purchases of the rules of these strategies, or of all, and the first one of each leg of a dutch; those of a hedge are not entries."""
         some = "" if names is None else " AND e.strategy IN (SELECT value FROM json_each(?))"
-        return con.execute("SELECT count(*) FROM ps_events e WHERE e.kind='RULE' AND json_extract(e.detail,'$.side')='BUY' AND e.stamp>=?" + some,
+        return con.execute("SELECT count(*) FROM ps_events e WHERE (e.kind='RULE' AND json_extract(e.detail,'$.side')='BUY'"
+                           " OR e.kind='DUTCH' AND json_extract(e.detail,'$.entry') IS NOT NULL) AND e.stamp>=?" + some,
                            (since_ms, *([] if names is None else [json.dumps(sorted(names))]))).fetchone()[0]
 
-    def _too_much(self, con, names, limits, now_ms):
-        """The first limit of time that these strategies, or the whole account, have reached."""
+    def _too_much(self, con, names, limits, now_ms, more=1):
+        """The first limit of time that these strategies, or the whole account, have reached, or would pass with ``more`` purchases."""
         for name, reason in _PERIODS:
             if limits.get(name) and -self._realized(con, names, _since(name, now_ms)) >= _decimal(limits[name]):
                 return reason
         for name, reason, since in (("max_entries_minute", "ENTRIES_MINUTE", now_ms - 59_999), ("max_entries_day", "ENTRIES_DAY", _since(None, now_ms))):
-            if limits.get(name) and self._entries(con, names, since) >= limits[name]:
+            if limits.get(name) and self._entries(con, names, since) + more > limits[name]:
                 return reason
         return None
 
@@ -1831,7 +1880,7 @@ class PaperStrategyEngine:
         chosen = con.execute("SELECT spec FROM ps_selections WHERE id=?", (group,)).fetchone()
         return {"group": group, "state": state, "selection": json.loads(chosen[0]) if chosen else None, "basis": str(basis), "realized_net": str(realized), "fees": str(fees),
                 "budget": spec["budget"], "budget_left": str(max(_ZERO, self._allowance(spec, realized) - basis)),
-                "markets_open": self._trading(con, group), "settings": spec,
+                "markets_open": self._trading(con, group), "settings": spec, "dutch": dutch.report(con, group) if "dutch" in spec else None,
                 "strategies": [row["id"] for row in self._members(con, group)], "unprotected": self._unprotected(con, group),
                 "markets": [{"strategies": names, "basis": str(spent), "realized_net": str(result), "budget_left": str(max(
                     _ZERO, self._allowance(spec | {"budget": spec["market_budget"]}, result) - spent))}
@@ -2215,7 +2264,7 @@ class PaperStrategyEngine:
         with self._ledger._connect() as con:
             specs = [json.loads(spec) for token in tokens for spec, in con.execute(
                 "SELECT spec FROM ps_strategies WHERE token=? AND state='RUNNING'", (token,))]
-        return tuple(any("hedge" not in spec and (uses_game(spec["recipe"], fields, spec.get("off", ()))  # a hedge has no rules
+        return tuple(any(not {"hedge", "dutch"} & spec.keys() and (uses_game(spec["recipe"], fields, spec.get("off", ()))  # these have no rules
                                                   or spec.get("phase") and "minutes_to_start" in fields
                                                   or spec.get("stake_formula") and not term_fields(compile_term(spec["stake_formula"], RULE_FIELDS)).isdisjoint(fields))
                          for spec in specs)
