@@ -1005,6 +1005,9 @@ def main(argv=None):
     hb = subs.add_parser("health-inbox-backup")
     hb.add_argument("--health-inbox-dir", required=True)
     hb.add_argument("--destination", required=True)
+    hv = subs.add_parser("health-inbox-verify-backup")
+    hv.add_argument("--backup-dir", required=True)
+    hv.add_argument("--expected-sha256", required=True)
     hr = subs.add_parser("health-inbox-restore")
     hr.add_argument("--backup-dir", required=True)
     hr.add_argument("--expected-sha256", required=True)
@@ -1080,6 +1083,10 @@ def main(argv=None):
                 acknowledged=None if args.ack is None else args.ack == "acknowledged")
         elif args.action == "health-inbox-backup":
             report = backup_health_inbox(args.health_inbox_dir, args.destination)
+        elif args.action == "health-inbox-verify-backup":
+            report = _status(mode="PRIVATE_HEALTH_INBOX_BACKUP_VERIFY",
+                             **health_inbox.verify_backup(args.backup_dir,
+                                                          args.expected_sha256))
         elif args.action == "health-inbox-restore":
             report = restore_health_inbox(args.backup_dir, args.expected_sha256, args.destination)
         elif args.action == "assess-readonly-recovery":

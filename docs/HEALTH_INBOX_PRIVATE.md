@@ -110,6 +110,7 @@ SHA256 restituito dal backup riuscito.
 
 ```text
 simmer-master-product-ops health-inbox-backup --health-inbox-dir /PRIVATE/inbox --destination /PRIVATE/backup
+simmer-master-product-ops health-inbox-verify-backup --backup-dir /PRIVATE/backup --expected-sha256 DIGEST_ATTESO
 simmer-master-product-ops health-inbox-restore --backup-dir /PRIVATE/backup --expected-sha256 DIGEST_ATTESO --destination /PRIVATE/restored
 ```
 
@@ -127,3 +128,11 @@ Il registro ripristinato va consultato come snapshot completo: gli ID
 possono ripetersi rispetto a una storia precedente. Non introduce date
 retroattive, migrazioni schema2, cursori incrementali o canali di notifica
 esterni.
+
+
+La verifica separata `health-inbox-verify-backup` non crea destinazioni e non
+ripristina lo storico. Richiede il digest atteso completo e già fidato,
+directory privata con il solo file di backup, schema e digest esatti; restituisce
+schema, conteggio record e digest verificato. È un controllo di integrità della
+snapshot letta, non conferma di durabilità tramite fsync, origine autentica o
+prova di ripristino. Non avvia servizi.
