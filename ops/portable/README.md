@@ -37,6 +37,15 @@ impostare e verificare separatamente ACL private per l'utente di esecuzione.
 Una directory nata da
 installazione fallita non è pronta e non viene riutilizzata.
 
+Prima di creare `manifest.json`, il sigillante verifica la stessa forma
+delle dichiarazioni usata dal verificatore (limite 512 wheel, nomi
+univoci anche ignorando maiuscole e minuscole, un solo wheel applicativo,
+limite dimensionale del manifest). Gli input staticamente non conformi
+non pubblicano un manifest. La verifica dopo la scrittura resta obbligatoria:
+una modifica concorrente dei file o un errore I/O non implicano una
+transazione atomica. Non sovrascrivere o cancellare automaticamente un
+manifest dall'esito incerto e non trattarlo come un sigillo riuscito.
+
 ## Inventario opzionale di integrità della release (Linux, nessuna rimozione)
 
 Per una **nuova release** su Linux, il proprietario può optare per un inventario
